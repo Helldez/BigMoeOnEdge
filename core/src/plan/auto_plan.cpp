@@ -55,12 +55,16 @@ const Placement & fitted_at(
                     cfg.spec.mtp_head + "|" + std::to_string(cfg.spec.mtp_head_on_devices);
     auto at = facts.placement_at_width.find(key);
     if (at == facts.placement_at_width.end()) {
-        at = facts.placement_at_width
-                 .emplace(key, probe_placement(cfg.model_path.c_str(), model, facts.hw, (uint32_t) cfg.n_ctx, width,
-                                               cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec,
-                                               facts.fit_host_only))
-                 .first;
-        detail::log_memory_snapshot(snapshot);
+        if (facts.refit) {
+            at = facts.placement_at_width.emplace(key, facts.refit(key)).first;
+        } else {
+            at = facts.placement_at_width
+                     .emplace(key, probe_placement(cfg.model_path.c_str(), model, facts.hw, (uint32_t) cfg.n_ctx, width,
+                                                   cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec,
+                                                   facts.fit_host_only))
+                     .first;
+            detail::log_memory_snapshot(snapshot);
+        }
     }
     return at->second;
 }
@@ -334,6 +338,40 @@ Plan plan_on_facts(const AutoPlan & facts, const RunConfig & cfg, const PlanRequ
 
 } // namespace
 
+void probe_paired_files(const RunConfig & cfg, ModelProfile & m) {
+    // A draft file (the head's, or a drafter) is a file like the model: its size is what placing it costs.
+    if (cfg.spec.has_draft_file()) {
+        std::error_code ec;
+        const auto draft_size = std::filesystem::file_size(cfg.spec.draft_file(), ec);
+        if (!ec) m.draft_file_bytes = (uint64_t) draft_size;
+    }
+    // A draft model the run names, drafting or paired: what its header says it costs beside the model,
+    // its blocks and the model's layers whose input it reads (draft_device_bytes).
+    if (!cfg.spec.drafter_file.empty()) {
+        const GgufHeaderFacts h = probe_gguf_header(cfg.spec.drafter_file.c_str());
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(cfg.spec.drafter_file, ec);
+        if (h.ok && h.reads_target) {
+            m.drafter.path = cfg.spec.drafter_file;
+            m.drafter.bytes = ec ? 0 : (uint64_t) size;
+            m.drafter.n_block = (uint32_t) std::max(0, h.n_block);
+            m.drafter.target_layers = (uint32_t) std::max(0, h.n_target_layers);
+        }
+    }
+    // An MTP head's file paired with the model: its size is what placing it costs, should the plan arm it.
+    if (!cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp()) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(cfg.spec.mtp_head, ec);
+        if (!ec) m.mtp_head_file = {cfg.spec.mtp_head, (uint64_t) size};
+    }
+    // The projector the same: held whole for the run, so its size is what it costs where it goes.
+    if (!cfg.mmproj.empty()) {
+        std::error_code ec;
+        const auto proj_size = std::filesystem::file_size(cfg.mmproj, ec);
+        if (!ec) m.projector_bytes = (uint64_t) proj_size;
+    }
+}
+
 AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const AutoPlanOptions & opt) {
     AutoPlan r;
     const char * path = cfg.model_path.c_str();
@@ -398,37 +436,7 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
         probe_devices_isolated(r.hw, self_process_runner(opt.isolated_probe_args, opt.isolated_probe_seconds));
     if (!starting()) return r; // model
     r.model = probe_model(path, probe_engine_layers(path));
-    // A draft file (the head's, or a drafter) is a file like the model: its size is what placing it costs.
-    if (cfg.spec.has_draft_file()) {
-        std::error_code ec;
-        const auto draft_size = std::filesystem::file_size(cfg.spec.draft_file(), ec);
-        if (!ec) r.model.draft_file_bytes = (uint64_t) draft_size;
-    }
-    // A draft model the run names, drafting or paired: what its header says it costs beside the model,
-    // its blocks and the model's layers whose input it reads (draft_device_bytes).
-    if (!cfg.spec.drafter_file.empty()) {
-        const GgufHeaderFacts h = probe_gguf_header(cfg.spec.drafter_file.c_str());
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(cfg.spec.drafter_file, ec);
-        if (h.ok && h.reads_target) {
-            r.model.drafter.path = cfg.spec.drafter_file;
-            r.model.drafter.bytes = ec ? 0 : (uint64_t) size;
-            r.model.drafter.n_block = (uint32_t) std::max(0, h.n_block);
-            r.model.drafter.target_layers = (uint32_t) std::max(0, h.n_target_layers);
-        }
-    }
-    // An MTP head's file paired with the model: its size is what placing it costs, should the plan arm it.
-    if (!cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp()) {
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(cfg.spec.mtp_head, ec);
-        if (!ec) r.model.mtp_head_file = {cfg.spec.mtp_head, (uint64_t) size};
-    }
-    // The projector the same: held whole for the run, so its size is what it costs where it goes.
-    if (!cfg.mmproj.empty()) {
-        std::error_code ec;
-        const auto proj_size = std::filesystem::file_size(cfg.mmproj, ec);
-        if (!ec) r.model.projector_bytes = (uint64_t) proj_size;
-    }
+    probe_paired_files(cfg, r.model);
     // The model's own routing, from an earlier run the front-end kept: what its cache will hit.
     // dt:plan.facts.routing
     if (opt.routing)
