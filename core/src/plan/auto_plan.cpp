@@ -56,12 +56,16 @@ const Placement & fitted_at(
                     cfg.spec.mtp_head + "|" + std::to_string(cfg.spec.mtp_head_on_devices);
     auto at = facts.placement_at_width.find(key);
     if (at == facts.placement_at_width.end()) {
-        at = facts.placement_at_width
-                 .emplace(key, probe_placement(cfg.model_path.c_str(), model, facts.hw, (uint32_t) cfg.n_ctx, width,
-                                               cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec,
-                                               facts.fit_host_only))
-                 .first;
-        detail::log_memory_snapshot(snapshot);
+        if (facts.refit) {
+            at = facts.placement_at_width.emplace(key, facts.refit(key)).first;
+        } else {
+            at = facts.placement_at_width
+                     .emplace(key, probe_placement(cfg.model_path.c_str(), model, facts.hw, (uint32_t) cfg.n_ctx, width,
+                                                   cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec,
+                                                   facts.fit_host_only))
+                     .first;
+            detail::log_memory_snapshot(snapshot);
+        }
     }
     return at->second;
 }
@@ -372,6 +376,8 @@ void settle_memory() {
                    avail.waited_ms / 1000.0, avail.capped ? ", and was still rising" : "");
 }
 
+} // namespace
+
 // The files the run pairs with the model, by their sizes: what placing each costs.
 void probe_paired_files(const RunConfig & cfg, ModelProfile & model) {
     // A draft file (the head's, or a drafter) is a file like the model: its size is what placing it costs.
@@ -411,6 +417,8 @@ void probe_paired_files(const RunConfig & cfg, ModelProfile & model) {
         if (!ec) model.adapter_bytes = (uint64_t) lora_size;
     }
 }
+
+namespace {
 
 // The machine and the model, stage by stage: devices, the model, compute, storage and memory. False
 // where a person stopped the measurement between two of them.
