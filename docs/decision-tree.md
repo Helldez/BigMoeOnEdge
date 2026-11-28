@@ -900,13 +900,16 @@ flowchart TD
   Where every device reads the host's memory → nothing: one pool.
 - The devices weighed: with memory of their own, faster than the host on dense weights (the measured
   rates, `dense_rates`), fastest first; a pinned `draft-device` is the only one.
-- Beside a device expert cache: the cache gives the weights (on several cards, by that card's share)
-  and keeps one token cycle. With a routing record, the verify at the cache that is left is priced
-  against the faster pass, and where it costs more → the host. Without one → the device.
-- Elsewhere: in the room the plan leaves free on the device (`Placement::device_spare`); short of it,
-  whole layers' experts there move to the host, lowest first, priced as a verify's share of them read
-  on the host (and from flash where the host would hold more than it may). The cheapest device whose
-  pass and room cost less than the host's pass → there; otherwise → the host.
+- The pass on each home (`draft_pass_seconds`): what a load that drafted there measured at this width
+  (`MeasuredKnobs::drafter_pass_*`), else the slower of reading its weights one token wide and
+  computing the block (`1 + draft` positions) at the processor's wide rate.
+- Beside a device expert cache: the cache gives the weights and the draft's KV (on several cards, by
+  that card's share) and keeps one token cycle. With a routing record, the verify at the cache that is
+  left is priced against the faster pass, and where it costs more → the host. Without one → the device.
+- Elsewhere: a device with the room the plan leaves free (`Placement::device_spare`) → the fastest such,
+  unpriced. Short of it, whole layers' experts there move to the host, lowest first, priced as a
+  verify's share of them read on the host (and from flash where the host would hold more than it may).
+  The cheapest device whose pass and room cost less than the host's pass → there; otherwise → the host.
 - Several devices of their own → `draft-device` names the one chosen.
 
 #### `plan.width.bound` — The device bound or the full width: weigh across loads

@@ -109,6 +109,11 @@ int main(int argc, char ** argv) {
             check(r2.generated_text == r1.generated_text && r2.summary.mtp_drafted == a.mtp_drafted &&
                       r2.summary.mtp_accepted == a.mtp_accepted && r2.summary.mtp_decodes == a.mtp_decodes,
                   "a second turn of the session repeats the first", counts(r2.summary));
+            // The draft model's pass per verify step, kept for the plan by its home (here the host) and width.
+            const bmoe::MeasuredKnobs k = s->measured_knobs();
+            check(k.drafter_pass_host_s > 0.0 && k.drafter_pass_host_draft == 3 && k.drafter_pass_device_s == 0.0,
+                  "the session keeps the draft model's pass on the host at its width",
+                  std::to_string(k.drafter_pass_host_s) + " s at " + std::to_string(k.drafter_pass_host_draft));
         }
     }
 

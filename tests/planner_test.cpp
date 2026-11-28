@@ -4154,6 +4154,54 @@ int main() {
                       "draft home, a drafter on the host beside the cache: only the compute and the layer input the "
                       "card holds anyway come out of the cache, and the draft model loads on the host",
                       std::to_string(off.config.moe.device_cache_mb) + " MiB, " + (hd ? hd->reason : "no decision"));
+
+                // The rented 16 GB card's case: with this model's routing record a verify costs a few ms more at
+                // the cache that is left, and the plan priced the drafter's host pass by its weights alone,
+                // 1.47 ms above the device's; it took 16-24 ms a token on the CPU. Priced by computing the
+                // block at the host's wide rate, the pass on the host is what it costs, and the card wins.
+                ModelProfile rec = fn;
+                rec.hit_curve.measured = true;
+                rec.hit_curve.decode_tokens = 256;
+                rec.hit_curve.points = {{0, 0.0}, {1 * MiB, 0.9}, {model.expert_bytes, 0.95}};
+                VerifyCurve v;
+                v.width = (uint32_t) (1 + cfg.spec.draft_max);
+                v.bytes_per_step = model.token_cycle_bytes * 5 / 2;
+                v.curve.measured = true;
+                v.curve.points = {{0, 0.0}, {7 * GiB, 0.5}, {9 * GiB, 0.99}};
+                rec.verify_curves = {v};
+                HardwareProfile r16 = card;
+                r16.host_dense_gibs = 230.0;
+                r16.devices[0].dense_gibs = 881.0;
+                const Plan by_weights = plan_run(cfg, r16, rec, unseen, PlanRequest{}, PlannerPolicy::defaults());
+                hd = find(by_weights, "drafter-on-devices");
+                check(hd && hd->value == "false",
+                      "draft home, the 16 GB card's case priced by its weights alone: the host (the old price)",
+                      hd ? hd->reason : "no decision");
+                r16.host_wide_matmul_gibs = 100.0; // 345 MiB over 6 positions: ~20 ms on the host
+                r16.devices[0].wide_matmul_gibs = 2000.0;
+                const Plan by_compute = plan_run(cfg, r16, rec, unseen, PlanRequest{}, PlannerPolicy::defaults());
+                hd = find(by_compute, "drafter-on-devices");
+                check(hd && hd->value == "true" && by_compute.config.spec.drafter_on_devices &&
+                          loads_on(by_compute.config) != 0,
+                      "draft home, the 16 GB card's case priced by the block it computes: on the card",
+                      hd ? hd->reason : "no decision");
+                // What a load measured on each home replaces the price: a host pass measured cheap keeps the
+                // cache whole, one measured as the CPU ran it puts the drafter on the card.
+                ModelProfile cheap = rec;
+                record_drafter_pass(false, cfg.spec.draft_max, 0.0005, cheap.knobs);
+                const Plan cheap_host = plan_run(cfg, r16, cheap, unseen, PlanRequest{}, PlannerPolicy::defaults());
+                hd = find(cheap_host, "drafter-on-devices");
+                check(hd && hd->value == "false" && !cheap_host.config.spec.drafter_on_devices,
+                      "draft home, a host pass measured below what the cache it takes serves: the host",
+                      hd ? hd->reason : "no decision");
+                ModelProfile slow = rec;
+                record_drafter_pass(false, cfg.spec.draft_max, 0.020, slow.knobs);
+                r16.host_wide_matmul_gibs = 0.0; // the price alone would say the host
+                const Plan slow_host = plan_run(cfg, r16, slow, unseen, PlanRequest{}, PlannerPolicy::defaults());
+                hd = find(slow_host, "drafter-on-devices");
+                check(hd && hd->value == "true" && slow_host.config.spec.drafter_on_devices,
+                      "draft home, a host pass measured at 20 ms: on the card, whatever the price said",
+                      hd ? hd->reason : "no decision");
             }
         }
 

@@ -4873,6 +4873,42 @@ std::vector<const ComputeDevice *> draft_devices(const HardwareProfile & hw) {
     return out;
 }
 
+// A draft file's pass per verify step on `dev` (null: the host), at a draft of `draft`: what a load that
+// drafted with the draft model there measured (MeasuredKnobs::drafter_pass_*), or else priced as the
+// slower of reading its weights once, at the rate that processor applies weights one token wide, and
+// computing them once per position of the block it drafts (1 + draft), at the rate it applies them
+// many tokens wide. Its weights alone are no price for the host: on a rented 16 GB card the plan priced
+// a 345 MiB DFlash drafter's pass there 1.47 ms below the device's, and it took 16-24 ms a token on the
+// CPU against 1-2 ms on a 24 GB card's device. `measured` says which.
+double draft_pass_seconds(const HardwareProfile & hw,
+                          const ModelProfile & m,
+                          const SpecConfig & spec,
+                          const ComputeDevice * dev,
+                          uint64_t weights,
+                          int draft,
+                          bool * measured = nullptr) {
+    if (measured) *measured = false;
+    if (spec.is_drafter())
+        if (const double t = drafter_pass(m.knobs, dev != nullptr, draft); t > 0.0) {
+            if (measured) *measured = true;
+            return t;
+        }
+    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
+    const ComputeDevice * fast = dev;
+    if (!fast) // the host's rates as the experiment that measured the devices' has them (dense_rates)
+        for (const ComputeDevice & d : hw.devices)
+            if (!d.is_cpu && d.usable != Tri::No) {
+                fast = &d;
+                break;
+            }
+    const double read =
+        fast ? (dev ? dense_rates(hw, *fast).device : dense_rates(hw, *fast).host) : hw.host_dense_rate();
+    const double wide = dev ? dev->wide_matmul_gibs : hw.host_wide_matmul_gibs;
+    const double read_s = read > 0.0 ? (double) weights / (read * gib) : 0.0;
+    const double compute_s = wide > 0.0 ? (double) weights * (double) (1 + std::max(1, draft)) / (wide * gib) : 0.0;
+    return std::max(read_s, compute_s);
+}
+
 // What the whole device expert cache gives up for `bytes` to come off one card: llama.cpp hands each card
 // a share of the cache by its layers, so on several cards the cache shrinks by `bytes` over that card's
 // share.
@@ -4958,9 +4994,10 @@ void place_draft_file(Planning & s) {
     constexpr double gib = 1024.0 * 1024.0 * 1024.0;
     const int draft = std::max(1, c.spec.draft_max);
     const uint32_t width = (uint32_t) (1 + draft);
-    const double host_s = (double) weights / (dense_rates(s.hw, *devs.front()).host * gib);
+    bool host_measured = false;
+    const double host_s = draft_pass_seconds(s.hw, m, c.spec, nullptr, weights, draft, &host_measured);
     const auto pass_of = [&](const ComputeDevice & d) {
-        return (double) weights / (dense_rates(s.hw, d).device * gib);
+        return draft_pass_seconds(s.hw, m, c.spec, &d, weights, draft);
     };
     const auto ms = [](double sec) {
         char b[32];
@@ -5086,11 +5123,19 @@ void place_draft_file(Planning & s) {
                  ms(loss) + (m.verify_curves.empty() ? " at most (its positions' tokens, with no routing record)" : "");
         options.push_back(o);
     }
+    // A device with the room beside the plan takes it, the fastest such first (devs is fastest first):
+    // the host is the fallback where no device holds it. Room that has to be made is priced.
     const Option * best = nullptr;
     for (const Option & o : options)
-        if (!best || o.cost < best->cost) best = &o;
+        if (o.moved.empty()) {
+            best = &o;
+            break;
+        }
+    if (!best)
+        for (const Option & o : options)
+            if (!best || o.cost < best->cost) best = &o;
     if (!best) return on_host(short_of.empty() ? "no device has room for it beside the plan" : short_of);
-    if (best->cost >= host_s)
+    if (!best->moved.empty() && best->cost >= host_s)
         return on_host("on " + best->dev->name + " " + best->room + ", and that and its pass, " + ms(best->cost) +
                        ", are no faster than its pass on the host, " + ms(host_s));
     for (uint32_t il : best->moved) {
@@ -5254,8 +5299,15 @@ void choose_spec(Plan & p,
                                            : !a.config.spec.drafter_on_devices ? host_dense_s
                                            : fast_dense_s > 0.0                ? fast_dense_s
                                                                                : at.dense_s_per_byte;
-                    const double draft_s = head ? d * step_seconds(at, m, 1, cache) / std::max<uint32_t>(1, m.n_layer)
-                                                : (double) m.drafter.bytes * dense_s;
+                    // A draft model's pass where it is computed, measured there or priced
+                    // (draft_pass_seconds), where the plan has a device to put it on.
+                    const double draft_s =
+                        head ? d * step_seconds(at, m, 1, cache) / std::max<uint32_t>(1, m.n_layer)
+                        : !fast.empty() || !a.config.spec.drafter_on_devices
+                            ? draft_pass_seconds(hw, m, a.config.spec,
+                                                 a.config.spec.drafter_on_devices ? fast.front() : nullptr,
+                                                 m.drafter.bytes, d)
+                            : (double) m.drafter.bytes * dense_s;
                     a.priced = tokens_per_verify(alpha, d) / (verify_s + draft_s);
                     a.where = at.held_whole ? "the model is held whole"
                                             : "a " + u64s(mib(cache)) + " MiB device expert cache";

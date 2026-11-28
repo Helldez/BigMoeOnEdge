@@ -552,7 +552,10 @@ on a machine whose device reads that same memory, on the cores or every layer on
 [hardware-planning.md](hardware-planning.md#a-model-held-in-memory-on-a-device-that-shares-it)), and
 whether and with which draft a model drafts (`spec_tps` for its own head, `drafter_tps` for a paired draft
 model, `no_spec_tps` without; each draft's acceptance and width, `spec_accept`/`spec_draft`,
-`drafter_accept`/`drafter_draft`, which the plan prices its other widths from; the draft context
+`drafter_accept`/`drafter_draft`, which the plan prices its other widths from; the draft model's pass
+per verify step on each home with the width it was measured at, `drafter_pass_device_s`/`_draft` and
+`drafter_pass_host_s`/`_draft`, kept by any load that drafted with it and read by where the plan puts it,
+[hardware-planning.md](hardware-planning.md#where-a-draft-file-is-computed); the draft context
 being created with the target's,
 [hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
 A record from an earlier build may also hold `host_call_tps` and `no_host_call_tps`, from a lookup inside

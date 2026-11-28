@@ -89,6 +89,13 @@ struct MeasuredKnobs {
     // measured at.
     double spec_accept = 0.0, drafter_accept = 0.0;
     int spec_draft = 0, drafter_draft = 0;
+    // The draft model's own pass per verify step, in seconds, as a load that drafted with it measured it,
+    // by where it was computed (drafter-on-devices) and at the width it drafted at; 0 where unmeasured.
+    // Where a draft model is computed is priced from its pass there (place_draft_file), and its weights
+    // over the dense rate are no measure of it on the host: on a rented 16 GB card a 345 MiB DFlash
+    // drafter took 16-24 ms a token on the CPU, against 1-2 ms on a 24 GB card's device.
+    double drafter_pass_device_s = 0.0, drafter_pass_host_s = 0.0;
+    int drafter_pass_device_draft = 0, drafter_pass_host_draft = 0;
 
     // The graph width, decided across loads where a wide graph's compute buffers take device memory
     // the experts would use (planner.cpp, choose_graph_width). A wide graph prefills a long prompt in
@@ -264,7 +271,8 @@ struct MeasuredKnobs {
                (shared_device_tps > 0.0) + (no_shared_device_tps > 0.0) + (shared_device_prompt_tps > 0.0) +
                (no_shared_device_prompt_tps > 0.0) + (shared_device_unviable > 0) + (no_shared_device_unviable > 0) +
                (spec_tps > 0.0) + (no_spec_tps > 0.0) + (spec_unviable > 0) + (no_spec_unviable > 0) +
-               (drafter_tps > 0.0) + (drafter_unviable > 0) + (int) prefill.size() + (int) device_answers.size();
+               (drafter_tps > 0.0) + (drafter_unviable > 0) + (drafter_pass_device_s > 0.0) +
+               (drafter_pass_host_s > 0.0) + (int) prefill.size() + (int) device_answers.size();
     }
 };
 
@@ -299,6 +307,12 @@ void record_side_rate(const KnobTrialConfig & trial,
 // A draft side's acceptance (the share of drafted tokens confirmed) and the width it drafted at, beside
 // its rate: what the plan prices that draft's other widths from. Nothing for a side without a draft.
 void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec);
+// The draft model's pass per verify step on the home it was computed on, at the width it drafted at
+// (MeasuredKnobs::drafter_pass_*): kept by any load that drafted with a draft model, since the pass is
+// the draft's own whatever side the load times. Nothing for a pass that is not positive.
+void record_drafter_pass(bool on_devices, int draft, double seconds, MeasuredKnobs & rec);
+// What `rec` measured the draft model's pass at on that home and width, 0 where it did not.
+double drafter_pass(const MeasuredKnobs & rec, bool on_devices, int draft);
 // The same side, one more failed open on its count (MeasuredKnobs::*_unviable).
 void record_side_unviable(const KnobTrialConfig & trial, MeasuredKnobs & rec);
 // The failed-open count of the side `trial` names, null when it names none.

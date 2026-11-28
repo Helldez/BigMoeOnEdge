@@ -1549,9 +1549,22 @@ code and from 98.7 to 41.9 on prose. So a draft file the run names, an MTP head 
 whatever side serves. "Fastest" is that device's measured rate against the host's from the same
 experiment (`dense_rates`), never a backend's name. It stays on the host only where no device has room.
 
-A device's room is what it has free beyond the plan's own allocations. Where that is short, the room
-is taken from the plan by the price: the draft's pass on the host against on the device, once a verify
-step each, less what the bytes it takes would have served.
+A device's room is what it has free beyond the plan's own allocations. A device with that room takes
+the draft, the fastest such device first, unpriced: the host is the fallback where no device holds it.
+Where the room must be taken from the plan, it is taken by the price: the draft's pass on the host
+against on the device, once a verify step each, less what the bytes it takes would have served.
+
+**The draft's pass** (`draft_pass_seconds`) is what a load that drafted with the draft model measured on
+that home, at that width (`MeasuredKnobs::drafter_pass_device_s` / `drafter_pass_host_s`, each with the
+draft it was measured at). Any load that drafts with a draft model keeps its pass per verify step on the
+home it ran on, since the pass is the draft's own whatever side the load times; a load that did not draft
+keeps nothing. Until a home is measured, its pass is priced as the slower of reading the weights once, at
+the rate that processor applies weights one token wide, and computing them once per position of the
+block it drafts (`1 + draft`), at the rate it applies them many tokens wide (`wide_matmul_gibs`,
+`host_wide_matmul_gibs`). The weights alone are no price for the host. On a rented 16 GB card the plan
+priced a 345 MiB DFlash drafter's host pass at 1.47 ms more than the device's, against the 4.86 ms a
+verify would lose at the cache that is left. So it kept the drafter on the host, where drafting took
+16-24 ms a token; on a 24 GB card's device the same drafter took 1-2 ms.
 - **Beside a device expert cache.** The cache gives the weights and the draft's KV; on several cards it gives them by that
   card's share of it, since llama.cpp splits the cache by layers. With a routing record, the verify of
   `1 + draft` positions is replayed at the cache with and without those bytes. Where it costs more than

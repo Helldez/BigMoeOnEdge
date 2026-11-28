@@ -212,6 +212,15 @@ std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
             out += std::string(" drafter_accept=") + num;
             out += " drafter_draft=" + std::to_string(r.drafter_draft);
         }
+        // The draft model's pass by its home: later keys, written once one is measured.
+        if (r.drafter_pass_device_s > 0.0 || r.drafter_pass_host_s > 0.0) {
+            std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_device_s);
+            out += std::string(" drafter_pass_device_s=") + num;
+            out += " drafter_pass_device_draft=" + std::to_string(r.drafter_pass_device_draft);
+            std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_host_s);
+            out += std::string(" drafter_pass_host_s=") + num;
+            out += " drafter_pass_host_draft=" + std::to_string(r.drafter_pass_host_draft);
+        }
         // The decode's own cost: later keys of the same format, which an older engine reads past.
         std::snprintf(num, sizeof(num), "%.6f", r.decode_compute_s);
         out += std::string(" decode_compute_s=") + num;
@@ -339,6 +348,14 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
                 ok = as_int(r.spec_draft);
             else if (k == "drafter_draft")
                 ok = as_int(r.drafter_draft);
+            else if (k == "drafter_pass_device_s")
+                ok = as_double(r.drafter_pass_device_s);
+            else if (k == "drafter_pass_device_draft")
+                ok = as_int(r.drafter_pass_device_draft);
+            else if (k == "drafter_pass_host_s")
+                ok = as_double(r.drafter_pass_host_s);
+            else if (k == "drafter_pass_host_draft")
+                ok = as_int(r.drafter_pass_host_draft);
             else if (k == "shared_device_prompt_tps")
                 ok = as_double(r.shared_device_prompt_tps);
             else if (k == "no_shared_device_prompt_tps")
@@ -412,7 +429,10 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             !(r.drafter_tps >= 0.0) || !(r.spec_accept >= 0.0 && r.spec_accept <= 1.0) ||
             !(r.drafter_accept >= 0.0 && r.drafter_accept <= 1.0) || r.spec_draft < 0 ||
             r.spec_draft > SpecConfig::draft_max_limit || r.drafter_draft < 0 ||
-            r.drafter_draft > SpecConfig::draft_max_limit) {
+            r.drafter_draft > SpecConfig::draft_max_limit || !(r.drafter_pass_device_s >= 0.0) ||
+            !(r.drafter_pass_host_s >= 0.0) || r.drafter_pass_device_draft < 0 ||
+            r.drafter_pass_device_draft > SpecConfig::draft_max_limit || r.drafter_pass_host_draft < 0 ||
+            r.drafter_pass_host_draft > SpecConfig::draft_max_limit) {
             error = "line " + std::to_string(n) + ": a value out of range";
             return false;
         }
@@ -473,6 +493,14 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
             if (rec.drafter_draft > 0) {
                 r.drafter_accept = rec.drafter_accept;
                 r.drafter_draft = rec.drafter_draft;
+            }
+            if (rec.drafter_pass_device_s > 0.0) {
+                r.drafter_pass_device_s = rec.drafter_pass_device_s;
+                r.drafter_pass_device_draft = rec.drafter_pass_device_draft;
+            }
+            if (rec.drafter_pass_host_s > 0.0) {
+                r.drafter_pass_host_s = rec.drafter_pass_host_s;
+                r.drafter_pass_host_draft = rec.drafter_pass_host_draft;
             }
             // A different narrow width is a different comparison: what was measured against the old
             // one no longer answers it.
@@ -575,6 +603,18 @@ void record_side_accept(const KnobTrialConfig & trial, double accepted_share, in
         rec.drafter_accept = accepted_share;
         rec.drafter_draft = draft;
     }
+}
+
+void record_drafter_pass(bool on_devices, int draft, double seconds, MeasuredKnobs & rec) {
+    if (draft <= 0 || !(seconds > 0.0)) return;
+    (on_devices ? rec.drafter_pass_device_s : rec.drafter_pass_host_s) = seconds;
+    (on_devices ? rec.drafter_pass_device_draft : rec.drafter_pass_host_draft) = draft;
+}
+
+double drafter_pass(const MeasuredKnobs & rec, bool on_devices, int draft) {
+    const double s = on_devices ? rec.drafter_pass_device_s : rec.drafter_pass_host_s;
+    const int at = on_devices ? rec.drafter_pass_device_draft : rec.drafter_pass_host_draft;
+    return s > 0.0 && at == draft ? s : 0.0;
 }
 
 int * unviable_count(const KnobTrialConfig & trial, MeasuredKnobs & rec) {

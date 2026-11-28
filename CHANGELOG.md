@@ -39,7 +39,12 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
     draft context's compute buffer and the target's layer input. Its weights and KV come out of the
     cache only where it goes on the device, and its compute is its own graph's, not the target's at its
     width. On a rented 16 GB card the plan had taken all of it from the cache (6830 to 5226 MiB) for a
-    DFlash drafter it then left on the host. The log says where a draft file was loaded.
+    DFlash drafter it then left on the host. The log says where a draft file was loaded. A device with
+    room beside the plan takes the draft unpriced. Where the room comes out of the cache or the
+    fitter's layers, the draft's pass on each home is the one a load measured there: any load that
+    drafts with a draft model keeps it, by its home and width. Until then the pass is priced at least
+    as computing the block it drafts at the processor's wide rate, never by its weights alone. That
+    card's plan had priced the host pass 1.47 ms above the device's, and it took 16-24 ms a token.
   - **`--mtp-p-min`** applies to a draft model too: it is the draft's own confidence floor.
   - **What is proven, and what is not:** a new test (`drafter_session`) runs a streamed session over
     the tiny MoE fixture with a tiny drafter generated for it, through draft, verify and rollback

@@ -377,6 +377,8 @@ struct Session::Impl {
         // ones the host prefilled, with their seconds.
         int mix_requests = 0;
         double mix_gen = 0.0, mix_wide = 0.0, host_wide_tokens = 0.0, host_wide_seconds = 0.0;
+        // The draft model's drafting over this load's turns: seconds, and the verify steps they drafted for.
+        double draft_pass_seconds = 0.0, draft_pass_steps = 0.0;
         // What this load decoded over every turn, and the seconds it took: the rate of the side it
         // serves, once the probe has timed its windows (note_request_mix).
         double served_tokens = 0.0, served_seconds = 0.0;
@@ -2694,6 +2696,15 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
     r.mix_gen_tokens = trials.mix_gen / trials.mix_requests;
     r.mix_wide_prompt_tokens = trials.mix_wide / trials.mix_requests;
     if (trials.host_wide_seconds > 0.0) r.host_prefill_tps = trials.host_wide_tokens / trials.host_wide_seconds;
+    // A draft model's pass per verify step, where it was computed: what a later plan places it by
+    // (MeasuredKnobs::drafter_pass_*). The pass is the draft's own whatever side this load times, so any
+    // load that drafted with one keeps it; a load that did not draft has nothing to say.
+    if (cfg.spec.is_drafter() && sum.mtp_decodes > 0 && sum.mtp_draft_s_per_token > 0.0 && sum.n_generated > 0) {
+        trials.draft_pass_seconds += sum.mtp_draft_s_per_token * (double) sum.n_generated;
+        trials.draft_pass_steps += (double) sum.mtp_decodes;
+        record_drafter_pass(cfg.spec.drafter_on_devices, cfg.spec.draft_max,
+                            trials.draft_pass_seconds / trials.draft_pass_steps, r);
+    }
     // The side this load serves is kept at what the load decoded at, over every turn so far, in place
     // of the probe's windows. The probe times a few dozen tokens early in the first answer, which is
     // where a load happens to be then: after a knob trial on one load and from the first token on the

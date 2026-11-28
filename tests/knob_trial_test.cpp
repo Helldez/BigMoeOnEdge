@@ -517,6 +517,24 @@ int main() {
                       std::fabs(mback[0].drafter_accept - 0.65) < 1e-4 && mback[0].drafter_draft == 5 &&
                       mback[0].spec_draft == 0,
                   "record: a draft model's acceptance and width read back; a side without a draft keeps none");
+            // The draft model's pass by its home and width: read back, merged beside the other home, and
+            // answered only at the width it was measured at.
+            const int before = kept[0].verdicts();
+            record_drafter_pass(/*on_devices*/ false, 5, 0.020, kept[0]);
+            record_drafter_pass(false, 5, 0.0, kept[0]); // nothing measured: nothing kept
+            check(kept[0].verdicts() == before + 1 && drafter_pass(kept[0], false, 5) == 0.020 &&
+                      drafter_pass(kept[0], false, 3) == 0.0 && drafter_pass(kept[0], true, 5) == 0.0,
+                  "record: a draft model's pass on the host counts, at its width only");
+            MeasuredKnobs dev_pass;
+            dev_pass.hardware = a.hardware;
+            dev_pass.engine = a.engine;
+            record_drafter_pass(true, 5, 0.0015, dev_pass);
+            keep_measured_knobs(kept, dev_pass);
+            mback.clear();
+            check(parse_measured_knobs(format_measured_knobs({kept[0]}), mback, err) && mback.size() == 1 &&
+                      std::fabs(drafter_pass(mback[0], false, 5) - 0.020) < 1e-9 &&
+                      std::fabs(drafter_pass(mback[0], true, 5) - 0.0015) < 1e-9,
+                  "record: a draft model's pass on each home reads back, the later home merged beside the other");
         }
         // The shared-memory device's prompt rates, as the load that compared the answers timed them: read
         // back as written, counted, merged beside the decode rates, and absent from an earlier record.
