@@ -528,6 +528,17 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
+        ParamDesc d = row("device-cache-headroom-mb", "Device cache headroom", G::Cache, L::Experimental,
+                          "With a device expert cache: MiB its device keeps free beyond the buffers a context "
+                          "accounts for, for the memory the backend holds after a context is freed. Set by "
+                          "the hardware planner from what an earlier load measured.");
+        d.value_hint = "N";
+        at_least(d, 0, "MiB");
+        special(d, "0", "nothing beyond the accounted buffers");
+        bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_headroom_mb; });
+        t.push_back(d);
+    }
+    {
         ParamDesc d = row("expert-host-buffer", "Experts in a device's host memory", G::Cache, L::Experimental,
                           "With a device expert cache over resident experts, keep a copy of the experts "
                           "in this device's own host memory (its backend's), which it uploads from faster where it "

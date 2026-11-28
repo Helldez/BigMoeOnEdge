@@ -886,9 +886,17 @@ uint64_t draft_device_bytes(
     const uint64_t blocks = c.spec.is_drafter() ? std::max<uint32_t>(1, m.drafter.n_block) : 1;
     const bool blocks_on_device = c.spec.head_in_model() || c.spec.draft_file_on_devices();
     const uint64_t kv = blocks_on_device && m.n_layer > 0 ? pl.device_context_bytes / m.n_layer * blocks : 0;
-    const uint64_t compute = pl.device_compute_per_token > 0 ? pl.device_compute_per_token * width
-                             : pl.compute_width > 0          ? pl.at_width(width).device_compute_bytes
-                                                             : pl.device_compute_bytes;
+    // Its own graph at its width: at least two rows of logits per position (the output and what the
+    // backend samples from), which the target's slope per token, spread over every layer of a wide graph,
+    // can price at ~0 (8 MiB at 32 positions on a rented 16 GB card, where llama.cpp reserved 36-62).
+    const uint64_t slope = pl.device_compute_per_token > 0 ? pl.device_compute_per_token * width
+                           : pl.compute_width > 0          ? pl.at_width(width).device_compute_bytes
+                                                           : pl.device_compute_bytes;
+    const uint64_t compute = std::max<uint64_t>(slope, 2ull * sizeof(float) * m.n_vocab * width);
+    // What a load measured the draft's context at on the device, where its blocks are, replaces both.
+    const double measured_mb = c.spec.is_mtp() ? m.knobs.head_context_mb : m.knobs.drafter_context_mb;
+    const uint64_t context =
+        blocks_on_device && measured_mb > 0.0 ? (uint64_t) (measured_mb * 1048576.0) : kv + compute;
     // The target's batch is its context (session_config_from: a prompt that fits prefills in one batch),
     // so this buffer grows with the context.
     const uint64_t layer_input = c.spec.is_drafter() ? (uint64_t) sizeof(float) * m.drafter.target_layers * m.n_embd *
@@ -901,7 +909,7 @@ uint64_t draft_device_bytes(
     // rows, and the next allocation on the card aborted the decode.
     const uint64_t hidden_rows =
         c.spec.is_mtp() ? (uint64_t) sizeof(float) * m.n_embd * ((uint64_t) std::max(1, c.n_ctx) + 1) : 0;
-    return weights + kv + compute + layer_input + hidden_rows;
+    return weights + context + layer_input + hidden_rows;
 }
 
 void choose_device_tier(Planning & s) {
@@ -949,7 +957,14 @@ void choose_device_tier(Planning & s) {
         !devices_share_host_memory(s.hw)
             ? std::min(tier.budget - projector, draft_device_bytes(s.p.config, m, pl, s.p.config.spec.draft_max, 0))
             : 0;
-    const uint64_t budget = tier.budget - projector - draft;
+    // What the device kept after a context was freed on an earlier load (its allocation pool), left free
+    // too: a later allocation of the run finds it missing otherwise (MeasuredKnobs::device_pool_residue_mb).
+    const uint64_t residue =
+        !devices_share_host_memory(s.hw) && m.knobs.device_pool_residue_mb > 0.0
+            ? std::min(tier.budget - projector - draft, (uint64_t) (m.knobs.device_pool_residue_mb * 1048576.0))
+            : 0;
+    if (residue > 0) s.p.config.moe.device_cache_headroom_mb = (int) mib(residue);
+    const uint64_t budget = tier.budget - projector - draft - residue;
     // What the budget holds beyond the fitter's experts, for the rationale.
     const uint64_t spare = tier.budget > on_devices ? tier.budget - on_devices : 0;
     if (budget == 0) return;
@@ -960,13 +975,20 @@ void choose_device_tier(Planning & s) {
             ? mib_s(budget) + " MiB (" + mib_s(on_devices) + " the capacity fitter gave " +
                   u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) + " layers' experts, " +
                   (projector > 0 ? "less the projector's " + mib_s(projector) + " MiB, " : "") +
-                  (draft > 0 ? "less the draft's " + mib_s(draft) + " MiB, " : "") + mib_s(spare) +
-                  " it left free under one more whole layer)"
+                  (draft > 0 ? "less the draft's " + mib_s(draft) + " MiB, " : "") +
+                  (residue > 0
+                       ? "less the " + mib_s(residue) + " MiB the device kept after a context on an earlier load, "
+                       : "") +
+                  mib_s(spare) + " it left free under one more whole layer)"
             : mib_s(budget) + " MiB (what every card can take its share of, by its layers, of the " +
                   mib_s(on_devices) + " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " +
                   u64s(s.n_moe_layer) + " layers' experts and what it left free" +
                   (projector > 0 ? ", less the projector's " + mib_s(projector) + " MiB" : "") +
-                  (draft > 0 ? ", less the draft's " + mib_s(draft) + " MiB" : "") + ")";
+                  (draft > 0 ? ", less the draft's " + mib_s(draft) + " MiB" : "") +
+                  (residue > 0
+                       ? ", less the " + mib_s(residue) + " MiB the device kept after a context on an earlier load"
+                       : "") +
+                  ")";
     std::string why;
     const ComputeDevice * dev = device_tier_device(s, why);
     // The host and the device on the same experiment: the model's own expert block where both were

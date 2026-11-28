@@ -1527,7 +1527,20 @@ is charged against the device expert cache (`draft_device_bytes`):
   device, F32, `n_embd × (n_batch + 1)` (`h_nextn_dev_alloc`), wherever the head is computed. On a rented
   16 GB card Qwen3.6-35B at a 16k context armed its head beside a 9842 MiB cache that left none of those
   128 MiB. llama.cpp fell back to host rows, and the next allocation on the card aborted the decode
-  inside the CUDA backend. Both the fallback and the abort are upstream's, so the plan leaves the room. The compute
+  inside the CUDA backend. Both the fallback and the abort are upstream's, so the plan leaves the room.
+  The draft's own compute is at least two rows of logits per position (`n_vocab`): the target's slope
+  per token priced the head's at ~8 MiB at 32 positions, where llama.cpp reserved 36-62. Where a load
+  measured the draft's context on the device (`MeasuredKnobs::head_context_mb`, `drafter_context_mb`,
+  read as the device's free memory before and after it opened), that replaces its KV and compute.
+
+**What the device keeps after a context.** The backend's allocation pool grows with the decodes a
+context runs and keeps what it took after the context is freed. On a rented 16 GB card the session's
+first context (the device answer check's) left ~300 MiB missing, and a cache sized from the fitter's free
+memory then left a draft's 17 MiB of KV short. The session reads the device's free memory before its
+first context and again once that context is freed, and keeps the difference
+(`MeasuredKnobs::device_pool_residue_mb`, the most any load found). The plan leaves that much free beside
+the cache (`device-cache-headroom-mb`). On the load that measures it first, the cache it opens leaves the
+part of it the plan did not. The compute
   is the slope times the width, without the target's intercept: that intercept belongs to the target's
   graph of every layer. On that card the target reserved 3035 MiB at 8192 positions and its DFlash
   drafter 32 MiB at 32.

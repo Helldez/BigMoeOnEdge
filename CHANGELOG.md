@@ -183,7 +183,12 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
   opens in the same ask as the target's, with the room for those rows checked beside it: a head that
   does not fit makes the cache give a quarter, as the target's own buffers do, and at the floors the
   open fails saying so. On that card `--mtp --draft 3`, with or without `--device-cache-mb 8192`,
-  failed to open the draft context beside a cache that had filled the card.
+  failed to open the draft context beside a cache that had filled the card. The head's compute is
+  priced at least at two rows of logits per position (it came to ~8 MiB against 36-62 reserved), or
+  at what a load measured its context at on the device. What the device keeps after the session's
+  first context is freed (its allocation pool, ~300 MiB on that card) is measured, kept per model and
+  machine (`device_pool_residue_mb`), and left free beside the cache (`--device-cache-headroom-mb`,
+  set by the plan); the load that first measures it leaves it from its own cache.
 
 ### Changed
 - **Smaller llama.cpp footprint for the device cache, the same behaviour.** The host address of device memory

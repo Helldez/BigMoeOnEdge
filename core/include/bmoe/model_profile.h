@@ -145,6 +145,7 @@ struct ModelProfile {
     // across a host/device boundary actually carries, so it is the shape the split probe measures
     // a crossing at. Zero when the file does not state it, and the probe then declines.
     uint32_t n_embd = 0;
+    uint32_t n_vocab = 0; // `tokenizer.ggml.tokens`' count: the width of a row of logits
 
     // How many expert tensors a layer has: three where gate/up/down are separate, two where gate
     // and up are fused. Read from which tensors the file actually carries, so a new fusion is a

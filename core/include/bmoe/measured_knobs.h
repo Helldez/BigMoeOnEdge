@@ -96,6 +96,19 @@ struct MeasuredKnobs {
     // drafter took 16-24 ms a token on the CPU, against 1-2 ms on a 24 GB card's device.
     double drafter_pass_device_s = 0.0, drafter_pass_host_s = 0.0;
     int drafter_pass_device_draft = 0, drafter_pass_host_draft = 0;
+    // What a draft's own context took on the device as a load opened it there, in MiB (its KV, its
+    // compute and output buffers, read as the device's free memory before and after): the head's in the
+    // model, and a draft model's on the device; 0 where unmeasured. The plan charges it in place of its
+    // derivation (draft_device_bytes): the head's compute priced off the target's slope came to ~0 at its
+    // width on a rented 16 GB card, where llama.cpp reserved 36-62 MiB for it.
+    double head_context_mb = 0.0, drafter_context_mb = 0.0;
+    // What the device the expert cache is on kept after a context was freed, beyond nothing, in MiB: its
+    // free memory before the session's first context and after that context went, -1 where unmeasured.
+    // The backend's allocation pool grows with the decodes the first context runs (the device answer
+    // check's) and keeps what it took: on a rented 16 GB card ~300 MiB, which a cache sized from the
+    // fitter's free memory then left a draft's 17 MiB short of. The plan leaves that much free
+    // (RunConfig's device_cache_headroom_mb).
+    double device_pool_residue_mb = -1.0;
 
     // The graph width, decided across loads where a wide graph's compute buffers take device memory
     // the experts would use (planner.cpp, choose_graph_width). A wide graph prefills a long prompt in
@@ -272,7 +285,8 @@ struct MeasuredKnobs {
                (no_shared_device_prompt_tps > 0.0) + (shared_device_unviable > 0) + (no_shared_device_unviable > 0) +
                (spec_tps > 0.0) + (no_spec_tps > 0.0) + (spec_unviable > 0) + (no_spec_unviable > 0) +
                (drafter_tps > 0.0) + (drafter_unviable > 0) + (drafter_pass_device_s > 0.0) +
-               (drafter_pass_host_s > 0.0) + (int) prefill.size() + (int) device_answers.size();
+               (drafter_pass_host_s > 0.0) + (head_context_mb > 0.0) + (drafter_context_mb > 0.0) +
+               (device_pool_residue_mb >= 0.0) + (int) prefill.size() + (int) device_answers.size();
     }
 };
 

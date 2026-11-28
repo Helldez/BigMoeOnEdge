@@ -101,6 +101,12 @@ struct MoeStreamConfig {
     // its slots from where the streamer put it. On a device that shares the host's memory the upload
     // is a copy within one pool; elsewhere it crosses the device's link. See docs/backends.md.
     int device_cache_mb = 0;
+    // What that cache leaves free on its device beyond every buffer a context accounts for, in MiB: the
+    // memory the backend keeps after a context is freed (its allocation pool), which a later allocation
+    // of the run then finds missing. Set by the plan from what an earlier load measured
+    // (MeasuredKnobs::device_pool_residue_mb); where the session measures more on this load it leaves
+    // the difference too. 0 leaves nothing beyond the accounted buffers.
+    int device_cache_headroom_mb = 0;
     // Where that cache's misses are uploaded FROM, for experts resident on the host: a copy of them in
     // a buffer of the device's own host buffer type (ggml_backend_dev_host_buffer_type) instead of the
     // file's mapping, the same bytes in the same layout, the expert tensors pointed at it as the

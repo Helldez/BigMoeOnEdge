@@ -212,6 +212,17 @@ std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
             out += std::string(" drafter_accept=") + num;
             out += " drafter_draft=" + std::to_string(r.drafter_draft);
         }
+        // What a draft's context and the pool took on the device: later keys, written once measured.
+        if (r.head_context_mb > 0.0 || r.drafter_context_mb > 0.0) {
+            std::snprintf(num, sizeof(num), "%.2f", r.head_context_mb);
+            out += std::string(" head_context_mb=") + num;
+            std::snprintf(num, sizeof(num), "%.2f", r.drafter_context_mb);
+            out += std::string(" drafter_context_mb=") + num;
+        }
+        if (r.device_pool_residue_mb >= 0.0) {
+            std::snprintf(num, sizeof(num), "%.2f", r.device_pool_residue_mb);
+            out += std::string(" device_pool_residue_mb=") + num;
+        }
         // The draft model's pass by its home: later keys, written once one is measured.
         if (r.drafter_pass_device_s > 0.0 || r.drafter_pass_host_s > 0.0) {
             std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_device_s);
@@ -348,6 +359,12 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
                 ok = as_int(r.spec_draft);
             else if (k == "drafter_draft")
                 ok = as_int(r.drafter_draft);
+            else if (k == "head_context_mb")
+                ok = as_double(r.head_context_mb);
+            else if (k == "drafter_context_mb")
+                ok = as_double(r.drafter_context_mb);
+            else if (k == "device_pool_residue_mb")
+                ok = as_double(r.device_pool_residue_mb);
             else if (k == "drafter_pass_device_s")
                 ok = as_double(r.drafter_pass_device_s);
             else if (k == "drafter_pass_device_draft")
@@ -430,7 +447,8 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             !(r.drafter_accept >= 0.0 && r.drafter_accept <= 1.0) || r.spec_draft < 0 ||
             r.spec_draft > SpecConfig::draft_max_limit || r.drafter_draft < 0 ||
             r.drafter_draft > SpecConfig::draft_max_limit || !(r.drafter_pass_device_s >= 0.0) ||
-            !(r.drafter_pass_host_s >= 0.0) || r.drafter_pass_device_draft < 0 ||
+            !(r.drafter_pass_host_s >= 0.0) || !(r.head_context_mb >= 0.0) || !(r.drafter_context_mb >= 0.0) ||
+            !(r.device_pool_residue_mb >= -1.0) || r.drafter_pass_device_draft < 0 ||
             r.drafter_pass_device_draft > SpecConfig::draft_max_limit || r.drafter_pass_host_draft < 0 ||
             r.drafter_pass_host_draft > SpecConfig::draft_max_limit) {
             error = "line " + std::to_string(n) + ": a value out of range";
@@ -494,6 +512,12 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
                 r.drafter_accept = rec.drafter_accept;
                 r.drafter_draft = rec.drafter_draft;
             }
+            if (rec.head_context_mb > 0.0) r.head_context_mb = rec.head_context_mb;
+            if (rec.drafter_context_mb > 0.0) r.drafter_context_mb = rec.drafter_context_mb;
+            // The most a load found kept: a load whose first context ran fewer decodes grows the pool less,
+            // and the margin is for the run that grows it most.
+            if (rec.device_pool_residue_mb >= 0.0)
+                r.device_pool_residue_mb = std::max(r.device_pool_residue_mb, rec.device_pool_residue_mb);
             if (rec.drafter_pass_device_s > 0.0) {
                 r.drafter_pass_device_s = rec.drafter_pass_device_s;
                 r.drafter_pass_device_draft = rec.drafter_pass_device_draft;

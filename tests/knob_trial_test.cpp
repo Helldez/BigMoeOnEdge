@@ -535,6 +535,25 @@ int main() {
                       std::fabs(drafter_pass(mback[0], false, 5) - 0.020) < 1e-9 &&
                       std::fabs(drafter_pass(mback[0], true, 5) - 0.0015) < 1e-9,
                   "record: a draft model's pass on each home reads back, the later home merged beside the other");
+            // A draft's context and the device's pool residue, as loads measured them: read back, the
+            // residue merged as the most any load found.
+            MeasuredKnobs ctx_rec;
+            ctx_rec.hardware = a.hardware;
+            ctx_rec.engine = a.engine;
+            check(ctx_rec.device_pool_residue_mb < 0.0 && ctx_rec.verdicts() == 0, "record: no residue measured");
+            ctx_rec.head_context_mb = 62.0;
+            ctx_rec.device_pool_residue_mb = 300.0;
+            check(ctx_rec.verdicts() == 2, "record: a draft's context and the pool residue count");
+            keep_measured_knobs(kept, ctx_rec);
+            MeasuredKnobs less = ctx_rec;
+            less.head_context_mb = 0.0;
+            less.device_pool_residue_mb = 40.0;
+            keep_measured_knobs(kept, less);
+            mback.clear();
+            check(parse_measured_knobs(format_measured_knobs({kept[0]}), mback, err) && mback.size() == 1 &&
+                      std::fabs(mback[0].head_context_mb - 62.0) < 1e-6 &&
+                      std::fabs(mback[0].device_pool_residue_mb - 300.0) < 1e-6 && mback[0].drafter_context_mb == 0.0,
+                  "record: the head's context reads back, and the residue keeps the most a load found");
         }
         // The shared-memory device's prompt rates, as the load that compared the answers timed them: read
         // back as written, counted, merged beside the decode rates, and absent from an earlier record.

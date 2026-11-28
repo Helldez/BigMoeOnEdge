@@ -379,6 +379,9 @@ struct Session::Impl {
         double mix_gen = 0.0, mix_wide = 0.0, host_wide_tokens = 0.0, host_wide_seconds = 0.0;
         // The draft model's drafting over this load's turns: seconds, and the verify steps they drafted for.
         double draft_pass_seconds = 0.0, draft_pass_steps = 0.0;
+        // The device's free memory before the session's first context, and what a freed context left
+        // missing from it (MeasuredKnobs::device_pool_residue_mb); negative where not read.
+        int64_t pool_base_free = -1, pool_residue = -1;
         // What this load decoded over every turn, and the seconds it took: the rate of the side it
         // serves, once the probe has timed its windows (note_request_mix).
         double served_tokens = 0.0, served_seconds = 0.0;
@@ -1562,6 +1565,28 @@ bool Session::Impl::create_contexts(Opening & o) {
     bool draft_refused = false; // the last ask opened the target and not its draft
     const uint64_t driver_rows = draft_driver_device_bytes(o, cparams.n_batch);
     ggml_backend_dev_t rows_dev = driver_rows > 0 ? draft_rows_device(cfg) : nullptr;
+    // The device's free memory before the session's first context (arm_device_cache reads what the
+    // context, freed, left missing from it); the cache leaves what this load measured missing beyond the
+    // headroom its plan already left.
+    ggml_backend_dev_t cache_dev = draft_rows_device(cfg);
+    if (trials.pool_base_free < 0 && cache_dev && !ctx) {
+        size_t free_b = 0, total_b = 0;
+        ggml_backend_dev_memory(cache_dev, &free_b, &total_b);
+        trials.pool_base_free = (int64_t) free_b;
+    }
+    if (device_cache_armed && trials.pool_residue > 0) {
+        const uint64_t planned = (uint64_t) std::max(0, cfg.moe.device_cache_headroom_mb) << 20;
+        const uint64_t extra = (uint64_t) trials.pool_residue > planned ? (uint64_t) trials.pool_residue - planned : 0;
+        if (extra > 0 && first.cache_bytes > floors.cache_bytes) {
+            const size_t was = first.cache_bytes;
+            first.cache_bytes =
+                std::max<size_t>(floors.cache_bytes, first.cache_bytes - std::min<size_t>(first.cache_bytes, extra));
+            log_printf(LogLevel::Info,
+                       "device expert cache: %zu MiB, %zu MiB less than planned for what the device kept after "
+                       "the first context",
+                       first.cache_bytes >> 20, (was - first.cache_bytes) >> 20);
+        }
+    }
     const detail::ContextOpened opened = detail::open_with_fallbacks(
         first, floors,
         [&](const detail::ContextAsk & a) {
@@ -1575,10 +1600,18 @@ bool Session::Impl::create_contexts(Opening & o) {
             draft_refused = false;
             // dt:open.ctx.mtp
             if (!c || !cfg.spec.uses_driver()) return c != nullptr;
+            size_t before_b = 0, free_b = 0, total_b = 0;
+            if (rows_dev) ggml_backend_dev_memory(rows_dev, &before_b, &total_b);
             dc = open_draft_context(c, cparams);
-            size_t free_b = 0, total_b = 0;
             if (dc && rows_dev) ggml_backend_dev_memory(rows_dev, &free_b, &total_b);
-            if (dc && (!rows_dev || free_b >= driver_rows)) return true;
+            if (dc && (!rows_dev || free_b >= driver_rows)) {
+                // What the draft's context took there, where its blocks are: what the plan charges next.
+                const bool blocks_on_device = cfg.spec.head_in_model() || cfg.spec.draft_file_on_devices();
+                if (rows_dev && blocks_on_device && before_b > free_b)
+                    (cfg.spec.is_mtp() ? trials.result.head_context_mb : trials.result.drafter_context_mb) =
+                        (double) (before_b - free_b) / 1048576.0;
+                return true;
+            }
             log_printf(LogLevel::Warn, "the %s draft did not fit beside the context%s", draft_kind.name().c_str(),
                        dc ? (": " + std::to_string(free_b >> 20) + " MiB free on " + ggml_backend_dev_name(rows_dev) +
                              " for the " + std::to_string(driver_rows >> 20) + " MiB of the target's rows it reads")
@@ -2071,6 +2104,18 @@ bool Session::Impl::arm_device_cache(Opening & o) {
     ctx_dft.reset();
     cache_fill.reset();
     ctx.reset();
+    // What the first context left on the device once it is gone: the backend's pool, grown by the decodes
+    // it ran (the device answer check's), keeps what it took. Read here, where nothing the session made
+    // is on the device beyond the model, and kept for the plans after; this load's cache leaves it too.
+    if (trials.pool_base_free >= 0)
+        if (ggml_backend_dev_t dev = draft_rows_device(cfg)) {
+            size_t free_b = 0, total_b = 0;
+            ggml_backend_dev_memory(dev, &free_b, &total_b);
+            trials.pool_residue = std::max<int64_t>(0, trials.pool_base_free - (int64_t) free_b);
+            trials.result.device_pool_residue_mb = (double) trials.pool_residue / 1048576.0;
+            log_printf(LogLevel::Info, "device memory: %s kept %.0f MiB after the first context was freed",
+                       ggml_backend_dev_name(dev), trials.result.device_pool_residue_mb);
+        }
     device_cache_armed = true;
     if (!create_contexts(o)) return false;
     install_abort_callback();

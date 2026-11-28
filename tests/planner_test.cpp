@@ -5608,6 +5608,40 @@ int main() {
                   "128 MiB of rows before it is sized",
                   std::to_string(gave >> 20) + " MiB given, " + std::to_string((charge + rows) >> 20) + " MiB wanted");
         }
+        // What the device kept after an earlier load's first context was freed (its allocation pool) is left
+        // free beside the cache too, and the session told how much the plan left (device_cache_headroom_mb).
+        {
+            ModelProfile kept = no_head;
+            kept.knobs.device_pool_residue_mb = 300.0;
+            const Plan q = plan_run(base_cfg(), card, kept, busy, keep, PlannerPolicy::defaults());
+            check(q.config.moe.device_cache_mb == whole - 300 && q.config.moe.device_cache_headroom_mb == 300,
+                  "device cache: what the device kept after a context on an earlier load is left free",
+                  std::to_string(q.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole) + ", headroom " +
+                      std::to_string(q.config.moe.device_cache_headroom_mb));
+            const Plan none = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
+            check(none.config.moe.device_cache_headroom_mb == 0, "device cache: nothing measured, no headroom");
+        }
+        // The head's compute at its width: at least two rows of logits per position, where the target's
+        // slope prices it below that; and what a load measured its context at, where one did.
+        {
+            ModelProfile vocab = block;
+            vocab.n_vocab = 248320;
+            const Plan q = plan_run(base_cfg(), card, vocab, busy, keep, PlannerPolicy::defaults());
+            const uint64_t floor = 2ull * 4 * 248320 * width;
+            const uint64_t slope = busy.device_compute_per_token * width;
+            const uint64_t want = charge - slope + std::max(slope, floor);
+            check(q.config.spec.is_mtp() && near(shrunk_by(q), want),
+                  "draft on a card: the head's compute is at least two rows of logits per position",
+                  std::to_string(shrunk_by(q) >> 20) + " MiB given, " + std::to_string(want >> 20) + " wanted");
+            ModelProfile measured = vocab;
+            measured.knobs.head_context_mb = 62.0;
+            const Plan mq = plan_run(base_cfg(), card, measured, busy, keep, PlannerPolicy::defaults());
+            const uint64_t kv = busy.device_context_bytes / model.n_layer;
+            const uint64_t mwant = want - kv - std::max(slope, floor) + 62 * MiB;
+            check(mq.config.spec.is_mtp() && near(shrunk_by(mq), mwant),
+                  "draft on a card: the head's context as a load measured it replaces its KV and compute",
+                  std::to_string(shrunk_by(mq) >> 20) + " MiB given, " + std::to_string(mwant >> 20) + " wanted");
+        }
         // A drafter's context as the front-end that opens one states it, in place of the derivation.
         {
             ModelProfile stated = block;
