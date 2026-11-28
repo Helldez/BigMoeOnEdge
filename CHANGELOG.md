@@ -101,7 +101,11 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
   Unified-memory devices are unchanged. The head's charge also includes the rows of the target's hidden
   states it reads, which llama.cpp keeps on the target's output device (`n_embd × (n_batch + 1)` F32,
   128 MiB for Qwen3.6-35B at a 16k context). On a rented 16 GB card the plan armed the head beside a
-  9842 MiB cache that left none of them, and the decode aborted on the card.
+  9842 MiB cache that left none of them, and the decode aborted on the card. The head's context now
+  opens in the same ask as the target's, with the room for those rows checked beside it: a head that
+  does not fit makes the cache give a quarter, as the target's own buffers do, and at the floors the
+  open fails saying so. On that card `--mtp --draft 3`, with or without `--device-cache-mb 8192`,
+  failed to open the draft context beside a cache that had filled the card.
 
 ### Changed
 - **Smaller llama.cpp footprint for the device cache, the same behaviour.** The host address of device memory

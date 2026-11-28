@@ -1501,9 +1501,14 @@ flowchart TD
 #### `open.ctx.mtp` — The MTP draft context
 - parent: —
 - code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
-- condition: `if (cfg.spec.is_mtp()) {`
+- condition: `if (!c || !cfg.spec.is_mtp()) return c != nullptr;`
 - An MTP context of at least `draft_max + 1` width. A separate head file has no eval callback, so it
   is not streamed. A head inside the model streams with it.
+- Opened in the same ask as the target (`open_with_fallbacks`), with the room the speculative driver then
+  takes on the target's output device checked beside it (the MTP head's hidden-state rows,
+  `draft_driver_device_bytes`). A draft that does not fit is a refused ask: the
+  cache gives a quarter, then the V cache and the graph are asked, and at their floors the open fails
+  saying so.
 
 #### `open.answer-check` — Compare the device's answers with the cores'
 - parent: —
