@@ -45,6 +45,8 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
     drafts with a draft model keeps it, by its home and width. Until then the pass is priced at least
     as computing the block it drafts at the processor's wide rate, never by its weights alone. That
     card's plan had priced the host pass 1.47 ms above the device's, and it took 16-24 ms a token.
+    A host pass with neither a measurement nor a wide rate is not weighed: the draft goes on the
+    fastest device that holds it, and the host is a measured choice only.
   - **`--mtp-p-min`** applies to a draft model too: it is the draft's own confidence floor.
   - **What is proven, and what is not:** a new test (`drafter_session`) runs a streamed session over
     the tiny MoE fixture with a tiny drafter generated for it, through draft, verify and rollback

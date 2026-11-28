@@ -4879,18 +4879,20 @@ std::vector<const ComputeDevice *> draft_devices(const HardwareProfile & hw) {
 // computing them once per position of the block it drafts (1 + draft), at the rate it applies them
 // many tokens wide. Its weights alone are no price for the host: on a rented 16 GB card the plan priced
 // a 345 MiB DFlash drafter's pass there 1.47 ms below the device's, and it took 16-24 ms a token on the
-// CPU against 1-2 ms on a 24 GB card's device. `measured` says which.
+// CPU against 1-2 ms on a 24 GB card's device. `known` says whether the pass is measured or priced by its
+// compute; the host's, priced by its weights alone, is not known, and then a device that holds the draft
+// takes it (the drafter goes on the fastest device; the host is a measured choice only).
 double draft_pass_seconds(const HardwareProfile & hw,
                           const ModelProfile & m,
                           const SpecConfig & spec,
                           const ComputeDevice * dev,
                           uint64_t weights,
                           int draft,
-                          bool * measured = nullptr) {
-    if (measured) *measured = false;
+                          bool * known = nullptr) {
+    if (known) *known = false;
     if (spec.is_drafter())
         if (const double t = drafter_pass(m.knobs, dev != nullptr, draft); t > 0.0) {
-            if (measured) *measured = true;
+            if (known) *known = true;
             return t;
         }
     constexpr double gib = 1024.0 * 1024.0 * 1024.0;
@@ -4906,6 +4908,7 @@ double draft_pass_seconds(const HardwareProfile & hw,
     const double wide = dev ? dev->wide_matmul_gibs : hw.host_wide_matmul_gibs;
     const double read_s = read > 0.0 ? (double) weights / (read * gib) : 0.0;
     const double compute_s = wide > 0.0 ? (double) weights * (double) (1 + std::max(1, draft)) / (wide * gib) : 0.0;
+    if (known) *known = dev != nullptr || compute_s > 0.0;
     return std::max(read_s, compute_s);
 }
 
@@ -4994,8 +4997,8 @@ void place_draft_file(Planning & s) {
     constexpr double gib = 1024.0 * 1024.0 * 1024.0;
     const int draft = std::max(1, c.spec.draft_max);
     const uint32_t width = (uint32_t) (1 + draft);
-    bool host_measured = false;
-    const double host_s = draft_pass_seconds(s.hw, m, c.spec, nullptr, weights, draft, &host_measured);
+    bool host_known = false;
+    const double host_s = draft_pass_seconds(s.hw, m, c.spec, nullptr, weights, draft, &host_known);
     const auto pass_of = [&](const ComputeDevice & d) {
         return draft_pass_seconds(s.hw, m, c.spec, &d, weights, draft);
     };
@@ -5043,7 +5046,12 @@ void place_draft_file(Planning & s) {
                                                " more at the cache that is left (this model's routing record)"
                                          : "with no routing record to price the cache it takes, it goes where it is "
                                            "computed fastest";
-        if (priced && host_s - pass_of(d) <= loss)
+        const std::string unknown = host_known
+                                        ? std::string()
+                                        : "; its pass on the host is not measured here and has no wide rate to be "
+                                          "priced by, so it goes on the fastest device, and the host is weighed "
+                                          "once a load has timed it there";
+        if (priced && host_known && host_s - pass_of(d) <= loss)
             return on_host("on " + d.name + " its " + mib_s(lent) + " MiB would come out of the device expert cache: " +
                            price + ", past the " + ms(host_s - pass_of(d)) + " the faster pass saves");
         c.moe.device_cache_mb = (int) mib(cache - lent);
@@ -5053,7 +5061,8 @@ void place_draft_file(Planning & s) {
                 x.reason += "; " + mib_s(lent) + " MiB of it go to the " + what + ", computed on " + d.name;
             }
         return place(d, weights,
-                     "its " + mib_s(lent) + " MiB come out of the cache's " + mib_s(cache) + " MiB; " + price);
+                     "its " + mib_s(lent) + " MiB come out of the cache's " + mib_s(cache) + " MiB; " + price +
+                         unknown);
     }
 
     // Beside the fitter's layers, or a model held whole there. The fitter fitted the draft's context on the
@@ -5135,7 +5144,7 @@ void place_draft_file(Planning & s) {
         for (const Option & o : options)
             if (!best || o.cost < best->cost) best = &o;
     if (!best) return on_host(short_of.empty() ? "no device has room for it beside the plan" : short_of);
-    if (!best->moved.empty() && best->cost >= host_s)
+    if (!best->moved.empty() && host_known && best->cost >= host_s)
         return on_host("on " + best->dev->name + " " + best->room + ", and that and its pass, " + ms(best->cost) +
                        ", are no faster than its pass on the host, " + ms(host_s));
     for (uint32_t il : best->moved) {
@@ -5250,8 +5259,19 @@ void choose_spec(Plan & p,
             homes = {1, 0};
         else if (drafter && !req.is_pinned("drafter-on-devices"))
             homes = {0};
-        for (int d : widths)
+        for (int d : widths) {
+            // The card holds it beside the cache at this width: the host is weighed only on a pass it can
+            // price from a measurement or its compute (draft_pass_seconds), never on its weights alone.
+            bool on_card = false;
             for (int home : homes) {
+                if (home == 0 && on_card) {
+                    SpecConfig host = c.spec;
+                    host.source = DraftSource::drafter;
+                    host.drafter_on_devices = false;
+                    bool known = false;
+                    draft_pass_seconds(hw, m, host, nullptr, m.drafter.bytes, d, &known);
+                    if (!known) continue;
+                }
                 Armed a{o, c, 0, "", d, 0.0, nullptr};
                 a.config.spec.source = o.source;
                 a.config.spec.draft_max = d;
@@ -5288,6 +5308,7 @@ void choose_spec(Plan & p,
                     a.lent = std::min(cache, context + weights);
                     if (cache - a.lent < std::max<uint64_t>(m.token_cycle_bytes, 1)) continue; // no room for both
                     a.config.moe.device_cache_mb = (int) mib(cache - a.lent);
+                    if (home == 1) on_card = true;
                 }
                 const uint64_t at_cache = at.held_whole ? 0 : (uint64_t) a.config.moe.device_cache_mb << 20;
                 const double verify_s = at.ok ? step_seconds(at, m, (uint32_t) (1 + d), at_cache) : -1.0;
@@ -5319,6 +5340,7 @@ void choose_spec(Plan & p,
                     have = true;
                 }
             }
+        }
         if (!have) continue;
         // A draft the price puts inside the margin over no draft is not worth a load to time; one a
         // load measured is weighed on its measurement.

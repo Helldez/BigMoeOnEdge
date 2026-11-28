@@ -4174,8 +4174,10 @@ int main() {
                 r16.devices[0].dense_gibs = 881.0;
                 const Plan by_weights = plan_run(cfg, r16, rec, unseen, PlanRequest{}, PlannerPolicy::defaults());
                 hd = find(by_weights, "drafter-on-devices");
-                check(hd && hd->value == "false",
-                      "draft home, the 16 GB card's case priced by its weights alone: the host (the old price)",
+                check(hd && hd->value == "true" && by_weights.config.spec.drafter_on_devices &&
+                          loads_on(by_weights.config) != 0 && hd->reason.find("not measured") != std::string::npos,
+                      "draft home, the 16 GB card's case with no host wide rate and no measurement: on the card "
+                      "(the host is a measured choice only)",
                       hd ? hd->reason : "no decision");
                 r16.host_wide_matmul_gibs = 100.0; // 345 MiB over 6 positions: ~20 ms on the host
                 r16.devices[0].wide_matmul_gibs = 2000.0;
@@ -4225,7 +4227,9 @@ int main() {
             steep.curve.measured = true;
             steep.curve.points = {{0, 0.0}, {8 * GiB, 0.0}, {9 * GiB, 0.99}};
             drafted.verify_curves = {steep};
-            const Plan lose = plan_run(cfg, card, drafted, half, PlanRequest{}, PlannerPolicy::defaults());
+            ModelProfile timed_host = drafted; // the host's pass measured: the host is a choice it can make
+            record_drafter_pass(false, cfg.spec.draft_max, 0.030, timed_host.knobs);
+            const Plan lose = plan_run(cfg, card, timed_host, half, PlanRequest{}, PlannerPolicy::defaults());
             const Decision * hd = find(lose, "drafter-on-devices");
             check(hd && hd->value == "false" && !lose.config.spec.drafter_on_devices &&
                       lose.config.moe.device_cache_mb == (int) (9 * 1024),
@@ -4313,7 +4317,9 @@ int main() {
             even.host_expert_gibs = 20.0;
             even.devices[0].dense_gibs = 881.0;
             even.devices[0].expert_gibs = 881.0;
-            const Plan kept = plan_run(cfg, even, drafted, full, PlanRequest{}, PlannerPolicy::defaults());
+            ModelProfile host_timed = drafted; // measured on the host at what its weights price it at
+            record_drafter_pass(false, cfg.spec.draft_max, 0.00118, host_timed.knobs);
+            const Plan kept = plan_run(cfg, even, host_timed, full, PlanRequest{}, PlannerPolicy::defaults());
             hd = find(kept, "drafter-on-devices");
             check(kept.config.moe.device_cache_mb == 0 && hd && hd->value == "false" &&
                       !kept.config.spec.drafter_on_devices && kept.config.buft_overrides.size() == 24,

@@ -902,7 +902,8 @@ flowchart TD
   rates, `dense_rates`), fastest first; a pinned `draft-device` is the only one.
 - The pass on each home (`draft_pass_seconds`): what a load that drafted there measured at this width
   (`MeasuredKnobs::drafter_pass_*`), else the slower of reading its weights one token wide and
-  computing the block (`1 + draft` positions) at the processor's wide rate.
+  computing the block (`1 + draft` positions) at the processor's wide rate. A host pass with neither
+  → not weighed: the fastest device that holds the draft takes it.
 - Beside a device expert cache: the cache gives the weights and the draft's KV (on several cards, by
   that card's share) and keeps one token cycle. With a routing record, the verify at the cache that is
   left is priced against the faster pass, and where it costs more → the host. Without one → the device.

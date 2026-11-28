@@ -1564,7 +1564,10 @@ block it drafts (`1 + draft`), at the rate it applies them many tokens wide (`wi
 `host_wide_matmul_gibs`). The weights alone are no price for the host. On a rented 16 GB card the plan
 priced a 345 MiB DFlash drafter's host pass at 1.47 ms more than the device's, against the 4.86 ms a
 verify would lose at the cache that is left. So it kept the drafter on the host, where drafting took
-16-24 ms a token; on a 24 GB card's device the same drafter took 1-2 ms.
+16-24 ms a token; on a 24 GB card's device the same drafter took 1-2 ms. A host pass with neither a
+measurement nor a wide rate to be priced by is not weighed at all: the drafter goes on the fastest
+device that holds it, beside the plan or in room the cache or the layers give. The host is then a
+measured choice only, made once a load has timed it there.
 - **Beside a device expert cache.** The cache gives the weights and the draft's KV; on several cards it gives them by that
   card's share of it, since llama.cpp splits the cache by layers. With a routing record, the verify of
   `1 + draft` positions is replayed at the cache with and without those bytes. Where it costs more than
