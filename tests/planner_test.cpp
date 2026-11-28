@@ -4204,6 +4204,37 @@ int main() {
                 check(hd && hd->value == "true" && slow_host.config.spec.drafter_on_devices,
                       "draft home, a host pass measured at 20 ms: on the card, whatever the price said",
                       hd ? hd->reason : "no decision");
+
+                // A rented 8 GB card (Flash-Next, a 345 MiB DFlash drafter typed): the fitter gives the card no
+                // layer's experts, and the cache is the 2 GiB it leaves free. The draft's old charge (its whole
+                // context and its weights) left the tier nothing, and the plan fell to the fitter's placement with
+                // the experts read from the mapping, at half the decode without the drafter. What the card holds
+                // for the draft whatever its home comes out of the cache, and the cache stays.
+                {
+                    HardwareProfile r8 = card;
+                    r8.devices[0].memory_total = 8 * GiB;
+                    r8.devices[0].memory_free = 7 * GiB;
+                    Placement eight = unseen;
+                    eight.host_expert_layers.clear();
+                    for (uint32_t il = 0; il < model.n_layer; ++il)
+                        eight.host_expert_layers.push_back(il);
+                    eight.override_patterns = eight.all_expert_patterns;
+                    eight.device_bytes = 3 * GiB + 300 * MiB;
+                    eight.device_spare = {{gpu.name, 2 * GiB}};
+                    RunConfig plain = cfg;
+                    plain.spec = SpecConfig{};
+                    const Plan none = plan_run(plain, r8, fn, eight, PlanRequest{}, PlannerPolicy::defaults());
+                    const Plan typed = plan_run(cfg, r8, fn, eight, PlanRequest{}, PlannerPolicy::defaults());
+                    hd = find(typed, "drafter-on-devices");
+                    check(
+                        none.config.moe.device_cache_mb > 0 && typed.config.moe.device_cache_mb > 0 &&
+                            typed.config.moe.device_cache_mb < none.config.moe.device_cache_mb && hd,
+                        "draft home, an 8 GB card with a drafter typed: the device cache stays, the drafter seated or "
+                        "declined beside it",
+                        std::to_string(none.config.moe.device_cache_mb) + " -> " +
+                            std::to_string(typed.config.moe.device_cache_mb) + " MiB, " +
+                            (hd ? hd->reason : "no decision"));
+                }
             }
         }
 

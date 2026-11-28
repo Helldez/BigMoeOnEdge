@@ -39,7 +39,9 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
     draft context's compute buffer and the target's layer input. Its weights and KV come out of the
     cache only where it goes on the device, and its compute is its own graph's, not the target's at its
     width. On a rented 16 GB card the plan had taken all of it from the cache (6830 to 5226 MiB) for a
-    DFlash drafter it then left on the host. The log says where a draft file was loaded. A device with
+    DFlash drafter it then left on the host. On a rented 8 GB card the same charge left the 2 GiB
+    cache nothing, and the plan fell back to reading the experts from the mapping: 10.3 tok/s drafting,
+    against 22.4 without the drafter. The log says where a draft file was loaded. A device with
     room beside the plan takes the draft unpriced. Where the room comes out of the cache or the
     fitter's layers, the draft's pass on each home is the one a load measured there: any load that
     drafts with a draft model keeps it, by its home and width. Until then the pass is priced at least
