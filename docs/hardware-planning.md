@@ -1477,7 +1477,13 @@ is charged against the device expert cache (`draft_device_bytes`):
 - **context:** what the front-end that opens the draft states (`ModelProfile::draft_context_bytes`), or
   else one block's share of the target's KV on the devices plus the target's compute buffer moved to the
   draft's width (`1 + draft`, at least the width a draft context is reserved at) along the fitter's
-  measured slope.
+  measured slope;
+- **hidden-state rows:** the head reads the target's hidden states from rows llama.cpp keeps on the
+  target's output device, F32, `n_embd × (n_batch + 1)` (`h_nextn_dev_alloc`), the session's batch being
+  its context. On a rented 16 GB card Qwen3.6-35B at a 16k context armed its head beside a 9842 MiB cache
+  that left none of those 128 MiB. llama.cpp fell back to host rows, and the next allocation on the card
+  aborted the decode inside the CUDA backend. Both the fallback and the abort are upstream's, so the plan
+  leaves the room.
 
 A draft typed by hand is charged before the cache is sized. One the plan arms takes its bytes from the
 cache, and is not armed where what is left would not hold a verify. The side timed without a draft keeps

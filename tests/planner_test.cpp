@@ -5212,6 +5212,25 @@ int main() {
                   "draft on a card, typed by hand: the cache shrinks by the draft's bytes",
                   std::to_string(q.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole));
         }
+        // The head reads the target's hidden states from rows the target keeps on its output device, F32,
+        // n_embd x (batch + 1), the batch being the context (llama.cpp's h_nextn_dev_alloc). On a rented
+        // 16 GB card Qwen3.6-35B at a 16k context armed its head beside a 9842 MiB cache that left none of
+        // those 128 MiB: the buffer fell back to the host and the next allocation aborted the decode.
+        {
+            ModelProfile wide = block;
+            wide.n_embd = 2048;
+            RunConfig long_ctx = base_cfg();
+            long_ctx.n_ctx = 16384;
+            const Plan bare16 = plan_run(long_ctx, card, ModelProfile(no_head), busy, keep, PlannerPolicy::defaults());
+            const Plan armed16 = plan_run(long_ctx, card, wide, busy, keep, PlannerPolicy::defaults());
+            const uint64_t rows = 4ull * 2048 * (16384 + 1);
+            const uint64_t gave = (uint64_t) (bare16.config.moe.device_cache_mb - armed16.config.moe.device_cache_mb)
+                                  << 20;
+            check(armed16.config.spec.is_mtp() && rows >> 20 == 128 && near(gave, charge + rows),
+                  "draft on a card, the head at a 16k context: the cache also gives the 128 MiB of hidden-state "
+                  "rows the target keeps for it",
+                  std::to_string(gave >> 20) + " MiB given, " + std::to_string((charge + rows) >> 20) + " MiB wanted");
+        }
         // A drafter's context as the front-end that opens one states it, in place of the derivation.
         {
             ModelProfile stated = block;

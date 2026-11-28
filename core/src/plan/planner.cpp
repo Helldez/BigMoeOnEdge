@@ -833,7 +833,12 @@ DraftSource draft_source(const ModelProfile & m) {
 // drafter's file. The context is what a front-end that opens a drafter states, or else derived from the
 // target's placement: one block's share of the target's KV on the devices, and the target's compute
 // buffer moved to the draft's width along the fitter's measured slope (Placement::at_width), at least
-// the width a draft context is reserved at. 0 where no draft is armed.
+// the width a draft context is reserved at. Beside those, the rows of the target's hidden states the head
+// reads, which the target keeps on its output device whatever the head's home: F32, one row of the model's
+// width per batch row and per sequence (llama.cpp's h_nextn_dev_alloc, n_embd_out x (n_batch + n_seq_max)),
+// the batch being the context. On a rented 16 GB card a 9842 MiB cache left no room for its 128 MiB beside
+// Qwen3.6-35B at a 16k context: llama.cpp fell back to host rows, and the next allocation on the card
+// aborted the decode. 0 where no draft is armed.
 uint64_t draft_device_bytes(const RunConfig & c, const ModelProfile & m, const Placement & pl, int draft) {
     if (!c.spec.is_mtp()) return 0;
     const uint64_t weights = c.spec.mtp_head.empty() ? m.mtp_block_bytes : 0;
@@ -841,7 +846,8 @@ uint64_t draft_device_bytes(const RunConfig & c, const ModelProfile & m, const P
     const uint32_t width = (uint32_t) std::max(1 + std::max(0, draft), SpecConfig::mtp_draft_ubatch);
     const uint64_t kv = m.n_layer > 0 ? pl.device_context_bytes / m.n_layer : 0;
     const uint64_t compute = pl.compute_width > 0 ? pl.at_width(width).device_compute_bytes : pl.device_compute_bytes;
-    return weights + kv + compute;
+    const uint64_t hidden_rows = (uint64_t) sizeof(float) * m.n_embd * ((uint64_t) std::max(1, c.n_ctx) + 1);
+    return weights + kv + compute + hidden_rows;
 }
 
 void choose_device_tier(Planning & s) {
