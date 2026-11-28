@@ -370,6 +370,8 @@ endif()
 # device — which is the point: rules meant to hold on hardware we do not own are checked here.
 add_executable(bmoe_planner_test planner_test.cpp)
 target_link_libraries(bmoe_planner_test PRIVATE bmoe_core)
+# The draft model's load parameters (draft_driver.h) follow the plan's draft home.
+target_include_directories(bmoe_planner_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/engine)
 # The planner's tests are one long main() whose locals (hundreds of whole plans) share one stack frame
 # on a compiler that does not overlap disjoint scopes: past the 1 MiB a Windows executable gets by
 # default it faults on entry, before a line is printed. The size every other platform here gives a

@@ -34,7 +34,12 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
     tok/s drafting against 85.7 without, prose 41.9 against 98.7). A draft file llama.cpp's fitter
     cannot measure (a DFlash drafter, whose context needs the target's) is left out of the fit and
     charged whole from its file and header, since the fitter fits without it and says nothing
-    ([hardware-planning.md](docs/hardware-planning.md#where-a-draft-file-is-computed)).
+    ([hardware-planning.md](docs/hardware-planning.md#where-a-draft-file-is-computed)). Beside a device
+    expert cache, a draft on the host takes from the cache only what the card holds for it anyway: the
+    draft context's compute buffer and the target's layer input. Its weights and KV come out of the
+    cache only where it goes on the device, and its compute is its own graph's, not the target's at its
+    width. On a rented 16 GB card the plan had taken all of it from the cache (6830 to 5226 MiB) for a
+    DFlash drafter it then left on the host. The log says where a draft file was loaded.
   - **`--mtp-p-min`** applies to a draft model too: it is the draft's own confidence floor.
   - **What is proven, and what is not:** a new test (`drafter_session`) runs a streamed session over
     the tiny MoE fixture with a tiny drafter generated for it, through draft, verify and rollback

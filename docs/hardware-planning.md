@@ -1513,11 +1513,23 @@ is charged against the device expert cache (`draft_device_bytes`):
   rule ([where a draft file is computed](#where-a-draft-file-is-computed)), which charges it there;
 - **context:** what the front-end that opens the draft states (`ModelProfile::draft_context_bytes`), or
   else derived from the placement and the headers: a share of the target's KV on the devices per draft
-  block (one for the head, the draft model's `block_count`), the target's compute buffer moved to the
-  draft's width (`1 + draft`, at least the width a draft context is reserved at) along the fitter's
-  measured slope, and for a draft model the buffer the target keeps of the input of the layers it reads,
+  block (one for the head, the draft model's `block_count`), the draft's own compute at its width
+  (`1 + draft`, at least the width a draft context is reserved at) from the fitter's measured slope per
+  token, and for a draft model the buffer the target keeps of the input of the layers it reads,
   on its output device: F32, `target_layers × n_embd × n_batch` (llama.cpp's `layer_inp_dev`), where
-  the session's batch is its context. That buffer is the ~800 MiB the 24 GB card ran out on.
+  the session's batch is its context. That buffer is the ~800 MiB the 24 GB card ran out on. The compute
+  is the slope times the width, without the target's intercept: that intercept belongs to the target's
+  graph of every layer. On that card the target reserved 3035 MiB at 8192 positions and its DFlash
+  drafter 32 MiB at 32.
+
+Where a draft file is computed decides what of it is on the card. On the host, its weights and its KV
+stay on the host, and the card still holds the draft context's compute buffer and the target's layer
+input: the scheduler offloads the draft's ops, and the draft reads that input from the device whatever
+its home. A rented 16 GB card with a DFlash drafter on the host had 24 MiB of the draft's KV on the CPU
+and its 31 MiB compute buffer and the 800 MiB layer input on the card. So the cache is charged that much
+before it is sized, and the weights and the KV only where the draft goes on the device. That card's
+plan charged the cache for all of it and put the drafter on the host: the cache shrank from 6830 to 5226
+MiB, and drafting there cost 16-24 ms a token.
 
 A draft typed by hand is charged before the cache is sized. One the plan arms takes its bytes from the
 cache, and is not armed where what is left would not hold a verify. The side timed without a draft keeps
@@ -1540,7 +1552,7 @@ experiment (`dense_rates`), never a backend's name. It stays on the host only wh
 A device's room is what it has free beyond the plan's own allocations. Where that is short, the room
 is taken from the plan by the price: the draft's pass on the host against on the device, once a verify
 step each, less what the bytes it takes would have served.
-- **Beside a device expert cache.** The cache gives the weights; on several cards it gives them by that
+- **Beside a device expert cache.** The cache gives the weights and the draft's KV; on several cards it gives them by that
   card's share of it, since llama.cpp splits the cache by layers. With a routing record, the verify of
   `1 + draft` positions is replayed at the cache with and without those bytes. Where it costs more than
   the faster pass saves, the draft drafts on the host and the cache stays whole. Without a record there

@@ -19,6 +19,7 @@
 #include "bmoe/planner.h"
 #include "bmoe/probe.h"
 #include "bmoe/routing.h"
+#include "draft_driver.h"
 
 #include <cmath>
 #include <cstdio>
@@ -4098,6 +4099,62 @@ int main() {
             check(hd && hd->value == "false" && !hh.config.spec.drafter_on_devices &&
                       hh.config.moe.device_cache_mb == (int) (9 * 1024),
                   "device tier, drafter too big for the cache: it drafts on the host and the cache is whole");
+            // A DFlash drafter beside the cache, the fitter unable to measure it (a rented 16 GB card): the card
+            // holds the draft context's compute and the target's layer input whatever its home, and its weights
+            // and KV only where it is computed there. On that card the plan priced the host, charged the cache
+            // for the draft's KV and weights' context anyway, and the drafter ran on the CPU beside a smaller
+            // cache. The home the plan gives is the one the draft model loads with (draft_file_model_params).
+            {
+                ModelProfile fn = model;
+                fn.draft_file_bytes = 345 * MiB;
+                fn.drafter.n_block = 5;
+                fn.drafter.target_layers = 5;
+                fn.n_embd = 2560;
+                RunConfig cfg = base_cfg();
+                cfg.n_ctx = 16384;
+                cfg.spec.source = DraftSource::drafter;
+                cfg.spec.drafter_file = "drafter.gguf";
+                cfg.spec.draft_max = 5;
+                Placement unseen = half;
+                unseen.fitted_with_draft = false;
+                unseen.device_context_bytes = 48 * 51 * MiB;
+                unseen.device_compute_bytes = 3035 * MiB;
+                unseen.compute_width = 8192;
+                unseen.device_compute_per_token = 300 * KiB;
+                const uint32_t dw = (uint32_t) std::max(1 + cfg.spec.draft_max, SpecConfig::draft_context_ubatch);
+                const uint64_t card_holds = 300 * KiB * dw + 4ull * 5 * 2560 * 16384; // compute + layer input
+                const uint64_t kv = 51 * MiB * 5;
+                const int whole = 9 * 1024;
+                const auto loads_on = [](const RunConfig & c) {
+                    std::vector<ggml_backend_dev_t> one;
+                    ggml_backend_dev_t none[1] = {nullptr};
+                    const llama_model_params p =
+                        bmoe::detail::draft_file_model_params(bmoe::detail::draft_kind(c.spec), c.spec, none, one);
+                    return p.n_gpu_layers;
+                };
+
+                const Plan on = plan_run(cfg, card, fn, unseen, PlanRequest{}, PlannerPolicy::defaults());
+                const Decision * hd = find(on, "drafter-on-devices");
+                check(hd && hd->value == "true" && on.config.spec.drafter_on_devices &&
+                          std::abs(on.config.moe.device_cache_mb -
+                                   (whole - (int) ((card_holds + kv + fn.draft_file_bytes) >> 20))) <= 1 &&
+                          loads_on(on.config) != 0,
+                      "draft home, a drafter on the card beside the cache: the cache gives its weights and KV too, and "
+                      "the draft model loads with its layers on the devices",
+                      std::to_string(on.config.moe.device_cache_mb) + " MiB, " + (hd ? hd->reason : "no decision"));
+
+                HardwareProfile even = card;
+                even.host_dense_gibs = 850.0;
+                even.devices[0].dense_gibs = 800.0; // no faster than the host: the host computes it
+                const Plan off = plan_run(cfg, even, fn, unseen, PlanRequest{}, PlannerPolicy::defaults());
+                hd = find(off, "drafter-on-devices");
+                check(hd && hd->value == "false" && !off.config.spec.drafter_on_devices &&
+                          std::abs(off.config.moe.device_cache_mb - (whole - (int) (card_holds >> 20))) <= 1 &&
+                          loads_on(off.config) == 0,
+                      "draft home, a drafter on the host beside the cache: only the compute and the layer input the "
+                      "card holds anyway come out of the cache, and the draft model loads on the host",
+                      std::to_string(off.config.moe.device_cache_mb) + " MiB, " + (hd ? hd->reason : "no decision"));
+            }
         }
 
         // A draft file goes on the device that computes it fastest whatever side serves (place_draft_file).
@@ -4191,7 +4248,7 @@ int main() {
                 const Plan part = plan_run(cfg, card, read, seen, PlanRequest{}, PlannerPolicy::defaults());
                 const uint32_t dw_width = (uint32_t) std::max(1 + cfg.spec.draft_max, SpecConfig::draft_context_ubatch);
                 const uint64_t want = read.draft_file_bytes + unseen.device_context_bytes / model.n_layer +
-                                      unseen.at_width(dw_width).device_compute_bytes +
+                                      unseen.device_compute_per_token * dw_width +
                                       4ull * 5 * 2048 * (uint64_t) cfg.n_ctx;
                 const Decision * dw = find(whole, "drafter-on-devices");
                 check(whole.config.spec.drafter_on_devices && part.config.spec.drafter_on_devices &&
@@ -5370,9 +5427,10 @@ int main() {
               d ? d->reason : "no decision");
 
         // The draft's own bytes on the card: its weights (the head's block inside the file), one block's
-        // share of the target's KV there, and the target's compute moved to the width a draft context is
-        // reserved at. None is in the fitter's placement, so a cache sized without them fills the card the
-        // draft then needs (a 24 GB card ran out of memory reserving a draft of 3 beside a 15.2 GB cache).
+        // share of the target's KV there, and its own graph's compute at the width a draft context is
+        // reserved at (the fitter's slope per token, without the target's intercept). None is in the fitter's
+        // placement, so a cache sized without them fills the card the draft then needs (a 24 GB card ran out of memory
+        // reserving a draft of 3 beside a 15.2 GB cache).
         Placement busy = half;
         busy.device_context_bytes = 4 * GiB;
         busy.device_compute_bytes = 2 * GiB;
@@ -5382,8 +5440,8 @@ int main() {
         block.mtp_block_bytes = 1 * GiB;
         const uint32_t width =
             (uint32_t) std::max(1 + PlannerPolicy::defaults().draft_tokens, SpecConfig::draft_context_ubatch);
-        const uint64_t charge = block.mtp_block_bytes + busy.device_context_bytes / model.n_layer +
-                                busy.at_width(width).device_compute_bytes;
+        const uint64_t charge =
+            block.mtp_block_bytes + busy.device_context_bytes / model.n_layer + busy.device_compute_per_token * width;
         ModelProfile no_head = block;
         no_head.has_mtp = false;
         const Plan bare = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
@@ -5447,7 +5505,7 @@ int main() {
             const RunConfig cfg = base_cfg();
             const uint64_t layer_input = 4ull * 5 * 2048 * (uint64_t) cfg.n_ctx; // the session's batch is its context
             const uint64_t want = paired.drafter.bytes + busy.device_context_bytes / model.n_layer * 5 +
-                                  busy.at_width(width).device_compute_bytes + layer_input;
+                                  busy.device_compute_per_token * width + layer_input;
             const Plan q = plan_run(cfg, card, paired, busy, keep, PlannerPolicy::defaults());
             check(q.config.spec.is_drafter() && q.config.spec.drafter_file == paired.drafter.path &&
                       q.config.spec.drafter_on_devices &&

@@ -863,12 +863,18 @@ std::vector<DraftOption> draft_options(const ModelProfile & m) {
 //   (a file the run names is placed by its own rule, draft_file_knob, which charges it there);
 // - context: what the front-end that opens the draft states (ModelProfile::draft_context_bytes), or else
 //   derived from the target's placement and the files' headers: a share of the target's KV on the
-//   devices per draft block (one for the head, the draft model's block count for a drafter), the
-//   target's compute buffer moved to the draft's width along the fitter's measured slope
-//   (Placement::at_width), at least the width a draft context is reserved at, and for a draft that
-//   reads the target's layers the buffer the target keeps of their input on its output device, F32,
-//   one row of the model's width per layer read and per token of a batch (llama.cpp's layer_inp_dev),
-//   whose batch is the context here.
+//   devices per draft block (one for the head, the draft model's block count for a drafter) where the
+//   draft's blocks are on the device, its compute at the draft's width, at least the width a draft
+//   context is reserved at, and for a draft that reads the target's layers the buffer the target keeps
+//   of their input on its output device, F32, one row of the model's width per layer read and per
+//   token of a batch (llama.cpp's layer_inp_dev), whose batch is the context here.
+// A draft file on the host leaves its weights and its KV there; the card still holds the draft
+// context's compute buffer (the scheduler offloads its ops) and the target's layer input, which the
+// draft reads from the device whatever its home. Measured on a rented 16 GB card with a DFlash drafter
+// on the host: 24 MiB of KV on the CPU, a 31 MiB compute buffer and the 800 MiB layer input on the card.
+// The compute is the draft's own graph: the fitter's slope per token at its width, without the
+// target's intercept, which is the target's graph of every layer (on a rented 24 GB card the target
+// reserved 3035 MiB at 8192 positions and its DFlash drafter 32 MiB at 32).
 // 0 where no draft that runs on weights is armed.
 uint64_t draft_device_bytes(
     const RunConfig & c, const ModelProfile & m, const Placement & pl, int draft, uint64_t file_weights) {
@@ -877,8 +883,11 @@ uint64_t draft_device_bytes(
     if (m.draft_context_bytes > 0) return weights + m.draft_context_bytes;
     const uint32_t width = (uint32_t) std::max(1 + std::max(0, draft), SpecConfig::draft_context_ubatch);
     const uint64_t blocks = c.spec.is_drafter() ? std::max<uint32_t>(1, m.drafter.n_block) : 1;
-    const uint64_t kv = m.n_layer > 0 ? pl.device_context_bytes / m.n_layer * blocks : 0;
-    const uint64_t compute = pl.compute_width > 0 ? pl.at_width(width).device_compute_bytes : pl.device_compute_bytes;
+    const bool blocks_on_device = c.spec.head_in_model() || c.spec.draft_file_on_devices();
+    const uint64_t kv = blocks_on_device && m.n_layer > 0 ? pl.device_context_bytes / m.n_layer * blocks : 0;
+    const uint64_t compute = pl.device_compute_per_token > 0 ? pl.device_compute_per_token * width
+                             : pl.compute_width > 0          ? pl.at_width(width).device_compute_bytes
+                                                             : pl.device_compute_bytes;
     // The target's batch is its context (session_config_from: a prompt that fits prefills in one batch),
     // so this buffer grows with the context.
     const uint64_t layer_input = c.spec.is_drafter() ? (uint64_t) sizeof(float) * m.drafter.target_layers * m.n_embd *
@@ -4973,12 +4982,18 @@ void place_draft_file(Planning & s) {
                    " against " + ms(host_s) + " on the host; " + room);
     };
 
-    // Beside a device expert cache: its context was charged before the cache was sized (draft_device_bytes),
-    // so the weights are what the cache gives.
+    // The draft's KV is a device's only where its blocks are: what its home on the device adds to the room
+    // the card holds for it whatever its home (draft_device_bytes).
+    const uint64_t blocks = c.spec.is_drafter() ? std::max<uint32_t>(1, m.drafter.n_block) : 1;
+    const uint64_t kv = m.n_layer ? pl.device_context_bytes / m.n_layer * blocks : 0;
+
+    // Beside a device expert cache: what the card holds for the draft wherever it is computed was charged
+    // before the cache was sized (draft_device_bytes), so the weights and the KV are what the cache gives.
     if (c.moe.device_cache_mb > 0) {
         const ComputeDevice & d = *devs.front();
         const uint64_t cache = (uint64_t) c.moe.device_cache_mb << 20;
-        const uint64_t lent = std::min(cache, cache_for_one_card(pl, d.name, weights));
+        const uint64_t home_kv = m.draft_context_bytes > 0 ? 0 : kv; // a stated context was charged whole
+        const uint64_t lent = std::min(cache, cache_for_one_card(pl, d.name, weights + home_kv));
         if (cache - lent < std::max<uint64_t>(m.token_cycle_bytes, 1))
             return on_host("its " + mib_s(weights) + " MiB do not fit in the cache's " + mib_s(cache) + " MiB on " +
                            d.name + " above one token cycle");
@@ -5007,9 +5022,9 @@ void place_draft_file(Planning & s) {
     // Beside the fitter's layers, or a model held whole there. The fitter fitted the draft's context on the
     // devices where the run named the draft before it ran, and its KV is a device's only where its blocks
     // are: its weights and that KV, or all of it where the fitter never saw the draft.
-    const uint64_t blocks = c.spec.is_drafter() ? std::max<uint32_t>(1, m.drafter.n_block) : 1;
-    const uint64_t kv = m.n_layer ? pl.device_context_bytes / m.n_layer * blocks : 0;
-    const uint64_t need = pl.fitted_with_draft ? weights + kv : draft_device_bytes(c, m, pl, draft, weights);
+    RunConfig on_card = c;
+    *draft_file_knob(on_card.spec).on_devices = true;
+    const uint64_t need = pl.fitted_with_draft ? weights + kv : draft_device_bytes(on_card, m, pl, draft, weights);
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
     double step_bytes = routed * width; // no record: a verify reads at most its positions' tokens
     for (const VerifyCurve & v : m.verify_curves)

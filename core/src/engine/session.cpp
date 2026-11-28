@@ -1236,7 +1236,12 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
             return o.fail("{drafter-file} was not made for this model: its vocabulary differs from the model's "
                           "(a drafter is trained for one model and converted with that model's tokenizer): " +
                           file);
-        log_printf(LogLevel::Info, "draft file: %s (%s)", file.c_str(), draft_kind.name().c_str());
+        // Where it was loaded, as the plan placed it: a draft computed on the host costs every verify step
+        // its pass there, so the log says which home this load has.
+        const std::string home = !cfg.spec.draft_file_on_devices() ? "on the host"
+                                 : cfg.spec.draft_device.empty()   ? "on the model's devices"
+                                                                   : "on " + cfg.spec.draft_device;
+        log_printf(LogLevel::Info, "draft file: %s (%s), %s", file.c_str(), draft_kind.name().c_str(), home.c_str());
     }
     return true;
 }
