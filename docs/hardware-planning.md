@@ -1517,7 +1517,12 @@ is charged against the device expert cache (`draft_device_bytes`):
   (`1 + draft`, at least the width a draft context is reserved at) from the fitter's measured slope per
   token, and for a draft model the buffer the target keeps of the input of the layers it reads,
   on its output device: F32, `target_layers × n_embd × n_batch` (llama.cpp's `layer_inp_dev`), where
-  the session's batch is its context. That buffer is the ~800 MiB the 24 GB card ran out on. The compute
+  the session's batch is its context. That buffer is the ~800 MiB the 24 GB card ran out on. An MTP
+  head reads the target's hidden states the same way: llama.cpp keeps their rows on the target's output
+  device, F32, `n_embd × (n_batch + 1)` (`h_nextn_dev_alloc`), wherever the head is computed. On a rented
+  16 GB card Qwen3.6-35B at a 16k context armed its head beside a 9842 MiB cache that left none of those
+  128 MiB. llama.cpp fell back to host rows, and the next allocation on the card aborted the decode
+  inside the CUDA backend. Both the fallback and the abort are upstream's, so the plan leaves the room. The compute
   is the slope times the width, without the target's intercept: that intercept belongs to the target's
   graph of every layer. On that card the target reserved 3035 MiB at 8192 positions and its DFlash
   drafter 32 MiB at 32.

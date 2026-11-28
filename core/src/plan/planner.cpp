@@ -867,7 +867,8 @@ std::vector<DraftOption> draft_options(const ModelProfile & m) {
 //   draft's blocks are on the device, its compute at the draft's width, at least the width a draft
 //   context is reserved at, and for a draft that reads the target's layers the buffer the target keeps
 //   of their input on its output device, F32, one row of the model's width per layer read and per
-//   token of a batch (llama.cpp's layer_inp_dev), whose batch is the context here.
+//   token of a batch (llama.cpp's layer_inp_dev), whose batch is the context here; for an MTP head the
+//   rows of the target's hidden states it reads, kept on the target's output device the same way.
 // A draft file on the host leaves its weights and its KV there; the card still holds the draft
 // context's compute buffer (the scheduler offloads its ops) and the target's layer input, which the
 // draft reads from the device whatever its home. Measured on a rented 16 GB card with a DFlash drafter
@@ -893,7 +894,14 @@ uint64_t draft_device_bytes(
     const uint64_t layer_input = c.spec.is_drafter() ? (uint64_t) sizeof(float) * m.drafter.target_layers * m.n_embd *
                                                            (uint64_t) std::max(1, c.n_ctx)
                                                      : 0;
-    return weights + kv + compute + layer_input;
+    // An MTP head reads the target's hidden states from a buffer the target keeps on its output device,
+    // F32, one row of the model's width per batch row and per sequence (llama.cpp's h_nextn_dev_alloc,
+    // n_embd_out x (n_batch + n_seq_max)), whatever the head's own home. On a rented 16 GB card a 9842 MiB
+    // cache left no room for its 128 MiB beside Qwen3.6-35B at a 16k context: llama.cpp fell back to host
+    // rows, and the next allocation on the card aborted the decode.
+    const uint64_t hidden_rows =
+        c.spec.is_mtp() ? (uint64_t) sizeof(float) * m.n_embd * ((uint64_t) std::max(1, c.n_ctx) + 1) : 0;
+    return weights + kv + compute + layer_input + hidden_rows;
 }
 
 void choose_device_tier(Planning & s) {
