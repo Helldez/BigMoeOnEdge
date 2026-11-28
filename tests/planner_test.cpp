@@ -5555,6 +5555,28 @@ int main() {
                   "rows the target keeps for it",
                   std::to_string(gave >> 20) + " MiB given, " + std::to_string((charge + rows) >> 20) + " MiB wanted");
         }
+        // The same head typed by hand (--mtp --draft 3 on that card): charged before the cache is sized, rows
+        // and all.
+        {
+            ModelProfile wide = block;
+            wide.n_embd = 2048;
+            RunConfig typed16 = base_cfg();
+            typed16.n_ctx = 16384;
+            typed16.spec.source = DraftSource::mtp;
+            typed16.spec.draft_max = PlannerPolicy::defaults().draft_tokens;
+            PlanRequest pinned;
+            pinned.pinned = {"spec", "draft"};
+            RunConfig plain16 = base_cfg();
+            plain16.n_ctx = 16384;
+            const Plan bare16 = plan_run(plain16, card, wide, busy, pinned, PlannerPolicy::defaults());
+            const Plan q = plan_run(typed16, card, wide, busy, pinned, PlannerPolicy::defaults());
+            const uint64_t rows = 4ull * 2048 * (16384 + 1);
+            const uint64_t gave = (uint64_t) (bare16.config.moe.device_cache_mb - q.config.moe.device_cache_mb) << 20;
+            check(q.config.spec.is_mtp() && !bare16.config.spec.enabled() && near(gave, charge + rows),
+                  "draft on a card, the head typed by hand at a 16k context: the cache gives its bytes and the "
+                  "128 MiB of rows before it is sized",
+                  std::to_string(gave >> 20) + " MiB given, " + std::to_string((charge + rows) >> 20) + " MiB wanted");
+        }
         // A drafter's context as the front-end that opens one states it, in place of the derivation.
         {
             ModelProfile stated = block;

@@ -623,6 +623,9 @@ struct Session::Impl {
     void install_abort_callback();
     bool init_speculation(Opening & o);
     bool init_draft_driver(Opening & o);
+    llama_context * open_draft_context(llama_context * target, const llama_context_params & cparams);
+    uint64_t draft_driver_device_bytes(Opening & o, uint32_t n_batch);
+    static ggml_backend_dev_t draft_rows_device(const SessionConfig & c);
     bool stage_experts_in_host_buffer(Opening & o);
     bool bind_streaming(Opening & o);
     bool capture_warmup(Opening & o);
@@ -1546,16 +1549,47 @@ bool Session::Impl::create_contexts(Opening & o) {
     floors.cache_bytes = n_expert_used > 0 ? source.worst_cycle_bytes(n_expert_used) : 0;
     const uint32_t image_floor = !cfg.mmproj.empty() && cfg.image_max_tokens > 0 ? (uint32_t) cfg.image_max_tokens : 0;
     floors.width = std::max(llama_context_default_params().n_ubatch, image_floor);
+    //
+    // A draft opens in the same ask, beside the target: its context, and the room the speculative driver
+    // then takes on the target's output device for the target's rows it reads (the MTP head's hidden
+    // states, a draft model's layer input). Made after the ask, it found the card the ask had filled: on
+    // a rented 16 GB card a cache the context fell back to 1093 MiB beside left no 17 MiB for the head's
+    // KV, and the open failed; where the driver's own buffer found no room, llama.cpp moved it to the
+    // host and the next allocation on the card aborted the decode. Asked with the target, a draft that
+    // does not fit is one more reason the cache gives a quarter, or the graph narrows.
     llama_context * c = nullptr;
+    llama_context * dc = nullptr;
+    bool draft_refused = false; // the last ask opened the target and not its draft
+    const uint64_t driver_rows = draft_driver_device_bytes(o, cparams.n_batch);
+    ggml_backend_dev_t rows_dev = driver_rows > 0 ? draft_rows_device(cfg) : nullptr;
     const detail::ContextOpened opened = detail::open_with_fallbacks(
         first, floors,
         [&](const detail::ContextAsk & a) {
+            if (dc) llama_free(dc); // the draft reads the target's context: it goes first
+            dc = nullptr;
             if (c) llama_free(c); // asked again after an ask that opened: the cache climbing back
             if (device_cache_armed) cparams.moe_cache_size = a.cache_bytes;
             cparams.type_v = a.v_quantized ? v_planned : GGML_TYPE_F16;
             cparams.n_ubatch = a.width;
             c = llama_init_from_model(model.get(), cparams);
-            return c != nullptr;
+            draft_refused = false;
+            // dt:open.ctx.mtp
+            if (!c || !cfg.spec.uses_driver()) return c != nullptr;
+            dc = open_draft_context(c, cparams);
+            size_t free_b = 0, total_b = 0;
+            if (dc && rows_dev) ggml_backend_dev_memory(rows_dev, &free_b, &total_b);
+            if (dc && (!rows_dev || free_b >= driver_rows)) return true;
+            log_printf(LogLevel::Warn, "the %s draft did not fit beside the context%s", draft_kind.name().c_str(),
+                       dc ? (": " + std::to_string(free_b >> 20) + " MiB free on " + ggml_backend_dev_name(rows_dev) +
+                             " for the " + std::to_string(driver_rows >> 20) + " MiB of the target's rows it reads")
+                                .c_str()
+                          : "");
+            if (dc) llama_free(dc);
+            dc = nullptr;
+            llama_free(c);
+            c = nullptr;
+            draft_refused = true;
+            return false;
         },
         [&](const detail::ContextAsk & from, const detail::ContextAsk & to, detail::ContextRetry why) {
             // Beside which cache the ask is made, where one is armed: a remedy is first tried with
@@ -1595,8 +1629,14 @@ bool Session::Impl::create_contexts(Opening & o) {
                        opened.ask.v_quantized ? kv_cache_type_name(cfg.cache_type_v) : "f16",
                        opened.ask.cache_bytes >> 20);
     }
-    if (!c) return o.fail("failed to create context"); // llama.cpp's own log says why
+    if (!c)
+        return o.fail(draft_refused
+                          ? "failed to create the context beside its " + draft_kind.name() +
+                                " draft, with the device expert cache, the V cache and the graph at their floors: "
+                                "run without the draft, or with a shorter context"
+                          : std::string("failed to create context")); // llama.cpp's own log says why
     ctx.reset(c);
+    ctx_dft.reset(dc);
     // Decode and prefill get their own counts. They are different workloads: prefill is compute-bound
     // and scales with cores, a streamed decode waits on flash. 0 means "the same", which is what
     // every caller got before this existed.
@@ -1616,22 +1656,59 @@ bool Session::Impl::create_contexts(Opening & o) {
     // The draft context. For the model's own head: the same model and the same eval callback, in a
     // context of the kind llama.cpp builds the head's graph in. For a draft file: that file's model.
     // Either way it keeps its own narrow graph and KV (detail::draft_context_params).
-    // dt:open.ctx.mtp
-    if (cfg.spec.uses_driver()) {
-        llama_context_params dparams = detail::draft_context_params(draft_kind, cfg.spec, cparams);
-        if (model_dft) {
-            // Weights of its own: not the streamer's, and they read the target's hidden states (and
-            // whatever of the target's weights the draft shares) through the context they draft for.
-            dparams.cb_eval = nullptr;
-            dparams.cb_eval_user_data = nullptr;
-            dparams.ctx_other = ctx.get();
-        }
-        llama_context * d = llama_init_from_model(model_dft ? model_dft.get() : model.get(), dparams);
-        if (!d) return o.fail("failed to create the draft context (" + draft_kind.name() + ")");
-        ctx_dft.reset(d);
-        llama_set_n_threads(d, cfg.n_threads, n_threads_batch);
-    }
+    // The draft context opened with the target above (open_draft_context).
+    if (ctx_dft) llama_set_n_threads(ctx_dft.get(), cfg.n_threads, n_threads_batch);
     return true;
+}
+
+// The draft context. For the model's own head: the same model and the same eval callback, in a context
+// of the kind llama.cpp builds the head's graph in. For a draft file: that file's model. Either way it
+// keeps its own narrow graph and KV (detail::draft_context_params). Null where llama.cpp refuses it.
+llama_context * Session::Impl::open_draft_context(llama_context * target, const llama_context_params & cparams) {
+    llama_context_params dparams = detail::draft_context_params(draft_kind, cfg.spec, cparams);
+    if (model_dft) {
+        // Weights of its own: not the streamer's, and they read the target's hidden states (and
+        // whatever of the target's weights the draft shares) through the context they draft for.
+        dparams.cb_eval = nullptr;
+        dparams.cb_eval_user_data = nullptr;
+        dparams.ctx_other = target;
+    }
+    return llama_init_from_model(model_dft ? model_dft.get() : model.get(), dparams);
+}
+
+// What the speculative driver allocates on the target's output device when it starts, beside the two
+// contexts: F32 rows of the target's it reads, one per batch row. The MTP head reads the hidden states,
+// n_embd x (n_batch + n_seq_max) (llama.cpp's h_nextn_dev_alloc); a draft model its target layers'
+// input, n_target_layers x n_embd x n_batch (layer_inp_dev_alloc). Both are moved to the host by
+// llama.cpp where they do not fit, which leaves the card with nothing to spare. 0 without a driver.
+uint64_t Session::Impl::draft_driver_device_bytes(Opening & o, uint32_t n_batch) {
+    if (!cfg.spec.uses_driver()) return 0;
+    const GgufModelInfo & info = o.gguf();
+    if (!info.ok || info.n_embd <= 0) return 0;
+    const uint64_t row = sizeof(float) * (uint64_t) info.n_embd;
+    if (draft_kind.is_head()) return row * ((uint64_t) n_batch + 1);
+    if (!cfg.spec.has_draft_file()) return 0;
+    const GgufModelInfo d = read_gguf_model_info(cfg.spec.draft_file().c_str());
+    return d.ok && d.n_target_layers > 0 ? row * (uint64_t) d.n_target_layers * n_batch : 0;
+}
+
+// The device llama.cpp puts the model's output on: the last of the plan's split, or the one device a
+// single-card build has. Null where neither says, and then the rows are not checked.
+ggml_backend_dev_t Session::Impl::draft_rows_device(const SessionConfig & c) {
+    if (c.n_gpu_layers == 0) return nullptr;
+    if (!c.device_split.empty()) {
+        ggml_backend_dev_t d = ggml_backend_dev_by_name(c.device_split.back().first.c_str());
+        return d && !ggml_backend_buft_is_host(ggml_backend_dev_buffer_type(d)) ? d : nullptr;
+    }
+    ggml_backend_dev_t one = nullptr;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t d = ggml_backend_dev_get(i);
+        if (ggml_backend_dev_type(d) != GGML_BACKEND_DEVICE_TYPE_GPU) continue;
+        if (one) return nullptr; // several: which holds the output is the split's to say
+        one = d;
+    }
+    // Memory that is the host's is the host's ledger, as the plan charges it (draft_device_bytes).
+    return one && !ggml_backend_buft_is_host(ggml_backend_dev_buffer_type(one)) ? one : nullptr;
 }
 
 // Opt-in sampling. temp <= 0 leaves smpl null and the decode loop on argmax — the deterministic

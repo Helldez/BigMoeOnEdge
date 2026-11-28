@@ -46,7 +46,12 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
     as computing the block it drafts at the processor's wide rate, never by its weights alone. That
     card's plan had priced the host pass 1.47 ms above the device's, and it took 16-24 ms a token.
     A host pass with neither a measurement nor a wide rate is not weighed: the draft goes on the
-    fastest device that holds it, and the host is a measured choice only.
+    fastest device that holds it, and the host is a measured choice only. A draft now opens in the
+    same ask as its target's context, its context and the room the speculative driver then takes on
+    the card for the target's rows it reads. A draft that does not fit makes the device expert cache
+    give a quarter, as the target's own buffers do, and at the floors the open fails saying so. On a
+    rented 16 GB card `--mtp --draft 3`, with or without `--device-cache-mb 8192`, failed to open
+    the draft context beside a cache that had filled the card.
   - **`--mtp-p-min`** applies to a draft model too: it is the draft's own confidence floor.
   - **What is proven, and what is not:** a new test (`drafter_session`) runs a streamed session over
     the tiny MoE fixture with a tiny drafter generated for it, through draft, verify and rollback

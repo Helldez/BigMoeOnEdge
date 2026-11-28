@@ -1293,7 +1293,12 @@ prefill buffers nowhere to go). The cache is only one of three reasons a context
 (a quantized V cache on a backend without flash attention, and a graph too wide for the memory
 left, are the others), and none can be told from the others before asking, so each remedy is first
 asked for with the cache as planned and the cache shrinks only where it did stand in the way
-(`core/src/engine/context_fallback.h`); the session records and reports the size that opened. Where the device is not faster, a fact is missing, or not every dense part fits, the
+(`core/src/engine/context_fallback.h`); the session records and reports the size that opened. A draft
+opens in the same ask as the target, its context and the room its driver takes on the card for the
+target's rows it reads. Made after the ask, it found the card the ask had filled. On a rented 16 GB card
+a `--device-cache-mb 8192` the context fell back to 1093 MiB beside left no 17 MiB for the MTP head's KV,
+and the open failed. So a draft that does not fit is one more refused ask, and at the floors the open
+fails saying so instead of running out of memory later. Where the device is not faster, a fact is missing, or not every dense part fits, the
 fitter's placement stands and the plan says which. On a shared pool, or with the caller's own
 placement, it says nothing and changes nothing.
 
