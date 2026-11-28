@@ -46,11 +46,7 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
     as computing the block it drafts at the processor's wide rate, never by its weights alone. That
     card's plan had priced the host pass 1.47 ms above the device's, and it took 16-24 ms a token.
     A host pass with neither a measurement nor a wide rate is not weighed: the draft goes on the
-    fastest device that holds it, and the host is a measured choice only. An MTP head is also charged
-    the rows of the target's hidden states it reads, which llama.cpp keeps on the target's output
-    device (`n_embd × (n_batch + 1)` F32, 128 MiB for Qwen3.6-35B at a 16k context). On a rented
-    16 GB card the plan armed the head beside a 9842 MiB cache that left none of them, and the
-    decode aborted on the card.
+    fastest device that holds it, and the host is a measured choice only.
   - **`--mtp-p-min`** applies to a draft model too: it is the draft's own confidence floor.
   - **What is proven, and what is not:** a new test (`drafter_session`) runs a streamed session over
     the tiny MoE fixture with a tiny drafter generated for it, through draft, verify and rollback
@@ -176,7 +172,10 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
   context is what the front-end states (`draft_context_bytes`), or else one block's KV and the target's
   compute at the draft's width. A draft typed by hand shrinks the cache before it is sized. One the plan
   arms takes its bytes from the cache, and is not armed where the rest would not hold a verify.
-  Unified-memory devices are unchanged.
+  Unified-memory devices are unchanged. The head's charge also includes the rows of the target's hidden
+  states it reads, which llama.cpp keeps on the target's output device (`n_embd × (n_batch + 1)` F32,
+  128 MiB for Qwen3.6-35B at a 16k context). On a rented 16 GB card the plan armed the head beside a
+  9842 MiB cache that left none of them, and the decode aborted on the card.
 
 ### Changed
 - **Smaller llama.cpp footprint for the device cache, the same behaviour.** The host address of device memory
