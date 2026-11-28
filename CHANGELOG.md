@@ -46,12 +46,9 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
     as computing the block it drafts at the processor's wide rate, never by its weights alone. That
     card's plan had priced the host pass 1.47 ms above the device's, and it took 16-24 ms a token.
     A host pass with neither a measurement nor a wide rate is not weighed: the draft goes on the
-    fastest device that holds it, and the host is a measured choice only. A draft now opens in the
-    same ask as its target's context, its context and the room the speculative driver then takes on
-    the card for the target's rows it reads. A draft that does not fit makes the device expert cache
-    give a quarter, as the target's own buffers do, and at the floors the open fails saying so. On a
-    rented 16 GB card `--mtp --draft 3`, with or without `--device-cache-mb 8192`, failed to open
-    the draft context beside a cache that had filled the card.
+    fastest device that holds it, and the host is a measured choice only. A draft model's context
+    opens in the same ask as the target's, as the MTP head's does, with the room for the target's
+    layer input it reads checked beside it.
   - **`--mtp-p-min`** applies to a draft model too: it is the draft's own confidence floor.
   - **What is proven, and what is not:** a new test (`drafter_session`) runs a streamed session over
     the tiny MoE fixture with a tiny drafter generated for it, through draft, verify and rollback
@@ -180,7 +177,11 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
   Unified-memory devices are unchanged. The head's charge also includes the rows of the target's hidden
   states it reads, which llama.cpp keeps on the target's output device (`n_embd × (n_batch + 1)` F32,
   128 MiB for Qwen3.6-35B at a 16k context). On a rented 16 GB card the plan armed the head beside a
-  9842 MiB cache that left none of them, and the decode aborted on the card.
+  9842 MiB cache that left none of them, and the decode aborted on the card. The head's context now
+  opens in the same ask as the target's, with the room for those rows checked beside it: a head that
+  does not fit makes the cache give a quarter, as the target's own buffers do, and at the floors the
+  open fails saying so. On that card `--mtp --draft 3`, with or without `--device-cache-mb 8192`,
+  failed to open the draft context beside a cache that had filled the card.
 
 ### Changed
 - **Smaller llama.cpp footprint for the device cache, the same behaviour.** The host address of device memory
