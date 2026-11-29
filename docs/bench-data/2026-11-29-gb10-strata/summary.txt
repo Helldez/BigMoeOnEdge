@@ -1,0 +1,19 @@
+fn-bmoe-1-r1 a       prompt=92 gen=256 ttft=0.27s prefill~346.3 decode=40.44 tok/s
+fn-bmoe-1-r1 code    prompt=72 gen=256 ttft=0.22s prefill~327.9 decode=40.22 tok/s
+fn-bmoe-1 toolcall plain ok=True err=None
+fn-bmoe-1 toolcall stream ok=True err=None
+fn-bmoe-2-r1 a       prompt=92 gen=256 ttft=0.27s prefill~345.3 decode=36.8 tok/s
+fn-bmoe-2-r1 code    prompt=72 gen=256 ttft=0.23s prefill~319.0 decode=38.47 tok/s
+fn-bmoe-2 toolcall plain ok=True err=None
+fn-bmoe-2 toolcall stream ok=True err=None
+fn-bmoe-2-4k 4k      prompt=4663 gen=131 ttft=3.87s prefill~1204.7 decode=37.18 tok/s
+st-fn-nodraft-r1 a       prompt=92 gen=256 ttft=0.38s prefill~239.3 decode=48.49 tok/s
+st-fn-nodraft-r1 code    prompt=72 gen=256 ttft=0.42s prefill~170.9 decode=45.56 tok/s
+st-fn-nodraft toolcall plain ok=True err=None
+st-fn-nodraft toolcall stream ok=True err=None
+st-fn-nodraft-4k 4k      prompt=4663 gen=256 ttft=2.26s prefill~2058.8 decode=50.06 tok/s
+st-fn-default-r1 a       prompt=92 gen=256 ttft=0.38s prefill~241.7 decode=48.39 tok/s
+st-fn-default-r1 code    prompt=72 gen=256 ttft=0.4s prefill~179.4 decode=45.58 tok/s
+st-fn-default toolcall plain ok=True err=None
+st-fn-default toolcall stream ok=True err=None
+st-fn-default-4k 4k      prompt=4663 gen=256 ttft=2.25s prefill~2071.0 decode=49.64 tok/s

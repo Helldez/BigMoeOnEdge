@@ -1,0 +1,25 @@
+[
+ {
+  "engine": "st-fn-nodraft-4k",
+  "prompt": "4k",
+  "prompt_tokens": 4663,
+  "gen_tokens": 256,
+  "ttft_s": 2.26,
+  "prefill_tps": 2058.8,
+  "decode_tps": 50.06,
+  "server_timings": {
+   "cache_n": 0,
+   "prompt_n": 4663,
+   "prompt_ms": 2218.7,
+   "prompt_per_token_ms": 0.476,
+   "prompt_per_second": 2101.7,
+   "predicted_n": 256,
+   "predicted_ms": 5116.3,
+   "predicted_per_token_ms": 19.986,
+   "predicted_per_second": 50.0,
+   "draft_n": 122,
+   "draft_n_accepted": 56
+  },
+  "text": "We need answer user's request: Summarize text in three sentences. Text is repeated identical sentence many times. Need produce three sentences. Need likely concise. Need ensure exactly three sentences? User says in three sentences. We can output three sentences. Need maybe mention repetition? The co"
+ }
+]

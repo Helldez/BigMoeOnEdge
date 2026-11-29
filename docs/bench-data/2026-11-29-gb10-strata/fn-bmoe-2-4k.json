@@ -1,0 +1,23 @@
+[
+ {
+  "engine": "fn-bmoe-2-4k",
+  "prompt": "4k",
+  "prompt_tokens": 4663,
+  "gen_tokens": 131,
+  "ttft_s": 3.87,
+  "prefill_tps": 1204.7,
+  "decode_tps": 37.18,
+  "server_timings": {
+   "cache_n": 0,
+   "prompt_n": 4663,
+   "prompt_ms": 3794.5318970000003,
+   "prompt_per_token_ms": 0.8137533555650869,
+   "prompt_per_second": 1228.8735808721547,
+   "predicted_n": 131,
+   "predicted_ms": 3494.7220539999994,
+   "predicted_per_token_ms": 26.677267587786254,
+   "predicted_per_second": 37.48509837858482
+  },
+  "text": "We need answer user's request: Summarize text in three sentences. Text is repeated identical sentence many times. Need produce three sentences summarizing. Need likely concise. Need ensure three sentences. Could say: The text repeatedly states that computing history includes many technologies. It tr"
+ }
+]

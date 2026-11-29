@@ -1,0 +1,8 @@
+Plan for 'Q2_0 16K':
+  model     Qwen3.8-Flash-Next Q2_0, 66 GB   (your files in /root/models/fnext)
+  context   16K    pictures off    parallel fit to your card
+  download  Nothing to download: your model files are used where they are.
+  drafting  Off
+  tuning    skip    access This computer only, port 8804
+  same as   strata launch --model-path "/root/models/fnext" --model q2_0 --context 16k --vision off --drafting off --tune skip --access local --port 8804
+Nothing was changed.

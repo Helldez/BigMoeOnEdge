@@ -7,6 +7,14 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Documentation
+- **The first GB10 run is published**
+  ([bench-data](docs/bench-data/2026-11-29-gb10-strata/README.md)): the v0.51.0-exp.1 aarch64 CLI
+  and CUDA pack against Strata 0.2.23 on one rented GB10 box (DGX Spark class, 128 GB shared memory),
+  the same Qwen3.8-Flash-Next Q2_0 file. `--auto` holds the model whole with every layer on the GPU:
+  37-40 tok/s and 1,205 tok/s prefill on a 4.7k-token prompt, against Strata's 46-50 and 2,059.
+  [comparison.md](docs/comparison.md) gains the GB10 rows (Strata's published DGX Spark figure, and
+  pulsar streaming GLM-5.2 and Kimi K3 there), and [platforms.md](docs/platforms.md) no longer
+  says the aarch64 CUDA pack was never run.
 - **The README is reorganised, in every language.** What runs where (Platforms) and how the engine
   compares with the others come after what it does. The speed table moves near the end, because it
   changes with every release: the rows the release tests measured on 0.50 come first, and the earlier

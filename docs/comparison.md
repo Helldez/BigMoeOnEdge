@@ -53,7 +53,9 @@ The same-machine runs against Strata and Lucebox on this model are [below](#same
 | Strata | RTX 4090 24 GB | IQ1_M | 89-106 | ~3,500 (4k-token prompt) | [community report](https://github.com/Niko1221/Strata/issues/2263) |
 | Strata | Strix Halo (AMD, ROCm) | Q2_0 | 55-65 | 371 | [review, 2026-10-27](https://akitaonrails.com/en/2026/10/27/llm-benchmark-best-open-source-llms-for-home-hardware/) |
 | colibri 2.2 | RTX PRO 4000 Blackwell 24 GB, 62 GB RAM | UD-IQ2_XS / UD-IQ3_XXS | 56-57 / 42 | | [colibri 2.2.0 release](https://github.com/JustVugg/colibri/releases) |
+| Strata | DGX Spark 128 GB | not stated | 48.7 | 2,229 | [Strata benchmarks](https://www.stratat.com/en/benchmarks/dgx) |
 | BigMoeOnEdge | 24 GB desktop GPU, 96 GB RAM | Q2_0 | 70 | | [README](../README.md#performance) |
+| BigMoeOnEdge 0.51.0-exp.1 | GB10 box (DGX Spark class) 128 GB, the model held whole | Q2_0 | 37-40 | 1,205 (4.7k-token prompt) | [bench-data](bench-data/2026-11-29-gb10-strata/README.md); Strata 46-50 and 2,059 on the same box |
 | BigMoeOnEdge 0.50 | 12 GB desktop GPU, 61 GB RAM | Q2_0 | 45-51 | 1,372 (4.6k-token prompt) | [bench-data](bench-data/2026-11-25-release-0.50/README.md) |
 | BigMoeOnEdge 0.50 | 24 GB desktop GPU, 23 GB RAM (streamed) | Q2_0 | 16-19 | 767 (4.6k) | [bench-data](bench-data/2026-11-25-release-0.50/README.md) |
 | BigMoeOnEdge | 16 GB desktop GPU, 32 GB RAM | Q2_0 | 19-21 | | [README](../README.md#performance); Strata 50-66 and llama.cpp 17-19 on the same box ([bench-data](bench-data/2026-10-27-rented-16gb/README.md)) |
@@ -87,6 +89,7 @@ The same-machine runs against Strata and Lucebox on this model are [below](#same
 | pulsar | two 16 GB GPUs | GLM-5.2 / Hy3 295B | ~2 / ~7 | [project listing](https://trendshift.io/repositories/82195) |
 | llama.cpp PR with expert streaming | | GLM-5.2 | 1.8-2.2 | [PR #25294](https://github.com/ggml-org/llama.cpp/pull/25294) |
 | colibri | six RTX 5090 (every expert in VRAM) / a 25 GB laptop | GLM-5.2 | 6-9 / 0.05-0.1 | [colibri](https://github.com/JustVugg/colibri) |
+| pulsar | DGX Spark 128 GB (streamed from its NVMe) | GLM-5.2 UD-IQ2_XXS 211 GB / Kimi K3 UD-IQ1_S 635 GB | 2.1 / 0.7 | [review, Classmethod](https://dev.classmethod.jp/en/articles/dgx-spark-pulsar-ssd-expert-streaming/) |
 
 ## Same machine, same file
 
@@ -121,6 +124,16 @@ release with `--auto`; Strata 0.2.13.1 through its own launcher, its default and
 Strata publishes 58.5-59.7 tok/s for this card and file, on a 20-thread machine; it computes most of
 these experts on the CPU, which this box's 15-core Zen 2 quota and DDR4 hold back.
 
+On a GB10 box (DGX Spark class, 20 Arm cores, 128 GB of memory the CPU and the GPU share), with
+Strata, the same file (Qwen3.8-Flash-Next Q2_0, 62 GB, held whole), a 16384 context, the same client
+and prompts, 256 tokens ([bench-data](bench-data/2026-11-29-gb10-strata/README.md)). BigMoeOnEdge is
+the v0.51.0-exp.1 pre-release (aarch64 CLI and CUDA pack) with `--auto`, which placed every layer on
+the GPU; Strata 0.2.23, lossless and its default (drafting off on this box in both).
+
+| Model, box | BigMoeOnEdge | Strata |
+|---|---|---|
+| Qwen3.8-Flash-Next Q2_0, GB10 128 GB | 37-40; 4.7k-token prompt: first token in 3.9 s (1,205 tok/s), then 37 | **46-50**; **2.3 s (2,059 tok/s)**, then **50** |
+
 On an 8 GB card (RTX 3070 class, a 6-core desktop CPU, 31 GB of RAM), with Strata and colibri, a
 16384 context, the same client and prompts, 512 tokens
 ([bench-data](bench-data/2026-11-14-rented-0.43/README.md)). BigMoeOnEdge is the 0.43.0 release with
@@ -135,7 +148,8 @@ On an 8 GB card (RTX 3070 class, a 6-core desktop CPU, 31 GB of RAM), with Strat
 
 - Where the model fits between the GPU and RAM, the engines written for a few GPUs lead on
   Qwen3.8-Flash-Next: Strata and Basalt decode two to four times faster than BigMoeOnEdge on a 4090 or
-  5090, and prefill long prompts several times faster. On Qwen3.6-35B-A3B on a 12 GB card the order is
+  5090, and prefill long prompts several times faster. Where it fits whole in the memory a GB10 box's CPU and GPU
+  share, Strata decodes it 20-30% faster on one box and reads a 4.7k-token prompt 1.7 times faster. On Qwen3.6-35B-A3B on a 12 GB card the order is
   the other way on one box: 40-44 tok/s (57-65 with `--mtp`) against Strata's 28-36, measured on a
   server CPU that holds back Strata's CPU-side experts. They compute the experts the GPU does not hold on the CPU, in parallel with
   the GPU; this engine uploads them to the GPU's cache instead. Closing that gap is on the
