@@ -4694,6 +4694,38 @@ Plan shared_device_cache(Plan p,
     return q;
 }
 
+namespace {
+// The line a streaming plan carries where the pass that holds the model whole gave it to no device
+// that shares this memory: why, the memory the plan read, and what earlier loads here measured. The
+// two sides can be several times apart, so a load that streams where others held the model whole
+// has to say which input moved; without it the plan's output named nothing at all.
+Decision not_held_whole(const Plan & whole, uint64_t room, const HardwareProfile & hw, const ModelProfile & model) {
+    const Decision * why = nullptr;
+    for (const Decision & x : whole.decisions)
+        if (x.knob == "shared-device") why = &x;
+    Decision d;
+    d.knob = "held-whole";
+    d.value = "off";
+    d.source = why ? why->source : Source::Derived;
+    d.brief = "Streamed: no device that shares this memory took the whole model (planned with " +
+              size_brief(hw.residency_budget) + " available).";
+    std::string measured;
+    const MeasuredKnobs & mk = model.knobs;
+    if (mk.shared_device_tps > 0.0 && mk.no_shared_device_tps > 0.0) {
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+                      "; an earlier load here decoded it held whole at %.2f tok/s on the device "
+                      "against %.2f on the cores",
+                      mk.shared_device_tps, mk.no_shared_device_tps);
+        measured = buf;
+    }
+    d.reason = "planned with " + u64s(mib(hw.residency_budget)) + " MiB available of " + u64s(mib(hw.memory_total)) +
+               " MiB, where the plan that streams the model may hold " + u64s(mib(room)) + " MiB; " +
+               (why ? why->reason : std::string("the pass that holds it whole placed it on no device")) + measured;
+    return d;
+}
+} // namespace
+
 Plan plan_from(const RunConfig & base,
                const HardwareProfile & hw,
                const ModelProfile & model,
@@ -4727,8 +4759,10 @@ Plan plan_from(const RunConfig & base,
     if (req.is_pinned("moe-stream") || req.is_pinned("cache-mb"))
         return shared_device_cache(std::move(p), hw, model, projected, req, pol);
     Plan whole = plan_once(base, hw, model, projected, req, pol, home_from, room);
-    if (whole.config.n_gpu_layers == 0 || whole.config.device_split.size() != 1 || whole.config.moe.enabled)
+    if (whole.config.n_gpu_layers == 0 || whole.config.device_split.size() != 1 || whole.config.moe.enabled) {
+        p.decisions.push_back(not_held_whole(whole, room, hw, model));
         return shared_device_cache(std::move(p), hw, model, projected, req, pol);
+    }
     const std::string dev = whole.config.device_split.front().first;
     whole.config.fallback = std::make_shared<const RunConfig>(p.config);
     std::string stream_knobs;

@@ -399,6 +399,12 @@ endif()
 add_test(NAME memory_topology COMMAND bmoe_memory_topology_test)
 
 # The cache brake's policy, replayed on measured per-token compute traces.
+# The plan's reading of available memory, taken once it stops rising: scripted readings, no clock.
+add_executable(bmoe_memory_settle_test memory_settle_test.cpp)
+target_link_libraries(bmoe_memory_settle_test PRIVATE bmoe_core)
+target_include_directories(bmoe_memory_settle_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME memory_settle COMMAND bmoe_memory_settle_test)
+
 add_executable(bmoe_cache_brake_test cache_brake_test.cpp)
 target_link_libraries(bmoe_cache_brake_test PRIVATE bmoe_core)
 add_test(NAME cache_brake COMMAND bmoe_cache_brake_test)

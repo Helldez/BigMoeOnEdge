@@ -542,6 +542,7 @@ check is its own pin.
 <!-- dt:graph plan -->
 ```mermaid
 flowchart TD
+    plan_facts_settle["<b>plan.facts.settle</b><br/>Read available memory once it has stopped rising"]
     plan_facts_isolated["<b>plan.facts.isolated</b><br/>Devices probed out of process"]
     plan_facts_routing["<b>plan.facts.routing</b><br/>The model's own hit curve, when a routing record fits"]
     plan_facts_knobs["<b>plan.facts.knobs</b><br/>Verdicts measured on this machine, this engine version"]
@@ -615,6 +616,7 @@ flowchart TD
     plan_overlap -->|"not pinned"| plan_overlap_prompts
     plan_threads -->|"unmeasured"| plan_threads_trial
     plan_spec -->|"asked"| plan_spec_sides
+    plan_facts_settle -.-> plan_facts_isolated
     plan_facts_isolated -.-> plan_facts_routing
     plan_facts_routing -.-> plan_facts_knobs
     plan_facts_knobs -.-> plan_facts_drafter
@@ -659,6 +661,17 @@ flowchart TD
 <!-- /dt:graph -->
 
 ### The facts
+
+#### `plan.facts.settle` — Read available memory once it has stopped rising
+- parent: —
+- code: `core/src/io/memory_settle.cpp` · `settle_available`
+- condition: `if (!rising) return r;`
+- Before the probes, available memory is read every 150 ms while it still gains more than the
+  larger of 64 MiB and 0.5% of the machine's memory, for at most 4 s. Every probe after it, the
+  devices' free memory included, reads a machine that is no longer being handed memory back.
+- A settled machine → one more reading, 150 ms. A machine still rising after 4 s → the plan runs
+  on the latest reading, and the log says it was still rising.
+- A falling reading is taken as it is.
 
 #### `plan.facts.isolated` — Devices probed out of process
 - parent: —
@@ -788,7 +801,9 @@ flowchart TD
   (Apple, an iGPU), when the model fits the memory it can hold.
 - A second `plan_once` with the whole room → when it places everything on one device without
   streaming, that plan wins, with `fallback` = the streaming plan. `open.entry` falls back to the
-  streaming plan if the device's answers are not confirmed.
+  streaming plan if the device's answers are not confirmed. When it places the model on no device,
+  the streaming plan carries a `held-whole off` line: the memory the plan read, the streaming
+  plan's ceiling, why the whole-model pass refused, and the rates earlier loads measured.
 - Pinned `moe-stream` or `cache-mb` → the streaming plan.
 - Wherever this node keeps the streaming plan, `plan.shared-cache` weighs it next.
 

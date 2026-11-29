@@ -1237,10 +1237,22 @@ not readable to an unprivileged process on some phones - the reported figure sta
 plan under pressure there streams with the cache off and says why, and a pinned `--cache-mb` wins
 over the floor.
 
-One caveat on the budget itself: it is a one-shot reading of a quantity that moves. The same
-machine and model planned twice minutes apart produced 4.3 GB and 8.2 GB of available memory, and
-therefore two different cache budgets. The plan quotes the number it used, which is what makes the
-difference visible rather than mysterious.
+One caveat on the budget itself: it is a reading of a quantity that moves. The same machine and
+model planned twice minutes apart produced 4.3 GB and 8.2 GB of available memory, and therefore two
+different cache budgets. The plan quotes the number it used, which is what makes the difference
+visible rather than mysterious.
+
+The reading is taken once memory has stopped coming back (`io/memory_settle.h`,
+`plan.facts.settle`). A process that just ended returns its pages as its exit runs, and a driver
+may free a device's buffers from a worker of its own after the call that released them, so a plan
+made right after a run that held a large model can read gigabytes too few. Before the probes,
+available memory is read every 150 ms while it still gains more than the larger of 64 MiB and 0.5%
+of the machine's memory, for at most 4 s; a reading that falls is taken as it is. A settled machine
+pays one more reading. Where the figure rose, the log says from what to what and how long it took.
+In a published run on a 31 GB laptop with integrated graphics, two `--auto` loads of eight streamed
+a 21 GB model holding 1 to 2.5 GiB the system could not take back, where the other six held it whole on the GPU at three
+times the decode rate. The reading is the input that can move that far between two loads of the same
+model; whether it was the cause there is still to be confirmed on that machine.
 
 ### A planner run on Windows
 
@@ -1623,7 +1635,11 @@ margin, or it cannot be opened) the session reopens as that plan, not as the mod
 cores. The cores' rate the device is timed against is the model held whole on them, the most a
 stream on the same cores can reach, so a device the cores do not beat is one the stream does not
 beat. The plan says both parts (`held-whole`). A machine where the whole model is past that ceiling
-(a model larger than what the process may hold) streams as before, with nothing asked of the load.
+(a model larger than what the process may hold) streams as before, with nothing asked of the load,
+and the plan says why in a `held-whole off` line: the memory it read, the ceiling of the streaming
+plan, the reason the whole-model pass gave, and the rates earlier loads here measured on each side.
+The two sides can be several times apart, so a load that streams where others held the model whole
+names the input that moved.
 
 **Every move of a whole model onto such a device has the cores behind it.** Sharing the host's
 memory does not mean the device may allocate all of it: a driver can keep a ceiling of its own

@@ -207,6 +207,19 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
   context's memory with its data afterwards.
 
 ### Fixed
+- **A plan reads available memory once it has stopped coming back, and a model it streams where it
+  could have been held whole says why.** On a 31 GB laptop with integrated graphics, a published run
+  of 0.50.1 `--auto` held a 21 GB model whole on the GPU in six loads of eight (36.3 tok/s) and
+  streamed it in two (7.0 and 11.2 tok/s), holding 1 to 2.5 GiB the system could not take back where the other runs held 19. Same machine, model and
+  flags: the plan's one reading of available memory is the input that can move that far, and memory
+  a process that just ended (or a driver freeing a device's buffers) is still returning is not in
+  it. Before the probes, the plan now reads available memory every 150 ms while it still gains more
+  than the larger of 64 MiB and 0.5% of the machine, for at most 4 s, and logs the rise where there
+  was one; a settled machine pays one more reading. A streaming plan whose whole-model pass gave the
+  model to no device that shares this memory now carries a `held-whole off` line with the memory it
+  read, the streaming plan's ceiling, the reason, and the rates earlier loads measured on each side
+  ([hardware-planning.md](docs/hardware-planning.md)). The cause on that laptop is still to be
+  confirmed there.
 - **A load that drafts no longer records its rate for another decision across loads.** A drafting load's
   tokens per second count the accepted drafts, and were recorded as the rate of whatever side the load
   served: on a rented 24 GB card an n-gram load recorded 151.6 tok/s for the file's mapping against 105.3

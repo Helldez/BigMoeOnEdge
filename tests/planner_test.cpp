@@ -3879,6 +3879,24 @@ int main() {
             small.residency_budget = budget - 4 * GiB;
             check(streams(plan_run(base_cfg(), small, model, shared, PlanRequest{}, defaults)),
                   "streamed, the whole model past what the stream holds: streamed, and nothing else");
+            // ...and it says so: a load that streams where others held the model whole names the memory
+            // it read and what earlier loads here measured, so the input that moved can be told.
+            {
+                ModelProfile timed_small = model;
+                timed_small.knobs.set_device_answer("accel", 1);
+                timed_small.knobs.shared_device_tps = 40.0;
+                timed_small.knobs.no_shared_device_tps = 18.0;
+                const Plan sp = plan_run(base_cfg(), small, timed_small, shared, PlanRequest{}, defaults);
+                const Decision * off = find(sp, "held-whole");
+                check(streams(sp) && off && off->value == "off" &&
+                          off->reason.find(std::to_string(small.residency_budget >> 20) + " MiB available") !=
+                              std::string::npos &&
+                          off->reason.find("may hold") != std::string::npos &&
+                          off->reason.find("40.00 tok/s on the device against 18.00") != std::string::npos,
+                      "streamed, the whole model past what the stream holds: the plan says why, with the memory "
+                      "it read and the rates measured here",
+                      off ? off->reason : "no line");
+            }
             // What the first load measured then decides, by the load's own rule.
             ModelProfile timed = model;
             timed.knobs.set_device_answer("accel", 1);
