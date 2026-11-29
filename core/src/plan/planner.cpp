@@ -4498,9 +4498,14 @@ Plan shared_device_cache(Plan p,
     if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;
     if (!devices_share_host_memory(hw) || m.n_moe_layer == 0 || m.n_expert_used == 0) return p;
     if (projected.all_expert_patterns.empty()) return p; // no adapter said how to name the experts
-    for (const char * knob :
-         {"moe-stream", "gpu-layers", "tensor-overrides", "device-cache-mb", "device-split", "cache-mb"})
+    for (const char * knob : {"moe-stream", "gpu-layers", "tensor-overrides", "device-split", "cache-mb"})
         if (req.is_pinned(knob)) return p;
+    if (req.is_pinned("devices") && p.config.device_use == DeviceUse::CpuOnly) return p;
+    // A size given by hand asks for this side at that size: the placement is still the plan's to make.
+    // Skipping the side left the experts streamed on the cores beside a cache size nothing could use,
+    // and the load failed on it. A size of 0 asks for no cache.
+    const bool sized_by_caller = req.is_pinned("device-cache-mb");
+    if (sized_by_caller && p.config.moe.device_cache_mb <= 0) return p;
     const KnobTrialConfig & pending = p.config.trial;
     if (pending.device_tier >= 0 || pending.shared_device_side >= 0 || pending.width_side >= 0) return p;
     const ComputeDevice * dev = nullptr;
@@ -4512,7 +4517,8 @@ Plan shared_device_cache(Plan p,
         if (expert_rates(hw, d).device <= 0.0 || dense_rates(hw, d).device <= 0.0) continue;
         if (!dev || expert_rates(hw, d).device > expert_rates(hw, *dev).device) dev = &d;
     }
-    const uint64_t cache_bytes = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    const uint64_t cache_bytes =
+        (uint64_t) std::max(0, sized_by_caller ? p.config.moe.device_cache_mb : p.config.moe.cache_mb) << 20;
     const uint32_t slice = (uint32_t) m.expert_slice_bytes;
     const uint32_t lanes = slice ? hw.storage.best_lanes(slice) : 0;
     const double flash_mibs = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
@@ -4552,8 +4558,8 @@ Plan shared_device_cache(Plan p,
         any_measured ? "the " + u64s((uint64_t) (pol.min_backend_win * 100.0f + 0.5f)) + "% margin" : "the other price";
     // The stream is the incumbent: the device takes over only past it by the margin, or where the
     // stream failed to open here; a device that failed to open stays out.
-    const bool device_wins =
-        !lost(mk.device_cache_unviable) && (lost(mk.no_device_cache_unviable) || cache_at > stream_at * win);
+    const bool device_wins = sized_by_caller || (!lost(mk.device_cache_unviable) &&
+                                                 (lost(mk.no_device_cache_unviable) || cache_at > stream_at * win));
     Decision d;
     d.knob = "device-cache-mb";
     if (!device_wins) {
@@ -4579,6 +4585,14 @@ Plan shared_device_cache(Plan p,
     c.moe.cache_mb = 0;    // its memory is the device cache's now
     c.moe.cache_auto = false;
     c.prefill = RunConfig().prefill; // the device holds every layer: a prompt computes there too
+    // The stream left no weight on a device, so the devices rule may have kept them all out (a cache size given by
+    // hand also turns off the prefill device that otherwise keeps them in): every layer is on one now.
+    if (c.device_use == DeviceUse::CpuOnly && !req.is_pinned("devices")) {
+        c.device_use = DeviceUse::Auto;
+        q.decisions.erase(std::remove_if(q.decisions.begin(), q.decisions.end(),
+                                         [](const Decision & x) { return x.knob == "devices"; }),
+                          q.decisions.end());
+    }
     q.allocation.seconds_per_token = cache_at > 0.0 ? 1.0 / cache_at : cache_s; // what this side is predicted at
     c.moe.overlap = c.moe.io_two_wave = false;
     c.trial.overlap = false;
@@ -4607,7 +4621,8 @@ Plan shared_device_cache(Plan p,
     if (!req.is_pinned("device-cache-fill-lanes")) c.moe.device_cache_fill_lanes = (int) lanes;
     if (!req.is_pinned("device-cache-read-ahead"))
         c.moe.device_cache_read_ahead = (int) m.n_expert_used; // the router's own top-k, one layer ahead
-    if (mk.device_cache_tps <= 0.0) c.trial.device_tier = 1;   // served, and timed as it serves
+    // served, and timed as it serves; a size given by hand is not the plan's, so its rate is not recorded as one
+    if (mk.device_cache_tps <= 0.0 && !sized_by_caller) c.trial.device_tier = 1;
     // The device computes this model whole now: its answers are compared with the cores' before it serves,
     // as for a model held whole there (KnobTrialConfig::answer_device), and where they differ the session
     // reopens as the stream. A device the record already confirmed for this model is not asked again.
@@ -4615,10 +4630,11 @@ Plan shared_device_cache(Plan p,
     if (!confirmed) c.trial.answer_device = dev->name;
     c.fallback = std::make_shared<const RunConfig>(p.config);
     d.value = u64s(mib(cache_bytes));
-    d.source = mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
+    d.source = sized_by_caller ? Source::Operator : mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
               " cache in this memory filled from the file.";
-    d.reason = std::string(sides) + ", past " + margin +
+    d.reason = (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) +
+               (sized_by_caller ? std::string() : ", past " + margin) +
                "; the streaming plan's expert cache becomes the device's (the same memory), its misses "
                "read into the slots on " +
                u64s(lanes) + " lanes and the next layer's " + u64s(m.n_expert_used) +
@@ -4665,7 +4681,8 @@ Plan plan_from(const RunConfig & base,
     // dt:plan.held-whole
     if (!devices_share_host_memory(hw) || projected.fitted || room == 0)
         return shared_device_cache(std::move(p), hw, model, projected, req, pol);
-    if (req.is_pinned("moe-stream") || req.is_pinned("cache-mb"))
+    // a cache size given by hand, on the host or on the device, asks for a stream, not the model held whole
+    if (req.is_pinned("moe-stream") || req.is_pinned("cache-mb") || req.is_pinned("device-cache-mb"))
         return shared_device_cache(std::move(p), hw, model, projected, req, pol);
     Plan whole = plan_once(base, hw, model, projected, req, pol, home_from, room);
     if (whole.config.n_gpu_layers == 0 || whole.config.device_split.size() != 1 || whole.config.moe.enabled)

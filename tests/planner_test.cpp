@@ -5312,6 +5312,25 @@ int main() {
                       unlent.config.graph_width() == unlent.config.fallback->graph_width(),
                   "shared cache: lending typed off keeps the stream's width");
         }
+        // A size typed by hand asks for this side at that size; the placement is still the plan's. Skipping
+        // the side left the stream on the cores beside a cache nothing could use, and the load failed.
+        {
+            PlanRequest sized;
+            sized.pinned = {"device-cache-mb"};
+            RunConfig typed = long_ctx;
+            typed.moe.device_cache_mb = 3000;
+            const Plan p = plan_run(typed, uma, model, pl, sized, PlannerPolicy::defaults());
+            const Decision * ds = find(p, "device-cache-mb");
+            check(p.config.moe.device_cache_mb == 3000 && !p.config.moe.enabled && p.config.n_gpu_layers > 0 &&
+                      p.config.device_use != DeviceUse::CpuOnly && p.config.trial.device_tier == -1 && ds &&
+                      ds->source == Source::Operator,
+                  "shared cache, size typed: every layer on the device at that size, not timed as the plan's",
+                  ds ? ds->reason : "no decision");
+            typed.moe.device_cache_mb = 0;
+            const Plan none = plan_run(typed, uma, model, pl, sized, PlannerPolicy::defaults());
+            check(none.config.moe.device_cache_mb == 0 && none.config.moe.enabled,
+                  "shared cache, size typed 0: the stream stays");
+        }
     }
 
     // ── a draft where the plan serves from a device expert cache ──

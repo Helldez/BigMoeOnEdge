@@ -199,6 +199,12 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
   for the experts' copy timed without drafts, and every load after turned the copy off and decoded
   30-40% slower. A load that drafts (`--mtp`, `--ngram`, a draft model) now times only the draft's own
   side (`--trial-spec`).
+- **A device cache size typed by hand under `--auto` opens.** On a machine whose GPU reads the host's own
+  memory, `--auto --device-cache-mb N` skipped the cache side altogether: the experts stayed streamed on the
+  cores, the devices were left out, and the load failed ("needs layers on a device"). The typed size now
+  asks for that side at that size, with every layer on the device as `--auto` places it, and is recorded as
+  the caller's (not timed as the plan's own). A size of 0 keeps the stream. Measured on a 16 GB laptop,
+  Qwen3.8-Flash-Next Q2_0: 3000 MiB decoded at 12.2 tok/s, where the plan priced 12.3.
 
 ### Removed
 - **The device cache's lookup inside the graph (the host call) is gone, with the CPU-miss threads and the
