@@ -122,8 +122,13 @@ The profile carries it as a fact of its own (`ComputeDevice::private_memory_tota
 two readings: the device's local heaps through its own API (`native_device_local_memory`; Vulkan's
 `DEVICE_LOCAL` heaps through the loader the backend already loaded, with the budget the driver
 states for what is free), and the memory installed as the firmware reports it
-(`HardwareProfile::memory_installed`; on Windows `GetPhysicallyInstalledSystemMemory`, elsewhere not
-readable by an ordinary process, so 0). The local heaps count as the device's own only where all of
+(`HardwareProfile::memory_installed`: on Windows `GetPhysicallyInstalledSystemMemory`; on Linux the
+firmware's memory map the kernel keeps, `/sys/firmware/memmap`, its "System RAM" and "Reserved"
+ranges summed by `pio::firmware_map_bytes`, readable by any process where the platform has one, x86;
+elsewhere 0). The Linux figure is an upper bound: a reserved range can be one a device decodes
+rather than memory, which widens the gap by that much. A driver that reports the host's own pool as
+device-local reports gigabytes, well past such a widening, and a firmware that leaves its reserve out
+of the map instead of marking it narrows the gap and leaves the device the host's memory. The local heaps count as the device's own only where all of
 them fit in the gap between installed and counted memory (`detail::private_memory`). A driver that
 reports the host's own pool as device-local, as some integrated GPUs' drivers do, reports more than
 the gap holds and gets nothing; so does every machine where the installed size is unknown, and
