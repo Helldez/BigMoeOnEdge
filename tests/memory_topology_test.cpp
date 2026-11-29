@@ -1,8 +1,12 @@
 #include "memory_topology.h"
 
+#include "../io/platform_io.h"
 #include "bmoe/probe.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 using bmoe::Tri;
 using bmoe::detail::refine_memory_sharing;
@@ -56,6 +60,31 @@ int main() {
         check(bmoe::detail::native_device_local_memory("a backend with no heap answer", "any device").total == 0,
               "a backend this probe does not ask leaves the device the host's memory");
         check(bmoe::detail::native_device_local_memory(nullptr, "any").total == 0, "no backend name: nothing");
+    }
+    // The firmware's memory map, in the kernel's layout: RAM and reserved ranges count, the rest does
+    // not, and a map this cannot read is no evidence. The ranges are a 16 GiB machine whose firmware
+    // reserved 1 GiB for its integrated GPU, beside an ACPI table.
+    {
+        namespace fs = std::filesystem;
+        const fs::path root = fs::temp_directory_path() / "bmoe_firmware_map_test";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        const auto range = [&](const char * n, const char * start, const char * end, const char * type) {
+            fs::create_directories(root / n);
+            std::ofstream(root / n / "start") << start << std::endl;
+            std::ofstream(root / n / "end") << end << std::endl;
+            std::ofstream(root / n / "type") << type << std::endl;
+        };
+        range("0", "0x0", "0x3bfffffff", "System RAM");       // 15 GiB
+        range("1", "0x3c0000000", "0x3ffffffff", "Reserved"); // 1 GiB set aside
+        range("2", "0x400000000", "0x4000fffff", "ACPI Tables");
+        using bmoe::pio::firmware_map_bytes;
+        check(firmware_map_bytes(root.string().c_str()) == 16ull << 30,
+              "firmware map: RAM and reserved ranges are the memory installed, the ACPI table is not");
+        check(firmware_map_bytes((root / "absent").string().c_str()) == 0, "firmware map: no map means unknown");
+        range("3", "0x500000000", "not a number", "Reserved");
+        check(firmware_map_bytes(root.string().c_str()) == 0, "firmware map: a range it cannot read is no evidence");
+        fs::remove_all(root, ec);
     }
 #if defined(BMOE_HAVE_VULKAN_MEMORY_PROBE)
     check(bmoe::detail::vulkan_device_local_memory(nullptr).total == 0, "Vulkan: no description means nothing");

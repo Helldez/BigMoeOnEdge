@@ -2126,14 +2126,17 @@ struct SharedDeviceCandidate {
     std::string differed; // the ones the record refused: their answers for this model differed, ", "-separated
 };
 
-// What of a whole model moved onto `d` lands in memory the host never counted, and so is not taken
-// from this pool (ComputeDevice::private_memory_total). Only bytes the device keeps in buffers of its
-// own can be there: its compute buffer, and the weights where the backend copies them; weights it
-// reads in place stay the file's pages, in the host's memory. And no more than is free there. 0 on a
-// device with no private memory, which leaves every test below as it was.
-uint64_t device_private_share(const ComputeDevice & d, uint64_t resident, uint64_t compute) {
-    const bool in_place = is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers);
-    return std::min(d.private_memory_free, compute + (in_place ? 0 : resident));
+// What of `in_own_buffers` bytes a device keeps in buffers of its own lands in memory the host never
+// counted, and so is not taken from this pool (ComputeDevice::private_memory_total): no more than is
+// free there. 0 on a device with no private memory, which leaves every rule that asks as it was.
+uint64_t device_private_share(const ComputeDevice & d, uint64_t in_own_buffers) {
+    return std::min(d.private_memory_free, in_own_buffers);
+}
+
+// The weights of a model held on `d` that sit in buffers of its own: all of them where the backend
+// copies them, none where the device reads the file's pages in place.
+uint64_t weights_in_own_buffers(const ComputeDevice & d, uint64_t weights) {
+    return is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers) ? 0 : weights;
 }
 
 // The device a whole model held in `resident` bytes of this pool could move to, or none and why.
@@ -2153,7 +2156,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
     // Both are what lands in this pool: the share the device's private memory takes is not here.
     const auto air_needed = [&](const ComputeDevice & d, uint64_t compute) {
         const bool in_place = is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers);
-        const uint64_t own = device_private_share(d, resident, compute);
+        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
         const uint64_t added = compute + (in_place ? 0 : resident);
         const uint64_t base = could_stream ? resident : added;
         return (uint64_t) ((double) (base > own ? base - own : 0) * (double) s.pol.fits_air_ratio);
@@ -2167,7 +2170,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         const uint64_t compute = s.placement.device_compute_of(d.name);
         // What the move takes from this pool: the model and its compute buffer, less what lands in
         // memory of the device's own that the host never counted.
-        const uint64_t own = device_private_share(d, resident, compute);
+        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
         const uint64_t pooled = resident + compute - own;
         const std::string besides = own > 0 ? " (less the " + u64s(mib(own)) + " MiB of it held in " + d.name +
                                                   "'s own memory, which the host does not count)"

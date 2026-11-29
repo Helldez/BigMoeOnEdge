@@ -15,8 +15,10 @@ Semantic Versioning.
   the backend already loaded) and counts them as the device's own only where all of them fit in the
   gap between the memory installed and the memory the system counts. Where the model moves whole
   onto such a device (`held-whole`, `shared-device`), what lands in its own buffers there is no
-  longer charged to the host's pool. The installed size is read on Windows only; elsewhere, and on
-  any machine where the gap does not establish it, plans are unchanged. The reserved memory is not
+  longer charged to the host's pool. The installed size is read from the firmware's tables on
+  Windows and from its memory map on Linux (`/sys/firmware/memmap`, present on x86 and readable
+  without privileges); elsewhere, and on any machine where the gap does not establish it, plans are
+  unchanged. The reserved memory is not
   yet used for part of the layers or for an expert cache when the model does not fit whole (#763).
   `--plan` prints the figure on the device's line.
 
