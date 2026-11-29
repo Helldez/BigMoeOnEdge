@@ -209,7 +209,8 @@ output with the gates (`bmoe_moe_gates`), since every knob here is lossless.
   `Session::measured_knobs()` as each knob's verdict comes in. The front-ends keep it beside the
   model's routing record, one `.knobs` file per model fingerprint with a line per machine
   (`hardware_fingerprint`: cores, core classes, total memory, each device's name and own memory) and
-  engine version. Every front-end arms the trial on its `--auto` plans and writes the verdict
+  engine version; keeping a record drops that machine's lines from another engine, which no plan of
+  this one reads. Every front-end arms the trial on its `--auto` plans and writes the verdict
   (`ModelRecords`, in the folder the front-end names: the per-user data folder by default). `core/`
   reads no environment.
 - **Read back.** `probe_and_plan` matches the record to this machine and engine

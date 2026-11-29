@@ -259,7 +259,8 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
 
 // Put `rec` in `records`, merged into the one of the same machine and engine: each measurement `rec`
 // carries replaces that one, and what it does not carry is kept. A load measures what its plan left
-// unmeasured, so the record of the load before holds the rest.
+// unmeasured, so the record of the load before holds the rest. The same machine's records from
+// another engine are dropped: no plan of this engine reads them.
 void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKnobs & rec);
 
 // The decode rate of a load that ran the side `trial` names (KnobTrialConfig::device_tier, width_side

@@ -6,6 +6,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **A model's `.knobs` file no longer keeps the lines of an earlier engine.** A plan only ever read
+  its own engine's line, so an upgrade changed nothing in the plan, but the old line stayed in the
+  file and read as if it were still in use (#759). Keeping a record now drops that machine's lines
+  from another engine.
+
 ### Documentation
 - **The README is reorganised, in every language.** What runs where (Platforms) and how the engine
   compares with the others come after what it does. The speed table moves near the end, because it

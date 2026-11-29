@@ -285,6 +285,16 @@ int main() {
         keep_measured_knobs(back, a2);
         check(back.size() == 2 && find_measured_knobs(back, a.hardware, "0.35.1")->threads == 8,
               "record: keeping a machine's verdict replaces the one it had");
+        // An upgrade: the same machine's record from the engine before goes, another machine's stays.
+        {
+            std::vector<MeasuredKnobs> up = back;
+            MeasuredKnobs newer = a;
+            newer.engine = "0.36.0";
+            keep_measured_knobs(up, newer);
+            check(up.size() == 2 && !find_measured_knobs(up, a.hardware, "0.35.1") &&
+                      find_measured_knobs(up, a.hardware, "0.36.0") && find_measured_knobs(up, b.hardware, "0.35.1"),
+                  "record: keeping a newer engine's verdict drops that machine's older one, not another machine's");
+        }
         // The device tier is measured across loads: each load brings one side, and keeping it must not
         // lose the other side or the knobs an earlier load measured.
         MeasuredKnobs on;
