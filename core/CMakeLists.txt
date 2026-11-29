@@ -118,6 +118,22 @@ if(BMOE_HAVE_LLAMA)
         endif()
     endif()
 
+    # Vulkan's device-local heaps (memory_topology.h): read through the loader the backend loaded, with
+    # the headers the backend itself was built against; nothing is linked for it.
+    if(GGML_VULKAN)
+        find_path(BMOE_VULKAN_INCLUDE vulkan/vulkan.h HINTS ${Vulkan_INCLUDE_DIR} ${Vulkan_INCLUDE_DIRS})
+        if(BMOE_VULKAN_INCLUDE)
+            target_sources(bmoe_core PRIVATE src/plan/vulkan_memory_probe.cpp)
+            target_include_directories(bmoe_core PRIVATE ${BMOE_VULKAN_INCLUDE})
+            target_compile_definitions(bmoe_core PRIVATE BMOE_HAVE_VULKAN_MEMORY_PROBE=1)
+            if(NOT WIN32)
+                target_link_libraries(bmoe_core PRIVATE ${CMAKE_DL_LIBS})
+            endif()
+        else()
+            message(STATUS "bmoe: Vulkan headers not found; the Vulkan device-local memory answer is left out")
+        endif()
+    endif()
+
     if(APPLE AND GGML_METAL)
         target_sources(bmoe_core PRIVATE src/plan/metal_memory_probe.mm)
         set_source_files_properties(src/plan/metal_memory_probe.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

@@ -3879,6 +3879,39 @@ int main() {
             small.residency_budget = budget - 4 * GiB;
             check(streams(plan_run(base_cfg(), small, model, shared, PlanRequest{}, defaults)),
                   "streamed, the whole model past what the stream holds: streamed, and nothing else");
+            // The same machine with memory set aside for the device that the host never counted (a frame
+            // buffer the firmware reserved): what the device keeps in its own buffers there is not taken
+            // from the host's pool, so a model past what the stream holds can be held whole after all.
+            {
+                const auto with_private = [&](uint64_t bytes, bool in_place) {
+                    HardwareProfile h = small;
+                    for (ComputeDevice & d : h.devices) {
+                        if (d.is_cpu) continue;
+                        d.private_memory_total = d.private_memory_free = bytes;
+                        if (in_place) d.host_ptr_buffers = d.host_ptr_verified = Tri::Yes;
+                    }
+                    return plan_run(base_cfg(), h, model, shared, PlanRequest{}, defaults);
+                };
+                const Plan own = with_private(6 * GiB, false);
+                const Decision * dw = find(own, "held-whole");
+                const Decision * ds = find(own, "shared-device");
+                check(on_device(own) && !own.config.moe.enabled && own.config.fallback &&
+                          own.config.fallback->moe.enabled && dw && dw->value == "accel",
+                      "private memory: the model past what the stream holds is held whole on the device, the stream "
+                      "behind it");
+                check(ds && ds->reason.find("own memory, which the host does not count") != std::string::npos,
+                      "private memory: the plan says how much of the model lands in the device's own memory",
+                      ds ? ds->reason : "no line");
+                check(streams(with_private(1 * GiB, false)),
+                      "private memory too small for the shortfall: streamed, as without it");
+                check(streams(with_private(6 * GiB, true)),
+                      "private memory, weights read in place: only the compute buffer lands there, streamed");
+                HardwareProfile none = small;
+                for (ComputeDevice & d : none.devices)
+                    if (!d.is_cpu) d.private_memory_total = 6 * GiB; // none of it free
+                check(streams(plan_run(base_cfg(), none, model, shared, PlanRequest{}, defaults)),
+                      "private memory with nothing free: credited nothing, streamed");
+            }
             // What the first load measured then decides, by the load's own rule.
             ModelProfile timed = model;
             timed.knobs.set_device_answer("accel", 1);

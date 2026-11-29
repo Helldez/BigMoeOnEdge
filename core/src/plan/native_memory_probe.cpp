@@ -18,4 +18,13 @@ Tri native_memory_sharing(const char * backend, const char * description) {
     return Tri::Unknown;
 }
 
+// One line per API that reports a device's heaps. A backend without one leaves the device the host's.
+DeviceLocalMemory native_device_local_memory(const char * backend, const char * description) {
+    if (!backend || !description || !*description) return {};
+#if defined(BMOE_HAVE_VULKAN_MEMORY_PROBE)
+    if (std::strcmp(backend, "Vulkan") == 0) return vulkan_device_local_memory(description);
+#endif
+    return {};
+}
+
 } // namespace bmoe::detail

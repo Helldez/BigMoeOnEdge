@@ -33,6 +33,35 @@ int main() {
     check(bmoe::detail::native_memory_sharing("MTL", nullptr) == Tri::Unknown, "no description means unknown");
     check(bmoe::detail::native_memory_sharing("a backend with no native answer", "any device") == Tri::Unknown,
           "a backend this probe does not ask is left to the device type and the allocation probe");
+    // Device-local memory is the device's own only where all of it fits in what is installed and not
+    // counted by the system. The figures are a 16 GiB laptop whose firmware set 1 GiB aside for its
+    // integrated GPU (the system counts 14.83 GiB), and the same GPU reported by a driver that maps
+    // half the host's memory as device-local.
+    {
+        using bmoe::detail::DeviceLocalMemory;
+        using bmoe::detail::private_memory;
+        constexpr uint64_t MiB = 1ull << 20, GiB = 1ull << 30;
+        const uint64_t installed = 16 * GiB, visible = 15186 * MiB;
+        const DeviceLocalMemory carve = private_memory({1024 * MiB, 973 * MiB}, installed, visible);
+        check(carve.total == 1024 * MiB && carve.free == 973 * MiB,
+              "device-local memory inside the uncounted gap is the device's own");
+        check(private_memory({8 * GiB, 8 * GiB}, installed, visible).total == 0,
+              "device-local memory larger than the gap is the host's pool reported again: none of it counts");
+        check(private_memory({1024 * MiB, 973 * MiB}, 0, visible).total == 0,
+              "an unknown installed size establishes nothing");
+        check(private_memory({1024 * MiB, 973 * MiB}, visible, visible).total == 0,
+              "no gap (unified memory the system counts whole): nothing is private");
+        check(private_memory({1024 * MiB, 2 * GiB}, installed, visible).free == 1024 * MiB,
+              "what is free of it is never more than there is");
+        check(bmoe::detail::native_device_local_memory("a backend with no heap answer", "any device").total == 0,
+              "a backend this probe does not ask leaves the device the host's memory");
+        check(bmoe::detail::native_device_local_memory(nullptr, "any").total == 0, "no backend name: nothing");
+    }
+#if defined(BMOE_HAVE_VULKAN_MEMORY_PROBE)
+    check(bmoe::detail::vulkan_device_local_memory(nullptr).total == 0, "Vulkan: no description means nothing");
+    check(bmoe::detail::vulkan_device_local_memory("not a Vulkan device").total == 0,
+          "Vulkan: a description no device has cannot borrow another device's heaps");
+#endif
 #if defined(BMOE_HAVE_OPENCL_MEMORY_PROBE)
     check(bmoe::detail::opencl_memory_sharing(nullptr) == Tri::Unknown, "OpenCL: no description means unknown");
     check(bmoe::detail::opencl_memory_sharing("not an OpenCL device") == Tri::Unknown,

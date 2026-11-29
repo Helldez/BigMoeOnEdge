@@ -264,6 +264,11 @@ uint64_t mem_total_bytes() {
     return GlobalMemoryStatusEx(&ms) ? (uint64_t) ms.ullTotalPhys : 0;
 }
 
+uint64_t mem_installed_bytes() {
+    ULONGLONG kib = 0;
+    return GetPhysicallyInstalledSystemMemory(&kib) ? (uint64_t) kib * 1024ull : 0;
+}
+
 // No per-process count of HARD faults is published here: PageFaultCount adds the soft ones, which
 // would read a cheap remap as a flash stall. So this stays unmeasured (0), and the dense residency
 // sensor above is the instrument that sees a refaulting dense set on this platform.
@@ -596,6 +601,10 @@ uint64_t mem_total_bytes() {
     if (total > 0 && psz > 0) return (uint64_t) total * (uint64_t) psz;
 #endif
     return 0;
+}
+
+uint64_t mem_installed_bytes() {
+    return 0; // the firmware's memory tables need privileges an ordinary process does not have
 }
 
 uint64_t mem_available_bytes() {

@@ -2238,9 +2238,20 @@ double layer_rate_of(const Planning & s, const ComputeDevice & d) {
 struct SharedDeviceCandidate {
     const ComputeDevice * dev = nullptr;
     uint64_t compute = 0; // the compute buffer it reserves, from the fitter's projection
+    uint64_t own = 0;     // what of the move its private memory takes off this pool (device_private_share)
     std::string refused;  // why each device that is not one is not, "; "-separated
     std::string differed; // the ones the record refused: their answers for this model differed, ", "-separated
 };
+
+// What of a whole model moved onto `d` lands in memory the host never counted, and so is not taken
+// from this pool (ComputeDevice::private_memory_total). Only bytes the device keeps in buffers of its
+// own can be there: its compute buffer, and the weights where the backend copies them; weights it
+// reads in place stay the file's pages, in the host's memory. And no more than is free there. 0 on a
+// device with no private memory, which leaves every test below as it was.
+uint64_t device_private_share(const ComputeDevice & d, uint64_t resident, uint64_t compute) {
+    const bool in_place = is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers);
+    return std::min(d.private_memory_free, compute + (in_place ? 0 : resident));
+}
 
 // The device a whole model held in `resident` bytes of this pool could move to, or none and why.
 SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resident) {
@@ -2256,10 +2267,13 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
     // 16 GB laptop a 2B dense model was kept on the cores because 1638 MiB left beside it fell short of
     // the 2670 MiB it holds, which the cores held all the same.
     const bool could_stream = s.model.is_moe;
+    // Both are what lands in this pool: the share the device's private memory takes is not here.
     const auto air_needed = [&](const ComputeDevice & d, uint64_t compute) {
         const bool in_place = is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers);
+        const uint64_t own = device_private_share(d, resident, compute);
         const uint64_t added = compute + (in_place ? 0 : resident);
-        return (uint64_t) ((double) (could_stream ? resident : added) * (double) s.pol.fits_air_ratio);
+        const uint64_t base = could_stream ? resident : added;
+        return (uint64_t) ((double) (base > own ? base - own : 0) * (double) s.pol.fits_air_ratio);
     };
     // Among several, the one that applies this model's weights fastest on one real layer at decode
     // width: a ranking only, since the timed decode is what decides against the cores.
@@ -2268,6 +2282,13 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         if (d.is_cpu) continue;
         std::string why;
         const uint64_t compute = s.placement.device_compute_of(d.name);
+        // What the move takes from this pool: the model and its compute buffer, less what lands in
+        // memory of the device's own that the host never counted.
+        const uint64_t own = device_private_share(d, resident, compute);
+        const uint64_t pooled = resident + compute - own;
+        const std::string besides = own > 0 ? " (less the " + u64s(mib(own)) + " MiB of it held in " + d.name +
+                                                  "'s own memory, which the host does not count)"
+                                            : std::string();
         if (d.has_own_memory())
             continue; // the capacity fitter's device: not this question
         else if (s.model.knobs.device_answer(d.name) < 0) {
@@ -2287,20 +2308,20 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
             why = "it needs the weights repacked into a layout of its own, and the model loads as mapped";
         else if (compute == 0)
             why = "the compute buffer it would reserve was never projected";
-        else if (s.whole_room > 0 && resident + compute > s.whole_room)
+        else if (s.whole_room > 0 && pooled > s.whole_room)
             // Weighed against the plan that streams: on the device the whole model is this process's
             // memory, as that plan's cache and dense set are, so it may take what that plan would.
             why = "the " + u64s(mib(resident)) + " MiB the model holds whole and its compute buffer of " +
-                  u64s(mib(compute)) + " MiB are past the " + u64s(mib(s.whole_room)) +
+                  u64s(mib(compute)) + " MiB" + besides + " are past the " + u64s(mib(s.whole_room)) +
                   " MiB the plan that streams it may hold of this memory";
         else if (s.whole_room > 0)
             ; // inside what the streaming plan may hold: the margin is already off that ceiling
-        else if (resident + compute > s.usable)
+        else if (pooled > s.usable)
             why = "its compute buffer of " + u64s(mib(compute)) + " MiB beside the " + u64s(mib(resident)) +
-                  " MiB the model holds is past the " + u64s(mib(s.usable)) + " MiB usable";
-        else if (cheap && s.usable - resident - compute < air_needed(d, compute))
+                  " MiB the model holds" + besides + " is past the " + u64s(mib(s.usable)) + " MiB usable";
+        else if (cheap && s.usable - pooled < air_needed(d, compute))
             why = "its compute buffer of " + u64s(mib(compute)) + " MiB beside the " + u64s(mib(resident)) +
-                  " MiB the model holds leaves " + u64s(mib(s.usable - resident - compute)) + " of the " +
+                  " MiB the model holds" + besides + " leaves " + u64s(mib(s.usable - pooled)) + " of the " +
                   u64s(mib(s.usable)) + " MiB usable, short of the " + u64s(mib(air_needed(d, compute))) +
                   " MiB this machine's reclaim asks to be left beside " +
                   (could_stream ? std::string("a model held whole") : std::string("what the move adds"));
@@ -2311,6 +2332,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         if (!c.dev || layer_rate(d) > layer_rate(*c.dev)) {
             c.dev = &d;
             c.compute = compute;
+            c.own = own;
         }
     }
     return c;
@@ -2352,9 +2374,12 @@ void choose_shared_device(Planning & s, uint64_t resident) {
                                  ? "its weights stay the file's mapping, which the device reads in place"
                                  : "its weights are copied into the device's own buffers, which are this same "
                                    "memory, and the mapping's pages are left for the system to reclaim";
-    const std::string place = "every layer could run on " + dev.name +
-                              " at no cost in capacity, since it reads this memory: " + held + ", and its compute " +
-                              "buffer, " + u64s(mib(cand.compute)) + " MiB, fits beside the model";
+    const std::string place =
+        "every layer could run on " + dev.name + " at no cost in capacity, since it reads this memory: " + held +
+        ", and its compute " + "buffer, " + u64s(mib(cand.compute)) + " MiB, fits beside the model" +
+        (cand.own > 0
+             ? ", " + u64s(mib(cand.own)) + " MiB of it in " + dev.name + "'s own memory, which the host does not count"
+             : std::string());
     char measured[128];
     std::snprintf(measured, sizeof(measured), "%.2f tok/s on %s against %.2f on the CPU", on, dev.name.c_str(), off);
 

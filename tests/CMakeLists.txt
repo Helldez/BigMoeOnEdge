@@ -396,6 +396,9 @@ endif()
 if(GGML_OPENCL AND BMOE_OPENCL_INCLUDE)
     target_compile_definitions(bmoe_memory_topology_test PRIVATE BMOE_HAVE_OPENCL_MEMORY_PROBE=1)
 endif()
+if(GGML_VULKAN AND BMOE_VULKAN_INCLUDE)
+    target_compile_definitions(bmoe_memory_topology_test PRIVATE BMOE_HAVE_VULKAN_MEMORY_PROBE=1)
+endif()
 add_test(NAME memory_topology COMMAND bmoe_memory_topology_test)
 
 # The cache brake's policy, replayed on measured per-token compute traces.

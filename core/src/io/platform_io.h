@@ -344,6 +344,13 @@ uint32_t cgroup_cpu_limit(const char * fs_root = "/sys/fs/cgroup", const char * 
 // for. A phone with 12 GB total and 6 GB available is describing two different things.
 uint64_t mem_total_bytes();
 
+// Physical memory installed, as the firmware's tables report it, 0 where it cannot be read. It can be
+// more than `mem_total_bytes()`: memory the firmware reserved before the system booted (a frame
+// buffer set aside for an integrated GPU among it) is installed and never counted. Read on Windows
+// (GetPhysicallyInstalledSystemMemory); elsewhere the tables are not readable by an ordinary process
+// and the answer is 0, which leaves whatever rests on the gap unestablished.
+uint64_t mem_installed_bytes();
+
 // Process-wide compute-decomposition counters, cumulative since process start; the caller deltas
 // them across a single decode to split the per-token "compute" residual into its real causes.
 // Both return 0 when the platform cannot report them, which the metrics treat as "unmeasured"
