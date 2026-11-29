@@ -177,6 +177,18 @@ void probe_devices(HardwareProfile & h) {
             if (!d.is_cpu)
                 d.shares_host_memory = detail::refine_memory_sharing(
                     d.shares_host_memory, detail::native_memory_sharing(ggml_backend_reg_name(reg), props.description));
+            // A device that reads the host's memory may hold memory besides it that the host never
+            // counted. ggml's own figure cannot say: for an integrated device a backend may sum every
+            // heap it can map, the host's among them. So the device's API is asked for its local
+            // heaps, and they count only where the gap between what is installed and what the
+            // system counts can hold all of them (detail::private_memory).
+            if (!d.is_cpu && d.reads_host_memory()) {
+                const detail::DeviceLocalMemory own = detail::private_memory(
+                    detail::native_device_local_memory(ggml_backend_reg_name(reg), props.description),
+                    h.memory_installed, h.memory_total);
+                d.private_memory_total = own.total;
+                d.private_memory_free = own.free;
+            }
             // Whether this device will execute over memory the host owns. Asking the backend for a
             // host buffer type is the question; a device that answers is one we can read flash into
             // and it can compute out of, which is exactly the pair of properties a streamed expert
@@ -357,6 +369,7 @@ HardwareProfile probe_hardware(const char * model_path) {
 
     h.residency_budget = pio::mem_available_bytes();
     h.memory_total = pio::mem_total_bytes();
+    h.memory_installed = pio::mem_installed_bytes();
     h.anon_overflow = probe_anon_overflow();
     h.reclaim_exempt_max = pio::pinned_max_bytes();
     // A denied query is not a zero grant or a measured unlimited store. Carry its uncertainty

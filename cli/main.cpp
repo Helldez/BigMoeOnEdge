@@ -1083,10 +1083,16 @@ int main(int argc, char ** argv) {
                     std::snprintf(layer, sizeof(layer),
                                   "; this model's layer: experts %.1f, dense %.1f GiB/s; crossing %.0f us",
                                   d.expert_gibs, d.dense_gibs, 1e6 * d.split_seconds);
+                // Memory of its own besides the host's, which the host's figures above leave out.
+                char own[96] = "";
+                if (d.private_memory_total > 0)
+                    std::snprintf(own, sizeof(own), "; %llu MiB of its own the host does not count (%llu free)",
+                                  (unsigned long long) (d.private_memory_total >> 20),
+                                  (unsigned long long) (d.private_memory_free >> 20));
                 std::fprintf(stderr,
-                             "plan: device %s%s: one token %.0f GiB/s (%s), %u tokens wide %.0f GiB/s (%s)%s%s\n",
+                             "plan: device %s%s: one token %.0f GiB/s (%s), %u tokens wide %.0f GiB/s (%s)%s%s%s\n",
                              d.name.c_str(), d.is_cpu ? " (host)" : "", d.memory_bandwidth_gibs, verdict(d.identity_ok),
-                             hw.wide_batch, d.wide_matmul_gibs, verdict(d.wide_identity_ok), layer,
+                             hw.wide_batch, d.wide_matmul_gibs, verdict(d.wide_identity_ok), layer, own,
                              d.probed_out_of_process ? ", probed in a process of its own" : "");
             }
             if (mp.ok) {

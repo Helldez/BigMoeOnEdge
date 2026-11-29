@@ -6,6 +6,20 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **Memory the firmware reserves for an integrated GPU is used.** On a machine whose integrated
+  GPU has memory set aside before the system boots (a UMA frame buffer, tens of GB on some
+  APUs), `--auto` saw only the memory the system counts: a model larger than that streamed from
+  the drive and decoded on the CPU, while the GPU's own memory sat unused. The hardware probe now
+  reads the device's local heaps through its API (Vulkan, through the loader the backend already
+  loaded) and counts them as the device's own only where all of them fit in the gap between the
+  memory installed and the memory the system counts. Where the model moves whole onto such a
+  device, what lands in its own buffers there is no longer charged to the host's pool, so the
+  model can be held whole on the device (`held-whole`, `shared-device`). The device still reads the
+  host's memory for everything else, and a machine where nothing establishes the gap (unified
+  memory, an install size the system does not report) plans exactly as before. `--plan` prints the
+  figure on the device's line (#763).
+
 ### Documentation
 - **The README is reorganised, in every language.** What runs where (Platforms) and how the engine
   compares with the others come after what it does. The speed table moves near the end, because it
