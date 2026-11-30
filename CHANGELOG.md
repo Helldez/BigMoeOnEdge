@@ -207,6 +207,16 @@ it touches llama.cpp beyond the single small commit the project allows, and is n
   context's memory with its data afterwards.
 
 ### Fixed
+- **Memory the firmware reserved for an integrated GPU is used where the backend's buffers fit in it**
+  (#763). The system never counts that memory, so `--auto` saw only the host's. The hardware probe
+  now reads the device's local heaps through its API (Vulkan, through the loader the backend already
+  loaded) and the memory installed (the firmware's tables on Windows, its memory map on Linux x86),
+  and counts the heaps as the device's own only where all of them fit in the gap between installed
+  and counted memory, and only in the whole buffers the backend allocates there: a 1 GiB reserve
+  split into heaps of 768 and 256 MiB took none of ggml's 1 GiB Vulkan buffers (measured, it stayed
+  unused). Two rules read it. A model moved whole onto such a device no longer charges what lands
+  there to the host's pool (`held-whole`, `shared-device`), and a stream's cache moved onto the device
+  (`shared_device_cache`) grows by it, the host's pool unchanged. With none, plans are as before.
 - **A load that drafts no longer records its rate for another decision across loads.** A drafting load's
   tokens per second count the accepted drafts, and were recorded as the rate of whatever side the load
   served: on a rented 24 GB card an n-gram load recorded 151.6 tok/s for the file's mapping against 105.3
