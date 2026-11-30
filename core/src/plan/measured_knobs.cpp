@@ -386,6 +386,12 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
 }
 
 void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKnobs & rec) {
+    // A plan reads only the record of its own engine, so the same machine's records from another engine
+    // are never read again: they go, or every upgrade leaves one more line behind (#759).
+    records.erase(
+        std::remove_if(records.begin(), records.end(),
+                       [&](const MeasuredKnobs & r) { return r.hardware == rec.hardware && r.engine != rec.engine; }),
+        records.end());
     for (MeasuredKnobs & r : records)
         if (r.hardware == rec.hardware && r.engine == rec.engine) {
             if (rec.threads > 0) {
