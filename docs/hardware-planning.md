@@ -1452,6 +1452,12 @@ against noise, and between two prices there is none), and the side a load serves
 device's answers with the cores' once the cache is armed (`open.answer-check-cache`) and reopens as
 the stream where they differ or where the device cannot open the model.
 
+Where the device also has memory the firmware reserved for it (`private_memory_free`, the whole
+buffers its local heaps take; see the topology section), the cache grows by that much: it is a buffer
+of the device's own, so the reserve holds part of it and the host's pool holds what the stream's cache
+held, no more. The stream behind it keeps its own cache. On a machine whose firmware gave the GPU
+96 GiB as one heap and whose system counts about 32, the cache is the stream's plus 95 GiB.
+
 Measured on a 16 GB unified-memory laptop with Qwen3.8-Flash-Next Q2_0 (62 GB file, 32 GB of
 experts): the stream decoded at 3.6-6.3 tok/s and the device from a 5 GB cache at 13.6-13.9, the text
 identical; priced at 15.1. On a 12 GB phone the rule does not apply: its GPUs either do not
@@ -1729,6 +1735,17 @@ and the plan says why in a `held-whole off` line: the memory it read, the ceilin
 plan, the reason the whole-model pass gave, and the rates earlier loads here measured on each side.
 The two sides can be several times apart, so a load that streams where others held the model whole
 names the input that moved.
+
+What the move takes from this pool is the model and its compute buffer, less what lands in the
+device's own memory (`device_private_share`): the private part described above, as much of it as is
+free, and only what the device keeps in buffers of its own. That is its compute buffer, and the
+weights where the backend copies them; weights the device reads in place stay the file's pages in
+the host's memory and take nothing there. The same deduction applies to the room `shared-device`
+weighs a model the host already holds, and to the margin left beside it. With no private memory the
+deduction is 0 and every test is the one above. On a machine whose firmware gave the GPU 96 GB of
+128, the system counts about 32 and the move is no longer weighed against those 32 alone, which is
+why a model a large-carve-out APU runs well under llama.cpp's Vulkan backend streamed from the drive
+on its cores before.
 
 What the move takes from this pool is the model and its compute buffer, less what lands in the
 device's own memory (`device_private_share`): the private part described above, as much of it as is
