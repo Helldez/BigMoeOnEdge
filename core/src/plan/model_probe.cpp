@@ -39,6 +39,11 @@ GgufHeaderFacts probe_gguf_header(const char * model_path) {
     h.n_block = info.n_block;
     h.n_nextn = info.n_nextn;
     h.reads_target = info.reads_target;
+    h.n_target_layers = info.n_target_layers;
+    h.target_layer_max = info.target_layer_max;
+    h.n_embd = info.n_embd;
+    h.n_vocab = info.n_vocab;
+    h.vocab_hash = info.vocab_hash;
     h.name = info.name;
     return h;
 }
@@ -60,6 +65,7 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     m.n_expert = (uint32_t) std::max(0, meta.info.n_expert);
     m.n_expert_used = (uint32_t) std::max(0, meta.info.n_expert_used);
     m.n_embd = (uint32_t) std::max(0, meta.info.n_embd);
+    m.n_vocab = (uint32_t) std::max(0, meta.info.n_vocab);
     m.n_swa = (uint32_t) std::max(0, meta.info.n_swa);
 
     // Which tensors are the routed experts, read off the file's shapes, and the same refusal the
