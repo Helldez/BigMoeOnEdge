@@ -356,6 +356,22 @@ int main() {
                   find_measured_knobs(hback, a.hardware, "0.35.1")->width_held == 0 &&
                   std::fabs(find_measured_knobs(hback, a.hardware, "0.35.1")->wide_decode_tps - 14.2) < 1e-9,
               "record: the width in force is kept beside the rates and reads back");
+        // What the last warm of a device cache cost: kept, read back.
+        {
+            MeasuredKnobs wm;
+            wm.hardware = a.hardware;
+            wm.engine = a.engine;
+            wm.warm_experts = 1200;
+            wm.warm_s = 1.25;
+            std::vector<MeasuredKnobs> wr = back;
+            keep_measured_knobs(wr, wm);
+            std::vector<MeasuredKnobs> wback;
+            const MeasuredKnobs * k = nullptr;
+            check(parse_measured_knobs(format_measured_knobs(wr), wback, err) &&
+                      (k = find_measured_knobs(wback, a.hardware, "0.35.1")) && k->warm_experts == 1200 &&
+                      std::fabs(k->warm_s - 1.25) < 1e-9,
+                  "record: the last warm of a device cache reads back");
+        }
         MeasuredKnobs w3 = w1;
         w3.width_narrow = 1024;
         w3.wide_prefill_tps = 0.0;
@@ -455,6 +471,130 @@ int main() {
                   "record: a rate handed on clears the failure and its room together");
         }
 
+        // The draft head's two sides: read back as written, recorded by the side a load ran, counted as
+        // a failed open on that side, and cleared by a rate measured since.
+        {
+            MeasuredKnobs dh;
+            dh.hardware = a.hardware;
+            dh.engine = a.engine;
+            KnobTrialConfig drafting;
+            drafting.spec_side = 1;
+            check(names_side(drafting), "record: the draft head's side is a side of a decision across loads");
+            record_side_unviable(drafting, dh);
+            check(dh.spec_unviable == 1 && dh.no_spec_unviable == 0, "record: a failed open counts on its side");
+            std::vector<MeasuredKnobs> dback;
+            check(parse_measured_knobs(format_measured_knobs({dh}), dback, err) && dback.size() == 1 &&
+                      dback[0].spec_unviable == 1,
+                  "record: the draft head's failed open reads back");
+            record_side_rate(drafting, 36.0, dh, /*drafted*/ true); // the draft's own side, drafting
+            KnobTrialConfig plain;
+            plain.spec_side = 0;
+            record_side_rate(plain, 30.0, dh);
+            check(dh.spec_unviable == 0 && dh.spec_tps == 36.0 && dh.no_spec_tps == 30.0 && dh.verdicts() == 2,
+                  "record: both sides' rates, the failure cleared");
+            dback.clear();
+            check(parse_measured_knobs(format_measured_knobs({dh}), dback, err) && dback.size() == 1 &&
+                      std::fabs(dback[0].spec_tps - 36.0) < 1e-9 && std::fabs(dback[0].no_spec_tps - 30.0) < 1e-9,
+                  "record: the draft head's rates read back as written");
+            // A load that drafts records no other side: its rate counts the accepted drafts.
+            {
+                MeasuredKnobs before;
+                before.device_cache_tps = 40.0;
+                before.wide_decode_tps = 42.0;
+                before.shared_device_tps = 43.0;
+                MeasuredKnobs drafted = before;
+                KnobTrialConfig sides[3];
+                sides[0].device_tier = 0;
+                sides[1].width_side = 0;
+                sides[1].width_narrow = 512;
+                sides[2].shared_device_side = 0;
+                for (const KnobTrialConfig & side : sides)
+                    record_side_rate(side, 151.6, drafted, /*drafted*/ true);
+                check(drafted.device_cache_tps == 40.0 && drafted.no_device_cache_tps == 0.0 &&
+                          drafted.wide_decode_tps == 42.0 && drafted.narrow_decode_tps == 0.0 &&
+                          drafted.shared_device_tps == 43.0 && drafted.no_shared_device_tps == 0.0 &&
+                          drafted.verdicts() == before.verdicts(),
+                      "record: a drafting load leaves the device tier's, width's and shared device's rates");
+            }
+            std::vector<MeasuredKnobs> kept = {dback[0]};
+            MeasuredKnobs later;
+            later.hardware = a.hardware;
+            later.engine = a.engine;
+            later.no_spec_tps = 31.0;
+            keep_measured_knobs(kept, later);
+            check(kept.size() == 1 && kept[0].spec_tps == 36.0 && kept[0].no_spec_tps == 31.0,
+                  "record: a later side's rate merges beside the other");
+            // The draft model's side: its own rate and failures, beside the head's.
+            KnobTrialConfig model_draft;
+            model_draft.spec_side = KnobTrialConfig::spec_side_drafter;
+            record_side_unviable(model_draft, kept[0]);
+            check(kept[0].drafter_unviable == 1 && kept[0].spec_unviable == 0,
+                  "record: a draft model's failed open counts on its own side");
+            record_side_rate(model_draft, 112.0, kept[0]);
+            std::vector<MeasuredKnobs> mback;
+            check(parse_measured_knobs(format_measured_knobs({kept[0]}), mback, err) && mback.size() == 1 &&
+                      std::fabs(mback[0].drafter_tps - 112.0) < 1e-9 && mback[0].drafter_unviable == 0 &&
+                      std::fabs(mback[0].spec_tps - 36.0) < 1e-9,
+                  "record: the draft model's rate reads back beside the head's, the failure cleared");
+            record_side_accept(model_draft, 0.65, 5, kept[0]);
+            record_side_accept(plain, 0.9, 3, kept[0]); // a side without a draft keeps no acceptance
+            mback.clear();
+            check(parse_measured_knobs(format_measured_knobs({kept[0]}), mback, err) && mback.size() == 1 &&
+                      std::fabs(mback[0].drafter_accept - 0.65) < 1e-4 && mback[0].drafter_draft == 5 &&
+                      mback[0].spec_draft == 0,
+                  "record: a draft model's acceptance and width read back; a side without a draft keeps none");
+            // The draft model's pass by its home and width: read back, merged beside the other home, and
+            // answered only at the width it was measured at.
+            const int before = kept[0].verdicts();
+            record_drafter_pass(/*on_devices*/ false, 5, 0.020, kept[0]);
+            record_drafter_pass(false, 5, 0.0, kept[0]); // nothing measured: nothing kept
+            check(kept[0].verdicts() == before + 1 && drafter_pass(kept[0], false, 5) == 0.020 &&
+                      drafter_pass(kept[0], false, 3) == 0.0 && drafter_pass(kept[0], true, 5) == 0.0,
+                  "record: a draft model's pass on the host counts, at its width only");
+            MeasuredKnobs dev_pass;
+            dev_pass.hardware = a.hardware;
+            dev_pass.engine = a.engine;
+            record_drafter_pass(true, 5, 0.0015, dev_pass);
+            keep_measured_knobs(kept, dev_pass);
+            mback.clear();
+            check(parse_measured_knobs(format_measured_knobs({kept[0]}), mback, err) && mback.size() == 1 &&
+                      std::fabs(drafter_pass(mback[0], false, 5) - 0.020) < 1e-9 &&
+                      std::fabs(drafter_pass(mback[0], true, 5) - 0.0015) < 1e-9,
+                  "record: a draft model's pass on each home reads back, the later home merged beside the other");
+            // A draft's context and the device's pool residue, as loads measured them: read back, the
+            // residue merged as the most any load found.
+            MeasuredKnobs ctx_rec;
+            ctx_rec.hardware = a.hardware;
+            ctx_rec.engine = a.engine;
+            check(ctx_rec.device_pool_residue_mb < 0.0 && ctx_rec.verdicts() == 0, "record: no residue measured");
+            ctx_rec.head_context_mb = 62.0;
+            ctx_rec.device_pool_residue_mb = 300.0;
+            check(ctx_rec.verdicts() == 2, "record: a draft's context and the pool residue count");
+            keep_measured_knobs(kept, ctx_rec);
+            MeasuredKnobs less = ctx_rec;
+            less.head_context_mb = 0.0;
+            less.device_pool_residue_mb = 40.0;
+            keep_measured_knobs(kept, less);
+            mback.clear();
+            check(parse_measured_knobs(format_measured_knobs({kept[0]}), mback, err) && mback.size() == 1 &&
+                      std::fabs(mback[0].head_context_mb - 62.0) < 1e-6 &&
+                      std::fabs(mback[0].device_pool_residue_mb - 300.0) < 1e-6 && mback[0].drafter_context_mb == 0.0,
+                  "record: the head's context reads back, and the residue keeps the most a load found");
+        }
+        // The device tier's prompt rates, as the loads that ran each side measured them: counted and read back.
+        {
+            MeasuredKnobs pr;
+            pr.hardware = a.hardware;
+            pr.engine = a.engine;
+            pr.device_cache_prompt_tps = 255.0;
+            pr.no_device_cache_prompt_tps = 470.0;
+            check(pr.verdicts() == 2, "record: both sides' prompt rates count");
+            std::vector<MeasuredKnobs> prback;
+            check(parse_measured_knobs(format_measured_knobs({pr}), prback, err) && prback.size() == 1 &&
+                      std::fabs(prback[0].device_cache_prompt_tps - 255.0) < 1e-9 &&
+                      std::fabs(prback[0].no_device_cache_prompt_tps - 470.0) < 1e-9,
+                  "record: both sides' prompt rates read back as written");
+        }
         // The experts' copy's two sides, as the loads that served them timed them: counted, read back as
         // written, merged beside what else was measured, and set by the load that timed its side.
         {
