@@ -55,9 +55,9 @@ Present on every screen: what the engine is doing, from `GET /api/info` and the 
 the desktop it is the model card at the foot of the sidebar (a dot and the state in words, the
 model's name, a running download; ready, "private, on this computer"; no figure), with a banner over the screen for what asks for attention: an unreachable server,
 a load under way (with its seconds, the only place a load is announced) or failed, the context
-warning below. On a phone it is in the top bar, a dot and
-the state in one word beside the screen's title, leading to Models; the drawer is not needed to see
-it.
+warning below. On a phone app it is one line over the screen only while there is something to
+know or act on (the rows below); a model ready or writing an answer shows nothing there, and no
+line at the top of a conversation says what the engine does.
 
 | State | Shown as | What the UI offers |
 |---|---|---|
@@ -169,10 +169,9 @@ conversation with no folder.
 - **The live line.** While an answer streams on the local model, under that answer, where its
   figures will land: the live `tg`. When the answer ends its line takes over in the same place. The
   full card is in Metrics.
-- **The state line.** At the top of a conversation the logo's chip beside what the engine is doing
-  in a few plain words (Thinking…, Writing…, Reading part of the model from the disk… once waiting for
-  the disk takes over 30% of a token, Answered, Stopped, Waiting for your approval below, No model
-  loaded, Loading the model…). On a phone it stays under the top bar.
+- **The head.** Over the conversation only what it adds: the folder, the mode, the system prompt
+  and the preview. No title (the sidebar names the conversation) and no line of what the engine is
+  doing (the model card says it); the phone apps' top bars carry no title either.
 - **An empty conversation** opens on the chip on a white sheet over the logo's yellow rule, the
   engine's state in words (with a model ready: "Private: everything stays on this computer."), "What
   shall we do?", what the conversation can do (a folder, or none), and, once a model can answer,

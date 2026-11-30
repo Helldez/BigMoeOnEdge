@@ -110,7 +110,8 @@
     }
   }
 
-  let screenTitle = $derived(router.route === 'chat' ? agent.current?.title || t('conversation.new') : t(`nav.${router.route}`));
+  // A conversation is named in the drawer, not over it: the top bar names only the other screens.
+  let screenTitle = $derived(router.route === 'chat' ? '' : t(`nav.${router.route}`));
 </script>
 
 <svelte:window bind:innerWidth={width} onkeydown={globalKey} />

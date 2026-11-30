@@ -169,9 +169,9 @@ fun ChatScreen(modifier: Modifier = Modifier, nav: ChatNav) {
     ) {
         Column(modifier.fillMaxSize()) {
             TopAppBar(
-                title = {
-                    Text(chat.open?.title?.ifEmpty { null } ?: "New chat", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                },
+                // No title and no status line under the bar: the drawer names the conversation and the
+                // status line over the bottom bar says what the engine does (one rule with the web UI).
+                title = {},
                 navigationIcon = {
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, contentDescription = "Conversations") }
                 },
@@ -183,7 +183,6 @@ fun ChatScreen(modifier: Modifier = Modifier, nav: ChatNav) {
                 },
                 colors = shellTopBarColors(),
             )
-            if (chat.items.isNotEmpty() || chat.running || chat.sending) ConversationStatusLine()
             Transcript(Modifier.weight(1f), nav)
             Composer()
         }

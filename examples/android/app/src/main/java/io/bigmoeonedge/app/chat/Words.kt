@@ -31,9 +31,6 @@ object Words {
         "Write a short, friendly email declining a meeting.",
     )
     const val COMPOSER_LOADING = "The model is loading; you can write as soon as it is ready."
-    /** Beside a model's name wherever the engine's state is shown outside the conversation. */
-    const val GENERATING = "Writing an answer"
-    const val PRIVATE_HERE = "private, on this phone"
 
     const val SPEED = "Answer speed"
     const val SPEED_HINT = "Tokens written per second. A token is a piece of a word: about three quarters of a word in " +

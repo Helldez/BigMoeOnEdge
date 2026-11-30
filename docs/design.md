@@ -93,15 +93,14 @@ something alone: a state has its words (and a dot or an icon beside them), a dif
 The chip is the app icon, the tab icon and the mark in the shell: 24 px beside the wordmark
 "BigMoeOnEdge" in Hanken Grotesk 650. It is drawn on its pixel grid with crisp edges
 (`image-rendering: pixelated` where scaled) and is never recoloured, stretched, rounded or placed on
-a busy background. Two more places carry it, and only these:
+a busy background. One more place carries it, and only this one:
 
-- **The state line**, at the top of a conversation: the chip at 28 to 36 px beside one line of
-  plain words in `muted` saying what the engine is doing (Thinking…, Writing…, Reading part of the
-  model from the disk…, Answered, Waiting for your approval below, No model loaded). While the
-  engine works the chip fades between full and 45% over 1.4 s; nothing else in the app moves on
-  its own. Web: `ui/src/components/ChipBuddy.svelte`.
 - **The welcome**: on an empty conversation the chip at 64 to 96 px on a white sheet, with the
-  `seal` yellow as a 3 px rule under it, over "Private: everything stays on this computer."
+  `seal` yellow as a 3 px rule under it, over the engine's state in a few plain words ("Private:
+  everything stays on this computer." with a model ready). While the engine works the chip fades
+  between full and 45% over 1.4 s; nothing else in the app moves on its own. Web:
+  `ui/src/components/ChipBuddy.svelte`. A conversation that has begun carries no strip of the
+  engine's state over it.
 
 ## The engine's figures
 

@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.51.1] - 2026-11-30
+
+### Changed
+- **No strip over a conversation, on every UI.** The line at the top of a conversation with the logo
+  and a few words on what the engine is doing (Thinking…, Writing…, Answered) is gone, and so is the
+  conversation's title in the bar over it: the sidebar or the drawer names the conversation, and the
+  model card says what the engine does. The web UI's head keeps only what it adds (the folder, the
+  mode, the system prompt, the preview), without its bottom rule; the Android top bar keeps the
+  drawer, the system prompt and New chat, with no title. The phone apps' status line over every
+  screen now shows only while there is something to know or act on (the engine unreachable,
+  connecting, measuring, loading, failed or without a model, a download running, the context
+  warning), and nothing while a model is ready or writing; Stop stays in the composer. The welcome of
+  an empty conversation keeps its logo and words.
+
 ## [0.51.0] - 2026-11-30
 
 Pre-release from `main`. It brings the experimental pre-release `v0.51.0-exp.1` (#741, #749, #751, #755,

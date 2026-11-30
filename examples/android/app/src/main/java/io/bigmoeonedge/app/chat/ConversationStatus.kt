@@ -1,7 +1,7 @@
 package io.bigmoeonedge.app.chat
 
 /**
- * The status line at the top of the conversation: a few plain words on what the engine and the open
+ * The welcome of an empty conversation: a few plain words on what the engine and the open
  * conversation are doing, so a person never needs a figure to know whether it is thinking, reading
  * part of the model from the disk, done, or stuck. The same rules as the web UI's chip
  * (ui/src/components/ChipBuddy.svelte); the words are [Words]'.
