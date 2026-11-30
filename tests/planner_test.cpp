@@ -5425,6 +5425,21 @@ int main() {
             check(!unlent.config.moe.device_cache_lend &&
                       unlent.config.graph_width() == unlent.config.fallback->graph_width(),
                   "shared cache: lending typed off keeps the stream's width");
+            // Memory the firmware set aside for the device, which the host never counted: the cache is a
+            // buffer of the device's own, so it grows by all of what is free there and the stream behind
+            // it keeps its own cache, the host's pool unchanged.
+            HardwareProfile reserved = uma;
+            reserved.devices[1].private_memory_total = reserved.devices[1].private_memory_free = 2 * GiB;
+            const Plan grown = plan_run(long_ctx, reserved, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            const Decision * dg = find(grown, "device-cache-mb");
+            check(grown.config.moe.device_cache_mb == on.config.moe.device_cache_mb + 2048 && grown.config.fallback &&
+                      grown.config.fallback->moe.cache_mb == on.config.fallback->moe.cache_mb,
+                  "shared cache, reserved memory: the device's cache grows by it, the stream behind keeps its own",
+                  std::to_string(grown.config.moe.device_cache_mb) + " vs " +
+                      std::to_string(on.config.moe.device_cache_mb));
+            check(dg && dg->reason.find("own memory beside it, which the host does not count") != std::string::npos,
+                  "shared cache, reserved memory: the plan says how much of the cache is the device's own",
+                  dg ? dg->reason : "no line");
         }
     }
 

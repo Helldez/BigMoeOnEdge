@@ -2243,14 +2243,17 @@ struct SharedDeviceCandidate {
     std::string differed; // the ones the record refused: their answers for this model differed, ", "-separated
 };
 
-// What of a whole model moved onto `d` lands in memory the host never counted, and so is not taken
-// from this pool (ComputeDevice::private_memory_total). Only bytes the device keeps in buffers of its
-// own can be there: its compute buffer, and the weights where the backend copies them; weights it
-// reads in place stay the file's pages, in the host's memory. And no more than is free there. 0 on a
-// device with no private memory, which leaves every test below as it was.
-uint64_t device_private_share(const ComputeDevice & d, uint64_t resident, uint64_t compute) {
-    const bool in_place = is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers);
-    return std::min(d.private_memory_free, compute + (in_place ? 0 : resident));
+// What of `in_own_buffers` bytes a device keeps in buffers of its own lands in memory the host never
+// counted, and so is not taken from this pool (ComputeDevice::private_memory_total): no more than is
+// free there. 0 on a device with no private memory, which leaves every rule that asks as it was.
+uint64_t device_private_share(const ComputeDevice & d, uint64_t in_own_buffers) {
+    return std::min(d.private_memory_free, in_own_buffers);
+}
+
+// The weights of a model held on `d` that sit in buffers of its own: all of them where the backend
+// copies them, none where the device reads the file's pages in place.
+uint64_t weights_in_own_buffers(const ComputeDevice & d, uint64_t weights) {
+    return is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers) ? 0 : weights;
 }
 
 // The device a whole model held in `resident` bytes of this pool could move to, or none and why.
@@ -2270,7 +2273,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
     // Both are what lands in this pool: the share the device's private memory takes is not here.
     const auto air_needed = [&](const ComputeDevice & d, uint64_t compute) {
         const bool in_place = is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers);
-        const uint64_t own = device_private_share(d, resident, compute);
+        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
         const uint64_t added = compute + (in_place ? 0 : resident);
         const uint64_t base = could_stream ? resident : added;
         return (uint64_t) ((double) (base > own ? base - own : 0) * (double) s.pol.fits_air_ratio);
@@ -2284,7 +2287,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         const uint64_t compute = s.placement.device_compute_of(d.name);
         // What the move takes from this pool: the model and its compute buffer, less what lands in
         // memory of the device's own that the host never counted.
-        const uint64_t own = device_private_share(d, resident, compute);
+        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
         const uint64_t pooled = resident + compute - own;
         const std::string besides = own > 0 ? " (less the " + u64s(mib(own)) + " MiB of it held in " + d.name +
                                                   "'s own memory, which the host does not count)"
@@ -4596,7 +4599,13 @@ Plan shared_device_cache(Plan p,
         if (expert_rates(hw, d).device <= 0.0 || dense_rates(hw, d).device <= 0.0) continue;
         if (!dev || expert_rates(hw, d).device > expert_rates(hw, *dev).device) dev = &d;
     }
-    const uint64_t cache_bytes = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    // The stream's cache becomes the device's, and the device's own memory, which the host never
+    // counted, is room beside it: the cache is a buffer of the device's own, so it can grow by all of
+    // what is free there without taking a byte more of this pool (device_private_share). 0 on a device
+    // with none, which leaves the cache the stream's.
+    const uint64_t stream_cache = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    const uint64_t own = dev ? device_private_share(*dev, stream_cache + dev->private_memory_free) : 0;
+    const uint64_t cache_bytes = stream_cache + own;
     const uint32_t slice = (uint32_t) m.expert_slice_bytes;
     const uint32_t lanes = slice ? hw.storage.best_lanes(slice) : 0;
     const double flash_mibs = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
@@ -4703,9 +4712,12 @@ Plan shared_device_cache(Plan p,
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
               " cache in this memory filled from the file.";
     d.reason = std::string(sides) + ", past " + margin +
-               "; the streaming plan's expert cache becomes the device's (the same memory), its misses "
-               "read into the slots on " +
-               u64s(lanes) + " lanes and the next layer's " + u64s(m.n_expert_used) +
+               "; the streaming plan's expert cache becomes the device's (the same memory)" +
+               (own > 0 ? ", with " + u64s(mib(own)) + " MiB of " + dev->name +
+                              "'s own memory beside it, which the host does not count"
+                        : std::string()) +
+               ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " +
+               u64s(m.n_expert_used) +
                " experts per token read ahead; where the device cannot open the model the session reopens as "
                "the stream" +
                (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
