@@ -63,10 +63,15 @@ inline constexpr int k_scheduler_poll_s = 20;
 inline constexpr int k_provider_timeout_s = 600;
 inline constexpr size_t k_title_max_chars = 60;
 
+// How far a round's prompt is through the prefill, as the engine reports it (once before its first
+// pass and after each); null where nobody listens.
+using PrefillFn = std::function<void(const PrefillProgress &)>;
+
 // The model a round asks: the engine's turn, or a test's stand-in.
 using ChatFn = std::function<ChatOutcome(const ChatRequest & req,
                                          const std::function<bool(const TokenMetrics &)> & on_token,
-                                         const std::atomic<bool> & stop)>;
+                                         const std::atomic<bool> & stop,
+                                         const PrefillFn & on_prefill)>;
 
 struct AgentDeps {
     EventBus * bus = nullptr;
@@ -206,7 +211,8 @@ private:
     ChatOutcome ask_model(Run & run,
                           const json & conv,
                           const ChatRequest & req,
-                          const std::function<bool(const TokenMetrics &)> & on_token);
+                          const std::function<bool(const TokenMetrics &)> & on_token,
+                          const PrefillFn & on_prefill);
     ChatOutcome ask_provider(Run & run,
                              const std::string & route,
                              const ChatRequest & req,

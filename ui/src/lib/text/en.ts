@@ -60,6 +60,8 @@ export const en = {
   'buddy.done': 'Answered',
   'buddy.hello': 'Private: everything stays on this computer.',
   'buddy.ready': 'Ready',
+  'waiting.reading': 'Reading your message…',
+  'waiting.readingLong': 'Still reading: a long message takes a while…',
   'status.empty': 'No model loaded',
   'status.noModel': 'No model loaded',
   'status.planning': 'Measuring, then loading',

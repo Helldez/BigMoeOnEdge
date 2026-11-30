@@ -172,6 +172,12 @@ conversation with no folder.
 - **The head.** Over the conversation only what it adds: the folder, the mode, the system prompt
   and the preview. No title (the sidebar names the conversation) and no line of what the engine is
   doing (the model card says it); the phone apps' top bars carry no title either.
+- **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
+  the logo breathing (still when the person asked for less motion) beside a few words on the stage,
+  "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then
+  "Thinking…", and while the prompt is read a thin bar in the seal's yellow that fills with the
+  engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
+  under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
 - **An empty conversation** opens on the chip on a white sheet over the logo's yellow rule, the
   engine's state in words (with a model ready: "Private: everything stays on this computer."), "What
   shall we do?", what the conversation can do (a folder, or none), and, once a model can answer,

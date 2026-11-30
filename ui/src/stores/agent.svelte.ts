@@ -8,6 +8,8 @@ import {
   BUILTIN_AGENT,
   isConversationEvent,
   isDeltaEvent,
+  isPrefillEvent,
+  type PrefillEvent,
   isItemEvent,
   type AgentCapabilities,
   type ConversationState,
@@ -87,6 +89,9 @@ class AgentStore {
   draft = $state<Draft>({ workspace: null, mode: 'ask', route: 'local', agent: BUILTIN_AGENT, system: '' });
   /** What conversations here can do; until the server says, plain chat with the built-in agent. */
   caps = $state<AgentCapabilities>({ tools: true, commands: false, agents: [] });
+
+  /** How far the open conversation's round is through reading its prompt: live, until its answer starts. */
+  prefill = $state<PrefillEvent | null>(null);
 
   running = $derived(this.current !== null && BUSY.has(this.current.state));
   /** The settings in force for the composer: the open conversation's, else the draft's. */
@@ -172,6 +177,7 @@ class AgentStore {
   /** A blank conversation: nothing exists on the server until the first message. */
   newConversation(draft?: Partial<Draft>): void {
     this.currentId = '';
+    this.prefill = null;
     this.current = null;
     this.items = [];
     this.decisions = [];
@@ -188,6 +194,7 @@ class AgentStore {
     }
     if (id === this.currentId && this.current) return;
     this.currentId = id;
+    this.prefill = null;
     this.current = this.conversations.find((c) => c.id === id) ?? null;
     this.items = [];
     this.decisions = [];
@@ -407,7 +414,7 @@ class AgentStore {
 
   private onEvent(ev: SseEvent): void {
     let data: unknown;
-    if (ev.event !== 'conversation' && ev.event !== 'item' && ev.event !== 'delta' && ev.event !== 'done') return;
+    if (ev.event !== 'conversation' && ev.event !== 'item' && ev.event !== 'delta' && ev.event !== 'done' && ev.event !== 'prefill') return;
     try {
       data = JSON.parse(ev.data);
     } catch {
@@ -418,6 +425,7 @@ class AgentStore {
         if (isConversationEvent(data)) {
           const before = this.conversations.find((c) => c.id === data.id)?.state ?? this.current?.state;
           this.conversations = upsertSummary(this.conversations, data);
+          if (data.id === this.currentId && data.state && !BUSY.has(data.state)) this.prefill = null;
           if (data.id === this.currentId && this.current) {
             this.current = {
               ...this.current,
@@ -432,6 +440,8 @@ class AgentStore {
       case 'item':
         if (isItemEvent(data)) {
           if (data.conversation === this.currentId) {
+            // Something of the round shows: what was read is behind it.
+            if (data.item.kind !== 'user') this.prefill = null;
             this.items = upsertItem(this.items, data.item);
             if (data.item.kind === 'tool' && data.item.state !== 'waiting' && this.answering[data.item.id]) {
               const { [data.item.id]: _gone, ...rest } = this.answering;
@@ -442,7 +452,13 @@ class AgentStore {
         }
         break;
       case 'delta':
-        if (isDeltaEvent(data) && data.conversation === this.currentId) this.items = applyDelta(this.items, data);
+        if (isDeltaEvent(data) && data.conversation === this.currentId) {
+          this.prefill = null;
+          this.items = applyDelta(this.items, data);
+        }
+        break;
+      case 'prefill':
+        if (isPrefillEvent(data) && data.conversation === this.currentId) this.prefill = data;
         break;
       case 'done':
         // The engine's figures for the turn that just ended: they belong to the open conversation's

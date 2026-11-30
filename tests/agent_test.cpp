@@ -158,6 +158,11 @@ public:
                 return r;
             }
         }
+        // The prompt is read in two passes, as the engine reports a prefill.
+        if (req.on_prefill) {
+            req.on_prefill(PrefillProgress{40, 8, 0, 0.0});
+            req.on_prefill(PrefillProgress{40, 8, 32, 0.1});
+        }
         // The answer arrives as two tokens, as a stream would show it.
         TokenMetrics m;
         m.text = t.text.substr(0, t.text.size() / 2);
@@ -232,8 +237,8 @@ struct Rig {
         d.bus = bus.get();
         d.store = store.get();
         d.local_chat = [this](const ChatRequest & r, const std::function<bool(const TokenMetrics &)> & t,
-                              const std::atomic<bool> & stop) {
-            return host->chat(r, t, [&stop] { return !stop.load(); }, &stop);
+                              const std::atomic<bool> & stop, const PrefillFn & p) {
+            return host->chat(r, t, [&stop] { return !stop.load(); }, &stop, p);
         };
         d.bundled_skills_dir = (data.path / "bundled").u8string();
         d.user_skills_dir = (data.path / "skills").u8string();
@@ -1234,6 +1239,18 @@ static void composing_tests() {
         const json ev = json::parse(all.substr(from, all.find('\n', from) - from));
         if (ev["item"].value("state", "") == "composing") composing.push_back(ev["item"]);
     }
+    // How far the prompt was read reaches the conversation's clients before its first piece.
+    const std::string pre = "event: prefill\ndata: ";
+    const size_t at_prefill = all.find(pre);
+    json read;
+    for (size_t at = at_prefill; at != std::string::npos; at = all.find(pre, at + 1)) {
+        const size_t from = at + pre.size();
+        read = json::parse(all.substr(from, all.find('\n', from) - from));
+    }
+    check(at_prefill != std::string::npos && at_prefill < all.find("event: delta") &&
+              read.value("conversation", "") == c && read.value("total", 0) == 40 && read.value("cached", 0) == 8 &&
+              read.value("processed", 0) == 32,
+          "a round's prefill reaches its conversation's clients, before the answer's first piece");
     const json tool = rig->items_of(c, "tool")[0];
     check(!composing.empty() && composing.front().value("tool", "") == "write_file" &&
               composing.front().value("id", "") == tool.value("id", ""),

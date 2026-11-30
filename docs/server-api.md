@@ -994,6 +994,7 @@ limit.
 | `conversation` | an agent conversation's `{id, title, state, updated}`, whenever one of those changes ([agent.md](agent.md#events)) |
 | `item` | `{conversation, item}`: an agent item added or changed, whole |
 | `delta` | `{conversation, item, text?, reasoning?, arguments?}`: what a streaming assistant item adds, or (`arguments`) what a `composing` tool call adds to its arguments |
+| `prefill` | `{conversation, total, cached, processed}`: how far a round on the local model is through reading its prompt, before its answer's first token; once before the first pass and after each. `cached` is what the context already held; `processed` reaches `total - cached`. Live only, never stored. The UIs draw it as a bar beside the working logo, never as a figure |
 | `task` | an agent task, after it is saved and after a run of it starts or ends |
 | `log` | one engine diagnostic (`bmoe/log.h`): `level` (`info`, `warn`, `error`) and `message`, the line the server also writes to stderr after `bmoe: `. For a person to read; a client decides nothing on its wording |
 

@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [0.51.1] - 2026-11-30
 
+### Added
+- **A long prompt is seen being read, on every UI.** Before an answer's first word a conversation
+  showed a spinner and "Working…" (Android, iOS) or nothing at all (web), however long the prefill
+  took: on a slow device minutes of a screen that looks stuck. The server now publishes a `prefill`
+  event on the conversations' stream (`{conversation, total, cached, processed}`, from the engine's
+  own count, once before the first pass and after each), and every UI draws it where the answer will
+  be: the logo breathing beside "Reading your message…" (after 10 s "Still reading: a long message
+  takes a while…", then "Thinking…"), over a thin bar that fills as the prompt is read. No
+  percentage, and no bar for a prompt under 256 tokens.
+
 ### Changed
 - **No strip over a conversation, on every UI.** The line at the top of a conversation with the logo
   and a few words on what the engine is doing (Thinking…, Writing…, Answered) is gone, and so is the

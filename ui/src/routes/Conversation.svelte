@@ -8,6 +8,7 @@
   import MessageItem from '../components/chat/MessageItem.svelte';
   import RunGroup from '../components/chat/RunGroup.svelte';
   import SystemPrompt from '../components/chat/SystemPrompt.svelte';
+  import Waiting from '../components/chat/Waiting.svelte';
   import { contextAdvice } from '../lib/context';
   import { blocks, latestFile } from '../lib/items';
   import { agent } from '../stores/agent.svelte';
@@ -23,6 +24,14 @@
     return '';
   });
   let file = $derived(latestFile(agent.items));
+  // The round runs and nothing of its answer shows yet: the place the answer will take says so.
+  let waiting = $derived.by(() => {
+    if (!agent.running || agent.current?.state === 'waiting') return false;
+    const last = agent.items[agent.items.length - 1];
+    if (!last) return true;
+    if (last.kind === 'assistant') return !last.text && !last.reasoning;
+    return last.kind === 'user' || (last.kind === 'tool' && last.state !== 'composing');
+  });
   let ctx = $derived(contextAdvice(server.info?.model, server.params));
   let ws = $derived(agent.workspaces.find((w) => w.id === agent.workspace) ?? null);
   // Questions to try on an empty conversation, once a model can answer them.
@@ -110,6 +119,8 @@
           <MessageItem item={b.item} last={b.item.id === lastAssistant} />
         {/if}
       {/each}
+
+      {#if waiting}<Waiting />{/if}
 
       {#each agent.decisions as d (d.id)}
         <section class="decision card" aria-label={t('choose.result')}>

@@ -242,3 +242,20 @@ final class ConversationTests: XCTestCase {
         XCTAssertTrue(SystemPrompt(try JSON(parsing: #"{"text":"","tokens":null,"external":true}"#)).external)
     }
 }
+
+final class PrefillTests: XCTestCase {
+    func testThePrefillEventDrawsTheBarUntilTheAnswerStarts() {
+        var t = Transcript(conversation: "c")
+        let ev: JSON = .object(["conversation": .string("c"), "total": .int(1000), "cached": .int(200), "processed": .int(400)])
+        t.apply(event: "prefill", data: ev)
+        XCTAssertEqual(t.prefill?.share ?? 0, 0.5, accuracy: 1e-9)
+        XCTAssertTrue(t.prefill?.worthABar ?? false)
+        // Another conversation's prefill changes nothing here.
+        t.apply(event: "prefill", data: .object(["conversation": .string("other"), "total": .int(10), "cached": .int(0), "processed": .int(0)]))
+        XCTAssertEqual(t.prefill?.total, 1000)
+        // The answer's first piece ends it.
+        t.apply(event: "delta", data: .object(["conversation": .string("c"), "item": .string("a"), "text": .string("Hi")]))
+        XCTAssertNil(t.prefill)
+        XCTAssertFalse(Prefill(total: 300, cached: 300, processed: 0).reading)
+    }
+}

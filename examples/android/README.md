@@ -225,6 +225,9 @@ being answered; a row's menu renames or deletes it.
 
 - **No strip over the chat.** The top bar holds the drawer, the system prompt and New chat, with no
   title (the drawer names the conversation) and no line of what the engine is doing under it.
+- **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
+  message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
+  thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
 - **The welcome.** An empty conversation shows the logo on a sheet over a yellow rule, the same
   status words under it ("Private: everything stays on this phone." when all is ready), and "What
   shall we do?".

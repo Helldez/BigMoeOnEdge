@@ -7,10 +7,14 @@ import Foundation
 ///   so the order is the order items first appeared in.
 /// - `delta` carries what a streaming assistant item adds; one whose `item` event has not arrived
 ///   yet starts it, streaming.
+/// - `prefill` says how far the round's prompt is read; anything of the round that shows after it
+///   (an item other than the person's, a delta) ends it.
 /// - Events of another conversation change nothing here.
 public struct Transcript: Equatable, Sendable {
     public var conversation: String
     public private(set) var items: [ConversationItem]
+    /// How far the running round's prompt is read, until its answer starts.
+    public private(set) var prefill: Prefill?
 
     public init(conversation: String, items: [ConversationItem] = []) {
         self.conversation = conversation
@@ -25,9 +29,14 @@ public struct Transcript: Equatable, Sendable {
         case "item":
             let item = ConversationItem(data["item"])
             guard !item.id.isEmpty else { return false }
+            if item.kind != .user { prefill = nil }
             upsert(item)
             return true
+        case "prefill":
+            prefill = Prefill(data)
+            return true
         case "delta":
+            prefill = nil
             let id = data["item"].string ?? data["item"].int64.map { String($0) } ?? ""
             guard !id.isEmpty else { return false }
             let text = data["text"].string ?? ""
@@ -43,6 +52,9 @@ public struct Transcript: Equatable, Sendable {
             return false
         }
     }
+
+    /// The round ended (its conversation is no longer running): nothing is being read.
+    public mutating func endRound() { prefill = nil }
 
     public mutating func upsert(_ item: ConversationItem) {
         if let i = items.firstIndex(where: { $0.id == item.id }) {

@@ -67,11 +67,7 @@ struct ChatView: View {
                         ItemView(item: item, answerAgain: item.id == chat.answerAgainOn, edit: { editing = $0 })
                     }
                     if chat.running && !(chat.items.last?.streaming ?? false) {
-                        HStack(spacing: Grid.s) {
-                            ProgressView().controlSize(.small)
-                            Text(chat.items.last?.kind == .user ? "Reading your message…" : "Working…")
-                                .font(.ui(14)).foregroundStyle(Palette.muted)
-                        }
+                        WaitingRow(prefill: chat.prefill)
                     }
                     ForEach(chat.decisions) { DecisionView(card: $0) }
                     if chat.deciding {
@@ -582,5 +578,54 @@ struct EditMessageSheet: View {
             .shellBar()
         }
         .onAppear { text = item.text }
+    }
+}
+
+/// Where the answer will be, before its first word: the logo breathing, a few words on the stage,
+/// and while the prompt is read a thin bar that fills with the engine's own count ([Prefill]). No
+/// figure: what a person needs on a long read is to see it move (the web UI's `Waiting`).
+private struct WaitingRow: View {
+    let prefill: Prefill?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var readingSince: Date?
+
+    var body: some View {
+        let reading = prefill?.reading ?? false
+        HStack(spacing: Grid.m) {
+            // Opacity 1 to 0.45 and back, 1.4 s each way: the web's breathing chip.
+            TimelineView(.animation(paused: reduceMotion)) { tl in
+                let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.8) / 2.8
+                Logo(size: 28).opacity(reduceMotion ? 1 : 1 - 0.55 * (0.5 - 0.5 * cos(2 * .pi * phase)))
+            }
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                TimelineView(.periodic(from: .now, by: 1)) { tl in
+                    Text(words(reading: reading, now: tl.date)).font(.ui(14)).foregroundStyle(Palette.muted)
+                }
+                if let p = prefill, p.worthABar {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Palette.line)
+                            Capsule().fill(Palette.seal).frame(width: g.size.width * p.share)
+                        }
+                    }
+                    .frame(height: 3)
+                    .animation(.easeOut(duration: 0.6), value: p.share)
+                    .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: 240, alignment: .leading)
+        }
+        .onAppear { readingSince = reading ? Date() : nil }
+        .onChange(of: reading) { now in readingSince = now ? Date() : nil }
+    }
+
+    private func words(reading: Bool, now: Date) -> String {
+        guard reading else { return "Thinking…" }
+        if let since = readingSince, now.timeIntervalSince(since) > Prefill.longReadSeconds {
+            return "Still reading: a long message takes a while…"
+        }
+        return "Reading your message…"
     }
 }
