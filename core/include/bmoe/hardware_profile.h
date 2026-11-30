@@ -116,7 +116,9 @@ struct ComputeDevice {
     // which leaves the device exactly the host's memory: the reading that cannot overcommit.
     // Meaningless on a device with memory of its own, whose `memory_total` already is all of it.
     uint64_t private_memory_total = 0;
-    uint64_t private_memory_free = 0; // what is free of it when it was read
+    // What of it is free when it was read, in the whole buffers the backend allocates there: what a
+    // device can actually put in it, and so the only part any rule credits.
+    uint64_t private_memory_free = 0;
 
     // Whether the buffers this device allocates are held reclaim-exempt, and so come out of the
     // same total the dense set and the expert cache are locked against. Where they are, a device

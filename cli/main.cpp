@@ -1086,7 +1086,8 @@ int main(int argc, char ** argv) {
                 // Memory of its own besides the host's, which the host's figures above leave out.
                 char own[96] = "";
                 if (d.private_memory_total > 0)
-                    std::snprintf(own, sizeof(own), "; %llu MiB of its own the host does not count (%llu free)",
+                    std::snprintf(own, sizeof(own),
+                                  "; %llu MiB of its own the host does not count (%llu usable in whole buffers)",
                                   (unsigned long long) (d.private_memory_total >> 20),
                                   (unsigned long long) (d.private_memory_free >> 20));
                 std::fprintf(stderr,

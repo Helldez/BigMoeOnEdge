@@ -45,18 +45,26 @@ int main() {
         using bmoe::detail::DeviceLocalMemory;
         using bmoe::detail::private_memory;
         constexpr uint64_t MiB = 1ull << 20, GiB = 1ull << 30;
-        const uint64_t installed = 16 * GiB, visible = 15186 * MiB;
-        const DeviceLocalMemory carve = private_memory({1024 * MiB, 973 * MiB}, installed, visible);
-        check(carve.total == 1024 * MiB && carve.free == 973 * MiB,
-              "device-local memory inside the uncounted gap is the device's own");
-        check(private_memory({8 * GiB, 8 * GiB}, installed, visible).total == 0,
+        const uint64_t installed = 16 * GiB, visible = 15186 * MiB, block = 1 * GiB;
+        // That laptop's two heaps, 768 and 256 MiB: its own, and too small for one 1 GiB buffer.
+        const DeviceLocalMemory carve = private_memory({1024 * MiB, 973 * MiB, 730 * MiB}, installed, visible, block);
+        check(carve.total == 1024 * MiB && carve.free == 0,
+              "device-local memory inside the uncounted gap is the device's own, usable only in whole buffers");
+        check(private_memory({1024 * MiB, 973 * MiB, 730 * MiB}, installed, visible, 256 * MiB).free == 512 * MiB,
+              "smaller buffers: as many whole ones as the largest heap takes");
+        check(private_memory({8 * GiB, 8 * GiB, 8 * GiB}, installed, visible, block).total == 0,
               "device-local memory larger than the gap is the host's pool reported again: none of it counts");
-        check(private_memory({1024 * MiB, 973 * MiB}, 0, visible).total == 0,
+        check(private_memory({1024 * MiB, 973 * MiB, 730 * MiB}, 0, visible, block).total == 0,
               "an unknown installed size establishes nothing");
-        check(private_memory({1024 * MiB, 973 * MiB}, visible, visible).total == 0,
+        check(private_memory({1024 * MiB, 973 * MiB, 730 * MiB}, visible, visible, block).total == 0,
               "no gap (unified memory the system counts whole): nothing is private");
-        check(private_memory({1024 * MiB, 2 * GiB}, installed, visible).free == 1024 * MiB,
-              "what is free of it is never more than there is");
+        check(private_memory({1024 * MiB, 973 * MiB, 730 * MiB}, installed, visible, 0).free == 0,
+              "an unknown buffer size credits nothing");
+        // A 128 GiB machine whose firmware gave its GPU 96 GiB as one heap, 95.6 GiB of it free.
+        const DeviceLocalMemory large =
+            private_memory({96 * GiB, 97894 * MiB, 97894 * MiB}, 128 * GiB, 31 * GiB, block);
+        check(large.total == 96 * GiB && large.free == 95 * GiB,
+              "a large reserve in one heap: the whole buffers it takes, the part of one left over not counted");
         check(bmoe::detail::native_device_local_memory("a backend with no heap answer", "any device").total == 0,
               "a backend this probe does not ask leaves the device the host's memory");
         check(bmoe::detail::native_device_local_memory(nullptr, "any").total == 0, "no backend name: nothing");

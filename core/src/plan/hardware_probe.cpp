@@ -181,11 +181,13 @@ void probe_devices(HardwareProfile & h) {
             // counted. ggml's own figure cannot say: for an integrated device a backend may sum every
             // heap it can map, the host's among them. So the device's API is asked for its local
             // heaps, and they count only where the gap between what is installed and what the
-            // system counts can hold all of them (detail::private_memory).
+            // system counts can hold all of them, and only in the whole buffers the backend allocates,
+            // its largest of this device's type (detail::private_memory).
             if (!d.is_cpu && d.reads_host_memory()) {
+                ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
                 const detail::DeviceLocalMemory own = detail::private_memory(
                     detail::native_device_local_memory(ggml_backend_reg_name(reg), props.description),
-                    h.memory_installed, h.memory_total);
+                    h.memory_installed, h.memory_total, buft ? (uint64_t) ggml_backend_buft_get_max_size(buft) : 0);
                 d.private_memory_total = own.total;
                 d.private_memory_free = own.free;
             }
