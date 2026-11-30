@@ -121,7 +121,9 @@ DeviceLocalMemory vulkan_device_local_memory(const char * description) {
                 // A driver may state a budget past the heap itself; the heap is the ceiling.
                 const uint64_t cap = budgeted ? std::min<uint64_t>(budget.heapBudget[h], size) : size;
                 const uint64_t used = budgeted ? budget.heapUsage[h] : 0;
-                m.free += cap > used ? cap - used : 0;
+                const uint64_t free = cap > used ? cap - used : 0;
+                m.free += free;
+                if (free > m.largest_free) m.largest_free = free;
             }
             if (seen && m.total != found.total) disagree = true; // same name, different memory
             if (!seen || m.free < found.free) found = m;         // the smaller free, should they differ

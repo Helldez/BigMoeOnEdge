@@ -133,8 +133,16 @@ them fit in the gap between installed and counted memory (`detail::private_memor
 reports the host's own pool as device-local, as some integrated GPUs' drivers do, reports more than
 the gap holds and gets nothing; so does every machine where the installed size is unknown, and
 unified memory the system counts whole has no gap at all. On a 16 GB laptop whose firmware set 1 GiB
-aside (the system counts 14.83 GiB), the two device-local heaps read 768 + 256 MiB and the device is
-credited with 1024 MiB.
+aside (the system counts 14.83 GiB), the two device-local heaps read 768 + 256 MiB: 1024 MiB of its
+own.
+
+What a rule may credit of it is less: the part the backend's buffers can actually use. A buffer is
+placed whole in one heap, and where no heap takes it the backend puts it in the host's memory. On
+that laptop a 4.8 GB model held on the GPU raised the reserved memory in use by 38 MiB and the shared
+by 5.1 GB, because ggml's Vulkan buffers are 1 GiB (its largest buffer of the device's type,
+`ggml_backend_buft_get_max_size`) and neither heap holds one. So `private_memory_free` is the whole
+buffers the largest device-local heap takes: 0 there, and on a machine whose firmware gave the GPU
+96 GiB as one heap, 95 of the 95.6 free.
 
 This is not the opposite of `shares_host_memory`, which stays `Yes`: the device reads the host's
 memory for everything that memory is read through (host buffers, rebinding, the prefill), and the

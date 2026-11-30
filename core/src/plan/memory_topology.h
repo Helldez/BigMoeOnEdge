@@ -35,8 +35,9 @@ Tri opencl_memory_sharing(const char * description);
 // only through `private_memory` below. Zero where the API is not present, does not find the device by
 // the description ggml gave it, or devices of that description disagree.
 struct DeviceLocalMemory {
-    uint64_t total = 0;
-    uint64_t free = 0;
+    uint64_t total = 0;        // every device-local heap
+    uint64_t free = 0;         // what is free of them
+    uint64_t largest_free = 0; // what is free of the largest one: a buffer lives in one heap, whole
 };
 DeviceLocalMemory native_device_local_memory(const char * backend, const char * description);
 
@@ -49,9 +50,18 @@ DeviceLocalMemory vulkan_device_local_memory(const char * description);
 // gap and nowhere else; device-local memory larger than the gap is, at least in part, the host's own
 // pool reported again, and no share of it can be told apart. So the answer is all or nothing, and
 // nothing where the installed size is unknown: the device is then the host's memory and no more.
-inline DeviceLocalMemory private_memory(DeviceLocalMemory local, uint64_t installed, uint64_t visible) {
+//
+// And what of it is free counts only in the buffers the backend actually allocates: a buffer is placed
+// whole in one heap, so a heap smaller than the backend's buffer (`block`, ggml's largest buffer of
+// the device's type) is passed over and the buffer lands in the host's memory. Measured on a laptop
+// whose firmware reserved 1 GiB in heaps of 768 and 256 MiB: a 4.8 GB model held on the GPU in 1 GiB
+// buffers raised the reserved memory in use by 38 MiB and the shared by 5.1 GB. So the usable part is
+// the whole buffers the largest heap takes; an unknown buffer size takes none.
+inline DeviceLocalMemory private_memory(DeviceLocalMemory local, uint64_t installed, uint64_t visible, uint64_t block) {
     if (local.total == 0 || installed <= visible || local.total > installed - visible) return {};
-    return {local.total, local.free < local.total ? local.free : local.total};
+    const uint64_t largest = local.largest_free < local.free ? local.largest_free : local.free;
+    const uint64_t usable = block > 0 ? largest / block * block : 0;
+    return {local.total, usable, usable};
 }
 
 } // namespace bmoe::detail
