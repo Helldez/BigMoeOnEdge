@@ -138,14 +138,27 @@ ValidationResult validate(const RunConfig & cfg) {
     if (cfg.trial.shared_device_side >= 0 && (cfg.trial.device_tier >= 0 || cfg.trial.width_side >= 0))
         return fail("{trial-shared-device} and {trial-device-cache} or {trial-width} each time a load's decode: one at "
                     "a time");
+    if (cfg.trial.spec_side < -1 || cfg.trial.spec_side > KnobTrialConfig::spec_side_drafter)
+        return fail("{trial-spec} is the draft's side a load measures: -1 (none), 0 (no draft), 1 (the model's "
+                    "head) or 2 (a draft model)");
+    if (cfg.trial.spec_side >= 0 &&
+        (cfg.trial.device_tier >= 0 || cfg.trial.width_side >= 0 || cfg.trial.shared_device_side >= 0))
+        return fail("{trial-spec} and {trial-device-cache}, {trial-width} or {trial-shared-device} each time a load's "
+                    "decode: one at a time");
+    if (cfg.trial.spec_side == KnobTrialConfig::spec_side_head && !cfg.spec.is_mtp())
+        return fail("{trial-spec} 1 times the decode with the model's head drafting: it needs {spec=mtp}");
+    if (cfg.trial.spec_side == KnobTrialConfig::spec_side_drafter && !cfg.spec.is_drafter())
+        return fail("{trial-spec} 2 times the decode with a draft model drafting: it needs {spec=drafter}");
+    if (cfg.trial.spec_side == 0 && cfg.spec.enabled())
+        return fail("{trial-spec} 0 times the decode without a draft: it needs {spec} off");
     if (cfg.trial.shared_device_side == 1 && cfg.n_gpu_layers == 0)
         return fail("{trial-shared-device} 1 times the model on a device: it needs {gpu-layers} above 0");
     if (cfg.trial.staging_side < -1 || cfg.trial.staging_side > 1)
         return fail("{trial-expert-host-buffer} is the experts' copy's side a load measures: -1 (none), 0 or 1");
-    if (cfg.trial.staging_side >= 0 &&
-        (cfg.trial.device_tier >= 0 || cfg.trial.width_side >= 0 || cfg.trial.shared_device_side >= 0))
-        return fail("{trial-expert-host-buffer} and {trial-device-cache}, {trial-width} or {trial-shared-device} each "
-                    "time a load's decode: one at a time");
+    if (cfg.trial.staging_side >= 0 && (cfg.trial.device_tier >= 0 || cfg.trial.width_side >= 0 ||
+                                        cfg.trial.shared_device_side >= 0 || cfg.trial.spec_side >= 0))
+        return fail("{trial-expert-host-buffer} and {trial-device-cache}, {trial-width}, {trial-shared-device} or "
+                    "{trial-spec} each time a load's decode: one at a time");
     if (cfg.trial.staging_side >= 0 && cfg.moe.device_cache_mb <= 0)
         return fail("{trial-expert-host-buffer} times where the device expert cache's misses upload from: it needs "
                     "{device-cache-mb}");
@@ -168,9 +181,12 @@ ValidationResult validate(const RunConfig & cfg) {
         if (cfg.moe.enabled)
             return fail("{trial-device-answer} compares a model held in memory: it does not combine with "
                         "{moe-stream}");
-        if (cfg.moe.device_cache_mb > 0 || !cfg.moe.expert_host_buffer.empty() || cfg.prefill.enabled())
+        // A device cache is compared as the device computes with it: every layer there and its experts
+        // from the cache (the check runs once the cache is armed). The staged host copy and the prefill
+        // device change what the cores' instance would be compared against.
+        if (!cfg.moe.expert_host_buffer.empty() || cfg.prefill.enabled())
             return fail("{trial-device-answer} reopens the model on the cores where the device's answers differ: it "
-                        "does not combine with {device-cache-mb}, {expert-host-buffer} or {prefill-device}");
+                        "does not combine with {expert-host-buffer} or {prefill-device}");
     }
     if (cfg.n_expert_used < 0) {
         return fail("{n-expert-used} cannot be negative (0 keeps the model's own)");
@@ -183,6 +199,9 @@ ValidationResult validate(const RunConfig & cfg) {
         return fail("{device-cache-cpu-share} is a share of the device cache's misses: from 0 to 1");
     if (cfg.moe.device_cache_cpu_share > 0.0f && cfg.moe.device_cache_mb <= 0)
         return fail("{device-cache-cpu-share} splits the misses of a device expert cache: it needs {device-cache-mb}");
+    if (cfg.moe.device_cache_lend && cfg.moe.device_cache_cpu_share > 0.0f)
+        return fail("{device-cache-lend} lends the cache's memory to a prompt, which writes over the zero slots "
+                    "{device-cache-cpu-share} needs: set one of them");
     // The host half reads the experts' host copy as the layer runs; over streamed experts that copy is
     // the streamer's slots, and no gate covers the pair yet (tests/moe_gates.cpp, G25d is resident).
     if (cfg.moe.device_cache_cpu_share > 0.0f && cfg.moe.enabled)
@@ -222,6 +241,16 @@ ValidationResult validate(const RunConfig & cfg) {
     // ignored: a caller who asked for both was promised something the engine cannot give.
     if (!cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp())
         return fail("{mtp-head} is the head MTP drafts use: it needs {spec=mtp}");
+    if (!cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter())
+        return fail("{drafter-file} is the draft model {spec=drafter} drafts with: it needs {spec=drafter}");
+    if (cfg.spec.is_drafter() && cfg.spec.drafter_file.empty())
+        return fail("{spec=drafter} needs the draft model's file in {drafter-file}: a drafter is trained for one "
+                    "model and comes in a file of its own.");
+    if (cfg.spec.drafter_on_devices && !cfg.spec.is_drafter())
+        return fail("{drafter-on-devices} places the draft model of {spec=drafter}: it needs {spec=drafter}");
+    if (!cfg.spec.draft_device.empty() && !cfg.spec.draft_file_on_devices())
+        return fail("{draft-device} names the device a draft file is loaded on: it needs {drafter-on-devices} or "
+                    "{mtp-head-on-devices}");
     if (cfg.spec.enabled() && cfg.sampling.temp > 0.0f) {
         return fail("{spec} needs greedy decoding ({temp} at 0): a draft is checked against the single most likely "
                     "token, which is only the answer when nothing is sampled.");
@@ -240,15 +269,17 @@ ValidationResult validate(const RunConfig & cfg) {
     // A probability, so [0,1]. 1 would mean "only draft what the head is certain of", which is a
     // legitimate (if extreme) setting; above 1 nothing would ever be drafted and the flag would be
     // an expensive way to decode one token at a time.
-    if (cfg.spec.is_mtp() && !(cfg.spec.draft_p_min >= 0.0f && cfg.spec.draft_p_min <= SpecConfig::draft_p_min_max)) {
+    if (cfg.spec.uses_driver() &&
+        !(cfg.spec.draft_p_min >= 0.0f && cfg.spec.draft_p_min <= SpecConfig::draft_p_min_max)) {
         return fail("{mtp-p-min} must be between 0 and 1");
     }
     // Both of these are source-specific knobs. Accepting one against the other source would silently
     // do nothing, which is exactly the class of "the flag was ignored" bug this validation exists to
     // prevent — the caller asked for a behaviour the chosen source does not have.
     if (cfg.spec.is_ngram() && cfg.spec.draft_p_min != 0.0f) {
-        return fail("{mtp-p-min} is for MTP drafts (the head's own confidence in its proposal) and means nothing "
-                    "to n-gram drafts, which have no probabilities: their confidence gate is {ngram-min-match}.");
+        return fail("{mtp-p-min} is for drafts made by weights (the head's or the drafter's own confidence in its "
+                    "proposal) and means nothing to n-gram drafts, which have no probabilities: their confidence "
+                    "gate is {ngram-min-match}.");
     }
     if (cfg.spec.is_ngram() &&
         (cfg.spec.ngram_max_match < 1 || cfg.spec.ngram_max_match > SpecConfig::ngram_match_limit)) {

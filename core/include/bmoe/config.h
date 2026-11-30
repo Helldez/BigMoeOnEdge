@@ -101,6 +101,12 @@ struct MoeStreamConfig {
     // its slots from where the streamer put it. On a device that shares the host's memory the upload
     // is a copy within one pool; elsewhere it crosses the device's link. See docs/backends.md.
     int device_cache_mb = 0;
+    // What that cache leaves free on its device beyond every buffer a context accounts for, in MiB: the
+    // memory the backend keeps after a context is freed (its allocation pool), which a later allocation
+    // of the run then finds missing. Set by the plan from what an earlier load measured
+    // (MeasuredKnobs::device_pool_residue_mb); where the session measures more on this load it leaves
+    // the difference too. 0 leaves nothing beyond the accounted buffers.
+    int device_cache_headroom_mb = 0;
     // Where that cache's misses are uploaded FROM, for experts resident on the host: a copy of them in
     // a buffer of the device's own host buffer type (ggml_backend_dev_host_buffer_type) instead of the
     // file's mapping, the same bytes in the same layout, the expert tensors pointed at it as the
@@ -117,6 +123,35 @@ struct MoeStreamConfig {
     // cache learning which experts are hot. The planner prices it from the measured rates
     // (docs/hardware-planning.md). Needs device_cache_mb.
     float device_cache_cpu_share = 0.0f;
+    // How that cache's misses reach it, all lossless (the gates compare each with the plain upload):
+    // - fill lanes: where the host writes the device's memory in place (unified memory: the backend
+    //   exports ggml_backend_buffer_get_host_base), the misses are read from the file straight into
+    //   the cache's slots by this many reader lanes, instead of copied from the mapping. 0 copies
+    //   from the mapping.
+    int device_cache_fill_lanes = 0;
+    // - debug: every fill started in the background (the read-ahead) first fills its slot with
+    //   ones and waits this long before it reads, so a lookup that reads a slot before its fill
+    //   lands computes garbage, and the gates catch it (G25h). 0 is off; never for a real run.
+    int device_cache_fill_delay_us = 0;
+    static constexpr int device_cache_fill_delay_us_max = 1000000;
+    // - read-ahead: the next layer's router, applied to this layer's input, names this many experts
+    //   per token that are filled while this layer computes. 0 is off.
+    int device_cache_read_ahead = 0;
+    // EXPERIMENTAL: the device cache lives in the compute buffer past what small batches use, and a prompt's
+    // wide passes take that memory while they run; the cache empties before each and refills from the
+    // misses after (llama_context_params::moe_cache_lend). One reservation serves the prompt and the
+    // answer. Needs device_cache_mb and no CPU share.
+    bool device_cache_lend = false;
+    // - warm: at load the cache is filled with the experts the model's own routing record decoded most
+    //   often, hottest first, up to its slots, on the same path its misses take (uploaded to a card,
+    //   read from the file into the slots where the host writes them in place). A short session's
+    //   misses are then the experts the record never decoded, not first touches. The plan sets it where
+    //   the record says the cold misses are first touches and the fill costs no more than they would
+    //   (choose_cache_warm); without the record's list there is nothing to warm with.
+    bool device_cache_warm = false;
+    // The experts it warms with, (layer << 16) | expert, hottest first: the plan's, from the record
+    // (ModelProfile::hottest), never a parameter.
+    std::shared_ptr<const std::vector<uint32_t>> device_cache_warm_experts;
     int cache_floor_mb = 1536; // RAM to leave free for the rest of the system when auto-sizing
     int cache_ceil_mb = 0;     // upper bound on the auto budget in MiB (0 = cap only at the full
                                // expert-set size); useful to keep the cache from taking all the
@@ -222,9 +257,9 @@ struct MoeStreamConfig {
     int routing_record_tokens = 256;
     // Record the routing on a run that does not stream as well. With no streamer the routing nodes
     // are not otherwise observed, so recording them costs one barrier per MoE layer per token until
-    // the record is full, and nothing after. The planner sets it where a choice it has to make is
-    // priced by that record and none exists yet (the device tier); off, an unstreamed run records
-    // nothing, as before.
+    // the record is full, and nothing after. The planner sets it where the run does not stream, the
+    // front-end keeps records and the model has none of its own yet (choose_record_unstreamed): the
+    // record prices the cache and a draft's verify; off, an unstreamed run records nothing.
     bool record_unstreamed = false;
 
     // How the dense (non-expert) weights are treated. The streamer only rebinds experts; the rest —
@@ -438,14 +473,16 @@ struct MoeStreamConfig {
     static constexpr float drop_cold_frac_max = 1.0f;         // the uniform share: never empties a routing
     static constexpr float substitute_lambda_max = 1.0f;      // the whole score range: residency always wins
     static constexpr float device_cache_cpu_share_max = 1.0f; // every miss on the host: the cache stops learning
+    static constexpr int device_cache_read_ahead_max = 64; // a layer's worth of experts on the widest routers measured
 };
 
-// Where the draft tokens of a self-speculative step come from. The verify half of the loop is
-// identical for both sources; only the producer differs, and with it what a draft costs.
+// Where the draft tokens of a speculative step come from. The verify half of the loop is identical
+// for every source; only the producer differs, and with it what a draft costs.
 enum class DraftSource {
-    none,  // no speculation: one token per decode
-    mtp,   // the model's own trained multi-token-prediction head (needs the nextn block)
-    ngram, // prompt-lookup over prompt + generated tokens (needs nothing from the model)
+    none,    // no speculation: one token per decode
+    mtp,     // the model's own trained multi-token-prediction head (needs the nextn block)
+    ngram,   // prompt-lookup over prompt + generated tokens (needs nothing from the model)
+    drafter, // a draft model trained for this one, in a file of its own (SpecConfig::drafter_file)
 };
 
 // Self-speculative decoding: draft draft_max continuation tokens, then verify all of them in ONE
@@ -482,17 +519,33 @@ struct SpecConfig {
     // with 8 slow cores, drafting on the host cost 35 ms of a 65 ms token and lost to no head at all.
     bool mtp_head_on_devices = false;
 
+    // Drafter only. A GGUF holding a draft model trained for this one: a small network that reads the
+    // target's hidden states and proposes the next tokens (a block-diffusion drafter proposes a whole
+    // block in one pass). What kind of drafter it is - and so which graph drafts and how it is driven -
+    // is read from the file's header by llama.cpp's speculative driver; nothing here names one. A file
+    // that turns out to hold an MTP head is driven as one, the same as {mtp-head}.
+    std::string drafter_file;
+    // Drafter only: the drafter's weights on the devices the target's layers are on (true) or on the
+    // host (false). The same decision as mtp_head_on_devices, taken by the same planner rule.
+    bool drafter_on_devices = false;
+
+    // MTP head file or drafter, on the devices: the one device that computes the draft, by its
+    // backend name. Empty leaves it to llama.cpp, which spreads it over the devices the target uses by
+    // their free memory. The planner names the device that computes dense weights fastest where there
+    // are several, since a draft runs every verify step and a slower card or a split costs each one.
+    std::string draft_device;
+
     // Tokens drafted per verify batch. The verify decode is 1 + draft_max positions wide, so this
     // sets both the ceiling on tokens-per-decode and the width of the read-set widening above.
     // Past the source's acceptance horizon the extra drafts are rejected and paid for anyway, which
     // is why the useful range is small; 3 is upstream's default for a single trained head.
     int draft_max = 3;
-    // The narrowest ubatch an MTP draft context is reserved at: it computes 1 + draft_max positions
+    // The narrowest ubatch a draft context is reserved at: it computes 1 + draft_max positions
     // at decode, a prompt chunk in pieces this wide at prefill (Session::open, and the placement
     // probe that fits it beside the target).
-    static constexpr int mtp_draft_ubatch = 32;
+    static constexpr int draft_context_ubatch = 32;
 
-    // MTP only. Confidence floor for continuing to draft, as the head's own probability for the
+    // MTP and drafter. Confidence floor for continuing to draft, as the head's own probability for the
     // token it is proposing. At 0 the head is asked for draft_max tokens unconditionally, however
     // unsure it is; above 0 it stops as soon as its best candidate falls below this, making the
     // draft width adaptive per step at no cost.
@@ -524,8 +577,33 @@ struct SpecConfig {
     static constexpr float draft_p_min_max = 1.0f; // a probability: only drafts the head is sure of
 
     bool enabled() const { return source != DraftSource::none; }
+    // As a run reports it (RunInfo::spec, the CLI's summary lines): the choice's own value.
+    const char * source_name() const {
+        switch (source) {
+        case DraftSource::mtp:
+            return "mtp";
+        case DraftSource::ngram:
+            return "ngram";
+        case DraftSource::drafter:
+            return "drafter";
+        case DraftSource::none:
+            break;
+        }
+        return "off";
+    }
     bool is_mtp() const { return source == DraftSource::mtp; }
     bool is_ngram() const { return source == DraftSource::ngram; }
+    bool is_drafter() const { return source == DraftSource::drafter; }
+    // The draft is produced by weights, in a context of its own that llama.cpp's speculative driver
+    // runs beside the target: the model's head or a drafter. The n-gram source needs neither.
+    bool uses_driver() const { return is_mtp() || is_drafter(); }
+    // The file the draft weights are loaded from when they are not the model file's own: the head
+    // file or the drafter. Empty for a head inside the model, and for a source that has no weights.
+    const std::string & draft_file() const { return is_drafter() ? drafter_file : mtp_head; }
+    bool has_draft_file() const { return uses_driver() && !draft_file().empty(); }
+    bool draft_file_on_devices() const { return is_drafter() ? drafter_on_devices : mtp_head_on_devices; }
+    // The model's own head, read from the model file: the one draft source the streamer serves.
+    bool head_in_model() const { return is_mtp() && mtp_head.empty(); }
 };
 
 // Prefill on an accelerator, decode on the CPU. Off unless `device` names a ggml device.
@@ -724,6 +802,14 @@ struct KnobTrialConfig {
     // plan named (device_split), 0 with every layer on the cores; -1 neither. Which engine decodes the
     // model is fixed when it is loaded, so a side is timed by a load that serves it.
     int shared_device_side = -1;
+    // Whether the model drafts, and with which draft, decided across loads (MeasuredKnobs::spec_tps,
+    // drafter_tps, no_spec_tps): spec_side_head times the decode with the model's own head drafting
+    // (spec=mtp), spec_side_drafter with the draft model paired with it (spec=drafter), 0 without a
+    // draft; -1 none. The draft context is created with the target's, so a side is timed by a load
+    // that serves it.
+    int spec_side = -1;
+    static constexpr int spec_side_head = 1;
+    static constexpr int spec_side_drafter = 2;
     // Whether the device expert cache's misses upload from a copy of the experts in the device's own
     // host memory (MoeStreamConfig::expert_host_buffer), decided across loads
     // (MeasuredKnobs::staging_tps): 1 times the decode with the copy, 0 without it; -1 neither. The
@@ -757,7 +843,7 @@ struct KnobTrialConfig {
 
     bool enabled() const {
         return !threads.empty() || overlap || device_tier >= 0 || width_side >= 0 || shared_device_side >= 0 ||
-               staging_side >= 0;
+               spec_side >= 0 || staging_side >= 0;
     }
 
     static constexpr int threads_max_candidates = 2;
@@ -964,6 +1050,14 @@ template <class Config> Config held_on_cores(Config cfg) {
     cfg.device_list.clear();
     cfg.device_use = DeviceUse::CpuOnly;
     cfg.spec.mtp_head_on_devices = false;
+    // A device's expert cache and how it is filled belong to the device placement: the cores compute
+    // every expert from the file's mapping.
+    cfg.moe.device_cache_mb = 0;
+    cfg.moe.device_cache_cpu_share = 0.0f;
+    cfg.moe.device_cache_fill_lanes = 0;
+    cfg.moe.device_cache_fill_delay_us = 0;
+    cfg.moe.device_cache_read_ahead = 0;
+    cfg.buft_overrides.clear();
     cfg.trial.answer_device.clear();
     cfg.trial.answer_prompt_per_token = -1.0f; // the check's weighing, with no device left to compare
     if (cfg.trial.shared_device_side == 1) cfg.trial.shared_device_side = 0;

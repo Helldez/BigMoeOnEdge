@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 namespace bmoe {
 
@@ -258,6 +259,21 @@ Plan plan_run(const RunConfig & base,
 }
 
 namespace {
+
+// The draft file a run names, as the one placement decision it carries: the field the plan sets, the
+// parameter it reports it under and what to call the file in a sentence. on_devices is null where the
+// run drafts from no file of its own.
+struct DraftFileKnob {
+    bool * on_devices = nullptr;
+    const char * param = "";
+    const char * what = "";
+};
+
+DraftFileKnob draft_file_knob(SpecConfig & spec) {
+    if (!spec.has_draft_file()) return {};
+    if (spec.is_drafter()) return {&spec.drafter_on_devices, "drafter-on-devices", "draft model"};
+    return {&spec.mtp_head_on_devices, "mtp-head-on-devices", "MTP head"};
+}
 
 // The shortest context the rationale will suggest: llama.cpp's own physical batch. A context
 // narrower than one graph is not a run anyone would shorten theirs to, whatever cache it bought.
@@ -785,11 +801,10 @@ struct RequestMix {
                           : std::string("none served yet: the default mix");
     }
 };
-RequestMix request_mix(const Planning & s, uint32_t narrow) {
-    const MeasuredKnobs & mk = s.model.knobs;
+RequestMix request_mix(const MeasuredKnobs & mk, const PlannerPolicy & pol, uint32_t narrow) {
     RequestMix r;
-    const double prior = (double) s.pol.mix_prior_requests;
-    const double prompt_default = (double) s.pol.mix_prompt_tokens_default;
+    const double prior = (double) pol.mix_prior_requests;
+    const double prompt_default = (double) pol.mix_prompt_tokens_default;
     const bool served = mk.mix_requests > 0 && (mk.mix_gen_tokens > 0.0 || mk.mix_wide_prompt_tokens > 0.0);
     const double n = served ? (double) mk.mix_requests : 0.0;
     const auto blend = [&](double by_default, double recorded) {
@@ -797,7 +812,7 @@ RequestMix request_mix(const Planning & s, uint32_t narrow) {
     };
     r.served = served ? mk.mix_requests : 0;
     r.prompt = blend(prompt_default, mk.mix_wide_prompt_tokens);
-    r.gen = blend((double) s.pol.mix_gen_tokens_default, mk.mix_gen_tokens);
+    r.gen = blend((double) pol.mix_gen_tokens_default, mk.mix_gen_tokens);
     if (narrow > 0) {
         // The long prompts' tokens where a load counted them against this narrow width; else every
         // recorded prompt token where the mean prompt is itself past it.
@@ -809,11 +824,94 @@ RequestMix request_mix(const Planning & s, uint32_t narrow) {
     }
     return r;
 }
+RequestMix request_mix(const Planning & s, uint32_t narrow) {
+    return request_mix(s.model.knobs, s.pol, narrow);
+}
 
 // A side of a decision across loads that failed to open here as often as a plan lets it
 // (MeasuredKnobs::unviable_max): it loses, whatever the other side is priced or measured at.
 bool lost(int failed_opens) {
     return failed_opens >= MeasuredKnobs::unviable_max;
+}
+
+// ── what a draft takes on the device its target runs on ──
+// The drafts this model has, as the sides of one decision: its own head, read from its file, and a
+// draft model the front-end paired with it (ModelProfile::drafter). The engine never looks for a
+// draft file; the rules ask which drafts there are and never name a kind.
+struct DraftOption {
+    DraftSource source = DraftSource::none;
+    int side = -1;           // KnobTrialConfig::spec_side
+    double tps = 0.0;        // its decode measured on a load here, 0 untimed
+    int unviable = 0;        // loads of it that failed to open here
+    const char * words = ""; // what it is, in a sentence
+};
+std::vector<DraftOption> draft_options(const ModelProfile & m) {
+    std::vector<DraftOption> out;
+    if (m.has_mtp)
+        out.push_back({DraftSource::mtp, KnobTrialConfig::spec_side_head, m.knobs.spec_tps, m.knobs.spec_unviable,
+                       "its own MTP head"});
+    if (!m.drafter.path.empty())
+        out.push_back({DraftSource::drafter, KnobTrialConfig::spec_side_drafter, m.knobs.drafter_tps,
+                       m.knobs.drafter_unviable, "the draft model paired with it"});
+    return out;
+}
+
+// The bytes a draft takes on the device that computes its target, beside the target's own: its weights,
+// its context's KV, its compute at the width it runs, and the target's layer input it reads. None of it
+// is in the fitter's placement (the draft opens as a context of its own after the target), so a device
+// expert cache sized without it fills the card the draft then needs: on a 24 GB card a 15.2 GB cache left
+// no room for a draft model at 3 and the session ran out of device memory reserving it.
+// - weights: the head's block inside the model, or `file_weights` where the caller places a draft file
+//   (a file the run names is placed by its own rule, draft_file_knob, which charges it there);
+// - context: what the front-end that opens the draft states (ModelProfile::draft_context_bytes), or else
+//   derived from the target's placement and the files' headers: a share of the target's KV on the
+//   devices per draft block (one for the head, the draft model's block count for a drafter) where the
+//   draft's blocks are on the device, its compute at the draft's width, at least the width a draft
+//   context is reserved at, and for a draft that reads the target's layers the buffer the target keeps
+//   of their input on its output device, F32, one row of the model's width per layer read and per
+//   token of a batch (llama.cpp's layer_inp_dev), whose batch is the context here; for an MTP head the
+//   rows of the target's hidden states it reads, kept on the target's output device the same way.
+// A draft file on the host leaves its weights and its KV there; the card still holds the draft
+// context's compute buffer (the scheduler offloads its ops) and the target's layer input, which the
+// draft reads from the device whatever its home. Measured on a rented 16 GB card with a DFlash drafter
+// on the host: 24 MiB of KV on the CPU, a 31 MiB compute buffer and the 800 MiB layer input on the card.
+// The compute is the draft's own graph: the fitter's slope per token at its width, without the
+// target's intercept, which is the target's graph of every layer (on a rented 24 GB card the target
+// reserved 3035 MiB at 8192 positions and its DFlash drafter 32 MiB at 32).
+// 0 where no draft that runs on weights is armed.
+uint64_t draft_device_bytes(
+    const RunConfig & c, const ModelProfile & m, const Placement & pl, int draft, uint64_t file_weights) {
+    if (!c.spec.uses_driver()) return 0;
+    const uint64_t weights = c.spec.head_in_model() ? m.mtp_block_bytes : file_weights;
+    if (m.draft_context_bytes > 0) return weights + m.draft_context_bytes;
+    const uint32_t width = (uint32_t) std::max(1 + std::max(0, draft), SpecConfig::draft_context_ubatch);
+    const uint64_t blocks = c.spec.is_drafter() ? std::max<uint32_t>(1, m.drafter.n_block) : 1;
+    const bool blocks_on_device = c.spec.head_in_model() || c.spec.draft_file_on_devices();
+    const uint64_t kv = blocks_on_device && m.n_layer > 0 ? pl.device_context_bytes / m.n_layer * blocks : 0;
+    // Its own graph at its width: at least two rows of logits per position (the output and what the
+    // backend samples from), which the target's slope per token, spread over every layer of a wide graph,
+    // can price at ~0 (8 MiB at 32 positions on a rented 16 GB card, where llama.cpp reserved 36-62).
+    const uint64_t slope = pl.device_compute_per_token > 0 ? pl.device_compute_per_token * width
+                           : pl.compute_width > 0          ? pl.at_width(width).device_compute_bytes
+                                                           : pl.device_compute_bytes;
+    const uint64_t compute = std::max<uint64_t>(slope, 2ull * sizeof(float) * m.n_vocab * width);
+    // What a load measured the draft's context at on the device, where its blocks are, replaces both.
+    const double measured_mb = c.spec.is_mtp() ? m.knobs.head_context_mb : m.knobs.drafter_context_mb;
+    const uint64_t context =
+        blocks_on_device && measured_mb > 0.0 ? (uint64_t) (measured_mb * 1048576.0) : kv + compute;
+    // The target's batch is its context (session_config_from: a prompt that fits prefills in one batch),
+    // so this buffer grows with the context.
+    const uint64_t layer_input = c.spec.is_drafter() ? (uint64_t) sizeof(float) * m.drafter.target_layers * m.n_embd *
+                                                           (uint64_t) std::max(1, c.n_ctx)
+                                                     : 0;
+    // An MTP head reads the target's hidden states from a buffer the target keeps on its output device,
+    // F32, one row of the model's width per batch row and per sequence (llama.cpp's h_nextn_dev_alloc,
+    // n_embd_out x (n_batch + n_seq_max)), whatever the head's own home. On a rented 16 GB card a 9842 MiB
+    // cache left no room for its 128 MiB beside Qwen3.6-35B at a 16k context: llama.cpp fell back to host
+    // rows, and the next allocation on the card aborted the decode.
+    const uint64_t hidden_rows =
+        c.spec.is_mtp() ? (uint64_t) sizeof(float) * m.n_embd * ((uint64_t) std::max(1, c.n_ctx) + 1) : 0;
+    return weights + context + layer_input + hidden_rows;
 }
 
 void choose_device_tier(Planning & s) {
@@ -855,7 +953,20 @@ void choose_device_tier(Planning & s) {
     const uint64_t projector = s.p.config.device_use != DeviceUse::CpuOnly && !devices_share_host_memory(s.hw)
                                    ? std::min(tier.budget, unreserved)
                                    : 0;
-    const uint64_t budget = tier.budget - projector;
+    // A draft typed for this run opens beside the target on this device: charged before the cache is
+    // sized, where the device's memory is its own (where it is the host's, the host's ledger holds it).
+    const uint64_t draft =
+        !devices_share_host_memory(s.hw)
+            ? std::min(tier.budget - projector, draft_device_bytes(s.p.config, m, pl, s.p.config.spec.draft_max, 0))
+            : 0;
+    // What the device kept after a context was freed on an earlier load (its allocation pool), left free
+    // too: a later allocation of the run finds it missing otherwise (MeasuredKnobs::device_pool_residue_mb).
+    const uint64_t residue =
+        !devices_share_host_memory(s.hw) && m.knobs.device_pool_residue_mb > 0.0
+            ? std::min(tier.budget - projector - draft, (uint64_t) (m.knobs.device_pool_residue_mb * 1048576.0))
+            : 0;
+    if (residue > 0) s.p.config.moe.device_cache_headroom_mb = (int) mib(residue);
+    const uint64_t budget = tier.budget - projector - draft - residue;
     // What the budget holds beyond the fitter's experts, for the rationale.
     const uint64_t spare = tier.budget > on_devices ? tier.budget - on_devices : 0;
     if (budget == 0) return;
@@ -865,12 +976,21 @@ void choose_device_tier(Planning & s) {
         tier.budget >= on_devices
             ? mib_s(budget) + " MiB (" + mib_s(on_devices) + " the capacity fitter gave " +
                   u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) + " layers' experts, " +
-                  (projector > 0 ? "less the projector's " + mib_s(projector) + " MiB, " : "") + mib_s(spare) +
-                  " it left free under one more whole layer)"
+                  (projector > 0 ? "less the projector's " + mib_s(projector) + " MiB, " : "") +
+                  (draft > 0 ? "less the draft's " + mib_s(draft) + " MiB, " : "") +
+                  (residue > 0
+                       ? "less the " + mib_s(residue) + " MiB the device kept after a context on an earlier load, "
+                       : "") +
+                  mib_s(spare) + " it left free under one more whole layer)"
             : mib_s(budget) + " MiB (what every card can take its share of, by its layers, of the " +
                   mib_s(on_devices) + " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " +
                   u64s(s.n_moe_layer) + " layers' experts and what it left free" +
-                  (projector > 0 ? ", less the projector's " + mib_s(projector) + " MiB" : "") + ")";
+                  (projector > 0 ? ", less the projector's " + mib_s(projector) + " MiB" : "") +
+                  (draft > 0 ? ", less the draft's " + mib_s(draft) + " MiB" : "") +
+                  (residue > 0
+                       ? ", less the " + mib_s(residue) + " MiB the device kept after a context on an earlier load"
+                       : "") +
+                  ")";
     std::string why;
     const ComputeDevice * dev = device_tier_device(s, why);
     // The host and the device on the same experiment: the model's own expert block where both were
@@ -1014,34 +1134,13 @@ void choose_device_tier(Planning & s) {
     }
     pl.device_bytes = pl.device_bytes > on_devices ? pl.device_bytes - on_devices : 0;
     pl.device_bytes += projector; // the part the fitter had not reserved is the device's all the same
+    pl.device_bytes += draft;     // and the draft's, which opens beside the target
     s.host_layers = s.n_moe_layer;
     s.host_expert_bytes = m.expert_bytes;
-    // The MTP head of a file of its own follows the experts to the processor that computes them
-    // fastest: its block is one more expert block, and drafting on a slower processor was measured
-    // losing (35 ms of a 65 ms token on 8 slow cores, against no head at all). It takes its bytes
-    // from the cache, never from the fitter's layers, so the target keeps the placement it was
-    // fitted, and never below the cache's floor; where it does not fit, it drafts on the host and the
-    // plan says so.
-    uint64_t cache_bytes = budget;
-    RunConfig & c = s.p.config;
-    if (c.spec.is_mtp() && !c.spec.mtp_head.empty() && !s.req.is_pinned("mtp-head-on-devices")) {
-        const uint64_t head = m.mtp_head_bytes;
-        c.spec.mtp_head_on_devices = head > 0 && head + std::max<uint64_t>(m.token_cycle_bytes, 1) <= cache_bytes;
-        if (c.spec.mtp_head_on_devices) {
-            cache_bytes -= head;
-            pl.device_bytes += head;
-            s.note("mtp-head-on-devices", "true", Source::Measured,
-                   "The MTP head (" + size_brief(head) + ") is loaded on " + dev->name + ", beside the expert cache.",
-                   "the head's block is an expert block, and " + dev->name +
-                       " computes this model's experts faster than the host by the margin; its " + mib_s(head) +
-                       " MiB come out of the cache's " + mib_s(budget) + " MiB");
-        } else {
-            s.note("mtp-head-on-devices", "false", Source::Derived, "The MTP head drafts on the host.",
-                   head == 0 ? "the head file's size is unknown"
-                             : "the head's " + mib_s(head) + " MiB do not fit in the cache's " + mib_s(budget) +
-                                   " MiB on " + dev->name + " above one token cycle");
-        }
-    }
+    // A draft file the run names (the MTP head's, or a drafter) is placed after the graph's width is
+    // settled, on any side (place_draft_file): where it lands on this card its bytes come out of this
+    // cache by the price, and the cache's line is rewritten there.
+    const uint64_t cache_bytes = budget;
     s.p.config.moe.device_cache_mb = (int) mib(cache_bytes);
     // A front-end's own default overlap (the server arms it wherever the hook is available) waits for
     // the experts inside the CPU's matmul, which no longer computes them: the session refuses the pair,
@@ -4244,7 +4343,9 @@ void apply_measured_threads(Planning & s, int would_have) {
     std::vector<int> others;
     for (int n : mk.threads_tried)
         if (n != mk.threads) others.push_back(n);
-    const bool held = !mk.threads_tried.empty() && mk.threads_tried.front() == mk.threads;
+    // A record that names no incumbent tried (an older or hand-written one) has no other count to have
+    // been beaten by: the count held.
+    const bool held = mk.threads_tried.empty() || mk.threads_tried.front() == mk.threads;
     const std::string n = u64s((uint64_t) mk.threads);
     s.note("threads", n, Source::Measured,
            n + " threads: measured on this model, the fastest decode " +
@@ -4365,6 +4466,8 @@ Plan plan_from(const RunConfig & base,
                const PlannerPolicy & pol,
                const Planning::LayersHome * home_from);
 
+void place_draft_file(Planning & s);
+
 Plan plan_once(const RunConfig & base,
                const HardwareProfile & hw,
                const ModelProfile & model,
@@ -4392,12 +4495,16 @@ Plan plan_once(const RunConfig & base,
     // The machine and the model, against each other.
     share_of_host(s);
     if (declines_unplannable(s)) {
-        if (p.regime == Regime::NotMoe) choose_shared_device_dense(s);
+        if (p.regime == Regime::NotMoe) {
+            choose_shared_device_dense(s);
+            place_draft_file(s);
+        }
         return p;
     }
     choose_device_tier(s);
     size_budget(s);
     choose_graph_width(s);
+    place_draft_file(s);
     classify_regime(s);
     apply_placement(s);
     price_layers_home(s);
@@ -4497,6 +4604,253 @@ void back_with_cores(Plan & p, bool whole_on_shared_device) {
     p.config.fallback = std::make_shared<const RunConfig>(held_on_cores(p.config));
 }
 
+// ── a model the plan streams, its experts computed on a device that reads this same memory ──
+// Where the device's memory is the host's, a cache of experts on it is no second copy: the streaming
+// plan's expert cache, in the same pool, becomes the device's, its misses read from the file straight
+// into the cache's slots (moe/cache_fill.h), and every layer computes on the device. Nothing else moves:
+// the dense part is the same mapping either way. Measured on a 16 GB unified-memory laptop with a model
+// four times its memory, the stream on the cores decoded at 3.6-6.3 tok/s and the device from such a
+// cache at 13.6, the text identical. Whether it wins is this machine and this model: both sides are
+// priced (the stream's own allocation, the cache from the device's rates, the model's hit curve and the
+// storage's rate at the expert's size), the faster serves and is timed as it serves
+// (MeasuredKnobs::device_cache_tps, no_device_cache_tps, which no device of its own sets on such a
+// machine), and a side measured stands until the other is priced or measured past it by the margin.
+// The stream stays behind it (RunConfig::fallback) where the device cannot open the model.
+Plan shared_device_cache(Plan p,
+                         const HardwareProfile & hw,
+                         const ModelProfile & m,
+                         const Placement & projected,
+                         const PlanRequest & req,
+                         const PlannerPolicy & pol) {
+    // dt:plan.shared-cache
+    if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;
+    if (!devices_share_host_memory(hw) || m.n_moe_layer == 0 || m.n_expert_used == 0) return p;
+    if (projected.all_expert_patterns.empty()) return p; // no adapter said how to name the experts
+    for (const char * knob : {"moe-stream", "gpu-layers", "tensor-overrides", "device-split", "cache-mb"})
+        if (req.is_pinned(knob)) return p;
+    if (req.is_pinned("devices") && p.config.device_use == DeviceUse::CpuOnly) return p;
+    // A size given by hand asks for this side at that size: the placement is still the plan's to make.
+    // Skipping the side left the experts streamed on the cores beside a cache size nothing could use,
+    // and the load failed on it. A size of 0 asks for no cache.
+    const bool sized_by_caller = req.is_pinned("device-cache-mb");
+    if (sized_by_caller && p.config.moe.device_cache_mb <= 0) return p;
+    const KnobTrialConfig & pending = p.config.trial;
+    if (pending.device_tier >= 0 || pending.shared_device_side >= 0 || pending.width_side >= 0) return p;
+    const ComputeDevice * dev = nullptr;
+    for (const ComputeDevice & d : hw.devices) {
+        if (d.is_cpu || d.usable == Tri::No || !d.reads_host_memory()) continue;
+        if (d.runs_expert_op != Tri::Yes || d.identity_ok == Tri::No) continue;
+        // a device whose answers for this model differed from the cores' here is no candidate
+        if (m.knobs.device_answer(d.name) < 0) continue;
+        if (expert_rates(hw, d).device <= 0.0 || dense_rates(hw, d).device <= 0.0) continue;
+        if (!dev || expert_rates(hw, d).device > expert_rates(hw, *dev).device) dev = &d;
+    }
+    // The stream's cache becomes the device's, and the device's own memory, which the host never
+    // counted, is room beside it: the cache is a buffer of the device's own, so it can grow by all of
+    // what is free there without taking a byte more of this pool (device_private_share). 0 on a device
+    // with none, which leaves the cache the stream's. A size given by hand is taken as given.
+    const uint64_t stream_cache = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    const uint64_t own =
+        dev && !sized_by_caller ? device_private_share(*dev, stream_cache + dev->private_memory_free) : 0;
+    const uint64_t cache_bytes =
+        sized_by_caller ? (uint64_t) std::max(0, p.config.moe.device_cache_mb) << 20 : stream_cache + own;
+    const uint32_t slice = (uint32_t) m.expert_slice_bytes;
+    const uint32_t lanes = slice ? hw.storage.best_lanes(slice) : 0;
+    const double flash_mibs = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
+    const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
+    const double stream_s = p.allocation.seconds_per_token;
+    if (!dev || cache_bytes < m.token_cycle_bytes || flash_mibs <= 0.0 || routed <= 0.0 || stream_s <= 0.0) return p;
+
+    // The device's token: every other byte at its dense rate, the hits at its expert rate, each miss read
+    // from flash into its slot and then computed there.
+    double rest = 0.0;
+    for (size_t g = 0; g < (size_t) WeightGroup::count; ++g)
+        if ((WeightGroup) g != WeightGroup::Experts) rest += (double) m.group((WeightGroup) g).bytes_per_token;
+    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
+    const double hit = std::clamp(expert_share_at(m, cache_bytes), 0.0, 1.0);
+    const double ex = expert_rates(hw, *dev).device, dn = dense_rates(hw, *dev).device;
+    const double cache_s = rest / gib / dn + hit * routed / gib / ex +
+                           (1.0 - hit) * routed * (1.0 / (flash_mibs * 1024.0 * 1024.0) + 1.0 / (gib * ex));
+    const MeasuredKnobs & mk = m.knobs;
+    // The margin keeps a measured incumbent from flipping on noise. Between two prices there is no
+    // incumbent: the stream's price ran 1.7x optimistic on a 16 GB unified-memory laptop (its reads
+    // contend with the cores' compute) against 1.3x for the device's, so a margin there only hands
+    // the first load to the stream. The faster price serves, and the load's own timing corrects it.
+    const bool any_measured = mk.device_cache_tps > 0.0 || mk.no_device_cache_tps > 0.0;
+    const double win = any_measured ? 1.0 + (double) pol.min_backend_win : 1.0;
+    const double cache_at = mk.device_cache_tps > 0.0 ? mk.device_cache_tps : 1.0 / cache_s;
+    const double stream_at = mk.no_device_cache_tps > 0.0 ? mk.no_device_cache_tps : 1.0 / stream_s;
+    char sides[512];
+    std::snprintf(sides, sizeof(sides),
+                  "%.2f tok/s with every layer on %s from a %s cache filled in place (%s; %.0f%% of a token's "
+                  "routed bytes served, %s; misses read at %.0f MiB/s on %u lanes) against %.2f streamed on the "
+                  "cores (%s)",
+                  cache_at, dev->name.c_str(), size_brief(cache_bytes).c_str(),
+                  mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", 100.0 * hit,
+                  expert_share_source(m), flash_mibs, lanes, stream_at,
+                  mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "the stream's own price");
+    const std::string margin =
+        any_measured ? "the " + u64s((uint64_t) (pol.min_backend_win * 100.0f + 0.5f)) + "% margin" : "the other price";
+    // A request is its decoded tokens and its prompt, and the two sides do not rank the same on both: on
+    // a 16 GB unified-memory laptop the device cache decoded Qwen3.6-35B 40% faster than the stream and
+    // computed a 1505-token prompt at 255 tok/s against 470. Where both sides served prompts here
+    // (MeasuredKnobs::device_cache_prompt_tps), a request's time on each decides, its prompt as this
+    // machine's requests bring one (request_mix). Where only the device's prompt is known and the
+    // requests here bring prompts, the stream serves a load, so its prompt is timed too.
+    const RequestMix mix = request_mix(mk, pol, 0);
+    const double per_token = mix.gen > 0.0 ? mix.prompt / mix.gen : 0.0;
+    const double on_prompt = mk.device_cache_prompt_tps, off_prompt = mk.no_device_cache_prompt_tps;
+    const bool prompts_weighed = per_token > 0.0 && on_prompt > 0.0 && off_prompt > 0.0;
+    const bool stream_prompt_untimed =
+        !prompts_weighed && on_prompt > 0.0 && off_prompt <= 0.0 && mix.served > 0 && mk.mix_wide_prompt_tokens > 0.0;
+    const double cache_req_s = 1.0 / cache_at + (prompts_weighed ? per_token / on_prompt : 0.0);
+    const double stream_req_s = 1.0 / stream_at + (prompts_weighed ? per_token / off_prompt : 0.0);
+    std::string weighed;
+    if (prompts_weighed) {
+        char w[320];
+        std::snprintf(w, sizeof(w),
+                      "; a request here is %.0f prompt tokens and %.0f decoded (%s), its prompt computed at %.1f "
+                      "tok/s from the cache against %.1f streamed (measured on loads here), so a request takes "
+                      "%.2fx the stream's time from the cache",
+                      mix.prompt, mix.gen, mix.words().c_str(), on_prompt, off_prompt, cache_req_s / stream_req_s);
+        weighed = w;
+    } else if (stream_prompt_untimed) {
+        weighed = "; the requests here bring prompts and the stream's prompt rate is not measured yet, so the "
+                  "stream serves this load and is timed";
+    }
+    // The stream is the incumbent: the device takes over only past it by the margin, or where the
+    // stream failed to open here; a device that failed to open stays out.
+    const bool device_wins =
+        sized_by_caller ||
+        (!lost(mk.device_cache_unviable) &&
+         (lost(mk.no_device_cache_unviable) || (!stream_prompt_untimed && stream_req_s > cache_req_s * win)));
+    Decision d;
+    d.knob = "device-cache-mb";
+    if (!device_wins) {
+        d.value = "0";
+        d.source = mk.no_device_cache_tps > 0.0 || mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
+        d.brief = "Streamed on the cores: on this machine that serves a request at least as fast as " + dev->name +
+                  " from a cache in this memory.";
+        d.reason = std::string(sides) + weighed +
+                   (lost(mk.device_cache_unviable) ? "; loads with the device cache failed on this machine"
+                    : stream_prompt_untimed        ? std::string()
+                                                   : ", not past " + margin);
+        // The stream serving here is timed, so the next plan reads it against the cache's price.
+        if (mk.no_device_cache_tps <= 0.0) p.config.trial.device_tier = 0;
+        p.decisions.push_back(d);
+        return p;
+    }
+    Plan q = p;
+    RunConfig & c = q.config;
+    const int layers = (int) m.n_layer + 1; // every block and the output head
+    c.n_gpu_layers = layers;
+    c.device_split.assign(1, {dev->name, layers});
+    c.buft_overrides = projected.all_expert_patterns;
+    c.moe.enabled = false; // the misses are read into the slots; nothing else streams
+    c.moe.cache_mb = 0;    // its memory is the device cache's now
+    c.moe.cache_auto = false;
+    c.prefill = RunConfig().prefill; // the device holds every layer: a prompt computes there too
+    // The stream left no weight on a device, so the devices rule may have kept them all out (a cache size given by
+    // hand also turns off the prefill device that otherwise keeps them in): every layer is on one now.
+    if (c.device_use == DeviceUse::CpuOnly && !req.is_pinned("devices")) {
+        c.device_use = DeviceUse::Auto;
+        q.decisions.erase(std::remove_if(q.decisions.begin(), q.decisions.end(),
+                                         [](const Decision & x) { return x.knob == "devices"; }),
+                          q.decisions.end());
+    }
+    q.allocation.seconds_per_token = cache_at > 0.0 ? 1.0 / cache_at : cache_s; // what this side is predicted at
+    c.moe.overlap = c.moe.io_two_wave = false;
+    c.trial.overlap = false;
+    c.moe.device_cache_mb = (int) mib(cache_bytes);
+    // A prompt's wide passes borrow the cache's memory while they run (the cache empties before each and refills from
+    // the misses after), so a pass as wide as the cache and the small batches' buffers hold together costs the answer
+    // nothing; and on this side every pass re-reads each expert the cache does not hold, so a pass fewer is that read
+    // fewer. Measured on a 16 GB laptop, Qwen3.6-35B, 2959-token prompt: 215 tok/s in 1024-token passes, 390 in one
+    // pass, the decode's cache unchanged.
+    uint32_t lent_width = 0;
+    if (!req.is_pinned("device-cache-lend")) c.moe.device_cache_lend = true;
+    if (c.moe.device_cache_lend && !req.is_pinned("ubatch") && projected.compute_width > 0) {
+        auto buffers = [&](uint32_t w) {
+            const Placement at = projected.at_width(w);
+            return at.raw_host_compute_bytes + at.device_compute_bytes; // one pool: the device reads host memory
+        };
+        const uint32_t now = (uint32_t) p.config.graph_width();
+        const uint64_t room = buffers(now) + cache_bytes;
+        const uint32_t w = narrowed_width(projected.compute_width, now, [&](uint32_t x) { return buffers(x) > room; });
+        if (w > now) {
+            c.n_ubatch = (int) w;
+            lent_width = w;
+        }
+    }
+    // a lane count or read-ahead the caller typed is a pin this rule keeps
+    if (!req.is_pinned("device-cache-fill-lanes")) c.moe.device_cache_fill_lanes = (int) lanes;
+    if (!req.is_pinned("device-cache-read-ahead"))
+        c.moe.device_cache_read_ahead = (int) m.n_expert_used; // the router's own top-k, one layer ahead
+    // served, and timed as it serves; a size given by hand is not the plan's, so its rate is not recorded as one
+    if (mk.device_cache_tps <= 0.0 && !sized_by_caller) c.trial.device_tier = 1;
+    // The device computes this model whole now: its answers are compared with the cores' before it serves,
+    // as for a model held whole there (KnobTrialConfig::answer_device), and where they differ the session
+    // reopens as the stream. A device the record already confirmed for this model is not asked again.
+    const bool confirmed = mk.device_answer(dev->name) > 0;
+    if (!confirmed) c.trial.answer_device = dev->name;
+    c.fallback = std::make_shared<const RunConfig>(p.config);
+    d.value = u64s(mib(cache_bytes));
+    d.source = sized_by_caller ? Source::Operator : mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
+    d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
+              " cache in this memory filled from the file.";
+    d.reason = (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) +
+               weighed + (sized_by_caller ? std::string() : ", past " + margin) +
+               "; the streaming plan's expert cache becomes the device's (the same memory)" +
+               (own > 0 ? ", with " + u64s(mib(own)) + " MiB of " + dev->name +
+                              "'s own memory beside it, which the host does not count"
+                        : std::string()) +
+               ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " +
+               u64s(m.n_expert_used) +
+               " experts per token read ahead; where the device cannot open the model the session reopens as "
+               "the stream" +
+               (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
+               (lent_width > 0 ? "; a prompt borrows the cache's memory for passes " + u64s(lent_width) +
+                                     " tokens wide, re-reading the experts it misses once per pass"
+                               : std::string()) +
+               (confirmed ? "; its answers for this model matched the cores' on this machine"
+                          : "; the load compares its answers for this model with the cores' before it serves, and "
+                            "reopens as the stream where they differ");
+    q.decisions.push_back(d);
+    return q;
+}
+
+namespace {
+// The line a streaming plan carries where the pass that holds the model whole gave it to no device
+// that shares this memory: why, the memory the plan read, and what earlier loads here measured. The
+// two sides can be several times apart, so a load that streams where others held the model whole
+// has to say which input moved; without it the plan's output named nothing at all.
+Decision not_held_whole(const Plan & whole, uint64_t room, const HardwareProfile & hw, const ModelProfile & model) {
+    const Decision * why = nullptr;
+    for (const Decision & x : whole.decisions)
+        if (x.knob == "shared-device") why = &x;
+    Decision d;
+    d.knob = "held-whole";
+    d.value = "off";
+    d.source = why ? why->source : Source::Derived;
+    d.brief = "Streamed: no device that shares this memory took the whole model (planned with " +
+              size_brief(hw.residency_budget) + " available).";
+    std::string measured;
+    const MeasuredKnobs & mk = model.knobs;
+    if (mk.shared_device_tps > 0.0 && mk.no_shared_device_tps > 0.0) {
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+                      "; an earlier load here decoded it held whole at %.2f tok/s on the device "
+                      "against %.2f on the cores",
+                      mk.shared_device_tps, mk.no_shared_device_tps);
+        measured = buf;
+    }
+    d.reason = "planned with " + u64s(mib(hw.residency_budget)) + " MiB available of " + u64s(mib(hw.memory_total)) +
+               " MiB, where the plan that streams the model may hold " + u64s(mib(room)) + " MiB; " +
+               (why ? why->reason : std::string("the pass that holds it whole placed it on no device")) + measured;
+    return d;
+}
+} // namespace
+
 Plan plan_from(const RunConfig & base,
                const HardwareProfile & hw,
                const ModelProfile & model,
@@ -4520,14 +4874,21 @@ Plan plan_from(const RunConfig & base,
     // beat is one the stream does not beat. Where the device does not keep the model, the session
     // reopens with the plan above, unchanged (RunConfig::fallback): the stream is what this engine
     // adds, and it serves wherever holding the model whole is not the faster run.
-    if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !model.is_moe) return p;
+    if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !model.is_moe)
+        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
     // What the streaming plan may hold of this pool: its ledger's ceiling, the margin already off it.
     const uint64_t room = p.allocation.ledger.holdable_cap;
     // dt:plan.held-whole
-    if (!devices_share_host_memory(hw) || projected.fitted || room == 0) return p;
-    if (req.is_pinned("moe-stream") || req.is_pinned("cache-mb")) return p;
+    if (!devices_share_host_memory(hw) || projected.fitted || room == 0)
+        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
+    // a cache size given by hand, on the host or on the device, asks for a stream, not the model held whole
+    if (req.is_pinned("moe-stream") || req.is_pinned("cache-mb") || req.is_pinned("device-cache-mb"))
+        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
     Plan whole = plan_once(base, hw, model, projected, req, pol, home_from, room);
-    if (whole.config.n_gpu_layers == 0 || whole.config.device_split.size() != 1 || whole.config.moe.enabled) return p;
+    if (whole.config.n_gpu_layers == 0 || whole.config.device_split.size() != 1 || whole.config.moe.enabled) {
+        p.decisions.push_back(not_held_whole(whole, room, hw, model));
+        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
+    }
     const std::string dev = whole.config.device_split.front().first;
     whole.config.fallback = std::make_shared<const RunConfig>(p.config);
     std::string stream_knobs;
@@ -4551,6 +4912,912 @@ Plan plan_from(const RunConfig & base,
     return whole;
 }
 
+// ── a draft, decided across loads where the verify's reads stay in memory ──
+// Whether the side this configuration serves keeps a verify's reads in memory. A verify computes
+// 1 + draft positions in one pass and reads the union of their experts, more than a token reads. Held
+// whole, every expert is in memory. From a device expert cache, the cache has to hold that union, which
+// is at most 1 + draft token cycles; under it a verify evicts what the same pass still needs. Streamed
+// from the file it is not: on a 16 GB laptop a verify took a token's reads from 32 to 51 MiB and the
+// draft lost. The facts are the configuration's and the model's, so it reads the same on any machine.
+bool verify_reads_held(const RunConfig & c, const ModelProfile & m, int draft, std::string & why) {
+    const uint64_t cache = (uint64_t) std::max(0, c.moe.device_cache_mb) << 20;
+    if (cache > 0) {
+        const uint64_t need = (uint64_t) (1 + std::max(0, draft)) * m.token_cycle_bytes;
+        why = "a " + u64s(mib(cache)) + " MiB device expert cache " +
+              (need > 0 && cache >= need ? "holds" : "does not hold") + " a verify's experts (" +
+              u64s((uint64_t) (1 + draft)) + " token cycles, " + u64s(mib(need)) + " MiB at most)";
+        return need > 0 && cache >= need;
+    }
+    why = c.moe.enabled ? "the model streams: a verify widens the experts a step reads from the file"
+                        : "the model is held whole";
+    return !c.moe.enabled;
+}
+
+// ── what a draft is priced at ──
+// Tokens a verify yields where each drafted position is accepted with probability `alpha` given the ones
+// before it were: 1 + alpha + ... + alpha^draft.
+double tokens_per_verify(double alpha, int draft) {
+    double sum = 1.0, term = 1.0;
+    for (int i = 0; i < draft; ++i)
+        sum += (term *= alpha);
+    return sum;
+}
+// The per-position acceptance that gives `share` of `draft` drafted tokens accepted on average.
+double accept_alpha(double share, int draft) {
+    if (draft <= 0) return 0.0;
+    share = std::clamp(share, 0.0, 1.0);
+    double lo = 0.0, hi = 1.0;
+    for (int i = 0; i < 40; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        ((tokens_per_verify(mid, draft) - 1.0) / draft < share ? lo : hi) = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+// The cost of one decode step on the side a configuration serves, per byte it reads: the dense part once
+// a step at the dense rate, a routed byte at the expert rate where the cache holds it and through the
+// miss path (the file into a shared device's slots, an upload to a card) where it does not. Read from
+// the probed rates of the device that computes the experts, or the host where nothing streams and no
+// device does. `ok` false where there is no price: the model streams on the cores, or a rate is
+// unmeasured.
+struct StepRates {
+    bool ok = false;
+    bool held_whole = false;       // every routed byte is in memory: no miss
+    double rest_s = 0.0;           // the dense part of a step, seconds
+    double dense_s_per_byte = 0.0; // what a dense byte costs, a draft model's weights read once a step
+    double hit_s_per_byte = 0.0, miss_s_per_byte = 0.0;
+    uint64_t cache = 0; // the device expert cache's bytes, 0 when held whole
+};
+StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m) {
+    StepRates r;
+    constexpr double gib = 1024.0 * 1024.0 * 1024.0, mib_b = 1024.0 * 1024.0;
+    double rest = 0.0;
+    for (size_t g = 0; g < (size_t) WeightGroup::count; ++g)
+        if ((WeightGroup) g != WeightGroup::Experts) rest += (double) m.group((WeightGroup) g).bytes_per_token;
+    const ComputeDevice * dev = nullptr;
+    for (const ComputeDevice & d : hw.devices) {
+        if (d.is_cpu || d.usable == Tri::No) continue;
+        bool named = c.device_split.empty();
+        for (const auto & e : c.device_split)
+            named = named || e.first == d.name;
+        if (named) {
+            dev = &d;
+            break;
+        }
+    }
+    if (c.moe.device_cache_mb > 0) {
+        if (!dev) return r;
+        const double ex = expert_rates(hw, *dev).device, dn = dense_rates(hw, *dev).device;
+        double miss = 0.0;
+        if (dev->reads_host_memory()) {
+            const uint32_t slice = (uint32_t) m.expert_slice_bytes;
+            const uint32_t lanes = c.moe.device_cache_fill_lanes > 0 ? (uint32_t) c.moe.device_cache_fill_lanes
+                                                                     : hw.storage.best_lanes(slice);
+            const double flash = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
+            if (flash <= 0.0) return r;
+            miss = 1.0 / (flash * mib_b);
+        } else {
+            if (dev->upload_gibs <= 0.0) return r;
+            miss = 1.0 / (dev->upload_gibs * gib); // the host holds or streams it: the link is the floor
+        }
+        if (ex <= 0.0 || dn <= 0.0) return r;
+        r.rest_s = rest / (dn * gib);
+        r.dense_s_per_byte = 1.0 / (dn * gib);
+        r.hit_s_per_byte = 1.0 / (ex * gib);
+        r.miss_s_per_byte = miss + r.hit_s_per_byte;
+        r.cache = (uint64_t) c.moe.device_cache_mb << 20;
+        r.ok = true;
+        return r;
+    }
+    if (c.moe.enabled) return r; // streamed on the cores: a verify widens the reads from the file
+    const bool on_device = c.n_gpu_layers > 0 && dev;
+    const double ex = on_device ? expert_rates(hw, *dev).device : hw.host_expert_rate();
+    const double dn = on_device ? dense_rates(hw, *dev).device : hw.host_dense_rate();
+    if (ex <= 0.0 || dn <= 0.0) return r;
+    r.held_whole = true;
+    r.rest_s = rest / (dn * gib);
+    r.dense_s_per_byte = 1.0 / (dn * gib);
+    r.hit_s_per_byte = r.miss_s_per_byte = 1.0 / (ex * gib);
+    r.ok = true;
+    return r;
+}
+
+// One step of `width` positions at `cache` bytes of device expert cache: the routed bytes a verify of
+// that width reads and the share the cache serves, from the routing record replayed as verifies
+// (ModelProfile::verify_curves); a width of one is the token itself, on its own curve. Without a record
+// there is no price (a negative return): what a verify reads is the union of its positions' experts, and
+// that union is set by how consecutive tokens' routing overlaps, which only a record says. A bound from
+// the model alone (positions routed independently) puts a verify of 4 at nearly 4 tokens' bytes on a
+// 256-expert top-8 model and prices every draft out, against the measured: a head paying 18% with the
+// model resident on a 24 GB card, and Flash-Next's hit falling only from 90.6% to 84.9% at 4 positions.
+double step_seconds(const StepRates & r, const ModelProfile & m, uint32_t width, uint64_t cache) {
+    double bytes = (double) m.group(WeightGroup::Experts).bytes_per_token, hit = 1.0;
+    if (width > 1) {
+        const VerifyCurve * v = nullptr;
+        for (const VerifyCurve & x : m.verify_curves)
+            if (x.width == width) v = &x;
+        if (!v) return -1.0;
+        bytes = (double) v->bytes_per_step;
+        hit = v->curve.hit_share(cache);
+    } else {
+        hit = expert_share_at(m, cache);
+    }
+    if (r.held_whole) hit = 1.0;
+    hit = std::clamp(hit, 0.0, 1.0);
+    return r.rest_s + bytes * (hit * r.hit_s_per_byte + (1.0 - hit) * r.miss_s_per_byte);
+}
+
+// ── where a draft file is computed ──
+// A draft model runs once a verify step beside the target, so the processor that computes it is in every
+// step. On a rented 32 GB card serving Qwen3.8-Flash-Next from the fitter's placement, a draft model left
+// on the host cost 10-15 ms against a 5.9 ms target step and took the decode from 85.7 tok/s to 56.2. So
+// a draft file the run names goes on the device that computes dense weights fastest, by that device's
+// measured rate against the host's from the same experiment, whatever side serves: beside a device
+// expert cache, beside the fitter's layers, or beside a model held whole there. It stays on the host
+// only where no device has room. A device's room is what it has free beyond the plan's own allocations.
+// Where that is short, the room is taken from the plan by the price: the draft's pass on the host against
+// on the device, a verify step each, less what the bytes it takes would have served:
+// - beside a device expert cache, the cache gives them, and a verify then misses more (the routing
+//   record replayed at the verify's width, at the cache with and without them). Without a record there
+//   is no price, and the draft goes on the device wherever it fits above one token cycle;
+// - elsewhere, whole layers' experts on that device move to the host, lowest first. A verify then reads
+//   that share of its experts at the host's rate, and from flash where the host would hold more than
+//   it may. Without the routing record a verify's reads are bounded by its positions' tokens.
+// A caller who placed it (drafter-on-devices or mtp-head-on-devices, either way) keeps theirs. Where
+// every device reads the host's memory the question does not arise: there is one pool, and the host's
+// ledger holds it.
+
+// The devices a draft file may be computed on, fastest first: usable, with memory of their own, and
+// faster than the host on dense weights.
+std::vector<const ComputeDevice *> draft_devices(const HardwareProfile & hw) {
+    std::vector<const ComputeDevice *> out;
+    for (const ComputeDevice & d : hw.devices) {
+        if (d.is_cpu || d.usable == Tri::No || !d.has_own_memory()) continue;
+        const RatePair r = dense_rates(hw, d);
+        if (r.device <= 0.0 || r.host <= 0.0 || r.device <= r.host) continue;
+        out.push_back(&d);
+    }
+    std::stable_sort(out.begin(), out.end(), [&](const ComputeDevice * a, const ComputeDevice * b) {
+        return dense_rates(hw, *a).device > dense_rates(hw, *b).device;
+    });
+    return out;
+}
+
+// A draft file's pass per verify step on `dev` (null: the host), at a draft of `draft`: what a load that
+// drafted with the draft model there measured (MeasuredKnobs::drafter_pass_*), or else priced as the
+// slower of reading its weights once, at the rate that processor applies weights one token wide, and
+// computing them once per position of the block it drafts (1 + draft), at the rate it applies them
+// many tokens wide. Its weights alone are no price for the host: on a rented 16 GB card the plan priced
+// a 345 MiB DFlash drafter's pass there 1.47 ms below the device's, and it took 16-24 ms a token on the
+// CPU against 1-2 ms on a 24 GB card's device. `known` says whether the pass is measured or priced by its
+// compute; the host's, priced by its weights alone, is not known, and then a device that holds the draft
+// takes it (the drafter goes on the fastest device; the host is a measured choice only).
+double draft_pass_seconds(const HardwareProfile & hw,
+                          const ModelProfile & m,
+                          const SpecConfig & spec,
+                          const ComputeDevice * dev,
+                          uint64_t weights,
+                          int draft,
+                          bool * known = nullptr) {
+    if (known) *known = false;
+    if (spec.is_drafter())
+        if (const double t = drafter_pass(m.knobs, dev != nullptr, draft); t > 0.0) {
+            if (known) *known = true;
+            return t;
+        }
+    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
+    const ComputeDevice * fast = dev;
+    if (!fast) // the host's rates as the experiment that measured the devices' has them (dense_rates)
+        for (const ComputeDevice & d : hw.devices)
+            if (!d.is_cpu && d.usable != Tri::No) {
+                fast = &d;
+                break;
+            }
+    const double read =
+        fast ? (dev ? dense_rates(hw, *fast).device : dense_rates(hw, *fast).host) : hw.host_dense_rate();
+    const double wide = dev ? dev->wide_matmul_gibs : hw.host_wide_matmul_gibs;
+    const double read_s = read > 0.0 ? (double) weights / (read * gib) : 0.0;
+    const double compute_s = wide > 0.0 ? (double) weights * (double) (1 + std::max(1, draft)) / (wide * gib) : 0.0;
+    if (known) *known = dev != nullptr || compute_s > 0.0;
+    return std::max(read_s, compute_s);
+}
+
+// What the whole device expert cache gives up for `bytes` to come off one card: llama.cpp hands each card
+// a share of the cache by its layers, so on several cards the cache shrinks by `bytes` over that card's
+// share.
+uint64_t cache_for_one_card(const Placement & pl, const std::string & dev, uint64_t bytes) {
+    uint64_t all = 0, mine = 0;
+    for (const auto & e : pl.device_split) {
+        all += e.second;
+        if (e.first == dev) mine = e.second;
+    }
+    if (pl.device_split.size() <= 1 || mine == 0 || all == 0) return bytes;
+    return (uint64_t) ((double) bytes * (double) all / (double) mine);
+}
+
+// The layers whose experts the fitter put on `dev`, ascending: the ones a draft's room may come from.
+std::vector<uint32_t> expert_layers_on(const Planning & s, const std::string & dev) {
+    const Placement & pl = s.placement;
+    const ModelProfile & m = s.model;
+    std::vector<uint32_t> out;
+    if (!pl.fitted || pl.n_gpu_layers == 0 || !m.is_moe) return out;
+    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m.n_layer);
+    std::vector<std::pair<std::string, uint32_t>> split = pl.device_split;
+    if (split.empty()) {
+        size_t own = 0;
+        for (const ComputeDevice & d : s.hw.devices)
+            if (!d.is_cpu && d.usable != Tri::No && d.has_own_memory()) ++own;
+        if (own != 1) return out; // which device holds the layers is not said
+        split.emplace_back(dev, ls.on_device);
+    }
+    const auto is_moe = [&](uint32_t il) {
+        return m.moe_layers.empty() || std::find(m.moe_layers.begin(), m.moe_layers.end(), il) != m.moe_layers.end();
+    };
+    const auto home = [&](uint32_t il) {
+        return std::find(pl.host_expert_layers.begin(), pl.host_expert_layers.end(), il) != pl.host_expert_layers.end();
+    };
+    uint32_t at = ls.first_device_slot();
+    for (const auto & e : split)
+        for (uint32_t k = 0; k < e.second && at < m.n_layer + 1; ++k, ++at)
+            if (e.first == dev && at < m.n_layer && is_moe(at) && !home(at)) out.push_back(at);
+    return out;
+}
+
+// The pattern that keeps layer `il`'s experts on the host, as the adapter wrote it; empty where it did not.
+std::string expert_pattern_of(const Placement & pl, const ModelProfile & m, uint32_t il) {
+    size_t i = il;
+    if (!m.moe_layers.empty()) {
+        const auto it = std::find(m.moe_layers.begin(), m.moe_layers.end(), il);
+        if (it == m.moe_layers.end()) return {};
+        i = (size_t) (it - m.moe_layers.begin());
+    }
+    return i < pl.all_expert_patterns.size() ? pl.all_expert_patterns[i] : std::string();
+}
+
+void place_draft_file(Planning & s) {
+    RunConfig & c = s.p.config;
+    const DraftFileKnob knob = draft_file_knob(c.spec);
+    // dt:plan.draft-home
+    if (!knob.on_devices || s.req.is_pinned(knob.param)) return;
+    bool own = false;
+    for (const ComputeDevice & d : s.hw.devices)
+        own = own || (!d.is_cpu && d.usable != Tri::No && d.has_own_memory());
+    if (!own) return; // one pool: the host's ledger holds it wherever it is computed
+    const ModelProfile & m = s.model;
+    Placement & pl = s.placement;
+    const std::string what = knob.what;
+    const auto mib_s = [](uint64_t b) { return u64s(mib(b)); };
+    *knob.on_devices = false;
+    const bool device_pinned = s.req.is_pinned("draft-device");
+    if (!device_pinned) c.spec.draft_device.clear();
+    const auto on_host = [&](const std::string & why) {
+        s.note(knob.param, "false", Source::Derived, "The " + what + " drafts on the host.", why);
+    };
+    const uint64_t weights =
+        m.draft_file_bytes > 0 ? m.draft_file_bytes : (c.spec.is_drafter() ? m.drafter.bytes : (uint64_t) 0);
+    if (weights == 0) return on_host("the file's size is unknown");
+    std::vector<const ComputeDevice *> devs = draft_devices(s.hw);
+    if (device_pinned) // the caller named the device: it is the only one weighed
+        devs.erase(std::remove_if(devs.begin(), devs.end(),
+                                  [&](const ComputeDevice * d) { return d->name != c.spec.draft_device; }),
+                   devs.end());
+    if (devs.empty())
+        return on_host("no device with memory of its own here computes dense weights faster than the host");
+
+    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
+    const int draft = std::max(1, c.spec.draft_max);
+    const uint32_t width = (uint32_t) (1 + draft);
+    bool host_known = false;
+    const double host_s = draft_pass_seconds(s.hw, m, c.spec, nullptr, weights, draft, &host_known);
+    const auto pass_of = [&](const ComputeDevice & d) {
+        return draft_pass_seconds(s.hw, m, c.spec, &d, weights, draft);
+    };
+    const auto ms = [](double sec) {
+        char b[32];
+        std::snprintf(b, sizeof(b), "%.2f ms", sec * 1e3);
+        return std::string(b);
+    };
+    size_t n_own = 0;
+    for (const ComputeDevice & d : s.hw.devices)
+        if (!d.is_cpu && d.usable != Tri::No && d.has_own_memory()) ++n_own;
+    const auto place = [&](const ComputeDevice & d, uint64_t bytes, const std::string & room) {
+        *knob.on_devices = true;
+        // One card of several is named, or llama.cpp would spread the draft over every card by free memory.
+        if (n_own > 1 && !device_pinned) c.spec.draft_device = d.name;
+        pl.device_bytes += bytes;
+        s.p.placement = pl;
+        s.note(knob.param, "true", Source::Measured,
+               "The " + what + " (" + size_brief(weights) + ") is loaded on " + d.name + ".",
+               "a draft is computed every verify step, and " + d.name + " computes its weights in " + ms(pass_of(d)) +
+                   " against " + ms(host_s) + " on the host; " + room);
+    };
+
+    // The draft's KV is a device's only where its blocks are: what its home on the device adds to the room
+    // the card holds for it whatever its home (draft_device_bytes).
+    const uint64_t blocks = c.spec.is_drafter() ? std::max<uint32_t>(1, m.drafter.n_block) : 1;
+    const uint64_t kv = m.n_layer ? pl.device_context_bytes / m.n_layer * blocks : 0;
+
+    // Beside a device expert cache: what the card holds for the draft wherever it is computed was charged
+    // before the cache was sized (draft_device_bytes), so the weights and the KV are what the cache gives.
+    if (c.moe.device_cache_mb > 0) {
+        const ComputeDevice & d = *devs.front();
+        const uint64_t cache = (uint64_t) c.moe.device_cache_mb << 20;
+        const uint64_t home_kv = m.draft_context_bytes > 0 ? 0 : kv; // a stated context was charged whole
+        const uint64_t lent = std::min(cache, cache_for_one_card(pl, d.name, weights + home_kv));
+        if (cache - lent < std::max<uint64_t>(m.token_cycle_bytes, 1))
+            return on_host("its " + mib_s(weights) + " MiB do not fit in the cache's " + mib_s(cache) + " MiB on " +
+                           d.name + " above one token cycle");
+        const StepRates r = step_rates(c, s.hw, m);
+        const double with = r.ok ? step_seconds(r, m, width, cache) : -1.0;
+        const double less = r.ok ? step_seconds(r, m, width, cache - lent) : -1.0;
+        const bool priced = with > 0.0 && less > 0.0;
+        const double loss = priced ? less - with : 0.0;
+        const std::string price = priced ? "a verify of " + u64s(width) + " positions costs " + ms(loss) +
+                                               " more at the cache that is left (this model's routing record)"
+                                         : "with no routing record to price the cache it takes, it goes where it is "
+                                           "computed fastest";
+        const std::string unknown = host_known
+                                        ? std::string()
+                                        : "; its pass on the host is not measured here and has no wide rate to be "
+                                          "priced by, so it goes on the fastest device, and the host is weighed "
+                                          "once a load has timed it there";
+        if (priced && host_known && host_s - pass_of(d) <= loss)
+            return on_host("on " + d.name + " its " + mib_s(lent) + " MiB would come out of the device expert cache: " +
+                           price + ", past the " + ms(host_s - pass_of(d)) + " the faster pass saves");
+        c.moe.device_cache_mb = (int) mib(cache - lent);
+        for (Decision & x : s.p.decisions)
+            if (x.knob == "device-cache-mb" && x.value != "0") {
+                x.value = u64s((uint64_t) c.moe.device_cache_mb);
+                x.reason += "; " + mib_s(lent) + " MiB of it go to the " + what + ", computed on " + d.name;
+            }
+        return place(d, weights,
+                     "its " + mib_s(lent) + " MiB come out of the cache's " + mib_s(cache) + " MiB; " + price +
+                         unknown);
+    }
+
+    // Beside the fitter's layers, or a model held whole there. The fitter fitted the draft's context on the
+    // devices where the run named the draft before it ran, and its KV is a device's only where its blocks
+    // are: its weights and that KV, or all of it where the fitter never saw the draft.
+    RunConfig on_card = c;
+    *draft_file_knob(on_card.spec).on_devices = true;
+    const uint64_t need = pl.fitted_with_draft ? weights + kv : draft_device_bytes(on_card, m, pl, draft, weights);
+    const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
+    double step_bytes = routed * width; // no record: a verify reads at most its positions' tokens
+    for (const VerifyCurve & v : m.verify_curves)
+        if (v.width == width) step_bytes = (double) v.bytes_per_step;
+    const uint64_t per_layer = s.n_moe_layer ? m.expert_bytes / s.n_moe_layer : 0;
+    struct Option {
+        const ComputeDevice * dev = nullptr;
+        double cost = 0.0; // the draft's pass and what the room costs a verify, seconds
+        std::vector<uint32_t> moved;
+        std::string room;
+    };
+    std::vector<Option> options;
+    std::string short_of;
+    for (const ComputeDevice * d : devs) {
+        uint64_t spare = 0;
+        for (const auto & e : pl.device_spare)
+            if (e.first == d->name) spare = e.second;
+        Option o;
+        o.dev = d;
+        o.cost = pass_of(*d);
+        if (need <= spare) {
+            o.room = "its " + mib_s(need) + " MiB fit in the " + mib_s(spare) + " MiB the plan leaves free there";
+            options.push_back(o);
+            continue;
+        }
+        const std::vector<uint32_t> layers = expert_layers_on(s, d->name);
+        const uint64_t k = per_layer ? (need - spare + per_layer - 1) / per_layer : 0;
+        const RatePair er = expert_rates(s.hw, *d);
+        const std::string lacks =
+            d->name + " has " + mib_s(spare) + " MiB free beside the plan for its " + mib_s(need) + " MiB, ";
+        bool named = k > 0 && k <= layers.size();
+        for (uint64_t i = 0; named && i < k; ++i)
+            named = !expert_pattern_of(pl, m, layers[i]).empty();
+        if (!named) {
+            short_of += (short_of.empty() ? "" : "; ") + lacks + "and not enough layers' experts there to make room";
+            continue;
+        }
+        if (er.host <= 0.0 || er.device <= 0.0) {
+            short_of += (short_of.empty() ? "" : "; ") + lacks + "and what its experts cost on the host is unmeasured";
+            continue;
+        }
+        double per_byte = 1.0 / (er.host * gib) - 1.0 / (er.device * gib);
+        const uint64_t home = s.host_expert_bytes + k * per_layer;
+        if (s.usable > 0 && pl.host_resident_bytes + home > s.usable) {
+            const uint32_t slice = (uint32_t) m.expert_slice_bytes;
+            const double flash = slice ? s.hw.storage.rate_at(slice, s.hw.storage.best_lanes(slice)) : 0.0;
+            if (flash <= 0.0) {
+                short_of += (short_of.empty() ? "" : "; ") + lacks +
+                            "and the experts it would move stream from a storage whose rate is unmeasured";
+                continue;
+            }
+            per_byte += 1.0 / (flash * 1024.0 * 1024.0);
+        }
+        const double loss = step_bytes * (double) k / (double) std::max<uint32_t>(1, s.n_moe_layer) * per_byte;
+        o.cost += loss;
+        o.moved.assign(layers.begin(), layers.begin() + (long) k);
+        o.room = u64s(k) + " layer" + (k == 1 ? "" : "s") + "' experts there (" + mib_s(k * per_layer) +
+                 " MiB) move to the host to make its " + mib_s(need) + " MiB of room, which costs a verify " +
+                 ms(loss) + (m.verify_curves.empty() ? " at most (its positions' tokens, with no routing record)" : "");
+        options.push_back(o);
+    }
+    // A device with the room beside the plan takes it, the fastest such first (devs is fastest first):
+    // the host is the fallback where no device holds it. Room that has to be made is priced.
+    const Option * best = nullptr;
+    for (const Option & o : options)
+        if (o.moved.empty()) {
+            best = &o;
+            break;
+        }
+    if (!best)
+        for (const Option & o : options)
+            if (!best || o.cost < best->cost) best = &o;
+    if (!best) return on_host(short_of.empty() ? "no device has room for it beside the plan" : short_of);
+    if (!best->moved.empty() && host_known && best->cost >= host_s)
+        return on_host("on " + best->dev->name + " " + best->room + ", and that and its pass, " + ms(best->cost) +
+                       ", are no faster than its pass on the host, " + ms(host_s));
+    for (uint32_t il : best->moved) {
+        pl.host_expert_layers.push_back(il);
+        pl.override_patterns.push_back(expert_pattern_of(pl, m, il));
+    }
+    std::sort(pl.host_expert_layers.begin(), pl.host_expert_layers.end());
+    const uint64_t freed = std::min<uint64_t>(pl.device_bytes, best->moved.size() * per_layer);
+    pl.device_bytes -= freed;
+    if (!best->moved.empty()) share_of_host(s);
+    place(*best->dev, need, best->room);
+}
+
+// Whether a model drafts and with which draft, decided across loads like the shared-memory device
+// (MeasuredKnobs::spec_tps, drafter_tps, no_spec_tps). Asked on the plan as it will serve, so it covers
+// every side whose verify reads stay in memory (verify_reads_held): the model held whole, or served from a
+// device expert cache that holds a verify, on a device that shares the host's memory as on a card with
+// memory of its own. Its sides are the drafts the model has (draft_options) and none. The sign is the
+// machine's and the draft's: on a 16 GB laptop serving Qwen3.6-35B from a device expert cache the head at
+// a draft of 3 took the decode from 24.2 to 34.6 tok/s and a draft model to 37.7; on a rented 24 GB card a
+// draft model took Qwen3.8-Flash-Next from 66 to 110-114. So the loads measure each, one a load, and the
+// fastest is kept only past the margin over no draft. One decision is timed a load: any other this plan
+// left pending goes first, and so does a device whose answers the load compares.
+Plan plan_run_placed(const RunConfig & base,
+                     const HardwareProfile & hw,
+                     const ModelProfile & model,
+                     const Placement & projected,
+                     const PlanRequest & req,
+                     const PlannerPolicy & pol);
+
+void choose_spec(Plan & p,
+                 const RunConfig & base,
+                 const HardwareProfile & hw,
+                 const ModelProfile & m,
+                 const Placement & projected,
+                 const PlanRequest & req,
+                 const PlannerPolicy & pol) {
+    // dt:plan.spec
+    const std::vector<DraftOption> all = draft_options(m);
+    if (all.empty() || !req.measure_knobs) return;
+    // A model without a routing record of its own is planned again on the prior curve (plan_run_placed),
+    // and that plan asked: asked again here on the uncredited curve, a draft it priced out would be
+    // weighed on a different hit rate.
+    if (!m.hit_curve.credited() && m.is_moe && m.expert_bytes > 0 && m.token_cycle_bytes > 0) return;
+    for (const char * knob : {"spec", "mtp-head", "trial-spec"})
+        if (req.is_pinned(knob)) return;
+    for (const Decision & x : p.decisions)
+        if (x.knob == "spec") return; // a plan made again from this one already asked
+    RunConfig & c = p.config;
+    if (c.spec.enabled()) return;
+    // The experts' copy's side yields to the draft's: a load that times a draft times nothing else, and the
+    // copy's side waits for one that does not.
+    KnobTrialConfig pending = c.trial;
+    pending.staging_side = -1;
+    if (names_side(pending) || !pending.answer_device.empty()) return;
+    const bool own_memory = c.moe.device_cache_mb > 0 && !devices_share_host_memory(hw);
+    const MeasuredKnobs & mk = m.knobs;
+    const StepRates rates = step_rates(c, hw, m);
+    // The decode without a draft, priced the same way as the drafts, so the two prices are compared with
+    // each other and a measurement with a measurement.
+    const double none_priced = rates.ok ? 1.0 / step_seconds(rates, m, 1, rates.cache) : 0.0;
+
+    // Each draft as it would be armed, at each width it may run at: the width typed, the width its load
+    // was measured at, or the plan's two (draft_tokens, draft_tokens_wide), the one priced faster kept.
+    // On a device whose memory is its own, the draft opens beside the target in room the device expert
+    // cache was sized into (draft_device_bytes): the cache gives the draft those bytes, and what is left
+    // has to hold a token's experts still; where the device's memory is the host's, the host's ledger
+    // holds it. A draft model goes where its target's experts are computed: on the device of a device
+    // expert cache, unless the caller placed it. Priced: the verify step from the routing record at the
+    // cache that is left (step_seconds), the draft's own pass, and the tokens a verify yields at its
+    // acceptance - measured on its load, or the prior (draft_accept_prior) - against the decode without.
+    struct Armed {
+        DraftOption o;
+        RunConfig config;
+        uint64_t lent = 0;
+        std::string where;
+        int draft = 0;
+        double priced = 0.0; // tok/s, 0 unpriced
+        // The plan made again with the draft model armed, where its room came from the target's own
+        // placement (place_draft_file): it replaces this one when the draft serves.
+        std::shared_ptr<Plan> replanned;
+    };
+    // A draft model goes on the device that computes it fastest, whatever side serves
+    // (place_draft_file). Beside a card's device expert cache both homes are weighed here, its pass and
+    // the cache that is left against the host's pass and the whole cache; elsewhere the plan is made
+    // again with it armed, and the room the target's placement gives it is that plan's.
+    const std::vector<const ComputeDevice *> fast = draft_devices(hw);
+    bool any_own = false;
+    for (const ComputeDevice & d : hw.devices)
+        any_own = any_own || (!d.is_cpu && d.usable != Tri::No && d.has_own_memory());
+    const bool place_drafter = !req.is_pinned("drafter-on-devices") && !fast.empty();
+    const double host_dense_s = hw.host_dense_rate() > 0.0 ? 1.0 / (hw.host_dense_rate() * 1073741824.0) : 0.0;
+    const double fast_dense_s = fast.empty() ? 0.0 : 1.0 / (dense_rates(hw, *fast.front()).device * 1073741824.0);
+    std::vector<Armed> options;
+    for (const DraftOption & o : all) {
+        const bool head = o.source == DraftSource::mtp;
+        const double share = head ? mk.spec_accept : mk.drafter_accept;
+        const int share_at = head ? mk.spec_draft : mk.drafter_draft;
+        std::vector<int> widths;
+        if (req.is_pinned("draft"))
+            widths = {c.spec.draft_max};
+        else if (o.tps > 0.0 && share_at > 0)
+            widths = {share_at};
+        else
+            widths = {pol.draft_tokens, pol.draft_tokens_wide};
+        const double alpha = share_at > 0 ? accept_alpha(share, share_at)
+                                          : accept_alpha((double) pol.draft_accept_prior, pol.draft_tokens);
+        bool have = false;
+        Armed best;
+        // The homes a draft model is weighed in: the fastest device first, then the host; a head is the
+        // model's own block, where its layer is.
+        const bool drafter = o.source == DraftSource::drafter;
+        std::vector<int> homes = {-1};
+        if (drafter && place_drafter && own_memory)
+            homes = {1, 0};
+        else if (drafter && !req.is_pinned("drafter-on-devices"))
+            homes = {0};
+        for (int d : widths) {
+            // The card holds it beside the cache at this width: the host is weighed only on a pass it can
+            // price from a measurement or its compute (draft_pass_seconds), never on its weights alone.
+            bool on_card = false;
+            for (int home : homes) {
+                if (home == 0 && on_card) {
+                    SpecConfig host = c.spec;
+                    host.source = DraftSource::drafter;
+                    host.drafter_on_devices = false;
+                    bool known = false;
+                    draft_pass_seconds(hw, m, host, nullptr, m.drafter.bytes, d, &known);
+                    if (!known) continue;
+                }
+                Armed a{o, c, 0, "", d, 0.0, nullptr};
+                a.config.spec.source = o.source;
+                a.config.spec.draft_max = d;
+                uint64_t file_weights = 0;
+                StepRates at = rates;
+                if (drafter) {
+                    a.config.spec.drafter_file = m.drafter.path;
+                    if (home >= 0) a.config.spec.drafter_on_devices = home == 1;
+                    // Off a card's cache, the plan made again with it armed places it (place_draft_file).
+                    if (home == 0 && place_drafter && !own_memory && any_own) {
+                        RunConfig armed = base;
+                        armed.spec = a.config.spec;
+                        armed.spec.drafter_on_devices = false;
+                        auto q = std::make_shared<Plan>(plan_run_placed(armed, hw, m, projected, req, pol));
+                        if (q->config.spec.drafter_on_devices && !names_side(q->config.trial) &&
+                            q->config.trial.answer_device.empty()) {
+                            a.config = q->config;
+                            a.replanned = q;
+                            at = step_rates(a.config, hw, m);
+                            if (!at.ok) at = rates;
+                        }
+                    }
+                    if (a.config.spec.drafter_on_devices && fast.size() > 1 && !req.is_pinned("draft-device") &&
+                        !a.replanned)
+                        a.config.spec.draft_device = fast.front()->name;
+                    if (a.config.spec.drafter_on_devices && !a.replanned) file_weights = m.drafter.bytes;
+                }
+                if (own_memory) {
+                    const uint64_t cache = (uint64_t) c.moe.device_cache_mb << 20;
+                    const uint64_t context = draft_device_bytes(a.config, m, projected, d, 0);
+                    const uint64_t weights = file_weights && !fast.empty()
+                                                 ? cache_for_one_card(projected, fast.front()->name, file_weights)
+                                                 : file_weights;
+                    a.lent = std::min(cache, context + weights);
+                    if (cache - a.lent < std::max<uint64_t>(m.token_cycle_bytes, 1)) continue; // no room for both
+                    a.config.moe.device_cache_mb = (int) mib(cache - a.lent);
+                    if (home == 1) on_card = true;
+                }
+                const uint64_t at_cache = at.held_whole ? 0 : (uint64_t) a.config.moe.device_cache_mb << 20;
+                const double verify_s = at.ok ? step_seconds(at, m, (uint32_t) (1 + d), at_cache) : -1.0;
+                if (verify_s > 0.0) {
+                    const uint64_t cache = at_cache;
+                    // The draft's own pass: the head runs one block per drafted token, a draft model reads its
+                    // weights once for the block it proposes, where it was placed.
+                    const double dense_s = !drafter                            ? at.dense_s_per_byte
+                                           : !a.config.spec.drafter_on_devices ? host_dense_s
+                                           : fast_dense_s > 0.0                ? fast_dense_s
+                                                                               : at.dense_s_per_byte;
+                    // A draft model's pass where it is computed, measured there or priced
+                    // (draft_pass_seconds), where the plan has a device to put it on.
+                    const double draft_s =
+                        head ? d * step_seconds(at, m, 1, cache) / std::max<uint32_t>(1, m.n_layer)
+                        : !fast.empty() || !a.config.spec.drafter_on_devices
+                            ? draft_pass_seconds(hw, m, a.config.spec,
+                                                 a.config.spec.drafter_on_devices ? fast.front() : nullptr,
+                                                 m.drafter.bytes, d)
+                            : (double) m.drafter.bytes * dense_s;
+                    a.priced = tokens_per_verify(alpha, d) / (verify_s + draft_s);
+                    a.where = at.held_whole ? "the model is held whole"
+                                            : "a " + u64s(mib(cache)) + " MiB device expert cache";
+                } else if (!verify_reads_held(a.config, m, d, a.where)) {
+                    continue; // unpriced: the coarse bound, a cache of 1 + draft token cycles
+                }
+                if (!have || a.priced > best.priced) {
+                    best = std::move(a);
+                    have = true;
+                }
+            }
+        }
+        if (!have) continue;
+        // A draft the price puts inside the margin over no draft is not worth a load to time; one a
+        // load measured is weighed on its measurement.
+        if (o.tps <= 0.0 && best.priced > 0.0 && none_priced > 0.0 &&
+            best.priced <= none_priced * (1.0 + (double) pol.min_draft_win))
+            continue;
+        options.push_back(std::move(best));
+    }
+    if (options.empty()) return;
+    const char * knob = "spec";
+    const double off = mk.no_spec_tps;
+    const double margin_f = (double) pol.min_draft_win;
+    const std::string margin = u64s((uint64_t) (margin_f * 100.0 + 0.5)) + "%";
+    std::string sides;
+    for (const Armed & a : options) {
+        char r[160];
+        if (a.o.tps > 0.0)
+            std::snprintf(r, sizeof(r), "%.2f tok/s with %s (measured)", a.o.tps, a.o.words);
+        else if (a.priced > 0.0)
+            std::snprintf(r, sizeof(r), "%.2f tok/s with %s at a draft of %d (priced)", a.priced, a.o.words, a.draft);
+        else
+            std::snprintf(r, sizeof(r), "untimed with %s", a.o.words);
+        sides += (sides.empty() ? "" : ", ") + std::string(r);
+    }
+    if (none_priced > 0.0) {
+        char r[64];
+        std::snprintf(r, sizeof(r), " (%.2f priced without)", none_priced);
+        sides += r;
+    }
+    char off_s[64];
+    std::snprintf(off_s, sizeof(off_s), "%.2f without", off);
+    const std::string measured = sides + " against " + (off > 0.0 ? std::string(off_s) : "untimed without");
+    const std::string held = options.front().where;
+
+    // The draft armed as its option has it, or nothing where validate() refuses it there: the plan never
+    // hands a load a configuration that cannot open.
+    std::string refused;
+    const auto arm = [&](const Armed & a, int side) -> bool {
+        RunConfig armed = a.config;
+        armed.trial.spec_side = side;
+        if (side >= 0) armed.trial.staging_side = -1;
+        const ValidationResult v = validate(armed);
+        if (!v.ok) {
+            refused = v.error;
+            return false;
+        }
+        // Made again with the draft model armed: that plan's placement and its account are the run's.
+        if (a.replanned) p = *a.replanned;
+        c = armed;
+        if (a.lent > 0)
+            for (Decision & x : p.decisions)
+                if (x.knob == "device-cache-mb" && x.value != "0") {
+                    x.value = u64s((uint64_t) c.moe.device_cache_mb);
+                    x.reason += "; " + u64s(mib(a.lent)) + " MiB of it go to the draft, which opens beside the target";
+                }
+        return true;
+    };
+    const auto note = [&](std::string value, Source src, std::string brief, const std::string & reason) {
+        Decision d;
+        d.knob = knob;
+        d.value = std::move(value);
+        d.source = src;
+        d.brief = std::move(brief);
+        d.reason = held + "; " + reason;
+        p.decisions.push_back(std::move(d));
+    };
+    const auto without = [&](Source src, const std::string & brief, const std::string & reason) {
+        note("off", src, brief, reason);
+    };
+    const auto with_draft = [&](const Armed & a, Source src, const std::string & brief, const std::string & reason,
+                                int side) {
+        if (arm(a, side))
+            note(c.spec.source_name(), src, brief,
+                 reason + "; " + u64s((uint64_t) a.draft) + " tokens drafted per verify, with " + a.o.words +
+                     (a.lent > 0 ? "; the device expert cache gives the draft " + u64s(mib(a.lent)) +
+                                       " MiB (its weights, KV, compute and the layer input it reads), " +
+                                       u64s((uint64_t) c.moe.device_cache_mb) + " MiB left"
+                                 : std::string()));
+        else
+            without(Source::Derived, "No draft: this configuration cannot draft.",
+                    "the draft could not be armed here: " + refused);
+    };
+
+    // dt:plan.spec.sides
+    // A draft whose loads failed here as often as a plan allows is out; with none left, no draft.
+    std::vector<const Armed *> alive;
+    for (const Armed & a : options)
+        if (!lost(a.o.unviable)) alive.push_back(&a);
+    if (alive.empty()) {
+        without(Source::Measured, "No draft: loads that drafted failed here.",
+                "loads of this model with each of its drafts failed on this machine");
+        return;
+    }
+    // A draft not yet timed: this load serves it and times it, one draft a load, before the decode
+    // without one; its failure to open reopens without it (the server's other side), and counts.
+    for (const Armed * a : alive)
+        if (a->o.tps <= 0.0) {
+            with_draft(*a, Source::Derived, "This load drafts, and times it.",
+                       "no load has timed this draft on this machine (" + measured +
+                           "); every draft and the decode without one are timed, one a load, and the plan after "
+                           "keeps the fastest draft only where it decodes faster than none by the " +
+                           margin + " margin",
+                       a->o.side);
+            return;
+        }
+    const Armed * best = alive.front();
+    for (const Armed * a : alive)
+        if (a->o.tps > best->o.tps) best = a;
+    if (off > 0.0) {
+        if (best->o.tps > off * (1.0 + margin_f))
+            with_draft(*best, Source::Measured, "The model drafts, which decodes faster here.",
+                       measured + "; the fastest draft is past the " + margin + " margin", -1);
+        else
+            without(Source::Measured, "No draft: drafting does not decode faster here.",
+                    measured + "; the fastest draft is inside the " + margin + " margin");
+        return;
+    }
+    if (lost(mk.no_spec_unviable)) {
+        with_draft(*best, Source::Measured, "The model drafts: loads without a draft failed here.",
+                   measured + "; loads of this model without a draft failed on this machine", -1);
+        return;
+    }
+    without(Source::Derived, "This load decodes without a draft, and times it.",
+            measured +
+                "; this load times the decode without a draft, and the plan after keeps the fastest "
+                "draft only where it decodes faster by the " +
+                margin + " margin");
+    c.trial.spec_side = 0;
+    c.trial.staging_side = -1;
+}
+
+// ── a run that does not stream records its routing where no record exists yet ──
+// The routing record is what prices the expert cache at every size and a draft's verify (verify_curves),
+// and only the streamer observes the routing by itself: a run that serves from a device expert cache or
+// holds the model whole recorded nothing, so a model that only ever ran there was planned on the prior
+// curve and its drafts were never priced (Flash-Next on a 16 GB laptop, served from the device cache on
+// every load). Where the front-end keeps records and this model has none of its own, the run records
+// unstreamed: one barrier per MoE layer per token until the record is full, and nothing after; lossless.
+// Only on a load that times nothing: a rate measured beside those barriers would carry them into the
+// decision it settles. Until then the loads that time a side decide unpriced, and the record comes with
+// the first load that times none.
+void choose_record_unstreamed(Plan & p, const ModelProfile & m, const PlanRequest & req) {
+    RunConfig & c = p.config;
+    // dt:plan.record-unstreamed
+    if (!req.measure_knobs || !m.is_moe || c.moe.enabled || c.moe.routing_record_tokens <= 0) return;
+    if (m.hit_curve.measured || req.is_pinned("record-unstreamed") || c.moe.record_unstreamed) return;
+    if (c.trial.enabled() || !c.trial.answer_device.empty()) return; // this load times a side
+    for (const Decision & x : p.decisions)
+        if (x.knob == "record-unstreamed") return; // a plan made again from this one already asked
+    c.moe.record_unstreamed = true;
+    Decision d;
+    d.knob = "record-unstreamed";
+    d.value = "on";
+    d.source = Source::Derived;
+    d.brief = "This load records the model's routing, which nothing streamed records here.";
+    d.reason = "the model is not streamed on this side, so only this records which experts it routes to; it has "
+               "no routing record of its own" +
+               std::string(m.hit_curve.rejected.empty() ? "" : " (" + m.hit_curve.rejected + ")") +
+               ", and the next plan prices its cache and its drafts on what this load records, for its first " +
+               u64s((uint64_t) c.moe.routing_record_tokens) + " tokens";
+    p.decisions.push_back(std::move(d));
+}
+
+// ── a device expert cache warmed at load ──
+// A device expert cache starts empty and fills on its misses, so a short session pays every expert it
+// will hold as a miss inside a decode step, and a load timed on such a session times those first
+// touches. On a rented 32 GB card with Qwen3.8-Flash-Next, a cold cache served 91.5% of its first 256
+// tokens' experts, where the same cache warm served 97.8% (11.0 ms a step against 8.8); on a 24 GB card
+// the hit was the same at a 19 GB cache, so those misses were first touches, not a cache too small. On a
+// 12 GB card warming bought nothing for its load time: there the misses were the cache's size. So the
+// cache is warmed at load with what the model's own routing record decoded most often, up to its size
+// (ModelProfile::hottest), where the record says the cold misses are first touches and the fill costs
+// no more than they do:
+// - what a warm holds: the hottest experts the cache's bytes take;
+// - what it saves: those bytes on the miss path (an upload to a card, the file into a shared device's
+//   slots), never priced below the fill's own rate per byte, at the share of the record's cold misses at this cache
+//   that are first touches (its decoded experts' bytes over its missed bytes, capped at 1; an upper bound, since some
+//   were first seen in the prompt);
+// - what it costs: the same bytes at the rate the last warm here filled them (MeasuredKnobs::warm_s), or
+//   on the miss path itself before any. The two are the same bytes on the same path, so a fill priced
+//   inside the margin of what it saves is taken: it moves them out of the steps.
+// A cache lent to a prompt's wide passes empties before each, so a warm is gone before the first answer.
+// No record, nothing to warm with. A caller who set it keeps theirs.
+void choose_cache_warm(
+    Plan & p, const HardwareProfile & hw, const ModelProfile & m, const PlanRequest & req, const PlannerPolicy & pol) {
+    RunConfig & c = p.config;
+    // dt:plan.cache-warm
+    if (c.moe.device_cache_mb <= 0 || m.hottest.empty() || !m.hit_curve.measured) return;
+    if (req.is_pinned("device-cache-warm")) {
+        if (c.moe.device_cache_warm) c.moe.device_cache_warm_experts = m.hottest.keys;
+        return;
+    }
+    for (const Decision & x : p.decisions)
+        if (x.knob == "device-cache-warm") return;
+    Decision d;
+    d.knob = "device-cache-warm";
+    d.value = "off";
+    d.source = Source::Derived;
+    const auto mib_s = [](double b) { return u64s((uint64_t) (b / (1024.0 * 1024.0))); };
+    const uint64_t cache = (uint64_t) c.moe.device_cache_mb << 20;
+    if (c.moe.device_cache_lend) {
+        d.brief = "The device cache starts empty: a prompt's wide passes empty it before the first answer.";
+        d.reason = "the cache is lent to a prompt's wide passes, which empty it before each, so what a warm put in "
+                   "it is gone before the first answer";
+        p.decisions.push_back(std::move(d));
+        return;
+    }
+    size_t n_held = 0;
+    const uint64_t held = m.hottest.held_bytes(cache, &n_held);
+    if (held == 0) return;
+    const StepRates r = step_rates(c, hw, m);
+    const double miss_path = r.ok ? r.miss_s_per_byte - r.hit_s_per_byte : 0.0;
+    if (miss_path <= 0.0) {
+        d.brief = "The device cache starts empty: what a miss costs here is unmeasured.";
+        d.reason = "warming it would fill " + mib_s((double) held) +
+                   " MiB at load, and with no measured rate for its misses there is no price to weigh that by";
+        p.decisions.push_back(std::move(d));
+        return;
+    }
+    const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
+    const double missed = (1.0 - m.hit_curve.hit_share(cache)) * (double) m.hit_curve.decode_tokens * routed;
+    const double set = (double) m.hottest.cum_bytes.back();
+    const double first = missed > 0.0 ? std::min(1.0, set / missed) : 1.0;
+    const MeasuredKnobs & mk = m.knobs;
+    double fill_per_byte = miss_path;
+    bool measured = false;
+    if (mk.warm_experts > 0 && mk.warm_s > 0.0) {
+        const size_t k = std::min((size_t) mk.warm_experts, m.hottest.cum_bytes.size());
+        const double bytes = (double) m.hottest.cum_bytes[k - 1];
+        if (bytes > 0.0) {
+            fill_per_byte = mk.warm_s / bytes;
+            measured = true;
+        }
+    }
+    // A miss inside a step moves the same bytes from the same place as the fill, one layer's experts at a
+    // time and with the step waiting, so it costs at least what the fill measured per byte. A fill
+    // measured slower than the probed miss path says the path was slower on that load, not that the
+    // fill costs more than the misses: on a rented 32 GB card one load filled the same 10844 experts in
+    // 1.60 s where three before had taken 0.76-0.92, and the plan after turned the warm off.
+    const double fill_s = (double) held * fill_per_byte;
+    const double saved_s = (double) held * first * std::max(miss_path, fill_per_byte);
+    const bool warm = fill_s <= saved_s * (1.0 + (double) pol.min_backend_win);
+    char nums[400];
+    std::snprintf(nums, sizeof(nums),
+                  "the %zu experts this model's routing record decoded most often that a %s MiB cache holds, %s MiB, "
+                  "fill in %.2f s at load (%s); cold, %.0f%% of the record's misses at this cache are first touches "
+                  "(its decoded experts, %s MiB, over its missed bytes), which cost the steps %.2f s",
+                  n_held, mib_s((double) cache).c_str(), mib_s((double) held).c_str(), fill_s,
+                  measured ? "at the rate the last warm here filled" : "priced on the misses' own path", 100.0 * first,
+                  mib_s(set).c_str(), saved_s);
+    d.source = measured ? Source::Measured : Source::Derived;
+    if (warm) {
+        c.moe.device_cache_warm = true;
+        c.moe.device_cache_warm_experts = m.hottest.keys;
+        d.value = "on";
+        d.brief = "The device cache starts with the " + size_brief(held) + " of experts this model used most.";
+        d.reason = std::string(nums) + "; the fill moves them out of the steps";
+    } else {
+        d.brief = "The device cache starts empty: its misses are mostly its size, not first touches.";
+        d.reason = std::string(nums) + ", less than the fill by the margin";
+    }
+    p.decisions.push_back(std::move(d));
+}
+
 Plan plan_run_placed(const RunConfig & base,
                      const HardwareProfile & hw,
                      const ModelProfile & model,
@@ -4572,6 +5839,9 @@ Plan plan_run(const RunConfig & base,
     KnobTrialConfig & t = p.config.trial;
     if (t.staging_side >= 0 && (t.device_tier >= 0 || t.width_side >= 0 || t.shared_device_side >= 0))
         t.staging_side = -1;
+    choose_cache_warm(p, hw, model, req, pol);
+    choose_spec(p, base, hw, model, projected, req, pol);
+    choose_record_unstreamed(p, model, req);
     return p;
 }
 

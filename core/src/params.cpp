@@ -516,7 +516,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("device-cache-mb", "Device expert cache", G::Cache, L::Experimental,
-                          "EXPERIMENTAL: Compute the streamed experts on the device the layers are on, from a cache "
+                          "Compute the streamed experts on the device the layers are on, from a cache "
                           "of this many MiB in its memory. 0 is off. Needs the layers on that device and the experts "
                           "kept on the host.");
         d.value_hint = "N";
@@ -528,8 +528,19 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
+        ParamDesc d = row("device-cache-headroom-mb", "Device cache headroom", G::Cache, L::Experimental,
+                          "With a device expert cache: MiB its device keeps free beyond the buffers a context "
+                          "accounts for, for the memory the backend holds after a context is freed. Set by "
+                          "the hardware planner from what an earlier load measured.");
+        d.value_hint = "N";
+        at_least(d, 0, "MiB");
+        special(d, "0", "nothing beyond the accounted buffers");
+        bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_headroom_mb; });
+        t.push_back(d);
+    }
+    {
         ParamDesc d = row("expert-host-buffer", "Experts in a device's host memory", G::Cache, L::Experimental,
-                          "EXPERIMENTAL: With a device expert cache over resident experts, keep a copy of the experts "
+                          "With a device expert cache over resident experts, keep a copy of the experts "
                           "in this device's own host memory (its backend's), which it uploads from faster where it "
                           "can lock it. Takes the experts' size in RAM again. Empty is off.");
         d.type = ParamType::Text;
@@ -539,7 +550,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("device-cache-cpu-share", "Device cache misses on the CPU", G::Cache, L::Experimental,
-                          "EXPERIMENTAL: With a device expert cache, the share of its misses the CPU computes from the "
+                          "With a device expert cache, the share of its misses the CPU computes from the "
                           "host's copy instead of uploading them to the device, once the cache is full. 0 uploads "
                           "every miss; below 1 the cache keeps learning which experts are hot.");
         d.type = ParamType::Float;
@@ -549,6 +560,74 @@ std::vector<ParamDesc> build() {
         bind_float(d, [](RunConfig & c) -> float & { return c.moe.device_cache_cpu_share; });
         d.details = "Experimental: with a graphics card's expert cache, lets the processor compute part of the "
                     "experts the card does not hold, instead of sending them over. 0 is off.";
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("device-cache-fill-lanes", "Device cache fill lanes", G::Cache, L::Experimental,
+                          "With a device expert cache in memory the host writes in place (unified "
+                          "memory), read its misses from the model file straight into the cache on this many "
+                          "lanes instead of copying them from the mapping. 0 copies.");
+        d.value_hint = "N";
+        bounds(d, 0, MoeStreamConfig::io_threads_max, "lanes");
+        special(d, "0", "off");
+        bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_fill_lanes; });
+        d.details = "Experimental: on a machine whose graphics share the main memory, reads the experts the cache "
+                    "misses straight from the model file into it. 0 is off.";
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("device-cache-fill-delay-us", "Device cache fill delay", G::Diagnostics, L::Debug,
+                          "debug: Every fill of the device expert cache started in the background (the "
+                          "read-ahead) fills its slot with ones and waits this many microseconds before it "
+                          "reads, so a lookup that reads a slot before its fill lands shows in the output. 0 is "
+                          "off; not for a real run.");
+        d.value_hint = "US";
+        bounds(d, 0, MoeStreamConfig::device_cache_fill_delay_us_max, "us");
+        special(d, "0", "off");
+        bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_fill_delay_us; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d =
+            row("device-cache-lend", "Device cache lent to prompts", G::Cache, L::Experimental,
+                "Keep the device expert cache in the compute buffer, past what the answer's "
+                "passes use, and lend it to a prompt's wide passes: the cache empties before each and refills "
+                "after. Needs a device cache and no misses on the CPU.");
+        d.type = ParamType::Bool;
+        d.flag.clear();
+        d.switches = {{"--device-cache-lend", "true"}, {"--no-device-cache-lend", "false"}};
+        bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.device_cache_lend; });
+        d.details = "Experimental: the graphics card's expert cache and the room a long prompt needs share one "
+                    "piece of memory.";
+        t.push_back(d);
+    }
+    {
+        ParamDesc d =
+            row("device-cache-warm", "Device cache warmed at load", G::Cache, L::Experimental,
+                "Fill the device expert cache at load with the experts this model's own routing record "
+                "decoded most often, hottest first, so a short session does not upload them on first use. "
+                "Set by the hardware planner where the record says the cache's cold misses are first touches; "
+                "needs the record, which --auto reads.");
+        d.type = ParamType::Bool;
+        d.flag.clear();
+        d.switches = {{"--device-cache-warm", "true"}, {"--no-device-cache-warm", "false"}};
+        bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.device_cache_warm; });
+        d.details = "Experimental: the graphics card's expert cache starts with what this model used most last "
+                    "time.";
+        t.push_back(d);
+    }
+    {
+        ParamDesc d =
+            row("device-cache-read-ahead", "Device cache read-ahead", G::Cache, L::Experimental,
+                "With a device expert cache, the experts per token of the next layer, "
+                "named by its router on this layer's input, that are brought into the cache while this "
+                "layer computes, for every batch the cache serves (a draft's verify batch too), where the host "
+                "writes the cache in place. 0 is off.");
+        d.value_hint = "N";
+        bounds(d, 0, MoeStreamConfig::device_cache_read_ahead_max, "experts");
+        special(d, "0", "off");
+        bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_read_ahead; });
+        d.details = "Experimental: guesses the next layer's experts and fetches them early. 0 is off.";
         t.push_back(d);
     }
     {
@@ -628,6 +707,20 @@ std::vector<ParamDesc> build() {
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.shared_device_side; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("trial-spec", "Measure the draft", G::Speculation, L::Experimental,
+                          "Time the decode of this load's side of whether and with which draft the model drafts, "
+                          "where a verify's reads stay in memory (the model held whole, or a device expert cache "
+                          "that holds a verify), to be compared across loads: 1 with the model's own head "
+                          "(--mtp), 2 with a draft model (--drafter), 0 without a draft. -1 times none. Changes no "
+                          "output beyond what the draft itself does; the plan sets it on a load that serves a "
+                          "side not yet measured on this machine.");
+        d.value_hint = "N";
+        bounds(d, -1, KnobTrialConfig::spec_side_drafter, "side");
+        special(d, "-1", "off");
+        bind_int(d, [](RunConfig & c) -> int & { return c.trial.spec_side; });
         t.push_back(d);
     }
     {
@@ -1188,17 +1281,19 @@ std::vector<ParamDesc> build() {
         ParamDesc d = row("spec", "Speculative drafts", G::Speculation, L::Advanced,
                           "Draft a continuation, then verify it in one wider decode. mtp uses the model's own "
                           "prediction head (needs the nextn block); ngram looks the recent tokens up in the "
-                          "prompt and the answer. Needs greedy decoding.");
+                          "prompt and the answer; drafter uses a draft model trained for this one, from "
+                          "--drafter-file. Needs greedy decoding.");
         d.form = true;
         d.type = ParamType::Choice;
         d.flag.clear();
-        d.value_hint = "mtp|ngram";
-        d.switches = {{"--mtp", "mtp"}, {"--ngram", "ngram"}};
+        d.value_hint = "mtp|ngram|drafter";
+        d.switches = {{"--mtp", "mtp"}, {"--ngram", "ngram"}, {"--drafter", "drafter"}};
         d.exclusive_switches = true;
         bind_choice<DraftSource>(d, [](RunConfig & c) -> DraftSource & { return c.spec.source; },
                                  {{DraftSource::none, {"none", "off"}},
                                   {DraftSource::mtp, {"mtp", "MTP head"}},
-                                  {DraftSource::ngram, {"ngram", "n-gram lookup"}}});
+                                  {DraftSource::ngram, {"ngram", "n-gram lookup"}},
+                                  {DraftSource::drafter, {"drafter", "Draft model"}}});
         d.details = "Guesses a few tokens ahead and checks them in one pass; the answer does not change. Needs "
                     "Temperature 0, and gains depend on the model.";
         t.push_back(d);
@@ -1223,18 +1318,49 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("mtp-head-on-devices", "MTP head on devices", G::Speculation, L::Advanced,
-                          "MTP with a head file: load the head on the devices the model's layers are on, "
-                          "instead of the host. Set by the hardware planner where the device computes the "
-                          "experts faster and the head fits beside the expert cache, whose bytes it takes.");
+                          "MTP with a head file: load the head on the devices instead of the host. Set by the "
+                          "hardware planner as it places a draft model (drafter-on-devices).");
         d.type = ParamType::Bool;
         d.flag.clear();
-        d.switches = {{"--mtp-head-on-devices", "true"}};
+        d.switches = {{"--mtp-head-on-devices", "true"}, {"--no-mtp-head-on-devices", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.spec.mtp_head_on_devices; });
         t.push_back(d);
     }
     {
-        ParamDesc d = row("mtp-p-min", "MTP confidence floor", G::Speculation, L::Advanced,
-                          "MTP only: stop drafting when the head's best candidate falls below this "
+        ParamDesc d = row("drafter-file", "Draft model file", G::Speculation, L::Advanced,
+                          "Drafter only: a GGUF holding a draft model trained for this model (a DFlash or "
+                          "DSpark drafter, or any kind llama.cpp's speculative driver reads). The file's "
+                          "header says which kind it is.");
+        d.type = ParamType::Text;
+        d.value_hint = "PATH";
+        bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.drafter_file; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("drafter-on-devices", "Draft model on devices", G::Speculation, L::Advanced,
+                          "Drafter only: load the draft model on the devices instead of the host. Set by the "
+                          "hardware planner on whatever side serves: on the device that computes dense weights "
+                          "fastest, in room beside the plan, or room the expert cache or the fitter's layers "
+                          "give where the draft's faster pass is worth more.");
+        d.type = ParamType::Bool;
+        d.flag.clear();
+        d.switches = {{"--drafter-on-devices", "true"}, {"--no-drafter-on-devices", "false"}};
+        bind_bool(d, [](RunConfig & c) -> bool & { return c.spec.drafter_on_devices; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("draft-device", "Draft device", G::Speculation, L::Advanced,
+                          "MTP head file or drafter on the devices: the one device that computes it, by its "
+                          "backend name. Empty spreads it over the model's devices. Set by the hardware planner "
+                          "to the device that computes dense weights fastest where there are several.");
+        d.type = ParamType::Text;
+        d.value_hint = "DEVICE";
+        bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.draft_device; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("mtp-p-min", "Draft confidence floor", G::Speculation, L::Advanced,
+                          "MTP and drafter: stop drafting when the best candidate falls below this "
                           "probability (0 = always draft the full width).");
         d.type = ParamType::Float;
         d.value_hint = "F";

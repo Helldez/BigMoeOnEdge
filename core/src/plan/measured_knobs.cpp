@@ -63,7 +63,10 @@ constexpr UnviableSide k_unviable_sides[] = {{"device_cache", &MeasuredKnobs::de
                                              {"wide", &MeasuredKnobs::wide_unviable},
                                              {"narrow", &MeasuredKnobs::narrow_unviable},
                                              {"shared_device", &MeasuredKnobs::shared_device_unviable},
-                                             {"no_shared_device", &MeasuredKnobs::no_shared_device_unviable}};
+                                             {"no_shared_device", &MeasuredKnobs::no_shared_device_unviable},
+                                             {"spec", &MeasuredKnobs::spec_unviable},
+                                             {"no_spec", &MeasuredKnobs::no_spec_unviable},
+                                             {"drafter", &MeasuredKnobs::drafter_unviable}};
 
 // `name:count` (or `name`, one) per side, comma-separated. A name this engine does not know is a
 // later engine's side: read past, as an unknown key is.
@@ -194,12 +197,60 @@ std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
             std::snprintf(num, sizeof(num), "%.3f", r.no_shared_device_prompt_tps);
             out += std::string(" no_shared_device_prompt_tps=") + num;
         }
+        // The last warm of a device expert cache: later keys still, written once a load warmed one.
+        if (r.warm_experts > 0) {
+            out += " warm_experts=" + std::to_string(r.warm_experts);
+            std::snprintf(num, sizeof(num), "%.3f", r.warm_s);
+            out += std::string(" warm_s=") + num;
+        }
+        // The model's own draft head: later keys still, written once a side is measured.
+        if (r.spec_tps > 0.0 || r.no_spec_tps > 0.0 || r.drafter_tps > 0.0) {
+            std::snprintf(num, sizeof(num), "%.3f", r.spec_tps);
+            out += std::string(" spec_tps=") + num;
+            std::snprintf(num, sizeof(num), "%.3f", r.no_spec_tps);
+            out += std::string(" no_spec_tps=") + num;
+            std::snprintf(num, sizeof(num), "%.3f", r.drafter_tps);
+            out += std::string(" drafter_tps=") + num;
+            std::snprintf(num, sizeof(num), "%.4f", r.spec_accept);
+            out += std::string(" spec_accept=") + num;
+            out += " spec_draft=" + std::to_string(r.spec_draft);
+            std::snprintf(num, sizeof(num), "%.4f", r.drafter_accept);
+            out += std::string(" drafter_accept=") + num;
+            out += " drafter_draft=" + std::to_string(r.drafter_draft);
+        }
+        // The device tier's prompt rates: later keys, written once a load served a prompt on a side.
+        if (r.device_cache_prompt_tps > 0.0 || r.no_device_cache_prompt_tps > 0.0) {
+            std::snprintf(num, sizeof(num), "%.3f", r.device_cache_prompt_tps);
+            out += std::string(" device_cache_prompt_tps=") + num;
+            std::snprintf(num, sizeof(num), "%.3f", r.no_device_cache_prompt_tps);
+            out += std::string(" no_device_cache_prompt_tps=") + num;
+        }
         // The experts' copy's two sides: later keys still, written once a load timed one.
         if (r.staging_tps > 0.0 || r.no_staging_tps > 0.0) {
             std::snprintf(num, sizeof(num), "%.3f", r.staging_tps);
             out += std::string(" staging_tps=") + num;
             std::snprintf(num, sizeof(num), "%.3f", r.no_staging_tps);
             out += std::string(" no_staging_tps=") + num;
+        }
+        // What a draft's context and the pool took on the device: later keys, written once measured.
+        if (r.head_context_mb > 0.0 || r.drafter_context_mb > 0.0) {
+            std::snprintf(num, sizeof(num), "%.2f", r.head_context_mb);
+            out += std::string(" head_context_mb=") + num;
+            std::snprintf(num, sizeof(num), "%.2f", r.drafter_context_mb);
+            out += std::string(" drafter_context_mb=") + num;
+        }
+        if (r.device_pool_residue_mb >= 0.0) {
+            std::snprintf(num, sizeof(num), "%.2f", r.device_pool_residue_mb);
+            out += std::string(" device_pool_residue_mb=") + num;
+        }
+        // The draft model's pass by its home: later keys, written once one is measured.
+        if (r.drafter_pass_device_s > 0.0 || r.drafter_pass_host_s > 0.0) {
+            std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_device_s);
+            out += std::string(" drafter_pass_device_s=") + num;
+            out += " drafter_pass_device_draft=" + std::to_string(r.drafter_pass_device_draft);
+            std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_host_s);
+            out += std::string(" drafter_pass_host_s=") + num;
+            out += " drafter_pass_host_draft=" + std::to_string(r.drafter_pass_host_draft);
         }
         // The decode's own cost: later keys of the same format, which an older engine reads past.
         std::snprintf(num, sizeof(num), "%.6f", r.decode_compute_s);
@@ -314,10 +365,46 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
                 ok = as_double(r.shared_device_tps);
             else if (k == "no_shared_device_tps")
                 ok = as_double(r.no_shared_device_tps);
+            else if (k == "warm_experts")
+                ok = as_int(r.warm_experts);
+            else if (k == "warm_s")
+                ok = as_double(r.warm_s);
+            else if (k == "spec_tps")
+                ok = as_double(r.spec_tps);
+            else if (k == "no_spec_tps")
+                ok = as_double(r.no_spec_tps);
+            else if (k == "drafter_tps")
+                ok = as_double(r.drafter_tps);
+            else if (k == "spec_accept")
+                ok = as_double(r.spec_accept);
+            else if (k == "drafter_accept")
+                ok = as_double(r.drafter_accept);
+            else if (k == "spec_draft")
+                ok = as_int(r.spec_draft);
+            else if (k == "drafter_draft")
+                ok = as_int(r.drafter_draft);
+            else if (k == "device_cache_prompt_tps")
+                ok = as_double(r.device_cache_prompt_tps);
+            else if (k == "no_device_cache_prompt_tps")
+                ok = as_double(r.no_device_cache_prompt_tps);
             else if (k == "staging_tps")
                 ok = as_double(r.staging_tps);
             else if (k == "no_staging_tps")
                 ok = as_double(r.no_staging_tps);
+            else if (k == "head_context_mb")
+                ok = as_double(r.head_context_mb);
+            else if (k == "drafter_context_mb")
+                ok = as_double(r.drafter_context_mb);
+            else if (k == "device_pool_residue_mb")
+                ok = as_double(r.device_pool_residue_mb);
+            else if (k == "drafter_pass_device_s")
+                ok = as_double(r.drafter_pass_device_s);
+            else if (k == "drafter_pass_device_draft")
+                ok = as_int(r.drafter_pass_device_draft);
+            else if (k == "drafter_pass_host_s")
+                ok = as_double(r.drafter_pass_host_s);
+            else if (k == "drafter_pass_host_draft")
+                ok = as_int(r.drafter_pass_host_draft);
             else if (k == "shared_device_prompt_tps")
                 ok = as_double(r.shared_device_prompt_tps);
             else if (k == "no_shared_device_prompt_tps")
@@ -387,7 +474,16 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             r.decode_gpu_layers < 0 || r.decode_device_cache_mb < 0 || r.mix_requests < 0 ||
             !(r.mix_gen_tokens >= 0.0) || !(r.mix_wide_prompt_tokens >= 0.0) || !(r.host_prefill_tps >= 0.0) ||
             !(r.shared_device_tps >= 0.0) || !(r.no_shared_device_tps >= 0.0) || !(r.shared_device_prompt_tps >= 0.0) ||
-            !(r.no_shared_device_prompt_tps >= 0.0) || !(r.staging_tps >= 0.0) || !(r.no_staging_tps >= 0.0)) {
+            !(r.no_shared_device_prompt_tps >= 0.0) || r.warm_experts < 0 || !(r.warm_s >= 0.0) ||
+            !(r.spec_tps >= 0.0) || !(r.no_spec_tps >= 0.0) || !(r.drafter_tps >= 0.0) ||
+            !(r.spec_accept >= 0.0 && r.spec_accept <= 1.0) || !(r.drafter_accept >= 0.0 && r.drafter_accept <= 1.0) ||
+            r.spec_draft < 0 || r.spec_draft > SpecConfig::draft_max_limit || r.drafter_draft < 0 ||
+            r.drafter_draft > SpecConfig::draft_max_limit || !(r.staging_tps >= 0.0) || !(r.no_staging_tps >= 0.0) ||
+            !(r.device_cache_prompt_tps >= 0.0) || !(r.no_device_cache_prompt_tps >= 0.0) ||
+            !(r.drafter_pass_device_s >= 0.0) || !(r.drafter_pass_host_s >= 0.0) || !(r.head_context_mb >= 0.0) ||
+            !(r.drafter_context_mb >= 0.0) || !(r.device_pool_residue_mb >= -1.0) || r.drafter_pass_device_draft < 0 ||
+            r.drafter_pass_device_draft > SpecConfig::draft_max_limit || r.drafter_pass_host_draft < 0 ||
+            r.drafter_pass_host_draft > SpecConfig::draft_max_limit) {
             error = "line " + std::to_string(n) + ": a value out of range";
             return false;
         }
@@ -428,6 +524,8 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
                            rec.no_device_cache_tps);
             if (rec.device_cache_tps > 0.0) r.device_cache_tps = rec.device_cache_tps;
             if (rec.no_device_cache_tps > 0.0) r.no_device_cache_tps = rec.no_device_cache_tps;
+            if (rec.device_cache_prompt_tps > 0.0) r.device_cache_prompt_tps = rec.device_cache_prompt_tps;
+            if (rec.no_device_cache_prompt_tps > 0.0) r.no_device_cache_prompt_tps = rec.no_device_cache_prompt_tps;
             merge_unviable(r.shared_device_unviable, rec.shared_device_unviable, r.shared_device_tps,
                            rec.shared_device_tps);
             // The room the device reported goes with the failure it was reported at: the latest one
@@ -441,8 +539,40 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
             if (rec.no_shared_device_tps > 0.0) r.no_shared_device_tps = rec.no_shared_device_tps;
             if (rec.shared_device_prompt_tps > 0.0) r.shared_device_prompt_tps = rec.shared_device_prompt_tps;
             if (rec.no_shared_device_prompt_tps > 0.0) r.no_shared_device_prompt_tps = rec.no_shared_device_prompt_tps;
+            if (rec.warm_experts > 0) {
+                r.warm_experts = rec.warm_experts;
+                r.warm_s = rec.warm_s;
+            }
+            merge_unviable(r.spec_unviable, rec.spec_unviable, r.spec_tps, rec.spec_tps);
+            merge_unviable(r.no_spec_unviable, rec.no_spec_unviable, r.no_spec_tps, rec.no_spec_tps);
+            if (rec.spec_tps > 0.0) r.spec_tps = rec.spec_tps;
+            if (rec.no_spec_tps > 0.0) r.no_spec_tps = rec.no_spec_tps;
+            merge_unviable(r.drafter_unviable, rec.drafter_unviable, r.drafter_tps, rec.drafter_tps);
+            if (rec.drafter_tps > 0.0) r.drafter_tps = rec.drafter_tps;
+            if (rec.spec_draft > 0) {
+                r.spec_accept = rec.spec_accept;
+                r.spec_draft = rec.spec_draft;
+            }
+            if (rec.drafter_draft > 0) {
+                r.drafter_accept = rec.drafter_accept;
+                r.drafter_draft = rec.drafter_draft;
+            }
             if (rec.staging_tps > 0.0) r.staging_tps = rec.staging_tps;
             if (rec.no_staging_tps > 0.0) r.no_staging_tps = rec.no_staging_tps;
+            if (rec.head_context_mb > 0.0) r.head_context_mb = rec.head_context_mb;
+            if (rec.drafter_context_mb > 0.0) r.drafter_context_mb = rec.drafter_context_mb;
+            // The most a load found kept: a load whose first context ran fewer decodes grows the pool less,
+            // and the margin is for the run that grows it most.
+            if (rec.device_pool_residue_mb >= 0.0)
+                r.device_pool_residue_mb = std::max(r.device_pool_residue_mb, rec.device_pool_residue_mb);
+            if (rec.drafter_pass_device_s > 0.0) {
+                r.drafter_pass_device_s = rec.drafter_pass_device_s;
+                r.drafter_pass_device_draft = rec.drafter_pass_device_draft;
+            }
+            if (rec.drafter_pass_host_s > 0.0) {
+                r.drafter_pass_host_s = rec.drafter_pass_host_s;
+                r.drafter_pass_host_draft = rec.drafter_pass_host_draft;
+            }
             // A different narrow width is a different comparison: what was measured against the old
             // one no longer answers it.
             set_width_narrow(r, rec.width_narrow);
@@ -500,8 +630,24 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
     records.push_back(rec);
 }
 
+namespace {
+// A draft side's rate and failure count (KnobTrialConfig::spec_side): the head's, the draft model's,
+// or the decode's without a draft.
+double * spec_rate(int side, MeasuredKnobs & rec) {
+    if (side == KnobTrialConfig::spec_side_head) return &rec.spec_tps;
+    if (side == KnobTrialConfig::spec_side_drafter) return &rec.drafter_tps;
+    return &rec.no_spec_tps;
+}
+int * spec_unviable(int side, MeasuredKnobs & rec) {
+    if (side == KnobTrialConfig::spec_side_head) return &rec.spec_unviable;
+    if (side == KnobTrialConfig::spec_side_drafter) return &rec.drafter_unviable;
+    return &rec.no_spec_unviable;
+}
+} // namespace
+
 void record_side_rate(const KnobTrialConfig & trial, double tokens_per_second, MeasuredKnobs & rec, bool drafted) {
-    if (!(tokens_per_second > 0.0) || drafted) return;
+    if (!(tokens_per_second > 0.0)) return;
+    if (drafted && trial.spec_side < 0) return;
     if (trial.device_tier >= 0) {
         (trial.device_tier == 1 ? rec.device_cache_tps : rec.no_device_cache_tps) = tokens_per_second;
         (trial.device_tier == 1 ? rec.device_cache_unviable : rec.no_device_cache_unviable) = 0;
@@ -515,7 +661,33 @@ void record_side_rate(const KnobTrialConfig & trial, double tokens_per_second, M
         if (trial.shared_device_side == 1) rec.shared_device_unviable_free_mib = 0;
     } else if (trial.staging_side >= 0) {
         (trial.staging_side == 1 ? rec.staging_tps : rec.no_staging_tps) = tokens_per_second;
+    } else if (trial.spec_side >= 0) {
+        *spec_rate(trial.spec_side, rec) = tokens_per_second;
+        *spec_unviable(trial.spec_side, rec) = 0;
     }
+}
+
+void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec) {
+    if (draft <= 0 || !(accepted_share >= 0.0 && accepted_share <= 1.0)) return;
+    if (trial.spec_side == KnobTrialConfig::spec_side_head) {
+        rec.spec_accept = accepted_share;
+        rec.spec_draft = draft;
+    } else if (trial.spec_side == KnobTrialConfig::spec_side_drafter) {
+        rec.drafter_accept = accepted_share;
+        rec.drafter_draft = draft;
+    }
+}
+
+void record_drafter_pass(bool on_devices, int draft, double seconds, MeasuredKnobs & rec) {
+    if (draft <= 0 || !(seconds > 0.0)) return;
+    (on_devices ? rec.drafter_pass_device_s : rec.drafter_pass_host_s) = seconds;
+    (on_devices ? rec.drafter_pass_device_draft : rec.drafter_pass_host_draft) = draft;
+}
+
+double drafter_pass(const MeasuredKnobs & rec, bool on_devices, int draft) {
+    const double s = on_devices ? rec.drafter_pass_device_s : rec.drafter_pass_host_s;
+    const int at = on_devices ? rec.drafter_pass_device_draft : rec.drafter_pass_host_draft;
+    return s > 0.0 && at == draft ? s : 0.0;
 }
 
 int * unviable_count(const KnobTrialConfig & trial, MeasuredKnobs & rec) {
@@ -524,11 +696,13 @@ int * unviable_count(const KnobTrialConfig & trial, MeasuredKnobs & rec) {
     if (trial.width_side >= 0) return trial.width_side == 1 ? &rec.wide_unviable : &rec.narrow_unviable;
     if (trial.shared_device_side >= 0)
         return trial.shared_device_side == 1 ? &rec.shared_device_unviable : &rec.no_shared_device_unviable;
+    if (trial.spec_side >= 0) return spec_unviable(trial.spec_side, rec);
     return nullptr;
 }
 
 bool names_side(const KnobTrialConfig & trial) {
-    return trial.device_tier >= 0 || trial.width_side >= 0 || trial.shared_device_side >= 0 || trial.staging_side >= 0;
+    return trial.device_tier >= 0 || trial.width_side >= 0 || trial.shared_device_side >= 0 || trial.spec_side >= 0 ||
+           trial.staging_side >= 0;
 }
 
 void record_side_unviable(const KnobTrialConfig & trial, MeasuredKnobs & rec) {

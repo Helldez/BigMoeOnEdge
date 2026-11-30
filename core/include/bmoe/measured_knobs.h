@@ -53,6 +53,14 @@ struct MeasuredKnobs {
     // at 1.6 tok/s where the fitter's placement did 3.9, and a cache on a 12 GB card won 17.5 to 9.9.
     double device_cache_tps = 0.0;
     double no_device_cache_tps = 0.0;
+    // The same two sides' prompt rate, in tokens per second over the prompts a load served on that side
+    // as wide as a device computes one (the request mix's, MeasuredKnobs::mix_*), 0 when that side served
+    // none. Every load records the side it ran, timed or not. The decode alone does not rank the sides
+    // for a request: on a 16 GB unified-memory laptop a device cache in that memory decoded Qwen3.6-35B
+    // 40% faster than the stream and computed a 1505-token prompt at 255 tok/s against 470, so a plan
+    // that read the decode alone doubled a long prompt's first token (planner.cpp, shared_device_cache).
+    double device_cache_prompt_tps = 0.0;
+    double no_device_cache_prompt_tps = 0.0;
 
     // Where a model held in memory runs on a machine whose devices read the host's own memory, decided
     // across loads (planner.cpp, choose_shared_device): the decode rate with every layer on the device
@@ -70,6 +78,30 @@ struct MeasuredKnobs {
     double shared_device_prompt_tps = 0.0;
     double no_shared_device_prompt_tps = 0.0;
 
+    // What warming a device expert cache at load cost the last load that warmed one (planner.cpp,
+    // choose_cache_warm): the experts filled, the hottest of the model's routing record first, and the
+    // seconds the fill took. 0 where no load warmed one. The plan prices the next warm at this rate.
+    int warm_experts = 0;
+    double warm_s = 0.0;
+    // Whether a model held whole drafts with its own MTP block, decided across loads (planner.cpp,
+    // choose_spec): the decode rate with the head drafting and without, in tokens per second as a
+    // person reads them (accepted tokens over the time spent), 0 when that side was not measured. The
+    // draft context is created with the target's, so the two cannot alternate within an answer. Its
+    // sign is the machine's: the head paid 18% on a 24 GB card with the model resident and 40% split
+    // between a card and the host, and lost on a 16 GB laptop where the model streamed, because a
+    // verify widens the experts a step reads.
+    double spec_tps = 0.0;
+    double no_spec_tps = 0.0;
+    // The same with the draft model the front-end paired with this one drafting (spec=drafter), against
+    // the same no_spec_tps: a third side of the same decision. On a rented 24 GB card a block-diffusion
+    // drafter at a draft of 5 took Qwen3.8-Flash-Next from 66 to 110-114 tok/s on code.
+    double drafter_tps = 0.0;
+    // What each draft's timed load accepted: the share of drafted tokens the model confirmed
+    // (mtp_accepted over mtp_drafted) and the width it drafted at, 0 where unmeasured. The plan prices
+    // a draft's other widths from it (draft pricing), and arms a measured draft at the width it was
+    // measured at.
+    double spec_accept = 0.0, drafter_accept = 0.0;
+    int spec_draft = 0, drafter_draft = 0;
     // Whether the device expert cache's misses upload from a copy of the experts in the device's own
     // host memory (MoeStreamConfig::expert_host_buffer), decided across loads (planner.cpp,
     // choose_expert_staging): the decode rate with the copy and without it, in tokens per second, 0
@@ -79,6 +111,26 @@ struct MeasuredKnobs {
     // load has timed both sides, those rates decide and the probe no longer can.
     double staging_tps = 0.0;
     double no_staging_tps = 0.0;
+    // The draft model's own pass per verify step, in seconds, as a load that drafted with it measured it,
+    // by where it was computed (drafter-on-devices) and at the width it drafted at; 0 where unmeasured.
+    // Where a draft model is computed is priced from its pass there (place_draft_file), and its weights
+    // over the dense rate are no measure of it on the host: on a rented 16 GB card a 345 MiB DFlash
+    // drafter took 16-24 ms a token on the CPU, against 1-2 ms on a 24 GB card's device.
+    double drafter_pass_device_s = 0.0, drafter_pass_host_s = 0.0;
+    int drafter_pass_device_draft = 0, drafter_pass_host_draft = 0;
+    // What a draft's own context took on the device as a load opened it there, in MiB (its KV, its
+    // compute and output buffers, read as the device's free memory before and after): the head's in the
+    // model, and a draft model's on the device; 0 where unmeasured. The plan charges it in place of its
+    // derivation (draft_device_bytes): the head's compute priced off the target's slope came to ~0 at its
+    // width on a rented 16 GB card, where llama.cpp reserved 36-62 MiB for it.
+    double head_context_mb = 0.0, drafter_context_mb = 0.0;
+    // What the device the expert cache is on kept after a context was freed, beyond nothing, in MiB: its
+    // free memory before the session's first context and after that context went, -1 where unmeasured.
+    // The backend's allocation pool grows with the decodes the first context runs (the device answer
+    // check's) and keeps what it took: on a rented 16 GB card ~300 MiB, which a cache sized from the
+    // fitter's free memory then left a draft's 17 MiB short of. The plan leaves that much free
+    // (RunConfig's device_cache_headroom_mb).
+    double device_pool_residue_mb = -1.0;
 
     // The graph width, decided across loads where a wide graph's compute buffers take device memory
     // the experts would use (planner.cpp, choose_graph_width). A wide graph prefills a long prompt in
@@ -152,6 +204,7 @@ struct MeasuredKnobs {
     int device_cache_unviable = 0, no_device_cache_unviable = 0;
     int wide_unviable = 0, narrow_unviable = 0;
     int shared_device_unviable = 0, no_shared_device_unviable = 0;
+    int spec_unviable = 0, no_spec_unviable = 0, drafter_unviable = 0;
     // What the device the model failed to open on said it had free when it failed, in MiB, as its
     // backend reports it (0: not known). A device's room is its driver's to give and can grow (another
     // program lets go of it, a setting raises it), so a plan names the device again where it now
@@ -252,7 +305,12 @@ struct MeasuredKnobs {
                (no_device_cache_unviable > 0) + (wide_unviable > 0) + (narrow_unviable > 0) +
                (shared_device_tps > 0.0) + (no_shared_device_tps > 0.0) + (shared_device_prompt_tps > 0.0) +
                (no_shared_device_prompt_tps > 0.0) + (shared_device_unviable > 0) + (no_shared_device_unviable > 0) +
-               (staging_tps > 0.0) + (no_staging_tps > 0.0) + (int) prefill.size() + (int) device_answers.size();
+               (warm_experts > 0) + (spec_tps > 0.0) + (no_spec_tps > 0.0) + (spec_unviable > 0) +
+               (no_spec_unviable > 0) + (drafter_tps > 0.0) + (drafter_unviable > 0) + (staging_tps > 0.0) +
+               (no_staging_tps > 0.0) + (device_cache_prompt_tps > 0.0) + (no_device_cache_prompt_tps > 0.0) +
+               (drafter_pass_device_s > 0.0) + (drafter_pass_host_s > 0.0) + (head_context_mb > 0.0) +
+               (drafter_context_mb > 0.0) + (device_pool_residue_mb >= 0.0) + (int) prefill.size() +
+               (int) device_answers.size();
     }
 };
 
@@ -273,17 +331,27 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
 // another engine are dropped: no plan of this engine reads them.
 void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKnobs & rec);
 
-// The decode rate of a load that ran the side `trial` names (KnobTrialConfig::device_tier, width_side
-// or shared_device_side), put where a plan reads it. One decision per load, in that
+// The decode rate of a load that ran the side `trial` names (KnobTrialConfig::device_tier, width_side,
+// shared_device_side or spec_side), put where a plan reads it. One decision per load, in that
 // order, so a rate never answers two questions measured under one placement. Nothing when `trial`
-// names no side, and nothing when the load drafted (`drafted`: SpecConfig::enabled): a drafting load's
-// tokens per second count the accepted drafts, so its rate compares with no side timed without them. On
-// a rented 24 GB card an n-gram load recorded 151.6 tok/s for the mapping against 105.3 for the copy
-// timed without drafts, and every load after turned the copy off and decoded 30-40% slower.
+// names no side, and nothing for any side but the draft's own (spec_side) when the load drafted
+// (`drafted`: SpecConfig::enabled): a drafting load's tokens per second count the accepted drafts, so
+// its rate compares with no side timed without them. On a rented 24 GB card an n-gram load recorded
+// 151.6 tok/s for the file's mapping against 105.3 for the experts' copy, and every load after turned
+// the copy off and decoded 30-40% slower.
 void record_side_rate(const KnobTrialConfig & trial,
                       double tokens_per_second,
                       MeasuredKnobs & rec,
                       bool drafted = false);
+// A draft side's acceptance (the share of drafted tokens confirmed) and the width it drafted at, beside
+// its rate: what the plan prices that draft's other widths from. Nothing for a side without a draft.
+void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec);
+// The draft model's pass per verify step on the home it was computed on, at the width it drafted at
+// (MeasuredKnobs::drafter_pass_*): kept by any load that drafted with a draft model, since the pass is
+// the draft's own whatever side the load times. Nothing for a pass that is not positive.
+void record_drafter_pass(bool on_devices, int draft, double seconds, MeasuredKnobs & rec);
+// What `rec` measured the draft model's pass at on that home and width, 0 where it did not.
+double drafter_pass(const MeasuredKnobs & rec, bool on_devices, int draft);
 // The same side, one more failed open on its count (MeasuredKnobs::*_unviable).
 void record_side_unviable(const KnobTrialConfig & trial, MeasuredKnobs & rec);
 // The failed-open count of the side `trial` names, null when it names none.
