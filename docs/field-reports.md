@@ -69,6 +69,22 @@ desktop app is not affected: it installs the pack itself.
 
 ## Fixed
 
+### Gemma 4 answers start with `<|turn>model` and `<|channel>thought` (0.51.0)
+
+- **Seen on** 0.51.0, every UI and the API, with Gemma 4 (seen on the 26B-A4B): each answer began
+  with `<|turn>model`, `<|channel>thought`, `<channel|>`; with thinking on, the reasoning was in
+  the answer instead of beside it.
+- **How to recognise it.** The answer carries the template's own markers; the model and the
+  prompt are fine (the words after the markers are right).
+- **Cause.** The llama.cpp bump of 0.51.0 (#738) moved the chat parser to match a template's
+  special markers by token id. The engine handed it the output as text alone, so Gemma 4's
+  parser matched nothing and the raw stream was shown. Templates whose parser matches text
+  (Qwen 3, Qwen 3.5) were not affected, which is why no test saw it.
+- **Fixed in** 0.51.1: the output is parsed with the id of each token, and the generation prompt
+  tokenized, as llama.cpp's own chat session does. `chat_turn_parse` checks it for every family
+  llama.cpp vendors a template and vocabulary for ([seam.md](seam.md)).
+- **Workaround** on 0.51.0: 0.50.1.
+
 ### Linux, an NVIDIA card on an older driver: the plan runs on Vulkan, not CUDA (#694)
 
 - **Seen on** 0.46.1 and 0.47.2, Linux (Debian 13, driver R550), a Turing desktop card with the
