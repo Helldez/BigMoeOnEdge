@@ -6,8 +6,8 @@
 // every answer. Text-only checks (chat_messages_test) could not see it; this one runs on every
 // submodule bump, since that is where the parser's rules change.
 //
-// Agnostic by construction: a fixture is a (template, vocabulary) pair and nothing else. The output
-// is built from the reasoning tags the applied template itself declares, so a new family is one row.
+// Agnostic by construction: a fixture is a (template, vocabulary) pair and nothing else. What the
+// model writes is the template's own rendering of the turn, so a new family is one row.
 #include "bmoe/chat.h"
 #include "chat_messages.h"
 #include "chat_parse.h"
@@ -16,6 +16,8 @@
 #include "thinking_control.h"
 
 #include <cstdio>
+#include <algorithm>
+#include <optional>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -40,17 +42,73 @@ std::string read_file(const std::string & path) {
 }
 
 struct Fixture {
-    const char * name;
-    const char * tmpl;
-    const char * vocab;
+    std::string name;
+    std::string tmpl;  // a template file, or empty for the one the vocabulary's file carries
+    std::string vocab; // a vocab-only file, or any model file (only its vocabulary is read)
 };
 
-// What a model writes, as the session holds it: each token's piece with its id.
-common_chat_input as_generated(const llama_vocab * vocab, const std::string & text) {
-    common_chat_input in;
-    for (llama_token t : common_tokenize(vocab, text, /*add_special*/ false, /*parse_special*/ true))
-        in.append(common_token_to_piece(vocab, t, /*special*/ true), t);
-    return in;
+// What the model writes for `reply`, as the session holds it: the template's own rendering of the
+// conversation with that assistant turn, past the prompt that asks for it, up to the first
+// end-of-generation token (where the session stops reading), each piece with its token's id. No
+// family's syntax is written here: answer, reasoning span and call are the template's.
+struct Turn {
+    common_chat_params cp; // the prompt the session would send
+    std::string text;      // what the model writes
+    common_chat_input out; // the same, with its token ids
+};
+
+Turn model_turn(const common_chat_templates * tmpls,
+                const llama_vocab * vocab,
+                const std::vector<ChatMessage> & ask,
+                const std::vector<ChatTool> & tools,
+                const ChatMessage & reply,
+                bool think) {
+    Turn t;
+    common_chat_templates_inputs in_ask, in_done;
+    std::vector<ChatMessage> done = ask;
+    done.push_back(reply);
+    detail::build_turn_inputs(in_ask, detail::to_common_messages(ask), think, ThinkControl::Template);
+    detail::build_turn_inputs(in_done, detail::to_common_messages(done), think, ThinkControl::Template);
+    detail::add_tools(in_ask, tools, ToolChoice::Auto, std::nullopt, true);
+    detail::add_tools(in_done, tools, ToolChoice::Auto, std::nullopt, true);
+    in_done.add_generation_prompt = false;
+    t.cp = common_chat_templates_apply(tmpls, in_ask);
+    const std::string before = t.cp.prompt.str();
+    const std::string full = common_chat_templates_apply(tmpls, in_done).prompt.str();
+    // The prompt ends with the generation prompt; the turn as history renders may repeat all of it
+    // or only its head (a template that opens an empty reasoning span for the next answer does not
+    // keep it in the history), and what it shares is the prompt's, not the model's.
+    const std::string & gp = t.cp.generation_prompt;
+    const std::string head = before.substr(0, before.size() - std::min(before.size(), gp.size()));
+    if (full.compare(0, head.size(), head) != 0) return t;
+    std::string turn = full.substr(head.size());
+    size_t shared = 0;
+    while (shared < turn.size() && shared < gp.size() && turn[shared] == gp[shared])
+        ++shared;
+    // Whole lines only: two markers may share their first characters (`<|`) and not be one.
+    if (shared < gp.size()) {
+        const size_t nl = turn.rfind('\n', shared == 0 ? 0 : shared - 1);
+        shared = (nl == std::string::npos || nl >= shared) ? 0 : nl + 1;
+    }
+    for (llama_token tok : common_tokenize(vocab, turn.substr(shared), false, true)) {
+        if (llama_vocab_is_eog(vocab, tok)) break;
+        t.out.append(common_token_to_piece(vocab, tok, true), tok);
+    }
+    t.text = t.out.text;
+    return t;
+}
+
+common_chat_msg parse(const Turn & t, const llama_vocab * vocab, const std::string & tag) {
+    try {
+        return common_chat_parse(t.out, /*is_partial*/ false, detail::build_parse_params(t.cp, vocab));
+    } catch (const std::exception & e) {
+        std::printf("  %s: %s\n", tag.c_str(), e.what());
+        return {};
+    }
+}
+
+bool blank(const std::string & s) {
+    return s.find_first_not_of(" \n") == std::string::npos;
 }
 
 bool trimmed_eq(std::string a, const std::string & b) {
@@ -63,72 +121,71 @@ bool trimmed_eq(std::string a, const std::string & b) {
 }
 
 void run(const Fixture & fx) {
-    const std::string tmpl = read_file(fx.tmpl);
     llama_model_params mp = llama_model_default_params();
     mp.vocab_only = true;
-    llama_model * model = llama_model_load_from_file(fx.vocab, mp);
-    check(!tmpl.empty() && model != nullptr, std::string(fx.name) + ": the vendored template and vocabulary load");
+    llama_model * model = llama_model_load_from_file(fx.vocab.c_str(), mp);
+    const char * own = model ? llama_model_chat_template(model, nullptr) : nullptr;
+    const std::string tmpl = fx.tmpl.empty() ? std::string(own ? own : "") : read_file(fx.tmpl);
+    check(!tmpl.empty() && model != nullptr, fx.name + ": the template and vocabulary load");
     if (tmpl.empty() || !model) return;
     const llama_vocab * vocab = llama_model_get_vocab(model);
     auto tmpls = common_chat_templates_init(model, tmpl);
 
     const std::string answer = "The capital of Italy is Rome.";
     const std::string reasoning = "The user asks for a capital.";
+    const std::vector<ChatMessage> ask = {{"user", "What is the capital of Italy?", "", {}, "", ""}};
     for (const bool think : {false, true}) {
-        const std::string tag = std::string(fx.name) + (think ? ", thinking" : ", no thinking");
-        common_chat_templates_inputs inputs;
-        std::vector<ChatMessage> convo = {{"user", "What is the capital of Italy?", "", {}, "", ""}};
-        detail::build_turn_inputs(inputs, detail::to_common_messages(convo), think, ThinkControl::Template);
-        const common_chat_params cp = common_chat_templates_apply(tmpls.get(), inputs);
-        const common_chat_parser_params pp = detail::build_parse_params(cp, vocab);
-
-        // The model's turn in the template's own reasoning syntax: the span opened here unless the
-        // generation prompt already opened it.
-        std::string out = answer;
-        const bool spans = think && !cp.thinking_start_tag.empty() && !cp.thinking_end_tags.empty();
-        if (spans) {
-            std::string gp = cp.generation_prompt;
-            while (!gp.empty() && (gp.back() == '\n' || gp.back() == ' '))
-                gp.pop_back();
-            std::string start = cp.thinking_start_tag;
-            while (!start.empty() && (start.back() == '\n' || start.back() == ' '))
-                start.pop_back();
-            const bool opened =
-                gp.size() >= start.size() && gp.compare(gp.size() - start.size(), start.size(), start) == 0;
-            out = (opened ? "" : cp.thinking_start_tag) + reasoning + cp.thinking_end_tags.front() + answer;
-        }
-        common_chat_msg msg;
-        bool parsed = true;
-        try {
-            msg = common_chat_parse(as_generated(vocab, out), /*is_partial*/ false, pp);
-        } catch (const std::exception & e) {
-            parsed = false;
-            std::printf("  %s: %s\n", tag.c_str(), e.what());
-        }
-        check(parsed && trimmed_eq(msg.content, answer),
+        const std::string tag = fx.name + (think ? ", thinking" : ", no thinking");
+        ChatMessage reply{"assistant", answer, think ? reasoning : "", {}, "", ""};
+        const Turn t = model_turn(tmpls.get(), vocab, ask, {}, reply, think);
+        check(!t.text.empty(), tag + ": the template renders the answer");
+        const common_chat_msg msg = parse(t, vocab, tag);
+        check(trimmed_eq(msg.content, answer),
               tag + ": the answer is the model's words alone (got \"" + msg.content.substr(0, 80) + "\")");
-        if (spans)
+        // Reasoning is checked where the template writes it into the turn; some keep only the answer.
+        if (think && t.text.find(reasoning) != std::string::npos)
             check(trimmed_eq(msg.reasoning_content, reasoning), tag + ": the reasoning is split off");
         else
-            check(msg.reasoning_content.find_first_not_of(" \n") == std::string::npos, tag + ": no reasoning is shown");
+            check(blank(msg.reasoning_content), tag + ": no reasoning is shown");
+    }
+
+    // A call to a tool, where the template writes calls at all.
+    const std::vector<ChatTool> tools = {
+        {"read_file", "Read a file",
+         R"j({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})j"}};
+    const std::vector<ChatMessage> ask_file = {{"user", "What is in calc.py?", "", {}, "", ""}};
+    const ChatMessage call{"assistant", "", "", {{"call_1", "read_file", R"j({"path":"calc.py"})j"}}, "", ""};
+    const Turn t = model_turn(tmpls.get(), vocab, ask_file, tools, call, false);
+    if (t.text.find("calc.py") == std::string::npos) {
+        std::printf("  %s: the template writes no tool call; not checked\n", fx.name.c_str());
+    } else {
+        const common_chat_msg msg = parse(t, vocab, fx.name);
+        check(msg.tool_calls.size() == 1 && msg.tool_calls[0].name == "read_file" &&
+                  msg.tool_calls[0].arguments.find("calc.py") != std::string::npos && blank(msg.content),
+              fx.name + ": the call is read back as a call, with nothing left in the answer (got " +
+                  std::to_string(msg.tool_calls.size()) + " call(s), answer \"" + msg.content.substr(0, 60) + "\")");
     }
     llama_model_free(model);
 }
 
 } // namespace
 
-int main() {
+// With arguments, the families of those model files instead (their own template, their vocabulary
+// only, so a large file reads in a moment): on a bump, run it over the models at hand as well.
+int main(int argc, char ** argv) {
     llama_backend_init();
-    const std::string t = BMOE_TEMPLATES_DIR, m = BMOE_MODELS_DIR;
-    // A row per family llama.cpp vendors both files for. Paths, not rules: what is checked is the same.
-    const std::string gemma4_t = t + "/google-gemma-4-31B-it.jinja", gemma4_v = m + "/ggml-vocab-gemma-4.gguf";
-    const std::string qwen35_t = t + "/Qwen3.5-4B.jinja", qwen35_v = m + "/ggml-vocab-qwen35.gguf";
-    const std::string qwen3_t = t + "/Qwen-Qwen3-0.6B.jinja", qwen2_v = m + "/ggml-vocab-qwen2.gguf";
-    const Fixture fixtures[] = {
-        {"Gemma 4", gemma4_t.c_str(), gemma4_v.c_str()},
-        {"Qwen 3.5", qwen35_t.c_str(), qwen35_v.c_str()},
-        {"Qwen 3", qwen3_t.c_str(), qwen2_v.c_str()},
-    };
+    std::vector<Fixture> fixtures;
+    for (int i = 1; i < argc; ++i)
+        fixtures.push_back({argv[i], "", argv[i]});
+    if (fixtures.empty()) {
+        const std::string t = BMOE_TEMPLATES_DIR, m = BMOE_MODELS_DIR;
+        // A row per family llama.cpp vendors both files for. Paths, not rules: what is checked is the same.
+        fixtures = {
+            {"Gemma 4", t + "/google-gemma-4-31B-it.jinja", m + "/ggml-vocab-gemma-4.gguf"},
+            {"Qwen 3.5", t + "/Qwen3.5-4B.jinja", m + "/ggml-vocab-qwen35.gguf"},
+            {"Qwen 3", t + "/Qwen-Qwen3-0.6B.jinja", m + "/ggml-vocab-qwen2.gguf"},
+        };
+    }
     for (const Fixture & fx : fixtures)
         run(fx);
     llama_backend_free();
