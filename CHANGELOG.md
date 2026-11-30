@@ -13,7 +13,9 @@ Semantic Versioning.
   than that streamed from the drive and decoded on the CPU, while the GPU's own memory sat unused.
   The hardware probe now reads the device's local heaps through its API (Vulkan, through the loader
   the backend already loaded) and counts them as the device's own only where all of them fit in the
-  gap between the memory installed and the memory the system counts. Where the model moves whole
+  gap between the memory installed and the memory the system counts, and only in the whole buffers
+  the backend allocates there (a 1 GiB reserve split into heaps of 768 and 256 MiB takes none of
+  ggml's 1 GiB Vulkan buffers, measured: it stayed unused). Where the model moves whole
   onto such a device (`held-whole`, `shared-device`), what lands in its own buffers there is no
   longer charged to the host's pool. The installed size is read from the firmware's tables on
   Windows and from its memory map on Linux (`/sys/firmware/memmap`, present on x86 and readable
