@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <string>
+#include <system_error>
 
 // System headers MUST be included at global scope, never inside the namespace below:
 // <cstdlib> etc. do `using ::abs;` and would otherwise be pulled into bmoe::pio, where
@@ -68,6 +72,41 @@
 #endif
 
 namespace bmoe::pio {
+
+// Portable on purpose: the map is a directory of small text files, so the reading is testable on any
+// host against a tree of its own, and only Linux points it at the kernel's copy.
+uint64_t firmware_map_bytes(const char * root) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!root || !fs::is_directory(root, ec)) return 0;
+    const auto read_line = [](const fs::path & p) {
+        std::string s;
+        if (FILE * f = std::fopen(p.string().c_str(), "r")) {
+            char b[64] = {};
+            if (std::fgets(b, sizeof(b), f)) s = b;
+            std::fclose(f);
+        }
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
+            s.pop_back();
+        return s;
+    };
+    uint64_t total = 0;
+    for (const fs::directory_entry & e : fs::directory_iterator(root, ec)) {
+        const std::string type = read_line(e.path() / "type");
+        // Memory, usable or held back by the firmware. The rest of a map (ACPI's own tables, ranges a
+        // device decodes) is not memory a device could have been given.
+        if (type != "System RAM" && type != "Reserved") continue;
+        const std::string a = read_line(e.path() / "start"), b = read_line(e.path() / "end");
+        if (a.empty() || b.empty()) return 0;
+        char * end = nullptr;
+        const unsigned long long lo = std::strtoull(a.c_str(), &end, 16);
+        if (*end) return 0;
+        const unsigned long long hi = std::strtoull(b.c_str(), &end, 16);
+        if (*end || hi < lo) return 0; // a map this does not read is no evidence
+        total += (uint64_t) (hi - lo + 1);
+    }
+    return total;
+}
 
 namespace {
 // What the platform names as this executable can be a link to it: an installer that puts a link on
@@ -262,6 +301,11 @@ uint64_t mem_total_bytes() {
     MEMORYSTATUSEX ms;
     ms.dwLength = sizeof(ms);
     return GlobalMemoryStatusEx(&ms) ? (uint64_t) ms.ullTotalPhys : 0;
+}
+
+uint64_t mem_installed_bytes() {
+    ULONGLONG kib = 0;
+    return GetPhysicallyInstalledSystemMemory(&kib) ? (uint64_t) kib * 1024ull : 0;
 }
 
 // No per-process count of HARD faults is published here: PageFaultCount adds the soft ones, which
@@ -596,6 +640,12 @@ uint64_t mem_total_bytes() {
     if (total > 0 && psz > 0) return (uint64_t) total * (uint64_t) psz;
 #endif
     return 0;
+}
+
+uint64_t mem_installed_bytes() {
+    // The firmware's memory map as the kernel kept it, readable by any process where the platform has
+    // one (x86); absent elsewhere, which answers 0.
+    return firmware_map_bytes("/sys/firmware/memmap");
 }
 
 uint64_t mem_available_bytes() {

@@ -106,6 +106,20 @@ struct ComputeDevice {
     // True where the device's memory is, or must be assumed to be, the host's.
     bool reads_host_memory() const { return shares_host_memory != Tri::No; }
 
+    // Memory a device that reads the host's has besides it: a region set aside for the device before
+    // the operating system counted what the machine has (the frame buffer firmware reserves for an
+    // integrated GPU), so the host's figures leave it out. A device can therefore hold both: what it
+    // puts there takes nothing from the host's pool, and the rest of what it holds is the host's. So
+    // this is not the opposite of `shares_host_memory`, which stays what it is for everything that
+    // memory is read through (host buffers, rebinding, the prefill); it is extra room, and only for
+    // what a device keeps in buffers of its own. 0 where there is none or nothing established it,
+    // which leaves the device exactly the host's memory: the reading that cannot overcommit.
+    // Meaningless on a device with memory of its own, whose `memory_total` already is all of it.
+    uint64_t private_memory_total = 0;
+    // What of it is free when it was read, in the whole buffers the backend allocates there: what a
+    // device can actually put in it, and so the only part any rule credits.
+    uint64_t private_memory_free = 0;
+
     // Whether the buffers this device allocates are held reclaim-exempt, and so come out of the
     // same total the dense set and the expert cache are locked against. Where they are, a device
     // that is merely USED shrinks what can be protected, without a byte of it appearing in any
@@ -313,6 +327,11 @@ struct HardwareProfile {
     // limit, and it is the one number every sizing rule here reads.
     uint64_t residency_budget = 0;
     uint64_t memory_total = 0; // for the rationale, and for margins expressed as a fraction
+    // The physical memory installed, as the firmware reports it, 0 where it cannot be read. Not a
+    // sizing figure: the operating system counts `memory_total`, and what lies between the two is
+    // what was set aside before it counted. That gap is the evidence a device's private memory
+    // (ComputeDevice::private_memory_total) is measured against.
+    uint64_t memory_installed = 0;
 
     // What happens to our anonymous buffers under pressure. Decides how the dense set is held, and the margin.
     Overflow anon_overflow = Overflow::Unknown;

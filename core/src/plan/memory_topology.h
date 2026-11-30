@@ -29,4 +29,39 @@ Tri metal_memory_sharing(const char * description);
 // the backend is not loaded and the answer is Unknown. Several devices of that name must agree.
 Tri opencl_memory_sharing(const char * description);
 
+// What a device's own API reports as memory local to the device, and what is free of it. Not yet the
+// device's own in the profile's sense: on some integrated GPUs a driver reports the host's pool, or
+// the share of it the device may map, as device-local, so a figure from here becomes private memory
+// only through `private_memory` below. Zero where the API is not present, does not find the device by
+// the description ggml gave it, or devices of that description disagree.
+struct DeviceLocalMemory {
+    uint64_t total = 0;        // every device-local heap
+    uint64_t free = 0;         // what is free of them
+    uint64_t largest_free = 0; // what is free of the largest one: a buffer lives in one heap, whole
+};
+DeviceLocalMemory native_device_local_memory(const char * backend, const char * description);
+
+// Vulkan's DEVICE_LOCAL heaps for the device whose deviceName is the description, read through the
+// loader the backend already loaded into this process, never one loaded here.
+DeviceLocalMemory vulkan_device_local_memory(const char * description);
+
+// Device-local memory counts as the device's own only where ALL of it fits in the memory installed
+// that the operating system does not count. Memory the firmware set aside for the device lies in that
+// gap and nowhere else; device-local memory larger than the gap is, at least in part, the host's own
+// pool reported again, and no share of it can be told apart. So the answer is all or nothing, and
+// nothing where the installed size is unknown: the device is then the host's memory and no more.
+//
+// And what of it is free counts only in the buffers the backend actually allocates: a buffer is placed
+// whole in one heap, so a heap smaller than the backend's buffer (`block`, ggml's largest buffer of
+// the device's type) is passed over and the buffer lands in the host's memory. Measured on a laptop
+// whose firmware reserved 1 GiB in heaps of 768 and 256 MiB: a 4.8 GB model held on the GPU in 1 GiB
+// buffers raised the reserved memory in use by 38 MiB and the shared by 5.1 GB. So the usable part is
+// the whole buffers the largest heap takes; an unknown buffer size takes none.
+inline DeviceLocalMemory private_memory(DeviceLocalMemory local, uint64_t installed, uint64_t visible, uint64_t block) {
+    if (local.total == 0 || installed <= visible || local.total > installed - visible) return {};
+    const uint64_t largest = local.largest_free < local.free ? local.largest_free : local.free;
+    const uint64_t usable = block > 0 ? largest / block * block : 0;
+    return {local.total, usable, usable};
+}
+
 } // namespace bmoe::detail

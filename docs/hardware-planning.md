@@ -112,6 +112,44 @@ the same tri-state property: only a known separate pool adds capacity; the bandw
 still decide whether moving compute is worthwhile. This topology correction does not establish
 that an entire automatic run fits or completes under memory pressure.
 
+**A device that shares the host's memory can still have some of its own.** The firmware of a machine
+with an integrated GPU may set memory aside for it before the system boots (a UMA frame buffer, from
+a few hundred MB to tens of GB on some APUs). The system never counts that memory: it is in neither
+`memory_total` nor the residency budget. ggml's figure for the device cannot recover it either: for
+an integrated device the Vulkan backend reports the sum of every heap the device can map, the host's
+among them, so the difference between that and anything the host reports is not the reserved part.
+The profile carries it as a fact of its own (`ComputeDevice::private_memory_total` / `_free`), from
+two readings: the device's local heaps through its own API (`native_device_local_memory`; Vulkan's
+`DEVICE_LOCAL` heaps through the loader the backend already loaded, with the budget the driver
+states for what is free), and the memory installed as the firmware reports it
+(`HardwareProfile::memory_installed`: on Windows `GetPhysicallyInstalledSystemMemory`; on Linux the
+firmware's memory map the kernel keeps, `/sys/firmware/memmap`, its "System RAM" and "Reserved"
+ranges summed by `pio::firmware_map_bytes`, readable by any process where the platform has one, x86;
+elsewhere 0). The Linux figure is an upper bound: a reserved range can be one a device decodes
+rather than memory, which widens the gap by that much. A driver that reports the host's own pool as
+device-local reports gigabytes, well past such a widening, and a firmware that leaves its reserve out
+of the map instead of marking it narrows the gap and leaves the device the host's memory. The local heaps count as the device's own only where all of
+them fit in the gap between installed and counted memory (`detail::private_memory`). A driver that
+reports the host's own pool as device-local, as some integrated GPUs' drivers do, reports more than
+the gap holds and gets nothing; so does every machine where the installed size is unknown, and
+unified memory the system counts whole has no gap at all. On a 16 GB laptop whose firmware set 1 GiB
+aside (the system counts 14.83 GiB), the two device-local heaps read 768 + 256 MiB: 1024 MiB of its
+own.
+
+What a rule may credit of it is less: the part the backend's buffers can actually use. A buffer is
+placed whole in one heap, and where no heap takes it the backend puts it in the host's memory. On
+that laptop a 4.8 GB model held on the GPU raised the reserved memory in use by 38 MiB and the shared
+by 5.1 GB, because ggml's Vulkan buffers are 1 GiB (its largest buffer of the device's type,
+`ggml_backend_buft_get_max_size`) and neither heap holds one. So `private_memory_free` is the whole
+buffers the largest device-local heap takes: 0 there, and on a machine whose firmware gave the GPU
+96 GiB as one heap, 95 of the 95.6 free.
+
+This is not the opposite of `shares_host_memory`, which stays `Yes`: the device reads the host's
+memory for everything that memory is read through (host buffers, rebinding, the prefill), and the
+capacity fitter is still set aside on it. The private part is extra room for what the device keeps in
+buffers of its own, and the one rule that reads it is the move of a whole model onto that device
+(below).
+
 What the host holds of a placement is read off llama.cpp's own assignment, not a share of the dense
 set by layer count (`layer_slots`, `host_dense_of`): `n_gpu_layers` counts slots from the top, the
 output first and then the blocks downwards, and the input layer, which holds the embedding tables,
@@ -1391,6 +1429,17 @@ cores. The cores' rate the device is timed against is the model held whole on th
 stream on the same cores can reach, so a device the cores do not beat is one the stream does not
 beat. The plan says both parts (`held-whole`). A machine where the whole model is past that ceiling
 (a model larger than what the process may hold) streams as before, with nothing asked of the load.
+
+What the move takes from this pool is the model and its compute buffer, less what lands in the
+device's own memory (`device_private_share`): the private part described above, as much of it as is
+free, and only what the device keeps in buffers of its own. That is its compute buffer, and the
+weights where the backend copies them; weights the device reads in place stay the file's pages in
+the host's memory and take nothing there. The same deduction applies to the room `shared-device`
+weighs a model the host already holds, and to the margin left beside it. With no private memory the
+deduction is 0 and every test is the one above. On a machine whose firmware gave the GPU 96 GB of
+128, the system counts about 32 and the move is no longer weighed against those 32 alone, which is
+why a model a large-carve-out APU runs well under llama.cpp's Vulkan backend streamed from the drive
+on its cores before.
 
 **Every move of a whole model onto such a device has the cores behind it.** Sharing the host's
 memory does not mean the device may allocate all of it: a driver can keep a ceiling of its own
