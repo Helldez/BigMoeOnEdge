@@ -845,6 +845,11 @@ flowchart TD
 - Both sides are priced: the stream at its own allocation, the device from its rates, the model's hit
   curve at the stream's cache size and the storage rate at the expert slice. A side a load measured
   (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement.
+- Where both sides served prompts here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`), each
+  side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
+  this machine's requests bring with each (`request_mix`) at its prompt rate. Where only the cache's
+  prompt is timed and the requests here brought prompts, the stream serves (and is timed) so its
+  prompt is timed too.
 - The device wins past the stream by `min_backend_win` once a side is measured, and on two prices alone
   the faster price wins → every layer on it, the experts
   overridden to the host, the stream's cache becomes `device_cache_mb`, `device_cache_fill_lanes` =

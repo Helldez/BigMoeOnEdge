@@ -61,9 +61,11 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
 - `ui/`: the web UI (Svelte + TypeScript). Settings are rendered from `GET /api/params`: never
   name an engine parameter in the UI. `catalog/models.json`: the model catalog, as data;
   `catalog/clients.json`: the apps the server can connect, as data.
-- `third_party/llama.cpp` — the pinned submodule: upstream plus two commits on the fork branch hard
-  rule 1 describes (`docs/seam.md`): the expert-ready hook `--overlap` needs, and the Hexagon backend's
-  weight writes the NPU prefill's streamed slots need. Everything else builds against stock upstream.
+- `third_party/llama.cpp` — the pinned submodule: upstream plus the commits on the fork branch hard
+  rule 1 describes (`docs/seam.md`): the expert-ready hook `--overlap` needs, the Hexagon backend's
+  weight writes the NPU prefill's streamed slots need, and, since 0.51.0 and by decision, the
+  experimental device expert cache with the RPC fix its gates need (section 3c). Everything else
+  builds against stock upstream.
 - `docs/decision-tree.md` + `scripts/decision-tree.py` — every decision the code makes, as a tree
   held to the code by `// dt:<id>` markers (hard rule 8).
 - `tests/` — byte-identity gates. `examples/android/` — the Android app, a client of `bmoe-server`

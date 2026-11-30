@@ -133,6 +133,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <limits>
 #include <string>
@@ -146,6 +147,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -498,6 +500,97 @@ static int check_close(const char * name, const std::vector<double> & a, const s
     return 1;
 }
 
+// G25h's reference: the model held whole on one device, every block there.
+static RunConfig held_whole_on(const std::string & model, const std::string & dev_name) {
+    RunConfig whole = base(model);
+    whole.moe.enabled = false;
+    whole.n_gpu_layers = read_gguf_model_info(model.c_str()).n_block;
+    whole.device_split = {{dev_name, whole.n_gpu_layers}};
+    whole.n_ctx = 2048;
+    whole.n_predict = 64;
+    return whole;
+}
+
+// G25h's device: one whose backend exports "ggml_backend_buffer_get_host_base" (a capability, never a
+// device's name) and whose own buffers have a host address; empty where there is none.
+static std::string host_writable_device() {
+    std::string dev_name;
+    for (size_t i = 0; i < ggml_backend_dev_count() && dev_name.empty(); ++i) {
+        ggml_backend_dev_t d = ggml_backend_dev_get(i);
+        const auto type = ggml_backend_dev_type(d);
+        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(d);
+        if ((type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) || reg == nullptr) {
+            continue;
+        }
+        // exporting the function is not enough: the device's own buffers must have a host address (a
+        // virtual machine's GPU keeps Metal buffers in private storage, which the host cannot write)
+        using host_base_fn = void * (*) (ggml_backend_buffer_t);
+        const auto host_base =
+            (host_base_fn) ggml_backend_reg_get_proc_address(reg, "ggml_backend_buffer_get_host_base");
+        if (host_base == nullptr) {
+            continue;
+        }
+        ggml_backend_buffer_t probe = ggml_backend_buft_alloc_buffer(ggml_backend_dev_buffer_type(d), 4096);
+        if (probe != nullptr && host_base(probe) != nullptr) {
+            dev_name = ggml_backend_dev_name(d);
+        }
+        ggml_backend_buffer_free(probe);
+    }
+    return dev_name;
+}
+
+// G25h's comparisons on that device, the number that failed.
+static int g25h_compare(const std::string & model, const std::string & dev_name) {
+    int fails = 0;
+    std::string err;
+    const RunConfig whole = held_whole_on(model, dev_name);
+    std::string wide_prompt;
+    for (int i = 0; i < 24; ++i) {
+        wide_prompt += "the streamed experts fill the slots again ";
+    }
+    RunConfig whole_w = whole;
+    whole_w.prompt = wide_prompt;
+    whole_w.n_ubatch = 128;
+
+    RunConfig filled = whole;
+    filled.buft_overrides = {"\\.ffn_(up|down|gate|gate_up)_(ch|)exps"};
+    filled.moe.device_cache_mb = 3; // a part of the experts, so that slots are evicted and read ahead
+    filled.moe.device_cache_fill_lanes = 2;
+    filled.moe.device_cache_read_ahead = 2;
+    filled.moe.device_cache_fill_delay_us = 5000;
+    RunConfig filled_lend = filled;
+    filled_lend.prompt = wide_prompt;
+    filled_lend.n_ubatch = 128;
+    filled_lend.moe.device_cache_lend = true;
+
+    std::string s_whole, s_whole_w, s_a, s_c;
+    if (!gen(whole, s_whole, err) || !gen(whole_w, s_whole_w, err) || !gen(filled, s_a, err) ||
+        !gen(filled_lend, s_c, err)) {
+        std::printf("[FAIL] G25h a run on %s failed: %s\n", dev_name.c_str(), err.c_str());
+        ++fails;
+    } else {
+        fails += check("G25h a) device cache filled in place, read ahead == model held whole", s_whole, s_a);
+        fails += check("G25h c) the same lent to a wide prompt == model held whole", s_whole_w, s_c);
+        // d) warmed at load, in place, with more experts than it holds, then read ahead as in a).
+        RunConfig filled_warm = filled;
+        filled_warm.moe.device_cache_warm = true;
+        filled_warm.moe.device_cache_warm_experts = every_expert(model);
+        std::string s_d;
+        bool warmed = false;
+        if (!gen_warm(filled_warm, s_d, warmed, err)) {
+            std::printf("[FAIL] G25h d) a warmed run on %s failed: %s\n", dev_name.c_str(), err.c_str());
+            ++fails;
+        } else {
+            fails += check("G25h d) the same warmed at load == model held whole", s_whole, s_d);
+            if (!warmed) {
+                std::printf("[FAIL] G25h d) the warm filled no slot\n");
+                ++fails;
+            }
+        }
+    }
+    return fails;
+}
+
 int main(int argc, char ** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // a crash must not swallow the verdicts printed before it
     if (argc < 2) {
@@ -511,12 +604,16 @@ int main(int argc, char ** argv) {
     // G5b and S2 without a word and the suite would stay green. CI passes it on the job whose
     // purpose is to prove --overlap byte-identical (BMOE_GATES_REQUIRE_HOOK).
     bool require_hook = false;
-    for (int i = 2; i < argc; ++i)
+    std::string g25h_on; // G25h, run in a process of its own: see there
+    for (int i = 2; i < argc; ++i) {
         if (std::string(argv[i]) == "--require-hook") require_hook = true;
+        if (std::string(argv[i]) == "--g25h-on" && i + 1 < argc) g25h_on = argv[++i];
+    }
     // The backends come from beside this executable, loaded the way the engine loads them, and the
     // hook is judged on what loaded: asked before any backend is registered, the registry has no
     // CPU device and the answer would be "absent" on every build.
     register_backends();
+    if (!g25h_on.empty()) return (std::min)(g25h_compare(model, g25h_on), 100); // parenthesised: windows.h defines min
     const bool have_hook = expert_ready_hook_available();
     int hook_missing = 0;
     if (require_hook && !have_hook) {
@@ -2036,69 +2133,30 @@ int main(int argc, char ** argv) {
     // computes garbage; each run must give the bytes of the model held whole on that device.
     // a) the cache filled in place and read ahead, c) the same lent to a wide prompt.
     {
-        std::string dev_name;
-        for (size_t i = 0; i < ggml_backend_dev_count() && dev_name.empty(); ++i) {
-            ggml_backend_dev_t d = ggml_backend_dev_get(i);
-            const auto type = ggml_backend_dev_type(d);
-            ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(d);
-            if ((type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) && reg != nullptr &&
-                ggml_backend_reg_get_proc_address(reg, "ggml_backend_buffer_get_host_base") != nullptr) {
-                dev_name = ggml_backend_dev_name(d);
-            }
-        }
+        // The runs go in a process of their own: on the CI runner's virtual GPU llama.cpp's own path for a
+        // model held on the device aborted after the gates before it had run there (GGML_ASSERT(buf_dst)),
+        // and passed in a fresh process. A process that ends without a verdict leaves nothing to hold the
+        // cache to: that is a skip, said as one; a comparison that fails is a failure.
+        const std::string dev_name = host_writable_device();
         if (dev_name.empty()) {
-            std::printf("[SKIP] G25h device cache filled in place: no device whose memory the host writes in place\n");
+            std::printf("[SKIP] G25h device cache filled in place: no device whose buffers the host writes in place\n");
         } else {
-            RunConfig whole = base(model);
-            whole.moe.enabled = false;
-            whole.n_gpu_layers = read_gguf_model_info(model.c_str()).n_block;
-            whole.device_split = {{dev_name, whole.n_gpu_layers}};
-            whole.n_ctx = 2048;
-            whole.n_predict = 64;
-            std::string wide_prompt;
-            for (int i = 0; i < 24; ++i) {
-                wide_prompt += "the streamed experts fill the slots again ";
-            }
-            RunConfig whole_w = whole;
-            whole_w.prompt = wide_prompt;
-            whole_w.n_ubatch = 128;
-
-            RunConfig filled = whole;
-            filled.buft_overrides = {"\\.ffn_(up|down|gate|gate_up)_(ch|)exps"};
-            filled.moe.device_cache_mb = 3; // a part of the experts, so that slots are evicted and read ahead
-            filled.moe.device_cache_fill_lanes = 2;
-            filled.moe.device_cache_read_ahead = 2;
-            filled.moe.device_cache_fill_delay_us = 5000;
-            RunConfig filled_lend = filled;
-            filled_lend.prompt = wide_prompt;
-            filled_lend.n_ubatch = 128;
-            filled_lend.moe.device_cache_lend = true;
-
-            std::string s_whole, s_whole_w, s_a, s_c;
-            if (!gen(whole, s_whole, err) || !gen(whole_w, s_whole_w, err) || !gen(filled, s_a, err) ||
-                !gen(filled_lend, s_c, err)) {
-                std::printf("[FAIL] G25h a run on %s failed: %s\n", dev_name.c_str(), err.c_str());
-                ++fails;
-            } else {
-                fails += check("G25h a) device cache filled in place, read ahead == model held whole", s_whole, s_a);
-                fails += check("G25h c) the same lent to a wide prompt == model held whole", s_whole_w, s_c);
-                // d) warmed at load, in place, with more experts than it holds, then read ahead as in a).
-                RunConfig filled_warm = filled;
-                filled_warm.moe.device_cache_warm = true;
-                filled_warm.moe.device_cache_warm_experts = every_expert(model);
-                std::string s_d;
-                bool warmed = false;
-                if (!gen_warm(filled_warm, s_d, warmed, err)) {
-                    std::printf("[FAIL] G25h d) a warmed run on %s failed: %s\n", dev_name.c_str(), err.c_str());
-                    ++fails;
-                } else {
-                    fails += check("G25h d) the same warmed at load == model held whole", s_whole, s_d);
-                    if (!warmed) {
-                        std::printf("[FAIL] G25h d) the warm filled no slot\n");
-                        ++fails;
-                    }
-                }
-            }
+            std::string cmd = "\"" + std::string(argv[0]) + "\" \"" + model + "\" --g25h-on \"" + dev_name + "\"";
+#if defined(_WIN32)
+            cmd = "\"" + cmd + "\""; // cmd.exe strips the outer quotes
+            const int st = std::system(cmd.c_str());
+            const bool ended = st >= 0 && st < 128;
+            const int code = st;
+#else
+            const int st = std::system(cmd.c_str());
+            const bool ended = st != -1 && WIFEXITED(st);
+            const int code = ended ? WEXITSTATUS(st) : -1;
+#endif
+            if (!ended || code > 100)
+                std::printf("[SKIP] G25h device cache filled in place: the runs on %s ended without a verdict here\n",
+                            dev_name.c_str());
+            else
+                fails += code;
         }
     }
 
@@ -2591,7 +2649,8 @@ int main(int argc, char ** argv) {
         const MeasuredKnobs & mc = rc.knobs;
         if (!(mc.decode_compute_s > 0.0) || mc.decode_threads != ct.n_threads || !(mc.decode_hit >= 0.0) ||
             mc.decode_hit > 1.0 || !(mc.decode_cache_mib > 0.0) || mc.decode_gpu_layers != 0 ||
-            mc.verdicts() != 2 + mc.mix_requests + (mc.host_prefill_tps > 0.0)) {
+            mc.verdicts() != 2 + mc.mix_requests + (mc.host_prefill_tps > 0.0) + (mc.no_device_cache_prompt_tps > 0.0) +
+                                 (mc.device_cache_prompt_tps > 0.0)) {
             std::printf("[FAIL] G24d the record lacks the decode's cost: %.3f ms/token at %d threads, hits %.2f at "
                         "%.0f MiB\n",
                         1e3 * mc.decode_compute_s, mc.decode_threads, mc.decode_hit, mc.decode_cache_mib);

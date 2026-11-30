@@ -143,13 +143,17 @@ refill a weight buffer between graphs, this commit is dropped at the next bump.
 
 ## 3c. Device expert cache levers (experimental fork branch)
 
-An experimental branch of the fork, `bmoe/moe-cache-exp-2611` of `Helldez/llama.cpp` (and `bmoe/lossless-cache-2811`
-on top of it, for the cache lent to a prompt and the read-ahead of verify batches, and
-`bmoe/footprint-cut-2811` on that, which moves the host-writable memory out of ggml's interfaces, and
-`bmoe/cache-warm-2811` on `bmoe/lossless-cache-2811`, for the cache warmed at load), adds one commit
-on top of the pinned branch (hook + Hexagon fix). It is not proposed upstream and it touches
-llama.cpp more than this project's rule allows (hard rule 1 asks for a single small commit); it lives
-on its own branch so the default pin can return to the hook branch unchanged.
+The fork branch the 0.51.0 release pins, `bmoe/rc-0.51.0` of `Helldez/llama.cpp`, carries it as one commit on
+top of the hook and the Hexagon fix: the squash of the experimental branches it grew on
+(`bmoe/moe-cache-exp-2611`, then `bmoe/lossless-cache-2811` for the cache lent to a prompt and the read-ahead of
+verify batches, `bmoe/footprint-cut-2811` which moves the host-writable memory out of ggml's interfaces,
+`bmoe/cache-warm-2811` for the cache warmed at load, and `bmoe/wide-read-warm-2811` which counts what a large
+batch's expert copies cost), moved onto upstream `2d5b3dd`. A last commit makes an RPC alloc-size query send its
+sources' shape and not their memory: upstream's server now checks every tensor it is sent against its buffer,
+and a cache bank parked while its graphs are reserved points past the small buffer it is parked in (the gates'
+device is RPC). It is not proposed upstream yet, and it touches llama.cpp more than this project's rule allows
+(hard rule 1 asks for a single small commit): it ships by decision for 0.51.0, and the levers below are each
+a candidate to upstream or to shrink, so the pin can return to the hook branch alone.
 
 - **Host-writable device memory**: a backend whose device works on the host's own memory exports
   `ggml_backend_buffer_get_host_base` through its registry's public `ggml_backend_reg_get_proc_address`
@@ -168,6 +172,13 @@ on its own branch so the default pin can return to the hook branch unchanged.
   (for every batch the cache serves, predicted and filled ahead only where the host writes the cache in
   place: elsewhere no prediction is built) and `moe_cache_lend` (the cache in the compute buffer, lent to a large batch; where the
   host does not write that memory in place the misses are uploaded into it on the backend's queue).
+- **What a large batch's expert copies cost** (`bmoe/wide-read-2811`, diagnostics only): a pass wider than
+  the cache serves builds with the host's expert tensors, and the copy callback reads the pass's ids once per
+  layer, copies the experts the cache holds from its banks and uploads the others. When the context is freed,
+  llama.cpp logs the expert weights copied, the ids reads and the time they waited on the device, the uploads
+  (calls and MiB), the copies from the cache and the callback's host time
+  (`llama_context: large batches: ...`), with or without a cache, so the cache's side and the fitter's
+  placement compare on the same line.
 - **Compute buffer room for a lent cache**: `ggml_gallocr_set_min_buffer_size` /
   `ggml_backend_sched_set_min_buffer_size` (a buffer reserved larger than its graphs need),
   `ggml_gallocr_get_buffer` / `ggml_backend_sched_get_buffer`, and `ggml_backend_buffer_alias` (a
@@ -435,8 +446,8 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch
-`bmoe/expert-ready-hook-2511`, commit `d66b31e`: the Hexagon weight-writes commit (section 3b) on
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.51.0`, commit `2daa485`: the
+device expert cache and the RPC commits (section 3c) on `bmoe/expert-ready-hook-2511`, commit `d66b31e`: the Hexagon weight-writes commit (section 3b) on
 `bbb9df2`, the expert-ready-hook commit (section 3), in the variant that also answers the CPU registry's `get_proc_address` so a build that
 loads the CPU backend as a module reaches it, on top of upstream `ggml-org/llama.cpp` commit
 `2d5b3dd` of 2026-11-25 (157 commits past the previous base, `29b52d3` of 2026-11-20). Both fork

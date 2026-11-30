@@ -4,9 +4,327 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [Unreleased]
+## [0.51.0] - 2026-11-30
+
+Pre-release from `main`. It brings the experimental pre-release `v0.51.0-exp.1` (#741, #749, #751, #755,
+#756, #754) to `main` with the fixes made after it (#758, #766, #768), together with #760, #764, #747,
+#742, #737 and the llama.cpp bump to upstream `2d5b3dd` (#738). The two `0.50.2` sections of the open PRs
+were never released and are folded in here.
+
+### Experimental
+
+This release pins the llama.cpp submodule to the fork branch `bmoe/rc-0.51.0`: upstream `2d5b3dd`
+plus the expert-ready hook and the Hexagon commit as before, and two more. One is the device expert
+cache below (squashed from `bmoe/moe-cache-exp-2611` and the branches on top of it, ~1,200 lines in
+ggml and llama.cpp, [seam.md](docs/seam.md#3c-device-expert-cache-levers-experimental-fork-branch)).
+The other makes an RPC alloc-size query send its sources' shape only: upstream's server now checks
+every tensor it is sent against its buffer, and a cache bank parked while its graphs are reserved
+points past the small buffer it is parked in. Both go beyond the single small commit the project
+allows (hard rule 1), by decision for this release; each is a candidate to upstream or to shrink.
+
+### Added
+
+- **What a prompt's expert copies cost, in the log** (fork branch `bmoe/wide-read-2811`, `bmoe/wide-read-warm-2811` over the warm). A pass wider
+  than the device cache serves already copies the experts the cache holds from its banks and uploads only
+  the others. Still, on a rented 32 GB card with Qwen3.8-Flash-Next, the cache's side prefilled a
+  4612-token prompt at 2412 tok/s against 4138-4167 with the fitter's placement. The freed context now
+  logs the expert weights copied, the ids reads and their wait on the device, the uploads (calls and MiB),
+  the copies from the cache and the host time, on either side. This is diagnostics for the next card run;
+  no output changes ([seam.md](docs/seam.md#3c-device-expert-cache-levers-experimental-fork-branch)).
+- **Draft models** (`--drafter --drafter-file FILE`, from #534, carried here until it lands): a third draft source for speculative
+  decoding, beside the model's own head (`--mtp`) and the n-gram lookup (`--ngram`).
+  - **What it is:** a small network trained for one model and shipped in a GGUF of its own, which
+    reads the model's hidden states and proposes the next tokens; a block-diffusion drafter (DFlash,
+    DSpark) proposes a whole block in one pass. The model verifies the block in one wider decode
+    and keeps only what it would have produced itself, as with the other sources, so nothing is
+    approximated.
+  - **Nothing names a kind of drafter.** What the file is comes from its header, read by llama.cpp's
+    own speculative driver, which also drafts with it; the engine turns that answer into how the
+    file is loaded and what context it drafts in, in one module (`core/src/engine/draft_driver`).
+    A kind the driver learns with a submodule bump needs no change here. A file that is not a draft,
+    or whose vocabulary is not the model's, is refused at load.
+  - **Placement:** `--drafter-on-devices` puts the draft model on the devices, and `--draft-device NAME`
+    on one of them. With `--auto` the plan puts a draft file (a draft model or an MTP head file) on the
+    device that computes dense weights fastest, by its measured rate, whatever side serves. Beside a
+    device expert cache the cache gives it room. Beside the fitter's layers it takes the room the plan
+    leaves free, or room whole layers' experts give by moving to the host. Either way the room is taken
+    only where the faster pass is worth more than what it would have served; otherwise it drafts on the
+    host. On a rented 32 GB card serving Qwen3.8-Flash-Next from the fitter's placement, the plan had
+    left the draft model on the host, where it cost 10-15 ms against a 5.9 ms target step (code 56.2
+    tok/s drafting against 85.7 without, prose 41.9 against 98.7). A draft file llama.cpp's fitter
+    cannot measure (a DFlash drafter, whose context needs the target's) is left out of the fit and
+    charged whole from its file and header, since the fitter fits without it and says nothing
+    ([hardware-planning.md](docs/hardware-planning.md#where-a-draft-file-is-computed)). Beside a device
+    expert cache, a draft on the host takes from the cache only what the card holds for it anyway: the
+    draft context's compute buffer and the target's layer input. Its weights and KV come out of the
+    cache only where it goes on the device, and its compute is its own graph's, not the target's at its
+    width. On a rented 16 GB card the plan had taken all of it from the cache (6830 to 5226 MiB) for a
+    DFlash drafter it then left on the host. On a rented 8 GB card the same charge left the 2 GiB
+    cache nothing, and the plan fell back to reading the experts from the mapping: 10.3 tok/s drafting,
+    against 22.4 without the drafter. The log says where a draft file was loaded. A device with
+    room beside the plan takes the draft unpriced. Where the room comes out of the cache or the
+    fitter's layers, the draft's pass on each home is the one a load measured there: any load that
+    drafts with a draft model keeps it, by its home and width. Until then the pass is priced at least
+    as computing the block it drafts at the processor's wide rate, never by its weights alone. That
+    card's plan had priced the host pass 1.47 ms above the device's, and it took 16-24 ms a token.
+    A host pass with neither a measurement nor a wide rate is not weighed: the draft goes on the
+    fastest device that holds it, and the host is a measured choice only. A draft model's context
+    opens in the same ask as the target's, as the MTP head's does, with the room for the target's
+    layer input it reads checked beside it.
+  - **`--mtp-p-min`** applies to a draft model too: it is the draft's own confidence floor.
+  - **What is proven, and what is not:** a new test (`drafter_session`) runs a streamed session over
+    the tiny MoE fixture with a tiny drafter generated for it, through draft, verify and rollback
+    on two turns. Off by default. Measured on a 16 GB laptop, it pays only where the experts run on
+    the device from its cache (#741 + #749): Qwen3.6-35B-A3B Q4_K_M with a DFlash drafter at draft 3
+    goes from 24.2 to 37.7 tok/s on code (20.1 to 30.4 on prose), Qwen3.8-Flash-Next Q2_0 from 12.9
+    to 14.8; on main's streamed path it measured no gain (17.0 against 21.4 on code). See
+    [docs/drafter.md](docs/drafter.md).
+- **A device expert cache warmed at load from the model's routing record** (`--device-cache-warm`,
+  experimental, fork branch `bmoe/cache-warm-2811`). A cache started empty and paid every expert it
+  would hold as a miss inside a decode step. On a rented 32 GB card with Qwen3.8-Flash-Next a cold cache
+  served 91.5% of its first 256 tokens' experts (about 11.0 ms a step, against 8.8 ms warm), and the
+  load that timed it was compared with a warm fitter's placement, which won. `--auto` now fills the
+  cache at load with what the record decoded most often, hottest first, up to its slots, on the path
+  its misses take. It does so where the record says the cold misses are first touches and the fill
+  costs no more than they would, priced at the last warm's measured rate. Not where the cache is lent
+  to prompts. The side a load is kept at now leaves out the rate probe's settling window on every side,
+  so a cold cache is not weighed against a warm placement. The saving a warm is weighed by is never
+  priced below the fill's own measured rate per byte: on the same card one slower fill (1.60 s against
+  0.76-0.92) had turned the warm off for every load after. New gates: G25w (warmed, over the RPC
+  device) and G25h d) (warmed in place) are identical to the resident model; G25e also opens a side under
+  an n-gram draft, which keeps its text and records no rate
+  ([hardware-planning.md](docs/hardware-planning.md#a-device-expert-cache-warmed-at-load)).
+- **A streamed model computed on a device that shares the host's memory.** On a unified-memory
+  machine a model larger than its memory streamed its experts to the cores. `--auto` now prices,
+  against that stream, every layer on the device with the stream's expert cache moved onto it, its
+  misses read from the file straight into the cache and the next layer's experts read ahead; the
+  faster side serves and is timed across loads, the device's answers are compared with the cores'
+  first, and the stream stays behind it as the fallback. On a 16 GB laptop with a 62 GB model
+  (Qwen3.8-Flash-Next Q2_0) decode went from 3.6-6.3 to 13.6-13.9 tok/s with identical text
+  ([hardware-planning.md](docs/hardware-planning.md#a-streamed-model-on-a-device-that-shares-memory)).
+  Before either side is measured the faster price serves, without the margin a measured side keeps.
+  A long prompt's experts outside the cache are filled on the same lanes: a 3022-token prompt prefilled
+  at 268 tok/s on Qwen3.6-35B (59 before, 538 streamed with the prefill device); the plan does not weigh
+  the prefill yet.
+- **The device cache reads ahead for a draft's verify batch too.** The next layer's experts were read
+  ahead only for one-token batches, so under `--mtp` (2-4 tokens per decode) nothing was. Every batch the
+  cache serves now predicts each token's experts and fills their union, best rank first. On a 16 GB laptop
+  with Qwen3.6-35B the small-batch hit rate went from 92.3 to 94.0% (draft 1) and from 91.3 to 93.7%
+  (draft 3), the time spent filling misses fell by a fifth to a quarter, and the text is identical.
+- **A long prompt in one pass on a device that shares memory, the decode's cache untouched.** Where the device
+  cache serves a streamed model, every pass of a prompt re-reads each expert the cache does not hold, yet the
+  passes were held to 1024 tokens to keep the compute buffers small. `--auto` now lends the cache to the prompt
+  (`--device-cache-lend`, experimental): its slots live in the compute buffer past what the answer uses, a wide
+  pass takes that memory and the cache refills after, and the pass is as wide as that memory allows. On a 16 GB
+  laptop with Qwen3.6-35B a 2959-token prompt prefilled at 367 tok/s instead of 215 (first token 15.8 s instead
+  of 21.4), the decode unchanged and the text identical
+  ([hardware-planning.md](docs/hardware-planning.md#a-streamed-model-on-a-device-that-shares-memory)).
+- **Fixed: the device cache's read-ahead on two kinds of model.** A model whose experts read a latent input
+  narrower than the router's aborted when read-ahead was on, and a model whose layers run the same experts
+  (looped blocks) changed its answer; the gates had no case with read-ahead. Read-ahead now skips both, fills
+  ahead only where the cache is filled in place (its upload queue for other devices is gone: it measured slower
+  over PCIe and changed a looped model's answer), and two gates cover it (G25f with speculation, G25g with the
+  cache lent to a wide prompt). `--device-cache-fill-lanes` and `--device-cache-read-ahead` typed by hand are no
+  longer overwritten by `--auto`.
+- **The cache lent on any device.** Lending the device cache to a wide prompt was refused where the host does not
+  write the device's memory in place, because a remote device's server crashed on it. The cause was the view of the
+  compute buffer the lent cache lives in: it dropped the buffer's free function, which the RPC and CUDA backends
+  compare to recognise their own buffers, so the remote side received the cache's slots as belonging to no buffer.
+  The view now keeps the interface and frees nothing; elsewhere the misses are uploaded into the lent slots on the
+  backend's queue, and gate G25g now runs that path. The plan still arms lending only on a device that shares the
+  host's memory: on a card with memory of its own it is unmeasured.
+- **Two experimental device-cache parameters**: `--device-cache-fill-lanes` and `--device-cache-read-ahead`
+  ([settings.md](docs/settings.md)). Both lossless; the gates compare each with the plain upload.
+- **A gate for the device cache filled in place (G25h).** It runs the cache on a device whose memory the host
+  writes (found from what its backend exports, not from its name), with every background fill held back and its
+  slot set to ones until it lands (debug setting `--device-cache-fill-delay-us`), so a lookup that reads a slot
+  before its fill lands fails the gate; every answer must be the model held whole on that device, with the
+  cache lent to a wide prompt too.
+
+- **CUDA: a short row of a float matrix-vector product is one warp's.** Where a row fits a few warp loads,
+  each row gets one warp and a block several rows, instead of one block per row and a block-wide
+  reduction: measured +9% steady decode on a 24 GB card with Flash-Next Q2_0, `test-backend-ops` passing.
+- **Layers that share expert tensors share the device cache.** A looped model runs the same blocks more than
+  once per token; the cache counted their experts once per run and two runs fought over one mapping, so the
+  device could not decode such a model. Layers that run the very same expert tensors (detected by the
+  tensors, not by the model) now share one set of slots, each with a slot map of its own: Inkling-2-Mini
+  IQ4_NL decodes on the device at 12.0 tok/s against 9.4 streamed, its experts counted once (15 GB, not 28).
+  In a graph wider than the cache serves, the scheduler kept one copy of a shared tensor from its first
+  layer to its last (7.2 GB of buffers on that model); such layers now read a twin of the tensor (its own
+  header over the same bytes), so each copy lives for one layer (0.9 GB at 512 tokens). With `--auto` the
+  device is chosen on the second load, its answers 100% the cores' top token, 12.6 tok/s against 11.0; with
+  the read-ahead kept per layer of the graph (it was off where layers share experts) 14.0-14.1 tok/s.
+
+- **`--auto` drafts with a model's own MTP head where a verify's reads stay in memory, and keeps it only
+  where it decodes faster** (#733, brought in from #734 and extended). The plan never armed speculation by
+  itself. It now asks on the plan as it will serve, after every other rule: where the model is held whole,
+  or served from a device expert cache that holds `1 + draft` token cycles (the most a verify's union of
+  experts can read), on a device that shares the host's memory or on a card with memory of its own. Where
+  the model streams on the cores it is not offered: a verify widens the reads from the file, and on a 16 GB
+  laptop that took a token's reads from 32 to 51 MiB and the draft lost. The draft is a decision across
+  loads: the first drafts and times its decode (`--trial-spec 1`), the next times it without
+  (`--trial-spec 0`), and from then on the head is kept only where it decodes faster by
+  `PlannerPolicy::min_draft_win` (10%). It drafts `PlannerPolicy::draft_tokens` (3) tokens per verify unless
+  `--draft` is typed, and a typed `--mtp` leaves the rule silent. Asked only where the front-end keeps
+  records, the session decodes greedily and no other side is being timed; a load whose draft fails to open
+  counts against that side. The rates are `spec_tps` and `no_spec_tps`. On a 16 GB unified-memory laptop
+  serving Qwen3.6-35B Q4_K_M from the device cache, `--mtp --draft 3` typed by hand decoded at 34.6 tok/s
+  against 24.2 without, and 8 tokens was slower than 3; the plan's own path has not run on hardware yet.
+  A separate drafter's file has a place in the model's facts (`ModelProfile::draft_file_bytes`) and joins
+  the rule once this engine opens one
+  ([hardware-planning.md](docs/hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
+- **`--auto` weighs a draft model paired with the model beside its own head and no draft.** On a rented
+  24 GB card a block-diffusion draft model at a draft of 5 took Qwen3.8-Flash-Next from 66 to 110-114 tok/s
+  on code, and `--auto` armed none. The front-end now pairs one: the server takes the draft model of the
+  model's folder by the facts the speculative driver checks, read from both headers: the same vocabulary
+  (token count and a hash of every token), the same hidden width, and target layers the model has
+  (`drafter_for`); exactly one file must fit, and no name decides, and the CLI takes a `--drafter-file` typed with `--auto` and without `--drafter`. The
+  engine never looks for a file. The draft rule then has up to three sides: the head (`--trial-spec 1`),
+  the draft model (`--trial-spec 2`, its rate kept as `drafter_tps`) and none (`--trial-spec 0`). It times
+  each on a load of its own and keeps the fastest only where it decodes faster than none by 10%. The
+  draft model goes on the device of a device expert cache and is charged there. Its context now counts
+  the buffer the target keeps of the input of the layers it reads (F32, `target_layers × n_embd ×
+  n_ctx`, the layer count read from its header), its blocks' KV and its compute. The width stays
+  `PlannerPolicy::draft_tokens` (3); a 3-against-5 side would cost a load per draft and is not timed. The
+  plan's own path has not run on hardware yet.
+- **A draft is priced at the cache it leaves, and armed at the width priced faster.** A verify reads the
+  union of its positions' experts, so a draft's gain is the cache's: +56% on Qwen3.6-35B on a 16 GB laptop
+  whose cache holds much of the model, +15% on Flash-Next there (hit 90.6% -> 84.9% at a draft of 3), +70%
+  on a 24 GB card with a 15 GB cache. The plan now replays the model's routing record as verifies
+  (`verify_trace`, per layer the union of `1 + draft` consecutive tokens' experts) and prices each draft at
+  each width (3, or 5, `PlannerPolicy::draft_tokens_wide`): the verify step at the device's rates, hits and
+  misses, the draft's own pass, and the tokens a verify yields at the acceptance its load measured
+  (`spec_accept`, `drafter_accept`, new in the record) or a prior of 60%. It arms the faster width, does
+  not time a draft priced inside the margin over none, and lets a measured rate override the price.
+  Without a record there is no price, and the coarse bound and the loads decide, as before, on the loads
+  the person makes anyway. A side that streams nothing now records its routing where the model has no record yet
+  (`record-unstreamed`, set by the plan; its documentation already said so, and no rule did): a model served
+  from a device cache on every load, like Flash-Next on the laptop, never got one, and was never priced.
+  It records only on a load that times nothing, so no measured rate carries the recording's barriers. The pairing
+  rule changed too: a drafter's `general.name` is whatever its conversion wrote (`Qwendflash` beside
+  `Qwen3.6 35B A3B`), so the server pairs by vocabulary, hidden width and target layers.
+- **A draft's bytes are charged on a card before its device expert cache is sized.** On a rented 24 GB card,
+  a 15.2-15.6 GB device cache left no room for a draft of 3, and the session ran out of device memory
+  reserving it. A draft opens after the fitter's placement, so it was in no ledger. Where the device's
+  memory is its own, the draft's weights (the head's block inside the file, now summed by the probe as
+  `mtp_block_bytes`, or a drafter's `draft_file_bytes`) and its context are charged against the cache. The
+  context is what the front-end states (`draft_context_bytes`), or else one block's KV and the target's
+  compute at the draft's width. A draft typed by hand shrinks the cache before it is sized. One the plan
+  arms takes its bytes from the cache, and is not armed where the rest would not hold a verify.
+  Unified-memory devices are unchanged. The head's charge also includes the rows of the target's hidden
+  states it reads, which llama.cpp keeps on the target's output device (`n_embd × (n_batch + 1)` F32,
+  128 MiB for Qwen3.6-35B at a 16k context). On a rented 16 GB card the plan armed the head beside a
+  9842 MiB cache that left none of them, and the decode aborted on the card. The head's context now
+  opens in the same ask as the target's, with the room for those rows checked beside it: a head that
+  does not fit makes the cache give a quarter, as the target's own buffers do, and at the floors the
+  open fails saying so. On that card `--mtp --draft 3`, with or without `--device-cache-mb 8192`,
+  failed to open the draft context beside a cache that had filled the card. The head's compute is
+  priced at least at two rows of logits per position (it came to ~8 MiB against 36-62 reserved), or
+  at what a load measured its context at on the device. What the device keeps after the session's
+  first context is freed (its allocation pool, ~300 MiB on that card) is measured, kept per model and
+  machine (`device_pool_residue_mb`), and left free beside the cache (`--device-cache-headroom-mb`,
+  set by the plan); the load that first measures it leaves it from its own cache.
+
+- **Tencent Hy4 Flash (`hy_v4_flash`) streams its experts.** llama.cpp moves to upstream `2d5b3dd`
+  (2026-11-25, 157 commits past `29b52d3`), which brings the architecture. Its routed experts run at
+  a latent width narrower than the model's, between a down and an up projection of the layer's own,
+  and are still 3-D tensors indexed by the expert count, so they are found and streamed as any split
+  layout is, with no rule naming the model. A fifth tiny model (`make-tiny-moe.py --arch
+  hy_v4_flash`: latent experts, hyper-connections, MLA with a pooled sparse-attention indexer,
+  sliding-window layers, a selection bias and an n-gram table) runs every byte-identity gate,
+  streaming, overlap, the expert cache, row-streamed tables and the prefill device included
+  ([which-models-stream.md](docs/which-models-stream.md)). No real Hy4 Flash file has been run.
+
+### Changed
+
+- **Smaller llama.cpp footprint for the device cache, the same behaviour.** The host address of device memory
+  the host writes in place is now a function a backend exports through its registry
+  (`ggml_backend_reg_get_proc_address`), not a new member of every ggml buffer interface: ggml's core headers
+  and the backends that have no such memory are untouched. The read-ahead builds no prediction where it fills
+  nothing ahead (a card with memory of its own), instead of paying the next router's product per layer for
+  statistics. The cache's lend flag for llama.cpp's own tools is gone (bmoe sets it directly).
+- **A request that samples is decoded with its sampling, without a draft** (from #734). Before, a session
+  that drafted decoded every request greedily and ignored the request's temperature, penalties and bias.
+  Now such a request turns speculation off for its conversation, as an image already did, until the next
+  new chat; a request that asks nothing of the kind still drafts ([mtp.md](docs/mtp.md)).
+- **The device answer check covers a device expert cache.** It was refused beside one; it now runs
+  once the cache is armed, so the device is checked computing the experts from it, and clears the
+  context's memory with its data afterwards.
+
+- **A tool call opened inside the reasoning is held to the tool grammar.** Upstream's grammar for a
+  template's tools is no longer lazy: it is on from the first token, over free text up to the call's
+  opening. Prose in the reasoning stays free; a call the model opens inside it, which the template's
+  parser already read as a call, must now name an offered tool with valid arguments, as on
+  llama.cpp's own server ([server-api.md](docs/server-api.md)).
 
 ### Fixed
+
+- **A long prompt no longer takes twice as long where `--auto` moved the expert cache onto a GPU that
+  shares the host's memory.** The rule that moves it compared the two sides on their decode alone. On a
+  16 GB laptop the cache decoded Qwen3.6-35B-A3B at ~24 tok/s against ~17 streamed, and computed a
+  1505-token prompt at 248-264 tok/s against 468-473 for 0.50.1's stream, so the first token of a long
+  prompt came twice as late. Every load now records the prompt rate of the side it ran
+  (`MeasuredKnobs::device_cache_prompt_tps`, `no_device_cache_prompt_tps`). Once both are known, a request's
+  time decides: its decoded tokens plus the prompt tokens this machine's requests bring, as the
+  `held-whole` rule already weighs them. Where only the cache's prompt is timed and the requests bring
+  prompts, the stream serves one load to time its own
+  ([measured-planning.md](docs/measured-planning.md)).
+- **A plan reads available memory once it has stopped coming back, and a model it streams where it
+  could have been held whole says why.** On a 31 GB laptop with integrated graphics, a published run
+  of 0.50.1 `--auto` held a 21 GB model whole on the GPU in six loads of eight (36.3 tok/s) and
+  streamed it in two (7.0 and 11.2 tok/s), holding 1 to 2.5 GiB the system could not take back where the other runs held 19. Same machine, model and
+  flags: the plan's one reading of available memory is the input that can move that far, and memory
+  a process that just ended (or a driver freeing a device's buffers) is still returning is not in
+  it. Before the probes, the plan now reads available memory every 150 ms while it still gains more
+  than the larger of 64 MiB and 0.5% of the machine, for at most 4 s, and logs the rise where there
+  was one; a settled machine pays one more reading. A streaming plan whose whole-model pass gave the
+  model to no device that shares this memory now carries a `held-whole off` line with the memory it
+  read, the streaming plan's ceiling, the reason, and the rates earlier loads measured on each side
+  ([hardware-planning.md](docs/hardware-planning.md)). The cause on that laptop is still to be
+  confirmed there.
+- **A load that drafts no longer records its rate for another decision across loads.** A drafting load's
+  tokens per second count the accepted drafts, and were recorded as the rate of whatever side the load
+  served: on a rented 24 GB card an n-gram load recorded 151.6 tok/s for the file's mapping against 105.3
+  for the experts' copy timed without drafts, and every load after turned the copy off and decoded
+  30-40% slower. A load that drafts (`--mtp`, `--ngram`, a draft model) now times only the draft's own
+  side (`--trial-spec`).
+- **A device cache size typed by hand under `--auto` opens.** On a machine whose GPU reads the host's own
+  memory, `--auto --device-cache-mb N` skipped the cache side altogether: the experts stayed streamed on the
+  cores, the devices were left out, and the load failed ("needs layers on a device"). The typed size now
+  asks for that side at that size, with every layer on the device as `--auto` places it, and is recorded as
+  the caller's (not timed as the plan's own). A size of 0 keeps the stream. Measured on a 16 GB laptop,
+  Qwen3.8-Flash-Next Q2_0: 3000 MiB decoded at 12.2 tok/s, where the plan priced 12.3.
+- **The experts' copy into a card's own host memory no longer flips from load to load.** With a device
+  expert cache, `--auto` chose whether the cache's misses upload from a copy of the experts in the card's
+  own host memory or from the file's mapping on one probe of each path. On a rented card shared with other
+  tenants that probe named the copy on one load and the mapping on the next. Without the copy, Flash-Next
+  decoded at 44 tok/s against 66 and prefilled a 4k prompt 30% slower. Now:
+  - the probe takes three rounds of each path in turns and keeps each one's median;
+  - the copy is the first side unless the mapping uploads faster by the margin;
+  - the loads time both sides (`MeasuredKnobs::staging_tps`, `no_staging_tps`, `--trial-expert-host-buffer`,
+    one side a load, after any other side being timed), and once both are timed the faster one serves,
+    whatever a probe reads.
+  On a card whose probe was stable the first side is the one it already chose.
+- **A model can be held whole on an integrated GPU using the memory the firmware reserved for it.**
+  On a machine whose integrated GPU has memory set aside before the system boots (a UMA frame
+  buffer, tens of GB on some APUs), `--auto` saw only the memory the system counts: a model larger
+  than that streamed from the drive and decoded on the CPU, while the GPU's own memory sat unused.
+  The hardware probe now reads the device's local heaps through its API (Vulkan, through the loader
+  the backend already loaded) and counts them as the device's own only where all of them fit in the
+  gap between the memory installed and the memory the system counts, and only in the whole buffers
+  the backend allocates there (a 1 GiB reserve split into heaps of 768 and 256 MiB takes none of
+  ggml's 1 GiB Vulkan buffers, measured: it stayed unused). Where the model moves whole
+  onto such a device (`held-whole`, `shared-device`), what lands in its own buffers there is no
+  longer charged to the host's pool. The installed size is read from the firmware's tables on
+  Windows and from its memory map on Linux (`/sys/firmware/memmap`, present on x86 and readable
+  without privileges); elsewhere, and on any machine where the gap does not establish it, plans are
+  unchanged. Where a stream's expert cache moves onto such a device (`shared_device_cache`), the cache
+  grows by that memory, the host's pool unchanged; it is not yet used for part of the layers (#763).
+  `--plan` prints the figure on the device's line.
+- **A model's `.knobs` file no longer keeps the lines of an earlier engine.** A plan only ever read
+  its own engine's line, so an upgrade changed nothing in the plan, but the old line stayed in the
+  file and read as if it were still in use (#759). Keeping a record now drops that machine's lines
+  from another engine.
 - **A client that leaves stops its turn, the prefill included** (#743). Once its turn ran, a client
   that left was noticed only by a write that failed: on a stream at the turn's first token, and
   without one never. A long prompt nobody would read was prefilled to its end (without streaming,
@@ -36,7 +354,55 @@ Semantic Versioning.
   `GenerateRequest::parallel_tool_calls` in the engine. The rendered prompt does not depend on it, so
   the KV prefix and the checkpoints stay valid ([server-api.md](docs/server-api.md)). By @pt7777 (#740).
 
+- **The CUDA pack runs on NVIDIA drivers older than its toolkit, from a GTX 900 to an H100**
+  (#694). ggml's default list ships Maxwell, Pascal, Volta, Turing, A100 and H100 as PTX only,
+  which the driver compiles when the module loads, and only a driver at least as new as the
+  toolkit can: R575 for the pack's CUDA 12.9. On Debian 13's R550 a Turing card's probe ended in
+  "PTX compiled with an unsupported toolchain" and the plan fell back on Vulkan without saying why;
+  the reporter's own build with CUDA 12.4 ran the card at 44.5 tok/s against 29.7 on Vulkan
+  (Qwen3.6-35B-A3B Q4_K_M). Each of those architectures now also ships as machine code, which any
+  CUDA 12 driver runs (R525 and later); the PTX stays
+  for cards newer than the list. The architectures are still ggml's: `scripts/check-gpu-targets.py --cuda-archs` derives the list
+  from the pinned ggml for the toolkit, the module build fails if ggml does not take it, and CI
+  fails on a list written by hand. The pack grows by that machine code. Not yet run
+  on a driver older than R575 ([backends.md](docs/backends.md#which-nvidia-drivers-the-cuda-pack-runs-on)).
+- **The CUDA pack runs a Tesla P100.** ggml's list has Pascal as sm_61, whose machine code does not
+  run on the P100's sm_60, so the card ran Maxwell's PTX: it needed R575, missed sm_60's FP16
+  instructions, and on a rented P100 the 0.43.1 pack's probe aborted and the plan ran on the host
+  only. sm_60 is now the one architecture shipped beyond ggml's list, as machine code, until CUDA 13
+  (which builds no Pascal); a source build for it ran Qwen3.6-35B-A3B Q4_K_M at 42-47 tok/s there.
+  Not yet run from the pack.
+- **`--predict-prefetch` and `--route-ahead` no longer switch themselves off on models whose router
+  adds a selection bias.** The predictors ranked experts on the router's raw scores, which is not the
+  order a router that adds a per-expert bias after its gating function sorts (DeepSeek V3's
+  `exp_probs_b`, used by 44 architectures in llama.cpp: DeepSeek, GLM, Kimi, MiniMax, LFM2 MoE,
+  Inkling 2, Hy4 and more), nor that of a router with a bias of its own on the logits (gpt-oss) or
+  of a model that adds its selection bias to the logits itself (Kolibri-1). Their own check then
+  read below its 98% bound and disarmed them after a few tokens: the answer was never wrong, the
+  feature simply stopped. They now read each bias, and the gating function between them, off the
+  graph's nodes that add them and rank as the router does: on Inkling 2 Mini the fresh-gate control
+  went from 84.4% to 99.8%. Routing that masks whole expert groups is still
+  ranked without the mask ([expert-prediction.md](docs/expert-prediction.md)). `--predict-log`'s
+  warning now uses the gate's 99% bound.
+- **A prefill device walks its dense slots in the order the graph finishes its layers.** The order
+  was read off the first node carrying each layer's index, while the slots are paced at each layer's
+  last node. A graph that computes a later layer's lookups ahead of everything (Hy4 Flash gathers its
+  n-gram rows before the token embeddings) put that layer first, and the first device prefill failed
+  its reservation. The order now follows each layer's last node ([seam.md](docs/seam.md)).
+
+### Removed
+
+- **The device cache's lookup inside the graph (the host call) is gone, with the CPU-miss threads and the
+  background admission that needed it.** `--device-cache-host-call`, `--device-cache-cpu-threads`,
+  `--device-cache-async-admit` and `--trial-host-call` are removed, and so is the plan's rule that timed the
+  host call across loads; `host_call_tps` and `no_host_call_tps` in a measured-knobs record from an earlier
+  build are read past. It gained 5-10% on most CUDA cards but lost 12% on one 24 GB card and 8% on a
+  unified-memory laptop, for about 560 lines in the llama.cpp fork branch and the only new ggml core op
+  (`GGML_OP_HOST_CALL`). Every lookup is the split per layer again, which already waited for its read-ahead:
+  the slot-read race the host call had is gone with it.
+
 ### Documentation
+
 - **The first GB10 run is published**
   ([bench-data](docs/bench-data/2026-11-29-gb10-strata/README.md)): the v0.51.0-exp.1 aarch64 CLI
   and CUDA pack against Strata 0.2.23 on one rented GB10 box (DGX Spark class, 128 GB shared memory),
@@ -68,6 +434,18 @@ Semantic Versioning.
   reads GGUF through `coli import` and measures the machine in `coli setup`. There is a new
   Qwen3.6-35B-A3B speed table, and a note on Basalt. [platforms.md](docs/platforms.md) and
   [examples/ios](examples/ios/README.md) are updated for 0.50.1 and the TestFlight beta.
+
+### Notes
+
+- Measured on a 16 GB laptop, `--auto`, greedy, two loads per build against 0.50.1: Qwen3.6-35B-A3B
+  Q4_K_M, Gemma 4 26B-A4B Q4_0 and OLMoE answer word for word the same, decode 20.7-21.1 tok/s
+  against 19.7-20.3, 20.0-20.4 against 19.1-19.7, and 107 against 104. Inkling 2 Mini answers
+  differently, as upstream changed its graph (the device prefill's check now agrees on 100% of the
+  top tokens, 97% before), at the same speed with the knobs held equal (8.1-8.3 tok/s against
+  7.1-8.4).
+- The Hexagon fork commit is still carried: upstream's buffer still flushes the session on every
+  write and tiles a weight only at graph time. Not yet run on a phone, on an NPU, or on a CUDA or
+  Vulkan card.
 
 ## [0.50.1] - 2026-11-25
 
