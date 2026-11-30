@@ -25,6 +25,7 @@ add_library(bmoe_core STATIC
     src/engine/knob_trial.cpp
     src/plan/measured_knobs.cpp
     src/plan/model_records.cpp
+    src/io/memory_settle.cpp
     src/engine/decide/prompt_split.cpp
     src/engine/decide/choice_scorer.cpp
     src/engine/decide/prefix_cache.cpp

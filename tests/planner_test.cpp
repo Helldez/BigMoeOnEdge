@@ -3880,6 +3880,24 @@ int main() {
             small.residency_budget = budget - 4 * GiB;
             check(streams(plan_run(base_cfg(), small, model, shared, PlanRequest{}, defaults)),
                   "streamed, the whole model past what the stream holds: streamed, and nothing else");
+            // ...and it says so: a load that streams where others held the model whole names the memory
+            // it read and what earlier loads here measured, so the input that moved can be told.
+            {
+                ModelProfile timed_small = model;
+                timed_small.knobs.set_device_answer("accel", 1);
+                timed_small.knobs.shared_device_tps = 40.0;
+                timed_small.knobs.no_shared_device_tps = 18.0;
+                const Plan sp = plan_run(base_cfg(), small, timed_small, shared, PlanRequest{}, defaults);
+                const Decision * off = find(sp, "held-whole");
+                check(streams(sp) && off && off->value == "off" &&
+                          off->reason.find(std::to_string(small.residency_budget >> 20) + " MiB available") !=
+                              std::string::npos &&
+                          off->reason.find("may hold") != std::string::npos &&
+                          off->reason.find("40.00 tok/s on the device against 18.00") != std::string::npos,
+                      "streamed, the whole model past what the stream holds: the plan says why, with the memory "
+                      "it read and the rates measured here",
+                      off ? off->reason : "no line");
+            }
             // The same machine with memory set aside for the device that the host never counted (a frame
             // buffer the firmware reserved): what the device keeps in its own buffers there is not taken
             // from the host's pool, so a model past what the stream holds can be held whole after all.
@@ -4925,6 +4943,20 @@ int main() {
                     check(dr.config.moe.expert_host_buffer == "discrete" && dr.config.trial.staging_side == -1,
                           "expert host buffer, a drafting load: the timed side served, nothing timed");
                 }
+                // A draft to time on the same load: the copy's side yields to the draft's, one side a load.
+                {
+                    ModelProfile headed = seen;
+                    headed.has_mtp = true;
+                    PlanRequest keep;
+                    keep.measure_knobs = true;
+                    const Plan both = plan_run(base_cfg(), hb, headed, half, keep, PlannerPolicy::defaults());
+                    check(both.config.trial.spec_side >= 0 && both.config.trial.staging_side == -1 &&
+                              validate(both.config).ok,
+                          "expert host buffer, a draft timed on this load: the copy's side waits",
+                          std::to_string(both.config.trial.spec_side) + " spec side, " +
+                              std::to_string(both.config.trial.staging_side) + " staging side; " +
+                              validate(both.config).error);
+                }
                 // The copy timed: the next load serves the mapping and times it.
                 const Plan second = staged_on(25.0, 66.0, 0.0);
                 check(second.config.moe.expert_host_buffer.empty() && second.config.trial.staging_side == 0 &&
@@ -5553,6 +5585,21 @@ int main() {
             check(!unlent.config.moe.device_cache_lend &&
                       unlent.config.graph_width() == unlent.config.fallback->graph_width(),
                   "shared cache: lending typed off keeps the stream's width");
+            // Memory the firmware set aside for the device, which the host never counted: the cache is a
+            // buffer of the device's own, so it grows by all of what is free there and the stream behind
+            // it keeps its own cache, the host's pool unchanged.
+            HardwareProfile reserved = uma;
+            reserved.devices[1].private_memory_total = reserved.devices[1].private_memory_free = 2 * GiB;
+            const Plan grown = plan_run(long_ctx, reserved, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            const Decision * dg = find(grown, "device-cache-mb");
+            check(grown.config.moe.device_cache_mb == on.config.moe.device_cache_mb + 2048 && grown.config.fallback &&
+                      grown.config.fallback->moe.cache_mb == on.config.fallback->moe.cache_mb,
+                  "shared cache, reserved memory: the device's cache grows by it, the stream behind keeps its own",
+                  std::to_string(grown.config.moe.device_cache_mb) + " vs " +
+                      std::to_string(on.config.moe.device_cache_mb));
+            check(dg && dg->reason.find("own memory beside it, which the host does not count") != std::string::npos,
+                  "shared cache, reserved memory: the plan says how much of the cache is the device's own",
+                  dg ? dg->reason : "no line");
         }
         // A size typed by hand asks for this side at that size; the placement is still the plan's. Skipping
         // the side left the stream on the cores beside a cache nothing could use, and the load failed.
@@ -5572,6 +5619,44 @@ int main() {
             const Plan none = plan_run(typed, uma, model, pl, sized, PlannerPolicy::defaults());
             check(none.config.moe.device_cache_mb == 0 && none.config.moe.enabled,
                   "shared cache, size typed 0: the stream stays");
+        }
+        // A request is its prompt too. Both decodes timed, the cache's faster: it serves while no prompt is
+        // timed. Once it served prompts here and the stream's prompt is not timed, the stream serves a load
+        // to time it; with both, a request's time decides: long prompts here go to the stream, whose prompt
+        // runs nearly twice as fast, and short ones to the cache's decode.
+        {
+            const auto on_cache = [](const Plan & p) {
+                return p.config.moe.device_cache_mb > 0 && !p.config.moe.enabled;
+            };
+            ModelProfile timed = model;
+            timed.knobs.device_cache_tps = 24.0;
+            timed.knobs.no_device_cache_tps = 17.0;
+            timed.knobs.mix_requests = 1000;
+            timed.knobs.mix_gen_tokens = 32.0;
+            timed.knobs.mix_wide_prompt_tokens = 1500.0;
+            const auto plan_with = [&](const ModelProfile & m) {
+                return plan_run(long_ctx, uma, m, pl, PlanRequest{}, PlannerPolicy::defaults());
+            };
+            check(on_cache(plan_with(timed)), "shared cache, prompts untimed: the faster decode serves");
+            timed.knobs.device_cache_prompt_tps = 255.0;
+            const Plan probe = plan_with(timed);
+            const Decision * dp = find(probe, "device-cache-mb");
+            check(!on_cache(probe) && probe.config.moe.enabled && dp &&
+                      dp->reason.find("the stream's prompt rate is not measured yet") != std::string::npos,
+                  "shared cache, the stream's prompt untimed where the requests bring prompts: the stream serves "
+                  "a load to time it",
+                  dp ? dp->reason : "no decision");
+            timed.knobs.no_device_cache_prompt_tps = 470.0;
+            const Plan long_prompts = plan_with(timed);
+            const Decision * dl = find(long_prompts, "device-cache-mb");
+            check(!on_cache(long_prompts) && dl && dl->reason.find("a request here is") != std::string::npos,
+                  "shared cache, long prompts here: the stream, whose prompt is faster, serves a request sooner",
+                  dl ? dl->reason : "no decision");
+            timed.knobs.mix_gen_tokens = 400.0;
+            timed.knobs.mix_wide_prompt_tokens = 40.0;
+            const Plan short_prompts = plan_with(timed);
+            check(on_cache(short_prompts), "shared cache, short prompts here: the cache's decode decides",
+                  find(short_prompts, "device-cache-mb") ? find(short_prompts, "device-cache-mb")->reason : "");
         }
     }
 

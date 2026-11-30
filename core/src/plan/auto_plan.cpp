@@ -13,6 +13,8 @@
 #include "bmoe/measured_knobs.h"
 #include "bmoe/version.h"
 #include "../metrics/memory_snapshot.h"
+#include "../io/memory_settle.h"
+#include "../io/platform_io.h"
 
 #include "../engine/llama_log.h"
 
@@ -21,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <thread>
 
 namespace bmoe {
 
@@ -287,6 +290,16 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
         ++step;
     };
 
+    // Every figure below is read once memory has stopped coming back (io/memory_settle.h): a plan made
+    // while a process that just ended, or a driver freeing a device's buffers, is still returning
+    // memory sizes the run to the part that has arrived.
+    const SettledReading avail = settle_available(
+        [] { return pio::mem_available_bytes(); },
+        [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }, pio::mem_total_bytes());
+    if (avail.settled > avail.first)
+        log_printf(LogLevel::Info, "plan: available memory rose from %llu to %llu MiB in %.1f s before the probes%s",
+                   (unsigned long long) (avail.first >> 20), (unsigned long long) (avail.settled >> 20),
+                   avail.waited_ms / 1000.0, avail.capped ? ", and was still rising" : "");
     detail::log_memory_snapshot("auto-probe-begin");
     starting(); // devices
     register_backends();
