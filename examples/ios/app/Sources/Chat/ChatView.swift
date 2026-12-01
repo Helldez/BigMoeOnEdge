@@ -2,7 +2,7 @@ import BmoeKit
 import PhotosUI
 import SwiftUI
 
-/// Chat (docs/screens.md, docs/chat.md): a conversation held by the server, plain chat on a phone,
+/// Chat (docs/screens.md, docs/agent.md): a conversation held by the server, plain chat on a phone,
 /// with its messages as the answer streams (the model's thinking folded above its answer, and the
 /// server's notices), and the composer under them.
 struct ChatView: View {

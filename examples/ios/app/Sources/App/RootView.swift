@@ -188,9 +188,10 @@ struct StatusLine: View {
     }
 
     /// The engine's own state calls for words, a download runs, or the context warning stands.
-    private var needed: Bool {
-        !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil || ctxWarning != nil
-    }
+    private var needed: Bool { stateLine || ctxWarning != nil }
+
+    /// The first row: the engine's words, an unseen answer's Stop, or a running download.
+    private var stateLine: Bool { !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil }
 
     /// The engine writes an answer this screen does not show.
     private var unseen: Bool { engine.generating && !(nav.screen == .chat && chat.running) }
@@ -207,7 +208,7 @@ struct StatusLine: View {
         let said = StatusWords.say(input)
         return VStack(alignment: .leading, spacing: Grid.s) {
             // A ready engine has no words to add: only the download or the warning brought the line.
-            if !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil {
+            if stateLine {
                 HStack(spacing: 10) {
                     if !engineFine || unseen {
                         VStack(alignment: .leading, spacing: 2) {
@@ -281,8 +282,8 @@ struct StatusLine: View {
 
 extension StatusWords.Input {
     /// The engine's state and the open conversation's, as the words are chosen from them (the web
-    /// UI's: an answer of the open conversation is what "working" means). The status line and the
-    /// welcome read the same.
+    /// UI's: an answer of the open conversation is what "working" means). The status line, while
+    /// the engine is not ready, and the welcome read the same.
     @MainActor
     static func of(engine: Engine, chat: ChatModel) -> StatusWords.Input {
         let last = chat.items.last

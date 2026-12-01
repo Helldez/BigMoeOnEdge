@@ -1,9 +1,8 @@
 package io.bigmoeonedge.app.chat
 
 /**
- * The welcome of an empty conversation: a few plain words on what the engine and the open
- * conversation are doing, so a person never needs a figure to know whether it is thinking, reading
- * part of the model from the disk, done, or stuck. The same rules as the web UI's chip
+ * The words of an empty conversation's welcome: what the engine is doing, so a person never needs a
+ * figure to know whether it is ready, loading or stuck. The same rules as the web UI's welcome chip
  * (ui/src/components/ChipBuddy.svelte); the words are [Words]'.
  */
 data class ConversationStatus(val text: String, val mood: Mood) {

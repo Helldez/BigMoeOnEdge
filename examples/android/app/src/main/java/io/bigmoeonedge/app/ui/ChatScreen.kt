@@ -83,7 +83,7 @@ data class ChatNav(
 )
 
 /**
- * The chat: the conversations (the server's, docs/chat.md; plain chat on a phone) in a drawer;
+ * The chat: the conversations (the server's, docs/agent.md; plain chat on a phone) in a drawer;
  * the open one in the middle as its messages; the composer at the bottom where a thumb reaches it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
