@@ -1223,8 +1223,8 @@ It is worth writing down that this is the second principle in two days to be ove
 measurement rather than by an argument — the lane tie-break was the first. Both were sound. Neither
 was true.
 
-The probe it lacked now exists, twice over: a GEMV sweep in the model's own format sets the count on
-a first load, and where a front-end keeps the verdict the first answer measures the class boundaries
+The probe it lacked now exists, twice over: a sweep on one real layer of the model (a GEMV in the
+model's own format where no layer can be read) sets the count on a first load, and where a front-end keeps the verdict the first answer measures the class boundaries
 against it on the model itself ([Lossless knobs measured on the first answer](#lossless-knobs-measured-on-the-first-answer)).
 
 ## Where a rule is still cruder than the fact it stands in for
@@ -1413,8 +1413,8 @@ largest layer, as many times, in its free memory) keeps the fitter's placement.
 The compute facts come from one real layer of the model (`core/src/plan/layer_probe.cpp`): the
 block's expert matrices as `mul_mat_id`, top-k per token, and its other matrices as matmuls, from
 the file's own bytes, on the host and on every device. A host and a device are always compared on the
-same experiment: the real layer where both ran it, the synthetic GEMV (which also sweeps the thread
-count) otherwise.
+same experiment: the real layer where both ran it, the synthetic GEMV otherwise. The host's thread
+count is swept on the real layer too, and on the GEMV only for a model whose layer cannot be read.
 
 ### A device expert cache warmed at load
 

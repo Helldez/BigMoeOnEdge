@@ -18,6 +18,13 @@ Semantic Versioning.
 
 ### Changed
 
+- **A first load's thread count is asked on the model's own layer** (#786). The plan swept the thread
+  counts on a synthetic matmul in the model's quantized format; the real-layer probe already reads one
+  layer of the model's experts and dense matrices, and now runs it one token wide at each count first,
+  on the bytes it holds, and the rest of it at the fastest. The synthetic sweep stays only for a model
+  whose layer cannot be read. On a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B the layer chose 8
+  threads, the count the knob trial then held; the plan's compute stage took 2.9 s against 2.0.
+
 - **The sides of the decisions fixed at load are one table, not five copies.** The device tier, the
   graph width, the shared-memory device, the experts' copy and the draft each kept a decode rate, a
   prompt rate and a failed-open count per side, and every place that wrote, read, merged, counted or

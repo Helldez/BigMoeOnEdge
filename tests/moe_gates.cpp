@@ -3030,9 +3030,17 @@ int main(int argc, char ** argv) {
         probe_device_costs(hw, mp);
         const double t_all = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         bool ok = hw.host_expert_gibs > 0.0 && hw.host_dense_gibs > 0.0 && hw.host_wide_matmul_gibs > 0.0;
-        std::printf("       G26 host: experts %.2f GiB/s, dense %.2f GiB/s, %u wide %.2f GiB/s (GEMV %.2f)\n",
+        // The host's thread count, asked on the layer itself: every rung of the ladder answered, and the
+        // count is one of them.
+        bool rung = false;
+        for (const HardwareProfile::ThreadRate & r : hw.thread_rates)
+            rung = rung || (r.threads == hw.best_threads && r.gibs > 0.0);
+        ok = ok && hw.best_threads_on_layer && rung;
+        std::printf("       G26 host: experts %.2f GiB/s, dense %.2f GiB/s, %u wide %.2f GiB/s (GEMV %.2f), %u threads "
+                    "of %zu rungs%s\n",
                     hw.host_expert_gibs, hw.host_dense_gibs, hw.wide_batch, hw.host_wide_matmul_gibs,
-                    hw.host_bandwidth_gibs);
+                    hw.host_bandwidth_gibs, hw.best_threads, hw.thread_rates.size(),
+                    hw.best_threads_on_layer ? " on the layer" : ", NOT on the layer");
         bool saw_rpc = rpc.empty();
         for (const ComputeDevice & d : hw.devices) {
             if (d.is_cpu) continue;

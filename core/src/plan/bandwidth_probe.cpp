@@ -81,17 +81,6 @@ ggml_type weight_type(const ModelProfile & model) {
     return ggml_blck_size(t) > 0 ? t : GGML_TYPE_F32;
 }
 
-// The thread counts worth trying. Powers of two up to the core count, plus the core count itself:
-// enough resolution to separate "half the cores" from "all of them", which is where the refuted
-// rule went wrong, without turning a probe into a benchmark.
-std::vector<int> thread_ladder(uint32_t n_cores) {
-    std::vector<int> out;
-    for (int t = 1; t <= (int) n_cores; t *= 2)
-        out.push_back(t);
-    if (n_cores > 0 && (out.empty() || out.back() != (int) n_cores)) out.push_back((int) n_cores);
-    return out;
-}
-
 // Deterministic bytes, with enough variation that a broken kernel cannot pass by returning a
 // constant. Deterministic matters: the agreement test compares devices against the CPU on the SAME
 // bytes, and data regenerated per device would compare two different questions.
@@ -285,6 +274,13 @@ void probe_bandwidth(HardwareProfile & hw, const ModelProfile & model) {
 
     const uint64_t needed = (uint64_t) probe.weight.size();
 
+    // The model's own layer first, where it can be read: it asks the host how many threads this model
+    // wants on its own kernels (hw.best_threads), and prices and judges every device on the model's
+    // matrices at both widths (layer_probe.cpp). What follows is the synthetic matmul in the model's
+    // format: the bandwidth figures the rules read, a device's agreement on one more matrix, and, for a
+    // model whose layer cannot be read, the thread count and the wide rates too.
+    const bool real_layer = detail::probe_real_layer(hw, model);
+
     // The CPU first and unconditionally: it is the reference every device is judged against, and a
     // comparison without it is not a comparison. Its own result defines correctness by definition.
     std::vector<float> reference;
@@ -300,26 +296,31 @@ void probe_bandwidth(HardwareProfile & hw, const ModelProfile & model) {
         d.host_ptr_verified = Tri::Yes; // it computes on host memory and nothing else
         hw.host_bandwidth_gibs = ref.gibs;
 
-        // How many threads this machine wants, asked rather than reasoned about. The same graph at
-        // each rung of the ladder; the rung with the highest rate wins, and ties go to the smaller
-        // count because threads are not free elsewhere. What this instrument sees is a memory-bound
-        // matmul, which is what a batch-1 decode mostly is — not the whole of it, and the plan says
-        // as much rather than presenting the number as a decode measurement.
-        double best_rate = 0.0;
-        uint32_t best_n = 0;
-        for (int t : thread_ladder(hw.n_cores)) {
-            const RunResult r = run_gemv(dev, probe, t, false);
-            if (r.ok) hw.thread_rates.push_back({(uint32_t) t, r.gibs});
-            if (r.ok && r.gibs > best_rate * 1.02) { // a rung has to beat the incumbent by more than noise
-                best_rate = r.gibs;
-                best_n = (uint32_t) t;
+        // The host's rate at the thread count the model's own layer chose. Where no layer could be
+        // read, the count is asked here instead, on the same graph at each rung of the ladder: the
+        // rung with the highest rate wins, and ties go to the smaller count because threads are not
+        // free elsewhere. What this instrument sees is a memory-bound matmul, which is what a batch-1
+        // decode mostly is, not the whole of it.
+        if (hw.best_threads > 0) {
+            const RunResult r = run_gemv(dev, probe, (int) hw.best_threads, false);
+            if (r.ok) hw.host_bandwidth_gibs = std::max(hw.host_bandwidth_gibs, r.gibs);
+        } else {
+            double best_rate = 0.0;
+            uint32_t best_n = 0;
+            for (int t : detail::thread_ladder(hw.n_cores)) {
+                const RunResult r = run_gemv(dev, probe, t, false);
+                if (r.ok) hw.thread_rates.push_back({(uint32_t) t, r.gibs});
+                if (r.ok && r.gibs > best_rate * 1.02) { // a rung has to beat the incumbent by more than noise
+                    best_rate = r.gibs;
+                    best_n = (uint32_t) t;
+                }
+            }
+            if (best_n > 0) {
+                hw.best_threads = best_n;
+                hw.host_bandwidth_gibs = std::max(hw.host_bandwidth_gibs, best_rate);
             }
         }
-        if (best_n > 0) {
-            hw.best_threads = best_n;
-            hw.host_bandwidth_gibs = std::max(hw.host_bandwidth_gibs, best_rate);
-            d.memory_bandwidth_gibs = hw.host_bandwidth_gibs;
-        }
+        d.memory_bandwidth_gibs = hw.host_bandwidth_gibs;
         break;
     }
 
@@ -339,7 +340,14 @@ void probe_bandwidth(HardwareProfile & hw, const ModelProfile & model) {
 
         // Correctness before speed. Without a reference nothing can be concluded, and an unproven
         // device stays Unknown rather than being credited with agreement it never demonstrated.
-        if (!reference.empty()) d.identity_ok = agrees(own.out, reference) ? Tri::Yes : Tri::No;
+        // The model's own layer judged it first: a disagreement here refuses it too, an agreement
+        // only says yes where the layer said nothing.
+        if (!reference.empty()) {
+            if (!agrees(own.out, reference))
+                d.identity_ok = Tri::No;
+            else if (d.identity_ok == Tri::Unknown)
+                d.identity_ok = Tri::Yes;
+        }
 
         // The advertisement is not the fact. A device that returns a host-pointer buffer and then
         // reads something else closes the door to streaming with no error anywhere, so the only
@@ -357,10 +365,9 @@ void probe_bandwidth(HardwareProfile & hw, const ModelProfile & model) {
     // there says nothing about here. A device that will not run the wide graph keeps its
     // unmeasured 0 and its Unknown, and no rule arms it.
     //
-    // The model's own layer answers this, at the prompt's own per-expert batch (layer_probe.cpp),
-    // and decides identity at decode width on its real kernels too. The synthetic matmul below is
-    // what a model whose layer cannot be read is measured with, as before.
-    const bool real_layer = detail::probe_real_layer(hw, model);
+    // The model's own layer answered this above, at the prompt's own per-expert batch, and decided
+    // identity at decode width on its real kernels too. The synthetic matmul below is what a model
+    // whose layer cannot be read is measured with, as before.
     Probe wide;
     if (!real_layer && build_probe(wide, probe.type, k_wide_rows, k_wide_batch)) {
         std::vector<float> wide_ref;

@@ -69,6 +69,14 @@ bool agrees(const std::vector<float> & a, const std::vector<float> & b, double b
     return num / den < bound;
 }
 
+std::vector<int> thread_ladder(uint32_t n_cores) {
+    std::vector<int> out;
+    for (int t = 1; t <= (int) n_cores; t *= 2)
+        out.push_back(t);
+    if (n_cores > 0 && (out.empty() || out.back() != (int) n_cores)) out.push_back((int) n_cores);
+    return out;
+}
+
 namespace {
 
 // The bytes a decode-width pass must read to come from memory rather than from a cache: past the
@@ -273,6 +281,7 @@ struct Part {
 struct LayerRun {
     bool ok = false;
     Part dec_e, dec_d, wide_e, wide_d;
+    int threads = 0; // the count it ran at, where a ladder chose it
 };
 
 double seconds_since(clock_t_::time_point t0) {
@@ -307,17 +316,22 @@ double time_graph(ggml_backend_t backend, ggml_cgraph * gf) {
     return reps > 0 && secs > 0.0 ? secs / reps : 0.0;
 }
 
-LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
+// `ladder`, where given, is tried first, one token wide on the bytes already uploaded: each count's
+// rate goes in `rungs`, and the fastest, beating the one before it by more than noise (ties to fewer
+// threads, which are not free elsewhere), is the count the rest runs at.
+LayerRun run_layer(ggml_backend_dev_t dev,
+                   const Layer & L,
+                   int n_threads,
+                   const std::vector<int> * ladder = nullptr,
+                   std::vector<HardwareProfile::ThreadRate> * rungs = nullptr) {
     LayerRun r;
     ggml_backend_t backend = detail::open_device(dev);
     if (!backend) return r;
-    if (n_threads > 0) {
-        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
-        auto set_threads =
-            reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads")
-                : nullptr;
-        if (set_threads) set_threads(backend, n_threads);
-    }
+    ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+    auto set_threads =
+        reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads")
+            : nullptr;
+    if (n_threads > 0 && set_threads) set_threads(backend, n_threads);
 
     const size_t n_ex = L.experts.size(), n_de = L.dense.size();
     const size_t n_nodes =
@@ -443,6 +457,22 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
                 ggml_backend_tensor_get(nodes[i].y, part.out[i].data(), 0, ggml_nbytes(nodes[i].y));
             }
         };
+        if (ladder && set_threads && g_dec_e) {
+            double best = 0.0;
+            for (int t : *ladder) {
+                set_threads(backend, t);
+                const double se = time_graph(backend, g_dec_e), sd = g_dec_d ? time_graph(backend, g_dec_d) : 0.0;
+                if (se <= 0.0 || (g_dec_d && sd <= 0.0)) continue;
+                const double gibs =
+                    (r.dec_e.applied + (g_dec_d ? r.dec_d.applied : 0.0)) / (se + sd) / (1024.0 * 1024.0 * 1024.0);
+                if (rungs) rungs->push_back({(uint32_t) t, gibs});
+                if (gibs > best * 1.02) { // a rung has to beat the incumbent by more than noise
+                    best = gibs;
+                    r.threads = t;
+                }
+            }
+            if (r.threads > 0) set_threads(backend, r.threads);
+        }
         run(g_dec_e, dec_e, r.dec_e);
         run(g_dec_d, dec_d, r.dec_d);
         run(g_wide_e, wide_e, r.wide_e);
@@ -629,8 +659,16 @@ bool probe_real_layer(HardwareProfile & hw, const ModelProfile & model) {
         if (d.is_cpu) host = &d;
     ggml_backend_dev_t host_dev = host ? ggml_backend_dev_by_name(host->name.c_str()) : nullptr;
     if (!host_dev) return false;
-    const LayerRun ref = run_layer(host_dev, L, (int) hw.best_threads);
+    // The host's thread count, on the layer's own bytes before anything else runs on them.
+    const std::vector<int> ladder = thread_ladder(hw.n_cores);
+    std::vector<HardwareProfile::ThreadRate> rungs;
+    const LayerRun ref = run_layer(host_dev, L, (int) hw.best_threads, ladder.empty() ? nullptr : &ladder, &rungs);
     if (!ref.ok || ref.dec_e.rate() <= 0.0 || ref.wide_e.rate() <= 0.0) return false;
+    if (ref.threads > 0) {
+        hw.best_threads = (uint32_t) ref.threads;
+        hw.best_threads_on_layer = true;
+        hw.thread_rates = std::move(rungs);
+    }
     if (ref.dec_e.unsupported > 0.0 || ref.wide_e.unsupported > 0.0) return false; // the reference runs all
 
     const double host_e = ref.dec_e.rate(), host_d = ref.dec_d.rate();

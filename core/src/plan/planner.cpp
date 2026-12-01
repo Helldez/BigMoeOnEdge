@@ -4444,10 +4444,15 @@ void choose_threads_unmeasured(Planning & s) {
     if (hw.best_threads > 0) {
         c.n_threads = (int) hw.best_threads;
         s.note("threads", u64s(hw.best_threads), Source::Measured,
-               u64s(hw.best_threads) + " threads: the fastest count measured on this model's format.",
-               "swept over the thread counts this machine has, on a matmul in this model's own quantized format, "
-               "which is the material that matters: a sweep in F32 can pick a count the quantized kernels are "
-               "much slower at");
+               u64s(hw.best_threads) + (hw.best_threads_on_layer
+                                            ? " threads: the fastest count measured on this model's own layer."
+                                            : " threads: the fastest count measured on this model's format."),
+               hw.best_threads_on_layer
+                   ? "swept over the thread counts this machine has, on one real layer of this model one token "
+                     "wide: its expert and dense matrices, in their own bytes, on the kernels a decode runs"
+                   : "swept over the thread counts this machine has, on a matmul in this model's own quantized "
+                     "format, which is the material that matters: a sweep in F32 can pick a count the quantized "
+                     "kernels are much slower at; this model's layer could not be read");
     } else if (hw.core_classes.size() > 1) {
         std::string shape;
         for (size_t k = 0; k < hw.core_classes.size(); ++k)
