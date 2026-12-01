@@ -399,6 +399,9 @@ struct HardwareProfile {
     // many threads a machine wants is a property of that machine, and the honest way to have it is
     // to ask the machine.
     uint32_t best_threads = 0;
+    // Whether it was asked on the model's own layer (layer_probe.cpp) rather than on the synthetic
+    // matmul in the model's format, which only a model whose layer cannot be read is swept on.
+    bool best_threads_on_layer = false;
 
     // Every rung of that sweep, at the rate it reached: the counts the machine was asked about and
     // its answer for each, empty when unmeasured. A count past `best_threads` whose rate is here was

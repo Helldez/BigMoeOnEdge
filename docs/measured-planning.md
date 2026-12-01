@@ -17,7 +17,8 @@ model's own tensors rather than on stand-ins.
 | What fits where (layers per device, context and compute reservations) | llama.cpp's capacity fitter, a `no_alloc` load of the real file | yes, sizes only |
 | `--io-threads`, `--no-odirect`, `--release-mmap` | the storage probe, reading the model file itself at its own expert slice size | yes |
 | Prefill device | one real layer of the model 512 tokens wide, the narrowest graph a plan computes a long prompt in (Step 3), then a short real prefill compared against the host at load | yes |
-| `--threads`, host and device bandwidth | a GEMV sweep on synthetic bytes encoded in the model's quant format; for `--threads`, once a front-end kept a verdict, the model's own decode on the first answer (Step 2) | format only; with a verdict, yes |
+| `--threads` | one real layer of the model one token wide, swept over the thread counts (a GEMV in the model's quant format only where the layer cannot be read); once a front-end kept a verdict, the model's own decode on the first answer (Step 2) | yes, its matmuls; with a verdict, its decode |
+| Host and device bandwidth | a GEMV on synthetic bytes encoded in the model's quant format | format only |
 | Host and device rate on the experts and on the dense matrices | one real layer of the model at one token (Step 3) | yes, its matmuls |
 | Cache size against resident dense groups | seconds saved per byte, with the hit rate read off the model's own routing record (Step 1), or on a first load credited **linearly** in the fraction of the expert set held | with a record, yes; on a first load, no: a coefficient |
 | Layers on a device for decode, beyond what the fitter placed for capacity | the fitter's split layers priced against the same layers on the host, on the measured crossing and dense rates, in the ranking (Step 3) | yes, its matmuls and the crossing |
@@ -219,9 +220,11 @@ output with the gates (`bmoe_moe_gates`), since every knob here is lossless.
   off and no record is byte for byte the plan before this step: the previous `planner` test's whole
   output (its checks and three printed rationales) is identical against this build, and the
   `planner` test asserts the overlap and thread decisions word for word.
-- **Not removed yet:** the synthetic thread sweep stays as a first load's count, the one the trial
-  starts from; it goes when every front-end ships with a verdict for every model it plans, as with
-  Step 1's linear credit. A device-side expert cache refuses overlap, so when one is armed neither
+- **A first load's count** (#786), the one the trial starts from, is swept on the model's own layer
+  one token wide (Step 3's probe, on the bytes it already holds, before the rest of it runs), and on
+  the synthetic GEMV only for a model whose layer cannot be read. On a 16 GB Apple-silicon laptop with
+  Qwen3.6-35B-A3B the layer chose 8 threads, the count the trial then held, and the compute stage of
+  the plan took 2.9 s against 2.0. A device-side expert cache refuses overlap, so when one is armed neither
   the trial nor a verdict may turn overlap on.
 
 Owed: the on-device runs this step is judged by, each a first load whose first answer measures and a
@@ -320,9 +323,10 @@ unchanged plan.
   widths, every fact is filled, the crossing reads 65 us on the integrated GPU and 28 us on loopback
   RPC, and the probe with the device costs takes about 7 s for the three backends in one process.
 
-**Not done.** The synthetic GEMV is not removed: the thread sweep runs on it, and `memory_bandwidth_gibs`
-and `host_bandwidth_gibs` keep its meaning for the rules that read a bandwidth (the shared-memory
-notes, the expert-compute note); Step 2 retires the sweep. "More" layers on a device than the fitter
+**Not done.** The synthetic GEMV is not removed: `memory_bandwidth_gibs` and `host_bandwidth_gibs`
+keep its meaning for the rules that read a bandwidth (the shared-memory notes, the expert-compute
+note), the host's taken at the thread count the layer chose. The thread sweep runs on the layer now,
+and on the GEMV only where no layer can be read. "More" layers on a device than the fitter
 placed is not chosen: the bytes the split layers free on the device would hold more whole layers, but
 sizing them needs the fitter's projection rather than a bound. Attention is not probed, as stated. The
 plan's predicted decode still prices the host's share only; the device side is in the `device-layers`
@@ -756,7 +760,8 @@ lost: no AMD discrete card has run here.
   lossless knobs, one real layer for devices. Each enters the existing ranking in its own unit.
 - **Tiers:** flash, RAM and device memory, each a cache for the one above it, the experts used most
   next to the fastest processor.
-- **Removed:** the linear hit credit and its coefficient, the synthetic thread sweep, the synthetic
+- **Removed:** the linear hit credit and its coefficient, the synthetic thread sweep (gone where the
+  model's layer can be read), the synthetic
   bandwidth GEMV and the separate prefill matmul probe (gone, Step 3, except for a file whose layer
   cannot be read), and the unpriced crossing term that kept devices out of decode (gone, Step 3).
 - **Remembered:** what was measured about this hardware and this model, never the free memory.

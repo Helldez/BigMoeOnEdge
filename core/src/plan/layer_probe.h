@@ -59,9 +59,17 @@ constexpr double k_max_nmse_device = 1e-3;
 constexpr double k_max_nmse_device_wide = 1e-2;
 bool agrees(const std::vector<float> & a, const std::vector<float> & b, double bound = k_max_nmse);
 
-// One real layer of the model, built from the file's own tensors and bytes, run on the host (at
-// hw.best_threads) and on every device probed here, at decode width and at prefill width: the
-// expert block and the dense matrices apart. Fills ComputeDevice::expert_gibs / dense_gibs /
+// The thread counts worth trying: powers of two up to the core count, plus the core count itself.
+// Enough resolution to separate "half the cores" from "all of them", which is where the refuted rule
+// went wrong, without turning a probe into a benchmark.
+std::vector<int> thread_ladder(uint32_t n_cores);
+
+// One real layer of the model, built from the file's own tensors and bytes, run on the host and on
+// every device probed here, at decode width and at prefill width: the
+// expert block and the dense matrices apart. The host runs it one token wide at every count of
+// thread_ladder first, on the same bytes, and the fastest sets hw.best_threads and hw.thread_rates:
+// how many threads this machine wants for this model, asked on the model's own kernels. The rest
+// runs at that count. Fills ComputeDevice::expert_gibs / dense_gibs /
 // wide_matmul_gibs / wide_identity_ok, the host's counterparts, and hw.wide_batch, and refuses a
 // device whose result disagrees with the host's at decode width (identity_ok = No). Returns false,
 // touching nothing, where no layer could be read (no file, not a MoE, an unreadable tensor): the
