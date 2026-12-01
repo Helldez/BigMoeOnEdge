@@ -3022,6 +3022,7 @@ int main(int argc, char ** argv) {
                 std::printf("[PASS] G26 per-layer dense bytes: one per layer, the largest the bound's\n");
             }
         }
+        probe_device_memory(hw); // the plan's order: the device opened and asked before the measures
         probe_device_support(hw, mp);
         const auto t0 = std::chrono::steady_clock::now();
         probe_bandwidth(hw, mp);

@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.51.1] - 2026-12-01
+
+### Fixed
+
+- **Android: no model loaded on a phone with an Adreno GPU (exit 139, "unexpected end of stream").**
+  0.51.0 asked each integrated device for its largest buffer while listing the devices, before any
+  of them was opened. OpenCL answers that from a context only opening the device creates, so the
+  server read a null pointer and ended a few seconds after it started. Listing the devices now reads
+  only what each one declares, and every question that needs the device (its own API's memory
+  answers, its largest buffer, its host buffer) is asked in one step, `probe_device_memory`, which
+  opens the device first and asks the same questions in the same order on every backend; in the
+  isolated probe child where there is one. A device that will not open, by returning nothing or by throwing, is marked unusable, and no later
+  probe asks it anything, in the child or in the process itself (iOS). The
+  facts line between the probe child and the plan is `v=4` and carries the device's private memory
+  (`priv=`, `privfree=`) ([field-reports.md](docs/field-reports.md),
+  [hardware-planning.md](docs/hardware-planning.md)).
+
 ## [0.51.0] - 2026-11-30
 
 Pre-release from `main`. It brings the experimental pre-release `v0.51.0-exp.1` (#741, #749, #751, #755,

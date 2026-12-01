@@ -43,7 +43,7 @@ if(TARGET bmoe-cli)
     set_tests_properties(non_ascii_install_path_setup PROPERTIES FIXTURES_SETUP non_ascii_bin)
     set_tests_properties(non_ascii_install_path_cleanup PROPERTIES FIXTURES_CLEANUP non_ascii_bin)
     set_tests_properties(non_ascii_install_path PROPERTIES FIXTURES_REQUIRED non_ascii_bin
-                         PASS_REGULAR_EXPRESSION "no such device to probe")
+                         PASS_REGULAR_EXPRESSION "device not found or would not open")
 endif()
 
 # Reasoning-parser wiring regression (issue #49). Needs no model — it drives the extracted

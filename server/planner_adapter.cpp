@@ -19,7 +19,7 @@ bool planner_available() {
 int run_device_probe_child(const std::string & model_path, const std::string & device) {
     std::string line;
     if (!probe_device_child(model_path.c_str(), device, line)) {
-        std::fprintf(stderr, "bmoe-server: no such device to probe: %s\n", device.c_str());
+        std::fprintf(stderr, "bmoe-server: device not found or would not open: %s\n", device.c_str());
         return 3;
     }
     std::printf("%s\n", line.c_str());

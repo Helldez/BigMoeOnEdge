@@ -84,6 +84,20 @@ leaving a model that fit the card decoding on the CPU. And its host
 only the context and compute reservations come from the fitter — the one thing it knows that the
 profile does not, and 605 MiB the earlier budget had overcommitted on the desktop.
 
+**Every backend goes through the same steps, in the same order.** Listing the devices
+(`probe_hardware`) reads only what each one declares (`ggml_backend_dev_get_props`): it opens nothing
+and asks no buffer type anything, because it runs in every process that looks at the machine, the
+server's included, outside the isolation below, and what is safe to ask a backend before it is opened
+differs from backend to backend. In 0.51.0 the largest-buffer question was asked there, and OpenCL
+answers it from a context that only opening the device creates: the server crashed on every Adreno
+phone. Everything that needs the device is in `probe_device_memory`, the first step of the device
+probes (in the isolated child where there is one): open the device, ask its own API the two memory
+questions (`native_memory`: whether its memory is the host's, and the heaps it calls its own; each
+backend's line answers both, `Unknown` or nothing where its API has no answer), then its buffer types
+(the largest buffer, the host buffer), then close it. A device that will not open (no backend, or
+a backend that throws) is unusable, and no probe after it asks it anything, whether the probes run
+in a child or in the process itself.
+
 The memory-topology fact can come directly from a device API, rather than from an allocation's
 effect on the host's available-memory counter. The Apple adapter reads `hasUnifiedMemory` from
 `MTLCreateSystemDefaultDevice()`, but applies the answer only to a ggml `MTL` device whose public
@@ -119,7 +133,7 @@ a few hundred MB to tens of GB on some APUs). The system never counts that memor
 an integrated device the Vulkan backend reports the sum of every heap the device can map, the host's
 among them, so the difference between that and anything the host reports is not the reserved part.
 The profile carries it as a fact of its own (`ComputeDevice::private_memory_total` / `_free`), from
-two readings: the device's local heaps through its own API (`native_device_local_memory`; Vulkan's
+two readings: the device's local heaps through its own API (`native_memory`; Vulkan's
 `DEVICE_LOCAL` heaps through the loader the backend already loaded, with the budget the driver
 states for what is free), and the memory installed as the firmware reports it
 (`HardwareProfile::memory_installed`: on Windows `GetPhysicallyInstalledSystemMemory`; on Linux the

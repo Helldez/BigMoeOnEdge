@@ -970,7 +970,7 @@ int main(int argc, char ** argv) {
     if (!probe_device.empty()) {
         std::string line;
         if (!probe_device_child(cfg.model_path.c_str(), probe_device, line)) {
-            std::fprintf(stderr, "bmoe: no such device to probe: %s\n", probe_device.c_str());
+            std::fprintf(stderr, "bmoe: device not found or would not open: %s\n", probe_device.c_str());
             return 3;
         }
         std::printf("%s\n", line.c_str());

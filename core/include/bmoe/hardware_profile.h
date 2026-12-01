@@ -82,7 +82,9 @@ struct ComputeDevice {
     // Set once this device's facts came from such a probe (or its failure): the probes that run in
     // this process then leave it alone, which is the whole point of having asked elsewhere.
     bool probed_out_of_process = false;
-    bool probe_here() const { return !probed_out_of_process; }
+    // Whether the probes of this process may ask this device anything: not one asked elsewhere, and
+    // not one found unusable, wherever that was found (a device that did not open here is No too).
+    bool probe_here() const { return !probed_out_of_process && usable != Tri::No; }
 
     // Whether this device's memory IS the host's — one physical pool, so moving a tensor onto it
     // frees nothing and the capacity tier is inert, leaving only bandwidth to win.
