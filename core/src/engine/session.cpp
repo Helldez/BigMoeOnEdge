@@ -3367,6 +3367,9 @@ struct Session::Impl::Turn {
 
     // ── decode ──
     std::string gen;
+    // `gen` with the id of each token it came from, the input the template's parser reads: its
+    // special markers are matched by id (chat_parse.h). Kept in step with `gen`.
+    common_chat_input gen_in;
     int n_gen = 0;
     double gen_seconds = 0.0;
     double last_compute_s = 0.0; // the last decode's compute, what the cache brake reads
@@ -3579,7 +3582,7 @@ struct Session::Impl::Turn {
             inputs.json_schema = req.json_schema;
             common_chat_params cp = common_chat_templates_apply(im.chat_tmpls.get(), inputs);
             prompt = cp.prompt.str();
-            parse_params = detail::build_parse_params(cp);
+            parse_params = detail::build_parse_params(cp, im.vocab);
             message_delimiters = cp.message_delimiters;
             message_delimiters.tokenize(im.vocab);
             // The request's own grammar stands for the template's: whole, from the answer's first
@@ -3703,7 +3706,8 @@ struct Session::Impl::Turn {
         if (prefilled_answer && msg.reasoning_content.find_first_not_of(" \t\r\n") == std::string::npos)
             msg.reasoning_content.clear();
     }
-    ShownView shown_view(const std::string & raw, bool partial) const {
+    ShownView shown_view(const common_chat_input & in, bool partial) const {
+        const std::string & raw = in.text;
         if (!chat_on) return {raw, ""};
         // A prefilled turn resumes mid-answer, and is read by the same parse: llama.cpp hands the
         // parser the prefill as the generation prompt (continue_final_message), so the turn header it
@@ -3711,7 +3715,7 @@ struct Session::Impl::Turn {
         // raw stream is the answer only where that close is an end-of-generation token; where it is
         // text (a block that ends with a marker the vocabulary does not stop on), it showed.
         try {
-            common_chat_msg msg = common_chat_parse(common_chat_input(raw), partial, parse_params);
+            common_chat_msg msg = common_chat_parse(in, partial, parse_params);
             forget_prefilled_reasoning(msg);
             if (prefilled_answer && !structured() && detail::parsed_nothing(msg) && !raw.empty() && !partial)
                 return {raw, ""};
@@ -4279,6 +4283,7 @@ struct Session::Impl::Turn {
             if (np < 0 && constrained()) delta = common_token_to_piece(im.vocab, out, true);
             const size_t before = gen.size();
             gen += delta;
+            if (!delta.empty()) gen_in.append(delta, out);
             // A stop ends the answer where it begins; text that may yet become one is not shown.
             size_t shown = gen.size();
             // dt:req.stop-text
@@ -4286,7 +4291,7 @@ struct Session::Impl::Turn {
                 // Only the answer is searched (AnswerStart): the parse that splits the reasoning off says
                 // where it begins, and is asked until it has begun.
                 if (!answer_start.open) {
-                    const ShownView sv = shown_view(gen, /*partial*/ true);
+                    const ShownView sv = shown_view(gen_in, /*partial*/ true);
                     answer_start.note(gen, !sv.content.empty() || sv.tool_calls.empty() ? sv.content : gen);
                 }
                 const size_t floor = answer_start.from;
@@ -4299,6 +4304,7 @@ struct Session::Impl::Turn {
                             break;
                         }
                     gen.resize(at);
+                    gen_in.truncate(at);
                     shown = at;
                     stop_hit = true;
                 } else if (answer_start.open) {
@@ -4323,7 +4329,7 @@ struct Session::Impl::Turn {
             // Only when someone will read it: the parser cannot resume, so this re-parses everything
             // generated so far on every token, and off the chat path it is a full copy of the same.
             if (req.render_text) {
-                ShownView sv = shown_view(shown == gen.size() ? gen : gen.substr(0, shown), /*partial*/ true);
+                ShownView sv = shown_view(shown == gen.size() ? gen_in : gen_in.substr(0, shown), /*partial*/ true);
                 m.text = std::move(sv.content);
                 m.reasoning = std::move(sv.reasoning);
                 m.tool_calls = std::move(sv.tool_calls);
@@ -4578,7 +4584,7 @@ struct Session::Impl::Turn {
         const bool complete = !res.cancelled && n_gen < n_predict;
         if (chat_on) {
             try {
-                final_msg = common_chat_parse(common_chat_input(gen), structured() && !complete, parse_params);
+                final_msg = common_chat_parse(gen_in, structured() && !complete, parse_params);
                 forget_prefilled_reasoning(final_msg);
                 final_parsed = true;
             } catch (const std::exception & e) {
