@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <chrono>
 #include <optional>
 #include <fstream>
 #include <sstream>
@@ -164,6 +165,36 @@ void run(const Fixture & fx) {
                   msg.tool_calls[0].arguments.find("calc.py") != std::string::npos && blank(msg.content),
               fx.name + ": the call is read back as a call, with nothing left in the answer (got " +
                   std::to_string(msg.tool_calls.size()) + " call(s), answer \"" + msg.content.substr(0, 60) + "\")");
+    }
+    // The template's tool grammar over that same turn, as the session runs it: armed from the
+    // generation prompt, every token of the call allowed and taken, still on at the end. Several
+    // templates turned their grammar from lazy to on-from-the-first-token in v0.51.0; a walk that
+    // refused the prompt or a token would switch it off for every tool turn, with a warning only.
+    for (const bool think : {false, true}) {
+        const std::string tag = fx.name + (think ? ", thinking" : ", no thinking");
+        ChatMessage reply = call;
+        if (think) reply.reasoning = "The user wants the file read.";
+        const Turn tt = model_turn(tmpls.get(), vocab, ask_file, tools, reply, think);
+        if (tt.text.find("calc.py") == std::string::npos || tt.cp.grammar.empty()) continue;
+        detail::ToolGrammar g;
+        std::string err;
+        const bool armed = g.init(tt.cp, vocab, err);
+        check(armed && g.active(), tag + ": the tool grammar arms" + (err.empty() ? "" : " (" + err + ")"));
+        if (!armed || !g.active()) continue;
+        size_t refused = std::string::npos, n = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (llama_token tok : tt.out.tokens) {
+            if (tok == LLAMA_TOKEN_NULL) continue;
+            if (refused == std::string::npos && !g.allows(tok)) refused = n;
+            g.accept(tok);
+            ++n;
+        }
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        check(refused == std::string::npos && g.active(),
+              tag + ": the grammar takes the template's own call, token by token" +
+                  (refused == std::string::npos ? "" : " (refused token " + std::to_string(refused) + ")"));
+        std::printf("  %s: %zu tokens through the grammar, %.0f us each%s\n", tag.c_str(), n, n ? us / n : 0.0,
+                    tt.cp.grammar_lazy ? " (lazy)" : " (on from the first token)");
     }
     llama_model_free(model);
 }
