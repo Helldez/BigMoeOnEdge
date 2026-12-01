@@ -25,7 +25,12 @@ Semantic Versioning.
   drawer, the system prompt and New chat, with no title. The phone apps' status line over every
   screen now shows only while there is something to know or act on (the engine unreachable,
   connecting, measuring, loading, failed or without a model, a download running, the context
-  warning), and nothing while a model is ready or writing; Stop stays in the composer. The welcome of
+  warning), and nothing while a model is ready or writing an answer the screen shows; Stop stays in
+  the composer. An answer the screen does not show (a network client's, or the open conversation's
+  while another screen is up) is said with Stop on every UI: before, only the iPhone app had that
+  Stop, and the web UI and the Android app had no way to end such an answer. The words while an
+  answer waits for its first one follow one order everywhere: the model loading, the message being
+  sent, the prompt being read, then Thinking. The welcome of
   an empty conversation keeps its logo and words.
 
 ## [0.51.0] - 2026-11-30

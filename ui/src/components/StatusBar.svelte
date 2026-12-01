@@ -1,8 +1,13 @@
 <script lang="ts">
   // What the engine's state asks a person to know, over every screen: an unreachable server, a load
-  // under way or failed, a context too small for the clients the server serves. The everyday state
-  // (the model, ready, generating, a download) lives in the sidebar's model card.
+  // under way or failed, a context too small for the clients the server serves, and an answer being
+  // written that this screen does not show (a network client's, or one away from its conversation),
+  // with Stop, the only way to end it from here. The everyday state (the model, ready, a download)
+  // lives in the sidebar's model card; an answer the composer shows has its Stop there.
   import Icon from './Icon.svelte';
+  import { api } from '../lib/api';
+  import { agent } from '../stores/agent.svelte';
+  import { router } from '../stores/router.svelte';
   import { contextAdvice, dismissContextWarning, dismissedContextWarning, warningText } from '../lib/context';
   import { href } from '../lib/route';
   import { server } from '../stores/server.svelte';
@@ -22,6 +27,18 @@
     return () => clearInterval(id);
   });
   let elapsed = $derived(server.loadBase ? Math.max(0, Math.round(server.loadBase.elapsed + (now - server.loadBase.at) / 1000)) : 0);
+  let unseen = $derived(!!info?.generating && !(router.route === 'chat' && (agent.running || agent.sending)));
+  let stopping = $state(false);
+  async function stop() {
+    stopping = true;
+    try {
+      await api.cancel();
+    } catch {
+      // The engine's next state says whether it stopped; a failed request leaves the notice as it was.
+    } finally {
+      stopping = false;
+    }
+  }
   function dismiss(key: string) {
     dismissContextWarning(key);
     dismissed = key;
@@ -43,6 +60,12 @@
     <p class="banner error">
       <Icon name="alert" size={16} /><span>{t('status.error.long')}{info.error ? `: ${info.error}` : ''}</span>
       <a class="button small" href={href('models')}>{t('status.error.next')}</a>
+    </p>
+  {/if}
+  {#if unseen}
+    <p class="banner info">
+      <span class="skeleton spin"></span><span class="grow">{t('status.generating')}</span>
+      <button type="button" class="button small" disabled={stopping} onclick={stop}>{t('composer.stop')}</button>
     </p>
   {/if}
   {#if ctx?.warn && ctx.dismissKey !== dismissed}

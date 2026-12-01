@@ -26,6 +26,7 @@
   let file = $derived(latestFile(agent.items));
   // The round runs and nothing of its answer shows yet: the place the answer will take says so.
   let waiting = $derived.by(() => {
+    if (agent.sending) return true;
     if (!agent.running || agent.current?.state === 'waiting') return false;
     const last = agent.items[agent.items.length - 1];
     if (!last) return true;

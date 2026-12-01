@@ -56,8 +56,11 @@ the desktop it is the model card at the foot of the sidebar (a dot and the state
 model's name, a running download; ready, "private, on this computer"; no figure), with a banner over the screen for what asks for attention: an unreachable server,
 a load under way (with its seconds, the only place a load is announced) or failed, the context
 warning below. On a phone app it is one line over the screen only while there is something to
-know or act on (the rows below); a model ready or writing an answer shows nothing there, and no
-line at the top of a conversation says what the engine does.
+know or act on (the rows below); a model ready shows nothing there, and no line at the top of a
+conversation says what the engine does. An answer being written that the screen shows has its Stop
+in the composer and nothing over the screen; one the screen does not show (a network client's, or
+the open conversation's while another screen is up) is said, with Stop, on every UI: the banner on
+the desktop, the line on a phone.
 
 | State | Shown as | What the UI offers |
 |---|---|---|
@@ -65,8 +68,9 @@ line at the top of a conversation says what the engine does.
 | `empty` | "No model loaded" | the way to Models |
 | any, a download running | "Downloading 42%" (or "2 downloads 42%"), beside the state | the way to Models |
 | `loading` | "Loading model…" (with auto-plan: "Planning, then loading…" where the UI can tell) | nothing; a load is not cancelled |
-| `ready` | the model's name, "ready" | everything |
-| `ready`, `generating` | the model's name, "generating" | Stop |
+| `ready` | desktop: the model's name, "ready"; phone: nothing | everything |
+| `ready`, `generating`, an answer the screen shows | desktop: the model's name, "generating"; phone: nothing | Stop, in the composer |
+| `ready`, `generating`, an answer the screen does not show | "Writing an answer" | Stop |
 | `error` | "Engine error", the message | the way to Models, to load again |
 
 A model that loaded with streaming off (a dense model, or a plan that declined) is marked as such

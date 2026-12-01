@@ -730,6 +730,8 @@ private fun readUpTo(input: InputStream, limit: Long): ByteArray {
  */
 @Composable
 private fun WaitingRow(sending: Boolean, prefill: Prefill?) {
+    val engine by Engine.state.collectAsStateWithLifecycle()
+    val loading = engine.info?.state.let { it == "loading" || it == "planning" }
     val reading = prefill?.reading == true
     var long by remember { mutableStateOf(false) }
     LaunchedEffect(reading) {
@@ -743,7 +745,10 @@ private fun WaitingRow(sending: Boolean, prefill: Prefill?) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         StatusLogo(ConversationStatus.Mood.BUSY, 28.dp)
         Column(Modifier.widthIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // One order on every UI: a model still loading, the message on its way, the prompt
+            // read, then the wait for the first word.
             val words = when {
+                loading -> Words.LOADING
                 sending -> Words.SENDING
                 reading -> if (long) Words.READING_LONG else Words.READING
                 else -> Words.THINKING

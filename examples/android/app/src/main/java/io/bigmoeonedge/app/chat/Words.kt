@@ -14,6 +14,7 @@ object Words {
     const val LOAD_ERROR = "The model did not load. See Models."
     const val DISK = "Reading part of the model from the disk…"
     const val WRITING = "Writing…"
+    const val WRITING_UNSEEN = "Writing an answer"
     const val THINKING = "Thinking…"
     const val SENDING = "Sending…"
     const val READING = "Reading your message…"

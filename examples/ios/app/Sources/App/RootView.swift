@@ -171,8 +171,11 @@ private struct ShellBar: ViewModifier {
 
 /// What the engine asks a person to know, over every screen (docs/screens.md, "The status line"):
 /// an engine unreachable, connecting, planning, loading, failed or without a model, a download
-/// under way, a context too small for the clients the server serves. Otherwise nothing: a model
-/// ready or writing is not a strip over the screen (the web UI's notices, one rule on every UI).
+/// under way, a context too small for the clients the server serves, and an answer the screen does
+/// not show (a network client's, or the open conversation's while another screen is up), with Stop,
+/// the only way to end it from there. Otherwise nothing: a model ready, or writing an answer the
+/// composer shows with its own Stop, is not a strip over the screen (the web UI's notices, one rule
+/// on every UI).
 struct StatusLine: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var chat: ChatModel
@@ -186,8 +189,11 @@ struct StatusLine: View {
 
     /// The engine's own state calls for words, a download runs, or the context warning stands.
     private var needed: Bool {
-        !engineFine || Library.downloadSummary(engine.downloads) != nil || ctxWarning != nil
+        !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil || ctxWarning != nil
     }
+
+    /// The engine writes an answer this screen does not show.
+    private var unseen: Bool { engine.generating && !(nav.screen == .chat && chat.running) }
 
     /// Reachable with a model ready: the state a person needs no words for.
     private var engineFine: Bool { engine.serverUp && engine.info?.state == .ready }
@@ -201,11 +207,11 @@ struct StatusLine: View {
         let said = StatusWords.say(input)
         return VStack(alignment: .leading, spacing: Grid.s) {
             // A ready engine has no words to add: only the download or the warning brought the line.
-            if !engineFine || Library.downloadSummary(engine.downloads) != nil {
+            if !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil {
                 HStack(spacing: 10) {
-                    if !engineFine {
+                    if !engineFine || unseen {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(said.text).font(.ui(14, weight: .semibold))
+                            Text(engineFine ? "Writing an answer" : said.text).font(.ui(14, weight: .semibold))
                                 .foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted).lineLimit(1)
                             if let detail { Text(detail).font(.ui(12)).foregroundStyle(Palette.muted).lineLimit(2) }
                         }
@@ -263,6 +269,8 @@ struct StatusLine: View {
     private var action: some View {
         if !engine.serverUp {
             Button("Start") { engine.start() }.buttonStyle(.appSecondary)
+        } else if unseen {
+            Button("Stop") { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
         } else if let s = engine.info?.state, s == .empty || s == .error, nav.screen != .models {
             Button("Models") { nav.open(.models) }.buttonStyle(.appSecondary)
         }

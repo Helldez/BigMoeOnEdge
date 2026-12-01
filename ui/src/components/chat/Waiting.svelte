@@ -30,7 +30,11 @@
   });
 
   let words = $derived.by(() => {
-    if (agent.route === 'local' && server.info?.state === 'loading') return t('buddy.loading');
+    // One order on every UI: a model still loading, the message on its way, the prompt read, then
+    // the wait for the first word.
+    const state = server.info?.state;
+    if (agent.route === 'local' && (state === 'loading' || state === 'planning')) return t('buddy.loading');
+    if (agent.sending) return t('waiting.sending');
     if (reading) return (now - since) / 1000 > LONG_READ_S ? t('waiting.readingLong') : t('waiting.reading');
     return t('buddy.thinking');
   });

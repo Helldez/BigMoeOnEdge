@@ -586,6 +586,8 @@ struct EditMessageSheet: View {
 /// figure: what a person needs on a long read is to see it move (the web UI's `Waiting`).
 private struct WaitingRow: View {
     let prefill: Prefill?
+    @EnvironmentObject private var engine: Engine
+    @EnvironmentObject private var chat: ChatModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var readingSince: Date?
 
@@ -621,7 +623,11 @@ private struct WaitingRow: View {
         .onChange(of: reading) { now in readingSince = now ? Date() : nil }
     }
 
+    /// One order on every UI: a model still loading, the message on its way, the prompt read, then
+    /// the wait for the first word.
     private func words(reading: Bool, now: Date) -> String {
+        if engine.loading { return "Loading the model…" }
+        if chat.sending { return "Sending…" }
         guard reading else { return "Thinking…" }
         if let since = readingSince, now.timeIntervalSince(since) > Prefill.longReadSeconds {
             return "Still reading: a long message takes a while…"

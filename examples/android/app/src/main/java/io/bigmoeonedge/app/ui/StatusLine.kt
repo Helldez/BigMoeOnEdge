@@ -12,6 +12,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.chat.Words
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.data.ModelDownloader
@@ -22,6 +23,7 @@ import io.bigmoeonedge.app.engine.contextWarning
 import io.bigmoeonedge.app.engine.openAppSettings
 import io.bigmoeonedge.app.engine.text
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.launch
 
 /**
  * The status line over every screen (docs/screens.md, "The status line"): what the engine asks a
@@ -29,13 +31,18 @@ import kotlinx.coroutines.flow.filterIsInstance
  * system denies it the network), the app's running downloads leading to Models, and, for a loaded
  * model whose context is below what a client of the server sends, while it serves the network, a
  * second line saying so with the setting that raises it (all of it the server's: `model.ctx_advice`),
- * until it is dismissed for that model and context. A model ready or writing shows nothing: it is
- * not a strip over the screen (the web UI's notices, one rule on every UI).
+ * until it is dismissed for that model and context. A model ready shows nothing, and so does one
+ * writing an answer the screen shows: it is not a strip over the screen (the web UI's notices, one
+ * rule on every UI). An answer the screen does not show (a network client's, or the open
+ * conversation's while another screen is up) is said with Stop, the only way to end it from there.
+ * `onChat`: the chat screen is the one up, where the composer has the open conversation's Stop.
  */
 @Composable
-fun EngineStatusLine(onOpenModels: () -> Unit, onOpenSetting: (String) -> Unit) {
+fun EngineStatusLine(onChat: Boolean, onOpenModels: () -> Unit, onOpenSetting: (String) -> Unit) {
     val engine by Engine.state.collectAsStateWithLifecycle()
+    val chat by Chat.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val info = engine.info
     var live by remember { mutableStateOf<Map<String, ModelDownloader.Progress>>(emptyMap()) }
     LaunchedEffect(Unit) {
@@ -54,6 +61,8 @@ fun EngineStatusLine(onOpenModels: () -> Unit, onOpenSetting: (String) -> Unit) 
         info.state == "loading" -> Words.LOADING to null
         info.state == "error" -> "Engine error: ${info.error.take(120)}" to toModels.copy(first = "Models")
         info.model == null -> Words.NO_MODEL to toModels
+        info.generating && !(onChat && (chat.running || chat.sending)) ->
+            Words.WRITING_UNSEEN to ("Stop" to { scope.launch { Engine.cancel() }; Unit })
         else -> null to null
     }
     if (text != null || downloads != null) Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
