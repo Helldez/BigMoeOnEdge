@@ -40,6 +40,7 @@
 
 #include "../io/platform_io.h"
 #include "../moe/tensor_names.h"
+#include "../moe/weight_matmul.h"
 
 #include "bmoe/log.h"
 #include "ggml-backend.h"
@@ -322,8 +323,9 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     const size_t n_ex = L.experts.size(), n_de = L.dense.size();
     const size_t n_nodes =
         (size_t) L.replicas_e * n_ex * (size_t) L.groups + n_ex + (size_t) L.replicas_d * n_de + n_de;
+    // Each node's product and input, and at most one weight scale (weight_matmul.h).
     const size_t n_tensors =
-        n_nodes * 2 + (size_t) L.replicas_e * n_ex + (size_t) L.replicas_d * n_de + (size_t) L.groups + 8;
+        n_nodes * 3 + (size_t) L.replicas_e * n_ex + (size_t) L.replicas_d * n_de + (size_t) L.groups + 8;
     ggml_init_params ip{};
     ip.mem_size = ggml_tensor_overhead() * n_tensors + ggml_graph_overhead_custom(graph_size(n_nodes), false) * 4;
     ip.no_alloc = true;
@@ -342,6 +344,7 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     std::vector<std::pair<ggml_tensor *, const Matrix *>> weights;
     std::vector<std::pair<ggml_tensor *, std::vector<float>>> inputs;
     std::vector<std::pair<ggml_tensor *, std::vector<int32_t>>> id_sets;
+    std::vector<ggml_tensor *> scales;
 
     // The routing: decode group g reads experts [g*k, g*k+k); a prefill token t reads k consecutive
     // experts from t*k on, round the held set, so every held expert gets the same batch.
@@ -378,10 +381,10 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
             ggml_tensor * w = ggml_new_tensor_3d(ctx, m.type, m.ne0, m.ne1, m.n_held);
             weights.emplace_back(w, &m);
             for (int64_t gi = 0; gi < L.groups; ++gi)
-                dec_e.push_back({ggml_mul_mat_id(ctx, w, xd, dec_ids[(size_t) gi]), rep == 0,
+                dec_e.push_back({weight_mul_mat_id(ctx, w, xd, dec_ids[(size_t) gi], &scales), rep == 0,
                                  (double) m.expert_bytes * (double) L.k});
             if (rep == 0)
-                wide_e.push_back({ggml_mul_mat_id(ctx, w, xw, wide_ids), true,
+                wide_e.push_back({weight_mul_mat_id(ctx, w, xw, wide_ids, &scales), true,
                                   (double) m.expert_bytes * (double) (L.k * L.wide_tokens)});
         }
     }
@@ -397,8 +400,9 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
         for (int rep = 0; rep < L.replicas_d; ++rep) {
             ggml_tensor * w = ggml_new_tensor_2d(ctx, m.type, m.ne0, m.ne1);
             weights.emplace_back(w, &m);
-            dec_d.push_back({ggml_mul_mat(ctx, w, xd), rep == 0, (double) m.bytes.size()});
-            if (rep == 0) wide_d.push_back({ggml_mul_mat(ctx, w, xw), true, (double) m.bytes.size() * k_wide_batch});
+            dec_d.push_back({weight_mul_mat(ctx, w, xd, &scales), rep == 0, (double) m.bytes.size()});
+            if (rep == 0)
+                wide_d.push_back({weight_mul_mat(ctx, w, xw, &scales), true, (double) m.bytes.size() * k_wide_batch});
         }
     }
 
@@ -432,6 +436,7 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
             ggml_backend_tensor_set(x.first, x.second.data(), 0, ggml_nbytes(x.first));
         for (auto & i : id_sets)
             ggml_backend_tensor_set(i.first, i.second.data(), 0, ggml_nbytes(i.first));
+        set_unit_scales(scales);
 
         const auto run = [&](ggml_cgraph * gf, std::vector<Node> & nodes, Part & part) {
             if (!gf) return;
