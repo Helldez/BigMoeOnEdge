@@ -274,10 +274,6 @@ bool AgentStore::upsert_item(const std::string & conversation, const json & item
         persist);
 }
 
-bool AgentStore::remove_item(const std::string & conversation, const std::string & item) {
-    return edit_conversation(conversation, [&](json & c) { erase_by_id(c["items"], item); });
-}
-
 json AgentStore::workspaces() const {
     std::lock_guard<std::mutex> lk(m_);
     return workspaces_;

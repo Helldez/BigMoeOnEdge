@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- **The welcome of an empty conversation says what the engine does, by one rule on every UI.** Since
+  the strip over a conversation went (0.51.1), the welcome was the only place its words were shown,
+  and it is shown only before the first message: the words for an answer being written, read from
+  the disk, answered, stopped or failed could no longer appear. They are gone from the web UI, the
+  Android app and the iPhone app alike, with the state each was computed from; the welcome says the
+  engine's state, and once a model can answer, that nothing leaves the device.
+- **Code nothing called any more is gone:** a page-cache reader (`read_through_cache`), a store call
+  that removed one item of a conversation, a provider-stream accessor, the router hook's by-name map
+  of weight leaves (the by-address list is what the dense policy reads), and ten UI strings.
+- **`chat_turn_parse` also walks each template's tool grammar** over the template's own tool call,
+  token by token, with thinking on and off: a grammar that refuses the prompt or a token switches
+  itself off for every tool turn with a warning only, which several templates risked when 0.51.0
+  turned their grammar from lazy to on from the first token.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added
