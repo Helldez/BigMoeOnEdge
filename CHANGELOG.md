@@ -9,7 +9,9 @@ Semantic Versioning.
 ### Fixed
 - **Gemma 4 answers no longer start with the template's markers.** Since 0.51.0 every Gemma 4
   answer began with `<|turn>model`, `<|channel>thought` and `<channel|>`, and with thinking on the
-  reasoning sat inside the answer. The llama.cpp bump of 0.51.0 (#738) made the chat parser match
+  reasoning sat inside the answer. By the code the same held for every template whose parser
+  matches a marker by id, Qwen 3.5 and 3.6 among them (a reasoning span left in the answer, a tool
+  call not read). The llama.cpp bump of 0.51.0 (#738) made the chat parser match
   a template's special markers by token id, and the engine handed it the output as text alone. The
   output is now parsed with the id of each token and the generation prompt tokenized, as llama.cpp's
   own chat session does. A new gate, `chat_turn_parse`, renders a turn and reads it back that way

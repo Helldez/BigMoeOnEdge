@@ -78,11 +78,17 @@ desktop app is not affected: it installs the pack itself.
   prompt are fine (the words after the markers are right).
 - **Cause.** The llama.cpp bump of 0.51.0 (#738) moved the chat parser to match a template's
   special markers by token id. The engine handed it the output as text alone, so Gemma 4's
-  parser matched nothing and the raw stream was shown. Templates whose parser matches text
-  (Qwen 3, Qwen 3.5) were not affected, which is why no test saw it.
+  parser matched nothing and the raw stream was shown. Every parser that matches a marker by id
+  read the same way: by the code, also Qwen 3.5 and 3.6 (their template takes the Qwen3-Coder
+  parser, whose `<think>`, `</think>` and `<tool_call>` are markers the model's vocabulary
+  declares), where a reasoning span would stay in the answer and a tool call would not be read.
+  Qwen 3's parser matches text and was not affected. No test saw it: the vocabulary files llama.cpp
+  vendors for Qwen do not carry those markers, so a test over them matches them as text.
 - **Fixed in** 0.51.1: the output is parsed with the id of each token, and the generation prompt
   tokenized, as llama.cpp's own chat session does. `chat_turn_parse` checks it for every family
-  llama.cpp vendors a template and vocabulary for ([seam.md](seam.md)).
+  llama.cpp vendors a template and vocabulary for; for a family whose vendored vocabulary lacks
+  its markers (Qwen 3.5) only a real model file passed to the gate checks the id path
+  ([seam.md](seam.md)).
 - **Workaround** on 0.51.0: 0.50.1.
 
 ### Linux, an NVIDIA card on an older driver: the plan runs on Vulkan, not CUDA (#694)
