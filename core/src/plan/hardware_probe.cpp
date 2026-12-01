@@ -6,6 +6,7 @@
 #include "../io/platform_io.h"
 #include "../engine/llama_log.h"
 #include "memory_topology.h"
+#include "open_device.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -406,10 +407,11 @@ void probe_device_memory(HardwareProfile & hw) {
         // 1. Open the device. Opening is the one step every backend defines as making the device
         // ready, so after it every question below is safe on every backend; without it, which ones
         // are depends on the backend. A device that will not open is one nothing can run on.
-        ggml_backend_t backend = ggml_backend_dev_init(dev, nullptr);
+        std::string why;
+        ggml_backend_t backend = detail::open_device(dev, &why);
         if (!backend) {
             d.usable = Tri::No;
-            d.unusable_reason = "its backend could not be opened";
+            d.unusable_reason = "its backend could not be opened (" + why + ")";
             continue;
         }
         const char * api = ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev));
@@ -490,7 +492,7 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
     }
     if (!ops.empty() && ops.size() == types.size()) {
         for (ComputeDevice & d : hw.devices) {
-            if (!d.is_cpu && !d.probe_here()) continue; // asked in another process
+            if (!d.is_cpu && !d.probe_here()) continue; // asked in another process, or unusable
             ggml_backend_dev_t dev = ggml_backend_dev_by_name(d.name.c_str());
             if (!dev) continue;
             bool all = true;

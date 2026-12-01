@@ -32,6 +32,7 @@
 
 #include "../io/platform_io.h"
 #include "layer_probe.h"
+#include "open_device.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -159,16 +160,8 @@ struct RunResult {
 RunResult run_gemv(ggml_backend_dev_t dev, const Probe & p, int n_threads, bool host_ptr_buffer) {
     RunResult r;
     if (!dev) return r;
-    // A registered device can still refuse to open, and some say so by throwing: an accelerator
-    // registers on any machine that has its driver and only opening a session finds hardware its
-    // kernels were not built for. That is "unmeasured" like any other failure here, and a probe
-    // must not be the thing that ends a plan.
-    ggml_backend_t backend = nullptr;
-    try {
-        backend = ggml_backend_dev_init(dev, nullptr);
-    } catch (const std::exception &) {
-        backend = nullptr;
-    }
+    // A device that did not open is "unmeasured" like any other failure here (detail::open_device).
+    ggml_backend_t backend = detail::open_device(dev);
     if (!backend) return r;
 
     // Ask the backend for its own thread setter rather than calling a CPU-specific function: it is

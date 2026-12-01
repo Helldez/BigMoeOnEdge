@@ -94,7 +94,9 @@ phone. Everything that needs the device is in `probe_device_memory`, the first s
 probes (in the isolated child where there is one): open the device, ask its own API the two memory
 questions (`native_memory`: whether its memory is the host's, and the heaps it calls its own; each
 backend's line answers both, `Unknown` or nothing where its API has no answer), then its buffer types
-(the largest buffer, the host buffer), then close it. A device that will not open is unusable.
+(the largest buffer, the host buffer), then close it. A device that will not open (no backend, or
+a backend that throws) is unusable, and no probe after it asks it anything, whether the probes run
+in a child or in the process itself.
 
 The memory-topology fact can come directly from a device API, rather than from an allocation's
 effect on the host's available-memory counter. The Apple adapter reads `hasUnifiedMemory` from

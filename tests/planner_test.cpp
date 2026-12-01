@@ -2956,6 +2956,13 @@ int main() {
         probe_devices_isolated(plain, nullptr);
         check(plain.devices[1].usable == Tri::Unknown && plain.devices[1].probe_here(),
               "isolated: without a runner nothing changes");
+
+        // Probed in this process and found unusable there (it did not open): no later probe here
+        // asks it anything either, the same as a device the child found unusable.
+        HardwareProfile closed = unified();
+        closed.devices[1].usable = Tri::No;
+        check(!closed.devices[1].probed_out_of_process && !closed.devices[1].probe_here(),
+              "in process: a device that did not open is asked nothing by the probes after it");
     }
 
     // ── every decision says itself in one line, on every machine ───────────────────────

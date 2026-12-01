@@ -15,7 +15,8 @@ Semantic Versioning.
   only what each one declares, and every question that needs the device (its own API's memory
   answers, its largest buffer, its host buffer) is asked in one step, `probe_device_memory`, which
   opens the device first and asks the same questions in the same order on every backend; in the
-  isolated probe child where there is one. A device that will not open is marked unusable. The
+  isolated probe child where there is one. A device that will not open, by returning nothing or by throwing, is marked unusable, and no later
+  probe asks it anything, in the child or in the process itself (iOS). The
   facts line between the probe child and the plan is `v=4` and carries the device's private memory
   (`priv=`, `privfree=`) ([field-reports.md](docs/field-reports.md),
   [hardware-planning.md](docs/hardware-planning.md)).

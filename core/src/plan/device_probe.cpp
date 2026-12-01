@@ -28,6 +28,7 @@
 
 #include "../io/platform_io.h"
 #include "memory_topology.h"
+#include "open_device.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -117,12 +118,7 @@ constexpr int k_reps_max = 100000;
 
 double measure_crossing(ggml_backend_dev_t dev, int64_t n_embd) {
     if (!dev || n_embd <= 0) return 0.0;
-    ggml_backend_t backend = nullptr;
-    try {
-        backend = ggml_backend_dev_init(dev, nullptr);
-    } catch (const std::exception &) {
-        backend = nullptr;
-    }
+    ggml_backend_t backend = detail::open_device(dev);
     if (!backend) return 0.0;
     double per_crossing = 0.0;
     ggml_init_params ip{};
@@ -192,7 +188,7 @@ double median_rate(std::vector<double> v) {
 // ordinary memory; 0 where the device has no such type.
 double measure_upload(ggml_backend_dev_t dev, uint64_t granule, bool from_host_buffer) {
     ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
-    ggml_backend_t backend = buft ? ggml_backend_dev_init(dev, nullptr) : nullptr;
+    ggml_backend_t backend = buft ? detail::open_device(dev) : nullptr;
     if (!backend) return 0.0;
     const uint64_t piece = std::clamp<uint64_t>(granule, 1ull << 16, k_upload_buffer);
     double gibs = 0.0;
@@ -250,8 +246,8 @@ constexpr int k_hop_layers = 16;
 double measure_host_hop(ggml_backend_dev_t dev, int64_t n_embd, int n_threads) {
     if (!dev || n_embd <= 0) return 0.0;
     ggml_backend_t gpu = nullptr, cpu = nullptr;
+    gpu = detail::open_device(dev);
     try {
-        gpu = ggml_backend_dev_init(dev, nullptr);
         cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
     } catch (const std::exception &) {
     }
