@@ -426,11 +426,24 @@ struct Session::Impl {
     bool place_prefill(bool on_device, bool hold_slots = false) {
         return prefill ? prefill->place(on_device, hold_slots) : false;
     }
+    // The width of the prompt pass computing now, left set by a throw from inside it and 0 otherwise:
+    // what tells a backend that failed under a prompt's graph (a lost device) from anything else a
+    // turn can throw, so only the first reaches the model's record (MeasuredKnobs::device_failed_width).
+    // A pass of a batch the API does not size is the context's width, the most it can be.
+    int prompt_pass_width = 0;
+    template <class F> int prompt_pass(llama_context * c, int n_tokens, F && compute) {
+        const int width = (int) llama_n_ubatch(c);
+        prompt_pass_width = n_tokens > 0 ? std::min(n_tokens, width) : width;
+        const int rc = compute();
+        prompt_pass_width = 0;
+        return rc;
+    }
     int decode_placed(llama_context * c, const llama_batch & b) {
-        return prefill ? prefill->decode(c, b) : llama_decode(c, b);
+        return prompt_pass(c, b.n_tokens, [&] { return prefill ? prefill->decode(c, b) : llama_decode(c, b); });
     }
     int decode_placed_ext(llama_context * c, llama_batch_ext * b) {
-        return prefill ? prefill->decode_ext(c, b) : llama_process(c, LLAMA_PROCESS_TYPE_DECODE, b);
+        return prompt_pass(
+            c, 0, [&] { return prefill ? prefill->decode_ext(c, b) : llama_process(c, LLAMA_PROCESS_TYPE_DECODE, b); });
     }
     // Every exit from a prefill (errors and cancellation included) leaves the weights on the host:
     // the next graph may be a decode, and the CPU cannot read a device buffer.
@@ -4729,6 +4742,7 @@ RunResult Session::generate(const GenerateRequest & req,
     // failed decode: the context is in an unknown state, so the turn fails the way a decode that
     // returned an error fails (RunError::Failed, not recoverable) and the caller closes the session.
     // dt:req.backend-failed
+    im.prompt_pass_width = 0;
     try {
         if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
         if (!turn.decode(on_token, sink)) return res;
@@ -4737,10 +4751,13 @@ RunResult Session::generate(const GenerateRequest & req,
         res.error_kind = RunError::Failed;
         res.error = std::string("the compute backend failed while computing this turn: ") + e.what();
         log_printf(LogLevel::Error, "%s", res.error.c_str());
-        // Where a device computes part of the graph, the width it was handed is kept for the next plan
-        // (MeasuredKnobs::device_failed_width), which halves it.
-        const int width = im.ctx ? (int) llama_n_ubatch(im.ctx.get()) : 0;
-        if (width > 0 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {
+        // Where the throw came from a prompt pass a device computed part of, that pass's width is kept for
+        // the next plan (MeasuredKnobs::device_failed_width), which halves it. Anything else (a decode
+        // step, a host allocation, an encoder) fails the turn and leaves the record alone: the width
+        // the plan narrows is the prompt's, and only a prompt pass can say it was too wide.
+        const int width = im.prompt_pass_width;
+        im.prompt_pass_width = 0;
+        if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {
             int & failed = im.trials.result.device_failed_width;
             failed = failed > 0 ? std::min(failed, width) : width;
             log_printf(LogLevel::Warn,

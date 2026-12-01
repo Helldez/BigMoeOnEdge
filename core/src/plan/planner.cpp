@@ -5842,6 +5842,10 @@ void cap_failed_width(Plan & p, const ModelProfile & model, const PlanRequest & 
     if (was <= cap) return;
     p.config.n_ubatch = cap;
     p.placement = p.placement.at_width((uint32_t) cap);
+    // A width trial was armed against the width the rules chose: neither of its sides runs now, and a
+    // load timed at the cap and filed under either would make its record say what it did not measure.
+    p.config.trial.width_side = -1;
+    p.config.trial.width_narrow = 0;
     for (auto it = p.decisions.begin(); it != p.decisions.end();)
         it = it->knob == "ubatch" ? p.decisions.erase(it) : it + 1;
     Decision d;

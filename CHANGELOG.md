@@ -22,9 +22,10 @@ Semantic Versioning.
     backend that throws from inside a decode was caught by nothing: the request ended with no answer,
     the server still counted the turn as running, and the next request ran on the same lost device. A
     throw while a model opened ended the process. Now the turn fails as a failed decode does and the
-    session is closed with the backend's message; a failed open is an error like any other. Where a
-    device computed part of the graph, the width is written to the model's record
-    (`device_failed_width`), and the next plan hands the device half of it and says why. A pass
+    session is closed with the backend's message; a failed open is an error like any other. Where the
+    failure came from a prompt pass a device computed part of, that pass's width is written to the
+    model's record (`device_failed_width`), and the next plan hands the device half of it and says
+    why; any other failure records nothing. A pass
     8192 tokens wide over a 32k context is a single attention dispatch of several TFLOP, which a
     driver's watchdog may end ([measured-planning.md](docs/measured-planning.md)).
   - **A load says where it is.** The weights' copy logs a line every tenth of it, with the time taken,

@@ -901,7 +901,7 @@ flowchart TD
   where a device computes part of the graph (layers on a device, a prefill device or a device expert
   cache) and the graph is wider than half that width → `ubatch` is half of it, a Measured decision that
   says so. The placement is taken at the narrower width (`Placement::at_width`): narrower only gives
-  compute buffers back.
+  compute buffers back. A width trial armed against the wider width is disarmed: neither side runs.
 - A `ubatch` typed by hand stands. Nothing recorded → nothing changes.
 
 #### `plan.unplannable` — Nothing to plan: unknown model, dense model, unknown memory
@@ -2363,13 +2363,15 @@ flowchart TD
 - parent: —
 - code: `core/src/engine/session.cpp` · `Session::generate`
 - condition: `} catch (const std::exception & e) {`
-- condition: `if (width > 0 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {`
+- condition: `if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {`
 - A backend that loses its device throws from inside `llama_decode` (ggml's Vulkan backend does on a
   device lost). Caught around the prefill and the decode → the turn fails as a failed decode does
   (`RunError::Failed`, not recoverable: `srv.chat.error` closes the session).
-- Where a device computes part of the graph → the graph's width is recorded
+- Where the throw came from a prompt pass (`Impl::prompt_pass`, around every prefill decode) and a
+  device computes part of the graph → that pass's width is recorded
   (`MeasuredKnobs::device_failed_width`, the narrowest of the record's), and `plan.failed-width`
-  halves it on the next plan.
+  halves it on the next plan. A throw from anything else (a decode step, a host allocation, an
+  encoder) fails the turn and records nothing.
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —

@@ -5938,7 +5938,7 @@ int main() {
             const Plan q = plan_run(base_cfg(), card, failed, busy, keep, PlannerPolicy::defaults());
             const Decision * d = find(q, "ubatch");
             check(w0 >= 2 && q.config.graph_width() == w0 / 2 && d && d->source == Source::Measured &&
-                      validate(q.config).ok,
+                      q.config.trial.width_side < 0 && q.config.trial.width_narrow == 0 && validate(q.config).ok,
                   "failed width: a device that failed at the plan's width is handed half of it",
                   std::to_string(w0) + " -> " + std::to_string(q.config.graph_width()));
             ModelProfile wider = no_head;
