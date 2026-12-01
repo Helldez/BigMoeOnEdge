@@ -3,6 +3,7 @@
   // editable and sent again from there; the model's as sanitised Markdown with its reasoning folded
   // above and the turn's figures under; a notice as a line that says why something did not happen.
   import Icon from '../Icon.svelte';
+  import { copyText } from '../../lib/clipboard';
   import Markdown from './Markdown.svelte';
   import LiveLine from './LiveLine.svelte';
   import TurnFigures from './TurnFigures.svelte';
@@ -18,7 +19,7 @@
 
   async function copy(text: string) {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       copied = true;
       setTimeout(() => (copied = false), 1500);
     } catch {

@@ -515,8 +515,8 @@ only that:
   and no notification of a run. The conversation list is by date, its rows marked while they are
   being answered or after an error.
 - **Messages as above.** The person's text with Copy and Edit and send again (on a long press),
-  the answer as Markdown with its reasoning folded above it, Copy under it and Answer again on the
-  last one, the server's notices, Stop, and the System prompt from the top bar (none under
+  the answer as Markdown with its reasoning folded above it, a Copy on each code block (above the
+  code, with its language), Copy under it and Answer again on the last one, the server's notices, Stop, and the System prompt from the top bar (none under
   `--chat-only`, and it says so). Choose from options stays, in the composer, and so does
   Image: the composer's + offers an image from the photos or the camera, disabled with the reason
   while the loaded model reads none, and a message shows the images it carried.
