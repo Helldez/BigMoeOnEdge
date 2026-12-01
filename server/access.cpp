@@ -84,7 +84,13 @@ AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & r)
     // lives, and a value this code does not know is no reason to let a request through.
     const bool fetched_from_elsewhere =
         !r.sec_fetch_site.empty() && r.sec_fetch_site != "same-origin" && r.sec_fetch_site != "none";
-    const bool foreign = r.has_origin ? policy.origins.count(r.origin) == 0 : fetched_from_elsewhere;
+    // A page whose origin is the address the request was sent to is this server's own UI, opened
+    // through whatever name or address reaches it: on a server bound beyond loopback that is the
+    // machine's name or LAN address, which no list made at launch can know. The host rule above
+    // already holds a loopback server to loopback names, so this admits no new name there; beyond
+    // loopback a rebinding page that matched it still meets the key.
+    const bool own_page = r.has_origin && !r.host.empty() && r.origin == "http://" + r.host;
+    const bool foreign = r.has_origin ? policy.origins.count(r.origin) == 0 && !own_page : fetched_from_elsewhere;
     if ((api || write) && foreign)
         return {403, "cross-origin request refused (start the server with --allow-origin to permit one)", ""};
 

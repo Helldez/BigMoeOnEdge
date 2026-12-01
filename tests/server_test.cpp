@@ -1510,6 +1510,32 @@ static void access_tests() {
         check(check_access(local, so).allowed(), "an Origin the server knows decides over Sec-Fetch-Site");
     }
     {
+        // The UI opened from another machine on the network (#783): its origin is the address the
+        // request was sent to, which is not one of the loopback origins known at launch.
+        AccessPolicy open = local;
+        open.loopback = false;
+        RequestFacts f = req("POST", "/v1/chat/completions");
+        f.content_type = "application/json";
+        f.host = "gandalf:8765";
+        f.has_origin = true;
+        f.origin = "http://gandalf:8765";
+        check(check_access(open, f).allowed(), "the UI opened through the server's network name is its own page");
+        f.host = "192.168.1.20:8765";
+        f.origin = "http://192.168.1.20:8765";
+        check(check_access(open, f).allowed(), "and through its LAN address");
+        f.origin = "http://192.168.1.20:5173";
+        check(check_access(open, f).status == 403, "another port on that address is still another origin");
+        f.origin = "https://192.168.1.20:8765";
+        check(check_access(open, f).status == 403, "and so is another scheme");
+        f.origin = "http://evil.example";
+        check(check_access(open, f).status == 403, "a foreign page is refused beyond loopback too");
+        RequestFacts l = req("GET", "/api/plan");
+        l.host = "127.0.0.1:8765";
+        l.has_origin = true;
+        l.origin = "http://127.0.0.1:9000";
+        check(check_access(local, l).status == 403, "a page on another local port is not this server's own");
+    }
+    {
         AccessPolicy keyed = local;
         keyed.api_key = "s3cret";
         RequestFacts f = req("GET", "/v1/models");

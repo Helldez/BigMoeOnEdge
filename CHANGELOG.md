@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+- **The web UI works on a server reached over the network** (#783). On a server bound beyond
+  loopback (`--host 0.0.0.0`, the service included), the UI opened from another machine through the
+  server's name or LAN address was refused by its own server on every request (`cross-origin request
+  refused`): only the loopback origins counted as its own, and `--allow-origin '*'` is not a wildcard.
+  A page whose origin is the address the request was sent to is now the server's own. A page on
+  another port or scheme is still refused, a loopback server still answers only to loopback names,
+  and beyond loopback the key still gates the API ([server-api.md](docs/server-api.md)). Reported by
+  @Shotgun167 on #472.
+
 ## [0.51.0] - 2026-11-30
 
 Pre-release from `main`. It brings the experimental pre-release `v0.51.0-exp.1` (#741, #749, #751, #755,

@@ -77,11 +77,14 @@ other software, or other people, on that machine or on a network it was told to 
 - On loopback it answers only to loopback host names, so a DNS-rebinding page cannot reach it
   through a name of its own.
 - A browser request to `/api/*` or `/v1/*` from anywhere but the UI's own page is refused with
-  `403`, whatever the method: one that carries an `Origin` other than the server's own, or, with no
+  `403`, whatever the method: one that carries an `Origin` other than the server's own (its loopback
+  origins, and the address the request was sent to, so the UI opened through the machine's name or
+  LAN address on a server bound beyond loopback is its own page), or, with no
   `Origin`, one the browser marks with any `Sec-Fetch-Site` but `same-origin` or `none` (the person
   typed the URL). `same-site` is refused too: another port on the same host is the same site, and
   that is exactly where a hostile local page is served from. No CORS header is ever sent.
-  `--allow-origin URL` admits one more origin, for a UI dev server.
+  `--allow-origin URL` admits one more origin, for a UI dev server: an exact origin, `*` is not a
+  wildcard.
 - A request to `/api/*` or `/v1/*` that is not a `GET` must declare `Content-Type:
   application/json` (any case, a `; charset=` parameter allowed), whether or not it has a body;
   anything else is refused with `415` before it reaches a handler. An HTML form cannot send that
