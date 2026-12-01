@@ -526,9 +526,18 @@ without a device of their own, an unchanged plan.
   the prior and the curve, never above the replay; an empty record leaves the plan as it is);
   record round-trip checks in the `knob_trial` test; gate G24d, a streamed decode with no trial whose
   answer is the resident one and whose record carries the decode's cost.
-- **Not done.** The read rate is not calibrated: the expert lane's price stays the storage probe's,
-  so where the flash waits are what the plan got wrong this does not correct it. A load that runs the
-  plan `bmoe-server` holds keeps that plan on `GET /api/plan` until the next measurement or load.
+- **The read rate** (#786). The same windows sum the flash reads' bytes and the time the lanes took
+  to read them: a token's read wait where reads are serial, and under overlap the lanes' busy time
+  over their count, which is at most the time they took, so the rate can only read high:
+  `decode_read_mibs`, at `decode_io_lanes` lanes, replaced whole with the decode's cost. The next plan on the same lane count scales the storage curve by the decode's
+  rate over the probe's (`StorageFacts::rate_scale`, `calibrate_read_rate`), so every flash price
+  (the ranking's expert lane, a side's streamed share, the device tiers' misses) reads what the
+  decode read beside its compute. Never above 1: a decode that read faster than the probe was served
+  from the system's file cache, which promises nothing for the next load. A `read-rate` decision
+  states both figures. Checked by planner checks (scaled, clamped, another lane count, the token's
+  predicted cost moving) and a record round trip; the on-device run is owed.
+- **Not done.** A load that runs the plan `bmoe-server` holds keeps that plan on `GET /api/plan`
+  until the next measurement or load.
 - **Status:** built, host-checked; the phone run that judges it is owed.
 
 **The request mix.** The same record also keeps how the machine is used, on every load and whatever

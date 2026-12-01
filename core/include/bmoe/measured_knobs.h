@@ -190,6 +190,13 @@ struct MeasuredKnobs {
     double decode_cache_mib = 0.0;
     int decode_gpu_layers = 0;
     int decode_device_cache_mb = 0;
+    // The flash reads of the same windows: MiB read per second the lanes spent reading them (under
+    // overlap, their busy time over the lane count, which can only make the rate read high), and the
+    // read lanes it ran (MoeStreamConfig::io_threads); 0 where not measured, as on a load that read
+    // nothing. The plan's flash price is the storage probe's rate on the model's own file, which a
+    // decode reading beside its compute may not reach (planner.cpp, calibrate_read_rate).
+    double decode_read_mibs = 0.0;
+    int decode_io_lanes = 0;
 
     // How this machine is used, recorded on every load that answered a request: what a trade between
     // the prompt and the answer is priced by (planner.cpp, fit_prefill_device). A prefill device whose

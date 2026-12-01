@@ -201,6 +201,44 @@ static const Decision * find(const Plan & p, const char * knob) {
 int main() {
     const ModelProfile model = moe_model();
 
+    // The flash rate a decode here read at (MeasuredKnobs::decode_read_mibs): every flash price reads it
+    // where it is slower than the probe's at the same lanes; never where it is faster (the file cache
+    // served it), nor where it was read on another lane count.
+    {
+        StorageFacts st = desktop_storage();
+        st.rate_scale = 0.5;
+        check(std::fabs(st.rate_at(576 * (uint32_t) KiB, 4) - 1200.0) < 1e-9 &&
+                  st.best_lanes(576 * (uint32_t) KiB) == desktop_storage().best_lanes(576 * (uint32_t) KiB),
+              "read rate: the scale moves every rate and no lane choice");
+        const auto plan_read = [&](double mibs, int lanes) {
+            ModelProfile m = model;
+            m.knobs.decode_read_mibs = mibs;
+            m.knobs.decode_io_lanes = lanes;
+            return plan_run(base_cfg(), desktop(), m, PlanRequest{});
+        };
+        const Plan slower = plan_read(1200.0, 4), faster = plan_read(3000.0, 4), other = plan_read(1200.0, 2);
+        const Decision * ds = find(slower, "read-rate");
+        check(ds && ds->value == "x0.50" && ds->source == Source::Measured, "read rate: a slower decode prices flash",
+              ds ? ds->value + ": " + ds->reason : "none");
+        const Decision * df = find(faster, "read-rate");
+        check(df && df->value == "probed" && df->source == Source::Derived,
+              "read rate: a decode faster than the probe leaves the probe's rate");
+        const Decision * dl = find(other, "read-rate");
+        check(dl && dl->value == "probed", "read rate: a decode on another lane count leaves the probe's rate");
+        check(!find(plan_run(base_cfg(), desktop(), model, PlanRequest{}), "read-rate"),
+              "read rate: nothing measured, nothing said");
+        int n = 0;
+        for (const Decision & d : slower.decisions)
+            n += d.knob == "read-rate";
+        check(n == 1, "read rate: said once");
+        const Plan probed = plan_run(base_cfg(), desktop(), model, PlanRequest{});
+        check(slower.allocation.seconds_per_token > probed.allocation.seconds_per_token &&
+                  std::fabs(faster.allocation.seconds_per_token - probed.allocation.seconds_per_token) < 1e-12,
+              "read rate: a slower decode's reads cost the token more, a faster one's nothing",
+              std::to_string(probed.allocation.seconds_per_token) + " -> " +
+                  std::to_string(slower.allocation.seconds_per_token));
+    }
+
     // The one rule every decision fixed at load settles by: the side in force holds inside the margin,
     // a failed side never takes over, a failed side in force gives way, and where both failed the side
     // in force stands.

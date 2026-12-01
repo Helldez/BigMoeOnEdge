@@ -398,6 +398,9 @@ struct Session::Impl {
         // The decode's own cost (MeasuredKnobs::decode_compute_s), timed on every load once the trial
         // is done: its windows run with every knob at its winner, and it switches nothing.
         std::unique_ptr<RateProbe> cost_probe;
+        // The flash reads of the cost probe's steps: the seconds a token waited on them and the bytes.
+        double cost_io_s = 0.0;
+        uint64_t cost_read_bytes = 0;
         MeasuredKnobs result;
         uint64_t lookups_seen = 0, hits_seen = 0; // the cache's counters at the last step
     } trials;
@@ -412,7 +415,7 @@ struct Session::Impl {
     bool apply_trial_arm(int arm);
     void set_decode_threads(int n);
     void trial_step(double seconds, int tokens);
-    void cost_step(double compute_seconds, int tokens);
+    void cost_step(double compute_seconds, int tokens, double io_seconds, uint64_t read_bytes);
     void pause_trial();
     void resume_trial();
     void snapshot_trial_counters();
@@ -2666,6 +2669,8 @@ void Session::Impl::arm_trials() {
         const bool device_cache = cfg.moe.device_cache_mb > 0;
         trials.cost_probe =
             std::make_unique<RateProbe>(!t.enabled() || device_cache, /*hits_visible*/ !device_cache, pol);
+        trials.cost_io_s = 0.0;
+        trials.cost_read_bytes = 0;
     }
     // The requests are recorded against the narrow width on every load whose plan has the width's
     // trade, a side timed or not (note_width_turn).
@@ -2978,9 +2983,11 @@ void Session::Impl::trial_step(double seconds, int tokens) {
 // A decode step once the trial is done, timed for the decode's own cost: its compute (the CSV's
 // compute_ms: the wall less the flash waits and the cache's management) and the cache's hits. The
 // result carries it with the configuration it ran under, for the next plan (MeasuredKnobs).
-void Session::Impl::cost_step(double compute_seconds, int tokens) {
+void Session::Impl::cost_step(double compute_seconds, int tokens, double io_seconds, uint64_t read_bytes) {
     RateProbe * r = trials.cost_probe.get();
     if (!r || r->done()) return;
+    trials.cost_io_s += io_seconds;
+    trials.cost_read_bytes += read_bytes;
     uint64_t lookups = 0, hits = 0;
     if (cfg.moe.enabled) {
         const uint64_t l0 = trials.lookups_seen, h0 = trials.hits_seen;
@@ -2999,6 +3006,16 @@ void Session::Impl::cost_step(double compute_seconds, int tokens) {
     k.decode_cache_mib = cfg.moe.enabled ? (double) source.cache_budget() / (1024.0 * 1024.0) : 0.0;
     k.decode_gpu_layers = cfg.n_gpu_layers;
     k.decode_device_cache_mb = cfg.moe.device_cache_mb;
+    // The reads' rate: the bytes over the time the lanes took to read them. Serially a token's read time
+    // is the wait the lanes read in together; under overlap it is each lane's busy time summed, so over
+    // the lane count it is at most the time they took, and the rate at least what they delivered: never
+    // under the truth, which the plan only ever lowers a rate to (calibrate_read_rate).
+    const int lanes = std::max(1, std::min(MoeStreamConfig::io_threads_max, cfg.moe.io_threads));
+    const double read_s = source.overlap() ? trials.cost_io_s / (double) lanes : trials.cost_io_s;
+    k.decode_read_mibs = cfg.moe.enabled && read_s > 0.0 && trials.cost_read_bytes > 0
+                             ? (double) trials.cost_read_bytes / (1024.0 * 1024.0) / read_s
+                             : 0.0;
+    k.decode_io_lanes = k.decode_read_mibs > 0.0 ? lanes : 0;
     if (k.decode_hit >= 0.0)
         log_printf(LogLevel::Info,
                    "decode cost: %.1f ms/token of compute at %d thread(s), %.0f%% cache hits at %.0f MiB, the median "
@@ -3007,6 +3024,9 @@ void Session::Impl::cost_step(double compute_seconds, int tokens) {
     else
         log_printf(LogLevel::Info, "decode cost: %.1f ms/token of compute at %d thread(s), the median of %d windows",
                    1e3 * k.decode_compute_s, k.decode_threads, r->windows());
+    if (k.decode_read_mibs > 0.0)
+        log_printf(LogLevel::Info, "decode cost: flash read at %.1f MiB/s on %d lane(s), %.1f MiB over the same steps",
+                   k.decode_read_mibs, k.decode_io_lanes, (double) trials.cost_read_bytes / (1024.0 * 1024.0));
 }
 
 // A stage's verdict: the winner is applied and stays, the result records it, and the next knob
@@ -3417,6 +3437,8 @@ struct Session::Impl::Turn {
     int n_gen = 0;
     double gen_seconds = 0.0;
     double last_compute_s = 0.0; // the last decode's compute, what the cache brake reads
+    double last_io_s = 0.0;      // and its flash reads: the seconds read, and the bytes
+    uint64_t last_read_bytes = 0;
     GenTally tally;
     long long prev_spec_bytes = 0, prev_spec_experts = 0, prev_spec_useful = 0;
     long long prev_cache_lookups = 0, prev_cache_hits = 0; // at the start of the decode
@@ -4381,6 +4403,8 @@ struct Session::Impl::Turn {
             if (e == 0) {
                 tally.record(m, wall, s.f1 - s.f0, s.c1 - s.c0, im.turn, moe.enabled ? &st : nullptr);
                 last_compute_s = m.compute_ms / 1000.0;
+                last_io_s = m.io_ms / 1000.0;
+                last_read_bytes = m.read_bytes;
             } else
                 tally.record(m, 0.0, 0, 0.0, im.turn, moe.enabled ? &st : nullptr);
             if (req.n_probs > 0 && e < confirmed_probs.size()) {
@@ -4469,7 +4493,7 @@ struct Session::Impl::Turn {
                 const double step_s = secs(s.s0, s.s1) + s.draft_s;
                 trial_guarded([&] { im.trial_step(step_s, (int) confirmed.size()); });
             } else {
-                im.cost_step(last_compute_s, (int) confirmed.size());
+                im.cost_step(last_compute_s, (int) confirmed.size(), last_io_s, last_read_bytes);
             }
 
             if (constrained() && im.cancelled()) {

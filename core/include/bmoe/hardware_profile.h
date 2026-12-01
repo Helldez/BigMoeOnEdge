@@ -306,9 +306,16 @@ struct StorageFacts {
     // rationale say so instead of printing three digits it cannot stand behind.
     double rate_spread = 0.0;
 
+    // What this model's own decode read on a load here, as a share of the curve's rate at the same
+    // slice and lane count; 1 where nothing was measured, never above 1 (calibrate_read_rate in
+    // planner.cpp). The probe reads the file alone, and a decode reads it beside the compute, whose
+    // contention for the memory and the cores the probe never sees. Every rate the curve answers
+    // with is scaled by it, so the lane count it picks is the same.
+    double rate_scale = 1.0;
+
     // Best measured rate at or near `request_bytes` for `lanes`, or 0 when the curve says nothing
-    // about that point. Nearest-sample lookup on purpose: interpolating a curve whose whole shape
-    // is a latency floor would invent throughput between the samples.
+    // about that point, times `rate_scale`. Nearest-sample lookup on purpose: interpolating a curve
+    // whose whole shape is a latency floor would invent throughput between the samples.
     double rate_at(uint32_t request_bytes, uint32_t lanes) const;
 
     // The largest lane count whose measured rate at `request_bytes` is within `lane_tie_fraction`
