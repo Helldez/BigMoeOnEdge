@@ -2817,6 +2817,8 @@ int main() {
         src.upload_host_buffer_gibs = 25.5;
         src.expert_gibs = 12.5;
         src.dense_gibs = 33.25;
+        src.private_memory_total = 1ull << 30;
+        src.private_memory_free = 768ull << 20;
         ComputeDevice dst;
         dst.name = "accel";
         const std::string line = device_facts_to_text(src);
@@ -2827,7 +2829,8 @@ int main() {
                   dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 && dst.graph_splits == 96 &&
                   dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
-                  dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25,
+                  dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
+                  dst.private_memory_free == (768ull << 20),
               "isolated: and every one of them is what was sent");
         // A line cut short - a child that died while printing - is applied not at all.
         ComputeDevice untouched;
@@ -2836,7 +2839,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=3"), 3, "v=2");
+        old_line.replace(old_line.find("v=4"), 3, "v=3");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");

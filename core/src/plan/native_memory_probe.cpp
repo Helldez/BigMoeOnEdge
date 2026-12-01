@@ -4,25 +4,22 @@
 
 namespace bmoe::detail {
 
-// One line per API whose ggml backend reports every device as GPU, compiled where that API is.
-// A backend that reports IGPU for an integrated device (Vulkan, CUDA, SYCL) needs no line: its
-// device type already says it.
-Tri native_memory_sharing(const char * backend, const char * description) {
-    if (!backend || !description || !*description) return Tri::Unknown;
+// One line per API, compiled where that API is, and each line answers both questions: a backend
+// without a line answers nothing to either, which leaves its device the host's memory, measured in
+// probe_device_costs. An API that has no answer to one of them says so in its line.
+NativeMemory native_memory(const char * backend, const char * description) {
+    if (!backend || !description || !*description) return {};
 #if defined(BMOE_HAVE_METAL_MEMORY_PROBE)
-    if (std::strcmp(backend, "MTL") == 0) return metal_memory_sharing(description);
+    // Metal's heaps are the unified pool itself: nothing besides the host's to report.
+    if (std::strcmp(backend, "MTL") == 0) return {metal_memory_sharing(description), {}};
 #endif
 #if defined(BMOE_HAVE_OPENCL_MEMORY_PROBE)
-    if (std::strcmp(backend, "OpenCL") == 0) return opencl_memory_sharing(description);
+    // OpenCL reports one global memory size, with no split between the device's own and the host's.
+    if (std::strcmp(backend, "OpenCL") == 0) return {opencl_memory_sharing(description), {}};
 #endif
-    return Tri::Unknown;
-}
-
-// One line per API that reports a device's heaps. A backend without one leaves the device the host's.
-DeviceLocalMemory native_device_local_memory(const char * backend, const char * description) {
-    if (!backend || !description || !*description) return {};
 #if defined(BMOE_HAVE_VULKAN_MEMORY_PROBE)
-    if (std::strcmp(backend, "Vulkan") == 0) return vulkan_device_local_memory(description);
+    // Vulkan's device type already says integrated (IGPU), so sharing is left to it.
+    if (std::strcmp(backend, "Vulkan") == 0) return {Tri::Unknown, vulkan_device_local_memory(description)};
 #endif
     return {};
 }

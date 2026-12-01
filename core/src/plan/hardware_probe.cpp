@@ -134,6 +134,13 @@ void probe_core_classes(HardwareProfile & h) {
 #endif
 }
 
+// Lists the devices from what each one declares (ggml_backend_dev_get_props) and nothing else: no
+// device is opened here, and no buffer type is asked anything. This runs in every process that
+// looks at the machine, the server's included, outside the isolation that protects the plan from a
+// driver that ends its process; and a backend's buffer type is not safe to ask before the backend
+// is opened on every backend (OpenCL's max size read a context that only opening creates, and
+// killed the server on Adreno phones). Every question that needs the device is in
+// probe_device_memory, asked the same way of every backend.
 void probe_devices(HardwareProfile & h) {
     // Nothing is registered before llama_backend_init(); an empty list here simply means the caller
     // probed early, and every rule that reads devices treats it as "no device-local memory".
@@ -168,40 +175,15 @@ void probe_devices(HardwareProfile & h) {
             // claiming shared memory - a claim worth believing, because believing it errs safe.
             // `TYPE_GPU` is not the opposite claim: Metal reports it on unified-memory hardware, so
             // taking it as evidence of separate memory is how one physical pool gets counted twice.
-            // Native topology can settle it below; otherwise it stays Unknown - read as shared -
-            // until probe_device_costs allocates on the device and watches what the host loses.
+            // The driver's own answers and the buffer questions come later, once the device is open
+            // (probe_device_memory); until then it stays Unknown - read as shared.
             if (d.is_cpu || props.type == GGML_BACKEND_DEVICE_TYPE_IGPU) d.shares_host_memory = Tri::Yes;
-            // A backend that reports TYPE_GPU for every device (Metal on unified memory, OpenCL on an
-            // integrated GPU) is asked through its own API, which the driver answers as a fixed
-            // property; the allocation delta in probe_device_costs stays for whatever neither tells.
-            if (!d.is_cpu)
-                d.shares_host_memory = detail::refine_memory_sharing(
-                    d.shares_host_memory, detail::native_memory_sharing(ggml_backend_reg_name(reg), props.description));
-            // A device that reads the host's memory may hold memory besides it that the host never
-            // counted. ggml's own figure cannot say: for an integrated device a backend may sum every
-            // heap it can map, the host's among them. So the device's API is asked for its local
-            // heaps, and they count only where the gap between what is installed and what the
-            // system counts can hold all of them, and only in the whole buffers the backend allocates,
-            // its largest of this device's type (detail::private_memory).
-            if (!d.is_cpu && d.reads_host_memory()) {
-                ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
-                const detail::DeviceLocalMemory own = detail::private_memory(
-                    detail::native_device_local_memory(ggml_backend_reg_name(reg), props.description),
-                    h.memory_installed, h.memory_total, buft ? (uint64_t) ggml_backend_buft_get_max_size(buft) : 0);
-                d.private_memory_total = own.total;
-                d.private_memory_free = own.free;
+            // The host's memory is the CPU's by definition: it computes out of it, and a weight we
+            // read there can be rebound. Every other device is asked in probe_device_memory.
+            if (d.is_cpu) {
+                d.host_buffer = Tri::Yes;
+                d.rebindable = true;
             }
-            // Whether this device will execute over memory the host owns. Asking the backend for a
-            // host buffer type is the question; a device that answers is one we can read flash into
-            // and it can compute out of, which is exactly the pair of properties a streamed expert
-            // needs. Host memory has it by definition, and a device with memory of its own may still
-            // offer it - which is the difference between an accelerator that can serve streamed
-            // experts and one that can only be handed a copy it repacks.
-            d.host_buffer =
-                d.reads_host_memory() || ggml_backend_dev_host_buffer_type(dev) != nullptr ? Tri::Yes : Tri::No;
-            // Only a host address can be repointed at bytes we read ourselves, which is the
-            // condition the expert streamer exists under. A device-local buffer's pointer is not one.
-            d.rebindable = is_yes(d.host_buffer);
             // Two more capabilities the device declares for free. Whether it can copy while it
             // computes is a plain fact. Whether it can wrap memory we already own - the one thing a
             // streamed expert would need - is NOT, and the mapping below is asymmetric on purpose.
@@ -413,6 +395,59 @@ HardwareProfile probe_hardware(const char * model_path) {
     h.label = std::to_string(h.n_cores) + " cores, " + std::to_string((unsigned long long) (h.residency_budget >> 20)) +
               " MiB available of " + std::to_string((unsigned long long) (h.memory_total >> 20)) + " MiB";
     return h;
+}
+
+void probe_device_memory(HardwareProfile & hw) {
+    for (ComputeDevice & d : hw.devices) {
+        if (d.is_cpu) continue;        // the host's memory is answered by definition in probe_devices
+        if (!d.probe_here()) continue; // asked in another process, or found unusable there
+        ggml_backend_dev_t dev = ggml_backend_dev_by_name(d.name.c_str());
+        if (!dev) continue;
+        // 1. Open the device. Opening is the one step every backend defines as making the device
+        // ready, so after it every question below is safe on every backend; without it, which ones
+        // are depends on the backend. A device that will not open is one nothing can run on.
+        ggml_backend_t backend = ggml_backend_dev_init(dev, nullptr);
+        if (!backend) {
+            d.usable = Tri::No;
+            d.unusable_reason = "its backend could not be opened";
+            continue;
+        }
+        const char * api = ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev));
+
+        // 2. What the device's own API says about its memory, for a backend whose device type does
+        // not say it (one that reports every device as GPU, integrated or not): whether it is the
+        // host's, answered by the driver as a fixed property; the allocation delta in
+        // probe_device_costs stays for whatever neither tells. And the heaps it calls its own.
+        const detail::NativeMemory native = detail::native_memory(api, d.description.c_str());
+        d.shares_host_memory = detail::refine_memory_sharing(d.shares_host_memory, native.shared);
+
+        // 3. A device that reads the host's memory may hold memory besides it that the host never
+        // counted. ggml's own figure cannot say: for an integrated device a backend may sum every
+        // heap it can map, the host's among them. So the heaps count only where the gap between what
+        // is installed and what the system counts can hold all of them, and only in the whole
+        // buffers the backend allocates, its largest of this device's type (detail::private_memory).
+        ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
+        if (d.reads_host_memory()) {
+            const uint64_t block = buft ? (uint64_t) ggml_backend_buft_get_max_size(buft) : 0;
+            const detail::DeviceLocalMemory own =
+                detail::private_memory(native.local, hw.memory_installed, hw.memory_total, block);
+            d.private_memory_total = own.total;
+            d.private_memory_free = own.free;
+        }
+
+        // 4. Whether this device will execute over memory the host owns. Asking the backend for a
+        // host buffer type is the question; a device that answers is one we can read flash into
+        // and it can compute out of, which is exactly the pair of properties a streamed expert
+        // needs. Host memory has it by definition, and a device with memory of its own may still
+        // offer it - which is the difference between an accelerator that can serve streamed
+        // experts and one that can only be handed a copy it repacks.
+        d.host_buffer = d.reads_host_memory() || ggml_backend_dev_host_buffer_type(dev) != nullptr ? Tri::Yes : Tri::No;
+        // Only a host address can be repointed at bytes we read ourselves, which is the
+        // condition the expert streamer exists under. A device-local buffer's pointer is not one.
+        d.rebindable = is_yes(d.host_buffer);
+
+        ggml_backend_free(backend);
+    }
 }
 
 void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {

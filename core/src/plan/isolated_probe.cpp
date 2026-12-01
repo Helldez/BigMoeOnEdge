@@ -34,22 +34,23 @@ bool tri_from(const std::string & v, Tri & out) {
 
 // How many fields a complete line carries. A line with fewer is a child that died while printing
 // or a different build's idea of the format, and neither may be half-applied.
-constexpr int k_fields = 20;
+constexpr int k_fields = 22;
 
 } // namespace
 
 std::string device_facts_to_text(const ComputeDevice & d) {
-    char b[512];
+    char b[640];
     std::snprintf(b, sizeof(b),
-                  "v=3 shared=%c hostbuf=%c hostptr=%c async=%c rebind=%d runs=%c repack=%c bw=%.6g ident=%c "
+                  "v=4 shared=%c hostbuf=%c hostptr=%c async=%c rebind=%d runs=%c repack=%c bw=%.6g ident=%c "
                   "hpok=%c split=%.9g splits=%u wide=%.6g wideok=%c locked=%c up=%.6g uphb=%.6g expert=%.6g dense=%.6g "
-                  "hop=%.9g",
+                  "hop=%.9g priv=%llu privfree=%llu",
                   tri_char(d.shares_host_memory), tri_char(d.host_buffer), tri_char(d.host_ptr_buffers),
                   tri_char(d.async_copies), d.rebindable ? 1 : 0, tri_char(d.runs_expert_op), tri_char(d.needs_repack),
                   d.memory_bandwidth_gibs, tri_char(d.identity_ok), tri_char(d.host_ptr_verified), d.split_seconds,
                   (unsigned) d.graph_splits, d.wide_matmul_gibs, tri_char(d.wide_identity_ok),
                   tri_char(d.buffers_locked), d.upload_gibs, d.upload_host_buffer_gibs, d.expert_gibs, d.dense_gibs,
-                  d.host_hop_seconds);
+                  d.host_hop_seconds, (unsigned long long) d.private_memory_total,
+                  (unsigned long long) d.private_memory_free);
     return b;
 }
 
@@ -65,7 +66,7 @@ bool device_facts_from_text(const std::string & text, ComputeDevice & d) {
         const std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
         bool ok = true;
         if (k == "v") {
-            versioned = v == "3"; // the same binary on both ends: a mismatch is noise
+            versioned = v == "4"; // the same binary on both ends: a mismatch is noise
             continue;
         } else if (k == "shared")
             ok = tri_from(v, n.shares_host_memory);
@@ -107,6 +108,10 @@ bool device_facts_from_text(const std::string & text, ComputeDevice & d) {
             n.expert_gibs = std::strtod(v.c_str(), nullptr);
         else if (k == "dense")
             n.dense_gibs = std::strtod(v.c_str(), nullptr);
+        else if (k == "priv")
+            n.private_memory_total = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "privfree")
+            n.private_memory_free = std::strtoull(v.c_str(), nullptr, 10);
         else
             return false;
         if (!ok) return false;
@@ -147,6 +152,11 @@ bool probe_one_device(const char * model_path, const std::string & device, std::
     }
     if (!found) return false;
     hw.devices = std::move(keep);
+    // Opened first, as in the parent: a device that will not open has no facts to send back, and
+    // the parent marks it unusable from the failed probe.
+    probe_device_memory(hw);
+    for (const ComputeDevice & d : hw.devices)
+        if (!d.is_cpu && d.usable == Tri::No) return false;
     const ModelProfile mp = probe_model(model_path, probe_engine_layers(model_path));
     probe_device_support(hw, mp);
     probe_bandwidth(hw, mp);

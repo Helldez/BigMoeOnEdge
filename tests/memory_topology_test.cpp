@@ -33,9 +33,9 @@ int main() {
 
     // The native answer is asked by backend; a backend with no native answer, or no description to
     // find the device by, says nothing rather than guessing.
-    check(bmoe::detail::native_memory_sharing(nullptr, "any") == Tri::Unknown, "no backend name means unknown");
-    check(bmoe::detail::native_memory_sharing("MTL", nullptr) == Tri::Unknown, "no description means unknown");
-    check(bmoe::detail::native_memory_sharing("a backend with no native answer", "any device") == Tri::Unknown,
+    check(bmoe::detail::native_memory(nullptr, "any").shared == Tri::Unknown, "no backend name means unknown");
+    check(bmoe::detail::native_memory("MTL", nullptr).shared == Tri::Unknown, "no description means unknown");
+    check(bmoe::detail::native_memory("a backend with no native answer", "any device").shared == Tri::Unknown,
           "a backend this probe does not ask is left to the device type and the allocation probe");
     // Device-local memory is the device's own only where all of it fits in what is installed and not
     // counted by the system. The figures are a 16 GiB laptop whose firmware set 1 GiB aside for its
@@ -65,9 +65,9 @@ int main() {
             private_memory({96 * GiB, 97894 * MiB, 97894 * MiB}, 128 * GiB, 31 * GiB, block);
         check(large.total == 96 * GiB && large.free == 95 * GiB,
               "a large reserve in one heap: the whole buffers it takes, the part of one left over not counted");
-        check(bmoe::detail::native_device_local_memory("a backend with no heap answer", "any device").total == 0,
+        check(bmoe::detail::native_memory("a backend with no heap answer", "any device").local.total == 0,
               "a backend this probe does not ask leaves the device the host's memory");
-        check(bmoe::detail::native_device_local_memory(nullptr, "any").total == 0, "no backend name: nothing");
+        check(bmoe::detail::native_memory(nullptr, "any").local.total == 0, "no backend name: nothing");
     }
     // The firmware's memory map, in the kernel's layout: RAM and reserved ranges count, the rest does
     // not, and a map this cannot read is no evidence. The ranges are a 16 GiB machine whose firmware
@@ -110,7 +110,8 @@ int main() {
     check(bmoe::detail::metal_memory_sharing("not a native Metal device") == Tri::Unknown,
           "a description mismatch cannot borrow another device's topology");
     bmoe::register_backends();
-    const bmoe::HardwareProfile hw = bmoe::probe_hardware(nullptr);
+    bmoe::HardwareProfile hw = bmoe::probe_hardware(nullptr);
+    bmoe::probe_device_memory(hw);
     for (const auto & device : hw.devices) {
         if (device.name != "MTL0") continue;
         const Tri native = bmoe::detail::metal_memory_sharing(device.description.c_str());
@@ -118,7 +119,8 @@ int main() {
             std::puts("[SKIP] native Metal topology unavailable or description does not match");
             continue;
         }
-        check(device.shares_host_memory == native, "the hardware probe carries native Metal topology into the profile");
+        check(device.shares_host_memory == native,
+              "the device memory probe carries native Metal topology into the profile");
         bmoe::ComputeDevice roundtrip = device;
         check(bmoe::device_facts_from_text(bmoe::device_facts_to_text(device), roundtrip) &&
                   roundtrip.shares_host_memory == native,

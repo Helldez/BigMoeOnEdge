@@ -69,6 +69,20 @@ desktop app is not affected: it installs the pack itself.
 
 ## Fixed
 
+### Android, a phone with an Adreno GPU: no model loads, error 139 and "unexpected end of stream"
+
+- **Seen on** 0.51.0, Android, a 12 GB phone with an Adreno GPU: every model load failed.
+- **How to recognise it.** The app shows exit code 139 and "unexpected end of stream". The system's
+  crash log (`adb logcat -b crash`) shows `bmoe-server` ended by SIGSEGV a few seconds after starting,
+  inside `libggml-opencl.so`, called from `ggml_backend_buft_get_max_size`.
+- **Cause.** Confirmed on the phone and in the code: 0.51.0 asked each integrated device for its
+  largest buffer while listing the devices, before any of them is opened. OpenCL answers that from a
+  context that only opening the device creates, so it read a null pointer and ended the server.
+- **Fixed in** 0.51.1: listing the devices reads only what each one declares, and
+  every question that needs the device is asked once it is open, the same way on every backend
+  ([hardware-planning.md](hardware-planning.md)).
+- **Workaround.** Stay on 0.50.1 or go back to it.
+
 ### Linux, an NVIDIA card on an older driver: the plan runs on Vulkan, not CUDA (#694)
 
 - **Seen on** 0.46.1 and 0.47.2, Linux (Debian 13, driver R550), a Turing desktop card with the

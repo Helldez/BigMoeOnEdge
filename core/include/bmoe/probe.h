@@ -82,6 +82,15 @@ GgufHeaderFacts probe_gguf_header(const char * model_path);
 // header, do not share their tensor bytes. A few MiB read; "" when the file cannot be read.
 std::string model_fingerprint(const char * model_path);
 
+// Every question about a device that needs the device itself, asked of every backend the same way and
+// in the same order: open it (ggml_backend_dev_init), then ask its own API about its memory (whether
+// it is the host's, and the heaps it calls its own), then its buffer types (the largest buffer it
+// allocates, whether it offers a host buffer), then close it. probe_hardware asks nothing of this
+// kind: what is safe to ask a backend before it is opened differs from backend to backend, so
+// nothing is asked before. A device that will not open is marked unusable. Runs on the devices
+// probed here (ComputeDevice::probe_here), and first in a probe child (probe_one_device).
+void probe_device_memory(HardwareProfile & hw);
+
 // Ask every registered device whether it can execute THIS model's expert matmul on THIS model's
 // quantized layout, and whether placing such a weight there would need a repack. Asking the backend
 // about the real operation is what keeps the answer vendor-neutral and current: a backend that
@@ -201,7 +210,7 @@ using DeviceProbeRunner = std::function<bool(const std::string & device, std::st
 void probe_devices_isolated(HardwareProfile & hw, const DeviceProbeRunner & run);
 
 // The child's side. Backends must be registered and llama_backend_init() called first, as for the
-// probes it runs. False when the device is not there to probe.
+// probes it runs. False when the device is not there to probe, or will not open.
 bool probe_one_device(const char * model_path, const std::string & device, std::string & facts);
 
 // A device's measured facts as one line of text, and back. The name is not carried: the caller
