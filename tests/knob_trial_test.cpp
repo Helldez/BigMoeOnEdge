@@ -661,6 +661,30 @@ int main() {
                   "record: a drafting load leaves every side's rate as it was");
         }
 
+        // The decode's flash reads, beside its cost: read back as written, and replaced with it whole.
+        {
+            MeasuredKnobs rd;
+            rd.hardware = a.hardware;
+            rd.engine = a.engine;
+            rd.decode_compute_s = 0.05;
+            rd.decode_threads = 6;
+            rd.decode_read_mibs = 812.5;
+            rd.decode_io_lanes = 4;
+            std::vector<MeasuredKnobs> rdb;
+            check(parse_measured_knobs(format_measured_knobs({rd}), rdb, err) && rdb.size() == 1 &&
+                      std::fabs(rdb[0].decode_read_mibs - 812.5) < 1e-9 && rdb[0].decode_io_lanes == 4,
+                  "record: the decode's read rate reads back as written");
+            std::vector<MeasuredKnobs> kept = {rd};
+            MeasuredKnobs later = rd;
+            later.decode_read_mibs = 0.0; // a later load overlapped its reads
+            later.decode_io_lanes = 0;
+            keep_measured_knobs(kept, later);
+            check(kept.size() == 1 && kept[0].decode_read_mibs == 0.0,
+                  "record: a later decode's cost replaces the read rate with it");
+            check(format_measured_knobs({later}).find("decode_read_mibs") == std::string::npos,
+                  "record: no read rate measured, no key");
+        }
+
         // Every side of every decision fixed at load, through the one table the record walks: a load that
         // names the side records its rate there and nowhere else, the rate reads back as written and
         // counts, a failed open counts against the side where the decision keeps failed opens (the

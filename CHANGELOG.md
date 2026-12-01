@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **Flash reads priced at the rate a decode here read them** (#786). A load already timed its decode's
+  compute and hits once the cache settled; the same windows now also time its flash reads (under
+  overlap, by the lanes' busy time, which can only read the rate high) and keep the rate (`decode_read_mibs`, `decode_io_lanes` in the model's `.knobs`). The
+  next plan on the same read lanes scales the storage probe's rate to it wherever it is slower, never
+  where it is faster (a file cache served that), and says so in a `read-rate` line. Until now the
+  storage probe's rate, read on the file alone, priced every flash read whatever the decode beside the
+  compute managed.
+
 ### Changed
 
 - **The sides of the decisions fixed at load are one table, not five copies.** The device tier, the

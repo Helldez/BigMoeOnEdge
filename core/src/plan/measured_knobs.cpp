@@ -282,6 +282,12 @@ std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
         out += std::string(" decode_cache_mib=") + num;
         out += " decode_gpu_layers=" + std::to_string(r.decode_gpu_layers);
         out += " decode_device_cache_mb=" + std::to_string(r.decode_device_cache_mb);
+        // The decode's flash reads: later keys, written once measured.
+        if (r.decode_read_mibs > 0.0) {
+            std::snprintf(num, sizeof(num), "%.1f", r.decode_read_mibs);
+            out += std::string(" decode_read_mibs=") + num;
+            out += " decode_io_lanes=" + std::to_string(r.decode_io_lanes);
+        }
         // The request mix: later keys again, read past by an older engine and missing as not recorded.
         out += " mix_requests=" + std::to_string(r.mix_requests);
         const std::pair<const char *, double> mix[] = {{"mix_gen_tokens", r.mix_gen_tokens},
@@ -436,6 +442,10 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
                 ok = as_int(r.decode_gpu_layers);
             else if (k == "decode_device_cache_mb")
                 ok = as_int(r.decode_device_cache_mb);
+            else if (k == "decode_read_mibs")
+                ok = as_double(r.decode_read_mibs);
+            else if (k == "decode_io_lanes")
+                ok = as_int(r.decode_io_lanes);
             else if (k == "mix_requests")
                 ok = as_int(r.mix_requests);
             else if (k == "mix_gen_tokens")
@@ -470,10 +480,11 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             !(r.usage_long_prompt_tokens >= 0.0) || r.usage_requests < 0 || r.width_held < -1 || r.width_held > 1 ||
             !(r.decode_compute_s >= 0.0) || r.decode_threads < 0 || !(r.decode_hit >= -1.0 && r.decode_hit <= 1.0) ||
             !(r.decode_cache_mib >= 0.0) || r.decode_gpu_layers < 0 || r.decode_device_cache_mb < 0 ||
-            r.mix_requests < 0 || !(r.mix_gen_tokens >= 0.0) || !(r.mix_wide_prompt_tokens >= 0.0) ||
-            !(r.host_prefill_tps >= 0.0) || r.warm_experts < 0 || !(r.warm_s >= 0.0) ||
-            !(r.spec_accept >= 0.0 && r.spec_accept <= 1.0) || !(r.drafter_accept >= 0.0 && r.drafter_accept <= 1.0) ||
-            r.spec_draft < 0 || r.spec_draft > SpecConfig::draft_max_limit || r.drafter_draft < 0 ||
+            !(r.decode_read_mibs >= 0.0) || r.decode_io_lanes < 0 || r.mix_requests < 0 || !(r.mix_gen_tokens >= 0.0) ||
+            !(r.mix_wide_prompt_tokens >= 0.0) || !(r.host_prefill_tps >= 0.0) || r.warm_experts < 0 ||
+            !(r.warm_s >= 0.0) || !(r.spec_accept >= 0.0 && r.spec_accept <= 1.0) ||
+            !(r.drafter_accept >= 0.0 && r.drafter_accept <= 1.0) || r.spec_draft < 0 ||
+            r.spec_draft > SpecConfig::draft_max_limit || r.drafter_draft < 0 ||
             r.drafter_draft > SpecConfig::draft_max_limit || !(r.drafter_pass_device_s >= 0.0) ||
             !(r.drafter_pass_host_s >= 0.0) || !(r.head_context_mb >= 0.0) || !(r.drafter_context_mb >= 0.0) ||
             !(r.device_pool_residue_mb >= -1.0) || r.device_failed_width < 0 || r.drafter_pass_device_draft < 0 ||
@@ -585,6 +596,8 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
                 r.decode_cache_mib = rec.decode_cache_mib;
                 r.decode_gpu_layers = rec.decode_gpu_layers;
                 r.decode_device_cache_mb = rec.decode_device_cache_mb;
+                r.decode_read_mibs = rec.decode_read_mibs;
+                r.decode_io_lanes = rec.decode_io_lanes;
             }
             // The mix is the latest load's that served a request, whole: a front-end hands on a load's
             // record each time it grows, so the figures are already that load's running means, and

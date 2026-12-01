@@ -607,6 +607,7 @@ flowchart TD
     plan_shared_sides["<b>plan.shared.sides</b><br/>Device or cores: lost, unmeasured, priced"]
     plan_dense["<b>plan.dense</b><br/>How the dense weights are held"]
     plan_decode_cost["<b>plan.decode-cost</b><br/>Calibrate the price on what an earlier load measured"]
+    plan_read_rate["<b>plan.read-rate</b><br/>Price flash reads at the rate a decode here read them"]
     plan_prefill["<b>plan.prefill</b><br/>A prefill device (prompts on a device, answers on the cores)"]
     plan_prefill_survey["<b>plan.prefill.survey</b><br/>Which device, if any, prefills faster"]
     plan_prefill_fit["<b>plan.prefill.fit</b><br/>Fit the prefill device's slots"]
@@ -672,7 +673,8 @@ flowchart TD
     plan_staging -.-> plan_resident
     plan_resident -.-> plan_dense
     plan_dense -.-> plan_decode_cost
-    plan_decode_cost -.-> plan_prefill
+    plan_decode_cost -.-> plan_read_rate
+    plan_read_rate -.-> plan_prefill
     plan_prefill -.-> plan_ledger
     plan_ledger -.-> plan_tables
     plan_tables -.-> plan_cache_lock
@@ -1117,6 +1119,15 @@ flowchart TD
 - Measured on the same placement → the compute price and the hit credit are scaled to the measured
   ones (`compute_scale`, `hit_scale`).
 - Another placement → unchanged.
+
+#### `plan.read-rate` — Price flash reads at the rate a decode here read them
+- parent: —
+- code: `core/src/plan/planner.cpp` · `calibrate_read_rate`
+- condition: `if (best == 0 || probe <= 0.0 || lanes != mk.decode_io_lanes) {`
+- Only where an earlier load read serially (`MeasuredKnobs::decode_read_mibs`).
+- Another lane count than this plan's, or no probed rate → the probe's rate stands.
+- Same lanes → `StorageFacts::rate_scale` = the decode's rate over the probe's, never above 1 (a decode
+  faster than the probe was served from the file cache). Every flash price reads it.
 
 #### `plan.prefill` — A prefill device (prompts on a device, answers on the cores)
 - parent: —
