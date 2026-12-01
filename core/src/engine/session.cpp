@@ -1218,6 +1218,31 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         mparams.kv_overrides = kv_overrides;
     }
 
+    // The weights' copy is the longest step of a load that a person cannot see: llama.cpp's own progress
+    // is a row of dots with no line end until the copy is done, which a log that keeps whole lines (a
+    // container's, a service's, the server's file) shows as nothing at all, so a load that is slow looks
+    // like one that hangs (#775). A line where the copy starts and where it ends, and one at each tenth
+    // reached a second or more after the last, with the time taken, says which of the two it is and how
+    // fast the weights reach their memory; a copy that takes no time (a model left mapped) says two
+    // lines. Never stops the load.
+    struct LoadProgress {
+        clock_t_::time_point t0 = clock_t_::now();
+        clock_t_::time_point last = t0;
+        int next = 0; // the next tenth to report
+    } progress;
+    mparams.progress_callback = [](float done, void * ud) {
+        auto * p = static_cast<LoadProgress *>(ud);
+        const int tenth = (int) (done * 10.0f);
+        if (tenth < p->next) return true;
+        const auto now = clock_t_::now();
+        if (p->next > 0 && tenth < 10 && secs(p->last, now) < 1.0) return true;
+        log_printf(LogLevel::Info, "model load: weights %d%% copied (%.1f s, %.1f s since the last line)", tenth * 10,
+                   secs(p->t0, now), secs(p->last, now));
+        p->last = now;
+        p->next = tenth + 1;
+        return true;
+    };
+    mparams.progress_callback_user_data = &progress;
     llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
     if (!m) return o.fail("could not load the model: " + cfg.model_path);
     if (reference) {
@@ -2261,6 +2286,10 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
     if (fits && do_register && do_unregister && pins()) {
         const size_t page = pio::vm_page();
         const size_t size = (total + page - 1) / page * page;
+        // Said before it starts: a copy and a pin of this size take minutes on some drivers, and a log
+        // that only reports them once done cannot tell a slow pin from a stuck one (#775).
+        log_printf(LogLevel::Info, "expert host buffer: copying %.0f MiB of experts and pinning them for %s",
+                   mib(total), ggml_backend_dev_name(dev));
         const auto t0 = clock_t_::now();
         void * p = pio::vm_reserve(size);
         if (p && pio::vm_commit(p, size)) {
@@ -2291,6 +2320,8 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    ggml_backend_dev_name(dev), mib(total));
     }
 
+    log_printf(LogLevel::Info, "expert host buffer: allocating %.0f MiB of %s", mib(total),
+               ggml_backend_buft_name(buft));
     const auto t_alloc = clock_t_::now();
     ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(buft, total);
     const auto t_copy = clock_t_::now();
@@ -4691,9 +4722,34 @@ RunResult Session::generate(const GenerateRequest & req,
         Impl & im;
         ~TrialPause() { im.pause_trial(); }
     } trial_pause{im};
-    if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
-    const bool decoded = turn.decode(on_token, sink);
-    if (!decoded) return res;
+    // A compute backend reports a device it lost by throwing from inside llama_decode (ggml's Vulkan
+    // backend does, on a device the driver reset), and nothing between it and here catches. Left to
+    // climb, it ended the request without a result while its caller still counted the turn as running,
+    // and the next request computed on the same lost device (#775). Caught here it is what it is, a
+    // failed decode: the context is in an unknown state, so the turn fails the way a decode that
+    // returned an error fails (RunError::Failed, not recoverable) and the caller closes the session.
+    // dt:req.backend-failed
+    try {
+        if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
+        if (!turn.decode(on_token, sink)) return res;
+    } catch (const std::exception & e) {
+        res.ok = false;
+        res.error_kind = RunError::Failed;
+        res.error = std::string("the compute backend failed while computing this turn: ") + e.what();
+        log_printf(LogLevel::Error, "%s", res.error.c_str());
+        // Where a device computes part of the graph, the width it was handed is kept for the next plan
+        // (MeasuredKnobs::device_failed_width), which halves it.
+        const int width = im.ctx ? (int) llama_n_ubatch(im.ctx.get()) : 0;
+        if (width > 0 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {
+            int & failed = im.trials.result.device_failed_width;
+            failed = failed > 0 ? std::min(failed, width) : width;
+            log_printf(LogLevel::Warn,
+                       "a device failed under a %d-token graph: the next plan of this model on this machine "
+                       "computes a prompt in narrower graphs",
+                       width);
+        }
+        return res;
+    }
     if (!turn.parse_result()) return res;
     turn.trim_speculative_kv();
     ++im.turn; // this turn is written; label the next one apart

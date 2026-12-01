@@ -711,6 +711,25 @@ about another device leaves this one alone); on a 16 GB Apple-silicon laptop, tw
 opening left `MTL0:unconfirmed` 1 then 2, the plan armed Metal after the first and not after the
 second, and a load that finished wrote `MTL0:kept`.
 
+### A device that failed under the graph
+
+A compute backend that loses its device in the middle of a graph throws from inside `llama_decode`
+(ggml's Vulkan backend does on a device lost). The session catches it around a turn's prefill and
+decode, and fails the turn like a decode that returned an error: not recoverable, so the server closes
+the session and says why rather than counting a turn that will never end (#775). Where a device
+computes part of the graph, the width that graph ran at is written to the model's record
+(`device_failed_width=<n>`, the narrowest any load failed at, scoped to this machine and engine like
+every other measurement), and the next plan hands the device half of it (`cap_failed_width`, a
+Measured `ubatch` decision that names the failure). A failure at that width halves it again.
+
+The width is the lever because it is the work one graph hands a device: a pass 8192 tokens wide over a
+32k context is one attention node of several TFLOP, a single dispatch a driver's job watchdog may end.
+Nothing here names a backend, a vendor or a timeout: the plan narrows only on a failure this machine
+recorded, so a machine whose backend never fails plans as it did. A `ubatch` typed by hand stands.
+Tested by `knob_trial_test` (the record, merged as the narrowest) and `planner_test` (half the width
+after a failure, nothing past twice the width, a typed width kept). Not yet seen on a real device
+lost: no AMD discrete card has run here.
+
 ## What the planner looks like afterwards
 
 - **Memory:** the ledger, unchanged, still the only thing that decides what is held.

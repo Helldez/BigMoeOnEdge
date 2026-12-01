@@ -155,6 +155,15 @@ struct MeasuredKnobs {
     // 9% on the requests served, back to the full width and 4 GB less device cache).
     int width_held = -1;
 
+    // The graph width a turn was being computed at when a compute backend failed under it, the
+    // narrowest of the record's loads; 0 where none has. A backend that loses its device in the middle
+    // of a graph (a driver resetting it after a submission ran past its watchdog, as a device lost on
+    // AMD cards with 8192-token passes over a 32k prompt looked like, #775) has said nothing about
+    // which node, but the work one graph hands a device grows with its width: so the next plan halves
+    // it (planner.cpp, cap_failed_width), and a failure at the narrower width halves it again. A
+    // machine whose backend never fails never writes it, and its plans are what they were.
+    int device_failed_width = 0;
+
     // What the decode itself cost here, the coefficient a run's own counters correct
     // (docs/measured-planning.md, "The decode's own cost"). The plan prices decode compute from a
     // probed matmul rate and the cache from a replay of the routing, and neither sees all a token
@@ -309,8 +318,8 @@ struct MeasuredKnobs {
                (no_spec_unviable > 0) + (drafter_tps > 0.0) + (drafter_unviable > 0) + (staging_tps > 0.0) +
                (no_staging_tps > 0.0) + (device_cache_prompt_tps > 0.0) + (no_device_cache_prompt_tps > 0.0) +
                (drafter_pass_device_s > 0.0) + (drafter_pass_host_s > 0.0) + (head_context_mb > 0.0) +
-               (drafter_context_mb > 0.0) + (device_pool_residue_mb >= 0.0) + (int) prefill.size() +
-               (int) device_answers.size();
+               (drafter_context_mb > 0.0) + (device_pool_residue_mb >= 0.0) + (device_failed_width > 0) +
+               (int) prefill.size() + (int) device_answers.size();
     }
 };
 

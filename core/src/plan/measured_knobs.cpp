@@ -243,6 +243,7 @@ std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
             std::snprintf(num, sizeof(num), "%.2f", r.device_pool_residue_mb);
             out += std::string(" device_pool_residue_mb=") + num;
         }
+        if (r.device_failed_width > 0) out += " device_failed_width=" + std::to_string(r.device_failed_width);
         // The draft model's pass by its home: later keys, written once one is measured.
         if (r.drafter_pass_device_s > 0.0 || r.drafter_pass_host_s > 0.0) {
             std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_device_s);
@@ -397,6 +398,8 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
                 ok = as_double(r.drafter_context_mb);
             else if (k == "device_pool_residue_mb")
                 ok = as_double(r.device_pool_residue_mb);
+            else if (k == "device_failed_width")
+                ok = as_int(r.device_failed_width);
             else if (k == "drafter_pass_device_s")
                 ok = as_double(r.drafter_pass_device_s);
             else if (k == "drafter_pass_device_draft")
@@ -481,9 +484,9 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             r.drafter_draft > SpecConfig::draft_max_limit || !(r.staging_tps >= 0.0) || !(r.no_staging_tps >= 0.0) ||
             !(r.device_cache_prompt_tps >= 0.0) || !(r.no_device_cache_prompt_tps >= 0.0) ||
             !(r.drafter_pass_device_s >= 0.0) || !(r.drafter_pass_host_s >= 0.0) || !(r.head_context_mb >= 0.0) ||
-            !(r.drafter_context_mb >= 0.0) || !(r.device_pool_residue_mb >= -1.0) || r.drafter_pass_device_draft < 0 ||
-            r.drafter_pass_device_draft > SpecConfig::draft_max_limit || r.drafter_pass_host_draft < 0 ||
-            r.drafter_pass_host_draft > SpecConfig::draft_max_limit) {
+            !(r.drafter_context_mb >= 0.0) || !(r.device_pool_residue_mb >= -1.0) || r.device_failed_width < 0 ||
+            r.drafter_pass_device_draft < 0 || r.drafter_pass_device_draft > SpecConfig::draft_max_limit ||
+            r.drafter_pass_host_draft < 0 || r.drafter_pass_host_draft > SpecConfig::draft_max_limit) {
             error = "line " + std::to_string(n) + ": a value out of range";
             return false;
         }
@@ -565,6 +568,12 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
             // and the margin is for the run that grows it most.
             if (rec.device_pool_residue_mb >= 0.0)
                 r.device_pool_residue_mb = std::max(r.device_pool_residue_mb, rec.device_pool_residue_mb);
+            // The narrowest width a backend failed at: a failure is never forgotten by a load that did not
+            // fail, which ran narrower because of it.
+            if (rec.device_failed_width > 0)
+                r.device_failed_width = r.device_failed_width > 0
+                                            ? std::min(r.device_failed_width, rec.device_failed_width)
+                                            : rec.device_failed_width;
             if (rec.drafter_pass_device_s > 0.0) {
                 r.drafter_pass_device_s = rec.drafter_pass_device_s;
                 r.drafter_pass_device_draft = rec.drafter_pass_device_draft;

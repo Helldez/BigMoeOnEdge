@@ -5825,6 +5825,39 @@ Plan plan_run_placed(const RunConfig & base,
                      const PlanRequest & req,
                      const PlannerPolicy & pol);
 
+// A device that failed under this model's graph on an earlier load (MeasuredKnobs::device_failed_width)
+// is handed half that width from then on, whatever the rules above chose: they priced memory and speed,
+// and a pass the device does not finish has neither. Run last, so no rule widens past it, and only
+// where a device computes part of the graph, the only place that failure was recorded from. Narrower
+// only gives compute buffers back, so what the rules sized against the wider graph still fits. A width
+// typed by hand is the caller's and stands.
+void cap_failed_width(Plan & p, const ModelProfile & model, const PlanRequest & req) {
+    const int failed = model.knobs.device_failed_width;
+    // dt:plan.failed-width
+    if (failed <= 0 || req.is_pinned("ubatch")) return;
+    const RunConfig & c = p.config;
+    if (c.n_gpu_layers == 0 && !c.prefill.enabled() && c.moe.device_cache_mb <= 0) return;
+    const int was = c.graph_width();
+    const int cap = std::max(1, failed / 2);
+    if (was <= cap) return;
+    p.config.n_ubatch = cap;
+    p.placement = p.placement.at_width((uint32_t) cap);
+    for (auto it = p.decisions.begin(); it != p.decisions.end();)
+        it = it->knob == "ubatch" ? p.decisions.erase(it) : it + 1;
+    Decision d;
+    d.knob = "ubatch";
+    d.value = std::to_string(cap);
+    d.source = Source::Measured;
+    d.brief = std::to_string(cap) + " tokens per pass: a device failed under " + std::to_string(failed) +
+              "-token passes on an earlier load.";
+    d.reason = "the rules chose " + std::to_string(was) + " tokens wide; a compute backend failed while a device ran " +
+               "this model's graph at " + std::to_string(failed) + " tokens on an earlier load (a device lost, most " +
+               "often a driver ending a submission it found too long), so a pass is half that, and a failure at " +
+               "this width halves it again. A long prompt takes more passes. " + flag_spelling("ubatch") +
+               " sets it by hand";
+    p.decisions.push_back(std::move(d));
+}
+
 } // namespace
 
 Plan plan_run(const RunConfig & base,
@@ -5834,6 +5867,7 @@ Plan plan_run(const RunConfig & base,
               const PlanRequest & req,
               const PlannerPolicy & pol) {
     Plan p = plan_run_placed(base, hw, model, projected, req, pol);
+    cap_failed_width(p, model, req);
     // A rule after the staging one may have started a trial of its own: one side is timed per load, and
     // the copy's then waits for a load that times nothing else.
     KnobTrialConfig & t = p.config.trial;

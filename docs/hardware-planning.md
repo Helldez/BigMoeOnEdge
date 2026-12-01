@@ -95,7 +95,14 @@ a memory topology from a model name.
 
 The same holds for every backend whose ggml device type does not say it (`native_memory_probe`, one
 answer per API). Vulkan, CUDA and SYCL report an integrated device as `IGPU`, which is read as shared
-before anything is measured. Metal and OpenCL report every device as `GPU`: Metal is asked as above,
+before anything is measured. Their `GPU` is not the opposite claim, but Vulkan's driver makes that
+claim in a type of its own: `VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU` answers "its own memory" for the
+device whose `deviceName` is ggml's description, `INTEGRATED_GPU` answers "the host's", and any other
+type nothing (read through the loader the backend loaded, as below). Without it, a discrete card on
+Vulkan was settled by the allocation delta alone, which in a container reads figures that move with
+everything else; read as shared, the card's memory was charged to the host and the model streamed
+(#775). A native answer is not measured again: the delta decides only what no API answered. Metal and
+OpenCL report every device as `GPU`: Metal is asked as above,
 and OpenCL answers `CL_DEVICE_HOST_UNIFIED_MEMORY` for the device whose `CL_DEVICE_NAME` is ggml's
 description, through the OpenCL library the backend itself loaded (nothing is linked or loaded for
 it, so a system without OpenCL is unaffected). The allocation delta is what is left where no API

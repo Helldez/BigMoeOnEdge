@@ -494,7 +494,8 @@ flowchart TD
 - condition: `if (run_error_recoverable(r.error_kind)) {`
 - recoverable → 400 (500 for output that broke the grammar), and the session stays.
 - not recoverable → 500, the session is dropped and the host goes to Error. A failed decode leaves
-  the context in an unknown state.
+  the context in an unknown state. What the session measured is kept first, a device's failure among
+  it (`req.backend-failed`).
 
 #### `srv.request.budget` — A request's answer budget
 - parent: —
@@ -587,6 +588,7 @@ flowchart TD
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
     plan_cache_warm["<b>plan.cache-warm</b><br/>A device expert cache warmed at load from the model's routing record [EXPERIMENTAL]"]
+    plan_failed_width["<b>plan.failed-width</b><br/>A device that failed under the graph is handed half its width"]
     plan_unplannable["<b>plan.unplannable</b><br/>Nothing to plan: unknown model, dense model, unknown memory"]
     plan_tier["<b>plan.tier</b><br/>Device memory as a tier of the expert cache"]
     plan_tier_rates["<b>plan.tier.rates</b><br/>The device must read experts faster than the host"]
@@ -658,7 +660,8 @@ flowchart TD
     plan_held_whole -.-> plan_shared_cache
     plan_shared_cache -.-> plan_record_unstreamed
     plan_record_unstreamed -.-> plan_cache_warm
-    plan_cache_warm -.-> plan_unplannable
+    plan_cache_warm -.-> plan_failed_width
+    plan_failed_width -.-> plan_unplannable
     plan_unplannable -.-> plan_tier
     plan_tier -.-> plan_width
     plan_width -.-> plan_draft_home
@@ -887,6 +890,19 @@ flowchart TD
   per byte: a miss moves the same bytes from the same place. The fill inside the margin of what it saves → on, with
   the record's list (`device_cache_warm_experts`), on the load that times the cache's side too.
   Otherwise → off.
+
+#### `plan.failed-width` — A device that failed under the graph is handed half its width
+- parent: —
+- code: `core/src/plan/planner.cpp` · `cap_failed_width`
+- condition: `if (failed <= 0 || req.is_pinned("ubatch")) return;`
+- Asked by `plan_run` right after the placed plan, before every later rule, so none widens past it.
+- An earlier load of this model on this machine recorded a compute backend failing while a device ran
+  its graph (`MeasuredKnobs::device_failed_width`, the narrowest such width; `req.backend-failed`) →
+  where a device computes part of the graph (layers on a device, a prefill device or a device expert
+  cache) and the graph is wider than half that width → `ubatch` is half of it, a Measured decision that
+  says so. The placement is taken at the narrower width (`Placement::at_width`): narrower only gives
+  compute buffers back.
+- A `ubatch` typed by hand stands. Nothing recorded → nothing changes.
 
 #### `plan.unplannable` — Nothing to plan: unknown model, dense model, unknown memory
 - parent: —
@@ -2009,6 +2025,7 @@ flowchart TD
     req_end_check["<b>req.end-check</b><br/>Stop the loop"]
     req_parse["<b>req.parse</b><br/>Parse the answer"]
     req_trim["<b>req.trim</b><br/>Trim the KV past what was emitted"]
+    req_backend_failed["<b>req.backend-failed</b><br/>A compute backend throws in the middle of a turn"]
     req_finish["<b>req.finish</b><br/>Keep the turn, or roll it back"]
     req_abort["<b>req.abort</b><br/>Abort a graph"]
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
@@ -2046,7 +2063,8 @@ flowchart TD
     req_trial -.-> req_end_check
     req_end_check -.-> req_parse
     req_parse -.-> req_trim
-    req_trim -.-> req_finish
+    req_trim -.-> req_backend_failed
+    req_backend_failed -.-> req_finish
     req_finish -.-> req_abort
     req_abort -.-> req_ppl
     req_ppl -.-> req_decide_prefix_cache
@@ -2340,6 +2358,18 @@ flowchart TD
 - With speculation, rejected drafts may sit in the KV past the answer. They are cut:
   - with chat → to the kept prefix;
   - otherwise → removed (cleared if that fails).
+
+#### `req.backend-failed` — A compute backend throws in the middle of a turn
+- parent: —
+- code: `core/src/engine/session.cpp` · `Session::generate`
+- condition: `} catch (const std::exception & e) {`
+- condition: `if (width > 0 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {`
+- A backend that loses its device throws from inside `llama_decode` (ggml's Vulkan backend does on a
+  device lost). Caught around the prefill and the decode → the turn fails as a failed decode does
+  (`RunError::Failed`, not recoverable: `srv.chat.error` closes the session).
+- Where a device computes part of the graph → the graph's width is recorded
+  (`MeasuredKnobs::device_failed_width`, the narrowest of the record's), and `plan.failed-width`
+  halves it on the next plan.
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —
