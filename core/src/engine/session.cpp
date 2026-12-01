@@ -426,11 +426,24 @@ struct Session::Impl {
     bool place_prefill(bool on_device, bool hold_slots = false) {
         return prefill ? prefill->place(on_device, hold_slots) : false;
     }
+    // The width of the prompt pass computing now, left set by a throw from inside it and 0 otherwise:
+    // what tells a backend that failed under a prompt's graph (a lost device) from anything else a
+    // turn can throw, so only the first reaches the model's record (MeasuredKnobs::device_failed_width).
+    // A pass of a batch the API does not size is the context's width, the most it can be.
+    int prompt_pass_width = 0;
+    template <class F> int prompt_pass(llama_context * c, int n_tokens, F && compute) {
+        const int width = (int) llama_n_ubatch(c);
+        prompt_pass_width = n_tokens > 0 ? std::min(n_tokens, width) : width;
+        const int rc = compute();
+        prompt_pass_width = 0;
+        return rc;
+    }
     int decode_placed(llama_context * c, const llama_batch & b) {
-        return prefill ? prefill->decode(c, b) : llama_decode(c, b);
+        return prompt_pass(c, b.n_tokens, [&] { return prefill ? prefill->decode(c, b) : llama_decode(c, b); });
     }
     int decode_placed_ext(llama_context * c, llama_batch_ext * b) {
-        return prefill ? prefill->decode_ext(c, b) : llama_process(c, LLAMA_PROCESS_TYPE_DECODE, b);
+        return prompt_pass(
+            c, 0, [&] { return prefill ? prefill->decode_ext(c, b) : llama_process(c, LLAMA_PROCESS_TYPE_DECODE, b); });
     }
     // Every exit from a prefill (errors and cancellation included) leaves the weights on the host:
     // the next graph may be a decode, and the CPU cannot read a device buffer.
@@ -1218,6 +1231,31 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         mparams.kv_overrides = kv_overrides;
     }
 
+    // The weights' copy is the longest step of a load that a person cannot see: llama.cpp's own progress
+    // is a row of dots with no line end until the copy is done, which a log that keeps whole lines (a
+    // container's, a service's, the server's file) shows as nothing at all, so a load that is slow looks
+    // like one that hangs (#775). A line where the copy starts and where it ends, and one at each tenth
+    // reached a second or more after the last, with the time taken, says which of the two it is and how
+    // fast the weights reach their memory; a copy that takes no time (a model left mapped) says two
+    // lines. Never stops the load.
+    struct LoadProgress {
+        clock_t_::time_point t0 = clock_t_::now();
+        clock_t_::time_point last = t0;
+        int next = 0; // the next tenth to report
+    } progress;
+    mparams.progress_callback = [](float done, void * ud) {
+        auto * p = static_cast<LoadProgress *>(ud);
+        const int tenth = (int) (done * 10.0f);
+        if (tenth < p->next) return true;
+        const auto now = clock_t_::now();
+        if (p->next > 0 && tenth < 10 && secs(p->last, now) < 1.0) return true;
+        log_printf(LogLevel::Info, "model load: weights %d%% copied (%.1f s, %.1f s since the last line)", tenth * 10,
+                   secs(p->t0, now), secs(p->last, now));
+        p->last = now;
+        p->next = tenth + 1;
+        return true;
+    };
+    mparams.progress_callback_user_data = &progress;
     llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
     if (!m) return o.fail("could not load the model: " + cfg.model_path);
     if (reference) {
@@ -2261,6 +2299,10 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
     if (fits && do_register && do_unregister && pins()) {
         const size_t page = pio::vm_page();
         const size_t size = (total + page - 1) / page * page;
+        // Said before it starts: a copy and a pin of this size take minutes on some drivers, and a log
+        // that only reports them once done cannot tell a slow pin from a stuck one (#775).
+        log_printf(LogLevel::Info, "expert host buffer: copying %.0f MiB of experts and pinning them for %s",
+                   mib(total), ggml_backend_dev_name(dev));
         const auto t0 = clock_t_::now();
         void * p = pio::vm_reserve(size);
         if (p && pio::vm_commit(p, size)) {
@@ -2291,6 +2333,8 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    ggml_backend_dev_name(dev), mib(total));
     }
 
+    log_printf(LogLevel::Info, "expert host buffer: allocating %.0f MiB of %s", mib(total),
+               ggml_backend_buft_name(buft));
     const auto t_alloc = clock_t_::now();
     ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(buft, total);
     const auto t_copy = clock_t_::now();
@@ -4697,9 +4741,38 @@ RunResult Session::generate(const GenerateRequest & req,
         Impl & im;
         ~TrialPause() { im.pause_trial(); }
     } trial_pause{im};
-    if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
-    const bool decoded = turn.decode(on_token, sink);
-    if (!decoded) return res;
+    // A compute backend reports a device it lost by throwing from inside llama_decode (ggml's Vulkan
+    // backend does, on a device the driver reset), and nothing between it and here catches. Left to
+    // climb, it ended the request without a result while its caller still counted the turn as running,
+    // and the next request computed on the same lost device (#775). Caught here it is what it is, a
+    // failed decode: the context is in an unknown state, so the turn fails the way a decode that
+    // returned an error fails (RunError::Failed, not recoverable) and the caller closes the session.
+    // dt:req.backend-failed
+    im.prompt_pass_width = 0;
+    try {
+        if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
+        if (!turn.decode(on_token, sink)) return res;
+    } catch (const std::exception & e) {
+        res.ok = false;
+        res.error_kind = RunError::Failed;
+        res.error = std::string("the compute backend failed while computing this turn: ") + e.what();
+        log_printf(LogLevel::Error, "%s", res.error.c_str());
+        // Where the throw came from a prompt pass a device computed part of, that pass's width is kept for
+        // the next plan (MeasuredKnobs::device_failed_width), which halves it. Anything else (a decode
+        // step, a host allocation, an encoder) fails the turn and leaves the record alone: the width
+        // the plan narrows is the prompt's, and only a prompt pass can say it was too wide.
+        const int width = im.prompt_pass_width;
+        im.prompt_pass_width = 0;
+        if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {
+            int & failed = im.trials.result.device_failed_width;
+            failed = failed > 0 ? std::min(failed, width) : width;
+            log_printf(LogLevel::Warn,
+                       "a device failed under a %d-token graph: the next plan of this model on this machine "
+                       "computes a prompt in narrower graphs",
+                       width);
+        }
+        return res;
+    }
     if (!turn.parse_result()) return res;
     turn.trim_speculative_kv();
     ++im.turn; // this turn is written; label the next one apart

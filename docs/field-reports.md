@@ -67,6 +67,29 @@ desktop app is not affected: it installs the pack itself.
   of its own holds layers or the expert cache; a device that only computes the prompt does not count.
 - **Workaround.** Set `release-mmap` off. A newer NVIDIA driver is also worth trying.
 
+### AMD discrete cards in a container: device lost, a load that stops, slow decode (#775)
+
+**Seen on** 0.50.1, Linux in Docker, two AMD discrete cards (32 and 16 GB), Vulkan and ROCm packs,
+`--auto`, IQ3_S and IQ4_XS models. Four symptoms: `ggml_vulkan: device lost` on most benchmark runs;
+with the ROCm pack the server never finished loading after the layers-offloaded line; with one card
+the container's memory limit ended the process; and where it ran, 4 tok/s decoded against 30 for
+llama.cpp on the same machine.
+
+**How to recognise it.** The Plan screen (or `--explain`) shows the cards read as sharing the host's
+memory (`shared-pool`) or the experts streamed with room on the cards; the log has `device lost`.
+
+**Cause.** Not confirmed: no AMD discrete card has run here and the report has no logs. Likely: a
+discrete card on Vulkan settled as shared memory by a noisy reading inside the container; an 8192-token
+pass over a 32k prompt ending in the driver's watchdog; the load's copy of the weights silent in a
+container's log while it runs.
+
+**Mitigated in** 0.51.1: Vulkan's driver answers whether a card is discrete; a device lost fails the
+turn cleanly and narrows the next plan's graph; the load logs its progress (CHANGELOG). The memory
+limit case is not addressed yet: the plan's margin is what covers what a backend allocates on its own.
+
+**Workaround.** `--ubatch 512` keeps each pass as small as llama.cpp's default. With 0.51.1, the log
+lines `model load: weights N% copied` say whether a load is slow or stuck.
+
 ## Fixed
 
 ### Android, a phone with an Adreno GPU: no model loads, error 139 and "unexpected end of stream"

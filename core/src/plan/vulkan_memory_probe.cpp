@@ -45,6 +45,35 @@ bool has_device_extension(PFN_vkEnumerateDeviceExtensionProperties enumerate, Vk
     return false;
 }
 
+// An instance of our own on the loader the backend already loaded, destroyed with this. The backend's
+// instance is not reachable through ggml's API, and what is read here is a property of the physical
+// device, the same through any instance.
+struct OwnInstance {
+    PFN_vkGetInstanceProcAddr gipa = nullptr;
+    VkInstance instance = VK_NULL_HANDLE;
+    PFN_vkDestroyInstance destroy = nullptr;
+    explicit OwnInstance(uint32_t api_version) {
+        gipa = loaded_vulkan_loader();
+        if (!gipa) return;
+        const auto create = reinterpret_cast<PFN_vkCreateInstance>(gipa(nullptr, "vkCreateInstance"));
+        if (!create) return;
+        VkApplicationInfo app{};
+        app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+        app.apiVersion = api_version;
+        VkInstanceCreateInfo ci{};
+        ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+        ci.pApplicationInfo = &app;
+        if (create(&ci, nullptr, &instance) != VK_SUCCESS) instance = VK_NULL_HANDLE;
+        if (instance) destroy = reinterpret_cast<PFN_vkDestroyInstance>(gipa(instance, "vkDestroyInstance"));
+    }
+    ~OwnInstance() {
+        if (instance && destroy) destroy(instance, nullptr);
+    }
+    OwnInstance(const OwnInstance &) = delete;
+    OwnInstance & operator=(const OwnInstance &) = delete;
+    bool ok() const { return instance != VK_NULL_HANDLE && destroy != nullptr; }
+};
+
 } // namespace
 
 // The DEVICE_LOCAL heaps of the device whose deviceName is the description (ggml's Vulkan backend
@@ -132,6 +161,41 @@ DeviceLocalMemory vulkan_device_local_memory(const char * description) {
     }
     if (destroy) destroy(instance, nullptr);
     return seen && !disagree ? found : DeviceLocalMemory{};
+}
+
+// The device's type as its driver states it, for the device whose deviceName is the description: a
+// discrete GPU has memory of its own, an integrated one reads the host's. ggml's Vulkan backend passes
+// on only the second (IGPU), and a GPU type alone is no evidence of separate memory (Metal reports it on
+// unified memory), so without this a discrete card's memory was settled only by watching what an
+// allocation took from the host, a reading a container's figures can blur; read as shared, the card's
+// memory was charged to the host and the model streamed (#775). Any other type (virtual, CPU, other)
+// says nothing about where the memory is and answers Unknown, as does a name whose devices disagree.
+Tri vulkan_memory_sharing(const char * description) {
+    if (!description || !*description) return Tri::Unknown;
+    const OwnInstance vk(VK_API_VERSION_1_0);
+    if (!vk.ok()) return Tri::Unknown;
+    const auto enumerate =
+        reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(vk.gipa(vk.instance, "vkEnumeratePhysicalDevices"));
+    const auto properties =
+        reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(vk.gipa(vk.instance, "vkGetPhysicalDeviceProperties"));
+    uint32_t n = 0;
+    if (!enumerate || !properties || enumerate(vk.instance, &n, nullptr) != VK_SUCCESS || n == 0) return Tri::Unknown;
+    std::vector<VkPhysicalDevice> devices(n);
+    if (enumerate(vk.instance, &n, devices.data()) != VK_SUCCESS) return Tri::Unknown;
+    Tri found = Tri::Unknown;
+    bool seen = false;
+    for (uint32_t i = 0; i < n; ++i) {
+        VkPhysicalDeviceProperties p{};
+        properties(devices[i], &p);
+        if (std::strcmp(p.deviceName, description) != 0) continue;
+        const Tri answer = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? Tri::No
+                           : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? Tri::Yes
+                                                                                    : Tri::Unknown;
+        if (seen && answer != found) return Tri::Unknown; // same name, different memory
+        found = answer;
+        seen = true;
+    }
+    return found;
 }
 
 } // namespace bmoe::detail

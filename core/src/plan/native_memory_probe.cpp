@@ -18,8 +18,11 @@ NativeMemory native_memory(const char * backend, const char * description) {
     if (std::strcmp(backend, "OpenCL") == 0) return {opencl_memory_sharing(description), {}};
 #endif
 #if defined(BMOE_HAVE_VULKAN_MEMORY_PROBE)
-    // Vulkan's device type already says integrated (IGPU), so sharing is left to it.
-    if (std::strcmp(backend, "Vulkan") == 0) return {Tri::Unknown, vulkan_device_local_memory(description)};
+    // ggml's IGPU type already says "shared" where it is, but its GPU type is not the claim "its own
+    // memory"; the driver makes that claim as a type of its own (DISCRETE_GPU, #775), and reports the
+    // heaps the device calls its own.
+    if (std::strcmp(backend, "Vulkan") == 0)
+        return {vulkan_memory_sharing(description), vulkan_device_local_memory(description)};
 #endif
     return {};
 }

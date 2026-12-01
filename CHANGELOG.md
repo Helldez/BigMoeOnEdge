@@ -36,6 +36,31 @@ Semantic Versioning.
   fails on the 0.51.0 behaviour; it runs with every `ctest`, so on every submodule bump
   ([seam.md](docs/seam.md), [field-reports.md](docs/field-reports.md)).
 
+- **AMD discrete cards in a container: what a report showed going wrong, mitigated without a card to
+  test on (#775).** Two AMD discrete cards under `--auto` (Vulkan and ROCm packs, in Docker) lost
+  their device, stopped loading after the layers-offloaded line, and decoded at 4 tok/s where
+  llama.cpp ran at 30. The report has no logs, so no cause is confirmed; each change below is agnostic
+  of hardware, platform, model and quantization, and changes nothing on a machine where all went well.
+  - **A discrete card on Vulkan is known to have its own memory.** The driver's device type
+    (`VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU`) now answers it, as Metal's and OpenCL's own answers do.
+    Before, it was settled only by watching what a 256 MiB allocation took from the host. That figure
+    moves with everything else in a container, and a card read as shared has its memory charged to the
+    host, so the model streams. A native answer is no longer measured again
+    ([hardware-planning.md](docs/hardware-planning.md)).
+  - **A device lost in the middle of a turn fails that turn, and the next plan narrows the graph.** A
+    backend that throws from inside a decode was caught by nothing: the request ended with no answer,
+    the server still counted the turn as running, and the next request ran on the same lost device. A
+    throw while a model opened ended the process. Now the turn fails as a failed decode does and the
+    session is closed with the backend's message; a failed open is an error like any other. Where the
+    failure came from a prompt pass a device computed part of, that pass's width is written to the
+    model's record (`device_failed_width`), and the next plan hands the device half of it and says
+    why; any other failure records nothing. A pass
+    8192 tokens wide over a 32k context is a single attention dispatch of several TFLOP, which a
+    driver's watchdog may end ([measured-planning.md](docs/measured-planning.md)).
+  - **A load says where it is.** The weights' copy logs a line every tenth of it, with the time taken,
+    instead of llama.cpp's dots, which a container's log shows as nothing until the copy is done. The
+    copy and pin of the experts' host buffer are announced before they start, not only after.
+
 ## [0.51.0] - 2026-11-30
 
 Pre-release from `main`. It brings the experimental pre-release `v0.51.0-exp.1` (#741, #749, #751, #755,

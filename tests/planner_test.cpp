@@ -5937,6 +5937,32 @@ int main() {
             const Plan none = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
             check(none.config.moe.device_cache_headroom_mb == 0, "device cache: nothing measured, no headroom");
         }
+        // A device that failed under the graph on an earlier load (MeasuredKnobs::device_failed_width): the next
+        // plan hands it half that width, and says why; a width typed by hand stands, and nothing changes where
+        // no failure was recorded.
+        {
+            const Plan before = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
+            const int w0 = before.config.graph_width();
+            ModelProfile failed = no_head;
+            failed.knobs.device_failed_width = w0;
+            const Plan q = plan_run(base_cfg(), card, failed, busy, keep, PlannerPolicy::defaults());
+            const Decision * d = find(q, "ubatch");
+            check(w0 >= 2 && q.config.graph_width() == w0 / 2 && d && d->source == Source::Measured &&
+                      q.config.trial.width_side < 0 && q.config.trial.width_narrow == 0 && validate(q.config).ok,
+                  "failed width: a device that failed at the plan's width is handed half of it",
+                  std::to_string(w0) + " -> " + std::to_string(q.config.graph_width()));
+            ModelProfile wider = no_head;
+            wider.knobs.device_failed_width = 4 * w0;
+            const Plan r = plan_run(base_cfg(), card, wider, busy, keep, PlannerPolicy::defaults());
+            check(r.config.graph_width() == w0,
+                  "failed width: a failure wider than twice the plan's width moves nothing");
+            RunConfig typed = base_cfg();
+            typed.n_ubatch = w0;
+            PlanRequest pinned = keep;
+            pinned.pinned = {"ubatch"};
+            const Plan t = plan_run(typed, card, failed, busy, pinned, PlannerPolicy::defaults());
+            check(t.config.graph_width() == w0, "failed width: a width typed by hand stands");
+        }
         // The head's compute at its width: at least two rows of logits per position, where the target's
         // slope prices it below that; and what a load measured its context at, where one did.
         {

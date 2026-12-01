@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -223,8 +224,18 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
             // figure on its way out, and that figure is the old model's.
             last_turn_ = nullptr;
         }
+        // A backend that throws while a model opens (a device lost in the load's own decodes) would end
+        // this thread uncaught, and with it the process: it is a failed open like any other (#775).
+        const auto open_guarded = [&](const RunConfig & c, std::string & err) -> std::shared_ptr<HostedSession> {
+            try {
+                return open_(session_config_from(c), err);
+            } catch (const std::exception & e) {
+                err = std::string("the compute backend failed while the model opened: ") + e.what();
+                return nullptr;
+            }
+        };
         std::string error;
-        std::shared_ptr<HostedSession> s = engine_.run([&] { return open_(session_config_from(effective), error); });
+        std::shared_ptr<HostedSession> s = engine_.run([&] { return open_guarded(effective, error); });
         // The plan's side would not open: the other side, which a plan may serve instead. Not for a
         // load an unload has cancelled. Only an open of the other side says the first failure was the
         // side's: where both fail, the first error is the one reported, and nothing is told.
@@ -232,7 +243,7 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
         if (!s && fallback && !load_cancelled_.load()) {
             std::string second;
             std::shared_ptr<HostedSession> other =
-                engine_.run([&] { return open_(session_config_from(fallback->effective), second); });
+                engine_.run([&] { return open_guarded(fallback->effective, second); });
             if (other) {
                 s = std::move(other);
                 effective = fallback->effective;
@@ -551,8 +562,10 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
             // loaded model usable. A client should not have to reload it to retry a request.
             out.status = r.error_kind == RunError::InvalidOutput ? 500 : 400;
         } else {
-            // A failed decode leaves the context in an unknown state: the session is not reused.
+            // A failed decode leaves the context in an unknown state: the session is not reused. What it
+            // measured is kept first, a device's failure among it (MeasuredKnobs::device_failed_width).
             out.status = 500;
+            keep_knobs(*s);
             std::lock_guard<std::mutex> lk(m_);
             session_.reset();
             state_ = State::Error;
@@ -646,7 +659,20 @@ DecideOutcome EngineHost::decide(const DecideRequest & req, const std::function<
 
     generating_ = true;
     publish_state();
-    DecideResult r = engine_.run([&] { return s->decide(req); });
+    // A backend that throws in the middle of a graph (a device lost) fails the call like a decode that
+    // returned an error, rather than leaving this host counting a turn that will never end (#775).
+    DecideResult r = engine_.run([&] {
+        try {
+            return s->decide(req);
+        } catch (const std::exception & e) {
+            DecideResult failed;
+            failed.fatal = true;
+            failed.error_kind = RunError::Failed;
+            failed.error = std::string("the compute backend failed: ") + e.what();
+            log_printf(LogLevel::Error, "%s", failed.error.c_str());
+            return failed;
+        }
+    });
     generating_ = false;
 
     if (!r.ok && !r.cancelled) {

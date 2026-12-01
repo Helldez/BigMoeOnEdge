@@ -336,9 +336,12 @@ void probe_device_costs(HardwareProfile & hw, const ModelProfile & model) {
 
         // Settle the memory question first: it is cheap, and a device whose memory turns out to be
         // the host's changes what every capacity rule above may conclude.
-        // Native topology and an integrated-device declaration are positive evidence. Allocator
-        // reuse or compression can flatten this delta, but cannot make their pool separate.
-        if (d.shares_host_memory != Tri::Yes)
+        // Native topology and an integrated-device declaration are positive evidence, either way.
+        // Allocator reuse or compression can flatten this delta, but cannot make their pool
+        // separate; and a host figure that moves with everything else in a container, or a driver
+        // mapping the card's memory into the process, can make it drop, but cannot make a card its
+        // driver calls discrete read the host's memory (#775). Only an unknown is measured.
+        if (d.shares_host_memory == Tri::Unknown)
             d.shares_host_memory = detail::refine_memory_sharing(d.shares_host_memory, measure_shared_memory(dev));
 
         // Do not take a quarter of a gigabyte from a device that is short of it just to learn what

@@ -50,6 +50,11 @@ NativeMemory native_memory(const char * backend, const char * description);
 // loader the backend already loaded into this process, never one loaded here.
 DeviceLocalMemory vulkan_device_local_memory(const char * description);
 
+// Vulkan's VkPhysicalDeviceType for the device whose deviceName is the description: DISCRETE_GPU is
+// memory of its own (No), INTEGRATED_GPU the host's (Yes), any other type Unknown. Read through the
+// loader the backend already loaded into this process, never one loaded here.
+Tri vulkan_memory_sharing(const char * description);
+
 // Device-local memory counts as the device's own only where ALL of it fits in the memory installed
 // that the operating system does not count. Memory the firmware set aside for the device lies in that
 // gap and nowhere else; device-local memory larger than the gap is, at least in part, the host's own
