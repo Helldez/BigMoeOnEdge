@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- **The sides of the decisions fixed at load are one table, not five copies.** The device tier, the
+  graph width, the shared-memory device, the experts' copy and the draft each kept a decode rate, a
+  prompt rate and a failed-open count per side, and every place that wrote, read, merged, counted or
+  checked them named each field by hand. One table in `measured_knobs.cpp` now names them, and each of
+  those places walks it: a new decision is its fields and its rows. The record's rates of a side are
+  now written only once measured, as the later decisions' already were; a missing rate reads as not
+  measured, as `0.000` did, so a record written before reads the same. Plans are unchanged.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added

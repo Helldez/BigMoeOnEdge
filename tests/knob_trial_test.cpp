@@ -661,6 +661,72 @@ int main() {
                   "record: a drafting load leaves every side's rate as it was");
         }
 
+        // Every side of every decision fixed at load, through the one table the record walks: a load that
+        // names the side records its rate there and nowhere else, the rate reads back as written and
+        // counts, a failed open counts against the side where the decision keeps failed opens (the
+        // experts' copy keeps none), and a rate measured since clears it.
+        {
+            struct Expect {
+                int KnobTrialConfig::*decision;
+                int value;
+                double MeasuredKnobs::*rate;
+                int MeasuredKnobs::*unviable;
+            };
+            using T = KnobTrialConfig;
+            using K = MeasuredKnobs;
+            const Expect every[] = {
+                {&T::device_tier, 1, &K::device_cache_tps, &K::device_cache_unviable},
+                {&T::device_tier, 0, &K::no_device_cache_tps, &K::no_device_cache_unviable},
+                {&T::width_side, 1, &K::wide_decode_tps, &K::wide_unviable},
+                {&T::width_side, 0, &K::narrow_decode_tps, &K::narrow_unviable},
+                {&T::shared_device_side, 1, &K::shared_device_tps, &K::shared_device_unviable},
+                {&T::shared_device_side, 0, &K::no_shared_device_tps, &K::no_shared_device_unviable},
+                {&T::staging_side, 1, &K::staging_tps, nullptr},
+                {&T::staging_side, 0, &K::no_staging_tps, nullptr},
+                {&T::spec_side, T::spec_side_head, &K::spec_tps, &K::spec_unviable},
+                {&T::spec_side, T::spec_side_drafter, &K::drafter_tps, &K::drafter_unviable},
+                {&T::spec_side, 0, &K::no_spec_tps, &K::no_spec_unviable},
+            };
+            for (const Expect & e : every) {
+                T side;
+                side.*e.decision = e.value;
+                side.width_narrow = 512;
+                const std::string name = "record: side " + std::to_string(e.value) + " of a decision";
+                MeasuredKnobs r;
+                r.hardware = a.hardware;
+                r.engine = a.engine;
+                record_side_rate(side, 12.5, r);
+                int set = 0;
+                for (const Expect & o : every)
+                    set += r.*o.rate > 0.0;
+                check(names_side(side) && r.*e.rate == 12.5 && set == 1 && r.verdicts() == 1,
+                      name + ": its load's rate lands on that side alone");
+                std::vector<MeasuredKnobs> rb;
+                check(parse_measured_knobs(format_measured_knobs({r}), rb, err) && rb.size() == 1 &&
+                          std::fabs(rb[0].*e.rate - 12.5) < 1e-9 && rb[0].verdicts() == 1,
+                      name + ": reads back as written");
+                MeasuredKnobs f;
+                f.hardware = a.hardware;
+                f.engine = a.engine;
+                record_side_unviable(side, f);
+                record_side_unviable(side, f);
+                if (e.unviable) {
+                    check(unviable_count(side, f) == &(f.*e.unviable) && f.*e.unviable == 2,
+                          name + ": failed opens count against it");
+                    std::vector<MeasuredKnobs> fb;
+                    check(parse_measured_knobs(format_measured_knobs({f}), fb, err) && fb.size() == 1 &&
+                              fb[0].*e.unviable == 2,
+                          name + ": failed opens read back");
+                    std::vector<MeasuredKnobs> kept = {f};
+                    keep_measured_knobs(kept, r);
+                    check(kept.size() == 1 && kept[0].*e.unviable == 0 && kept[0].*e.rate == 12.5,
+                          name + ": a rate measured since clears its failed opens");
+                } else {
+                    check(!unviable_count(side, f) && f.verdicts() == 0, name + ": keeps no failed opens");
+                }
+            }
+        }
+
         // The shared-memory device's prompt rates, as the load that compared the answers timed them: read
         // back as written, counted, merged beside the decode rates, and absent from an earlier record.
         MeasuredKnobs sp;
