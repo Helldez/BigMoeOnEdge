@@ -651,12 +651,18 @@ serves the side it prices faster, and lets the served load time that side:
   ratio between them stays the price's until both are measured.
 - **The side in force holds inside the margin.** The other side takes over only where it is faster
   by `min_backend_win`, on its price or its measurement, so the same figures weighed again do not
-  swing a decision from one load to the next (`width_held` records the width a load ran).
+  swing a decision from one load to the next (`width_held` records the width a load ran). Every
+  decision fixed at load settles by the same rule (`challenger_wins`, `bmoe/serving_side.h`): each
+  side a cost in seconds, at its measurement where a load timed it and its price otherwise, and the
+  failed opens below. The experts' copy passes no margin once both its sides are timed: neither was
+  served as decided, so neither is in force.
 - **A side that cannot be opened.** A load whose side fails to open opens the plan's other side in
   its place (`EngineHost::OpenFallback`) and the failure is counted against the side
   (`MeasuredKnobs::*_unviable`). One failure may be the machine's moment (another program holding
   the card's memory, a driver's hiccup): the plan may name the side once more, the other still
-  behind it. At `MeasuredKnobs::unviable_max` (two) the side loses in every plan made on the record.
+  behind it. At `MeasuredKnobs::unviable_max` (two) the side loses in every plan made on the record;
+  where both sides of a decision have, the side in force stands, as there is nothing surer to open
+  (until 0.51.1 that case went to a side each decision picked for itself).
   A whole model moved onto a device that shares the host's memory has its other side in the
   configuration itself (`RunConfig::fallback`), so every front-end, the CLI included, opens the
   cores in the same load where the device cannot open it. That failure counts as two at once and

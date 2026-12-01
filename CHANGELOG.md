@@ -16,6 +16,14 @@ Semantic Versioning.
   now written only once measured, as the later decisions' already were; a missing rate reads as not
   measured, as `0.000` did, so a record written before reads the same. Plans are unchanged.
 
+- **One rule settles every decision fixed at load** (#786). The device tier, the graph width, the
+  shared-memory device, the device cache in shared memory, the experts' copy and the draft each wrote
+  out "a side that failed to open loses; the other takes over only past the margin" for themselves.
+  They now call one function, `challenger_wins` (`bmoe/serving_side.h`), which `weigh_sides` uses too.
+  Plans are unchanged (the planner test's whole output is identical), except where both sides of a
+  decision have failed to open twice on a machine: the side in force now stands, where before each
+  decision picked one of its own.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added
