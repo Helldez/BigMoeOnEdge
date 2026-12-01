@@ -35,6 +35,8 @@ data class ChatUi(
     val figures: Map<String, TurnSummary> = emptyMap(),
     /** A new chat's system prompt, sent when its first message makes the conversation. */
     val draftSystem: String = "",
+    /** How far the open conversation's round is through reading its prompt, until its answer starts. */
+    val prefill: Prefill? = null,
 ) {
     /** The system prompt the person set: the open conversation's, else the new chat's. */
     val system get() = open?.system ?: draftSystem
@@ -82,10 +84,21 @@ object Chat {
                 val id = data.optString("id")
                 val list = ItemReducer.conversation(s.conversations, data)
                 val row = list.firstOrNull { it.id == id }
-                s.copy(conversations = list, open = if (s.open?.id == id && row != null) s.open!!.copy(title = row.title, state = row.state, updated = row.updated) else s.open)
+                val ended = s.open?.id == id && row != null && !row.busy
+                s.copy(
+                    conversations = list,
+                    open = if (s.open?.id == id && row != null) s.open!!.copy(title = row.title, state = row.state, updated = row.updated) else s.open,
+                    prefill = if (ended) null else s.prefill,
+                )
             }
             "item", "delta" -> _state.update { s ->
-                s.copy(items = ItemReducer.apply(s.open?.id, s.items, event, data))
+                // Something of the round shows: what was read is behind it.
+                val mine = s.open?.id == data.optString("conversation")
+                val shows = event == "delta" || data.optJSONObject("item")?.optString("kind") != ChatItem.KIND_USER
+                s.copy(items = ItemReducer.apply(s.open?.id, s.items, event, data), prefill = if (mine && shows) null else s.prefill)
+            }
+            "prefill" -> _state.update { s ->
+                if (s.open?.id != data.optString("conversation")) s else s.copy(prefill = Prefill.of(data))
             }
         }
     }
@@ -133,7 +146,7 @@ object Chat {
 
     fun newConversation() {
         // A system prompt is the conversation's own: a new chat starts without one, as llama.cpp's web UI does.
-        _state.update { it.copy(open = null, items = emptyList(), error = null, errorCode = "", draftSystem = "") }
+        _state.update { it.copy(open = null, items = emptyList(), error = null, errorCode = "", draftSystem = "", prefill = null) }
     }
 
     /**
@@ -164,7 +177,7 @@ object Chat {
     }
 
     fun open(id: String) {
-        _state.update { it.copy(opening = true, error = null, errorCode = "") }
+        _state.update { it.copy(opening = true, error = null, errorCode = "", prefill = null) }
         scope.launch { reopen(id) }
     }
 

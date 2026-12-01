@@ -56,6 +56,8 @@ final class ChatModel: ObservableObject {
     /// An answer is being written in the open conversation: Stop, not Send.
     var running: Bool { sending || (current?.busy ?? false) }
     var items: [ConversationItem] { transcript?.items ?? [] }
+    /// How far the running round's prompt is read, until its answer starts.
+    var prefill: Prefill? { transcript?.prefill }
     /// The answer that offers Answer again, if any.
     var answerAgainOn: String? { transcript?.answerAgainOn }
 
@@ -306,9 +308,10 @@ final class ChatModel: ObservableObject {
                 current?.title = row.title
                 current?.state = row.state
                 current?.updated = row.updated
+                if !row.busy { transcript?.endRound() }
             }
             if !conversations.contains(where: \.busy) && !sending { releaseBackground() }
-        case "item", "delta":
+        case "item", "delta", "prefill":
             transcript?.apply(event: event, data: data)
         case "done":
             // The engine's figures for the turn that just ended: the open conversation's newest

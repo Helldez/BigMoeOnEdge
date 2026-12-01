@@ -14,7 +14,11 @@ object Words {
     const val LOAD_ERROR = "The model did not load. See Models."
     const val DISK = "Reading part of the model from the disk…"
     const val WRITING = "Writing…"
+    const val WRITING_UNSEEN = "Writing an answer"
     const val THINKING = "Thinking…"
+    const val SENDING = "Sending…"
+    const val READING = "Reading your message…"
+    const val READING_LONG = "Still reading: a long message takes a while…"
     const val NO_MODEL = "No model loaded"
     const val FAILED = "Something went wrong; see the note below"
     const val STOPPED = "Stopped"
@@ -31,9 +35,6 @@ object Words {
         "Write a short, friendly email declining a meeting.",
     )
     const val COMPOSER_LOADING = "The model is loading; you can write as soon as it is ready."
-    /** Beside a model's name wherever the engine's state is shown outside the conversation. */
-    const val GENERATING = "Writing an answer"
-    const val PRIVATE_HERE = "private, on this phone"
 
     const val SPEED = "Answer speed"
     const val SPEED_HINT = "Tokens written per second. A token is a piece of a word: about three quarters of a word in " +

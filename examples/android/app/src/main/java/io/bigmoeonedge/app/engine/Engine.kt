@@ -729,7 +729,7 @@ object Engine {
                 _state.update { it.copy(planProgress = p) }
             }
             // The conversations travel on the same stream (docs/agent.md).
-            "conversation", "item", "delta" -> Chat.onEvent(ev.event, o)
+            "conversation", "item", "delta", "prefill" -> Chat.onEvent(ev.event, o)
             else -> {} // downloads are the app's own, not the server's
         }
     }

@@ -282,6 +282,25 @@ export function isDeltaEvent(v: unknown): v is DeltaEvent {
   return isObject(v) && isStr(v.conversation) && isStr(v.item);
 }
 
+/** How far a round's prompt is read (`prefill` event): `processed` reaches `total - cached`. */
+export interface PrefillEvent {
+  conversation: string;
+  total: number;
+  cached: number;
+  processed: number;
+}
+
+export function isPrefillEvent(v: unknown): v is PrefillEvent {
+  return isObject(v) && isStr(v.conversation) && typeof v.total === 'number' && typeof v.cached === 'number' && typeof v.processed === 'number';
+}
+
+/** The share of a prompt read so far, 0..1; a prompt the context already held is read whole. */
+export function prefillShare(p: PrefillEvent): number {
+  const todo = p.total - p.cached;
+  if (todo <= 0) return 1;
+  return Math.min(1, Math.max(0, p.processed / todo));
+}
+
 export function isConversationEvent(v: unknown): v is ConversationEvent {
   return isObject(v) && isStr(v.id);
 }

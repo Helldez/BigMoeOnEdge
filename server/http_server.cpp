@@ -2167,7 +2167,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
         deps.bus = &app.bus;
         deps.store = app.agent_store.get();
         deps.local_chat = [&app](const ChatRequest & req, const std::function<bool(const TokenMetrics &)> & on_token,
-                                 const std::atomic<bool> & stop) {
+                                 const std::atomic<bool> & stop, const agent::PrefillFn & on_prefill) {
             // The agent's turns need a model as the API's do, --autoload included.
             if (const std::string why = app.model_for_request(); !why.empty()) {
                 ChatOutcome out;
@@ -2176,7 +2176,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
                 out.code = error_code::no_model;
                 return out;
             }
-            return app.host.chat(req, on_token, [&stop] { return !stop.load(); }, &stop);
+            return app.host.chat(req, on_token, [&stop] { return !stop.load(); }, &stop, on_prefill);
         };
         deps.config = [&app] { return app.store.config(); };
         deps.net = app.net.get();

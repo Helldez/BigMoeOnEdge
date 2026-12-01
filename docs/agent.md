@@ -351,6 +351,7 @@ On `/api/events`, beside the existing ones:
 | `conversation` | `{id, title, state, updated}`, whenever one of those changes |
 | `item` | `{conversation, item}`: an item was added or changed, whole |
 | `delta` | `{conversation, item, text?, reasoning?, arguments?}`: what a streaming assistant item adds, or (`arguments`) what a tool call in state `composing` adds to its arguments, a JSON object cut anywhere. When the model's parser takes back text it showed (a closing reasoning tag), an `item` event carries the item whole instead |
+| `prefill` | `{conversation, total, cached, processed}`: how far a round on the local model is through reading its prompt, before the answer's first token; once before the first pass and after each. Live only ([server-api.md](server-api.md)) |
 | `task` | the task, after it is saved and after a run starts or ends |
 
 An assistant item appears with its first token: a round that fails before one leaves no empty item.

@@ -312,7 +312,7 @@ final class Engine: ObservableObject {
         case "log":
             log.append("\(o["level"].string(or: "info")): \(o["message"].string(or: ""))")
             if log.count > Self.logLines { log.removeFirst(log.count - Self.logLines) }
-        case "conversation", "item", "delta":
+        case "conversation", "item", "delta", "prefill":
             conversationEvents?(e.event, o)
         default:
             break // downloads are the app's own here, not the server's

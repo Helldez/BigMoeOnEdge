@@ -7,32 +7,18 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.R
 import io.bigmoeonedge.app.chat.Chat
@@ -83,27 +69,6 @@ fun StatusLogo(mood: Mood, size: Dp, modifier: Modifier = Modifier) {
 /** The status's words: muted, or warn-coloured when something needs the person. */
 @Composable
 fun statusColour(mood: Mood): Color = if (mood == Mood.ALERT) tokens.warn else tokens.muted
-
-/**
- * The top of a conversation that has begun: the logo beside one line of plain words. An empty
- * conversation carries the same words under the welcome's logo instead (as the web UI does).
- */
-@Composable
-fun ConversationStatusLine() {
-    val status = rememberConversationStatus()
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatusLogo(status.mood, 32.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                status.text, fontSize = 14.sp, fontWeight = LabelWeight, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = statusColour(status.mood),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-        HorizontalDivider(color = tokens.line)
-    }
-}
 
 /** Busy, the logo breathes (1 to 0.45 over 1.4 s, there and back); asleep, it is dimmed; otherwise still. */
 @Composable

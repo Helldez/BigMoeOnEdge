@@ -53,6 +53,8 @@ import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.chat.ConversationSummary
 import io.bigmoeonedge.app.chat.ImageAttachments
 import io.bigmoeonedge.app.chat.ItemReducer
+import io.bigmoeonedge.app.chat.ConversationStatus
+import io.bigmoeonedge.app.chat.Prefill
 import io.bigmoeonedge.app.chat.Words
 import io.bigmoeonedge.app.engine.ApiException
 import io.bigmoeonedge.app.engine.Decide
@@ -81,7 +83,7 @@ data class ChatNav(
 )
 
 /**
- * The chat: the conversations (the server's, docs/chat.md; plain chat on a phone) in a drawer;
+ * The chat: the conversations (the server's, docs/agent.md; plain chat on a phone) in a drawer;
  * the open one in the middle as its messages; the composer at the bottom where a thumb reaches it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,9 +171,9 @@ fun ChatScreen(modifier: Modifier = Modifier, nav: ChatNav) {
     ) {
         Column(modifier.fillMaxSize()) {
             TopAppBar(
-                title = {
-                    Text(chat.open?.title?.ifEmpty { null } ?: "New chat", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                },
+                // No title and no status line under the bar: the drawer names the conversation and the
+                // status line over the bottom bar says what the engine does (one rule with the web UI).
+                title = {},
                 navigationIcon = {
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, contentDescription = "Conversations") }
                 },
@@ -183,7 +185,6 @@ fun ChatScreen(modifier: Modifier = Modifier, nav: ChatNav) {
                 },
                 colors = shellTopBarColors(),
             )
-            if (chat.items.isNotEmpty() || chat.running || chat.sending) ConversationStatusLine()
             Transcript(Modifier.weight(1f), nav)
             Composer()
         }
@@ -347,12 +348,7 @@ private fun Transcript(modifier: Modifier, nav: ChatNav) {
                 )
             }
             if (working || chat.sending) {
-                item(key = "working") {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = tokens.accent)
-                        Text(if (chat.sending) "Sending…" else "Working…", style = MaterialTheme.typography.bodySmall, color = tokens.muted)
-                    }
-                }
+                item(key = "working") { WaitingRow(chat.sending, chat.prefill) }
             }
             decision?.let { d -> item(key = "decision") { DecisionCard(d, nav.openModels) } }
             chat.error?.let { err ->
@@ -725,4 +721,45 @@ private fun readUpTo(input: InputStream, limit: Long): ByteArray {
         left -= n
     }
     return out.toByteArray()
+}
+
+/**
+ * Where the answer will be, before its first word: the logo breathing, a few words on the stage,
+ * and while the prompt is read a thin bar that fills with the engine's own count ([Prefill]). No
+ * figure: what a person needs on a long read is to see it move (the web UI's `Waiting`).
+ */
+@Composable
+private fun WaitingRow(sending: Boolean, prefill: Prefill?) {
+    val engine by Engine.state.collectAsStateWithLifecycle()
+    val loading = engine.info?.state.let { it == "loading" || it == "planning" }
+    val reading = prefill?.reading == true
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(reading) {
+        long = false
+        if (reading) {
+            kotlinx.coroutines.delay(Prefill.LONG_READ_MS)
+            long = true
+        }
+    }
+    val share by androidx.compose.animation.core.animateFloatAsState(prefill?.share ?: 0f, label = "read")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        StatusLogo(ConversationStatus.Mood.BUSY, 28.dp)
+        Column(Modifier.widthIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // One order on every UI: a model still loading, the message on its way, the prompt
+            // read, then the wait for the first word.
+            val words = when {
+                loading -> Words.LOADING
+                sending -> Words.SENDING
+                reading -> if (long) Words.READING_LONG else Words.READING
+                else -> Words.THINKING
+            }
+            Text(words, style = MaterialTheme.typography.bodySmall, color = tokens.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (prefill?.worthABar == true) {
+                LinearProgressIndicator(
+                    progress = { share }, modifier = Modifier.fillMaxWidth().height(3.dp),
+                    color = tokens.seal, trackColor = tokens.line, drawStopIndicator = {},
+                )
+            }
+        }
+    }
 }
