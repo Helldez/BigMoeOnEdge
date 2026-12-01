@@ -6,6 +6,41 @@ Semantic Versioning.
 
 ## [0.51.1] - 2026-12-01
 
+### Added
+
+- **A long prompt is seen being read, on every UI.** Before an answer's first word a conversation
+  showed a spinner and "Working…" (Android, iOS) or nothing at all (web), however long the prefill
+  took: on a slow device minutes of a screen that looks stuck. The server now publishes a `prefill`
+  event on the conversations' stream (`{conversation, total, cached, processed}`, from the engine's
+  own count, once before the first pass and after each), and every UI draws it where the answer will
+  be: the logo breathing beside "Reading your message…" (after 10 s "Still reading: a long message
+  takes a while…", then "Thinking…"), over a thin bar that fills as the prompt is read. No
+  percentage, and no bar for a prompt under 256 tokens.
+
+- **Copy on every code block, in every UI** (#772). On Android and iOS a code block in an answer
+  now sits under a bar with the language the model named and Copy, as the web UI's and the desktop
+  app's already did: the button is above the code, so a long block is copied without scrolling to
+  its end, and it copies the code alone, without the fence. A code line scrolls sideways instead of
+  wrapping, on both.
+
+### Changed
+
+- **No strip over a conversation, on every UI.** The line at the top of a conversation with the logo
+  and a few words on what the engine is doing (Thinking…, Writing…, Answered) is gone, and so is the
+  conversation's title in the bar over it: the sidebar or the drawer names the conversation, and the
+  model card says what the engine does. The web UI's head keeps only what it adds (the folder, the
+  mode, the system prompt, the preview), without its bottom rule; the Android top bar keeps the
+  drawer, the system prompt and New chat, with no title. The phone apps' status line over every
+  screen now shows only while there is something to know or act on (the engine unreachable,
+  connecting, measuring, loading, failed or without a model, a download running, the context
+  warning), and nothing while a model is ready or writing an answer the screen shows; Stop stays in
+  the composer. An answer the screen does not show (a network client's, or the open conversation's
+  while another screen is up) is said with Stop on every UI: before, only the iPhone app had that
+  Stop, and the web UI and the Android app had no way to end such an answer. The words while an
+  answer waits for its first one follow one order everywhere: the model loading, the message being
+  sent, the prompt being read, then Thinking. The welcome of
+  an empty conversation keeps its logo and words.
+
 ### Fixed
 
 - **Android: no model loaded on a phone with an Adreno GPU (exit 139, "unexpected end of stream").**
@@ -21,9 +56,6 @@ Semantic Versioning.
   (`priv=`, `privfree=`) ([field-reports.md](docs/field-reports.md),
   [hardware-planning.md](docs/hardware-planning.md)).
 
-## [0.51.1] - 2026-11-30
-
-### Fixed
 - **Gemma 4 answers no longer start with the template's markers.** Since 0.51.0 every Gemma 4
   answer began with `<|turn>model`, `<|channel>thought` and `<channel|>`, and with thinking on the
   reasoning sat inside the answer. By the code the same held for every template whose parser
@@ -60,45 +92,6 @@ Semantic Versioning.
   - **A load says where it is.** The weights' copy logs a line every tenth of it, with the time taken,
     instead of llama.cpp's dots, which a container's log shows as nothing until the copy is done. The
     copy and pin of the experts' host buffer are announced before they start, not only after.
-
-## [0.51.1] - 2026-11-30
-
-### Added
-- **A long prompt is seen being read, on every UI.** Before an answer's first word a conversation
-  showed a spinner and "Working…" (Android, iOS) or nothing at all (web), however long the prefill
-  took: on a slow device minutes of a screen that looks stuck. The server now publishes a `prefill`
-  event on the conversations' stream (`{conversation, total, cached, processed}`, from the engine's
-  own count, once before the first pass and after each), and every UI draws it where the answer will
-  be: the logo breathing beside "Reading your message…" (after 10 s "Still reading: a long message
-  takes a while…", then "Thinking…"), over a thin bar that fills as the prompt is read. No
-  percentage, and no bar for a prompt under 256 tokens.
-
-### Changed
-- **No strip over a conversation, on every UI.** The line at the top of a conversation with the logo
-  and a few words on what the engine is doing (Thinking…, Writing…, Answered) is gone, and so is the
-  conversation's title in the bar over it: the sidebar or the drawer names the conversation, and the
-  model card says what the engine does. The web UI's head keeps only what it adds (the folder, the
-  mode, the system prompt, the preview), without its bottom rule; the Android top bar keeps the
-  drawer, the system prompt and New chat, with no title. The phone apps' status line over every
-  screen now shows only while there is something to know or act on (the engine unreachable,
-  connecting, measuring, loading, failed or without a model, a download running, the context
-  warning), and nothing while a model is ready or writing an answer the screen shows; Stop stays in
-  the composer. An answer the screen does not show (a network client's, or the open conversation's
-  while another screen is up) is said with Stop on every UI: before, only the iPhone app had that
-  Stop, and the web UI and the Android app had no way to end such an answer. The words while an
-  answer waits for its first one follow one order everywhere: the model loading, the message being
-  sent, the prompt being read, then Thinking. The welcome of
-  an empty conversation keeps its logo and words.
-
-### Added
-
-- **Copy on every code block, in every UI** (#772). On Android and iOS a code block in an answer
-  now sits under a bar with the language the model named and Copy, as the web UI's and the desktop
-  app's already did: the button is above the code, so a long block is copied without scrolling to
-  its end, and it copies the code alone, without the fence. A code line scrolls sideways instead of
-  wrapping, on both.
-
-### Fixed
 
 - **Copy works in the web UI opened over the network.** A browser that opens the server at
   `http://<address>` (Serve on the network) has no Clipboard API, which exists only in a secure
