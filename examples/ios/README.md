@@ -92,7 +92,8 @@ phone is not one. The transcript shows the person's messages, the model's answer
 their thinking folded above, and the server's notices. The Markdown is GitHub-flavoured (tables,
 task lists, strikethrough, autolinks), rendered by [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui)
 over cmark-gfm in the app's tokens: Hanken Grotesk, JetBrains Mono for code on the second surface, tables
-with borders in the line token that scroll sideways when wider than the screen, as code blocks do.
+with borders in the line token that scroll sideways when wider than the screen, as code blocks do,
+each code block under a bar with its language and Copy.
 Nothing in an answer runs or fetches: raw HTML is shown as text, an image is not loaded (MarkdownUI
 is built without its NetworkImage dependency; `app/MarkdownUI/` draws images as nothing, their alt
 text kept for VoiceOver), and a link opens only when tapped. Holding a message offers Copy and Edit and

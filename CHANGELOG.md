@@ -90,6 +90,23 @@ Semantic Versioning.
   sent, the prompt being read, then Thinking. The welcome of
   an empty conversation keeps its logo and words.
 
+### Added
+
+- **Copy on every code block, in every UI** (#772). On Android and iOS a code block in an answer
+  now sits under a bar with the language the model named and Copy, as the web UI's and the desktop
+  app's already did: the button is above the code, so a long block is copied without scrolling to
+  its end, and it copies the code alone, without the fence. A code line scrolls sideways instead of
+  wrapping, on both.
+
+### Fixed
+
+- **Copy works in the web UI opened over the network.** A browser that opens the server at
+  `http://<address>` (Serve on the network) has no Clipboard API, which exists only in a secure
+  context, so every Copy there failed: code blocks, messages, the plan's diagnostic, the settings'
+  command line, Connect apps' snippets and the network address. Every Copy now goes through one
+  helper (`ui/src/lib/clipboard.ts`) that falls back to the browser's copy command where the API is
+  missing or refused.
+
 ## [0.51.0] - 2026-11-30
 
 Pre-release from `main`. It brings the experimental pre-release `v0.51.0-exp.1` (#741, #749, #751, #755,

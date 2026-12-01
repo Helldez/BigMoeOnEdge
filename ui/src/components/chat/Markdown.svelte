@@ -2,6 +2,7 @@
   // Model output as sanitised Markdown (lib/markdown), with a copy button on every code block. The
   // buttons are this UI's own, added after the sanitiser ran: the model's text can carry none.
   import { renderMarkdown } from '../../lib/markdown';
+  import { copyText } from '../../lib/clipboard';
   import { t } from '../../lib/text';
 
   let { text }: { text: string } = $props();
@@ -26,7 +27,7 @@
         btn.textContent = t('action.copy');
         btn.addEventListener('click', async () => {
           try {
-            await navigator.clipboard.writeText(pre.textContent ?? '');
+            await copyText(pre.textContent ?? '');
             btn.textContent = t('action.copied');
           } catch {
             btn.textContent = t('action.copyFailed');

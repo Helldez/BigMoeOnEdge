@@ -234,8 +234,8 @@ being answered; a row's menu renames or deletes it.
 - **The transcript.** Your messages on the right; long-press one to copy it or to edit it and send
   it again (everything after it is dropped). The model's answers on white sheets, as GitHub-flavoured Markdown
   (tables bordered and scrolling sideways when wide, drawn by multiplatform-markdown-renderer in
-  the app's tokens; images are not loaded and HTML is not run), its thinking folded above them,
-  with Copy under each and **Answer again** under the last one, which sends the last question
+  the app's tokens; images are not loaded and HTML is not run; each code block under a bar with its
+  language and Copy), its thinking folded above them, with Copy under each and **Answer again** under the last one, which sends the last question
   again as it was (the server drops the old answer). Under a finished answer, one quiet line says
   how it ran, `tg 12.4 tok/s · pp 140 tok/s` (the writing speed, then the speed the message was
   read at), live while it is written; tapping it opens each figure with what it measures (Answer
