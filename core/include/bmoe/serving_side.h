@@ -33,7 +33,26 @@ struct SideWeighing {
 
 // The device is the side in force: the cores take the model only where a request is shorter there by
 // `margin` (a fraction; below 0 it is 0), because a reopening is paid for and a few tokens' timing is
-// not a whole answer's.
+// not a whole answer's (challenger_wins).
 SideWeighing weigh_sides(const SideRates & device, const SideRates & cores, double prompt_per_token, double margin);
+
+// One side of a decision fixed at load, as a plan weighs it: what serving with it costs, in seconds
+// (per token or per request: one unit per decision), at its measurement where a load timed it and at
+// its price otherwise, 0 where it is neither; and whether loads with it failed to open here as often as
+// a plan lets a side fail (MeasuredKnobs::unviable_max).
+struct SideCost {
+    double seconds = 0.0;
+    bool lost = false;
+};
+
+// Whether `challenger` takes over from the side `in_force`: the one rule every decision fixed at load
+// settles by (the device tier, the graph width, the shared-memory device, the experts' copy, the
+// draft). A side that failed to open here never takes over, and a side in force that did gives way to
+// one that did not; where both failed the side in force stands, as there is nothing surer to open.
+// Otherwise the challenger takes over only where both sides cost something and it is cheaper past
+// `margin` (a fraction; below 0 it is 0), so the same figures weighed again on the next load do not
+// swing the decision on a few percent. A decision with no side in force (two prices, neither served
+// yet) passes a margin of 0, and the cheaper side wins.
+bool challenger_wins(const SideCost & in_force, const SideCost & challenger, double margin);
 
 } // namespace bmoe

@@ -20,6 +20,7 @@
 #include "bmoe/planner.h"
 #include "bmoe/probe.h"
 #include "bmoe/routing.h"
+#include "bmoe/serving_side.h"
 #include "draft_driver.h"
 
 #include <cmath>
@@ -199,6 +200,22 @@ static const Decision * find(const Plan & p, const char * knob) {
 
 int main() {
     const ModelProfile model = moe_model();
+
+    // The one rule every decision fixed at load settles by: the side in force holds inside the margin,
+    // a failed side never takes over, a failed side in force gives way, and where both failed the side
+    // in force stands.
+    {
+        const double m = 0.10;
+        check(!challenger_wins({1.0, false}, {0.95, false}, m), "side: a challenger inside the margin does not win");
+        check(challenger_wins({1.0, false}, {0.8, false}, m), "side: a challenger past the margin wins");
+        check(!challenger_wins({1.0, false}, {0.5, true}, m), "side: a failed challenger never wins");
+        check(challenger_wins({0.5, true}, {1.0, false}, m), "side: a failed side in force gives way");
+        check(!challenger_wins({1.0, true}, {0.5, true}, m), "side: both failed, the side in force stands");
+        check(!challenger_wins({0.0, false}, {0.5, false}, m) && !challenger_wins({1.0, false}, {0.0, false}, m),
+              "side: a side with no cost decides nothing");
+        check(challenger_wins({1.0, false}, {0.99, false}, 0.0), "side: with no margin the cheaper side wins");
+        check(challenger_wins({1.0, false}, {0.95, false}, -1.0), "side: a negative margin is none");
+    }
 
     // The derived floor is the model's own arithmetic, not a constant carried from one device.
     check(model.token_cycle_bytes / MiB == 582, "token cycle derives from shapes",

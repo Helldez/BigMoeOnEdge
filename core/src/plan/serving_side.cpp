@@ -14,8 +14,15 @@ SideWeighing weigh_sides(const SideRates & device, const SideRates & cores, doub
     w.weighed = true;
     w.device_s = request_s(device);
     w.cores_s = request_s(cores);
-    w.cores_sooner = w.device_s > w.cores_s * (1.0 + std::max(margin, 0.0));
+    w.cores_sooner = challenger_wins({w.device_s, false}, {w.cores_s, false}, margin);
     return w;
+}
+
+bool challenger_wins(const SideCost & in_force, const SideCost & challenger, double margin) {
+    if (challenger.lost) return false;
+    if (in_force.lost) return true;
+    return in_force.seconds > 0.0 && challenger.seconds > 0.0 &&
+           in_force.seconds > challenger.seconds * (1.0 + std::max(margin, 0.0));
 }
 
 } // namespace bmoe

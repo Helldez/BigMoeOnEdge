@@ -945,12 +945,14 @@ flowchart TD
 - parent: `plan.tier.rates`
 - when: faster
 - code: `core/src/plan/planner.cpp` · `choose_device_tier`
-- condition: `if (lost(mk.device_cache_unviable)) {`
+- condition: `if (fitter_wins && lost(mk.device_cache_unviable)) {`
 - condition: `if (fitter_wins) {`
-- Each side's rate is the measured tps where one exists, else the price.
-- Device cache lost to failures (2 or more) → off.
+- Each side's rate is the measured tps where one exists, else the price. The cache is the side in
+  force and the fitter's placement the challenger (`challenger_wins`, `bmoe/serving_side.h`).
+- Device cache lost to failures (2 or more), the fitter's placement not → off.
 - The fitter's own placement 10% faster → off. With no measured tps for it,
   `trial.device_tier = 0` times it on this load.
+- Both lost → the cache stands.
 - Otherwise → the cache is armed. With no measured tps for it, `trial.device_tier = 1`.
 
 #### `plan.tier.arm` — Arm the device cache
@@ -1090,10 +1092,11 @@ flowchart TD
 - parent: `plan.shared`
 - when: a candidate
 - code: `core/src/plan/planner.cpp` · `choose_shared_device`
-- condition: `if (lost(mk.shared_device_unviable) && !more_room) {`
-- condition: `if (lost(mk.no_shared_device_unviable)) {`
-- The device lost twice → cores, until it reports more free memory than at the failure by
-  `PlannerPolicy::shared_device_regrowth`. The cores lost twice → device.
+- condition: `if (challenger_wins({0.0, device_lost}, {0.0, cores_lost}, m)) {`
+- condition: `if (cores_lost) {`
+- The device is the side in force (`challenger_wins`). The device lost twice and the cores not →
+  cores, until it reports more free memory than at the failure by
+  `PlannerPolicy::shared_device_regrowth`. The cores lost twice → device, both lost included.
 - Not both measured → device, with `trial.shared_device_side = 1`, so this load times it. The answer
   is checked too (`trial.answer_device`, `open.answer-check`).
 - Both measured, or priced → the faster by 10%. On the device, `n_gpu_layers = all` and
