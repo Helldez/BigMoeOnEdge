@@ -97,7 +97,7 @@ struct ChatView: View {
             SealedLogo(size: 64).padding(.bottom, 4)
             // The state while there is one to say ("No model loaded", "Loading the model…"); the
             // promise that nothing leaves once a model can answer.
-            let said = StatusWords.say(.of(engine: engine, chat: chat), greet: true)
+            let said = StatusWords.say(.of(engine: engine))
             Text(said.text)
                 .font(.ui(15, weight: .medium)).foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted)
             Text("What shall we do?")
