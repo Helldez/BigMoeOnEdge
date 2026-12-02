@@ -11,14 +11,6 @@ inline Tri refine_memory_sharing(Tri known, Tri measured) {
     return measured;
 }
 
-// What a device's own API says about its memory, for a backend whose ggml device type does not say
-// it (a backend that reports every device as GPU, integrated or not). The device's driver answers
-// the question as a fixed property, the same on every run, where measuring what an allocation costs
-// the host is a reading of a noisy figure. One answer per API, each compiled where its API is
-// present; Unknown for any other backend, a device the API does not find by the description ggml
-// gave it, or a driver that does not answer. `backend` is the ggml registry's name for the backend.
-Tri native_memory_sharing(const char * backend, const char * description);
-
 // The pinned Metal backend uses the system default physical device. A description mismatch
 // leaves topology unknown rather than assigning another device's memory to this one.
 Tri metal_memory_sharing(const char * description);
@@ -39,11 +31,29 @@ struct DeviceLocalMemory {
     uint64_t free = 0;         // what is free of them
     uint64_t largest_free = 0; // what is free of the largest one: a buffer lives in one heap, whole
 };
-DeviceLocalMemory native_device_local_memory(const char * backend, const char * description);
+
+// What a device's own API says about its memory: the same two questions for every backend, asked
+// once the device is open (probe_device_memory). `shared`: whether the device's memory is the host's,
+// for a backend whose ggml device type does not say it (one that reports every device as GPU,
+// integrated or not), answered by the driver as a fixed property where measuring what an allocation
+// costs the host is a reading of a noisy figure. `local`: the heaps it calls its own. Each backend's
+// line answers both, and says Unknown / nothing where its API has no answer, a device the API does
+// not find by the description ggml gave it, or a driver that does not answer; a backend with no
+// line answers nothing to both. `backend` is the ggml registry's name for the backend.
+struct NativeMemory {
+    Tri shared = Tri::Unknown;
+    DeviceLocalMemory local;
+};
+NativeMemory native_memory(const char * backend, const char * description);
 
 // Vulkan's DEVICE_LOCAL heaps for the device whose deviceName is the description, read through the
 // loader the backend already loaded into this process, never one loaded here.
 DeviceLocalMemory vulkan_device_local_memory(const char * description);
+
+// Vulkan's VkPhysicalDeviceType for the device whose deviceName is the description: DISCRETE_GPU is
+// memory of its own (No), INTEGRATED_GPU the host's (Yes), any other type Unknown. Read through the
+// loader the backend already loaded into this process, never one loaded here.
+Tri vulkan_memory_sharing(const char * description);
 
 // Device-local memory counts as the device's own only where ALL of it fits in the memory installed
 // that the operating system does not count. Memory the firmware set aside for the device lies in that

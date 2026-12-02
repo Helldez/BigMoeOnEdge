@@ -135,7 +135,8 @@ Plan replan(const AutoPlan & facts, const RunConfig & cfg, const PlanRequest & r
 
 // The child's side of an isolated device probe, whole: start the backends, probe `device` for the
 // model at `model_path`, and return in `line` what the child prints on its standard output for the
-// parent to find - the facts marker and the facts. False when there is no such device to probe.
+// parent to find - the facts marker and the facts. False when there is no such device to probe, or it
+// will not open.
 bool probe_device_child(const char * model_path, const std::string & device, std::string & line);
 
 } // namespace bmoe

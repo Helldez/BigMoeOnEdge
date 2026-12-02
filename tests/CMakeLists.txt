@@ -43,7 +43,7 @@ if(TARGET bmoe-cli)
     set_tests_properties(non_ascii_install_path_setup PROPERTIES FIXTURES_SETUP non_ascii_bin)
     set_tests_properties(non_ascii_install_path_cleanup PROPERTIES FIXTURES_CLEANUP non_ascii_bin)
     set_tests_properties(non_ascii_install_path PROPERTIES FIXTURES_REQUIRED non_ascii_bin
-                         PASS_REGULAR_EXPRESSION "no such device to probe")
+                         PASS_REGULAR_EXPRESSION "device not found or would not open")
 endif()
 
 # Reasoning-parser wiring regression (issue #49). Needs no model — it drives the extracted
@@ -66,6 +66,17 @@ target_compile_definitions(bmoe_chat_messages_test PRIVATE
     BMOE_QWEN3_TEMPLATE_PATH="${CMAKE_SOURCE_DIR}/third_party/llama.cpp/models/templates/Qwen3.5-4B.jinja"
     BMOE_QWEN35_VOCAB_PATH="${CMAKE_SOURCE_DIR}/third_party/llama.cpp/models/ggml-vocab-qwen35.gguf")
 add_test(NAME chat_messages COMMAND bmoe_chat_messages_test)
+
+# A turn read back as the session reads it, for every template family llama.cpp vendors with its
+# vocabulary: the output carries its token ids, which a template's parser may match markers by
+# (Gemma 4 in v0.51.0). Needs no model. Run on every submodule bump (docs/seam.md).
+add_executable(bmoe_chat_turn_parse_test chat_turn_parse_test.cpp)
+target_link_libraries(bmoe_chat_turn_parse_test PRIVATE bmoe_core)
+target_include_directories(bmoe_chat_turn_parse_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/engine)
+target_compile_definitions(bmoe_chat_turn_parse_test PRIVATE
+    BMOE_TEMPLATES_DIR="${CMAKE_SOURCE_DIR}/third_party/llama.cpp/models/templates"
+    BMOE_MODELS_DIR="${CMAKE_SOURCE_DIR}/third_party/llama.cpp/models")
+add_test(NAME chat_turn_parse COMMAND bmoe_chat_turn_parse_test)
 
 # The prompt stream: a prompt with images as the KV bookkeeping sees it (prefix reuse, positions,
 # cuts). Pure data, no model.

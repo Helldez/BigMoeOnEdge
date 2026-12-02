@@ -36,6 +36,7 @@
 // touched and the synthetic probe stands.
 
 #include "layer_probe.h"
+#include "open_device.h"
 
 #include "../io/platform_io.h"
 #include "../moe/tensor_names.h"
@@ -308,12 +309,7 @@ double time_graph(ggml_backend_t backend, ggml_cgraph * gf) {
 
 LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     LayerRun r;
-    ggml_backend_t backend = nullptr;
-    try {
-        backend = ggml_backend_dev_init(dev, nullptr);
-    } catch (const std::exception &) {
-        backend = nullptr;
-    }
+    ggml_backend_t backend = detail::open_device(dev);
     if (!backend) return r;
     if (n_threads > 0) {
         ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);

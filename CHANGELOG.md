@@ -17,6 +17,120 @@ Semantic Versioning.
   another port or scheme is still refused, a loopback server still answers only to loopback names,
   and beyond loopback the key still gates the API ([server-api.md](docs/server-api.md)). Reported by
   @Shotgun167 on #472.
+## [0.51.2] - 2026-12-02
+
+### Fixed
+
+- **The device answer check reads a model larger than the memory as the stream does** (#792). Before
+  a load serves a model from a device, it compares the device's answers with a reference on the cores.
+  That reference was the same file loaded whole and mapped, so for a model larger than the memory the
+  cores faulted its experts in a page at a time: on a 16 GB laptop the first load that moved
+  Qwen3.6-35B-A3B Q4_K_M's experts onto the GPU spent 31.7 s on the reference (35.4 s on the check,
+  43 s to load), and Inkling 2 Mini 40.7 s. The reference is now the configuration the load would
+  reopen with instead of the device (the plan's other part, else the same configuration on the
+  cores), opened the way it serves: a model it streams goes through the streamer's own reads, with no
+  expert cache and its dense weights left mapped, so it takes no memory the device holds. Measured
+  on the same laptop: reference 12.4 s, check 16.1 s, load 24 s for Qwen3.6, and 17.7 s for Inkling's
+  reference, with the same verdict to the last digit (top token 97% and 100%, the same NMSE and KL),
+  since the stream computes the same bytes. A model held whole is compared as before. About 7 s of
+  what is left is llama.cpp's read-ahead of the whole file at open (#777), and on Inkling the device's
+  own 64-token graph from its expert cache (20 s) is the larger part.
+
+## [0.51.1] - 2026-12-01
+
+### Added
+
+- **A long prompt is seen being read, on every UI.** Before an answer's first word a conversation
+  showed a spinner and "Working…" (Android, iOS) or nothing at all (web), however long the prefill
+  took: on a slow device minutes of a screen that looks stuck. The server now publishes a `prefill`
+  event on the conversations' stream (`{conversation, total, cached, processed}`, from the engine's
+  own count, once before the first pass and after each), and every UI draws it where the answer will
+  be: the logo breathing beside "Reading your message…" (after 10 s "Still reading: a long message
+  takes a while…", then "Thinking…"), over a thin bar that fills as the prompt is read. No
+  percentage, and no bar for a prompt under 256 tokens.
+
+- **Copy on every code block, in every UI** (#772). On Android and iOS a code block in an answer
+  now sits under a bar with the language the model named and Copy, as the web UI's and the desktop
+  app's already did: the button is above the code, so a long block is copied without scrolling to
+  its end, and it copies the code alone, without the fence. A code line scrolls sideways instead of
+  wrapping, on both.
+
+### Changed
+
+- **No strip over a conversation, on every UI.** The line at the top of a conversation with the logo
+  and a few words on what the engine is doing (Thinking…, Writing…, Answered) is gone, and so is the
+  conversation's title in the bar over it: the sidebar or the drawer names the conversation, and the
+  model card says what the engine does. The web UI's head keeps only what it adds (the folder, the
+  mode, the system prompt, the preview), without its bottom rule; the Android top bar keeps the
+  drawer, the system prompt and New chat, with no title. The phone apps' status line over every
+  screen now shows only while there is something to know or act on (the engine unreachable,
+  connecting, measuring, loading, failed or without a model, a download running, the context
+  warning), and nothing while a model is ready or writing an answer the screen shows; Stop stays in
+  the composer. An answer the screen does not show (a network client's, or the open conversation's
+  while another screen is up) is said with Stop on every UI: before, only the iPhone app had that
+  Stop, and the web UI and the Android app had no way to end such an answer. The words while an
+  answer waits for its first one follow one order everywhere: the model loading, the message being
+  sent, the prompt being read, then Thinking. The welcome of
+  an empty conversation keeps its logo and words.
+
+### Fixed
+
+- **Android: no model loaded on a phone with an Adreno GPU (exit 139, "unexpected end of stream").**
+  0.51.0 asked each integrated device for its largest buffer while listing the devices, before any
+  of them was opened. OpenCL answers that from a context only opening the device creates, so the
+  server read a null pointer and ended a few seconds after it started. Listing the devices now reads
+  only what each one declares, and every question that needs the device (its own API's memory
+  answers, its largest buffer, its host buffer) is asked in one step, `probe_device_memory`, which
+  opens the device first and asks the same questions in the same order on every backend; in the
+  isolated probe child where there is one. A device that will not open, by returning nothing or by throwing, is marked unusable, and no later
+  probe asks it anything, in the child or in the process itself (iOS). The
+  facts line between the probe child and the plan is `v=4` and carries the device's private memory
+  (`priv=`, `privfree=`) ([field-reports.md](docs/field-reports.md),
+  [hardware-planning.md](docs/hardware-planning.md)).
+
+- **Gemma 4 answers no longer start with the template's markers.** Since 0.51.0 every Gemma 4
+  answer began with `<|turn>model`, `<|channel>thought` and `<channel|>`, and with thinking on the
+  reasoning sat inside the answer. By the code the same held for every template whose parser
+  matches a marker by id, Qwen 3.5 and 3.6 among them (a reasoning span left in the answer, a tool
+  call not read). The llama.cpp bump of 0.51.0 (#738) made the chat parser match
+  a template's special markers by token id, and the engine handed it the output as text alone. The
+  output is now parsed with the id of each token and the generation prompt tokenized, as llama.cpp's
+  own chat session does. A new gate, `chat_turn_parse`, renders a turn and reads it back that way
+  for every family llama.cpp vendors a template and vocabulary for (Gemma 4, Qwen 3.5, Qwen 3), and
+  fails on the 0.51.0 behaviour; it runs with every `ctest`, so on every submodule bump
+  ([seam.md](docs/seam.md), [field-reports.md](docs/field-reports.md)).
+
+- **AMD discrete cards in a container: what a report showed going wrong, mitigated without a card to
+  test on (#775).** Two AMD discrete cards under `--auto` (Vulkan and ROCm packs, in Docker) lost
+  their device, stopped loading after the layers-offloaded line, and decoded at 4 tok/s where
+  llama.cpp ran at 30. The report has no logs, so no cause is confirmed; each change below is agnostic
+  of hardware, platform, model and quantization, and changes nothing on a machine where all went well.
+  - **A discrete card on Vulkan is known to have its own memory.** The driver's device type
+    (`VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU`) now answers it, as Metal's and OpenCL's own answers do.
+    Before, it was settled only by watching what a 256 MiB allocation took from the host. That figure
+    moves with everything else in a container, and a card read as shared has its memory charged to the
+    host, so the model streams. A native answer is no longer measured again
+    ([hardware-planning.md](docs/hardware-planning.md)).
+  - **A device lost in the middle of a turn fails that turn, and the next plan narrows the graph.** A
+    backend that throws from inside a decode was caught by nothing: the request ended with no answer,
+    the server still counted the turn as running, and the next request ran on the same lost device. A
+    throw while a model opened ended the process. Now the turn fails as a failed decode does and the
+    session is closed with the backend's message; a failed open is an error like any other. Where the
+    failure came from a prompt pass a device computed part of, that pass's width is written to the
+    model's record (`device_failed_width`), and the next plan hands the device half of it and says
+    why; any other failure records nothing. A pass
+    8192 tokens wide over a 32k context is a single attention dispatch of several TFLOP, which a
+    driver's watchdog may end ([measured-planning.md](docs/measured-planning.md)).
+  - **A load says where it is.** The weights' copy logs a line every tenth of it, with the time taken,
+    instead of llama.cpp's dots, which a container's log shows as nothing until the copy is done. The
+    copy and pin of the experts' host buffer are announced before they start, not only after.
+
+- **Copy works in the web UI opened over the network.** A browser that opens the server at
+  `http://<address>` (Serve on the network) has no Clipboard API, which exists only in a secure
+  context, so every Copy there failed: code blocks, messages, the plan's diagnostic, the settings'
+  command line, Connect apps' snippets and the network address. Every Copy now goes through one
+  helper (`ui/src/lib/clipboard.ts`) that falls back to the browser's copy command where the API is
+  missing or refused.
 
 ## [0.51.0] - 2026-11-30
 

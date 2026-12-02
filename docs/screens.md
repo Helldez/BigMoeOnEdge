@@ -55,9 +55,12 @@ Present on every screen: what the engine is doing, from `GET /api/info` and the 
 the desktop it is the model card at the foot of the sidebar (a dot and the state in words, the
 model's name, a running download; ready, "private, on this computer"; no figure), with a banner over the screen for what asks for attention: an unreachable server,
 a load under way (with its seconds, the only place a load is announced) or failed, the context
-warning below. On a phone it is in the top bar, a dot and
-the state in one word beside the screen's title, leading to Models; the drawer is not needed to see
-it.
+warning below. On a phone app it is one line over the screen only while there is something to
+know or act on (the rows below); a model ready shows nothing there, and no line at the top of a
+conversation says what the engine does. An answer being written that the screen shows has its Stop
+in the composer and nothing over the screen; one the screen does not show (a network client's, or
+the open conversation's while another screen is up) is said, with Stop, on every UI: the banner on
+the desktop, the line on a phone.
 
 | State | Shown as | What the UI offers |
 |---|---|---|
@@ -65,8 +68,9 @@ it.
 | `empty` | "No model loaded" | the way to Models |
 | any, a download running | "Downloading 42%" (or "2 downloads 42%"), beside the state | the way to Models |
 | `loading` | "Loading model…" (with auto-plan: "Planning, then loading…" where the UI can tell) | nothing; a load is not cancelled |
-| `ready` | the model's name, "ready" | everything |
-| `ready`, `generating` | the model's name, "generating" | Stop |
+| `ready` | desktop: the model's name, "ready"; phone: nothing | everything |
+| `ready`, `generating`, an answer the screen shows | desktop: the model's name, "generating"; phone: nothing | Stop, in the composer |
+| `ready`, `generating`, an answer the screen does not show | "Writing an answer" | Stop |
 | `error` | "Engine error", the message | the way to Models, to load again |
 
 A model that loaded with streaming off (a dense model, or a plan that declined) is marked as such
@@ -169,10 +173,15 @@ conversation with no folder.
 - **The live line.** While an answer streams on the local model, under that answer, where its
   figures will land: the live `tg`. When the answer ends its line takes over in the same place. The
   full card is in Metrics.
-- **The state line.** At the top of a conversation the logo's chip beside what the engine is doing
-  in a few plain words (Thinking…, Writing…, Reading part of the model from the disk… once waiting for
-  the disk takes over 30% of a token, Answered, Stopped, Waiting for your approval below, No model
-  loaded, Loading the model…). On a phone it stays under the top bar.
+- **The head.** Over the conversation only what it adds: the folder, the mode, the system prompt
+  and the preview. No title (the sidebar names the conversation) and no line of what the engine is
+  doing (the model card says it); the phone apps' top bars carry no title either.
+- **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
+  the logo breathing (still when the person asked for less motion) beside a few words on the stage,
+  "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then
+  "Thinking…", and while the prompt is read a thin bar in the seal's yellow that fills with the
+  engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
+  under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
 - **An empty conversation** opens on the chip on a white sheet over the logo's yellow rule, the
   engine's state in words (with a model ready: "Private: everything stays on this computer."), "What
   shall we do?", what the conversation can do (a folder, or none), and, once a model can answer,
@@ -515,8 +524,8 @@ only that:
   and no notification of a run. The conversation list is by date, its rows marked while they are
   being answered or after an error.
 - **Messages as above.** The person's text with Copy and Edit and send again (on a long press),
-  the answer as Markdown with its reasoning folded above it, Copy under it and Answer again on the
-  last one, the server's notices, Stop, and the System prompt from the top bar (none under
+  the answer as Markdown with its reasoning folded above it, a Copy on each code block (above the
+  code, with its language), Copy under it and Answer again on the last one, the server's notices, Stop, and the System prompt from the top bar (none under
   `--chat-only`, and it says so). Choose from options stays, in the composer, and so does
   Image: the composer's + offers an image from the photos or the camera, disabled with the reason
   while the loaded model reads none, and a message shows the images it carried.

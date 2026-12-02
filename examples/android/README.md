@@ -202,9 +202,10 @@ running; a value you set yourself in Settings is never overridden. With nothing 
 measured, it shows the decisions the settings carry from the last applied plan. A model is unloaded after ten
 idle minutes to give the phone its memory back; the next message reloads it.
 
-The status line above the navigation bar, on every screen, says in words what the engine is doing
-(the loaded model's name and "Ready · private, on this phone", never a figure) and shows
-the running downloads ("Downloading 42%", or "2 downloads 42%"), which lead to Models. With "Serve
+The status line above the navigation bar, on every screen, shows only while there is something to
+know or act on: the engine unreachable, connecting, measuring, loading, failed or without a model,
+in words and never a figure, and the running downloads ("Downloading 42%", or "2 downloads 42%"),
+which lead to Models. A model ready or writing shows nothing there. With "Serve
 on the network" on, or once a request was refused for the context, a loaded model whose context is
 below what a coding agent's first request needs gets a warning under it: the context, the server's
 recommendation, that a larger context takes memory from the expert cache, a link to the setting
@@ -222,19 +223,19 @@ are plain chat, with no tools, no workspaces and no tasks. The agent is the desk
 on a phone is not one. The drawer lists the conversations, newest first, with a mark on one that is
 being answered; a row's menu renames or deletes it.
 
-- **The status line.** At the top of a conversation once it has begun, the logo beside one line of plain words from
-  the engine's and the conversation's state: "Connecting…", "Measuring this phone…", "Loading the
-  model…", "Thinking…", "Writing…", "Reading part of the model from the disk…" (when more than 0.3
-  of the live token's time is the disk's), "Answered", "Stopped", "No model loaded", "Ready". While
-  the engine works the logo breathes, unless the system's animations are off.
+- **No strip over the chat.** The top bar holds the drawer, the system prompt and New chat, with no
+  title (the drawer names the conversation) and no line of what the engine is doing under it.
+- **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
+  message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
+  thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
 - **The welcome.** An empty conversation shows the logo on a sheet over a yellow rule, the same
   status words under it ("Private: everything stays on this phone." when all is ready), and "What
   shall we do?".
 - **The transcript.** Your messages on the right; long-press one to copy it or to edit it and send
   it again (everything after it is dropped). The model's answers on white sheets, as GitHub-flavoured Markdown
   (tables bordered and scrolling sideways when wide, drawn by multiplatform-markdown-renderer in
-  the app's tokens; images are not loaded and HTML is not run), its thinking folded above them,
-  with Copy under each and **Answer again** under the last one, which sends the last question
+  the app's tokens; images are not loaded and HTML is not run; each code block under a bar with its
+  language and Copy), its thinking folded above them, with Copy under each and **Answer again** under the last one, which sends the last question
   again as it was (the server drops the old answer). Under a finished answer, one quiet line says
   how it ran, `tg 12.4 tok/s · pp 140 tok/s` (the writing speed, then the speed the message was
   read at), live while it is written; tapping it opens each figure with what it measures (Answer

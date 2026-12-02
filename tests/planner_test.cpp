@@ -2817,6 +2817,8 @@ int main() {
         src.upload_host_buffer_gibs = 25.5;
         src.expert_gibs = 12.5;
         src.dense_gibs = 33.25;
+        src.private_memory_total = 1ull << 30;
+        src.private_memory_free = 768ull << 20;
         ComputeDevice dst;
         dst.name = "accel";
         const std::string line = device_facts_to_text(src);
@@ -2827,7 +2829,8 @@ int main() {
                   dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 && dst.graph_splits == 96 &&
                   dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
-                  dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25,
+                  dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
+                  dst.private_memory_free == (768ull << 20),
               "isolated: and every one of them is what was sent");
         // A line cut short - a child that died while printing - is applied not at all.
         ComputeDevice untouched;
@@ -2836,7 +2839,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=3"), 3, "v=2");
+        old_line.replace(old_line.find("v=4"), 3, "v=3");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");
@@ -2953,6 +2956,13 @@ int main() {
         probe_devices_isolated(plain, nullptr);
         check(plain.devices[1].usable == Tri::Unknown && plain.devices[1].probe_here(),
               "isolated: without a runner nothing changes");
+
+        // Probed in this process and found unusable there (it did not open): no later probe here
+        // asks it anything either, the same as a device the child found unusable.
+        HardwareProfile closed = unified();
+        closed.devices[1].usable = Tri::No;
+        check(!closed.devices[1].probed_out_of_process && !closed.devices[1].probe_here(),
+              "in process: a device that did not open is asked nothing by the probes after it");
     }
 
     // ── every decision says itself in one line, on every machine ───────────────────────
@@ -5926,6 +5936,32 @@ int main() {
                       std::to_string(q.config.moe.device_cache_headroom_mb));
             const Plan none = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
             check(none.config.moe.device_cache_headroom_mb == 0, "device cache: nothing measured, no headroom");
+        }
+        // A device that failed under the graph on an earlier load (MeasuredKnobs::device_failed_width): the next
+        // plan hands it half that width, and says why; a width typed by hand stands, and nothing changes where
+        // no failure was recorded.
+        {
+            const Plan before = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
+            const int w0 = before.config.graph_width();
+            ModelProfile failed = no_head;
+            failed.knobs.device_failed_width = w0;
+            const Plan q = plan_run(base_cfg(), card, failed, busy, keep, PlannerPolicy::defaults());
+            const Decision * d = find(q, "ubatch");
+            check(w0 >= 2 && q.config.graph_width() == w0 / 2 && d && d->source == Source::Measured &&
+                      q.config.trial.width_side < 0 && q.config.trial.width_narrow == 0 && validate(q.config).ok,
+                  "failed width: a device that failed at the plan's width is handed half of it",
+                  std::to_string(w0) + " -> " + std::to_string(q.config.graph_width()));
+            ModelProfile wider = no_head;
+            wider.knobs.device_failed_width = 4 * w0;
+            const Plan r = plan_run(base_cfg(), card, wider, busy, keep, PlannerPolicy::defaults());
+            check(r.config.graph_width() == w0,
+                  "failed width: a failure wider than twice the plan's width moves nothing");
+            RunConfig typed = base_cfg();
+            typed.n_ubatch = w0;
+            PlanRequest pinned = keep;
+            pinned.pinned = {"ubatch"};
+            const Plan t = plan_run(typed, card, failed, busy, pinned, PlannerPolicy::defaults());
+            check(t.config.graph_width() == w0, "failed width: a width typed by hand stands");
         }
         // The head's compute at its width: at least two rows of logits per position, where the target's
         // slope prices it below that; and what a load measured its context at, where one did.

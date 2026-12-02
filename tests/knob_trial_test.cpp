@@ -580,6 +580,22 @@ int main() {
                       std::fabs(mback[0].head_context_mb - 62.0) < 1e-6 &&
                       std::fabs(mback[0].device_pool_residue_mb - 300.0) < 1e-6 && mback[0].drafter_context_mb == 0.0,
                   "record: the head's context reads back, and the residue keeps the most a load found");
+            // The width a device failed under: counted, read back, and merged as the narrowest any load failed at.
+            MeasuredKnobs lost;
+            lost.hardware = a.hardware;
+            lost.engine = a.engine;
+            lost.device_failed_width = 8192;
+            check(lost.verdicts() == 1, "record: a device's failure counts");
+            std::vector<MeasuredKnobs> lk;
+            keep_measured_knobs(lk, lost);
+            lost.device_failed_width = 4096;
+            keep_measured_knobs(lk, lost);
+            lost.device_failed_width = 0; // a later load that did not fail forgets nothing
+            keep_measured_knobs(lk, lost);
+            mback.clear();
+            check(parse_measured_knobs(format_measured_knobs(lk), mback, err) && mback.size() == 1 &&
+                      mback[0].device_failed_width == 4096,
+                  "record: the narrowest width a device failed at reads back");
         }
         // The device tier's prompt rates, as the loads that ran each side measured them: counted and read back.
         {

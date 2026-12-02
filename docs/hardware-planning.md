@@ -84,6 +84,20 @@ leaving a model that fit the card decoding on the CPU. And its host
 only the context and compute reservations come from the fitter — the one thing it knows that the
 profile does not, and 605 MiB the earlier budget had overcommitted on the desktop.
 
+**Every backend goes through the same steps, in the same order.** Listing the devices
+(`probe_hardware`) reads only what each one declares (`ggml_backend_dev_get_props`): it opens nothing
+and asks no buffer type anything, because it runs in every process that looks at the machine, the
+server's included, outside the isolation below, and what is safe to ask a backend before it is opened
+differs from backend to backend. In 0.51.0 the largest-buffer question was asked there, and OpenCL
+answers it from a context that only opening the device creates: the server crashed on every Adreno
+phone. Everything that needs the device is in `probe_device_memory`, the first step of the device
+probes (in the isolated child where there is one): open the device, ask its own API the two memory
+questions (`native_memory`: whether its memory is the host's, and the heaps it calls its own; each
+backend's line answers both, `Unknown` or nothing where its API has no answer), then its buffer types
+(the largest buffer, the host buffer), then close it. A device that will not open (no backend, or
+a backend that throws) is unusable, and no probe after it asks it anything, whether the probes run
+in a child or in the process itself.
+
 The memory-topology fact can come directly from a device API, rather than from an allocation's
 effect on the host's available-memory counter. The Apple adapter reads `hasUnifiedMemory` from
 `MTLCreateSystemDefaultDevice()`, but applies the answer only to a ggml `MTL` device whose public
@@ -95,7 +109,14 @@ a memory topology from a model name.
 
 The same holds for every backend whose ggml device type does not say it (`native_memory_probe`, one
 answer per API). Vulkan, CUDA and SYCL report an integrated device as `IGPU`, which is read as shared
-before anything is measured. Metal and OpenCL report every device as `GPU`: Metal is asked as above,
+before anything is measured. Their `GPU` is not the opposite claim, but Vulkan's driver makes that
+claim in a type of its own: `VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU` answers "its own memory" for the
+device whose `deviceName` is ggml's description, `INTEGRATED_GPU` answers "the host's", and any other
+type nothing (read through the loader the backend loaded, as below). Without it, a discrete card on
+Vulkan was settled by the allocation delta alone, which in a container reads figures that move with
+everything else; read as shared, the card's memory was charged to the host and the model streamed
+(#775). A native answer is not measured again: the delta decides only what no API answered. Metal and
+OpenCL report every device as `GPU`: Metal is asked as above,
 and OpenCL answers `CL_DEVICE_HOST_UNIFIED_MEMORY` for the device whose `CL_DEVICE_NAME` is ggml's
 description, through the OpenCL library the backend itself loaded (nothing is linked or loaded for
 it, so a system without OpenCL is unaffected). The allocation delta is what is left where no API
@@ -119,7 +140,7 @@ a few hundred MB to tens of GB on some APUs). The system never counts that memor
 an integrated device the Vulkan backend reports the sum of every heap the device can map, the host's
 among them, so the difference between that and anything the host reports is not the reserved part.
 The profile carries it as a fact of its own (`ComputeDevice::private_memory_total` / `_free`), from
-two readings: the device's local heaps through its own API (`native_device_local_memory`; Vulkan's
+two readings: the device's local heaps through its own API (`native_memory`; Vulkan's
 `DEVICE_LOCAL` heaps through the loader the backend already loaded, with the budget the driver
 states for what is free), and the memory installed as the firmware reports it
 (`HardwareProfile::memory_installed`: on Windows `GetPhysicallyInstalledSystemMemory`; on Linux the
@@ -1813,9 +1834,16 @@ synthetic matmul; one layer's matrices where the model has experts; nothing of t
 it has none), and none of them is the model's output. So the load that moves a model onto the device
 compares the two before it serves (`KnobTrialConfig::answer_device`, `--trial-device-answer`,
 `core/src/engine/device_answer.h`): one fixed text through the model's own tokenizer, decoded on the
-placement as opened and on a host-only instance of the same file (a second, temporary model loaded
-mapped with no layer on any device, and a context no wider than the sequence, both freed before the
-session serves), and the next-token rows of both side by side. The sequence goes through at every
+placement as opened and on a reference on the cores, and the next-token rows of both side by side.
+The reference is the configuration the load would reopen with where the device does not keep the
+model (`RunConfig::fallback`, else the same configuration on the cores), opened the way it serves and
+freed before the session serves: a model it holds is a second, temporary model loaded mapped with no
+layer on any device; a model it streams is opened as the stream, with no expert cache of its own and
+its dense weights left mapped, so it takes none of the memory the placement holds. Through the mapping,
+a model larger than the memory had its experts faulted in a page at a time: on a 16 GB laptop the
+reference of Qwen3.6-35B-A3B Q4_K_M took 31.7 s that way and 12.4 s as the stream, with the same
+verdict, since the stream computes the same bytes. Either way the reference has a context no wider
+than the sequence. The sequence goes through at every
 graph width from one token to eight and then once 64 wide, since a backend picks its kernels by
 width; the criterion is the prefill device's confirmation's
 ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)): the

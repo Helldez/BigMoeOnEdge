@@ -169,48 +169,65 @@ private struct ShellBar: ViewModifier {
     }
 }
 
-/// What the engine and the open conversation are doing, on every screen (docs/screens.md, "The
-/// status line"; docs/design.md, "The seal"): the logo beside a few plain words from their state,
-/// never a figure. While it works the logo breathes, unless the person asked for less motion.
+/// What the engine asks a person to know, over every screen (docs/screens.md, "The status line"):
+/// an engine unreachable, connecting, planning, loading, failed or without a model, a download
+/// under way, a context too small for the clients the server serves, and an answer the screen does
+/// not show (a network client's, or the open conversation's while another screen is up), with Stop,
+/// the only way to end it from there. Otherwise nothing: a model ready, or writing an answer the
+/// composer shows with its own Stop, is not a strip over the screen (the web UI's notices, one rule
+/// on every UI).
 struct StatusLine: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var chat: ChatModel
     @EnvironmentObject private var nav: Navigator
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The load whose context warning was dismissed on this device; one at a time is enough.
     @AppStorage("ctxWarningDismissed") private var ctxDismissed = ""
 
     var body: some View {
+        if needed { line }
+    }
+
+    /// The engine's own state calls for words, a download runs, or the context warning stands.
+    private var needed: Bool { stateLine || ctxWarning != nil }
+
+    /// The first row: the engine's words, an unseen answer's Stop, or a running download.
+    private var stateLine: Bool { !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil }
+
+    /// The engine writes an answer this screen does not show.
+    private var unseen: Bool { engine.generating && !(nav.screen == .chat && chat.running) }
+
+    /// Reachable with a model ready: the state a person needs no words for.
+    private var engineFine: Bool { engine.serverUp && engine.info?.state == .ready }
+
+    private var ctxWarning: ContextAdvice? {
+        guard engine.ready, let ctx = engine.contextAdvice, ctx.warn, ctx.dismissKey != ctxDismissed else { return nil }
+        return ctx
+    }
+
+    private var line: some View {
         let said = StatusWords.say(input)
-        let busy = said.mood == .busy && !reduceMotion
-        VStack(alignment: .leading, spacing: Grid.s) {
-            HStack(spacing: 10) {
-                // Opacity 1 to 0.45 and back, 1.4 s each way, eased: the web's breathing chip, read off
-                // the clock so it stops the moment the work does.
-                TimelineView(.animation(paused: !busy)) { tl in
-                    let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.8) / 2.8
-                    let breath = 0.5 - 0.5 * cos(2 * .pi * phase)
-                    Logo(size: 30)
-                        .opacity(busy ? 1 - 0.55 * breath : said.mood == .sleep ? 0.7 : 1)
-                        .saturation(said.mood == .sleep ? 0.2 : 1)
+        return VStack(alignment: .leading, spacing: Grid.s) {
+            // A ready engine has no words to add: only the download or the warning brought the line.
+            if stateLine {
+                HStack(spacing: 10) {
+                    if !engineFine || unseen {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(engineFine ? "Writing an answer" : said.text).font(.ui(14, weight: .semibold))
+                                .foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted).lineLimit(1)
+                            if let detail { Text(detail).font(.ui(12)).foregroundStyle(Palette.muted).lineLimit(2) }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.updatesFrequently)
+                    }
+                    Spacer(minLength: Grid.s)
+                    downloads
+                    action
                 }
-                .frame(width: 30, height: 30)
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(said.text).font(.ui(14, weight: .semibold))
-                        .foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted).lineLimit(1)
-                    if let detail { Text(detail).font(.ui(12)).foregroundStyle(Palette.muted).lineLimit(2) }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.updatesFrequently)
-                Spacer(minLength: Grid.s)
-                downloads
-                action
             }
             // A context below what a client of the server sends, while it serves the network: said
             // beside the model, with the way to the setting that raises it, until dismissed for
             // that model and context (docs/screens.md, "The status line").
-            if engine.ready, let ctx = engine.contextAdvice, ctx.warn, ctx.dismissKey != ctxDismissed {
+            if let ctx = ctxWarning {
                 HStack(alignment: .center, spacing: Grid.s) {
                     Text(ctx.warning).font(.ui(12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -253,7 +270,7 @@ struct StatusLine: View {
     private var action: some View {
         if !engine.serverUp {
             Button("Start") { engine.start() }.buttonStyle(.appSecondary)
-        } else if engine.generating {
+        } else if unseen {
             Button("Stop") { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
         } else if let s = engine.info?.state, s == .empty || s == .error, nav.screen != .models {
             Button("Models") { nav.open(.models) }.buttonStyle(.appSecondary)
@@ -265,8 +282,8 @@ struct StatusLine: View {
 
 extension StatusWords.Input {
     /// The engine's state and the open conversation's, as the words are chosen from them (the web
-    /// UI's: an answer of the open conversation is what "working" means). The status line and the
-    /// welcome read the same.
+    /// UI's: an answer of the open conversation is what "working" means). The status line, while
+    /// the engine is not ready, and the welcome read the same.
     @MainActor
     static func of(engine: Engine, chat: ChatModel) -> StatusWords.Input {
         let last = chat.items.last

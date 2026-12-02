@@ -8,6 +8,7 @@
   import MessageItem from '../components/chat/MessageItem.svelte';
   import RunGroup from '../components/chat/RunGroup.svelte';
   import SystemPrompt from '../components/chat/SystemPrompt.svelte';
+  import Waiting from '../components/chat/Waiting.svelte';
   import { contextAdvice } from '../lib/context';
   import { blocks, latestFile } from '../lib/items';
   import { agent } from '../stores/agent.svelte';
@@ -23,12 +24,20 @@
     return '';
   });
   let file = $derived(latestFile(agent.items));
+  // The round runs and nothing of its answer shows yet: the place the answer will take says so.
+  let waiting = $derived.by(() => {
+    if (agent.sending) return true;
+    if (!agent.running || agent.current?.state === 'waiting') return false;
+    const last = agent.items[agent.items.length - 1];
+    if (!last) return true;
+    if (last.kind === 'assistant') return !last.text && !last.reasoning;
+    return last.kind === 'user' || (last.kind === 'tool' && last.state !== 'composing');
+  });
   let ctx = $derived(contextAdvice(server.info?.model, server.params));
   let ws = $derived(agent.workspaces.find((w) => w.id === agent.workspace) ?? null);
   // Questions to try on an empty conversation, once a model can answer them.
   const TRIES = ['conversation.try.1', 'conversation.try.2', 'conversation.try.3'] as const;
   let canTry = $derived(!ws && !agent.sending && (agent.route !== 'local' || server.ready));
-  let title = $derived(agent.current?.title || (agent.currentId ? t('conversation.untitled') : t('conversation.new')));
 
   // Keep the newest words in view while they stream, unless the person scrolled up to read.
   let pinned = true;
@@ -60,9 +69,6 @@
 
 <div class="conversation">
   <header class="head">
-    {#if agent.items.length > 0 || agent.running}<ChipBuddy size={36} />{/if}
-    <span class="spacer"></span>
-    <h1 title={title}>{title}</h1>
     {#if ws}<span class="badge" title={ws.path}><Icon name="folder" size={13} />{ws.name}</span>{/if}
     {#if agent.current && agent.mode !== 'ask'}<span class="badge {agent.mode === 'full' ? 'warn' : ''}">{t(`mode.${agent.mode}`)}</span>{/if}
     <span class="spacer"></span>
@@ -114,6 +120,8 @@
           <MessageItem item={b.item} last={b.item.id === lastAssistant} />
         {/if}
       {/each}
+
+      {#if waiting}<Waiting />{/if}
 
       {#each agent.decisions as d (d.id)}
         <section class="decision card" aria-label={t('choose.result')}>
@@ -173,28 +181,13 @@
     gap: var(--s2);
     min-height: 3rem;
     padding: 0 var(--s4);
-    border-bottom: var(--edge) solid var(--line);
   }
-  .head h1 {
-    margin: 0;
-    font-size: 0.9375rem;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-  /* On a phone the top bar already names the conversation: the head stays only for what it adds
-     (the folder, the mode, the preview), and goes when it would be an empty strip. */
+  /* No title and no status words here (the sidebar names the conversation, the model card says
+     what the engine does): the head holds only what it adds, the folder, the mode, the system
+     prompt and the preview. */
   @media (max-width: 899px) {
-    .head h1 {
-      display: none;
-    }
     .head {
       min-height: 2.5rem;
-    }
-    .head:not(:has(.badge, button, .buddy)) {
-      display: none;
     }
   }
   .log {

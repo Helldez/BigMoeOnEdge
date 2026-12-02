@@ -100,7 +100,7 @@ jobs:
 
       - name: Restore the module
         id: cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: module
           key: ${{ steps.key.outputs.key }}
@@ -174,7 +174,7 @@ jobs:
 
       - name: Keep the module (main only)
         if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: module
           key: ${{ steps.key.outputs.key }}
@@ -227,7 +227,7 @@ jobs:
           echo "key=gpu-hip-linux-x86_64-rocm7.2.1-$LLAMA-$INPUTS" >> "$GITHUB_OUTPUT"
       - name: Restore the module
         id: cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: module
           key: ${{ steps.key.outputs.key }}
@@ -248,7 +248,7 @@ jobs:
           ls -la module
       - name: Keep the module (main only)
         if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: module
           key: ${{ steps.key.outputs.key }}

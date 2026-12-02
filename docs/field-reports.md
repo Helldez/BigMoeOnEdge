@@ -67,7 +67,66 @@ desktop app is not affected: it installs the pack itself.
   of its own holds layers or the expert cache; a device that only computes the prompt does not count.
 - **Workaround.** Set `release-mmap` off. A newer NVIDIA driver is also worth trying.
 
+### AMD discrete cards in a container: device lost, a load that stops, slow decode (#775)
+
+**Seen on** 0.50.1, Linux in Docker, two AMD discrete cards (32 and 16 GB), Vulkan and ROCm packs,
+`--auto`, IQ3_S and IQ4_XS models. Four symptoms: `ggml_vulkan: device lost` on most benchmark runs;
+with the ROCm pack the server never finished loading after the layers-offloaded line; with one card
+the container's memory limit ended the process; and where it ran, 4 tok/s decoded against 30 for
+llama.cpp on the same machine.
+
+**How to recognise it.** The Plan screen (or `--explain`) shows the cards read as sharing the host's
+memory (`shared-pool`) or the experts streamed with room on the cards; the log has `device lost`.
+
+**Cause.** Not confirmed: no AMD discrete card has run here and the report has no logs. Likely: a
+discrete card on Vulkan settled as shared memory by a noisy reading inside the container; an 8192-token
+pass over a 32k prompt ending in the driver's watchdog; the load's copy of the weights silent in a
+container's log while it runs.
+
+**Mitigated in** 0.51.1: Vulkan's driver answers whether a card is discrete; a device lost fails the
+turn cleanly and narrows the next plan's graph; the load logs its progress (CHANGELOG). The memory
+limit case is not addressed yet: the plan's margin is what covers what a backend allocates on its own.
+
+**Workaround.** `--ubatch 512` keeps each pass as small as llama.cpp's default. With 0.51.1, the log
+lines `model load: weights N% copied` say whether a load is slow or stuck.
+
 ## Fixed
+
+### Android, a phone with an Adreno GPU: no model loads, error 139 and "unexpected end of stream"
+
+- **Seen on** 0.51.0, Android, a 12 GB phone with an Adreno GPU: every model load failed.
+- **How to recognise it.** The app shows exit code 139 and "unexpected end of stream". The system's
+  crash log (`adb logcat -b crash`) shows `bmoe-server` ended by SIGSEGV a few seconds after starting,
+  inside `libggml-opencl.so`, called from `ggml_backend_buft_get_max_size`.
+- **Cause.** Confirmed on the phone and in the code: 0.51.0 asked each integrated device for its
+  largest buffer while listing the devices, before any of them is opened. OpenCL answers that from a
+  context that only opening the device creates, so it read a null pointer and ended the server.
+- **Fixed in** 0.51.1: listing the devices reads only what each one declares, and
+  every question that needs the device is asked once it is open, the same way on every backend
+  ([hardware-planning.md](hardware-planning.md)).
+- **Workaround.** Stay on 0.50.1 or go back to it.
+
+### Gemma 4 answers start with `<|turn>model` and `<|channel>thought` (0.51.0)
+
+- **Seen on** 0.51.0, every UI and the API, with Gemma 4 (seen on the 26B-A4B): each answer began
+  with `<|turn>model`, `<|channel>thought`, `<channel|>`; with thinking on, the reasoning was in
+  the answer instead of beside it.
+- **How to recognise it.** The answer carries the template's own markers; the model and the
+  prompt are fine (the words after the markers are right).
+- **Cause.** The llama.cpp bump of 0.51.0 (#738) moved the chat parser to match a template's
+  special markers by token id. The engine handed it the output as text alone, so Gemma 4's
+  parser matched nothing and the raw stream was shown. Every parser that matches a marker by id
+  read the same way: by the code, also Qwen 3.5 and 3.6 (their template takes the Qwen3-Coder
+  parser, whose `<think>`, `</think>` and `<tool_call>` are markers the model's vocabulary
+  declares), where a reasoning span would stay in the answer and a tool call would not be read.
+  Qwen 3's parser matches text and was not affected. No test saw it: the vocabulary files llama.cpp
+  vendors for Qwen do not carry those markers, so a test over them matches them as text.
+- **Fixed in** 0.51.1: the output is parsed with the id of each token, and the generation prompt
+  tokenized, as llama.cpp's own chat session does. `chat_turn_parse` checks it for every family
+  llama.cpp vendors a template and vocabulary for; for a family whose vendored vocabulary lacks
+  its markers (Qwen 3.5) only a real model file passed to the gate checks the id path
+  ([seam.md](seam.md)).
+- **Workaround** on 0.51.0: 0.50.1.
 
 ### Linux, an NVIDIA card on an older driver: the plan runs on Vulkan, not CUDA (#694)
 

@@ -426,11 +426,24 @@ struct Session::Impl {
     bool place_prefill(bool on_device, bool hold_slots = false) {
         return prefill ? prefill->place(on_device, hold_slots) : false;
     }
+    // The width of the prompt pass computing now, left set by a throw from inside it and 0 otherwise:
+    // what tells a backend that failed under a prompt's graph (a lost device) from anything else a
+    // turn can throw, so only the first reaches the model's record (MeasuredKnobs::device_failed_width).
+    // A pass of a batch the API does not size is the context's width, the most it can be.
+    int prompt_pass_width = 0;
+    template <class F> int prompt_pass(llama_context * c, int n_tokens, F && compute) {
+        const int width = (int) llama_n_ubatch(c);
+        prompt_pass_width = n_tokens > 0 ? std::min(n_tokens, width) : width;
+        const int rc = compute();
+        prompt_pass_width = 0;
+        return rc;
+    }
     int decode_placed(llama_context * c, const llama_batch & b) {
-        return prefill ? prefill->decode(c, b) : llama_decode(c, b);
+        return prompt_pass(c, b.n_tokens, [&] { return prefill ? prefill->decode(c, b) : llama_decode(c, b); });
     }
     int decode_placed_ext(llama_context * c, llama_batch_ext * b) {
-        return prefill ? prefill->decode_ext(c, b) : llama_process(c, LLAMA_PROCESS_TYPE_DECODE, b);
+        return prompt_pass(
+            c, 0, [&] { return prefill ? prefill->decode_ext(c, b) : llama_process(c, LLAMA_PROCESS_TYPE_DECODE, b); });
     }
     // Every exit from a prefill (errors and cancellation included) leaves the weights on the host:
     // the next graph may be a decode, and the CPU cannot read a device buffer.
@@ -1218,6 +1231,31 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         mparams.kv_overrides = kv_overrides;
     }
 
+    // The weights' copy is the longest step of a load that a person cannot see: llama.cpp's own progress
+    // is a row of dots with no line end until the copy is done, which a log that keeps whole lines (a
+    // container's, a service's, the server's file) shows as nothing at all, so a load that is slow looks
+    // like one that hangs (#775). A line where the copy starts and where it ends, and one at each tenth
+    // reached a second or more after the last, with the time taken, says which of the two it is and how
+    // fast the weights reach their memory; a copy that takes no time (a model left mapped) says two
+    // lines. Never stops the load.
+    struct LoadProgress {
+        clock_t_::time_point t0 = clock_t_::now();
+        clock_t_::time_point last = t0;
+        int next = 0; // the next tenth to report
+    } progress;
+    mparams.progress_callback = [](float done, void * ud) {
+        auto * p = static_cast<LoadProgress *>(ud);
+        const int tenth = (int) (done * 10.0f);
+        if (tenth < p->next) return true;
+        const auto now = clock_t_::now();
+        if (p->next > 0 && tenth < 10 && secs(p->last, now) < 1.0) return true;
+        log_printf(LogLevel::Info, "model load: weights %d%% copied (%.1f s, %.1f s since the last line)", tenth * 10,
+                   secs(p->t0, now), secs(p->last, now));
+        p->last = now;
+        p->next = tenth + 1;
+        return true;
+    };
+    mparams.progress_callback_user_data = &progress;
     llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
     if (!m) return o.fail("could not load the model: " + cfg.model_path);
     if (reference) {
@@ -1262,25 +1300,53 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     return true;
 }
 
-// The model's answers on the devices its layers were opened on, against the same file on the cores
-// (KnobTrialConfig::answer_device; the comparison is device_answer.h's). Run on the context as
+// The model's answers on the devices its layers were opened on, against the side that would serve it
+// instead (KnobTrialConfig::answer_device; the comparison is device_answer.h's). Run on the context as
 // created, before anything is armed on it: nothing is recorded, traced or timed yet, so the sequence
 // leaves no mark on what the session measures.
+//
+// The reference is the configuration this load reopens with where the device does not keep the model
+// (SessionConfig::fallback, else the same one on the cores: open()), opened as that configuration
+// serves. A model it holds is loaded whole on the cores, as before. A model it streams is opened as the
+// stream, because the cores reading a model larger than the memory through its mapping fault its
+// experts in a page at a time: on a 16 GB laptop the reference's 100 tokens of a 21 GB model took
+// 15 s that way against 4.5 s through the streamer's own reads. It computes the same bytes either way
+// (the streamer's rebinding is what the byte-identity gates prove), so the verdict is the same.
 detail::DeviceAnswer Session::Impl::compare_device_answer(Opening & o) {
     const SessionConfig & cfg = o.cfg;
-    const SessionConfig host = detail::on_cores(cfg);
-    detail::AnswerReference ref;
-    std::string load_error;
-    ref.load_model = [&]() -> llama_model * {
-        Opening ho{host, load_error, nullptr, nullptr, nullptr};
-        llama_model * m = nullptr;
-        return load_model(ho, &m) ? m : nullptr;
-    };
+    // On the cores either way: a fallback that keeps dense layers on the device would compute the
+    // reference's attention there too, so a device bug in those ops would agree with itself, and its
+    // buffers would take memory the placement holds.
+    const SessionConfig host = detail::on_cores(cfg.fallback ? *cfg.fallback : cfg);
     // The types the context was created with, after any fallback (create_contexts).
-    ref.type_k = detail::to_ggml_type(this->cfg.cache_type_k);
-    ref.type_v = detail::to_ggml_type(this->cfg.cache_type_v);
-    ref.n_threads = cfg.n_threads;
-    ref.n_threads_batch = cfg.n_threads_batch > 0 ? cfg.n_threads_batch : cfg.n_threads;
+    const KvCacheType type_k = this->cfg.cache_type_k, type_v = this->cfg.cache_type_v;
+    std::string load_error;
+    detail::AnswerReference ref;
+    // dt:open.answer.reference
+    if (host.moe.enabled) {
+        auto child = std::make_shared<std::unique_ptr<Session>>();
+        ref.open = [&host, &load_error, child, type_k, type_v](int n_ctx, int width) -> llama_context * {
+            if (*child) {
+                llama_context * c = (*child)->impl_->ctx.get();
+                if (c && (int) llama_n_ctx(c) >= n_ctx && (int) llama_n_ubatch(c) >= width) return c;
+                child->reset();
+            }
+            const SessionConfig rc = detail::answer_reference_config(host, n_ctx, width, type_k, type_v);
+            *child = Session::open_placed(rc, load_error, nullptr, nullptr, nullptr, nullptr);
+            return *child ? (*child)->impl_->ctx.get() : nullptr;
+        };
+        ref.close = [child] { child->reset(); };
+        ref.open_widest_first = true;
+    } else {
+        ref = detail::held_answer_reference(
+            [this, &host, &load_error]() -> llama_model * {
+                Opening ho{host, load_error, nullptr, nullptr, nullptr};
+                llama_model * m = nullptr;
+                return load_model(ho, &m) ? m : nullptr;
+            },
+            detail::to_ggml_type(type_k), detail::to_ggml_type(type_v), host.n_threads,
+            host.n_threads_batch > 0 ? host.n_threads_batch : host.n_threads);
+    }
     const auto t0 = clock_t_::now();
     const bool timed = cfg.trial.answer_prompt_per_token >= 0.0f;
     const detail::DeviceAnswer a = detail::check_device_answer(ctx.get(), ref, cfg.trial.test_answer_differs, timed);
@@ -2261,6 +2327,10 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
     if (fits && do_register && do_unregister && pins()) {
         const size_t page = pio::vm_page();
         const size_t size = (total + page - 1) / page * page;
+        // Said before it starts: a copy and a pin of this size take minutes on some drivers, and a log
+        // that only reports them once done cannot tell a slow pin from a stuck one (#775).
+        log_printf(LogLevel::Info, "expert host buffer: copying %.0f MiB of experts and pinning them for %s",
+                   mib(total), ggml_backend_dev_name(dev));
         const auto t0 = clock_t_::now();
         void * p = pio::vm_reserve(size);
         if (p && pio::vm_commit(p, size)) {
@@ -2291,6 +2361,8 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    ggml_backend_dev_name(dev), mib(total));
     }
 
+    log_printf(LogLevel::Info, "expert host buffer: allocating %.0f MiB of %s", mib(total),
+               ggml_backend_buft_name(buft));
     const auto t_alloc = clock_t_::now();
     ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(buft, total);
     const auto t_copy = clock_t_::now();
@@ -3154,7 +3226,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     // for a moment (memory another program held): the cache cannot serve this model here, every load
     // would ask again and reopen. That side is kept as lost (MeasuredKnobs::unviable_max), and only a
     // rate measured since clears it.
-    if (check.result.verdict == Verdict::Unchecked && cfg.moe.device_cache_mb > 0 && cfg.trial.device_tier == 1)
+    // A reference that failed is the cores' failure, and says nothing against the device's cache.
+    if (check.result.verdict == Verdict::Unchecked && !check.result.reference_failed && cfg.moe.device_cache_mb > 0 &&
+        cfg.trial.device_tier == 1)
         self->impl_->trials.result.device_cache_unviable = MeasuredKnobs::unviable_max;
     // The device computes the model and the cores are faster: its answers are confirmed all the same,
     // and both rates are kept, so the next plan opens the cores without opening the device first.
@@ -3367,6 +3441,9 @@ struct Session::Impl::Turn {
 
     // ── decode ──
     std::string gen;
+    // `gen` with the id of each token it came from, the input the template's parser reads: its
+    // special markers are matched by id (chat_parse.h). Kept in step with `gen`.
+    common_chat_input gen_in;
     int n_gen = 0;
     double gen_seconds = 0.0;
     double last_compute_s = 0.0; // the last decode's compute, what the cache brake reads
@@ -3579,7 +3656,7 @@ struct Session::Impl::Turn {
             inputs.json_schema = req.json_schema;
             common_chat_params cp = common_chat_templates_apply(im.chat_tmpls.get(), inputs);
             prompt = cp.prompt.str();
-            parse_params = detail::build_parse_params(cp);
+            parse_params = detail::build_parse_params(cp, im.vocab);
             message_delimiters = cp.message_delimiters;
             message_delimiters.tokenize(im.vocab);
             // The request's own grammar stands for the template's: whole, from the answer's first
@@ -3703,7 +3780,8 @@ struct Session::Impl::Turn {
         if (prefilled_answer && msg.reasoning_content.find_first_not_of(" \t\r\n") == std::string::npos)
             msg.reasoning_content.clear();
     }
-    ShownView shown_view(const std::string & raw, bool partial) const {
+    ShownView shown_view(const common_chat_input & in, bool partial) const {
+        const std::string & raw = in.text;
         if (!chat_on) return {raw, ""};
         // A prefilled turn resumes mid-answer, and is read by the same parse: llama.cpp hands the
         // parser the prefill as the generation prompt (continue_final_message), so the turn header it
@@ -3711,7 +3789,7 @@ struct Session::Impl::Turn {
         // raw stream is the answer only where that close is an end-of-generation token; where it is
         // text (a block that ends with a marker the vocabulary does not stop on), it showed.
         try {
-            common_chat_msg msg = common_chat_parse(common_chat_input(raw), partial, parse_params);
+            common_chat_msg msg = common_chat_parse(in, partial, parse_params);
             forget_prefilled_reasoning(msg);
             if (prefilled_answer && !structured() && detail::parsed_nothing(msg) && !raw.empty() && !partial)
                 return {raw, ""};
@@ -4279,6 +4357,7 @@ struct Session::Impl::Turn {
             if (np < 0 && constrained()) delta = common_token_to_piece(im.vocab, out, true);
             const size_t before = gen.size();
             gen += delta;
+            if (!delta.empty()) gen_in.append(delta, out);
             // A stop ends the answer where it begins; text that may yet become one is not shown.
             size_t shown = gen.size();
             // dt:req.stop-text
@@ -4286,7 +4365,7 @@ struct Session::Impl::Turn {
                 // Only the answer is searched (AnswerStart): the parse that splits the reasoning off says
                 // where it begins, and is asked until it has begun.
                 if (!answer_start.open) {
-                    const ShownView sv = shown_view(gen, /*partial*/ true);
+                    const ShownView sv = shown_view(gen_in, /*partial*/ true);
                     answer_start.note(gen, !sv.content.empty() || sv.tool_calls.empty() ? sv.content : gen);
                 }
                 const size_t floor = answer_start.from;
@@ -4299,6 +4378,7 @@ struct Session::Impl::Turn {
                             break;
                         }
                     gen.resize(at);
+                    gen_in.truncate(at);
                     shown = at;
                     stop_hit = true;
                 } else if (answer_start.open) {
@@ -4323,7 +4403,7 @@ struct Session::Impl::Turn {
             // Only when someone will read it: the parser cannot resume, so this re-parses everything
             // generated so far on every token, and off the chat path it is a full copy of the same.
             if (req.render_text) {
-                ShownView sv = shown_view(shown == gen.size() ? gen : gen.substr(0, shown), /*partial*/ true);
+                ShownView sv = shown_view(shown == gen.size() ? gen_in : gen_in.substr(0, shown), /*partial*/ true);
                 m.text = std::move(sv.content);
                 m.reasoning = std::move(sv.reasoning);
                 m.tool_calls = std::move(sv.tool_calls);
@@ -4578,7 +4658,7 @@ struct Session::Impl::Turn {
         const bool complete = !res.cancelled && n_gen < n_predict;
         if (chat_on) {
             try {
-                final_msg = common_chat_parse(common_chat_input(gen), structured() && !complete, parse_params);
+                final_msg = common_chat_parse(gen_in, structured() && !complete, parse_params);
                 forget_prefilled_reasoning(final_msg);
                 final_parsed = true;
             } catch (const std::exception & e) {
@@ -4691,9 +4771,38 @@ RunResult Session::generate(const GenerateRequest & req,
         Impl & im;
         ~TrialPause() { im.pause_trial(); }
     } trial_pause{im};
-    if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
-    const bool decoded = turn.decode(on_token, sink);
-    if (!decoded) return res;
+    // A compute backend reports a device it lost by throwing from inside llama_decode (ggml's Vulkan
+    // backend does, on a device the driver reset), and nothing between it and here catches. Left to
+    // climb, it ended the request without a result while its caller still counted the turn as running,
+    // and the next request computed on the same lost device (#775). Caught here it is what it is, a
+    // failed decode: the context is in an unknown state, so the turn fails the way a decode that
+    // returned an error fails (RunError::Failed, not recoverable) and the caller closes the session.
+    // dt:req.backend-failed
+    im.prompt_pass_width = 0;
+    try {
+        if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
+        if (!turn.decode(on_token, sink)) return res;
+    } catch (const std::exception & e) {
+        res.ok = false;
+        res.error_kind = RunError::Failed;
+        res.error = std::string("the compute backend failed while computing this turn: ") + e.what();
+        log_printf(LogLevel::Error, "%s", res.error.c_str());
+        // Where the throw came from a prompt pass a device computed part of, that pass's width is kept for
+        // the next plan (MeasuredKnobs::device_failed_width), which halves it. Anything else (a decode
+        // step, a host allocation, an encoder) fails the turn and leaves the record alone: the width
+        // the plan narrows is the prompt's, and only a prompt pass can say it was too wide.
+        const int width = im.prompt_pass_width;
+        im.prompt_pass_width = 0;
+        if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {
+            int & failed = im.trials.result.device_failed_width;
+            failed = failed > 0 ? std::min(failed, width) : width;
+            log_printf(LogLevel::Warn,
+                       "a device failed under a %d-token graph: the next plan of this model on this machine "
+                       "computes a prompt in narrower graphs",
+                       width);
+        }
+        return res;
+    }
     if (!turn.parse_result()) return res;
     turn.trim_speculative_kv();
     ++im.turn; // this turn is written; label the next one apart

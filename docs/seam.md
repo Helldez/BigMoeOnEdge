@@ -305,7 +305,12 @@ Unlike the public-C-API streaming seam, `common` is **not a stable API** — it 
 between upstream versions. So a submodule bump may require updating this chat glue in
 `session.cpp` / `chat_parse.cpp` / `thinking_control.cpp`; the build and gates catch a break at
 compile time rather than at runtime (`tests/chat_parse_test.cpp` and
-`tests/think_control_test.cpp` cover these seams directly). This
+`tests/think_control_test.cpp` cover these seams directly). A break that compiles is caught by
+`tests/chat_turn_parse_test.cpp`: for every family llama.cpp vendors both a template and a
+vocabulary for (`models/templates`, `models/ggml-vocab-*.gguf`), a turn is rendered over the
+vocabulary and the model's output read back with the id of each token, as the session holds it.
+A template's parser may match its markers by token id: v0.51.0 handed it text alone, and Gemma 4's
+turn header showed in every answer. A new family is one fixture row. This
 trade-off is deliberate and is also noted at the link site in the root `CMakeLists.txt`. The
 gates themselves run with the template off (raw prompt), so they stay deterministic and are
 unaffected by this dependency.
@@ -408,8 +413,12 @@ git rebase <newer-upstream-tag> && git push origin bmoe/expert-ready-hook-<ddmm>
 # in this repo: move the submodule to the rebased commit, rebuild, run the gates
 cd third_party/llama.cpp && git fetch origin && git checkout <rebased-commit>
 cd ../.. && git add third_party/llama.cpp && scripts/build-host.sh
-cd build && ctest --output-on-failure     # gates must stay green
+cd build && ctest --output-on-failure     # gates must stay green, chat_turn_parse included
 ```
+
+The chat glue reads `common`, which a bump may change without a compile error. `ctest` runs
+`chat_turn_parse` with the rest; on a bump, read its lines too, and add a row when the new
+upstream vendors a template and vocabulary for a family it did not have.
 
 When the sunset condition lands (upstream ships the readiness callback) this collapses back
 to a plain `git checkout <newer-tag>` against `ggml-org/llama.cpp` with no branch to carry.

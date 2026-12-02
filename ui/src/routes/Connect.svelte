@@ -3,6 +3,7 @@
   // serve, with the exact settings for this server. For a client whose settings live in a file the
   // server can write them, keeping a backup of the file it replaces.
   import { onMount } from 'svelte';
+  import { copyText } from '../lib/clipboard';
   import Icon from '../components/Icon.svelte';
   import { ApiError } from '../lib/api';
   import type { ConnectClient, ConnectWritten } from '../lib/agent';
@@ -29,7 +30,7 @@
 
   async function copy(c: ConnectClient) {
     try {
-      await navigator.clipboard.writeText(c.snippet);
+      await copyText(c.snippet);
       copied = c.id;
       setTimeout(() => (copied = copied === c.id ? '' : copied), 1500);
     } catch {

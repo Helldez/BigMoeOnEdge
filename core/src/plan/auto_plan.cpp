@@ -354,6 +354,7 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
         // dt:plan.facts.knobs
         if (const MeasuredKnobs * k = find_measured_knobs(*opt.knobs, hardware_fingerprint(r.hw), version()))
             r.model.knobs = *k;
+    probe_device_memory(r.hw);
     probe_device_support(r.hw, r.model);
     detail::log_memory_snapshot("auto-device-support");
     llama_backend_init();

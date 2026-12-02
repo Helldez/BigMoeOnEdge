@@ -619,11 +619,13 @@ ChatOutcome Agent::ask_provider(Run & run,
 ChatOutcome Agent::ask_model(Run & run,
                              const json & conv,
                              const ChatRequest & req,
-                             const std::function<bool(const TokenMetrics &)> & on_token) {
+                             const std::function<bool(const TokenMetrics &)> & on_token,
+                             const PrefillFn & on_prefill) {
     const std::string route = conv.value("route", "local");
+    // A provider reports no prefill: its client shows only that it waits.
     if (!route.empty() && route != "local") return ask_provider(run, route, req, on_token);
     // Waiting in the engine's line, a stop gives the place up.
-    return d_.local_chat(req, on_token, run.stop);
+    return d_.local_chat(req, on_token, run.stop, on_prefill);
 }
 
 // ---- approvals ----
@@ -930,7 +932,16 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
                 refresh_card(c);
             return !run.stop.load();
         };
-        ChatOutcome out = ask_model(run, conv, req, on_token);
+        // How far the prompt is read, while nothing of the answer exists yet: a long prompt on a
+        // slow device is minutes of prefill, and a client with nothing to show looks stuck. Live
+        // only, like the deltas; the share is the client's to draw, not a figure to print.
+        const auto on_prefill = [&](const PrefillProgress & p) {
+            d_.bus->publish(
+                "prefill",
+                json{{"conversation", conv_id}, {"total", p.total}, {"cached", p.cached}, {"processed", p.processed}},
+                audience_of(conv_id));
+        };
+        ChatOutcome out = ask_model(run, conv, req, on_token, on_prefill);
         if (out.status != 200) {
             drop_cards(0, run.stop.load() ? "denied" : "error",
                        run.stop.load() ? "Not done: the run was stopped."

@@ -12,11 +12,14 @@
 
 namespace bmoe::detail {
 
-common_chat_parser_params build_parse_params(const common_chat_params & cp) {
+common_chat_parser_params build_parse_params(const common_chat_params & cp, const llama_vocab * vocab) {
     common_chat_parser_params pp(cp);
     // The converting constructor drops the grammar; copy it so the parser can actually match.
     // Whether reasoning is split out was already decided by the template inputs (reasoning_format).
     pp.parser = cp.parser;
+    // As common_chat_session does: the prompt the parse starts from, with the ids its markers match.
+    if (vocab && !cp.generation_prompt.empty())
+        pp.generation_prompt = common_chat_input_tokenize(vocab, cp.generation_prompt);
     return pp;
 }
 

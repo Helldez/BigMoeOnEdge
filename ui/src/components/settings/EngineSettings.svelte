@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { copyText } from '../../lib/clipboard';
   import ParamField from './ParamField.svelte';
   import { api } from '../../lib/api';
   import { commandLine } from '../../lib/format';
@@ -62,7 +63,7 @@
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(command);
+      await copyText(command);
       copied = 'ok';
     } catch {
       copied = 'failed';

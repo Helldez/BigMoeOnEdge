@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -122,6 +123,37 @@ int main() {
         SessionConfig untimed = c;
         untimed.trial.shared_device_side = -1;
         check(on_cores(untimed).trial.shared_device_side == -1, "on the cores: a load that timed no side times none");
+    }
+
+    // The streamed reference: the configuration that would serve instead of the device, as it reads the
+    // model, holding nothing past the check and nothing the placement's memory has to make room for.
+    {
+        SessionConfig s;
+        s.model_path = "m.gguf";
+        s.n_ctx = 16384;
+        s.n_batch = s.n_ubatch = 2048;
+        s.n_threads = 8;
+        s.ctx_checkpoints = 8;
+        s.mmproj = "p.gguf";
+        s.moe.enabled = true;
+        s.moe.cache_mb = 5600;
+        s.moe.io_threads = 4;
+        s.moe.dense_weights = DenseWeightsMode::Pinned;
+        s.spec.source = DraftSource::ngram;
+        s.prefill.device = "accel";
+        s.trial.threads = {8};
+        s.fallback = std::make_shared<const SessionConfig>(s);
+        const SessionConfig r = answer_reference_config(s, 100, 64, KvCacheType::Q8_0, KvCacheType::F16);
+        check(r.model_path == s.model_path && r.moe.enabled && r.moe.io_threads == 4 && r.n_threads == 8,
+              "reference: the stream as it reads and computes the model");
+        check(r.n_ctx == 100 && r.n_batch == 64 && r.n_ubatch == 64 && r.ctx_checkpoints == 0,
+              "reference: a context as long and as wide as the check asks");
+        check(r.moe.cache_mb == 0 && !r.moe.cache_auto && r.moe.dense_weights == DenseWeightsMode::Mmap,
+              "reference: no expert cache, dense weights left mapped");
+        check(r.mmproj.empty() && !r.spec.enabled() && !r.prefill.enabled() && r.trial.threads.empty() && !r.fallback,
+              "reference: no projector, draft, prefill device, trial or other part");
+        check(r.cache_type_k == KvCacheType::Q8_0 && r.cache_type_v == KvCacheType::F16,
+              "reference: the placement's cache types");
     }
 
     // Which side serves, by the check's own timing of the model on both. Per decoded token: its own

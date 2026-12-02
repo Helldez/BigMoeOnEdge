@@ -5,6 +5,7 @@
   // whatever the plan holds. The plan itself lives in the server store, which reads it again when
   // a session opens and when a turn ends, so this page only draws it.
   import { onMount } from 'svelte';
+  import { copyText } from '../lib/clipboard';
   import CellMeter from '../components/CellMeter.svelte';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
   import PlanDevices from '../components/plan/PlanDevices.svelte';
@@ -85,7 +86,7 @@
   async function copyDiagnostic() {
     if (!avail) return;
     try {
-      await navigator.clipboard.writeText(diagnosticText(avail.args ?? [], avail.explain ?? ''));
+      await copyText(diagnosticText(avail.args ?? [], avail.explain ?? ''));
       diag = 'ok';
     } catch {
       diag = 'failed';

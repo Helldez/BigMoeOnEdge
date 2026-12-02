@@ -122,7 +122,7 @@ private fun Root() {
         bottomBar = {
             // The status line sits on every screen, above the bar a thumb reaches: one place, one look.
             if (!typing) Column {
-                EngineStatusLine(onOpenModels = { screen = Screen.MODELS }, onOpenSetting = openSetting)
+                EngineStatusLine(onChat = screen == Screen.CHAT, onOpenModels = { screen = Screen.MODELS }, onOpenSetting = openSetting)
                 NavigationBar {
                     Screen.values().forEach { s ->
                         val icon = s.icon ?: return@forEach
