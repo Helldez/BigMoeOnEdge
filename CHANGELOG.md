@@ -21,6 +21,35 @@ Semantic Versioning.
   token by token, with thinking on and off: a grammar that refuses the prompt or a token switches
   itself off for every tool turn with a warning only, which several templates risked when 0.51.0
   turned their grammar from lazy to on from the first token.
+### Fixed
+- **The web UI works on a server reached over the network** (#783). On a server bound beyond
+  loopback (`--host 0.0.0.0`, the service included), the UI opened from another machine through the
+  server's name or LAN address was refused by its own server on every request (`cross-origin request
+  refused`): only the loopback origins counted as its own, and `--allow-origin '*'` is not a wildcard.
+  A page whose origin is the address the request was sent to is now the server's own: through an
+  address literal always, through a name only where an API key is set (without one, a name could be
+  a DNS-rebinding page's; `--allow-origin http://name:port` admits it). A page on
+  another port or scheme is still refused, a loopback server still answers only to loopback names,
+  and beyond loopback the key still gates the API ([server-api.md](docs/server-api.md)). Reported by
+  @Shotgun167 on #472.
+## [0.51.2] - 2026-12-02
+
+### Fixed
+
+- **The device answer check reads a model larger than the memory as the stream does** (#792). Before
+  a load serves a model from a device, it compares the device's answers with a reference on the cores.
+  That reference was the same file loaded whole and mapped, so for a model larger than the memory the
+  cores faulted its experts in a page at a time: on a 16 GB laptop the first load that moved
+  Qwen3.6-35B-A3B Q4_K_M's experts onto the GPU spent 31.7 s on the reference (35.4 s on the check,
+  43 s to load), and Inkling 2 Mini 40.7 s. The reference is now the configuration the load would
+  reopen with instead of the device (the plan's other part, else the same configuration on the
+  cores), opened the way it serves: a model it streams goes through the streamer's own reads, with no
+  expert cache and its dense weights left mapped, so it takes no memory the device holds. Measured
+  on the same laptop: reference 12.4 s, check 16.1 s, load 24 s for Qwen3.6, and 17.7 s for Inkling's
+  reference, with the same verdict to the last digit (top token 97% and 100%, the same NMSE and KL),
+  since the stream computes the same bytes. A model held whole is compared as before. About 7 s of
+  what is left is llama.cpp's read-ahead of the whole file at open (#777), and on Inkling the device's
+  own 64-token graph from its expert cache (20 s) is the larger part.
 
 ## [0.51.1] - 2026-12-01
 
