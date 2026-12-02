@@ -1519,7 +1519,19 @@ static void access_tests() {
         f.host = "gandalf:8765";
         f.has_origin = true;
         f.origin = "http://gandalf:8765";
-        check(check_access(open, f).allowed(), "the UI opened through the server's network name is its own page");
+        // Without a key a name is refused: a DNS-rebinding page shows exactly this Host and Origin.
+        check(check_access(open, f).status == 403,
+              "a server open without a key does not take a name's page as its own");
+        AccessPolicy keyed_open = open;
+        keyed_open.api_key = "s3cret";
+        f.authorization = "Bearer s3cret";
+        check(check_access(keyed_open, f).allowed(),
+              "with a key, the UI opened through the server's network name is its own page");
+        f.authorization.clear();
+        check(check_access(keyed_open, f).status == 401, "and the key still gates it");
+        f.host = "[fe80::1]:8765";
+        f.origin = "http://[fe80::1]:8765";
+        check(check_access(open, f).allowed(), "an IPv6 literal names no domain to rebind");
         f.host = "192.168.1.20:8765";
         f.origin = "http://192.168.1.20:8765";
         check(check_access(open, f).allowed(), "and through its LAN address");

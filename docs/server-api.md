@@ -78,8 +78,10 @@ other software, or other people, on that machine or on a network it was told to 
   through a name of its own.
 - A browser request to `/api/*` or `/v1/*` from anywhere but the UI's own page is refused with
   `403`, whatever the method: one that carries an `Origin` other than the server's own (its loopback
-  origins, and the address the request was sent to, so the UI opened through the machine's name or
-  LAN address on a server bound beyond loopback is its own page), or, with no
+  origins, and the address the request was sent to, so the UI opened through the machine's LAN
+  address on a server bound beyond loopback is its own page, and through its name too where an API
+  key is set: without a key a name could be a DNS-rebinding page's, so it needs `--allow-origin`),
+  or, with no
   `Origin`, one the browser marks with any `Sec-Fetch-Site` but `same-origin` or `none` (the person
   typed the URL). `same-site` is refused too: another port on the same host is the same site, and
   that is exactly where a hostile local page is served from. No CORS header is ever sent.

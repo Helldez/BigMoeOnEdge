@@ -11,7 +11,9 @@ Semantic Versioning.
   loopback (`--host 0.0.0.0`, the service included), the UI opened from another machine through the
   server's name or LAN address was refused by its own server on every request (`cross-origin request
   refused`): only the loopback origins counted as its own, and `--allow-origin '*'` is not a wildcard.
-  A page whose origin is the address the request was sent to is now the server's own. A page on
+  A page whose origin is the address the request was sent to is now the server's own: through an
+  address literal always, through a name only where an API key is set (without one, a name could be
+  a DNS-rebinding page's; `--allow-origin http://name:port` admits it). A page on
   another port or scheme is still refused, a loopback server still answers only to loopback names,
   and beyond loopback the key still gates the API ([server-api.md](docs/server-api.md)). Reported by
   @Shotgun167 on #472.
