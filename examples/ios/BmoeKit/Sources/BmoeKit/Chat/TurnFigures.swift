@@ -185,67 +185,36 @@ public enum TurnFigures {
     }
 }
 
-/// The few plain words beside the logo at the top of the app (docs/design.md, "The seal"): what
-/// the engine and the open conversation are doing, taken from their state, never a figure.
+/// The few plain words beside the logo (docs/design.md, "The seal"): what the engine is doing,
+/// taken from its state, never a figure. Said by an empty conversation's welcome, and by the status
+/// line while the engine is not ready; the web UI's welcome chip and Android's are the same rules.
 public enum StatusWords {
-    /// A share of each token's time spent waiting for the disk above which the line says so.
-    public static let diskShare = 0.3
-
     public struct Input: Sendable {
         public var reachable: Bool
         /// The engine's state, nil before the first one arrives.
         public var engine: EngineState?
-        /// An answer is being written in the open conversation.
-        public var running: Bool
-        /// The live token's wait for the disk and its wall time, in ms.
-        public var flashWaitMs: Double
-        public var wallMs: Double
-        /// The open conversation's last item is an answer, and whether it has words yet.
-        public var lastIsAnswer: Bool
-        public var answerHasText: Bool
-        public var conversationFailed: Bool
-        /// The last finished turn was stopped.
-        public var stopped: Bool
 
-        public init(reachable: Bool, engine: EngineState?, running: Bool = false, flashWaitMs: Double = 0, wallMs: Double = 0,
-                    lastIsAnswer: Bool = false, answerHasText: Bool = false, conversationFailed: Bool = false,
-                    stopped: Bool = false) {
+        public init(reachable: Bool, engine: EngineState?) {
             self.reachable = reachable
             self.engine = engine
-            self.running = running
-            self.flashWaitMs = flashWaitMs
-            self.wallMs = wallMs
-            self.lastIsAnswer = lastIsAnswer
-            self.answerHasText = answerHasText
-            self.conversationFailed = conversationFailed
-            self.stopped = stopped
         }
     }
 
     /// Working: the logo breathes. Alert: the words take the warning's colour.
     public enum Mood: Sendable { case idle, busy, alert, sleep }
 
-    /// The line under the logo on an empty conversation: the same words, but "Ready" is the
-    /// promise that nothing leaves the phone, said once a model can answer.
+    /// A model ready to answer: the promise that nothing leaves the phone.
     public static let greeting = "Private: everything stays on this phone."
 
-    public static func say(_ i: Input, greet: Bool = false) -> (text: String, mood: Mood) {
+    public static func say(_ i: Input) -> (text: String, mood: Mood) {
         guard i.reachable else { return ("The engine is not running.", .sleep) }
         guard let state = i.engine else { return ("Connecting…", .busy) }
         switch state {
         case .planning: return ("Measuring this phone…", .busy)
         case .loading: return ("Loading the model…", .busy)
         case .error: return ("The model did not load. See Models.", .alert)
-        case .empty, .ready: break
+        case .empty: return ("No model loaded", .sleep)
+        case .ready: return (greeting, .idle)
         }
-        if i.running {
-            if i.wallMs > 0, i.flashWaitMs / i.wallMs > diskShare { return ("Reading part of the model from the disk…", .busy) }
-            return (i.lastIsAnswer && i.answerHasText ? "Writing…" : "Thinking…", .busy)
-        }
-        if state == .empty { return ("No model loaded", .sleep) }
-        if i.conversationFailed { return ("Something went wrong; see the note below", .alert) }
-        if i.stopped, i.lastIsAnswer { return ("Stopped", .idle) }
-        if i.lastIsAnswer { return ("Answered", .idle) }
-        return (greet ? greeting : "Ready", .idle)
     }
 }

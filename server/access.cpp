@@ -32,6 +32,35 @@ static std::string without_port(const std::string & host) {
     return host;
 }
 
+// A Host whose name is an address literal (IPv4 dotted quad, or a bracketed IPv6) names no domain,
+// so no DNS-rebinding page can stand behind it: rebinding needs a name its author controls.
+bool is_address_literal(const std::string & host) {
+    if (!host.empty() && host.front() == '[') {
+        const size_t close = host.find(']');
+        if (close == std::string::npos || close < 3) return false;
+        for (size_t i = 1; i < close; ++i) {
+            const char c = host[i];
+            if (!(std::isxdigit(static_cast<unsigned char>(c)) || c == ':' || c == '.')) return false;
+        }
+        return close + 1 == host.size() || host[close + 1] == ':';
+    }
+    const std::string h = host.substr(0, host.find(':'));
+    int parts = 0;
+    size_t i = 0;
+    while (i <= h.size()) {
+        size_t j = i;
+        int v = 0;
+        while (j < h.size() && std::isdigit(static_cast<unsigned char>(h[j])) && j - i < 3)
+            v = v * 10 + (h[j++] - '0');
+        if (j == i || v > 255) return false;
+        ++parts;
+        if (j == h.size()) break;
+        if (h[j] != '.') return false;
+        i = j + 1;
+    }
+    return parts == 4;
+}
+
 bool is_loopback_host(const std::string & host) {
     const std::string h = without_port(host);
     return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]";
@@ -84,7 +113,16 @@ AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & r)
     // lives, and a value this code does not know is no reason to let a request through.
     const bool fetched_from_elsewhere =
         !r.sec_fetch_site.empty() && r.sec_fetch_site != "same-origin" && r.sec_fetch_site != "none";
-    const bool foreign = r.has_origin ? policy.origins.count(r.origin) == 0 : fetched_from_elsewhere;
+    // A page whose origin is the address the request was sent to is this server's own UI, opened
+    // through whatever name or address reaches it: on a server bound beyond loopback that is the
+    // machine's name or LAN address, which no list made at launch can know. The host rule above
+    // already holds a loopback server to loopback names, so this admits no new name there; beyond
+    // loopback a page is admitted this way only where rebinding cannot stand behind it: through an
+    // address literal, or where the key gates the API anyway. A server open on the network without a
+    // key, reached through a name, still needs --allow-origin for that name.
+    const bool own_page = r.has_origin && !r.host.empty() && r.origin == "http://" + r.host &&
+                          (is_address_literal(r.host) || !policy.api_key.empty());
+    const bool foreign = r.has_origin ? policy.origins.count(r.origin) == 0 && !own_page : fetched_from_elsewhere;
     if ((api || write) && foreign)
         return {403, "cross-origin request refused (start the server with --allow-origin to permit one)", ""};
 

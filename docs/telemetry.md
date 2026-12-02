@@ -603,15 +603,22 @@ machine and engine:
 bmoe-measured-knobs 1
 hardware=<16 hex> engine=<version> threads=<n> threads_tried=<incumbent,candidates> threads_gain=<f>
   overlap=<-1|0|1> overlap_incumbent=<-1|0|1> overlap_gain=<f> rounds=<n>
-  device_cache_tps=<f> no_device_cache_tps=<f> width_narrow=<n> wide_decode_tps=<f>
-  narrow_decode_tps=<f> wide_prefill_tps=<f> narrow_prefill_tps=<f> usage_gen_tokens=<f>
+  [<side>_tps=<f> ...] width_narrow=<n> usage_gen_tokens=<f>
   usage_long_prompt_tokens=<f> usage_requests=<n> ... [unviable=<side:n,...>]
   [shared_device_unviable_free_mib=<n>]
   [prefill=<device>:<kept|refused|unconfirmed[-n]>[,...]]
   [device_answer=<device>:<confirmed|differs>[,...]]  (one line)
 ```
 
-`threads=0` and `overlap=-1` mean not measured, and so does a rate of 0. `prefill=` is what came of
+`threads=0` and `overlap=-1` mean not measured, and so does a rate of 0 or a missing one. The rates
+of the decisions fixed at load are written only once measured, each side's decode rate and, where the
+decision weighs a prompt, its prompt rate: `device_cache_tps`, `no_device_cache_tps` and their
+`*_prompt_tps`; `wide_decode_tps`, `narrow_decode_tps`, `wide_prefill_tps`, `narrow_prefill_tps`;
+`shared_device_tps`, `no_shared_device_tps` and their `*_prompt_tps`; `staging_tps`, `no_staging_tps`;
+`spec_tps`, `no_spec_tps`, `drafter_tps` and their `*_prompt_tps`. The device tier's and the draft's
+prompt rates keep the prompt length they were measured at beside them (`*_prompt_at`, the
+token-weighted mean of that load's prompts), written with the rate. Until 0.51.1 the device tier's and the width's decode rates
+were written as `0.000` when unmeasured, which reads the same. `prefill=` is what came of
 each prefill device a load armed for this model, one word per device ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)). The two rates are the device
 tier's sides, each timed by a load that serves it (`--trial-device-cache`), with these lines:
 
@@ -631,8 +638,9 @@ bmoe: knob trial: <f> tok/s with the graph <...> (<n> tokens wide), the median o
 ```
 
 `unviable` counts the failed opens of each side: a load whose side would not open and that opened the
-plan's other side instead (`device_cache`, `no_device_cache`, `wide`, `narrow`; the width's at
-`width_narrow`), as `side:n`, written only when there is one. After one failure the plan may name the
+plan's other side instead (`device_cache`, `no_device_cache`, `wide`, `narrow`, `shared_device`,
+`no_shared_device`, `spec`, `no_spec`, `drafter`; the width's at `width_narrow`; the experts' copy keeps
+none, since a copy that cannot be made leaves the load on the file's mapping), as `side:n`, written only when there is one. After one failure the plan may name the
 side once more; from two on it is the losing side in every plan. A rate measured since clears it. A name the reader does
 not know, or a part it cannot read, is skipped. `shared_device_unviable_free_mib` is the memory, in MiB,
 the device reported free when the whole model failed to open on it, written beside that failure: the
