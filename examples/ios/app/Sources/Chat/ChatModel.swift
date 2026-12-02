@@ -35,8 +35,6 @@ final class ChatModel: ObservableObject {
     /// The figures of each answer this app saw finish, by its item id, with the context it ran in:
     /// the line under the answer. The server keeps none, so an answer from before this launch has none.
     @Published private(set) var figures: [String: (summary: TurnSummary, nCtx: Int)] = [:]
-    /// The last finished turn of the open conversation was stopped.
-    @Published private(set) var lastStopped = false
 
     let engine: Engine
     private var migrated = false
@@ -113,14 +111,12 @@ final class ChatModel: ObservableObject {
         transcript = nil
         decisions = []
         error = nil
-        lastStopped = false
     }
 
     func open(_ id: String) {
         guard id != current?.id else { return }
         decisions = []
         error = nil
-        lastStopped = false
         current = conversations.first { $0.id == id } ?? ConversationSummary(id: id)
         transcript = Transcript(conversation: id)
         Task { await reload(id) }
@@ -198,7 +194,6 @@ final class ChatModel: ObservableObject {
         guard !message.isEmpty || !images.isEmpty, !running, canSend() else { return false }
         sending = true
         error = nil
-        lastStopped = false
         holdBackground()
         defer { sending = false }
         do {
@@ -319,7 +314,6 @@ final class ChatModel: ObservableObject {
             guard current != nil, let answer = items.last(where: { $0.kind == .assistant }) else { return }
             let s = TurnSummary(data)
             figures[answer.id] = (s, engine.info?.model?.nCtx ?? 0)
-            lastStopped = s.cancelled
         default:
             break
         }

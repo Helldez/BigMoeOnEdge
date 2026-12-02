@@ -113,7 +113,6 @@ void RouterHook::begin_capture() {
     layer_order_.clear();
     for (auto & L : captured_)
         L = LayerExperts{};
-    captured_weights_.clear();
     captured_weight_objects_.clear();
     captured_weight_seen_.clear();
     captured_state_objects_.clear();
@@ -1408,7 +1407,6 @@ void RouterHook::capture_sources(ggml_tensor * t) {
         // --dense-weights anon may rebind. Graph inputs and KV tensors share this shape but are
         // filtered out downstream by the gguf tensor set, so recording them here is harmless.
         if (src->op != GGML_OP_NONE) continue;
-        captured_weights_[src->name] = src;
         if (captured_weight_seen_.insert(src).second) captured_weight_objects_.push_back(src);
         // …and HOW this node used it, which is what decides whether its residency can be
         // reduced to the rows the graph asks for. Only the table position of a row gather

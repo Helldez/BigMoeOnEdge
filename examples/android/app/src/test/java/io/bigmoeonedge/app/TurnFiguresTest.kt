@@ -96,7 +96,7 @@ class TurnFiguresTest {
     private val ready = Facts(serverUp = true, infoKnown = true, engineState = "ready")
 
     @Test
-    fun theStatusLineSaysWhatTheEngineDoes() {
+    fun theWelcomeSaysWhatTheEngineDoes() {
         fun say(f: Facts) = ConversationStatus.of(f)
         assertEquals(ConversationStatus(Words.UNREACHABLE, Mood.SLEEP), say(Facts(serverUp = false, infoKnown = true, engineState = "ready")))
         assertEquals(Words.CONNECTING, say(Facts(serverUp = true, infoKnown = false, engineState = "")).text)
@@ -104,28 +104,7 @@ class TurnFiguresTest {
         assertEquals(Words.LOADING, say(ready.copy(engineState = "loading")).text)
         assertEquals(ConversationStatus(Words.LOAD_ERROR, Mood.ALERT), say(ready.copy(engineState = "error")))
         assertEquals(Words.NO_MODEL, say(ready.copy(engineState = "empty")).text)
-        assertEquals(ConversationStatus(Words.READY, Mood.IDLE), say(ready))
-    }
-
-    @Test
-    fun theStatusLineFollowsTheConversation() {
-        fun say(f: Facts) = ConversationStatus.of(f).text
-        assertEquals(Words.THINKING, say(ready.copy(running = true)))
-        assertEquals(Words.WRITING, say(ready.copy(running = true, writing = true, lastIsAnswer = true)))
-        assertEquals(Words.DISK, say(ready.copy(running = true, writing = true, flashWaitMs = 40.0, wallMs = 100.0)))
-        assertEquals(Words.WRITING, say(ready.copy(running = true, writing = true, flashWaitMs = 30.0, wallMs = 100.0)))
-        assertEquals(Words.ANSWERED, say(ready.copy(lastIsAnswer = true)))
-        assertEquals(Words.STOPPED, say(ready.copy(lastIsAnswer = true, cancelled = true)))
-        assertEquals(Words.READY, say(ready.copy(cancelled = true)))
-        assertEquals(Words.FAILED, say(ready.copy(failed = true, lastIsAnswer = true)))
-        assertTrue(ConversationStatus.of(ready.copy(running = true)).mood == Mood.BUSY)
-    }
-
-    @Test
-    fun theWelcomeGreetsOnlyWhenAllIsReady() {
-        assertEquals(Words.PRIVATE, ConversationStatus.of(ready, greet = true).text)
-        assertEquals(Words.NO_MODEL, ConversationStatus.of(ready.copy(engineState = "empty"), greet = true).text)
-        assertEquals(Words.LOADING, ConversationStatus.of(ready.copy(engineState = "loading"), greet = true).text)
+        assertEquals(ConversationStatus(Words.PRIVATE, Mood.IDLE), say(ready))
     }
 
     @Test
