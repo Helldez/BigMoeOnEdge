@@ -69,7 +69,6 @@ public:
     // Add the item, or replace the one with its id. Persists when `persist` (a streaming assistant
     // item is persisted when it ends, not on every token).
     bool upsert_item(const std::string & conversation, const json & item, bool persist = true);
-    bool remove_item(const std::string & conversation, const std::string & item);
 
     // ---- workspaces: [{id, name, path}] ----
     json workspaces() const;

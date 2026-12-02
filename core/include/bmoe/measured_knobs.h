@@ -23,6 +23,12 @@
 namespace bmoe {
 
 struct MeasuredKnobs {
+    // The decisions fixed at load (the device tier, the graph width, the shared-memory device, the
+    // experts' copy, the draft) keep each side's decode rate, prompt rate and failed opens in the
+    // fields below. One table in measured_knobs.cpp (k_load_sides) names them, and every reading,
+    // writing, merging and counting of a side walks it: a new decision is its fields here and its rows
+    // there.
+    //
     // Whose measurement this is: the machine (hardware_fingerprint) and the engine version
     // (bmoe::version()) it was measured with. The model is the file it is kept under.
     std::string hardware;
@@ -61,6 +67,9 @@ struct MeasuredKnobs {
     // that read the decode alone doubled a long prompt's first token (planner.cpp, shared_device_cache).
     double device_cache_prompt_tps = 0.0;
     double no_device_cache_prompt_tps = 0.0;
+    // The prompt length each was measured at, as spec_prompt_at.
+    double device_cache_prompt_at = 0.0;
+    double no_device_cache_prompt_at = 0.0;
 
     // Where a model held in memory runs on a machine whose devices read the host's own memory, decided
     // across loads (planner.cpp, choose_shared_device): the decode rate with every layer on the device
@@ -85,7 +94,8 @@ struct MeasuredKnobs {
     double warm_s = 0.0;
     // Whether a model held whole drafts with its own MTP block, decided across loads (planner.cpp,
     // choose_spec): the decode rate with the head drafting and without, in tokens per second as a
-    // person reads them (accepted tokens over the time spent), 0 when that side was not measured. The
+    // person reads them (accepted tokens over the time spent, the draft's own passes included), 0 when
+    // that side was not measured. The
     // draft context is created with the target's, so the two cannot alternate within an answer. Its
     // sign is the machine's: the head paid 18% on a 24 GB card with the model resident and 40% split
     // between a card and the host, and lost on a 16 GB laptop where the model streamed, because a
@@ -96,6 +106,21 @@ struct MeasuredKnobs {
     // the same no_spec_tps: a third side of the same decision. On a rented 24 GB card a block-diffusion
     // drafter at a draft of 5 took Qwen3.8-Flash-Next from 66 to 110-114 tok/s on code.
     double drafter_tps = 0.0;
+    // The prompt rate with each of those three in force (the head, the draft model, none), over the
+    // prompts a load served as wide as a device computes one, 0 when that side served none. Every load
+    // records the side it ran, timed or not (record_prompt_rate). A draft computes every prompt again in
+    // a context of its own, narrower than the target's, so the decode alone does not rank the sides for a
+    // request: on a rented pair of 16 GB cards holding Qwen3.6-35B whole the head took the decode from 83
+    // to 107 tok/s and a 4612-token prompt from 3208 to 1390 tok/s (planner.cpp, choose_spec).
+    double spec_prompt_tps = 0.0;
+    double drafter_prompt_tps = 0.0;
+    double no_spec_prompt_tps = 0.0;
+    // The prompt length each of those rates was measured at (the token-weighted mean of the prompts that
+    // load served), 0 with the rate: a plan compares two sides' prompt rates only where they were
+    // measured on prompts alike in length (prompt_lengths_alike, bmoe/serving_side.h).
+    double spec_prompt_at = 0.0;
+    double drafter_prompt_at = 0.0;
+    double no_spec_prompt_at = 0.0;
     // What each draft's timed load accepted: the share of drafted tokens the model confirmed
     // (mtp_accepted over mtp_drafted) and the width it drafted at, 0 where unmeasured. The plan prices
     // a draft's other widths from it (draft pricing), and arms a measured draft at the width it was
@@ -306,21 +331,7 @@ struct MeasuredKnobs {
     // How many measurements this record carries: a front-end keeps a record again when it grows. The
     // requests a width trial has seen count too, so the usage it weighs the two widths by is kept as it
     // grows rather than as the first request left it; so do the requests of the mix.
-    int verdicts() const {
-        return (threads > 0) + (overlap >= 0) + (device_cache_tps > 0.0) + (no_device_cache_tps > 0.0) +
-               (wide_decode_tps > 0.0) + (narrow_decode_tps > 0.0) + (wide_prefill_tps > 0.0) +
-               (narrow_prefill_tps > 0.0) + usage_requests + (width_held >= 0) + (decode_compute_s > 0.0) +
-               (decode_hit >= 0.0) + mix_requests + (host_prefill_tps > 0.0) + (device_cache_unviable > 0) +
-               (no_device_cache_unviable > 0) + (wide_unviable > 0) + (narrow_unviable > 0) +
-               (shared_device_tps > 0.0) + (no_shared_device_tps > 0.0) + (shared_device_prompt_tps > 0.0) +
-               (no_shared_device_prompt_tps > 0.0) + (shared_device_unviable > 0) + (no_shared_device_unviable > 0) +
-               (warm_experts > 0) + (spec_tps > 0.0) + (no_spec_tps > 0.0) + (spec_unviable > 0) +
-               (no_spec_unviable > 0) + (drafter_tps > 0.0) + (drafter_unviable > 0) + (staging_tps > 0.0) +
-               (no_staging_tps > 0.0) + (device_cache_prompt_tps > 0.0) + (no_device_cache_prompt_tps > 0.0) +
-               (drafter_pass_device_s > 0.0) + (drafter_pass_host_s > 0.0) + (head_context_mb > 0.0) +
-               (drafter_context_mb > 0.0) + (device_pool_residue_mb >= 0.0) + (device_failed_width > 0) +
-               (int) prefill.size() + (int) device_answers.size();
-    }
+    int verdicts() const;
 };
 
 // The hardware facts a stored measurement is valid for, as 16 hex digits: the core count and
@@ -341,7 +352,7 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
 void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKnobs & rec);
 
 // The decode rate of a load that ran the side `trial` names (KnobTrialConfig::device_tier, width_side,
-// shared_device_side or spec_side), put where a plan reads it. One decision per load, in that
+// shared_device_side, staging_side or spec_side), put where a plan reads it. One decision per load, in that
 // order, so a rate never answers two questions measured under one placement. Nothing when `trial`
 // names no side, and nothing for any side but the draft's own (spec_side) when the load drafted
 // (`drafted`: SpecConfig::enabled): a drafting load's tokens per second count the accepted drafts, so
@@ -352,6 +363,12 @@ void record_side_rate(const KnobTrialConfig & trial,
                       double tokens_per_second,
                       MeasuredKnobs & rec,
                       bool drafted = false);
+// A load's prompt rate, over the prompts it served as wide as a device computes one, put under the side
+// of each decision `served` names that keeps a prompt rate: `served` names the sides the load ran, in a
+// trial's terms, whether or not it timed any (its decode is timed against a switch, a prompt never is).
+// `prompt_at` is the prompt length the rate was measured at (the token-weighted mean of those prompts),
+// kept beside it where the side keeps one. Nothing for a rate that is not positive.
+void record_prompt_rate(const KnobTrialConfig & served, double prompt_tps, double prompt_at, MeasuredKnobs & rec);
 // A draft side's acceptance (the share of drafted tokens confirmed) and the width it drafted at, beside
 // its rate: what the plan prices that draft's other widths from. Nothing for a side without a draft.
 void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec);

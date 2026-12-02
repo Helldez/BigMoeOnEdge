@@ -34,7 +34,6 @@ public:
     bool done() const { return done_; }
     // What the service said went wrong, from an `error` object in the stream or the body.
     const std::string & error() const { return error_; }
-    bool saw_event() const { return events_ > 0; }
     // Whether the last feed() changed the text, the reasoning or a call: a token for the UI.
     bool changed() {
         const bool c = changed_;

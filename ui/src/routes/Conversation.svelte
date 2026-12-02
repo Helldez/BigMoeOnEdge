@@ -98,7 +98,7 @@
         </div>
       {:else if agent.items.length === 0 && agent.decisions.length === 0}
         <div class="welcome">
-          <ChipBuddy size={96} greet />
+          <ChipBuddy />
           <h2>{t('conversation.welcome')}</h2>
           <p class="muted">{ws ? t('conversation.welcome.folder', { name: ws.name }) : t('conversation.welcome.plain')}</p>
           {#if canTry}

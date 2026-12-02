@@ -2652,7 +2652,7 @@ int main(int argc, char ** argv) {
         if (!(mc.decode_compute_s > 0.0) || mc.decode_threads != ct.n_threads || !(mc.decode_hit >= 0.0) ||
             mc.decode_hit > 1.0 || !(mc.decode_cache_mib > 0.0) || mc.decode_gpu_layers != 0 ||
             mc.verdicts() != 2 + mc.mix_requests + (mc.host_prefill_tps > 0.0) + (mc.no_device_cache_prompt_tps > 0.0) +
-                                 (mc.device_cache_prompt_tps > 0.0)) {
+                                 (mc.device_cache_prompt_tps > 0.0) + (mc.no_spec_prompt_tps > 0.0)) {
             std::printf("[FAIL] G24d the record lacks the decode's cost: %.3f ms/token at %d threads, hits %.2f at "
                         "%.0f MiB\n",
                         1e3 * mc.decode_compute_s, mc.decode_threads, mc.decode_hit, mc.decode_cache_mib);

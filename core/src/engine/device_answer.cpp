@@ -8,6 +8,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <memory>
 
 namespace bmoe::detail {
 
@@ -115,23 +116,20 @@ double time_prompt(llama_context * c, const std::vector<llama_token> & probe, in
 
 // The prompt side's climb (answer_prompt_widths): each width timed on the cores and then on the
 // device, the widest reached kept in `a`, until one more width cannot change which side is ahead
-// (prompt_ranking_settled, by the margin the two sides are weighed with). The reference `host` is
-// remade as wide as each width needs, by `make_host`; where that or a timing fails the climb ends on
-// the last width both sides were timed at.
+// (prompt_ranking_settled, by the margin the two sides are weighed with). The reference is made as
+// wide as each width needs (AnswerReference::open); where that or a timing fails the climb ends on the
+// last width both sides were timed at.
 void time_prompt_climb(DeviceAnswer & a,
                        llama_context * placed,
-                       llama_context *& host,
-                       const std::function<llama_context *(int)> & make_host,
+                       AnswerReference & ref,
+                       int n_ctx,
                        const std::vector<llama_token> & probe,
                        const std::vector<int> & widths) {
     const double margin = KnobTrialPolicy{}.min_win;
     double previous = 0.0;
     for (int w : widths) {
-        if ((int) llama_n_ubatch(host) < w) {
-            llama_free(host);
-            host = make_host(w);
-            if (!host) return;
-        }
+        llama_context * host = ref.open(std::max(n_ctx, w), w);
+        if (!host) return;
         const double host_s = time_prompt(host, probe, w);
         const double device_s = host_s > 0.0 ? time_prompt(placed, probe, w) : 0.0;
         if (!(host_s > 0.0) || !(device_s > 0.0)) return;
@@ -228,7 +226,45 @@ std::vector<int> answer_piece_widths(int n_ctx, int n_batch) {
     return widths;
 }
 
-DeviceAnswer check_device_answer(llama_context * placed, const AnswerReference & ref, bool test_differs, bool timed) {
+AnswerReference held_answer_reference(
+    std::function<llama_model *()> load_model, ggml_type type_k, ggml_type type_v, int n_threads, int n_threads_batch) {
+    struct Held {
+        std::function<llama_model *()> load;
+        llama_model * model = nullptr;
+        llama_context * ctx = nullptr;
+    };
+    auto h = std::make_shared<Held>();
+    h->load = std::move(load_model);
+    AnswerReference ref;
+    ref.open = [h, type_k, type_v, n_threads, n_threads_batch](int n_ctx, int width) -> llama_context * {
+        if (h->ctx && (int) llama_n_ctx(h->ctx) >= n_ctx && (int) llama_n_ubatch(h->ctx) >= width) return h->ctx;
+        if (h->ctx) llama_free(h->ctx);
+        h->ctx = nullptr;
+        if (!h->model) h->model = h->load ? h->load() : nullptr;
+        if (!h->model) return nullptr;
+        llama_context_params cp = llama_context_default_params();
+        cp.n_ctx = (uint32_t) n_ctx;
+        cp.n_batch = (uint32_t) width;
+        cp.n_ubatch = cp.n_batch;
+        cp.type_k = type_k;
+        cp.type_v = type_v;
+        cp.swa_full = false;
+        cp.op_offload = false;
+        cp.n_outputs_max = (uint32_t) k_answer_rows;
+        h->ctx = llama_init_from_model(h->model, cp);
+        if (h->ctx) llama_set_n_threads(h->ctx, n_threads, n_threads_batch);
+        return h->ctx;
+    };
+    ref.close = [h] {
+        if (h->ctx) llama_free(h->ctx);
+        if (h->model) llama_model_free(h->model);
+        h->ctx = nullptr;
+        h->model = nullptr;
+    };
+    return ref;
+}
+
+DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, bool test_differs, bool timed) {
     DeviceAnswer a;
     const llama_model * model = llama_get_model(placed);
     const llama_vocab * vocab = llama_model_get_vocab(model);
@@ -268,42 +304,20 @@ DeviceAnswer check_device_answer(llama_context * placed, const AnswerReference &
         return a;
     }
 
+    // Graphs as wide as the wide piece, over a context that holds the sequence and the timed tokens:
+    // the reference is a few graphs and is gone before the session serves.
+    const int ref_ctx = std::max(n, k_answer_timed_prefix + k_answer_timed_tokens);
     t0 = std::chrono::steady_clock::now();
-    llama_model * host = ref.load_model ? ref.load_model() : nullptr;
-    if (!host) {
-        a.unchecked = "the model could not be opened a second time on the cores for the reference";
-        return a;
-    }
-    // A reference context `width` tokens wide, no wider than the sequence or that width: the reference
-    // is a few graphs and is gone before the session serves, and a wider one is made only once the
-    // prompt's climb reaches a width (its compute buffers grow with the width, beside the placement's).
-    const auto reference_context = [&](int width) {
-        llama_context_params cp = llama_context_default_params();
-        cp.n_ctx = (uint32_t) std::max({n, k_answer_timed_prefix + k_answer_timed_tokens, width});
-        cp.n_batch = (uint32_t) std::max(a.wide, width);
-        cp.n_ubatch = cp.n_batch;
-        cp.type_k = ref.type_k;
-        cp.type_v = ref.type_v;
-        cp.swa_full = false;
-        cp.op_offload = false;
-        cp.n_outputs_max = (uint32_t) k_answer_rows;
-        llama_context * c = llama_init_from_model(host, cp);
-        if (c) llama_set_n_threads(c, ref.n_threads, ref.n_threads_batch);
-        return c;
-    };
-    llama_context * hc = reference_context(0);
-    const bool host_ctx = hc != nullptr;
-    bool host_ok = host_ctx;
+    const int open_width = ref.open_widest_first ? std::max(a.wide, prompt_widest) : a.wide;
+    llama_context * hc = ref.open(std::max(ref_ctx, ref.open_widest_first ? prompt_widest : 0), open_width);
+    bool host_ok = hc != nullptr;
     if (hc) host_ok = decode_probe(hc, probe, widths, n_vocab, host_rows);
     a.host_s = since(t0);
-    const auto done = [&] {
-        if (hc) llama_free(hc);
-        llama_model_free(host);
-    };
     if (!host_ok || host_rows.size() != dev_rows.size()) {
-        done();
-        a.unchecked = host_ctx ? "the sequence could not be decoded on the cores for the reference"
-                               : "no context could be created on the cores for the reference";
+        if (ref.close) ref.close();
+        a.reference_failed = true;
+        a.unchecked = hc ? "the sequence could not be decoded on the cores for the reference"
+                         : "the reference could not be opened on the cores";
         return a;
     }
 
@@ -323,10 +337,31 @@ DeviceAnswer check_device_answer(llama_context * placed, const AnswerReference &
     if (timed && a.verdict == DeviceAnswer::Verdict::Confirmed) {
         a.host_token_s = time_tokens(hc, probe);
         a.device_token_s = time_tokens(placed, probe);
-        time_prompt_climb(a, placed, hc, reference_context, probe, prompt_widths);
+        time_prompt_climb(a, placed, ref, ref_ctx, probe, prompt_widths);
     }
-    done();
+    if (ref.close) ref.close();
     return a;
+}
+
+SessionConfig
+answer_reference_config(SessionConfig host, int n_ctx, int width, KvCacheType type_k, KvCacheType type_v) {
+    SessionConfig c = std::move(host);
+    c.fallback.reset();
+    c.mmproj.clear();
+    c.spec = SpecConfig{};
+    c.prefill = PrefillDeviceConfig{};
+    c.trial = KnobTrialConfig{};
+    c.decide = DecideConfig{};
+    c.n_ctx = n_ctx;
+    c.n_batch = width;
+    c.n_ubatch = width;
+    c.ctx_checkpoints = 0;
+    c.cache_type_k = type_k;
+    c.cache_type_v = type_v;
+    c.moe.cache_mb = 0;
+    c.moe.cache_auto = false;
+    c.moe.dense_weights = DenseWeightsMode::Mmap;
+    return c;
 }
 
 SessionConfig on_cores(SessionConfig cfg) {

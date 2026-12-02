@@ -21,39 +21,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.R
-import io.bigmoeonedge.app.chat.Chat
-import io.bigmoeonedge.app.chat.ChatItem
 import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.chat.ConversationStatus.Mood
-import io.bigmoeonedge.app.chat.ConversationSummary
 import io.bigmoeonedge.app.engine.Engine
 
-/**
- * What the engine and the open conversation are doing, in words ([ConversationStatus]); [greet] for
- * the welcome of an empty conversation.
- */
+/** What the engine is doing, in words ([ConversationStatus]), for an empty conversation's welcome. */
 @Composable
-fun rememberConversationStatus(greet: Boolean = false): ConversationStatus {
+fun rememberConversationStatus(): ConversationStatus {
     val engine by Engine.state.collectAsStateWithLifecycle()
-    val chat by Chat.state.collectAsStateWithLifecycle()
-    val last = chat.items.lastOrNull()
-    val running = chat.running || chat.sending
-    // A live token counts only while this turn runs and before its summary (avg < 0 until done).
-    val live = engine.live.takeIf { running && it.avgTokensPerSecond < 0 }
     return ConversationStatus.of(
         ConversationStatus.Facts(
             serverUp = engine.serverUp,
             infoKnown = engine.info != null,
             engineState = engine.info?.state.orEmpty(),
-            running = running,
-            writing = last?.kind == ChatItem.KIND_ASSISTANT && last.text.isNotEmpty(),
-            lastIsAnswer = last?.kind == ChatItem.KIND_ASSISTANT,
-            failed = chat.open?.state == ConversationSummary.STATE_ERROR,
-            cancelled = engine.lastDone?.optBoolean("cancelled", false) == true,
-            flashWaitMs = live?.flashWaitMs ?: 0.0,
-            wallMs = live?.wallMs ?: 0.0,
         ),
-        greet = greet,
     )
 }
 

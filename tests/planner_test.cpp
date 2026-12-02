@@ -20,6 +20,7 @@
 #include "bmoe/planner.h"
 #include "bmoe/probe.h"
 #include "bmoe/routing.h"
+#include "bmoe/serving_side.h"
 #include "draft_driver.h"
 
 #include <cmath>
@@ -200,9 +201,67 @@ static const Decision * find(const Plan & p, const char * knob) {
 int main() {
     const ModelProfile model = moe_model();
 
+    // The one rule every decision fixed at load settles by: the side in force holds inside the margin,
+    // a failed side never takes over, a failed side in force gives way, and where both failed the side
+    // in force stands.
+    {
+        const double m = 0.10;
+        check(!challenger_wins({1.0, false}, {0.95, false}, m), "side: a challenger inside the margin does not win");
+        check(challenger_wins({1.0, false}, {0.8, false}, m), "side: a challenger past the margin wins");
+        check(!challenger_wins({1.0, false}, {0.5, true}, m), "side: a failed challenger never wins");
+        check(challenger_wins({0.5, true}, {1.0, false}, m), "side: a failed side in force gives way");
+        check(!challenger_wins({1.0, true}, {0.5, true}, m), "side: both failed, the side in force stands");
+        check(!challenger_wins({0.0, false}, {0.5, false}, m) && !challenger_wins({1.0, false}, {0.0, false}, m),
+              "side: a side with no cost decides nothing");
+        check(challenger_wins({1.0, false}, {0.99, false}, 0.0), "side: with no margin the cheaper side wins");
+        check(challenger_wins({1.0, false}, {0.95, false}, -1.0), "side: a negative margin is none");
+    }
+
     // The derived floor is the model's own arithmetic, not a constant carried from one device.
     check(model.token_cycle_bytes / MiB == 582, "token cycle derives from shapes",
           std::to_string((unsigned long long) (model.token_cycle_bytes / MiB)) + " MiB");
+
+    // ── two sides weighed on a request (bmoe/serving_side.h) ───────────────────────────
+    // What every decision that weighs prompts reads: the decode alone where a prompt rate is missing or
+    // the two were measured on prompts of unlike length, the whole request where both are known at a
+    // length alike. Rates are the ones a rented pair of 16 GB cards measured with a model held whole, with
+    // its draft head and without, on the same 4612-token prompt.
+    {
+        const SideRates none{83.0, 3208.0, 4612.0}, head{107.0, 1390.0, 4612.0};
+        const double agent = 4096.0 / 300.0; // a request with a few pages of context and a short answer
+        const auto moves = [](const RequestCosts & c) {
+            return challenger_wins({c.in_force_s, false}, {c.challenger_s, false}, 0.10);
+        };
+        const RequestCosts decode_only = request_costs({83.0, 0.0}, {107.0, 0.0}, agent);
+        check(!decode_only.prompts && moves(decode_only), "request: no prompt rate, the decode decides");
+        const RequestCosts long_prompts = request_costs(none, head, agent);
+        check(long_prompts.prompts && !moves(long_prompts),
+              "request: long prompts, the faster decode with the slower prompt loses");
+        const RequestCosts chat = request_costs(none, head, 40.0 / 400.0);
+        check(chat.prompts && moves(chat), "request: short prompts and long answers, the faster decode wins");
+        const RequestCosts no_prompt = request_costs(none, head, 0.0);
+        check(!no_prompt.prompts && moves(no_prompt), "request: a request without a prompt is its decode");
+        const RequestCosts one_known = request_costs({107.0, 3208.0, 4612.0}, {83.0, 0.0}, agent);
+        check(!one_known.prompts && !moves(one_known), "request: one prompt rate known, the decode decides");
+        // A rented 16 GB card: the device cache's prompt was timed only on a 40-token prompt (63.5 tok/s,
+        // the pass's fixed cost), the fitter's on 4612 tokens (571). Not comparable: the decode decides,
+        // and the cache (65 against 49.5) stands, where weighing the two rates sent the model to the
+        // fitter's placement, slower on both (49.5 tok/s, and 571 against the cache's 1890 on 4612).
+        const SideRates cache_short{65.0, 63.5, 40.0}, fitter_long{49.5, 571.0, 4612.0};
+        const RequestCosts unlike = request_costs(cache_short, fitter_long, 3857.0 / 297.0);
+        check(!unlike.prompts && !moves(unlike), "request: prompts timed at unlike lengths are not weighed");
+        check(prompt_lengths_alike({1, 1, 4000.0}, {1, 1, 4200.0}) &&
+                  prompt_lengths_alike({1, 1, 2048.0}, {1, 1, 4096.0}) &&
+                  !prompt_lengths_alike({1, 1, 2000.0}, {1, 1, 4100.0}) &&
+                  !prompt_lengths_alike({1, 1, 0.0}, {1, 1, 4096.0}) && prompt_lengths_alike({1, 1, 0.0}, {1, 1, 0.0}),
+              "request: lengths alike within a doubling, either way, with no edge between ranges");
+        check(request_costs({0.0, 3208.0, 4612.0}, head, agent).in_force_s == 0.0,
+              "request: a side without a decode rate costs nothing to weigh");
+        const SideWeighing legacy = weigh_sides({83.0, 3208.0}, {107.0, 1390.0}, agent, 0.10);
+        check(legacy.weighed && legacy.cores_sooner == moves(long_prompts) &&
+                  legacy.device_s == request_costs({83.0, 3208.0}, {107.0, 1390.0}, agent).in_force_s,
+              "request: the device-and-cores form is the same rule, its two sides timed on one prompt");
+    }
 
     // ── desktop ─────────────────────────────────────────────────────────────────────
     {
@@ -4812,6 +4871,43 @@ int main() {
             check(held.config.moe.device_cache_mb > 0 && held.config.trial.device_tier == -1,
                   "device tier, the two inside the margin: the cache holds");
 
+            // A request is its prompt too. A card's cache computes a wide pass from the host's experts: on
+            // a rented 16 GB card it decoded 52 tok/s against the fitter's 56.8, and computed a 4612-token
+            // prompt at 1252 tok/s against 1896. Inside the decode's margin the cache holds; weighed on
+            // this machine's long prompts the fitter's placement serves a request sooner, on short prompts
+            // the decode decides. With only the cache's prompt timed, or the two timed on prompts of unlike
+            // length, the decode decides too, and no load is opened to time a prompt.
+            {
+                MeasuredKnobs agent;
+                agent.device_cache_tps = 52.0;
+                agent.no_device_cache_tps = 56.8;
+                agent.mix_requests = 1000;
+                agent.mix_gen_tokens = 300.0;
+                agent.mix_wide_prompt_tokens = 4096.0;
+                check(tier_on(slow_cores, agent).config.moe.device_cache_mb > 0,
+                      "device tier, no prompt timed: the decode's margin keeps the cache");
+                agent.device_cache_prompt_tps = 1252.0;
+                agent.device_cache_prompt_at = 4612.0;
+                const Plan one = tier_on(slow_cores, agent);
+                check(one.config.moe.device_cache_mb > 0 && one.config.trial.device_tier == -1,
+                      "device tier, only the cache's prompt timed: the decode decides, no load opened to time one");
+                agent.no_device_cache_prompt_tps = 1896.0;
+                agent.no_device_cache_prompt_at = 40.0;
+                check(tier_on(slow_cores, agent).config.moe.device_cache_mb > 0,
+                      "device tier, the two prompts timed at unlike lengths: the decode decides");
+                agent.no_device_cache_prompt_at = 4612.0;
+                const Plan weighed = tier_on(slow_cores, agent);
+                const Decision * dw = find(weighed, "device-cache-mb");
+                check(weighed.config.moe.device_cache_mb == 0 && dw && dw->source == Source::Measured &&
+                          dw->reason.find("a request here is") != std::string::npos,
+                      "device tier, long prompts here: the fitter's placement serves a request sooner",
+                      dw ? dw->reason : "no decision");
+                agent.mix_gen_tokens = 400.0;
+                agent.mix_wide_prompt_tokens = 40.0;
+                check(tier_on(slow_cores, agent).config.moe.device_cache_mb > 0,
+                      "device tier, short prompts here: the decode decides, the cache holds");
+            }
+
             // The device cache's CPU share is a person's setting: the plan uploads every miss, names no
             // side for it, and says how to set it, on a machine where a price used to nominate one (a
             // host at 66 GiB/s behind a link at 3).
@@ -5649,14 +5745,10 @@ int main() {
             };
             check(on_cache(plan_with(timed)), "shared cache, prompts untimed: the faster decode serves");
             timed.knobs.device_cache_prompt_tps = 255.0;
-            const Plan probe = plan_with(timed);
-            const Decision * dp = find(probe, "device-cache-mb");
-            check(!on_cache(probe) && probe.config.moe.enabled && dp &&
-                      dp->reason.find("the stream's prompt rate is not measured yet") != std::string::npos,
-                  "shared cache, the stream's prompt untimed where the requests bring prompts: the stream serves "
-                  "a load to time it",
-                  dp ? dp->reason : "no decision");
+            timed.knobs.device_cache_prompt_at = 1505.0;
+            check(on_cache(plan_with(timed)), "shared cache, only the cache's prompt timed: the decode decides");
             timed.knobs.no_device_cache_prompt_tps = 470.0;
+            timed.knobs.no_device_cache_prompt_at = 1505.0;
             const Plan long_prompts = plan_with(timed);
             const Decision * dl = find(long_prompts, "device-cache-mb");
             check(!on_cache(long_prompts) && dl && dl->reason.find("a request here is") != std::string::npos,
@@ -5737,6 +5829,39 @@ int main() {
                       e->source == Source::Measured && e->value == (kept ? "mtp" : "off"),
                   std::string("device-cache draft, measured ") + (kept ? "faster: kept" : "not faster: off"),
                   e ? e->reason : "no decision");
+        }
+
+        // A request is its prompt too: a draft computes every prompt again in a context of its own. Both
+        // decodes measured with the draft past the margin; where this machine's requests bring long
+        // prompts and both sides' prompts are timed, the draft's slower prompt costs more than its decode
+        // saves, and short prompts leave the decode to decide, as does a prompt timed on one side only.
+        {
+            ModelProfile m = headed;
+            m.knobs.spec_tps = 34.6;
+            m.knobs.no_spec_tps = 24.2;
+            m.knobs.mix_requests = 1000;
+            m.knobs.mix_gen_tokens = 300.0;
+            m.knobs.mix_wide_prompt_tokens = 4096.0;
+            check(plan_on(long_ctx, m, keep).config.spec.is_mtp(),
+                  "device-cache draft, no prompt timed: the decode keeps it");
+            m.knobs.spec_prompt_tps = 200.0;
+            m.knobs.spec_prompt_at = 4096.0;
+            const Plan one = plan_on(long_ctx, m, keep);
+            check(one.config.spec.is_mtp() && one.config.trial.spec_side < 0,
+                  "device-cache draft, only the draft's prompt timed: the decode decides, kept");
+            m.knobs.no_spec_prompt_tps = 470.0;
+            m.knobs.no_spec_prompt_at = 4096.0;
+            const Plan long_prompts = plan_on(long_ctx, m, keep);
+            const Decision * dl = find(long_prompts, "spec");
+            check(!long_prompts.config.spec.enabled() && dl && dl->source == Source::Measured &&
+                      dl->reason.find("a request here is") != std::string::npos,
+                  "device-cache draft, long prompts here: no draft, which serves a request sooner",
+                  dl ? dl->reason : "no decision");
+            m.knobs.mix_gen_tokens = 400.0;
+            m.knobs.mix_wide_prompt_tokens = 40.0;
+            const Plan chat = plan_on(long_ctx, m, keep);
+            check(chat.config.spec.is_mtp() && chat.config.trial.spec_side < 0,
+                  "device-cache draft, short prompts here: the draft's decode decides, kept");
         }
 
         // A draft typed by hand is the person's: kept as typed, the rule silent. A width typed alone is

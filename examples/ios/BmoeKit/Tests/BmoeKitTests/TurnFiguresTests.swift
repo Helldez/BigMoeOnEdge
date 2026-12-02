@@ -86,14 +86,6 @@ final class TurnFiguresTests: XCTestCase {
         XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .loading)).text, "Loading the model…")
         XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .error)).text, "The model did not load. See Models.")
         XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .empty)).text, "No model loaded")
-        XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .ready)).text, "Ready")
-        XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .ready, running: true)).text, "Thinking…")
-        XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .ready, running: true, lastIsAnswer: true, answerHasText: true)).text,
-                       "Writing…")
-        let disk = StatusWords.say(I(reachable: true, engine: .ready, running: true, flashWaitMs: 40, wallMs: 100))
-        XCTAssertEqual(disk.text, "Reading part of the model from the disk…")
-        XCTAssertEqual(disk.mood, .busy)
-        XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .ready, lastIsAnswer: true)).text, "Answered")
-        XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .ready, lastIsAnswer: true, stopped: true)).text, "Stopped")
+        XCTAssertEqual(StatusWords.say(I(reachable: true, engine: .ready)).text, StatusWords.greeting)
     }
 }
