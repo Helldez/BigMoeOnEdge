@@ -71,31 +71,39 @@ struct LoadSide {
     const char * decode_key;
     double MK::*prompt;
     const char * prompt_key;
+    double MK::*prompt_at; // the prompt length the prompt rate was measured at, where the side keeps one
+    const char * prompt_at_key;
     int MK::*unviable;
     const char * unviable_name;
 };
 constexpr LoadSide k_load_sides[] = {
     {&KnobTrialConfig::device_tier, 1, &MK::device_cache_tps, "device_cache_tps", &MK::device_cache_prompt_tps,
-     "device_cache_prompt_tps", &MK::device_cache_unviable, "device_cache"},
+     "device_cache_prompt_tps", &MK::device_cache_prompt_at, "device_cache_prompt_at", &MK::device_cache_unviable,
+     "device_cache"},
     {&KnobTrialConfig::device_tier, 0, &MK::no_device_cache_tps, "no_device_cache_tps", &MK::no_device_cache_prompt_tps,
-     "no_device_cache_prompt_tps", &MK::no_device_cache_unviable, "no_device_cache"},
+     "no_device_cache_prompt_tps", &MK::no_device_cache_prompt_at, "no_device_cache_prompt_at",
+     &MK::no_device_cache_unviable, "no_device_cache"},
     {&KnobTrialConfig::width_side, 1, &MK::wide_decode_tps, "wide_decode_tps", &MK::wide_prefill_tps,
-     "wide_prefill_tps", &MK::wide_unviable, "wide"},
+     "wide_prefill_tps", nullptr, nullptr, &MK::wide_unviable, "wide"},
     {&KnobTrialConfig::width_side, 0, &MK::narrow_decode_tps, "narrow_decode_tps", &MK::narrow_prefill_tps,
-     "narrow_prefill_tps", &MK::narrow_unviable, "narrow"},
+     "narrow_prefill_tps", nullptr, nullptr, &MK::narrow_unviable, "narrow"},
     {&KnobTrialConfig::shared_device_side, 1, &MK::shared_device_tps, "shared_device_tps",
-     &MK::shared_device_prompt_tps, "shared_device_prompt_tps", &MK::shared_device_unviable, "shared_device"},
+     &MK::shared_device_prompt_tps, "shared_device_prompt_tps", nullptr, nullptr, &MK::shared_device_unviable,
+     "shared_device"},
     {&KnobTrialConfig::shared_device_side, 0, &MK::no_shared_device_tps, "no_shared_device_tps",
-     &MK::no_shared_device_prompt_tps, "no_shared_device_prompt_tps", &MK::no_shared_device_unviable,
+     &MK::no_shared_device_prompt_tps, "no_shared_device_prompt_tps", nullptr, nullptr, &MK::no_shared_device_unviable,
      "no_shared_device"},
-    {&KnobTrialConfig::staging_side, 1, &MK::staging_tps, "staging_tps", nullptr, nullptr, nullptr, nullptr},
-    {&KnobTrialConfig::staging_side, 0, &MK::no_staging_tps, "no_staging_tps", nullptr, nullptr, nullptr, nullptr},
-    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_head, &MK::spec_tps, "spec_tps", nullptr, nullptr,
-     &MK::spec_unviable, "spec"},
-    {&KnobTrialConfig::spec_side, 0, &MK::no_spec_tps, "no_spec_tps", nullptr, nullptr, &MK::no_spec_unviable,
-     "no_spec"},
-    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_drafter, &MK::drafter_tps, "drafter_tps", nullptr, nullptr,
-     &MK::drafter_unviable, "drafter"},
+    {&KnobTrialConfig::staging_side, 1, &MK::staging_tps, "staging_tps", nullptr, nullptr, nullptr, nullptr, nullptr,
+     nullptr},
+    {&KnobTrialConfig::staging_side, 0, &MK::no_staging_tps, "no_staging_tps", nullptr, nullptr, nullptr, nullptr,
+     nullptr, nullptr},
+    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_head, &MK::spec_tps, "spec_tps", &MK::spec_prompt_tps,
+     "spec_prompt_tps", &MK::spec_prompt_at, "spec_prompt_at", &MK::spec_unviable, "spec"},
+    {&KnobTrialConfig::spec_side, 0, &MK::no_spec_tps, "no_spec_tps", &MK::no_spec_prompt_tps, "no_spec_prompt_tps",
+     &MK::no_spec_prompt_at, "no_spec_prompt_at", &MK::no_spec_unviable, "no_spec"},
+    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_drafter, &MK::drafter_tps, "drafter_tps",
+     &MK::drafter_prompt_tps, "drafter_prompt_tps", &MK::drafter_prompt_at, "drafter_prompt_at", &MK::drafter_unviable,
+     "drafter"},
 };
 
 // The side `trial` names: the first decision in the table's order that the trial names, and of its
@@ -219,8 +227,10 @@ std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
         // measured: a key that is missing reads as not measured, and an older engine reads past one it
         // does not know.
         for (const LoadSide & d : k_load_sides) {
-            const std::pair<const char *, double> rates[] = {{d.decode_key, r.*d.decode},
-                                                             {d.prompt_key, d.prompt ? r.*d.prompt : 0.0}};
+            const std::pair<const char *, double> rates[] = {
+                {d.decode_key, r.*d.decode},
+                {d.prompt_key, d.prompt ? r.*d.prompt : 0.0},
+                {d.prompt_at_key, d.prompt_at && d.prompt && r.*d.prompt > 0.0 ? r.*d.prompt_at : 0.0}};
             for (const auto & kv : rates)
                 if (kv.second > 0.0) {
                     std::snprintf(num, sizeof(num), "%.3f", kv.second);
@@ -362,8 +372,8 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             bool ok = true;
             bool side_key = false;
             for (const LoadSide & d : k_load_sides)
-                if (k == d.decode_key || (d.prompt && k == d.prompt_key)) {
-                    ok = as_double(k == d.decode_key ? r.*d.decode : r.*d.prompt);
+                if (k == d.decode_key || (d.prompt && k == d.prompt_key) || (d.prompt_at && k == d.prompt_at_key)) {
+                    ok = as_double(k == d.decode_key ? r.*d.decode : k == d.prompt_key ? r.*d.prompt : r.*d.prompt_at);
                     side_key = true;
                 }
             if (side_key)
@@ -464,7 +474,8 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
         }
         bool sides_in_range = true;
         for (const LoadSide & d : k_load_sides)
-            sides_in_range = sides_in_range && r.*d.decode >= 0.0 && (!d.prompt || r.*d.prompt >= 0.0);
+            sides_in_range = sides_in_range && r.*d.decode >= 0.0 && (!d.prompt || r.*d.prompt >= 0.0) &&
+                             (!d.prompt_at || r.*d.prompt_at >= 0.0);
         if (!sides_in_range || r.overlap < -1 || r.overlap > 1 || r.overlap_incumbent < -1 || r.overlap_incumbent > 1 ||
             r.threads < 0 || r.width_narrow < 0 || !(r.usage_gen_tokens >= 0.0) ||
             !(r.usage_long_prompt_tokens >= 0.0) || r.usage_requests < 0 || r.width_held < -1 || r.width_held > 1 ||
@@ -531,7 +542,12 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
                                         ? 0
                                         : std::max(r.*d.unviable, rec.*d.unviable);
                 if (rec.*d.decode > 0.0) r.*d.decode = rec.*d.decode;
-                if (d.prompt && rec.*d.prompt > 0.0) r.*d.prompt = rec.*d.prompt;
+                // A prompt rate goes with the length it was measured at: both handed on together, so a
+                // rate kept from an earlier load never reads as measured at a later one's length.
+                if (d.prompt && rec.*d.prompt > 0.0) {
+                    r.*d.prompt = rec.*d.prompt;
+                    if (d.prompt_at) r.*d.prompt_at = rec.*d.prompt_at;
+                }
             }
             // The room the device reported goes with the failure it was reported at: the latest one
             // handed on, and nothing once the failure is cleared.
@@ -629,6 +645,15 @@ void record_side_rate(const KnobTrialConfig & trial, double tokens_per_second, M
     // A rate measured clears the side's failed opens, and the room a failed device reported with them.
     if (side->unviable) rec.*side->unviable = 0;
     if (side->unviable == &MK::shared_device_unviable) rec.shared_device_unviable_free_mib = 0;
+}
+
+void record_prompt_rate(const KnobTrialConfig & served, double prompt_tps, double prompt_at, MeasuredKnobs & rec) {
+    if (!(prompt_tps > 0.0)) return;
+    for (const LoadSide & s : k_load_sides)
+        if (s.prompt && served.*s.decision >= 0 && served.*s.decision == s.value) {
+            rec.*s.prompt = prompt_tps;
+            if (s.prompt_at) rec.*s.prompt_at = prompt_at > 0.0 ? prompt_at : 0.0;
+        }
 }
 
 void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec) {

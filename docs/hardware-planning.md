@@ -1614,9 +1614,26 @@ Then, one side a load:
   then the draft model (`--trial-spec 2`, `spec = drafter` with the paired file, on the device that
   computes it fastest, [below](#where-a-draft-file-is-computed)).
 - **Every draft timed, not the decode without one:** the next load times it (`--trial-spec 0`).
-- **All timed:** the fastest draft stays only where it decodes faster than none by
+- **All timed:** the fastest draft stays only where it serves a request faster than none by
   `PlannerPolicy::min_draft_win` (10%). A draft is not free when it does not win: its context holds
   memory beside the model.
+
+**A request is its prompt too.** A draft computes every prompt again in a context of its own, narrower
+than the target's, so a draft that decodes faster can serve a request slower. On a rented pair of 16 GB
+cards holding Qwen3.6-35B whole the head took the decode from 83 to 107 tok/s and a 4612-token prompt
+from 3208 to 1390 tok/s; on one 16 GB card with a device expert cache, from 1251 to about 1250 (the
+cache's own wide pass set it). Every load records the prompt rate of the draft side it ran
+(`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`, over the prompts as wide as a device
+computes one), and once the fastest draft and the decode without one both have one, a request of this
+machine's mix decides (`request_mix`: its prompt tokens per decoded token, the default 4096 against 300
+until the machine's own requests replace it), weighed by the same rule as every decision fixed at load
+(`request_costs`, `challenger_wins` in `bmoe/serving_side.h`). The prompts are weighed only where the
+two rates were measured on prompts alike in length, within a doubling of each other
+(`prompt_lengths_alike`; each rate keeps its length as `*_prompt_at`), since a prompt's rate grows with
+its length; otherwise, and where one side's prompt is not timed, the decode decides, and no load is
+opened only to time a prompt. A drafting load's decode rate counts the draft's own passes
+(`RunSummary::mtp_draft_s_per_token`), which the decode's wall clock leaves out: read without them, the
+head on that pair of cards was kept at 153 tok/s instead of 107.
 
 A load whose draft fails to open counts against that draft (`spec_unviable`, `drafter_unviable`), and
 the server reopens without it; twice, and that draft is out for that model on that machine. The rates

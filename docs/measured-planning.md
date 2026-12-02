@@ -451,11 +451,17 @@ without a device of their own, an unchanged plan.
   only where its price, or its own measurement, is past that by `min_backend_win`; the cache holds
   inside it. Every load also records the prompt rate of the side it ran
   (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`, over the prompts as wide as a device
-  computes one). On a machine whose devices read the host's memory (`shared_device_cache`), once
-  both sides have one a request's time decides, its prompt as this machine's requests bring one: a
+  computes one; the fitter's placement counts as the side without a cache). Once both sides have one,
+  a request's time decides, on a card as on shared memory (`request_costs`): on a rented 16 GB card
+  with Qwen3.6-35B the cache decoded 52 tok/s against the fitter's 56.8 and computed a 4612-token
+  prompt at 1252 tok/s against 1896. The two prompt rates count only where they were measured on
+  prompts alike in length, within a doubling (`prompt_lengths_alike`, `*_prompt_at`): a prompt's rate
+  grows with its length, and on another rented 16 GB card a cache timed on a 40-token prompt read 63
+  tok/s against the fitter's 571 on 4612 tokens, where it computed those 4612 at 1890. Otherwise the
+  decode decides; no load is opened only to time a prompt. On a machine whose devices read the host's memory (`shared_device_cache`),
+  once both sides have one a request's time decides, its prompt as this machine's requests bring one: a
   cache there decoded Qwen3.6-35B 40% faster than the stream and computed a 1505-token prompt at 255
-  tok/s against 470. Where the cache's prompt is timed, the stream's is not, and the requests here
-  bring prompts, the stream serves a load to time it.
+  tok/s against 470, by the same length rule.
 - **The one side decided inside its first load**: where a model held in memory can run on a device
   that reads the host's memory, the load that opens it there already decodes it on the device and on
   the cores to compare their answers, so it times both and keeps the faster
@@ -559,7 +565,8 @@ on a machine whose device reads that same memory, on the cores or every layer on
 [hardware-planning.md](hardware-planning.md#a-model-held-in-memory-on-a-device-that-shares-it)), and
 where a device expert cache's misses upload from, a copy of the experts in the device's own host memory
 or the file's mapping (`staging_tps`, `no_staging_tps`), and whether and with which draft a model drafts (`spec_tps` for its own head, `drafter_tps` for a paired draft
-model, `no_spec_tps` without; each draft's acceptance and width, `spec_accept`/`spec_draft`,
+model, `no_spec_tps` without, and the prompt rate each served, `spec_prompt_tps`, `drafter_prompt_tps`,
+`no_spec_prompt_tps`, which a request of the machine's mix is weighed by; each draft's acceptance and width, `spec_accept`/`spec_draft`,
 `drafter_accept`/`drafter_draft`, which the plan prices its other widths from; the draft model's pass
 per verify step on each home with the width it was measured at, `drafter_pass_device_s`/`_draft` and
 `drafter_pass_host_s`/`_draft`, kept by any load that drafted with it and read by where the plan puts it,
