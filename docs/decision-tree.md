@@ -1389,6 +1389,7 @@ flowchart TD
     open_answer_check["<b>open.answer-check</b><br/>Compare the device's answers with the cores'"]
     open_cache_warm["<b>open.cache-warm</b><br/>A device expert cache filled at load [EXPERIMENTAL]"]
     open_answer_check_cache["<b>open.answer-check-cache</b><br/>The same comparison, once a device expert cache is armed"]
+    open_answer_reference["<b>open.answer.reference</b><br/>The reference: held whole, or streamed"]
     open_answer_verdict["<b>open.answer.verdict</b><br/>Confirmed, differs, or could not compare"]
     open_answer_weigh["<b>open.answer.weigh</b><br/>Confirmed, but are the cores faster for this model's requests?"]
     open_sampler["<b>open.sampler</b><br/>The session's sampler"]
@@ -1430,6 +1431,7 @@ flowchart TD
     open_hook_gate_mirror -->|"route-ahead"| open_hook_gate_mirror_auto
     open_ctx_cache_shrink -->|"still no context"| open_ctx_v_f16
     open_ctx_v_f16 -->|"still no context"| open_ctx_ubatch_halve
+    open_answer_check -->|"checking"| open_answer_reference
     open_answer_check -->|"checking"| open_answer_verdict
     open_answer_check -->|"confirmed"| open_answer_weigh
     open_stream -->|"streaming"| open_stream_bind
@@ -1707,6 +1709,17 @@ flowchart TD
 - With `device_cache_mb > 0` (`plan.shared-cache`) the comparison waits for the cache, so the device
   is checked computing the experts from it. Not confirmed → `open.reopen`. Confirmed → the context's
   memory is cleared with its data, since no context is made again after the check.
+
+#### `open.answer.reference` — The reference: held whole, or streamed
+- parent: `open.answer-check`
+- when: checking
+- code: `core/src/engine/session.cpp` · `Session::Impl::compare_device_answer`
+- condition: `if (host.moe.enabled) {`
+- `host` = the configuration the load reopens with where the device does not keep the model
+  (`fallback`, else `on_cores`). It streams → a child session opened as that stream
+  (`answer_reference_config`: no expert cache, dense weights mapped, no draft, projector, prefill
+  device or trial). Otherwise → the same file loaded mapped with no layer on any device
+  (`held_answer_reference`). Either way it is freed before the session serves.
 
 #### `open.answer.verdict` — Confirmed, differs, or could not compare
 - parent: `open.answer-check`

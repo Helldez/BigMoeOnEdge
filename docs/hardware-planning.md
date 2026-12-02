@@ -1834,9 +1834,16 @@ synthetic matmul; one layer's matrices where the model has experts; nothing of t
 it has none), and none of them is the model's output. So the load that moves a model onto the device
 compares the two before it serves (`KnobTrialConfig::answer_device`, `--trial-device-answer`,
 `core/src/engine/device_answer.h`): one fixed text through the model's own tokenizer, decoded on the
-placement as opened and on a host-only instance of the same file (a second, temporary model loaded
-mapped with no layer on any device, and a context no wider than the sequence, both freed before the
-session serves), and the next-token rows of both side by side. The sequence goes through at every
+placement as opened and on a reference on the cores, and the next-token rows of both side by side.
+The reference is the configuration the load would reopen with where the device does not keep the
+model (`RunConfig::fallback`, else the same configuration on the cores), opened the way it serves and
+freed before the session serves: a model it holds is a second, temporary model loaded mapped with no
+layer on any device; a model it streams is opened as the stream, with no expert cache of its own and
+its dense weights left mapped, so it takes none of the memory the placement holds. Through the mapping,
+a model larger than the memory had its experts faulted in a page at a time: on a 16 GB laptop the
+reference of Qwen3.6-35B-A3B Q4_K_M took 31.7 s that way and 12.4 s as the stream, with the same
+verdict, since the stream computes the same bytes. Either way the reference has a context no wider
+than the sequence. The sequence goes through at every
 graph width from one token to eight and then once 64 wide, since a backend picks its kernels by
 width; the criterion is the prefill device's confirmation's
 ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)): the

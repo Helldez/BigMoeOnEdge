@@ -15,7 +15,6 @@
 // decommits explicitly. Both honour a page-granularity that the caller rounds to.
 #pragma once
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -260,17 +259,6 @@ void drop_file_cache(const char * path);
 // unmapped (vm_drop_file_pages), this is what frees its pages now rather than when pressure finds
 // them: unmapped, they are still the cache's and still count against a container's limit.
 void drop_file_cache_range(const char * path, uint64_t offset, uint64_t size);
-
-// Read the byte ranges {offset, size} of a file through the system's cache and discard the bytes:
-// what brings those pages into the cache as a mapping's reads would, on every platform alike, with
-// 64-bit offsets everywhere. In pieces of read_through_piece; `stop` (nullable) ends it between two.
-// False when the file cannot be opened or a read fails.
-bool read_through_cache(const char * path,
-                        const std::vector<std::pair<uint64_t, uint64_t>> & ranges,
-                        const std::atomic<bool> * stop = nullptr);
-// Large enough that the reads run sequentially at the drive's rate, small beside any memory a model
-// is run in.
-inline constexpr size_t read_through_piece = size_t(8) << 20;
 
 // Drop the resident pages of an ANONYMOUS range someone else allocated and still owns, keeping the
 // range valid: the next touch maps a zero page instead of faulting. For memory whose contents moved
