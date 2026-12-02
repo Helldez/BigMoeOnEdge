@@ -2922,7 +2922,11 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
             trials.host_wide_tokens += sum.n_prompt;
             trials.host_wide_seconds += sum.prefill_seconds;
         }
-        if (sum.prefill_seconds > 0.0) {
+        // Filed under the sides this load opened with (served_sides), so only a turn that ran as they
+        // say: not one whose conversation turned the draft off (an image, a request that samples),
+        // nor one on a width trial's narrowed graph, which computes every side's prompt slower.
+        const bool draft_off_here = cfg.spec.enabled() && (media_in_conversation || sampled_in_conversation);
+        if (sum.prefill_seconds > 0.0 && !draft_off_here && cfg.trial.width_side != 0) {
             trials.served_wide_tokens += sum.n_prompt;
             trials.served_wide_seconds += sum.prefill_seconds;
         }
