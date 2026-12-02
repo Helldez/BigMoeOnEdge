@@ -1314,7 +1314,10 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
 // (the streamer's rebinding is what the byte-identity gates prove), so the verdict is the same.
 detail::DeviceAnswer Session::Impl::compare_device_answer(Opening & o) {
     const SessionConfig & cfg = o.cfg;
-    const SessionConfig host = cfg.fallback ? *cfg.fallback : detail::on_cores(cfg);
+    // On the cores either way: a fallback that keeps dense layers on the device would compute the
+    // reference's attention there too, so a device bug in those ops would agree with itself, and its
+    // buffers would take memory the placement holds.
+    const SessionConfig host = detail::on_cores(cfg.fallback ? *cfg.fallback : cfg);
     // The types the context was created with, after any fallback (create_contexts).
     const KvCacheType type_k = this->cfg.cache_type_k, type_v = this->cfg.cache_type_v;
     std::string load_error;
@@ -1333,6 +1336,7 @@ detail::DeviceAnswer Session::Impl::compare_device_answer(Opening & o) {
             return *child ? (*child)->impl_->ctx.get() : nullptr;
         };
         ref.close = [child] { child->reset(); };
+        ref.open_widest_first = true;
     } else {
         ref = detail::held_answer_reference(
             [this, &host, &load_error]() -> llama_model * {
@@ -3222,7 +3226,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     // for a moment (memory another program held): the cache cannot serve this model here, every load
     // would ask again and reopen. That side is kept as lost (MeasuredKnobs::unviable_max), and only a
     // rate measured since clears it.
-    if (check.result.verdict == Verdict::Unchecked && cfg.moe.device_cache_mb > 0 && cfg.trial.device_tier == 1)
+    // A reference that failed is the cores' failure, and says nothing against the device's cache.
+    if (check.result.verdict == Verdict::Unchecked && !check.result.reference_failed && cfg.moe.device_cache_mb > 0 &&
+        cfg.trial.device_tier == 1)
         self->impl_->trials.result.device_cache_unviable = MeasuredKnobs::unviable_max;
     // The device computes the model and the cores are faster: its answers are confirmed all the same,
     // and both rates are kept, so the next plan opens the cores without opening the device first.

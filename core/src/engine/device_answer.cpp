@@ -308,12 +308,14 @@ DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, 
     // the reference is a few graphs and is gone before the session serves.
     const int ref_ctx = std::max(n, k_answer_timed_prefix + k_answer_timed_tokens);
     t0 = std::chrono::steady_clock::now();
-    llama_context * hc = ref.open(ref_ctx, a.wide);
+    const int open_width = ref.open_widest_first ? std::max(a.wide, prompt_widest) : a.wide;
+    llama_context * hc = ref.open(std::max(ref_ctx, ref.open_widest_first ? prompt_widest : 0), open_width);
     bool host_ok = hc != nullptr;
     if (hc) host_ok = decode_probe(hc, probe, widths, n_vocab, host_rows);
     a.host_s = since(t0);
     if (!host_ok || host_rows.size() != dev_rows.size()) {
         if (ref.close) ref.close();
+        a.reference_failed = true;
         a.unchecked = hc ? "the sequence could not be decoded on the cores for the reference"
                          : "the reference could not be opened on the cores";
         return a;

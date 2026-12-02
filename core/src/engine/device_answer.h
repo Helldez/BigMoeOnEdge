@@ -97,6 +97,9 @@ struct DeviceAnswer {
     // or where that side's timed decode failed. The comparison is the model's own, on the memory, the
     // kernels and the threads the session will serve with, which no probe of a part of a model is.
     double device_token_s = 0.0, host_token_s = 0.0;
+    // The check could not run because the reference failed (opened or decoded), not the device: the
+    // device's side says nothing against it.
+    bool reference_failed = false;
     int prompt_width = 0, prompt_steps = 0;
     double device_prompt_s = 0.0, host_prompt_s = 0.0;
 };
@@ -127,6 +130,9 @@ AnswerWeighing weigh_answer_sides(const DeviceAnswer & a, double prompt_per_toke
 struct AnswerReference {
     std::function<llama_context *(int n_ctx, int width)> open;
     std::function<void()> close;
+    // Widening this reference reopens all of it (a streamed reference is a whole session), so the
+    // check opens it once as wide as the prompt climb may reach instead of at each width.
+    bool open_widest_first = false;
 };
 
 // A reference held on the cores: the same file loaded with no layer on any device (`load_model`,
