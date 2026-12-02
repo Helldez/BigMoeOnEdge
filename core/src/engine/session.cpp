@@ -1300,25 +1300,49 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     return true;
 }
 
-// The model's answers on the devices its layers were opened on, against the same file on the cores
-// (KnobTrialConfig::answer_device; the comparison is device_answer.h's). Run on the context as
+// The model's answers on the devices its layers were opened on, against the side that would serve it
+// instead (KnobTrialConfig::answer_device; the comparison is device_answer.h's). Run on the context as
 // created, before anything is armed on it: nothing is recorded, traced or timed yet, so the sequence
 // leaves no mark on what the session measures.
+//
+// The reference is the configuration this load reopens with where the device does not keep the model
+// (SessionConfig::fallback, else the same one on the cores: open()), opened as that configuration
+// serves. A model it holds is loaded whole on the cores, as before. A model it streams is opened as the
+// stream, because the cores reading a model larger than the memory through its mapping fault its
+// experts in a page at a time: on a 16 GB laptop the reference's 100 tokens of a 21 GB model took
+// 15 s that way against 4.5 s through the streamer's own reads. It computes the same bytes either way
+// (the streamer's rebinding is what the byte-identity gates prove), so the verdict is the same.
 detail::DeviceAnswer Session::Impl::compare_device_answer(Opening & o) {
     const SessionConfig & cfg = o.cfg;
-    const SessionConfig host = detail::on_cores(cfg);
-    detail::AnswerReference ref;
-    std::string load_error;
-    ref.load_model = [&]() -> llama_model * {
-        Opening ho{host, load_error, nullptr, nullptr, nullptr};
-        llama_model * m = nullptr;
-        return load_model(ho, &m) ? m : nullptr;
-    };
+    const SessionConfig host = cfg.fallback ? *cfg.fallback : detail::on_cores(cfg);
     // The types the context was created with, after any fallback (create_contexts).
-    ref.type_k = detail::to_ggml_type(this->cfg.cache_type_k);
-    ref.type_v = detail::to_ggml_type(this->cfg.cache_type_v);
-    ref.n_threads = cfg.n_threads;
-    ref.n_threads_batch = cfg.n_threads_batch > 0 ? cfg.n_threads_batch : cfg.n_threads;
+    const KvCacheType type_k = this->cfg.cache_type_k, type_v = this->cfg.cache_type_v;
+    std::string load_error;
+    detail::AnswerReference ref;
+    // dt:open.answer.reference
+    if (host.moe.enabled) {
+        auto child = std::make_shared<std::unique_ptr<Session>>();
+        ref.open = [&host, &load_error, child, type_k, type_v](int n_ctx, int width) -> llama_context * {
+            if (*child) {
+                llama_context * c = (*child)->impl_->ctx.get();
+                if (c && (int) llama_n_ctx(c) >= n_ctx && (int) llama_n_ubatch(c) >= width) return c;
+                child->reset();
+            }
+            const SessionConfig rc = detail::answer_reference_config(host, n_ctx, width, type_k, type_v);
+            *child = Session::open_placed(rc, load_error, nullptr, nullptr, nullptr, nullptr);
+            return *child ? (*child)->impl_->ctx.get() : nullptr;
+        };
+        ref.close = [child] { child->reset(); };
+    } else {
+        ref = detail::held_answer_reference(
+            [this, &host, &load_error]() -> llama_model * {
+                Opening ho{host, load_error, nullptr, nullptr, nullptr};
+                llama_model * m = nullptr;
+                return load_model(ho, &m) ? m : nullptr;
+            },
+            detail::to_ggml_type(type_k), detail::to_ggml_type(type_v), host.n_threads,
+            host.n_threads_batch > 0 ? host.n_threads_batch : host.n_threads);
+    }
     const auto t0 = clock_t_::now();
     const bool timed = cfg.trial.answer_prompt_per_token >= 0.0f;
     const detail::DeviceAnswer a = detail::check_device_answer(ctx.get(), ref, cfg.trial.test_answer_differs, timed);
