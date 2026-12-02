@@ -23,6 +23,12 @@
 namespace bmoe {
 
 struct MeasuredKnobs {
+    // The decisions fixed at load (the device tier, the graph width, the shared-memory device, the
+    // experts' copy, the draft) keep each side's decode rate, prompt rate and failed opens in the
+    // fields below. One table in measured_knobs.cpp (k_load_sides) names them, and every reading,
+    // writing, merging and counting of a side walks it: a new decision is its fields here and its rows
+    // there.
+    //
     // Whose measurement this is: the machine (hardware_fingerprint) and the engine version
     // (bmoe::version()) it was measured with. The model is the file it is kept under.
     std::string hardware;
@@ -306,21 +312,7 @@ struct MeasuredKnobs {
     // How many measurements this record carries: a front-end keeps a record again when it grows. The
     // requests a width trial has seen count too, so the usage it weighs the two widths by is kept as it
     // grows rather than as the first request left it; so do the requests of the mix.
-    int verdicts() const {
-        return (threads > 0) + (overlap >= 0) + (device_cache_tps > 0.0) + (no_device_cache_tps > 0.0) +
-               (wide_decode_tps > 0.0) + (narrow_decode_tps > 0.0) + (wide_prefill_tps > 0.0) +
-               (narrow_prefill_tps > 0.0) + usage_requests + (width_held >= 0) + (decode_compute_s > 0.0) +
-               (decode_hit >= 0.0) + mix_requests + (host_prefill_tps > 0.0) + (device_cache_unviable > 0) +
-               (no_device_cache_unviable > 0) + (wide_unviable > 0) + (narrow_unviable > 0) +
-               (shared_device_tps > 0.0) + (no_shared_device_tps > 0.0) + (shared_device_prompt_tps > 0.0) +
-               (no_shared_device_prompt_tps > 0.0) + (shared_device_unviable > 0) + (no_shared_device_unviable > 0) +
-               (warm_experts > 0) + (spec_tps > 0.0) + (no_spec_tps > 0.0) + (spec_unviable > 0) +
-               (no_spec_unviable > 0) + (drafter_tps > 0.0) + (drafter_unviable > 0) + (staging_tps > 0.0) +
-               (no_staging_tps > 0.0) + (device_cache_prompt_tps > 0.0) + (no_device_cache_prompt_tps > 0.0) +
-               (drafter_pass_device_s > 0.0) + (drafter_pass_host_s > 0.0) + (head_context_mb > 0.0) +
-               (drafter_context_mb > 0.0) + (device_pool_residue_mb >= 0.0) + (device_failed_width > 0) +
-               (int) prefill.size() + (int) device_answers.size();
-    }
+    int verdicts() const;
 };
 
 // The hardware facts a stored measurement is valid for, as 16 hex digits: the core count and
@@ -341,7 +333,7 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
 void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKnobs & rec);
 
 // The decode rate of a load that ran the side `trial` names (KnobTrialConfig::device_tier, width_side,
-// shared_device_side or spec_side), put where a plan reads it. One decision per load, in that
+// shared_device_side, staging_side or spec_side), put where a plan reads it. One decision per load, in that
 // order, so a rate never answers two questions measured under one placement. Nothing when `trial`
 // names no side, and nothing for any side but the draft's own (spec_side) when the load drafted
 // (`drafted`: SpecConfig::enabled): a drafting load's tokens per second count the accepted drafts, so

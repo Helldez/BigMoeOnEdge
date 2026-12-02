@@ -8,6 +8,13 @@ Semantic Versioning.
 
 ### Changed
 
+- **The sides of the decisions fixed at load are one table, not five copies.** The device tier, the
+  graph width, the shared-memory device, the experts' copy and the draft each kept a decode rate, a
+  prompt rate and a failed-open count per side, and every place that wrote, read, merged, counted or
+  checked them named each field by hand. One table in `measured_knobs.cpp` now names them, and each of
+  those places walks it: a new decision is its fields and its rows. The record's rates of a side are
+  now written only once measured, as the later decisions' already were; a missing rate reads as not
+  measured, as `0.000` did, so a record written before reads the same. Plans are unchanged.
 - **The welcome of an empty conversation says what the engine does, by one rule on every UI.** Since
   the strip over a conversation went (0.51.1), the welcome was the only place its words were shown,
   and it is shown only before the first message: the words for an answer being written, read from
