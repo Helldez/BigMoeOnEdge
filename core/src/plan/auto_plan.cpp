@@ -162,6 +162,51 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
                 }
         }
     }
+    // A draft the rules armed (choose_spec) opens beside a target the fitter placed without it: its
+    // block, its context and the rows of the target's hidden states it reads were in no figure the
+    // placement and the host's ledger were made from. Placed again with the draft armed, as a draft
+    // typed for the run is placed, the fitter gives it room on every device and the rules charge it
+    // wherever the memory is (a card's cache, a model held whole, memory the host shares). On a rented
+    // 16 GB card a cache sized without the head's whole block left no room for a long prompt's matmul.
+    // The draft and its trial stay the first plan's: the second only places them. A draft the fitter
+    // cannot place beside the target is not armed.
+    // dt:plan.layout.draft
+    if (!cfg.spec.enabled() && plan.config.spec.enabled() && placement.fitted) {
+        RunConfig armed = cfg;
+        armed.spec = plan.config.spec;
+        armed.n_ubatch = plan.config.n_ubatch;
+        const uint32_t at_width = plan.config.n_ubatch > 0 ? (uint32_t) plan.config.n_ubatch : placement.compute_width;
+        const Placement & with = fitted_at(facts, armed, model, at_width, "auto-probe-draft");
+        std::vector<Decision> spec_decisions;
+        for (const Decision & d : plan.decisions)
+            if (d.knob == "spec" || d.knob == "draft" || d.knob == "drafter-on-devices") spec_decisions.push_back(d);
+        if (with.fitted) {
+            Plan q = plan_run(armed, hw, model, with, req);
+            q.config.spec = plan.config.spec;
+            q.config.trial = plan.config.trial;
+            for (const Decision & d : spec_decisions) {
+                bool have = false;
+                for (Decision & x : q.decisions)
+                    if (x.knob == d.knob) {
+                        x = d;
+                        have = true;
+                    }
+                if (!have) q.decisions.push_back(d);
+            }
+            plan = std::move(q);
+        } else {
+            plan.config.spec = cfg.spec;
+            plan.config.trial.spec_side = -1;
+            for (Decision & d : plan.decisions)
+                if (d.knob == "spec") {
+                    d.value = "none";
+                    d.source = Source::Derived;
+                    d.brief = "No draft: the capacity fitter cannot place one beside the model here.";
+                    d.reason = "placed again with the draft armed, the capacity fitter found no placement for "
+                               "the model and the draft together";
+                }
+        }
+    }
     return plan;
 }
 

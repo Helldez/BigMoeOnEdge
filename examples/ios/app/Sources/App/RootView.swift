@@ -247,7 +247,7 @@ struct StatusLine: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: Grid.line) }
     }
 
-    private var input: StatusWords.Input { .of(engine: engine, chat: chat) }
+    private var input: StatusWords.Input { .of(engine: engine) }
 
     /// Why the engine is not reachable, when the words alone leave a person stuck: the server runs
     /// inside this app, so a port another program holds is said here (README, "Run in the
@@ -281,17 +281,10 @@ struct StatusLine: View {
 }
 
 extension StatusWords.Input {
-    /// The engine's state and the open conversation's, as the words are chosen from them (the web
-    /// UI's: an answer of the open conversation is what "working" means). The status line, while
-    /// the engine is not ready, and the welcome read the same.
+    /// The engine's state, as the words are chosen from it. The status line, while the engine is not
+    /// ready, and the welcome read the same.
     @MainActor
-    static func of(engine: Engine, chat: ChatModel) -> StatusWords.Input {
-        let last = chat.items.last
-        let running = chat.running
-        return StatusWords.Input(
-            reachable: engine.serverUp, engine: engine.serverUp ? engine.info?.state : nil, running: running,
-            flashWaitMs: running ? engine.live.flashWaitMs : 0, wallMs: running ? engine.live.wallMs : 0,
-            lastIsAnswer: last?.kind == .assistant, answerHasText: !(last?.text.isEmpty ?? true),
-            conversationFailed: chat.current?.state == "error", stopped: chat.lastStopped)
+    static func of(engine: Engine) -> StatusWords.Input {
+        StatusWords.Input(reachable: engine.serverUp, engine: engine.serverUp ? engine.info?.state : nil)
     }
 }

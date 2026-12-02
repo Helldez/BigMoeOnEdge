@@ -143,11 +143,12 @@ The top bars and the conversations list are the shell's ink, the open conversati
 and the person's message is a bubble in the same raised ink. The one primary button of a screen,
 Send among them, is filled with the ink. The pixel logo is unchanged.
 
-The line under the top bar is the logo beside a few plain words from the engine's and the open
-conversation's state ("Thinking…", "Writing…", "Reading part of the model from the disk…",
-"Answered", "No model loaded"…), never a figure; the logo breathes while the engine works, unless
-the system asks for less motion. An empty chat is the welcome: the logo on a sheet over the
-logo's yellow rule, "Private: everything stays on this phone.", "What shall we do?". Under each
+The status line over every screen shows only while there is something to know or act on (the
+engine unreachable, loading, failed or without a model, a download, an answer the screen does not
+show, with Stop), in a few plain words, never a figure. An empty chat is the welcome: the logo on
+a sheet over the logo's yellow rule, the engine's state ("Private: everything stays on this
+phone." with a model ready), "What shall we do?"; the logo breathes while the engine works,
+unless the system asks for less motion. Under each
 answer this app saw finish is one quiet line, `tg 12.4 tok/s · pp 140 tok/s` (the answer speed and
 the speed the message was read at), which opens to each figure with what it measures (the answer speed against
 what the plan expected; where each token's time went, in whole shares that add up to 100; what

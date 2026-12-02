@@ -1614,9 +1614,26 @@ Then, one side a load:
   then the draft model (`--trial-spec 2`, `spec = drafter` with the paired file, on the device that
   computes it fastest, [below](#where-a-draft-file-is-computed)).
 - **Every draft timed, not the decode without one:** the next load times it (`--trial-spec 0`).
-- **All timed:** the fastest draft stays only where it decodes faster than none by
+- **All timed:** the fastest draft stays only where it serves a request faster than none by
   `PlannerPolicy::min_draft_win` (10%). A draft is not free when it does not win: its context holds
   memory beside the model.
+
+**A request is its prompt too.** A draft computes every prompt again in a context of its own, narrower
+than the target's, so a draft that decodes faster can serve a request slower. On a rented pair of 16 GB
+cards holding Qwen3.6-35B whole the head took the decode from 83 to 107 tok/s and a 4612-token prompt
+from 3208 to 1390 tok/s; on one 16 GB card with a device expert cache, from 1251 to about 1250 (the
+cache's own wide pass set it). Every load records the prompt rate of the draft side it ran
+(`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`, over the prompts as wide as a device
+computes one), and once the fastest draft and the decode without one both have one, a request of this
+machine's mix decides (`request_mix`: its prompt tokens per decoded token, the default 4096 against 300
+until the machine's own requests replace it), weighed by the same rule as every decision fixed at load
+(`request_costs`, `challenger_wins` in `bmoe/serving_side.h`). The prompts are weighed only where the
+two rates were measured on prompts alike in length, within a doubling of each other
+(`prompt_lengths_alike`; each rate keeps its length as `*_prompt_at`), since a prompt's rate grows with
+its length; otherwise, and where one side's prompt is not timed, the decode decides, and no load is
+opened only to time a prompt. A drafting load's decode rate counts the draft's own passes
+(`RunSummary::mtp_draft_s_per_token`), which the decode's wall clock leaves out: read without them, the
+head on that pair of cards was kept at 153 tok/s instead of 107.
 
 A load whose draft fails to open counts against that draft (`spec_unviable`, `drafter_unviable`), and
 the server reopens without it; twice, and that draft is out for that model on that machine. The rates
@@ -1834,9 +1851,16 @@ synthetic matmul; one layer's matrices where the model has experts; nothing of t
 it has none), and none of them is the model's output. So the load that moves a model onto the device
 compares the two before it serves (`KnobTrialConfig::answer_device`, `--trial-device-answer`,
 `core/src/engine/device_answer.h`): one fixed text through the model's own tokenizer, decoded on the
-placement as opened and on a host-only instance of the same file (a second, temporary model loaded
-mapped with no layer on any device, and a context no wider than the sequence, both freed before the
-session serves), and the next-token rows of both side by side. The sequence goes through at every
+placement as opened and on a reference on the cores, and the next-token rows of both side by side.
+The reference is the configuration the load would reopen with where the device does not keep the
+model (`RunConfig::fallback`, else the same configuration on the cores), opened the way it serves and
+freed before the session serves: a model it holds is a second, temporary model loaded mapped with no
+layer on any device; a model it streams is opened as the stream, with no expert cache of its own and
+its dense weights left mapped, so it takes none of the memory the placement holds. Through the mapping,
+a model larger than the memory had its experts faulted in a page at a time: on a 16 GB laptop the
+reference of Qwen3.6-35B-A3B Q4_K_M took 31.7 s that way and 12.4 s as the stream, with the same
+verdict, since the stream computes the same bytes. Either way the reference has a context no wider
+than the sequence. The sequence goes through at every
 graph width from one token to eight and then once 64 wide, since a backend picks its kernels by
 width; the criterion is the prefill device's confirmation's
 ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)): the

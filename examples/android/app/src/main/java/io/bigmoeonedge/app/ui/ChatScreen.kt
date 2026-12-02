@@ -392,7 +392,7 @@ private fun EmptyChat(unsupported: Boolean) {
             )
             return@Column
         }
-        val status = rememberConversationStatus(greet = true)
+        val status = rememberConversationStatus()
         Surface(color = tokens.surface, shape = SheetCorner, shadowElevation = SheetElevation) {
             // As wide as the logo: the rule fills the sheet, and the sheet does not fill the screen.
             Column(Modifier.width(IntrinsicSize.Min), horizontalAlignment = Alignment.CenterHorizontally) {

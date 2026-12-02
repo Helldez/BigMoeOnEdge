@@ -377,7 +377,9 @@ struct Session::Impl {
         // ones the host prefilled, with their seconds.
         int mix_requests = 0;
         double mix_gen = 0.0, mix_wide = 0.0, host_wide_tokens = 0.0, host_wide_seconds = 0.0;
-        double tier_wide_tokens = 0.0, tier_wide_seconds = 0.0; // the device tier side's prompts
+        double served_wide_tokens = 0.0, served_wide_seconds = 0.0; // every wide prompt this load computed
+        double served_wide_sq =
+            0.0; // the sum of each such prompt's length times itself (its length, weighted by its tokens)
         // The draft model's drafting over this load's turns: seconds, and the verify steps they drafted for.
         double draft_pass_seconds = 0.0, draft_pass_steps = 0.0;
         // The device's free memory before the session's first context, and what a freed context left
@@ -408,6 +410,7 @@ struct Session::Impl {
     void rate_step(double seconds, int tokens, uint64_t lookups, uint64_t hits);
     void note_width_turn(int n_prompt, double prefill_seconds, int n_generated);
     void note_request_mix(const RunSummary & sum);
+    KnobTrialConfig served_sides() const;
     void finish_trial_stage();
     bool apply_trial_arm(int arm);
     void set_decode_threads(int n);
@@ -1300,25 +1303,53 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     return true;
 }
 
-// The model's answers on the devices its layers were opened on, against the same file on the cores
-// (KnobTrialConfig::answer_device; the comparison is device_answer.h's). Run on the context as
+// The model's answers on the devices its layers were opened on, against the side that would serve it
+// instead (KnobTrialConfig::answer_device; the comparison is device_answer.h's). Run on the context as
 // created, before anything is armed on it: nothing is recorded, traced or timed yet, so the sequence
 // leaves no mark on what the session measures.
+//
+// The reference is the configuration this load reopens with where the device does not keep the model
+// (SessionConfig::fallback, else the same one on the cores: open()), opened as that configuration
+// serves. A model it holds is loaded whole on the cores, as before. A model it streams is opened as the
+// stream, because the cores reading a model larger than the memory through its mapping fault its
+// experts in a page at a time: on a 16 GB laptop the reference's 100 tokens of a 21 GB model took
+// 15 s that way against 4.5 s through the streamer's own reads. It computes the same bytes either way
+// (the streamer's rebinding is what the byte-identity gates prove), so the verdict is the same.
 detail::DeviceAnswer Session::Impl::compare_device_answer(Opening & o) {
     const SessionConfig & cfg = o.cfg;
-    const SessionConfig host = detail::on_cores(cfg);
-    detail::AnswerReference ref;
-    std::string load_error;
-    ref.load_model = [&]() -> llama_model * {
-        Opening ho{host, load_error, nullptr, nullptr, nullptr};
-        llama_model * m = nullptr;
-        return load_model(ho, &m) ? m : nullptr;
-    };
+    // On the cores either way: a fallback that keeps dense layers on the device would compute the
+    // reference's attention there too, so a device bug in those ops would agree with itself, and its
+    // buffers would take memory the placement holds.
+    const SessionConfig host = detail::on_cores(cfg.fallback ? *cfg.fallback : cfg);
     // The types the context was created with, after any fallback (create_contexts).
-    ref.type_k = detail::to_ggml_type(this->cfg.cache_type_k);
-    ref.type_v = detail::to_ggml_type(this->cfg.cache_type_v);
-    ref.n_threads = cfg.n_threads;
-    ref.n_threads_batch = cfg.n_threads_batch > 0 ? cfg.n_threads_batch : cfg.n_threads;
+    const KvCacheType type_k = this->cfg.cache_type_k, type_v = this->cfg.cache_type_v;
+    std::string load_error;
+    detail::AnswerReference ref;
+    // dt:open.answer.reference
+    if (host.moe.enabled) {
+        auto child = std::make_shared<std::unique_ptr<Session>>();
+        ref.open = [&host, &load_error, child, type_k, type_v](int n_ctx, int width) -> llama_context * {
+            if (*child) {
+                llama_context * c = (*child)->impl_->ctx.get();
+                if (c && (int) llama_n_ctx(c) >= n_ctx && (int) llama_n_ubatch(c) >= width) return c;
+                child->reset();
+            }
+            const SessionConfig rc = detail::answer_reference_config(host, n_ctx, width, type_k, type_v);
+            *child = Session::open_placed(rc, load_error, nullptr, nullptr, nullptr, nullptr);
+            return *child ? (*child)->impl_->ctx.get() : nullptr;
+        };
+        ref.close = [child] { child->reset(); };
+        ref.open_widest_first = true;
+    } else {
+        ref = detail::held_answer_reference(
+            [this, &host, &load_error]() -> llama_model * {
+                Opening ho{host, load_error, nullptr, nullptr, nullptr};
+                llama_model * m = nullptr;
+                return load_model(ho, &m) ? m : nullptr;
+            },
+            detail::to_ggml_type(type_k), detail::to_ggml_type(type_v), host.n_threads,
+            host.n_threads_batch > 0 ? host.n_threads_batch : host.n_threads);
+    }
     const auto t0 = clock_t_::now();
     const bool timed = cfg.trial.answer_prompt_per_token >= 0.0f;
     const detail::DeviceAnswer a = detail::check_device_answer(ctx.get(), ref, cfg.trial.test_answer_differs, timed);
@@ -2862,6 +2893,26 @@ void Session::Impl::note_width_turn(int n_prompt, double prefill_seconds, int n_
 
 // A turn, as this machine's use: what a later plan prices a trade between the prompt and the answer
 // by (MeasuredKnobs::mix_*). Recorded on every load, since the trade is decided before one is made.
+// The side of each decision that weighs prompts this load runs, from the configuration it opened with,
+// in a trial's terms (record_prompt_rate). The device tier: a device expert cache (1); or the experts on
+// the host without one (0), streamed, or placed there by the fitter beside layers on a device; a model
+// held whole is neither. The draft: the model's head, a draft model, or none (0); a draft no decision
+// weighs (n-gram lookup) is no side.
+KnobTrialConfig Session::Impl::served_sides() const {
+    KnobTrialConfig s;
+    if (cfg.moe.device_cache_mb > 0)
+        s.device_tier = 1;
+    else if (cfg.moe.enabled || (cfg.n_gpu_layers > 0 && !cfg.buft_overrides.empty()))
+        s.device_tier = 0;
+    if (cfg.spec.is_mtp())
+        s.spec_side = KnobTrialConfig::spec_side_head;
+    else if (cfg.spec.is_drafter())
+        s.spec_side = KnobTrialConfig::spec_side_drafter;
+    else if (!cfg.spec.enabled())
+        s.spec_side = 0;
+    return s;
+}
+
 void Session::Impl::note_request_mix(const RunSummary & sum) {
     ++trials.mix_requests;
     trials.mix_gen += sum.n_generated;
@@ -2873,21 +2924,22 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
             trials.host_wide_tokens += sum.n_prompt;
             trials.host_wide_seconds += sum.prefill_seconds;
         }
-        if (sum.prefill_seconds > 0.0) {
-            trials.tier_wide_tokens += sum.n_prompt;
-            trials.tier_wide_seconds += sum.prefill_seconds;
+        // Filed under the sides this load opened with (served_sides), so only a turn that ran as they
+        // say: not one whose conversation turned the draft off (an image, a request that samples),
+        // nor one on a width trial's narrowed graph, which computes every side's prompt slower.
+        const bool draft_off_here = cfg.spec.enabled() && (media_in_conversation || sampled_in_conversation);
+        if (sum.prefill_seconds > 0.0 && !draft_off_here && cfg.trial.width_side != 0) {
+            trials.served_wide_tokens += sum.n_prompt;
+            trials.served_wide_seconds += sum.prefill_seconds;
+            trials.served_wide_sq += (double) sum.n_prompt * (double) sum.n_prompt;
         }
     }
     MeasuredKnobs & r = trials.result;
-    // The prompt rate of the device tier's side this load runs (MeasuredKnobs::device_cache_prompt_tps):
-    // a device expert cache, or experts streamed with none. A model held whole is neither.
-    if (trials.tier_wide_seconds > 0.0) {
-        const double tps = trials.tier_wide_tokens / trials.tier_wide_seconds;
-        if (cfg.moe.device_cache_mb > 0)
-            r.device_cache_prompt_tps = tps;
-        else if (cfg.moe.enabled)
-            r.no_device_cache_prompt_tps = tps;
-    }
+    // The prompt rate of the sides this load runs (record_prompt_rate): what a later plan weighs a
+    // request by, on every decision whose sides compute a prompt differently.
+    if (trials.served_wide_seconds > 0.0)
+        record_prompt_rate(served_sides(), trials.served_wide_tokens / trials.served_wide_seconds,
+                           trials.served_wide_sq / trials.served_wide_tokens, r);
     r.mix_requests = trials.mix_requests;
     r.mix_gen_tokens = trials.mix_gen / trials.mix_requests;
     r.mix_wide_prompt_tokens = trials.mix_wide / trials.mix_requests;
@@ -2911,7 +2963,10 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
     // The probe's settling window is left out, on every side alike: what a side is judged by is what it
     // decodes once its cache is warm, not the first touches of a cache that started empty.
     trials.served_tokens += sum.n_generated;
-    trials.served_seconds += sum.gen_seconds;
+    // A drafting load's tokens cost the draft's passes too, which the decode's wall clock leaves out
+    // (RunSummary::mtp_draft_s_per_token), as the trial's windows do not: read without them, a head that
+    // decoded 107 tok/s on a rented pair of 16 GB cards was kept at 153, against 83 without a draft.
+    trials.served_seconds += sum.gen_seconds + sum.mtp_draft_s_per_token * (double) sum.n_generated;
     const double served_tokens = trials.served_tokens - trials.settle_tokens;
     const double served_seconds = trials.served_seconds - trials.settle_seconds;
     if (trials.rate && trials.rate_timed && served_seconds > 0.0 && served_tokens > 0.0) {
@@ -3198,7 +3253,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     // for a moment (memory another program held): the cache cannot serve this model here, every load
     // would ask again and reopen. That side is kept as lost (MeasuredKnobs::unviable_max), and only a
     // rate measured since clears it.
-    if (check.result.verdict == Verdict::Unchecked && cfg.moe.device_cache_mb > 0 && cfg.trial.device_tier == 1)
+    // A reference that failed is the cores' failure, and says nothing against the device's cache.
+    if (check.result.verdict == Verdict::Unchecked && !check.result.reference_failed && cfg.moe.device_cache_mb > 0 &&
+        cfg.trial.device_tier == 1)
         self->impl_->trials.result.device_cache_unviable = MeasuredKnobs::unviable_max;
     // The device computes the model and the cores are faster: its answers are confirmed all the same,
     // and both rates are kept, so the next plan opens the cores without opening the device first.

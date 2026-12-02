@@ -579,6 +579,7 @@ flowchart TD
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_layout_narrow["<b>plan.layout.narrow</b><br/>Re-place at the narrower width the plan chose"]
     plan_layout_whole["<b>plan.layout.whole</b><br/>Narrow the graph until the whole model fits the device"]
+    plan_layout_draft["<b>plan.layout.draft</b><br/>Place again with the draft the rules armed"]
     plan_give_way["<b>plan.give-way</b><br/>Shrink checkpoints, then context, until the cache holds one token cycle"]
     plan_give_way_checkpoints["<b>plan.give-way.checkpoints</b><br/>Halve the context checkpoints"]
     plan_give_way_ctx["<b>plan.give-way.ctx</b><br/>Halve the context"]
@@ -653,7 +654,8 @@ flowchart TD
     plan_facts_storage -.-> plan_facts_backends
     plan_facts_backends -.-> plan_layout_narrow
     plan_layout_narrow -.-> plan_layout_whole
-    plan_layout_whole -.-> plan_give_way
+    plan_layout_whole -.-> plan_layout_draft
+    plan_layout_draft -.-> plan_give_way
     plan_give_way -.-> plan_prior_curve
     plan_prior_curve -.-> plan_backends
     plan_backends -.-> plan_held_whole
@@ -784,6 +786,17 @@ flowchart TD
 - The first width where every layer fits → re-plan there, with `ubatch` Measured.
 - No progress, or no fit → the first plan.
 
+#### `plan.layout.draft` — Place again with the draft the rules armed
+- parent: —
+- code: `core/src/plan/auto_plan.cpp` · `plan_layout`
+- condition: `if (!cfg.spec.enabled() && plan.config.spec.enabled() && placement.fitted) {`
+- The rules armed a draft (`plan.spec`) on a placement the fitter made without it. The fitter is asked
+  again with the draft armed, as for a draft typed for the run, so its block, its context and the
+  target's hidden rows it reads have room on every device and are charged wherever the memory is.
+- fitted → `plan_run` again on that placement; the draft, its decisions and the first plan's trial are
+  carried over.
+- not fitted → no draft: `spec` none, the trial's draft side cleared.
+
 #### `plan.give-way` — Shrink checkpoints, then context, until the cache holds one token cycle
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `give_way`
@@ -850,9 +863,9 @@ flowchart TD
   (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement.
 - Where both sides served prompts here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`), each
   side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
-  this machine's requests bring with each (`request_mix`) at its prompt rate. Where only the cache's
-  prompt is timed and the requests here brought prompts, the stream serves (and is timed) so its
-  prompt is timed too.
+  this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
+  `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
+  length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling); otherwise the decode decides.
 - The device wins past the stream by `min_backend_win` once a side is measured, and on two prices alone
   the faster price wins → every layer on it, the experts
   overridden to the host, the stream's cache becomes `device_cache_mb`, `device_cache_fill_lanes` =
@@ -945,12 +958,18 @@ flowchart TD
 - parent: `plan.tier.rates`
 - when: faster
 - code: `core/src/plan/planner.cpp` · `choose_device_tier`
-- condition: `if (lost(mk.device_cache_unviable)) {`
+- condition: `if (fitter_wins && lost(mk.device_cache_unviable)) {`
 - condition: `if (fitter_wins) {`
-- Each side's rate is the measured tps where one exists, else the price.
-- Device cache lost to failures (2 or more) → off.
-- The fitter's own placement 10% faster → off. With no measured tps for it,
+- Each side's rate is the measured tps where one exists, else the price. The cache is the side in
+  force and the fitter's placement the challenger (`challenger_wins`, `bmoe/serving_side.h`).
+- Each side is a request's time (`request_costs`): its decode, and where both sides served prompts
+  here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`) the prompt tokens this machine's
+  requests bring per decoded token (`request_mix`) at its prompt rate, where the two prompt rates were
+  measured on prompts alike in length (`prompt_lengths_alike`); otherwise the decode alone.
+- Device cache lost to failures (2 or more), the fitter's placement not → off.
+- The fitter's own placement serves a request 10% faster → off. With no measured tps for it,
   `trial.device_tier = 0` times it on this load.
+- Both lost → the cache stands.
 - Otherwise → the cache is armed. With no measured tps for it, `trial.device_tier = 1`.
 
 #### `plan.tier.arm` — Arm the device cache
@@ -1090,10 +1109,11 @@ flowchart TD
 - parent: `plan.shared`
 - when: a candidate
 - code: `core/src/plan/planner.cpp` · `choose_shared_device`
-- condition: `if (lost(mk.shared_device_unviable) && !more_room) {`
-- condition: `if (lost(mk.no_shared_device_unviable)) {`
-- The device lost twice → cores, until it reports more free memory than at the failure by
-  `PlannerPolicy::shared_device_regrowth`. The cores lost twice → device.
+- condition: `if (challenger_wins({0.0, device_lost}, {0.0, cores_lost}, m)) {`
+- condition: `if (cores_lost) {`
+- The device is the side in force (`challenger_wins`). The device lost twice and the cores not →
+  cores, until it reports more free memory than at the failure by
+  `PlannerPolicy::shared_device_regrowth`. The cores lost twice → device, both lost included.
 - Not both measured → device, with `trial.shared_device_side = 1`, so this load times it. The answer
   is checked too (`trial.answer_device`, `open.answer-check`).
 - Both measured, or priced → the faster by 10%. On the device, `n_gpu_layers = all` and
@@ -1329,8 +1349,13 @@ flowchart TD
 - Every draft failed to open twice → off.
 - A draft not timed → this load arms it (`spec = mtp` or `drafter`, `trial.spec_side` 1 or 2) and
   times it: one draft a load, the head first.
-- Every draft timed and the decode without one too → the fastest draft only where it decodes faster
-  than none by `PlannerPolicy::min_draft_win` (10%); otherwise off.
+- Every draft timed and the decode without one too → each side is a request's time (`request_costs`):
+  its decode, and where every draft and the decode without one served prompts here
+  (`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`) the prompt tokens this machine's
+  requests bring per decoded token (`request_mix`). The fastest draft only where it serves a request
+  faster than none by `PlannerPolicy::min_draft_win` (10%); otherwise off. The prompts count only
+  where every side's prompt rate was measured on prompts alike in length (`prompt_lengths_alike`);
+  otherwise the decode alone decides, and no load is opened to time a prompt.
 - Every draft timed, not the decode without one → `trial.spec_side = 0`, unless loads without a draft
   failed twice (→ the fastest draft).
 
@@ -1386,6 +1411,7 @@ flowchart TD
     open_answer_check["<b>open.answer-check</b><br/>Compare the device's answers with the cores'"]
     open_cache_warm["<b>open.cache-warm</b><br/>A device expert cache filled at load [EXPERIMENTAL]"]
     open_answer_check_cache["<b>open.answer-check-cache</b><br/>The same comparison, once a device expert cache is armed"]
+    open_answer_reference["<b>open.answer.reference</b><br/>The reference: held whole, or streamed"]
     open_answer_verdict["<b>open.answer.verdict</b><br/>Confirmed, differs, or could not compare"]
     open_answer_weigh["<b>open.answer.weigh</b><br/>Confirmed, but are the cores faster for this model's requests?"]
     open_sampler["<b>open.sampler</b><br/>The session's sampler"]
@@ -1427,6 +1453,7 @@ flowchart TD
     open_hook_gate_mirror -->|"route-ahead"| open_hook_gate_mirror_auto
     open_ctx_cache_shrink -->|"still no context"| open_ctx_v_f16
     open_ctx_v_f16 -->|"still no context"| open_ctx_ubatch_halve
+    open_answer_check -->|"checking"| open_answer_reference
     open_answer_check -->|"checking"| open_answer_verdict
     open_answer_check -->|"confirmed"| open_answer_weigh
     open_stream -->|"streaming"| open_stream_bind
@@ -1704,6 +1731,17 @@ flowchart TD
 - With `device_cache_mb > 0` (`plan.shared-cache`) the comparison waits for the cache, so the device
   is checked computing the experts from it. Not confirmed → `open.reopen`. Confirmed → the context's
   memory is cleared with its data, since no context is made again after the check.
+
+#### `open.answer.reference` — The reference: held whole, or streamed
+- parent: `open.answer-check`
+- when: checking
+- code: `core/src/engine/session.cpp` · `Session::Impl::compare_device_answer`
+- condition: `if (host.moe.enabled) {`
+- `host` = the configuration the load reopens with where the device does not keep the model
+  (`fallback`, else `on_cores`). It streams → a child session opened as that stream
+  (`answer_reference_config`: no expert cache, dense weights mapped, no draft, projector, prefill
+  device or trial). Otherwise → the same file loaded mapped with no layer on any device
+  (`held_answer_reference`). Either way it is freed before the session serves.
 
 #### `open.answer.verdict` — Confirmed, differs, or could not compare
 - parent: `open.answer-check`

@@ -611,6 +611,59 @@ int main() {
                       std::fabs(prback[0].no_device_cache_prompt_tps - 470.0) < 1e-9,
                   "record: both sides' prompt rates read back as written");
         }
+        // The draft decision's prompt rates: counted, read back as written, merged beside the decode's, and
+        // filed by record_prompt_rate under every side a load ran, timed or not.
+        {
+            MeasuredKnobs sp;
+            sp.hardware = a.hardware;
+            sp.engine = a.engine;
+            sp.spec_prompt_tps = 1390.0;
+            sp.drafter_prompt_tps = 900.0;
+            sp.no_spec_prompt_tps = 3208.0;
+            check(sp.verdicts() == 3, "record: the draft sides' prompt rates count");
+            std::vector<MeasuredKnobs> spback;
+            check(parse_measured_knobs(format_measured_knobs({sp}), spback, err) && spback.size() == 1 &&
+                      std::fabs(spback[0].spec_prompt_tps - 1390.0) < 1e-9 &&
+                      std::fabs(spback[0].drafter_prompt_tps - 900.0) < 1e-9 &&
+                      std::fabs(spback[0].no_spec_prompt_tps - 3208.0) < 1e-9,
+                  "record: the draft sides' prompt rates read back as written");
+            std::vector<MeasuredKnobs> kept;
+            MeasuredKnobs decode = sp;
+            decode.spec_prompt_tps = decode.drafter_prompt_tps = decode.no_spec_prompt_tps = 0.0;
+            decode.spec_tps = 107.0;
+            keep_measured_knobs(kept, sp);
+            keep_measured_knobs(kept, decode);
+            check(kept.size() == 1 && kept[0].spec_tps == 107.0 && kept[0].spec_prompt_tps == 1390.0 &&
+                      kept[0].no_spec_prompt_tps == 3208.0,
+                  "record: a load that served no prompt keeps the prompt rates measured before it");
+
+            MeasuredKnobs filed;
+            KnobTrialConfig cache_head;
+            cache_head.device_tier = 1;
+            cache_head.spec_side = KnobTrialConfig::spec_side_head;
+            record_prompt_rate(cache_head, 1252.0, 4612.0, filed);
+            check(filed.device_cache_prompt_tps == 1252.0 && filed.spec_prompt_tps == 1252.0 &&
+                      filed.device_cache_prompt_at == 4612.0 && filed.spec_prompt_at == 4612.0 &&
+                      filed.no_device_cache_prompt_tps == 0.0 && filed.no_spec_prompt_tps == 0.0,
+                  "record: a load's prompt rate is filed under its tier side and its draft side");
+            KnobTrialConfig whole_none;
+            whole_none.spec_side = 0;
+            record_prompt_rate(whole_none, 3208.0, 4612.0, filed);
+            check(filed.no_spec_prompt_tps == 3208.0 && filed.device_cache_prompt_tps == 1252.0 &&
+                      filed.no_device_cache_prompt_tps == 0.0,
+                  "record: a model held whole files no tier side, and a load without a draft the no-draft side");
+            KnobTrialConfig untouched;
+            record_prompt_rate(untouched, 500.0, 4612.0, filed);
+            record_prompt_rate(cache_head, 0.0, 4612.0, filed);
+            check(filed.verdicts() == 3, "record: no side, or no rate, files nothing");
+            std::vector<MeasuredKnobs> lenback;
+            filed.hardware = "h";
+            filed.engine = "e";
+            check(parse_measured_knobs(format_measured_knobs({filed}), lenback, err) && lenback.size() == 1 &&
+                      lenback[0].spec_prompt_at == 4612.0 && lenback[0].no_spec_prompt_at == 4612.0 &&
+                      lenback[0].no_device_cache_prompt_at == 0.0,
+                  "record: a prompt rate's length is written beside it and read back");
+        }
         // The experts' copy's two sides, as the loads that served them timed them: counted, read back as
         // written, merged beside what else was measured, and set by the load that timed its side.
         {
@@ -659,6 +712,72 @@ int main() {
                       drafted.device_cache_tps == 40.0 && drafted.wide_decode_tps == 41.0 &&
                       drafted.shared_device_tps == 42.0 && drafted.verdicts() == before.verdicts(),
                   "record: a drafting load leaves every side's rate as it was");
+        }
+
+        // Every side of every decision fixed at load, through the one table the record walks: a load that
+        // names the side records its rate there and nowhere else, the rate reads back as written and
+        // counts, a failed open counts against the side where the decision keeps failed opens (the
+        // experts' copy keeps none), and a rate measured since clears it.
+        {
+            struct Expect {
+                int KnobTrialConfig::*decision;
+                int value;
+                double MeasuredKnobs::*rate;
+                int MeasuredKnobs::*unviable;
+            };
+            using T = KnobTrialConfig;
+            using K = MeasuredKnobs;
+            const Expect every[] = {
+                {&T::device_tier, 1, &K::device_cache_tps, &K::device_cache_unviable},
+                {&T::device_tier, 0, &K::no_device_cache_tps, &K::no_device_cache_unviable},
+                {&T::width_side, 1, &K::wide_decode_tps, &K::wide_unviable},
+                {&T::width_side, 0, &K::narrow_decode_tps, &K::narrow_unviable},
+                {&T::shared_device_side, 1, &K::shared_device_tps, &K::shared_device_unviable},
+                {&T::shared_device_side, 0, &K::no_shared_device_tps, &K::no_shared_device_unviable},
+                {&T::staging_side, 1, &K::staging_tps, nullptr},
+                {&T::staging_side, 0, &K::no_staging_tps, nullptr},
+                {&T::spec_side, T::spec_side_head, &K::spec_tps, &K::spec_unviable},
+                {&T::spec_side, T::spec_side_drafter, &K::drafter_tps, &K::drafter_unviable},
+                {&T::spec_side, 0, &K::no_spec_tps, &K::no_spec_unviable},
+            };
+            for (const Expect & e : every) {
+                T side;
+                side.*e.decision = e.value;
+                side.width_narrow = 512;
+                const std::string name = "record: side " + std::to_string(e.value) + " of a decision";
+                MeasuredKnobs r;
+                r.hardware = a.hardware;
+                r.engine = a.engine;
+                record_side_rate(side, 12.5, r);
+                int set = 0;
+                for (const Expect & o : every)
+                    set += r.*o.rate > 0.0;
+                check(names_side(side) && r.*e.rate == 12.5 && set == 1 && r.verdicts() == 1,
+                      name + ": its load's rate lands on that side alone");
+                std::vector<MeasuredKnobs> rb;
+                check(parse_measured_knobs(format_measured_knobs({r}), rb, err) && rb.size() == 1 &&
+                          std::fabs(rb[0].*e.rate - 12.5) < 1e-9 && rb[0].verdicts() == 1,
+                      name + ": reads back as written");
+                MeasuredKnobs f;
+                f.hardware = a.hardware;
+                f.engine = a.engine;
+                record_side_unviable(side, f);
+                record_side_unviable(side, f);
+                if (e.unviable) {
+                    check(unviable_count(side, f) == &(f.*e.unviable) && f.*e.unviable == 2,
+                          name + ": failed opens count against it");
+                    std::vector<MeasuredKnobs> fb;
+                    check(parse_measured_knobs(format_measured_knobs({f}), fb, err) && fb.size() == 1 &&
+                              fb[0].*e.unviable == 2,
+                          name + ": failed opens read back");
+                    std::vector<MeasuredKnobs> kept = {f};
+                    keep_measured_knobs(kept, r);
+                    check(kept.size() == 1 && kept[0].*e.unviable == 0 && kept[0].*e.rate == 12.5,
+                          name + ": a rate measured since clears its failed opens");
+                } else {
+                    check(!unviable_count(side, f) && f.verdicts() == 0, name + ": keeps no failed opens");
+                }
+            }
         }
 
         // The shared-memory device's prompt rates, as the load that compared the answers timed them: read

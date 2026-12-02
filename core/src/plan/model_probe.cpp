@@ -104,10 +104,18 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     for (const auto & kv : meta.offsets.size_by_name) {
         if (!tensor_names::is_mtp_tensor(kv.first.c_str())) continue;
         m.has_mtp = true;
-        m.mtp_block_bytes += kv.second; // what drafting with it loads, beside everything counted below
         const int layer = tensor_names::block_layer(kv.first.c_str());
-        if (layer >= 0) mtp_layers.insert(layer);
+        if (layer >= 0)
+            mtp_layers.insert(layer);
+        else
+            m.mtp_block_bytes += kv.second; // a head tensor outside any block
     }
+    // What drafting with the head loads: its whole block, attention and experts too, not only the
+    // tensors that mark it. Counting the marks alone priced Qwen3.6-35B's head at 8 MiB where llama.cpp
+    // loads ~575 MiB beside the target, and a device expert cache sized on that left a rented 16 GB card
+    // no room for a long prompt's matmul (cuBLAS aborted) on the load the plan armed the head.
+    for (const auto & kv : meta.offsets.size_by_name)
+        if (mtp_layers.count(tensor_names::block_layer(kv.first.c_str()))) m.mtp_block_bytes += kv.second;
 
     for (const auto & kv : meta.offsets.size_by_name) {
         const std::string & name = kv.first;
