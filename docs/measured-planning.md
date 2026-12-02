@@ -454,13 +454,14 @@ without a device of their own, an unchanged plan.
   computes one; the fitter's placement counts as the side without a cache). Once both sides have one,
   a request's time decides, on a card as on shared memory (`request_costs`): on a rented 16 GB card
   with Qwen3.6-35B the cache decoded 52 tok/s against the fitter's 56.8 and computed a 4612-token
-  prompt at 1252 tok/s against 1896. Where the cache's prompt is timed and the fitter's is not, the
-  requests here bring prompts and the fitter's decode alone could still win, the fitter's placement
-  serves a load to time it. On a machine whose devices read the host's memory (`shared_device_cache`),
+  prompt at 1252 tok/s against 1896. The two prompt rates count only where they were measured on
+  prompts alike in length, within a doubling (`prompt_lengths_alike`, `*_prompt_at`): a prompt's rate
+  grows with its length, and on another rented 16 GB card a cache timed on a 40-token prompt read 63
+  tok/s against the fitter's 571 on 4612 tokens, where it computed those 4612 at 1890. Otherwise the
+  decode decides; no load is opened only to time a prompt. On a machine whose devices read the host's memory (`shared_device_cache`),
   once both sides have one a request's time decides, its prompt as this machine's requests bring one: a
   cache there decoded Qwen3.6-35B 40% faster than the stream and computed a 1505-token prompt at 255
-  tok/s against 470. Where the cache's prompt is timed, the stream's is not, and the requests here
-  bring prompts, the stream serves a load to time it.
+  tok/s against 470, by the same length rule.
 - **The one side decided inside its first load**: where a model held in memory can run on a device
   that reads the host's memory, the load that opens it there already decodes it on the device and on
   the cores to compare their answers, so it times both and keeps the faster

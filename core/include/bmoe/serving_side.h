@@ -23,7 +23,23 @@ namespace bmoe {
 struct SideRates {
     double decode_tps = 0.0; // one token at a time, as an answer is decoded
     double prompt_tps = 0.0; // a prompt's tokens, computed as wide as a prompt is
+    // The prompt length `prompt_tps` was measured at, in tokens; 0 where the two sides of a weighing were
+    // timed on the same prompt (the device answer check), so their lengths are equal by construction.
+    double prompt_at = 0.0;
 };
+
+// How far apart, as a ratio, the prompt lengths two sides' prompt rates were measured at may be for the
+// two rates to be compared. A prompt's rate grows with its length (each pass's fixed cost is spread
+// over more tokens), so a side timed on a 40-token prompt and another on a 4612-token one are not
+// ranked by their rates: on a rented 16 GB card a device cache timed at 40 tokens read 63 tok/s against
+// the fitter's 571 at 4612, where the cache computed that same 4612-token prompt at 1890. A factor of 2
+// is one doubling of the length, the step a prompt's rate is read at on either side of it.
+constexpr double prompt_length_span = 2.0;
+
+// Whether two sides' prompt rates were measured on prompts long enough alike to be compared
+// (prompt_length_span): both on the same prompt (prompt_at 0 on both), or both at a known length within
+// the span of each other. A side whose length is unknown beside one whose length is known is not.
+bool prompt_lengths_alike(const SideRates & a, const SideRates & b);
 
 // The seconds a side takes per decoded token of a request: that token, plus the `prompt_per_token` prompt
 // tokens a request brings with each decoded one where `with_prompt` and the side has a prompt rate. 0
@@ -31,20 +47,14 @@ struct SideRates {
 double request_seconds(const SideRates & side, double prompt_per_token, bool with_prompt);
 
 // Two sides' costs on one request, per decoded token, as challenger_wins weighs them. The prompt is part
-// of both only where both sides have a prompt rate and the request brings a prompt; otherwise the decode
-// alone is. Where exactly one side's prompt rate is known and the request brings a prompt, the decode's
-// verdict may be the wrong one, and only that other side's load can time its prompt: `prompt_untimed`
-// names it, and only where serving it once could change the verdict, that is where its decode alone,
-// its prompt costing nothing, would still win. A side that loses on its decode alone loses whatever its
-// prompt costs, and is never served to find out.
+// of both only where the request brings a prompt and both sides have a prompt rate measured on prompts
+// alike in length (prompt_lengths_alike); otherwise the decode alone is, as no plan opens a load only to
+// time a side's prompt.
 struct RequestCosts {
     bool prompts = false;
     double in_force_s = 0.0, challenger_s = 0.0; // 0 for a side without a decode rate
-    enum class Untimed { none, in_force, challenger };
-    Untimed prompt_untimed = Untimed::none;
 };
-RequestCosts
-request_costs(const SideRates & in_force, const SideRates & challenger, double prompt_per_token, double margin);
+RequestCosts request_costs(const SideRates & in_force, const SideRates & challenger, double prompt_per_token);
 
 // A request's cost on each side, per decoded token, weighed by request_costs and challenger_wins.
 struct SideWeighing {

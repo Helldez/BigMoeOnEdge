@@ -75,8 +75,12 @@ Semantic Versioning.
   rate of the draft side it ran (`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`, beside
   the device tier's), and the draft, the card's device tier and the shared-memory cache are settled on
   a request of the machine's own mix (`request_costs` in `bmoe/serving_side.h`, one rule for all three).
-  A side whose prompt is untimed serves one load to time it, only where its decode alone could still
-  win. A drafting load's served rate now counts the draft's own passes, which had kept the head at
+  Two sides' prompt rates are weighed only where they were measured on prompts alike in length,
+  within a doubling of each other (`prompt_lengths_alike`, the length kept beside each rate as
+  `*_prompt_at`): a prompt's rate grows with its length, and a rented 16 GB card read 63 tok/s for a
+  device cache timed on a 40-token prompt against 571 for the fitter's placement on 4612 tokens, where
+  the cache computed those 4612 tokens at 1890. Otherwise the decode decides, as before, and no load is
+  opened only to time a side's prompt. A drafting load's served rate now counts the draft's own passes, which had kept the head at
   153 tok/s where it served 107.
 
 ## [0.51.1] - 2026-12-01

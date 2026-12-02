@@ -615,7 +615,9 @@ of the decisions fixed at load are written only once measured, each side's decod
 decision weighs a prompt, its prompt rate: `device_cache_tps`, `no_device_cache_tps` and their
 `*_prompt_tps`; `wide_decode_tps`, `narrow_decode_tps`, `wide_prefill_tps`, `narrow_prefill_tps`;
 `shared_device_tps`, `no_shared_device_tps` and their `*_prompt_tps`; `staging_tps`, `no_staging_tps`;
-`spec_tps`, `no_spec_tps`, `drafter_tps` and their `*_prompt_tps`. Until 0.51.1 the device tier's and the width's decode rates
+`spec_tps`, `no_spec_tps`, `drafter_tps` and their `*_prompt_tps`. The device tier's and the draft's
+prompt rates keep the prompt length they were measured at beside them (`*_prompt_at`, the
+token-weighted mean of that load's prompts), written with the rate. Until 0.51.1 the device tier's and the width's decode rates
 were written as `0.000` when unmeasured, which reads the same. `prefill=` is what came of
 each prefill device a load armed for this model, one word per device ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)). The two rates are the device
 tier's sides, each timed by a load that serves it (`--trial-device-cache`), with these lines:

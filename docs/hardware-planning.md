@@ -1627,10 +1627,11 @@ cache's own wide pass set it). Every load records the prompt rate of the draft s
 computes one), and once the fastest draft and the decode without one both have one, a request of this
 machine's mix decides (`request_mix`: its prompt tokens per decoded token, the default 4096 against 300
 until the machine's own requests replace it), weighed by the same rule as every decision fixed at load
-(`request_costs`, `challenger_wins` in `bmoe/serving_side.h`). Where one side's prompt is timed and the
-other's is not, and this machine's requests bring prompts, the untimed side serves one load so its
-prompt is timed, but only where its decode alone could still win: a side that loses on its decode alone
-loses whatever its prompt costs. A drafting load's decode rate counts the draft's own passes
+(`request_costs`, `challenger_wins` in `bmoe/serving_side.h`). The prompts are weighed only where the
+two rates were measured on prompts alike in length, within a doubling of each other
+(`prompt_lengths_alike`; each rate keeps its length as `*_prompt_at`), since a prompt's rate grows with
+its length; otherwise, and where one side's prompt is not timed, the decode decides, and no load is
+opened only to time a prompt. A drafting load's decode rate counts the draft's own passes
 (`RunSummary::mtp_draft_s_per_token`), which the decode's wall clock leaves out: read without them, the
 head on that pair of cards was kept at 153 tok/s instead of 107.
 

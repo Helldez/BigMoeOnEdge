@@ -67,6 +67,9 @@ struct MeasuredKnobs {
     // that read the decode alone doubled a long prompt's first token (planner.cpp, shared_device_cache).
     double device_cache_prompt_tps = 0.0;
     double no_device_cache_prompt_tps = 0.0;
+    // The prompt length each was measured at, as spec_prompt_at.
+    double device_cache_prompt_at = 0.0;
+    double no_device_cache_prompt_at = 0.0;
 
     // Where a model held in memory runs on a machine whose devices read the host's own memory, decided
     // across loads (planner.cpp, choose_shared_device): the decode rate with every layer on the device
@@ -112,6 +115,12 @@ struct MeasuredKnobs {
     double spec_prompt_tps = 0.0;
     double drafter_prompt_tps = 0.0;
     double no_spec_prompt_tps = 0.0;
+    // The prompt length each of those rates was measured at (the token-weighted mean of the prompts that
+    // load served), 0 with the rate: a plan compares two sides' prompt rates only where they were
+    // measured on prompts alike in length (prompt_lengths_alike, bmoe/serving_side.h).
+    double spec_prompt_at = 0.0;
+    double drafter_prompt_at = 0.0;
+    double no_spec_prompt_at = 0.0;
     // What each draft's timed load accepted: the share of drafted tokens the model confirmed
     // (mtp_accepted over mtp_drafted) and the width it drafted at, 0 where unmeasured. The plan prices
     // a draft's other widths from it (draft pricing), and arms a measured draft at the width it was
@@ -357,8 +366,9 @@ void record_side_rate(const KnobTrialConfig & trial,
 // A load's prompt rate, over the prompts it served as wide as a device computes one, put under the side
 // of each decision `served` names that keeps a prompt rate: `served` names the sides the load ran, in a
 // trial's terms, whether or not it timed any (its decode is timed against a switch, a prompt never is).
-// Nothing for a rate that is not positive.
-void record_prompt_rate(const KnobTrialConfig & served, double prompt_tps, MeasuredKnobs & rec);
+// `prompt_at` is the prompt length the rate was measured at (the token-weighted mean of those prompts),
+// kept beside it where the side keeps one. Nothing for a rate that is not positive.
+void record_prompt_rate(const KnobTrialConfig & served, double prompt_tps, double prompt_at, MeasuredKnobs & rec);
 // A draft side's acceptance (the share of drafted tokens confirmed) and the width it drafted at, beside
 // its rate: what the plan prices that draft's other widths from. Nothing for a side without a draft.
 void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec);

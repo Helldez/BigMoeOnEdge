@@ -378,6 +378,8 @@ struct Session::Impl {
         int mix_requests = 0;
         double mix_gen = 0.0, mix_wide = 0.0, host_wide_tokens = 0.0, host_wide_seconds = 0.0;
         double served_wide_tokens = 0.0, served_wide_seconds = 0.0; // every wide prompt this load computed
+        double served_wide_sq =
+            0.0; // the sum of each such prompt's length times itself (its length, weighted by its tokens)
         // The draft model's drafting over this load's turns: seconds, and the verify steps they drafted for.
         double draft_pass_seconds = 0.0, draft_pass_steps = 0.0;
         // The device's free memory before the session's first context, and what a freed context left
@@ -2929,13 +2931,15 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
         if (sum.prefill_seconds > 0.0 && !draft_off_here && cfg.trial.width_side != 0) {
             trials.served_wide_tokens += sum.n_prompt;
             trials.served_wide_seconds += sum.prefill_seconds;
+            trials.served_wide_sq += (double) sum.n_prompt * (double) sum.n_prompt;
         }
     }
     MeasuredKnobs & r = trials.result;
     // The prompt rate of the sides this load runs (record_prompt_rate): what a later plan weighs a
     // request by, on every decision whose sides compute a prompt differently.
     if (trials.served_wide_seconds > 0.0)
-        record_prompt_rate(served_sides(), trials.served_wide_tokens / trials.served_wide_seconds, r);
+        record_prompt_rate(served_sides(), trials.served_wide_tokens / trials.served_wide_seconds,
+                           trials.served_wide_sq / trials.served_wide_tokens, r);
     r.mix_requests = trials.mix_requests;
     r.mix_gen_tokens = trials.mix_gen / trials.mix_requests;
     r.mix_wide_prompt_tokens = trials.mix_wide / trials.mix_requests;

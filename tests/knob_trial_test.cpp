@@ -641,20 +641,28 @@ int main() {
             KnobTrialConfig cache_head;
             cache_head.device_tier = 1;
             cache_head.spec_side = KnobTrialConfig::spec_side_head;
-            record_prompt_rate(cache_head, 1252.0, filed);
+            record_prompt_rate(cache_head, 1252.0, 4612.0, filed);
             check(filed.device_cache_prompt_tps == 1252.0 && filed.spec_prompt_tps == 1252.0 &&
+                      filed.device_cache_prompt_at == 4612.0 && filed.spec_prompt_at == 4612.0 &&
                       filed.no_device_cache_prompt_tps == 0.0 && filed.no_spec_prompt_tps == 0.0,
                   "record: a load's prompt rate is filed under its tier side and its draft side");
             KnobTrialConfig whole_none;
             whole_none.spec_side = 0;
-            record_prompt_rate(whole_none, 3208.0, filed);
+            record_prompt_rate(whole_none, 3208.0, 4612.0, filed);
             check(filed.no_spec_prompt_tps == 3208.0 && filed.device_cache_prompt_tps == 1252.0 &&
                       filed.no_device_cache_prompt_tps == 0.0,
                   "record: a model held whole files no tier side, and a load without a draft the no-draft side");
             KnobTrialConfig untouched;
-            record_prompt_rate(untouched, 500.0, filed);
-            record_prompt_rate(cache_head, 0.0, filed);
+            record_prompt_rate(untouched, 500.0, 4612.0, filed);
+            record_prompt_rate(cache_head, 0.0, 4612.0, filed);
             check(filed.verdicts() == 3, "record: no side, or no rate, files nothing");
+            std::vector<MeasuredKnobs> lenback;
+            filed.hardware = "h";
+            filed.engine = "e";
+            check(parse_measured_knobs(format_measured_knobs({filed}), lenback, err) && lenback.size() == 1 &&
+                      lenback[0].spec_prompt_at == 4612.0 && lenback[0].no_spec_prompt_at == 4612.0 &&
+                      lenback[0].no_device_cache_prompt_at == 0.0,
+                  "record: a prompt rate's length is written beside it and read back");
         }
         // The experts' copy's two sides, as the loads that served them timed them: counted, read back as
         // written, merged beside what else was measured, and set by the load that timed its side.

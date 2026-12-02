@@ -830,18 +830,13 @@ RequestMix request_mix(const MeasuredKnobs & mk, const PlannerPolicy & pol, uint
 RequestMix request_mix(const Planning & s, uint32_t narrow) {
     return request_mix(s.model.knobs, s.pol, narrow);
 }
-// Whether this machine's own requests brought prompts a device computes wide: only then is a side served
-// to time its prompt (RequestCosts::prompt_untimed). The default mix assumes them, and a load that serves
-// none times nothing: on a machine that never sees one, a side served for its prompt would be served on
-// every load, and timed on none.
-bool brings_wide_prompts(const RequestMix & mix, const MeasuredKnobs & mk) {
-    return mix.served > 0 && mk.mix_wide_prompt_tokens > 0.0;
-}
-// A side's two rates as a request weighs them (bmoe/serving_side.h).
-SideRates side_rates(double decode_tps, double prompt_tps) {
+// A side's two rates as a request weighs them (bmoe/serving_side.h), its prompt rate with the prompt
+// length it was measured at (0 where none is known, which no measured length compares with).
+SideRates side_rates(double decode_tps, double prompt_tps, double prompt_at) {
     SideRates r;
     r.decode_tps = decode_tps;
     r.prompt_tps = prompt_tps;
+    r.prompt_at = prompt_at;
     return r;
 }
 // What a weighing that read the prompt says about it, for a decision's reason: the request, each side's
@@ -883,16 +878,18 @@ struct DraftOption {
     double tps = 0.0;        // its decode measured on a load here, 0 untimed
     int unviable = 0;        // loads of it that failed to open here
     double prompt_tps = 0.0; // its prompt rate measured on loads here, 0 untimed
+    double prompt_at = 0.0;  // the prompt length that rate was measured at
     const char * words = ""; // what it is, in a sentence
 };
 std::vector<DraftOption> draft_options(const ModelProfile & m) {
     std::vector<DraftOption> out;
     if (m.has_mtp)
         out.push_back({DraftSource::mtp, KnobTrialConfig::spec_side_head, m.knobs.spec_tps, m.knobs.spec_unviable,
-                       m.knobs.spec_prompt_tps, "its own MTP head"});
+                       m.knobs.spec_prompt_tps, m.knobs.spec_prompt_at, "its own MTP head"});
     if (!m.drafter.path.empty())
         out.push_back({DraftSource::drafter, KnobTrialConfig::spec_side_drafter, m.knobs.drafter_tps,
-                       m.knobs.drafter_unviable, m.knobs.drafter_prompt_tps, "the draft model paired with it"});
+                       m.knobs.drafter_unviable, m.knobs.drafter_prompt_tps, m.knobs.drafter_prompt_at,
+                       "the draft model paired with it"});
     return out;
 }
 
@@ -1121,17 +1118,14 @@ void choose_device_tier(Planning & s) {
         // rented 16 GB card with Qwen3.6-35B the cache decoded 52 tok/s against the fitter's 56.8 and
         // computed a 4612-token prompt at 1252 tok/s, where the fitter's placement had computed it at 1896.
         const RequestMix mix = request_mix(s, 0);
-        const RequestCosts rc = request_costs(side_rates(cache_at, mk.device_cache_prompt_tps),
-                                              side_rates(fitter_at, mk.no_device_cache_prompt_tps),
-                                              mix.prompt_per_token(), (double) s.pol.min_backend_win);
-        // The cache's prompt is timed and the fitter's is not, where the fitter's decode alone could still
-        // take a request: the fitter's placement serves a load, so its prompt is timed.
-        const bool fitter_prompt_untimed = rc.prompt_untimed == RequestCosts::Untimed::challenger &&
-                                           brings_wide_prompts(mix, mk) && !lost(mk.no_device_cache_unviable);
+        // The prompt counts only where both sides' prompt rates were measured on prompts alike in
+        // length (prompt_lengths_alike); otherwise the decode decides, and no load is opened to time one.
+        const RequestCosts rc = request_costs(
+            side_rates(cache_at, mk.device_cache_prompt_tps, mk.device_cache_prompt_at),
+            side_rates(fitter_at, mk.no_device_cache_prompt_tps, mk.no_device_cache_prompt_at), mix.prompt_per_token());
         const std::string weighed = weighed_words(rc, mix, "from a device cache", mk.device_cache_prompt_tps,
                                                   "with the fitter's placement", mk.no_device_cache_prompt_tps);
         const bool fitter_wins =
-            fitter_prompt_untimed ||
             challenger_wins({rc.in_force_s, lost(mk.device_cache_unviable)},
                             {rc.challenger_s, lost(mk.no_device_cache_unviable)}, (double) s.pol.min_backend_win);
         // dt:plan.tier.measured
@@ -1146,18 +1140,11 @@ void choose_device_tier(Planning & s) {
             if (mk.no_device_cache_tps <= 0.0) s.p.config.trial.device_tier = 0; // served, and timed as it serves
             const bool measured = mk.no_device_cache_tps > 0.0;
             s.note("device-cache-mb", "0", measured ? Source::Measured : Source::Derived,
-                   fitter_prompt_untimed
-                       ? "The experts stay where the fitter put them on this load, which times their prompt."
-                   : rc.prompts ? "The experts stay where the fitter put them: on this machine that serves a "
-                                  "request faster than a device cache."
-                                : "The experts stay where the fitter put them: on this machine that decodes faster "
-                                  "than a device cache.",
-                   std::string(nums) + "; " + sides +
-                       (fitter_prompt_untimed
-                            ? "; the requests here bring prompts and the fitter's placement's prompt rate is not "
-                              "measured yet, while its decode alone could take a request from the cache, so it "
-                              "serves this load and is timed"
-                            : weighed + ", past the " + margin + " margin") +
+                   rc.prompts ? "The experts stay where the fitter put them: on this machine that serves a "
+                                "request faster than a device cache."
+                              : "The experts stay where the fitter put them: on this machine that decodes faster "
+                                "than a device cache.",
+                   std::string(nums) + "; " + sides + weighed + ", past the " + margin + " margin" +
                        (measured ? "" : "; this load times its own decode as it serves"));
             return;
         }
@@ -4772,25 +4759,19 @@ Plan shared_device_cache(Plan p,
     // a 16 GB unified-memory laptop the device cache decoded Qwen3.6-35B 40% faster than the stream and
     // computed a 1505-token prompt at 255 tok/s against 470. Where both sides served prompts here
     // (MeasuredKnobs::device_cache_prompt_tps), a request's time on each decides, its prompt as this
-    // machine's requests bring one (request_mix). Where only the device's prompt is known and the
-    // requests here bring prompts, the stream serves a load, so its prompt is timed too.
+    // machine's requests bring one (request_mix), where both prompts were measured at lengths alike
+    // (prompt_lengths_alike); otherwise the decode decides.
     const RequestMix mix = request_mix(mk, pol, 0);
     const double on_prompt = mk.device_cache_prompt_tps, off_prompt = mk.no_device_cache_prompt_tps;
-    const RequestCosts rc = request_costs(side_rates(stream_at, off_prompt), side_rates(cache_at, on_prompt),
-                                          mix.prompt_per_token(), win - 1.0);
-    const bool stream_prompt_untimed =
-        rc.prompt_untimed == RequestCosts::Untimed::in_force && brings_wide_prompts(mix, mk);
-    std::string weighed = weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt);
-    if (stream_prompt_untimed)
-        weighed = "; the requests here bring prompts and the stream's prompt rate is not measured yet, so the "
-                  "stream serves this load and is timed";
+    const RequestCosts rc =
+        request_costs(side_rates(stream_at, off_prompt, mk.no_device_cache_prompt_at),
+                      side_rates(cache_at, on_prompt, mk.device_cache_prompt_at), mix.prompt_per_token());
+    const std::string weighed = weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt);
     // The stream is the incumbent: the device takes over only past it by the margin, or where the
     // stream failed to open here; a device that failed to open stays out.
-    // The stream's request is not weighed while its prompt is untimed: only a failed open moves it then.
     const bool device_wins =
-        sized_by_caller ||
-        challenger_wins({stream_prompt_untimed ? 0.0 : rc.in_force_s, lost(mk.no_device_cache_unviable)},
-                        {rc.challenger_s, lost(mk.device_cache_unviable)}, win - 1.0);
+        sized_by_caller || challenger_wins({rc.in_force_s, lost(mk.no_device_cache_unviable)},
+                                           {rc.challenger_s, lost(mk.device_cache_unviable)}, win - 1.0);
     Decision d;
     d.knob = "device-cache-mb";
     if (!device_wins) {
@@ -4799,8 +4780,7 @@ Plan shared_device_cache(Plan p,
         d.brief = "Streamed on the cores: on this machine that serves a request at least as fast as " + dev->name +
                   " from a cache in this memory.";
         d.reason = std::string(sides) + weighed +
-                   (lost(mk.device_cache_unviable) ? "; loads with the device cache failed on this machine"
-                    : stream_prompt_untimed        ? std::string()
+                   (lost(mk.device_cache_unviable) ? std::string("; loads with the device cache failed on this machine")
                                                    : ", not past " + margin);
         // The stream serving here is timed, so the next plan reads it against the cache's price.
         if (mk.no_device_cache_tps <= 0.0) p.config.trial.device_tier = 0;
@@ -5733,34 +5713,28 @@ void choose_spec(Plan & p,
     // against 83 and computed a 4612-token prompt at 1390 tok/s against 3208.
     const RequestMix mix = request_mix(mk, pol, 0);
     const double per_token = mix.prompt_per_token();
+    // The drafts are ranked with their prompts only where every one has a prompt rate measured at a
+    // length alike to the others' (prompt_lengths_alike); otherwise on the decode alone.
     bool all_prompts = per_token > 0.0;
     for (const Armed * a : alive)
-        all_prompts = all_prompts && a->o.prompt_tps > 0.0;
+        for (const Armed * b : alive)
+            all_prompts = all_prompts && a->o.prompt_tps > 0.0 &&
+                          prompt_lengths_alike(side_rates(a->o.tps, a->o.prompt_tps, a->o.prompt_at),
+                                               side_rates(b->o.tps, b->o.prompt_tps, b->o.prompt_at));
     const auto request_s = [&](const Armed * a) {
-        return request_seconds(side_rates(a->o.tps, a->o.prompt_tps), per_token, all_prompts);
+        return request_seconds(side_rates(a->o.tps, a->o.prompt_tps, a->o.prompt_at), per_token, all_prompts);
     };
     const Armed * best = alive.front();
     for (const Armed * a : alive)
         if (request_s(a) < request_s(best)) best = a;
     if (off > 0.0) {
-        const RequestCosts rc = request_costs(side_rates(off, mk.no_spec_prompt_tps),
-                                              side_rates(best->o.tps, best->o.prompt_tps), per_token, margin_f);
+        const RequestCosts rc =
+            request_costs(side_rates(off, mk.no_spec_prompt_tps, mk.no_spec_prompt_at),
+                          side_rates(best->o.tps, best->o.prompt_tps, best->o.prompt_at), per_token);
         const std::string with = std::string("with ") + best->o.words;
         const std::string weighed = measured + weighed_words(rc, mix, "without a draft", mk.no_spec_prompt_tps,
                                                              with.c_str(), best->o.prompt_tps);
-        const bool wide = brings_wide_prompts(mix, mk);
-        if (rc.prompt_untimed == RequestCosts::Untimed::challenger && wide)
-            with_draft(*best, Source::Measured, "This load drafts, and times its prompt.",
-                       weighed + "; the requests here bring prompts and no load has timed one with this draft, while "
-                                 "its decode alone could take a request from the decode without one, so it serves "
-                                 "this load and is timed",
-                       -1);
-        else if (rc.prompt_untimed == RequestCosts::Untimed::in_force && wide)
-            without(Source::Measured, "This load decodes without a draft, and times its prompt.",
-                    weighed + "; the requests here bring prompts and no load has timed one without a draft, while "
-                              "the decode without one could still take a request from the draft, so it serves "
-                              "this load and is timed");
-        else if (challenger_wins({rc.in_force_s, false}, {rc.challenger_s, false}, margin_f))
+        if (challenger_wins({rc.in_force_s, false}, {rc.challenger_s, false}, margin_f))
             with_draft(*best, Source::Measured,
                        rc.prompts ? "The model drafts, which serves a request faster here."
                                   : "The model drafts, which decodes faster here.",
