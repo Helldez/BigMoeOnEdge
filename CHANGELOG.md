@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **A model larger than the memory loads without first reading the whole file** (#777). llama.cpp's
+  loader prefetched every file it maps whole (`WILLNEED`), which for a model larger than the RAM read
+  pages that were dropped before use and held the load back: on a phone with 22.9 GiB a larger model
+  was ready after 46 s instead of 10-14 s and the server was killed by the low-memory killer, and on a
+  16 GB Mac the same advice cost ~90 s against 3-5 s (#627). The pinned fork branch now skips that
+  prefetch where the files exceed the free memory the CPU backend reports, and logs it; a model that
+  fits loads as before. By @intel00000 and @pt7777 (`Helldez/llama.cpp#3`)
+  ([seam.md](docs/seam.md)).
+
 ## [0.51.1] - 2026-12-01
 
 ### Added
