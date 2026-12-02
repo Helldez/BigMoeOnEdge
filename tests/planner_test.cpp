@@ -221,6 +221,49 @@ int main() {
     check(model.token_cycle_bytes / MiB == 582, "token cycle derives from shapes",
           std::to_string((unsigned long long) (model.token_cycle_bytes / MiB)) + " MiB");
 
+    // ── two sides weighed on a request (bmoe/serving_side.h) ───────────────────────────
+    // What every decision that weighs prompts reads: the decode alone where a prompt rate is missing, the
+    // whole request where both are known, and the side whose prompt is missing named only where serving
+    // it once could change the verdict. Rates are the ones a rented pair of 16 GB cards measured with a
+    // model held whole, with its draft head and without.
+    {
+        const SideRates none{83.0, 3208.0}, head{107.0, 1390.0};
+        const double agent = 4096.0 / 300.0; // a request with a few pages of context and a short answer
+        const auto moves = [](const RequestCosts & c) {
+            return challenger_wins({c.in_force_s, false}, {c.challenger_s, false}, 0.10);
+        };
+        const RequestCosts decode_only = request_costs({83.0, 0.0}, {107.0, 0.0}, agent, 0.10);
+        check(!decode_only.prompts && moves(decode_only) && decode_only.prompt_untimed == RequestCosts::Untimed::none,
+              "request: no prompt rate, the decode decides");
+        const RequestCosts long_prompts = request_costs(none, head, agent, 0.10);
+        check(long_prompts.prompts && !moves(long_prompts),
+              "request: long prompts, the faster decode with the slower prompt loses");
+        const RequestCosts chat = request_costs(none, head, 40.0 / 400.0, 0.10);
+        check(chat.prompts && moves(chat), "request: short prompts and long answers, the faster decode wins");
+        const RequestCosts no_prompt = request_costs(none, head, 0.0, 0.10);
+        check(!no_prompt.prompts && moves(no_prompt), "request: a request without a prompt is its decode");
+        // One prompt rate known: the decode's verdict stands, and the other side is named for a load only
+        // where its decode alone could win.
+        const RequestCosts ch_untimed = request_costs({107.0, 3208.0}, {83.0, 0.0}, agent, 0.10);
+        check(!moves(ch_untimed) && ch_untimed.prompt_untimed == RequestCosts::Untimed::challenger,
+              "request: the slower decode's prompt untimed, it could still win: named");
+        const RequestCosts hopeless = request_costs({107.0, 3208.0}, {20.0, 0.0}, agent, 0.10);
+        check(!moves(hopeless) && hopeless.prompt_untimed == RequestCosts::Untimed::none,
+              "request: a side that loses on its decode alone is never served to time its prompt");
+        const RequestCosts in_untimed = request_costs({83.0, 0.0}, head, agent, 0.10);
+        check(moves(in_untimed) && in_untimed.prompt_untimed == RequestCosts::Untimed::in_force,
+              "request: the side in force's prompt untimed, it could still stay: named");
+        const RequestCosts both_untimed = request_costs({83.0, 0.0}, {107.0, 0.0}, agent, 0.10);
+        check(both_untimed.prompt_untimed == RequestCosts::Untimed::none,
+              "request: neither prompt known, nothing named: each side's own loads time it");
+        check(request_costs({0.0, 3208.0}, head, agent, 0.10).in_force_s == 0.0,
+              "request: a side without a decode rate costs nothing to weigh");
+        const SideWeighing legacy = weigh_sides(none, head, agent, 0.10);
+        check(legacy.weighed && legacy.cores_sooner == moves(long_prompts) &&
+                  legacy.device_s == long_prompts.in_force_s,
+              "request: the device-and-cores form is the same rule");
+    }
+
     // ── desktop ─────────────────────────────────────────────────────────────────────
     {
         const Plan p = plan_run(base_cfg(), desktop(), model, PlanRequest{});
@@ -4829,6 +4872,45 @@ int main() {
             check(held.config.moe.device_cache_mb > 0 && held.config.trial.device_tier == -1,
                   "device tier, the two inside the margin: the cache holds");
 
+            // A request is its prompt too. A card's cache computes a wide pass from the host's experts: on
+            // a rented 16 GB card it decoded 52 tok/s against the fitter's 56.8, and computed a 4612-token
+            // prompt at 1252 tok/s against 1896. Inside the decode's margin the cache holds; weighed on
+            // this machine's long prompts the fitter's placement serves a request sooner, on short prompts
+            // the decode decides. With only the cache's prompt timed, the fitter's placement, whose decode
+            // could take a request, serves a load to time its own; one far slower is never served for it.
+            {
+                MeasuredKnobs agent;
+                agent.device_cache_tps = 52.0;
+                agent.no_device_cache_tps = 56.8;
+                agent.mix_requests = 1000;
+                agent.mix_gen_tokens = 300.0;
+                agent.mix_wide_prompt_tokens = 4096.0;
+                check(tier_on(slow_cores, agent).config.moe.device_cache_mb > 0,
+                      "device tier, no prompt timed: the decode's margin keeps the cache");
+                agent.device_cache_prompt_tps = 1252.0;
+                const Plan probe = tier_on(slow_cores, agent);
+                const Decision * dp = find(probe, "device-cache-mb");
+                check(probe.config.moe.device_cache_mb == 0 && probe.config.trial.device_tier == -1 && dp &&
+                          dp->reason.find("prompt rate is not measured yet") != std::string::npos,
+                      "device tier, the fitter's prompt untimed where it could win: it serves a load to time it",
+                      dp ? dp->reason : "no decision");
+                MeasuredKnobs slow_fitter = agent;
+                slow_fitter.no_device_cache_tps = 20.0;
+                check(tier_on(slow_cores, slow_fitter).config.moe.device_cache_mb > 0,
+                      "device tier, a fitter that loses on its decode alone is never served to time its prompt");
+                agent.no_device_cache_prompt_tps = 1896.0;
+                const Plan weighed = tier_on(slow_cores, agent);
+                const Decision * dw = find(weighed, "device-cache-mb");
+                check(weighed.config.moe.device_cache_mb == 0 && dw && dw->source == Source::Measured &&
+                          dw->reason.find("a request here is") != std::string::npos,
+                      "device tier, long prompts here: the fitter's placement serves a request sooner",
+                      dw ? dw->reason : "no decision");
+                agent.mix_gen_tokens = 400.0;
+                agent.mix_wide_prompt_tokens = 40.0;
+                check(tier_on(slow_cores, agent).config.moe.device_cache_mb > 0,
+                      "device tier, short prompts here: the decode decides, the cache holds");
+            }
+
             // The device cache's CPU share is a person's setting: the plan uploads every miss, names no
             // side for it, and says how to set it, on a machine where a price used to nominate one (a
             // host at 66 GiB/s behind a link at 3).
@@ -5754,6 +5836,41 @@ int main() {
                       e->source == Source::Measured && e->value == (kept ? "mtp" : "off"),
                   std::string("device-cache draft, measured ") + (kept ? "faster: kept" : "not faster: off"),
                   e ? e->reason : "no decision");
+        }
+
+        // A request is its prompt too: a draft computes every prompt again in a context of its own. Both
+        // decodes measured with the draft past the margin; where this machine's requests bring long
+        // prompts and both sides' prompts are timed, the draft's slower prompt costs more than its decode
+        // saves, and short prompts leave the decode to decide. With only the draft's prompt timed, the
+        // decode without one, which could still take a request, serves a load to time its own.
+        {
+            ModelProfile m = headed;
+            m.knobs.spec_tps = 34.6;
+            m.knobs.no_spec_tps = 24.2;
+            m.knobs.mix_requests = 1000;
+            m.knobs.mix_gen_tokens = 300.0;
+            m.knobs.mix_wide_prompt_tokens = 4096.0;
+            check(plan_on(long_ctx, m, keep).config.spec.is_mtp(),
+                  "device-cache draft, no prompt timed: the decode keeps it");
+            m.knobs.spec_prompt_tps = 200.0;
+            const Plan probe = plan_on(long_ctx, m, keep);
+            const Decision * dp = find(probe, "spec");
+            check(!probe.config.spec.enabled() && probe.config.trial.spec_side < 0 && dp &&
+                      dp->reason.find("no load has timed one without a draft") != std::string::npos,
+                  "device-cache draft, the prompt without a draft untimed: that side serves a load to time it",
+                  dp ? dp->reason : "no decision");
+            m.knobs.no_spec_prompt_tps = 470.0;
+            const Plan long_prompts = plan_on(long_ctx, m, keep);
+            const Decision * dl = find(long_prompts, "spec");
+            check(!long_prompts.config.spec.enabled() && dl && dl->source == Source::Measured &&
+                      dl->reason.find("a request here is") != std::string::npos,
+                  "device-cache draft, long prompts here: no draft, which serves a request sooner",
+                  dl ? dl->reason : "no decision");
+            m.knobs.mix_gen_tokens = 400.0;
+            m.knobs.mix_wide_prompt_tokens = 40.0;
+            const Plan chat = plan_on(long_ctx, m, keep);
+            check(chat.config.spec.is_mtp() && chat.config.trial.spec_side < 0,
+                  "device-cache draft, short prompts here: the draft's decode decides, kept");
         }
 
         // A draft typed by hand is the person's: kept as typed, the rule silent. A width typed alone is

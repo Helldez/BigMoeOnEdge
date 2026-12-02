@@ -66,6 +66,19 @@ Semantic Versioning.
   what is left is llama.cpp's read-ahead of the whole file at open (#777), and on Inkling the device's
   own 64-token graph from its expert cache (20 s) is the larger part.
 
+- **`--auto` weighs a draft and a card's device cache on whole requests, prompt included.** A draft
+  computes every prompt again in a narrower context of its own, and a card's expert cache computes a
+  wide pass from the host's experts, so either can decode faster and serve a request slower: on a
+  rented pair of 16 GB cards the model's own head took Qwen3.6-35B's decode from 83 to 107 tok/s and a
+  4612-token prompt from 3208 to 1390 tok/s, and on one 16 GB card the cache decoded 52 tok/s against
+  the fitter's 56.8 and computed that prompt at 1252 against 1896. Every load now records the prompt
+  rate of the draft side it ran (`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`, beside
+  the device tier's), and the draft, the card's device tier and the shared-memory cache are settled on
+  a request of the machine's own mix (`request_costs` in `bmoe/serving_side.h`, one rule for all three).
+  A side whose prompt is untimed serves one load to time it, only where its decode alone could still
+  win. A drafting load's served rate now counts the draft's own passes, which had kept the head at
+  153 tok/s where it served 107.
+
 ## [0.51.1] - 2026-12-01
 
 ### Added

@@ -850,9 +850,10 @@ flowchart TD
   (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement.
 - Where both sides served prompts here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`), each
   side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
-  this machine's requests bring with each (`request_mix`) at its prompt rate. Where only the cache's
-  prompt is timed and the requests here brought prompts, the stream serves (and is timed) so its
-  prompt is timed too.
+  this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
+  `bmoe/serving_side.h`). Where only the cache's prompt is timed, the requests here brought prompts
+  and the stream's decode alone could still stay, the stream serves (and is timed) so its prompt is
+  timed too.
 - The device wins past the stream by `min_backend_win` once a side is measured, and on two prices alone
   the faster price wins → every layer on it, the experts
   overridden to the host, the stream's cache becomes `device_cache_mb`, `device_cache_fill_lanes` =
@@ -949,9 +950,14 @@ flowchart TD
 - condition: `if (fitter_wins) {`
 - Each side's rate is the measured tps where one exists, else the price. The cache is the side in
   force and the fitter's placement the challenger (`challenger_wins`, `bmoe/serving_side.h`).
+- Each side is a request's time (`request_costs`): its decode, and where both sides served prompts
+  here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`) the prompt tokens this machine's
+  requests bring per decoded token (`request_mix`) at its prompt rate.
 - Device cache lost to failures (2 or more), the fitter's placement not → off.
-- The fitter's own placement 10% faster → off. With no measured tps for it,
+- The fitter's own placement serves a request 10% faster → off. With no measured tps for it,
   `trial.device_tier = 0` times it on this load.
+- The cache's prompt timed, the fitter's not, the requests here brought prompts, and the fitter's
+  decode alone could win → off for this load, which times the fitter's prompt.
 - Both lost → the cache stands.
 - Otherwise → the cache is armed. With no measured tps for it, `trial.device_tier = 1`.
 
@@ -1332,8 +1338,13 @@ flowchart TD
 - Every draft failed to open twice → off.
 - A draft not timed → this load arms it (`spec = mtp` or `drafter`, `trial.spec_side` 1 or 2) and
   times it: one draft a load, the head first.
-- Every draft timed and the decode without one too → the fastest draft only where it decodes faster
-  than none by `PlannerPolicy::min_draft_win` (10%); otherwise off.
+- Every draft timed and the decode without one too → each side is a request's time (`request_costs`):
+  its decode, and where every draft and the decode without one served prompts here
+  (`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`) the prompt tokens this machine's
+  requests bring per decoded token (`request_mix`). The fastest draft only where it serves a request
+  faster than none by `PlannerPolicy::min_draft_win` (10%); otherwise off.
+- One of the two's prompt timed, the other's not, the requests here brought prompts, and the untimed
+  side's decode alone could win → that side serves this load, which times its prompt.
 - Every draft timed, not the decode without one → `trial.spec_side = 0`, unless loads without a draft
   failed twice (→ the fastest draft).
 

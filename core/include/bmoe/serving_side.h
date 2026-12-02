@@ -1,17 +1,20 @@
-// Which of two processors serves this machine's requests sooner, from each one's own timing of a model.
+// Which side of a decision fixed at load serves this machine's requests sooner, from each side's own
+// timing of a model.
 //
-// A model held whole on a device that shares the host's memory can run there or on the cores, and the
-// question has one answer only for a given request: its decoded tokens at each side's one-token rate,
-// and its prompt at each side's rate as wide as a prompt is computed. The two rates do not move
+// A decision fixed at load (where a model runs, whether a device holds a cache of experts, whether a
+// model drafts) has one answer only for a given request: its decoded tokens at each side's one-token
+// rate, and its prompt at each side's rate as wide as a prompt is computed. The two rates do not move
 // together: a processor with wide parallel units is slow one token at a time and fast on a wide graph,
-// and the cores are the other way round, so neither rate alone ranks the sides.
+// and the cores are the other way round; a draft speeds the decode and computes every prompt again in a
+// context of its own; a device expert cache speeds the decode and reads the experts a wide pass needs
+// from the host. So neither rate alone ranks two sides.
 //
 // One rule, used by the load that times both sides of a model (engine/device_answer.h) and by every
-// plan made afterwards on what that load recorded (planner.cpp, choose_shared_device). Two rules over
-// two instruments gave opposite answers on the same machine: the load sent a model to the cores and
-// the next plan sent it back.
+// plan made afterwards on what the loads recorded (planner.cpp). Two rules over two instruments gave
+// opposite answers on the same machine: the load sent a model to the cores and the next plan sent it
+// back.
 //
-// Pure policy: no backend, device, architecture or quantization appears here.
+// Pure policy: no backend, device, architecture, model or quantization appears here.
 #pragma once
 
 namespace bmoe {
@@ -22,9 +25,28 @@ struct SideRates {
     double prompt_tps = 0.0; // a prompt's tokens, computed as wide as a prompt is
 };
 
-// A request's cost on each side, per decoded token: that token, plus the `prompt_per_token` prompt
-// tokens a request brings with each decoded one. The prompt is weighed only where both sides have a
-// prompt rate and the request has a prompt; otherwise the decode alone decides.
+// The seconds a side takes per decoded token of a request: that token, plus the `prompt_per_token` prompt
+// tokens a request brings with each decoded one where `with_prompt` and the side has a prompt rate. 0
+// without a decode rate.
+double request_seconds(const SideRates & side, double prompt_per_token, bool with_prompt);
+
+// Two sides' costs on one request, per decoded token, as challenger_wins weighs them. The prompt is part
+// of both only where both sides have a prompt rate and the request brings a prompt; otherwise the decode
+// alone is. Where exactly one side's prompt rate is known and the request brings a prompt, the decode's
+// verdict may be the wrong one, and only that other side's load can time its prompt: `prompt_untimed`
+// names it, and only where serving it once could change the verdict, that is where its decode alone,
+// its prompt costing nothing, would still win. A side that loses on its decode alone loses whatever its
+// prompt costs, and is never served to find out.
+struct RequestCosts {
+    bool prompts = false;
+    double in_force_s = 0.0, challenger_s = 0.0; // 0 for a side without a decode rate
+    enum class Untimed { none, in_force, challenger };
+    Untimed prompt_untimed = Untimed::none;
+};
+RequestCosts
+request_costs(const SideRates & in_force, const SideRates & challenger, double prompt_per_token, double margin);
+
+// A request's cost on each side, per decoded token, weighed by request_costs and challenger_wins.
 struct SideWeighing {
     bool weighed = false;      // both sides had a decode rate
     bool cores_sooner = false; // the cores serve a request faster than the device by the margin

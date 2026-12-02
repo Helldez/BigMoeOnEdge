@@ -90,12 +90,12 @@ constexpr LoadSide k_load_sides[] = {
      "no_shared_device"},
     {&KnobTrialConfig::staging_side, 1, &MK::staging_tps, "staging_tps", nullptr, nullptr, nullptr, nullptr},
     {&KnobTrialConfig::staging_side, 0, &MK::no_staging_tps, "no_staging_tps", nullptr, nullptr, nullptr, nullptr},
-    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_head, &MK::spec_tps, "spec_tps", nullptr, nullptr,
-     &MK::spec_unviable, "spec"},
-    {&KnobTrialConfig::spec_side, 0, &MK::no_spec_tps, "no_spec_tps", nullptr, nullptr, &MK::no_spec_unviable,
-     "no_spec"},
-    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_drafter, &MK::drafter_tps, "drafter_tps", nullptr, nullptr,
-     &MK::drafter_unviable, "drafter"},
+    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_head, &MK::spec_tps, "spec_tps", &MK::spec_prompt_tps,
+     "spec_prompt_tps", &MK::spec_unviable, "spec"},
+    {&KnobTrialConfig::spec_side, 0, &MK::no_spec_tps, "no_spec_tps", &MK::no_spec_prompt_tps, "no_spec_prompt_tps",
+     &MK::no_spec_unviable, "no_spec"},
+    {&KnobTrialConfig::spec_side, KnobTrialConfig::spec_side_drafter, &MK::drafter_tps, "drafter_tps",
+     &MK::drafter_prompt_tps, "drafter_prompt_tps", &MK::drafter_unviable, "drafter"},
 };
 
 // The side `trial` names: the first decision in the table's order that the trial names, and of its
@@ -629,6 +629,12 @@ void record_side_rate(const KnobTrialConfig & trial, double tokens_per_second, M
     // A rate measured clears the side's failed opens, and the room a failed device reported with them.
     if (side->unviable) rec.*side->unviable = 0;
     if (side->unviable == &MK::shared_device_unviable) rec.shared_device_unviable_free_mib = 0;
+}
+
+void record_prompt_rate(const KnobTrialConfig & served, double prompt_tps, MeasuredKnobs & rec) {
+    if (!(prompt_tps > 0.0)) return;
+    for (const LoadSide & s : k_load_sides)
+        if (s.prompt && served.*s.decision >= 0 && served.*s.decision == s.value) rec.*s.prompt = prompt_tps;
 }
 
 void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec) {

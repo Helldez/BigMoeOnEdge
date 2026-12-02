@@ -91,7 +91,8 @@ struct MeasuredKnobs {
     double warm_s = 0.0;
     // Whether a model held whole drafts with its own MTP block, decided across loads (planner.cpp,
     // choose_spec): the decode rate with the head drafting and without, in tokens per second as a
-    // person reads them (accepted tokens over the time spent), 0 when that side was not measured. The
+    // person reads them (accepted tokens over the time spent, the draft's own passes included), 0 when
+    // that side was not measured. The
     // draft context is created with the target's, so the two cannot alternate within an answer. Its
     // sign is the machine's: the head paid 18% on a 24 GB card with the model resident and 40% split
     // between a card and the host, and lost on a 16 GB laptop where the model streamed, because a
@@ -102,6 +103,15 @@ struct MeasuredKnobs {
     // the same no_spec_tps: a third side of the same decision. On a rented 24 GB card a block-diffusion
     // drafter at a draft of 5 took Qwen3.8-Flash-Next from 66 to 110-114 tok/s on code.
     double drafter_tps = 0.0;
+    // The prompt rate with each of those three in force (the head, the draft model, none), over the
+    // prompts a load served as wide as a device computes one, 0 when that side served none. Every load
+    // records the side it ran, timed or not (record_prompt_rate). A draft computes every prompt again in
+    // a context of its own, narrower than the target's, so the decode alone does not rank the sides for a
+    // request: on a rented pair of 16 GB cards holding Qwen3.6-35B whole the head took the decode from 83
+    // to 107 tok/s and a 4612-token prompt from 3208 to 1390 tok/s (planner.cpp, choose_spec).
+    double spec_prompt_tps = 0.0;
+    double drafter_prompt_tps = 0.0;
+    double no_spec_prompt_tps = 0.0;
     // What each draft's timed load accepted: the share of drafted tokens the model confirmed
     // (mtp_accepted over mtp_drafted) and the width it drafted at, 0 where unmeasured. The plan prices
     // a draft's other widths from it (draft pricing), and arms a measured draft at the width it was
@@ -344,6 +354,11 @@ void record_side_rate(const KnobTrialConfig & trial,
                       double tokens_per_second,
                       MeasuredKnobs & rec,
                       bool drafted = false);
+// A load's prompt rate, over the prompts it served as wide as a device computes one, put under the side
+// of each decision `served` names that keeps a prompt rate: `served` names the sides the load ran, in a
+// trial's terms, whether or not it timed any (its decode is timed against a switch, a prompt never is).
+// Nothing for a rate that is not positive.
+void record_prompt_rate(const KnobTrialConfig & served, double prompt_tps, MeasuredKnobs & rec);
 // A draft side's acceptance (the share of drafted tokens confirmed) and the width it drafted at, beside
 // its rate: what the plan prices that draft's other widths from. Nothing for a side without a draft.
 void record_side_accept(const KnobTrialConfig & trial, double accepted_share, int draft, MeasuredKnobs & rec);
