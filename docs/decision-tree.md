@@ -579,6 +579,7 @@ flowchart TD
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_layout_narrow["<b>plan.layout.narrow</b><br/>Re-place at the narrower width the plan chose"]
     plan_layout_whole["<b>plan.layout.whole</b><br/>Narrow the graph until the whole model fits the device"]
+    plan_layout_draft["<b>plan.layout.draft</b><br/>Place again with the draft the rules armed"]
     plan_give_way["<b>plan.give-way</b><br/>Shrink checkpoints, then context, until the cache holds one token cycle"]
     plan_give_way_checkpoints["<b>plan.give-way.checkpoints</b><br/>Halve the context checkpoints"]
     plan_give_way_ctx["<b>plan.give-way.ctx</b><br/>Halve the context"]
@@ -653,7 +654,8 @@ flowchart TD
     plan_facts_storage -.-> plan_facts_backends
     plan_facts_backends -.-> plan_layout_narrow
     plan_layout_narrow -.-> plan_layout_whole
-    plan_layout_whole -.-> plan_give_way
+    plan_layout_whole -.-> plan_layout_draft
+    plan_layout_draft -.-> plan_give_way
     plan_give_way -.-> plan_prior_curve
     plan_prior_curve -.-> plan_backends
     plan_backends -.-> plan_held_whole
@@ -783,6 +785,17 @@ flowchart TD
   `max(512, image floor)`.
 - The first width where every layer fits → re-plan there, with `ubatch` Measured.
 - No progress, or no fit → the first plan.
+
+#### `plan.layout.draft` — Place again with the draft the rules armed
+- parent: —
+- code: `core/src/plan/auto_plan.cpp` · `plan_layout`
+- condition: `if (!cfg.spec.enabled() && plan.config.spec.enabled() && placement.fitted) {`
+- The rules armed a draft (`plan.spec`) on a placement the fitter made without it. The fitter is asked
+  again with the draft armed, as for a draft typed for the run, so its block, its context and the
+  target's hidden rows it reads have room on every device and are charged wherever the memory is.
+- fitted → `plan_run` again on that placement; the draft, its decisions and the first plan's trial are
+  carried over.
+- not fitted → no draft: `spec` none, the trial's draft side cleared.
 
 #### `plan.give-way` — Shrink checkpoints, then context, until the cache holds one token cycle
 - parent: —

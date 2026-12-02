@@ -8,6 +8,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- **A draft `--auto` arms is placed with room for it, on every machine.** The rules decide the draft
+  after the fitter placed the model without it, and only a card's device expert cache gave it room;
+  beside a model held whole on a card, or in memory a device shares with the host, its block, its
+  context and the rows of the target's hidden states it reads were in no figure the plan was made
+  from. The plan is now placed again with the draft armed, as a draft typed for the run is
+  (`plan.layout.draft`), so the fitter gives it room and the rules charge it wherever the memory is;
+  a draft the fitter cannot place beside the model is not armed. Where the fitter placed the model
+  with its own MTP head, the head's block is no longer charged a second time out of a device cache.
 - **A card with a device expert cache no longer aborts on a long prompt when `--auto` drafts with the
   model's own MTP head.** The plan priced the head at the tensors that mark it (`nextn.*`, 8 MiB for
   Qwen3.6-35B) where llama.cpp loads its whole block, attention and experts, beside the target (~575
