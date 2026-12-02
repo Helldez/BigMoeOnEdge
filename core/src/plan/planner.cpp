@@ -882,7 +882,11 @@ std::vector<DraftOption> draft_options(const ModelProfile & m) {
 uint64_t draft_device_bytes(
     const RunConfig & c, const ModelProfile & m, const Placement & pl, int draft, uint64_t file_weights) {
     if (!c.spec.uses_driver()) return 0;
-    const uint64_t weights = c.spec.head_in_model() ? m.mtp_block_bytes : file_weights;
+    // A head inside the model is the target's own load: where the fitter placed the target with it
+    // (Placement::fitted_with_draft) its block is already in the placement's device bytes, and charging it
+    // again would take it twice out of a device expert cache.
+    const uint64_t weights =
+        c.spec.head_in_model() ? (pl.fitted_with_draft ? (uint64_t) 0 : m.mtp_block_bytes) : file_weights;
     if (m.draft_context_bytes > 0) return weights + m.draft_context_bytes;
     const uint32_t width = (uint32_t) std::max(1 + std::max(0, draft), SpecConfig::draft_context_ubatch);
     const uint64_t blocks = c.spec.is_drafter() ? std::max<uint32_t>(1, m.drafter.n_block) : 1;
