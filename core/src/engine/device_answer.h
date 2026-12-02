@@ -97,6 +97,9 @@ struct DeviceAnswer {
     // or where that side's timed decode failed. The comparison is the model's own, on the memory, the
     // kernels and the threads the session will serve with, which no probe of a part of a model is.
     double device_token_s = 0.0, host_token_s = 0.0;
+    // The check could not run because the reference failed (opened or decoded), not the device: the
+    // device's side says nothing against it.
+    bool reference_failed = false;
     int prompt_width = 0, prompt_steps = 0;
     double device_prompt_s = 0.0, host_prompt_s = 0.0;
 };
@@ -116,24 +119,43 @@ struct AnswerWeighing {
 };
 AnswerWeighing weigh_answer_sides(const DeviceAnswer & a, double prompt_per_token, double margin);
 
-// How the reference is opened: the same file with no layer on any device, loaded the way the session
-// loads (mapped, no repack: hard rule 2), which only the session knows how to spell. The check owns
-// what `load_model` returns and frees it before it returns. The cache types are the placement's, so
-// the two sides differ in where they compute and in nothing else.
+// The reference the placement is compared with: the side that would serve this model instead of the
+// device (RunConfig::fallback, else the same configuration on the cores), opened the way that side
+// serves it, which only the session knows how to spell. `open` returns a context over it that takes
+// graphs `width` tokens wide and holds `n_ctx` tokens, opening the reference on first use and making
+// it again where a wider graph is asked for than the one it has (a context's compute buffers grow
+// with its width, beside the placement's, so it is only as wide as the check has reached); the
+// reference owns what it returns, and a later call may free what an earlier one returned. nullptr
+// where it cannot be opened. `close` frees everything it opened; the check calls it before it returns.
 struct AnswerReference {
-    std::function<llama_model *()> load_model;
-    ggml_type type_k = GGML_TYPE_F16;
-    ggml_type type_v = GGML_TYPE_F16;
-    int n_threads = 1;
-    int n_threads_batch = 1;
+    std::function<llama_context *(int n_ctx, int width)> open;
+    std::function<void()> close;
+    // Widening this reference reopens all of it (a streamed reference is a whole session), so the
+    // check opens it once as wide as the prompt climb may reach instead of at each width.
+    bool open_widest_first = false;
 };
+
+// A reference held on the cores: the same file loaded with no layer on any device (`load_model`,
+// which the check owns once it returns a model), and contexts made on it with the placement's cache
+// types and threads, so the two sides differ in where they compute and in nothing else.
+AnswerReference held_answer_reference(
+    std::function<llama_model *()> load_model, ggml_type type_k, ggml_type type_v, int n_threads, int n_threads_batch);
 
 // Compare `placed` (a context over a model with layers on devices) with the reference. Leaves
 // `placed` with an empty memory and nothing of the reference alive. `test_differs`
 // (KnobTrialConfig::test_answer_differs) shifts the placement's rows by one token before comparing.
 // `timed`: also time each side (DeviceAnswer::device_token_s and the rest), once its answers matched.
-DeviceAnswer
-check_device_answer(llama_context * placed, const AnswerReference & ref, bool test_differs, bool timed = false);
+DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, bool test_differs, bool timed = false);
+
+// The configuration a streamed reference is opened with: `host` (the configuration that would serve
+// instead of the device) as it reads and computes the model, and nothing of it that would outlive
+// the check or take memory the placement holds. The check is a few graphs on a context `n_ctx` tokens
+// long and `width` wide, so the reference keeps no expert cache (its graphs read each other's experts
+// too seldom for one to pay) and leaves its dense weights mapped (read where the graph asks, in pages
+// the system may take back), and it opens no draft, projector, prefill device or trial, has no other
+// part to fall back to, and holds the placement's cache types, so the two sides differ in where they
+// compute and in nothing else.
+SessionConfig answer_reference_config(SessionConfig host, int n_ctx, int width, KvCacheType type_k, KvCacheType type_v);
 
 // The configuration a session reopens with where a device's answers were not confirmed: the same one,
 // with no layer on any device and no device in the room, and the load's timed side (if the device was
