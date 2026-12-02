@@ -189,6 +189,20 @@ bmoe drives them through `RunConfig::moe.device_cache_fill_lanes`, `device_cache
 `device_cache_lend` and `device_cache_warm`, and fills misses from the file with
 `core/src/moe/cache_fill.cpp`. Sunset: dropped with the branch if the levers do not earn a place.
 
+## 3d. A model larger than memory is not prefetched whole
+
+The model loader asks the kernel to read every file it maps without lazy ranges ahead of use (a
+whole-file `WILLNEED`). For a model larger than the memory that read fills the page cache with pages
+that are dropped before they are used, and the load waits for it: on a phone with 22.9 GiB of RAM a
+larger model was ready after 46 s instead of 10-14 s, reading ~66 GiB instead of 8-11, and lmkd killed
+the server; on a 16 GB Mac the same whole-file advice cost ~90 s against 3-5 s without it
+(#627, #777). The fork commit (by @intel00000, brought by @pt7777, `Helldez/llama.cpp#3`) adds the
+files' sizes before prefetching and skips the prefetch where they exceed the free memory the CPU
+backend device reports, with an INFO line; a model that fits is prefetched as before. One rule for
+every platform: the free memory is the backend's own query, no `#ifdef`, no environment variable. On
+Linux, Android and macOS that query reports all RAM as free, so the check sees a model larger than the
+RAM, not memory other processes hold. Sunset: dropped at the bump where upstream checks the size itself.
+
 ## The chat glue: llama.cpp `common` (not the streaming seam)
 
 Separate from the two streaming hooks above, `session.cpp` links llama.cpp's `common`
@@ -455,7 +469,8 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.51.0`, commit `2daa485`: the
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.52.0`, commit `769a57c`: the
+prefetch skipped for a model larger than memory (section 3d) on `2daa485`, the
 device expert cache and the RPC commits (section 3c) on `bmoe/expert-ready-hook-2511`, commit `d66b31e`: the Hexagon weight-writes commit (section 3b) on
 `bbb9df2`, the expert-ready-hook commit (section 3), in the variant that also answers the CPU registry's `get_proc_address` so a build that
 loads the CPU backend as a module reaches it, on top of upstream `ggml-org/llama.cpp` commit

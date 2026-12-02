@@ -8,6 +8,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- **A model larger than the memory loads without first reading the whole file** (#777). llama.cpp's
+  loader prefetched every file it maps whole (`WILLNEED`), which for a model larger than the RAM read
+  pages that were dropped before use and held the load back: on a phone with 22.9 GiB a larger model
+  was ready after 46 s instead of 10-14 s and the server was killed by the low-memory killer, and on a
+  16 GB Mac the same advice cost ~90 s against 3-5 s (#627). The pinned fork branch now skips that
+  prefetch where the files exceed the free memory the CPU backend reports, and logs it; a model that
+  fits loads as before. By @intel00000 and @pt7777 (`Helldez/llama.cpp#3`)
+  ([seam.md](docs/seam.md)).
 - **A draft `--auto` arms is placed with room for it, on every machine.** The rules decide the draft
   after the fitter placed the model without it, and only a card's device expert cache gave it room;
   beside a model held whole on a card, or in memory a device shares with the host, its block, its
