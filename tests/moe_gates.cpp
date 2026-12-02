@@ -125,6 +125,7 @@
 #include "bmoe/session.h"
 #include "gguf_offsets.h"
 #include "platform_io.h"
+#include "tensor_names.h"
 
 #include "ggml-backend.h"
 #include "gguf.h"
@@ -135,6 +136,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <set>
 #include <limits>
 #include <string>
 #include <thread>
@@ -3007,6 +3009,29 @@ int main(int argc, char ** argv) {
         const std::string rpc = loopback_rpc_device(); // registered once per process; "" without RPC
         HardwareProfile hw = probe_hardware(model.c_str());
         const ModelProfile mp = probe_model(model.c_str());
+        // A model with an MTP head: what drafting with it loads is its whole block, every tensor of it,
+        // read from the file, not only the tensors that mark it.
+        if (mp.has_mtp) {
+            const GgufOffsets off = read_gguf_offsets(model.c_str());
+            std::set<int> heads;
+            for (const auto & kv : off.size_by_name)
+                if (tensor_names::is_mtp_tensor(kv.first.c_str()))
+                    heads.insert(tensor_names::block_layer(kv.first.c_str()));
+            uint64_t block = 0, marks = 0;
+            for (const auto & kv : off.size_by_name) {
+                if (heads.count(tensor_names::block_layer(kv.first.c_str()))) block += kv.second;
+                if (tensor_names::is_mtp_tensor(kv.first.c_str())) marks += kv.second;
+            }
+            if (mp.mtp_block_bytes != block || block <= marks) {
+                std::printf("[FAIL] G26 MTP head bytes: %llu, its block holds %llu (%llu in its marked tensors)\n",
+                            (unsigned long long) mp.mtp_block_bytes, (unsigned long long) block,
+                            (unsigned long long) marks);
+                ++fails;
+            } else {
+                std::printf("[PASS] G26 MTP head bytes are its whole block (%llu, %llu marked)\n",
+                            (unsigned long long) block, (unsigned long long) marks);
+            }
+        }
         {
             // Each block's dense bytes, by llama.cpp's layer index: one per layer, the largest the one
             // the bound reads (a plan that moves layers between devices charges these).
