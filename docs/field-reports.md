@@ -39,7 +39,7 @@ dozens of `the ... MiB device expert cache did not fit beside the context`, the 
   Windows device memory counts against the commit limit too; on the reporter's machine this is not
   yet confirmed.
 
-**Fix.** In the release after 0.51.2: the copy goes to the card that computes, is made only where it
+**Fix.** In the release after 0.51.2: the plan sees each card once, so the copy goes to the card that computes; it is made only where it
 leaves the commit limit room for the device cache and the run, and a refusal of the host's lets go
 of the copy and narrows the graph instead of shrinking the cache. Waiting for the reporter's run.
 

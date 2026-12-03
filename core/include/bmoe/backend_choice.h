@@ -25,6 +25,10 @@ struct BackendChoice {
     // The devices left out, and one line per card on why: the rates compared.
     std::vector<std::string> left_out;
     std::vector<std::string> why;
+    // Every backend of a card that does not drive it: the ones left out above, and, where the first
+    // registered holds, the others, which llama.cpp skips on its own. The planner's rules see none of
+    // them (one_backend_per_card).
+    std::vector<std::string> second;
 };
 
 // The rate a backend is compared on: its rate on this model's own expert block where the real-layer
@@ -32,15 +36,12 @@ struct BackendChoice {
 // same kind of figure; a card where they differ in kind keeps the first.
 BackendChoice choose_backends(const HardwareProfile & hw, double min_win);
 
-// `hw` without the devices `choice` left out.
-HardwareProfile without_left_out(const HardwareProfile & hw, const BackendChoice & choice);
-
-// Whether `d` is a second backend's view of a card a device listed before it in `hw` already drives
-// (the same ComputeDevice::physical_id): llama.cpp keeps the first device registered for a card and
-// skips the others, so `d` never runs. choose_backends leaves such a device in where the first
-// backend wins; a rule that picks ONE device must not pick it (#806: a Vulkan view of a CUDA card was
-// named for the experts' host copy, which the CUDA run then uploaded from as ordinary memory).
-bool drives_a_listed_card(const HardwareProfile & hw, const ComputeDevice & d);
+// `hw` with one device per card: the backends `choice` left out dropped, as they are from the devices
+// handed to llama.cpp, and the others that do not drive their card (the first registered holds)
+// moved from `devices` to `other_backends`. Every rule weighs the device that will run: with the second backend
+// in, a CUDA card's Vulkan view was named for the experts' host copy, the card's memory counted twice,
+// and the rules that ask for one card with memory of its own did not run at all (#806).
+HardwareProfile one_backend_per_card(const HardwareProfile & hw, const BackendChoice & choice);
 
 // The devices of `listed` the capacity fitter is asked of. A device whose memory is the host's adds
 // no capacity, yet the fitter counts its free memory as a pool of its own and puts layers there, and
