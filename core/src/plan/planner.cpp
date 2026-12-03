@@ -671,8 +671,7 @@ const ComputeDevice * device_tier_device(const Planning & s, std::string & why) 
     const ComputeDevice * worst = nullptr;
     for (const ComputeDevice & d : s.hw.devices) {
         if (d.is_cpu || d.usable == Tri::No) continue;
-        if (!d.has_own_memory()) continue;           // a shared pool has no second tier to fill
-        if (drives_a_listed_card(s.hw, d)) continue; // a card's second backend never runs (backend_choice.h)
+        if (!d.has_own_memory()) continue; // a shared pool has no second tier to fill
         if (d.runs_expert_op != Tri::Yes) {
             why = d.name + (d.runs_expert_op == Tri::No
                                 ? " does not execute this model's expert matmul on its own layout"
@@ -3133,7 +3132,15 @@ struct PrefillSurvey {
 
 PrefillSurvey survey_prefill(const HardwareProfile & hw, const MeasuredKnobs & knobs) {
     PrefillSurvey v;
-    for (const ComputeDevice & d : hw.devices) {
+    // A card's other backends too: a prefill device is handed to llama.cpp by name, and runs on the
+    // backend named, whichever one drives the card's layers.
+    std::vector<const ComputeDevice *> all;
+    for (const ComputeDevice & d : hw.devices)
+        all.push_back(&d);
+    for (const ComputeDevice & d : hw.other_backends)
+        all.push_back(&d);
+    for (const ComputeDevice * dp : all) {
+        const ComputeDevice & d = *dp;
         if (d.is_cpu) continue;
         ++v.n_accel;
         if (d.usable == Tri::No) { // it did not survive being probed: nothing to weigh
@@ -3448,8 +3455,9 @@ Allocation plan_prefill(Planning & s, AllocationInputs & ai) {
         // find that device's facts and for nothing else; one the profile does not know is charged
         // as if it shared the pool, which is the safe reading.
         const ComputeDevice * dev = nullptr;
-        for (const ComputeDevice & d : hw.devices)
-            if (!d.is_cpu && d.name == p.config.prefill.device) dev = &d;
+        for (const auto * list : {&hw.devices, &hw.other_backends})
+            for (const ComputeDevice & d : *list)
+                if (!d.is_cpu && d.name == p.config.prefill.device) dev = &d;
         charge_prefill(s, dev, ai, p.config.prefill.slots, p.config.prefill.slots_on_demand);
         Allocation alloc = allocate(hw, s.host_model, ai, s.pol);
         s.note("prefill-device", p.config.prefill.device, Source::Operator,
@@ -5952,13 +5960,18 @@ Plan plan_run(const RunConfig & base,
               const PlannerPolicy & pol) {
     Plan p = plan_run_placed(base, hw, model, projected, req, pol);
     cap_failed_width(p, model, req);
+    // The rules after the placement weigh one device per card too, as plan_run_placed's did.
+    const HardwareProfile one_per_card =
+        req.is_pinned("device-list") || req.is_pinned("devices")
+            ? hw
+            : one_backend_per_card(hw, choose_backends(hw, (double) pol.min_backend_win));
     // A rule after the staging one may have started a trial of its own: one side is timed per load, and
     // the copy's then waits for a load that times nothing else.
     KnobTrialConfig & t = p.config.trial;
     if (t.staging_side >= 0 && (t.device_tier >= 0 || t.width_side >= 0 || t.shared_device_side >= 0))
         t.staging_side = -1;
-    choose_cache_warm(p, hw, model, req, pol);
-    choose_spec(p, base, hw, model, projected, req, pol);
+    choose_cache_warm(p, one_per_card, model, req, pol);
+    choose_spec(p, base, one_per_card, model, projected, req, pol);
     choose_record_unstreamed(p, model, req);
     return p;
 }
@@ -5986,8 +5999,10 @@ Plan plan_run_placed(const RunConfig & base,
     if (req.is_pinned("device-list") || req.is_pinned("devices"))
         return plan_from(base, hw, model, projected, req, pol, nullptr);
     const BackendChoice choice = choose_backends(hw, (double) pol.min_backend_win);
-    if (choice.left_out.empty()) return plan_from(base, hw, model, projected, req, pol, nullptr);
-    Plan p = plan_from(base, without_left_out(hw, choice), model, projected, req, pol, nullptr);
+    // Every rule sees one device per card, whichever backend drives it (#806).
+    if (choice.left_out.empty())
+        return plan_from(base, one_backend_per_card(hw, choice), model, projected, req, pol, nullptr);
+    Plan p = plan_from(base, one_backend_per_card(hw, choice), model, projected, req, pol, nullptr);
     p.config.device_list = choice.keep;
     Decision d;
     d.knob = "device-list";

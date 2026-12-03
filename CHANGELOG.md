@@ -12,9 +12,13 @@ Semantic Versioning.
   Windows laptop with a 12 GB card and 32 GB of RAM, a 128K context ended with ~500 MiB free after
   ~40 retries that cut the device cache from 5870 MiB to 1 MiB, and the first request failed in the
   CUDA backend. Three changes:
-  - The experts' host copy goes to the card that computes. Where one card shows up as two devices
-    (CUDA and Vulkan, HIP and Vulkan), the plan no longer names the second backend, which llama.cpp
-    never runs (`drives_a_listed_card`, `bmoe/backend_choice.h`).
+  - Every rule of the plan sees a card once. Where one card shows up as two devices (CUDA and
+    Vulkan on NVIDIA, HIP and Vulkan on AMD) and the first registered drives it, the second stayed
+    in the plan's view though llama.cpp never runs it. It was named for the experts' host copy
+    (#759: a Vulkan view of the CUDA card). Two placement rules also skipped any machine like that,
+    because they ask for a single card with memory of its own. The plan now sets those backends
+    apart (`one_backend_per_card`, `bmoe/backend_choice.h`); only the prefill device, which
+    llama.cpp is handed by name, still weighs them.
   - Where the system refuses allocations it cannot commit (Windows, Linux in strict overcommit), the
     copy is made only if it leaves room for the device cache and 1 GiB for the run
     (`pio::mem_commit_left_bytes`). The device cache counts too where the card's memory is measured

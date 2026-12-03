@@ -19,17 +19,21 @@ BackendChoice choose_backends(const HardwareProfile & hw, double min_win) {
         for (size_t k : card)
             done[k] = true;
         if (card.size() < 2) continue;
+        // The one that drives the card: the first registered, unless another measured faster past the
+        // margin on the same kind of figure.
+        size_t best = card.front(); // the one llama.cpp would keep
         // One kind of figure for every backend of the card, or no comparison.
         bool real = true, gemv = true;
         for (size_t k : card) {
             real = real && listed[k]->expert_gibs > 0.0;
             gemv = gemv && listed[k]->memory_bandwidth_gibs > 0.0;
         }
-        if (!real && !gemv) continue;
         const auto rate = [&](size_t k) { return real ? listed[k]->expert_gibs : listed[k]->memory_bandwidth_gibs; };
-        size_t best = card.front(); // the one llama.cpp would keep
+        if (real || gemv)
+            for (size_t k : card)
+                if (rate(k) > rate(best) * (1.0 + min_win)) best = k;
         for (size_t k : card)
-            if (rate(k) > rate(best) * (1.0 + min_win)) best = k;
+            if (k != best) c.second.push_back(listed[k]->name);
         if (best == card.front()) continue;
         std::string line = listed[best]->name + " drives " + listed[i]->physical_id + " at ";
         char num[64];
@@ -50,24 +54,18 @@ BackendChoice choose_backends(const HardwareProfile & hw, double min_win) {
     return c;
 }
 
-HardwareProfile without_left_out(const HardwareProfile & hw, const BackendChoice & choice) {
+HardwareProfile one_backend_per_card(const HardwareProfile & hw, const BackendChoice & choice) {
     HardwareProfile out = hw;
-    out.devices.erase(std::remove_if(out.devices.begin(), out.devices.end(),
-                                     [&](const ComputeDevice & d) {
-                                         return std::find(choice.left_out.begin(), choice.left_out.end(), d.name) !=
-                                                choice.left_out.end();
-                                     }),
-                      out.devices.end());
-    return out;
-}
-
-bool drives_a_listed_card(const HardwareProfile & hw, const ComputeDevice & d) {
-    if (d.physical_id.empty()) return false;
-    for (const ComputeDevice & o : hw.devices) {
-        if (&o == &d) return false;
-        if (!o.is_cpu && o.usable != Tri::No && o.physical_id == d.physical_id) return true;
+    out.devices.clear();
+    const auto in = [](const std::vector<std::string> & names, const std::string & n) {
+        return std::find(names.begin(), names.end(), n) != names.end();
+    };
+    for (const ComputeDevice & d : hw.devices) {
+        // A backend the choice replaced is gone, as it is from the devices handed to llama.cpp.
+        if (in(choice.left_out, d.name)) continue;
+        (in(choice.second, d.name) ? out.other_backends : out.devices).push_back(d);
     }
-    return false;
+    return out;
 }
 
 std::vector<std::string> capacity_devices(const HardwareProfile & hw, const std::vector<std::string> & listed) {
