@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **A greedy request that leaves out the penalties drafts again** (#762). Since 0.51.0 a request's
+  sampling turned speculation off when it could choose a token other than the model's argmax, and a
+  penalty the request did not send was read as set: an empty field compared with its neutral value
+  reads as unequal. So `temperature: 0` without `repeat_penalty`, `frequency_penalty` and
+  `presence_penalty`, which is what most OpenAI-compatible clients send, decoded the whole
+  conversation without the model's own head, a paired drafter or n-gram drafts. A field left out is
+  now off, as it is when the request is sampled.
+
 ## [0.51.2] - 2026-12-02
 
 ### Changed
