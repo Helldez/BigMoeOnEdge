@@ -5,6 +5,7 @@
 #include "../core/src/engine/context_fallback.h"
 
 #include <cstdio>
+#include <functional>
 #include <string>
 
 using namespace bmoe::detail;
@@ -129,6 +130,93 @@ int main() {
         check(said == o.attempts - 1 && cache > 0 && v == 2 && graph == 8,
               "every retry is announced: " + std::to_string(cache) + " cache, " + std::to_string(v) + " V, " +
                   std::to_string(graph) + " graph");
+    }
+
+    // A machine short of HOST memory (#759): the device has the room, the host does not, and a copy
+    // of the experts the session can let go of stands in the way. The device cache must not pay.
+    struct HostMachine {
+        size_t device_bytes = 0;
+        size_t host_bytes = 0;         // what the host can still back
+        size_t host_per_width = 0;     // the graph's host buffers, per token of width
+        size_t copy_bytes = 0;         // the session's copy, while it holds it
+        size_t device_per_width = MiB; // the graph's device buffers, per token of width
+        bool host_short = false;       // the last refusal was the host's
+        bool opens(const ContextAsk & a) {
+            const bool device_ok = a.cache_bytes + (size_t) a.width * device_per_width <= device_bytes;
+            const bool host_ok = copy_bytes + (size_t) a.width * host_per_width <= host_bytes;
+            host_short = device_ok && !host_ok;
+            return device_ok && host_ok;
+        }
+    };
+    const auto run_host = [&](HostMachine & m, bool can_free, int * freed = nullptr) {
+        return open_with_fallbacks(
+            planned, floors, [&](const ContextAsk & a) { return m.opens(a); }, nullptr,
+            [&] { return m.host_short ? ContextRefusal::Host : ContextRefusal::Device; },
+            can_free ? std::function<bool()>([&] {
+                if (freed) ++*freed;
+                const bool had = m.copy_bytes > 0;
+                m.copy_bytes = 0;
+                return had;
+            })
+                     : std::function<bool()>());
+    };
+    // The copy is what is in the way: it goes, and the context opens as planned.
+    {
+        HostMachine m{20000 * MiB, 4000 * MiB, MiB, 9000 * MiB};
+        int freed = 0;
+        const ContextOpened o = run_host(m, true, &freed);
+        check(o.ok && o.ask == planned && o.attempts == 2 && freed == 1,
+              "host short of the copy: the copy goes and the context opens as planned (" + std::to_string(o.attempts) +
+                  " asks)");
+    }
+    // Nothing to let go of: the graph narrows with the cache as planned.
+    {
+        HostMachine m{20000 * MiB, 1200 * MiB, MiB, 0};
+        const ContextOpened o = run_host(m, false);
+        check(o.ok && o.ask.cache_bytes == planned.cache_bytes && o.ask.width == 1024 && o.ask.v_quantized,
+              "host short of graph buffers: the graph narrows and the cache stays as planned (" +
+                  std::to_string(o.ask.width) + " wide, " + std::to_string(o.ask.cache_bytes / MiB) + " MiB)");
+    }
+    // A refusal said to be the host's that nothing on the host fixes goes on as before: the device
+    // remedies still find what opens.
+    {
+        size_t asks = 0;
+        bool first_ask = true;
+        const ContextOpened o = open_with_fallbacks(
+            planned, floors,
+            [&](const ContextAsk & a) {
+                ++asks;
+                return a.cache_bytes + (size_t) a.width * per_width <= 12000 * MiB;
+            },
+            nullptr,
+            [&] {
+                const bool h = first_ask;
+                first_ask = false;
+                return h ? ContextRefusal::Host : ContextRefusal::Device;
+            },
+            [] { return false; });
+        check(o.ok && o.ask.width == 2048 && o.ask.cache_bytes + 2048 * per_width <= 12000 * MiB &&
+                  o.ask.cache_bytes >= 7000 * MiB,
+              "a host guess that was wrong: the cache ladder still finds the size that opens (" +
+                  std::to_string(o.ask.cache_bytes / MiB) + " MiB, " + std::to_string(asks) + " asks)");
+    }
+    // Without a host answer the order is exactly the one before: same asks, same result.
+    {
+        const Machine m{1200 * MiB, per_width, true};
+        int a1 = 0, a2 = 0;
+        const ContextOpened o1 = open_with_fallbacks(planned, floors, [&](const ContextAsk & a) {
+            ++a1;
+            return m.opens(a);
+        });
+        const ContextOpened o2 = open_with_fallbacks(
+            planned, floors,
+            [&](const ContextAsk & a) {
+                ++a2;
+                return m.opens(a);
+            },
+            nullptr, [] { return ContextRefusal::Device; }, [] { return true; });
+        check(o1.ok && o2.ok && o1.ask == o2.ask && a1 == a2,
+              "device refusals: the same asks as without a refusal answer (" + std::to_string(a1) + ")");
     }
     return failures ? 1 : 0;
 }
