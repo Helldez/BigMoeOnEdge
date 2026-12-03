@@ -2282,8 +2282,8 @@ void note_regime(Planning & s) {
                u64s(mib(s.usable)) + " MiB usable, which is the " + u64s(mib(s.holdable)) +
                " MiB this process may hold (" + headroom_name(s.hw.holdable_from) + ") less a " + u64s(mib(s.margin)) +
                " MiB margin (" + overflow_name(s.hw.anon_overflow) + ")");
-    s.vs("model " + size_brief(s.held_all()) + (s.held_all() > s.usable ? " > " : " <= ") + size_brief(s.usable) +
-         " usable");
+    s.vs("the CPU's share " + size_brief(s.held_all()) + (s.held_all() > s.usable ? " > " : " <= ") +
+         size_brief(s.usable) + " usable");
 
     if (s.air_short)
         s.note("residency", "not verified", Source::Derived,
