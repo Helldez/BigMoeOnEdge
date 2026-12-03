@@ -103,6 +103,17 @@ constexpr int k_turn_end_reserve = 8;
 // add_special may put around it. A longer result is reported, and the buffer resized to it.
 constexpr int k_tokenize_slack = 8;
 
+// What a system with a commit limit keeps uncommitted beside what the session allocates to open: a run
+// allocates after it opens (a driver's own buffers, the decode's), and a session that opened with
+// 509 MiB to spare failed its first request (#759).
+constexpr uint64_t k_commit_room_kept = 1ull << 30;
+// The device allocation that asks whether the commit limit pays for device memory: large enough that
+// the answer is not a matter of degree, read at half of it (as the planner's shared-memory probe is).
+constexpr size_t k_commit_probe_bytes = 128ull << 20;
+// A device had the room for an ask where its free memory covered what the ask needs there by this
+// share more (1/16): an allocation is refused short of the last free byte.
+constexpr uint64_t k_device_room_slack_div = 16;
+
 double secs(clock_t_::time_point a, clock_t_::time_point b) {
     return std::chrono::duration<double>(b - a).count();
 }
@@ -353,6 +364,18 @@ struct Session::Impl {
         }
     };
     std::unique_ptr<RegisteredHostMemory> expert_host_registered;
+    // Where each expert tensor pointed before the copy (the file's mapping), so the copy can be let
+    // go of while the session opens: release_expert_host_copy.
+    std::vector<std::pair<ggml_tensor *, void *>> expert_host_mapped;
+    bool release_expert_host_copy(const char * why);
+    // What the device holds for a context without the cache (the first context: its KV and its
+    // graph's buffers), as the drop in its free memory when that context was made; 0 unmeasured.
+    uint64_t context_device_bytes = 0;
+    // The share of a device allocation the system's commit limit also pays for (0..1), measured once
+    // on the device the cache is on; negative until measured. 0 wherever there is no commit limit.
+    double device_commit_charge = -1.0;
+    double commit_charge_of(ggml_backend_dev_t dev);
+    detail::ContextRefusal refusal_after(ggml_backend_dev_t dev, size_t device_free_before, size_t cache_bytes);
     ExpertStreamSource source;
     // Kept per session, not per turn: the reference it measures stalls against is this machine's,
     // and a later turn of a chat is compared with what the earlier ones settled to.
@@ -1665,6 +1688,9 @@ bool Session::Impl::create_contexts(Opening & o) {
                        first.cache_bytes >> 20, (was - first.cache_bytes) >> 20);
         }
     }
+    // What the device had free before the last ask, and the cache it asked for: what refusal_after
+    // reads to tell a refusal of the host's from one of the device's.
+    size_t free_before_ask = 0, cache_asked = 0;
     const detail::ContextOpened opened = detail::open_with_fallbacks(
         first, floors,
         [&](const detail::ContextAsk & a) {
@@ -1674,6 +1700,12 @@ bool Session::Impl::create_contexts(Opening & o) {
             if (device_cache_armed) cparams.moe_cache_size = a.cache_bytes;
             cparams.type_v = a.v_quantized ? v_planned : GGML_TYPE_F16;
             cparams.n_ubatch = a.width;
+            free_before_ask = 0;
+            cache_asked = a.cache_bytes;
+            if (cache_dev) {
+                size_t total_b = 0;
+                ggml_backend_dev_memory(cache_dev, &free_before_ask, &total_b);
+            }
             c = llama_init_from_model(model.get(), cparams);
             draft_refused = false;
             // dt:open.ctx.mtp
@@ -1725,8 +1757,34 @@ bool Session::Impl::create_contexts(Opening & o) {
                            "the context's compute buffers did not fit; retrying with a graph %u tokens wide%s",
                            to.width, beside.c_str());
                 break;
+            case detail::ContextRetry::FreedHost:
+                log_printf(LogLevel::Warn, "retrying the context as planned%s, without the experts' host copy",
+                           beside.c_str());
+                break;
             }
-        });
+        },
+        // Only with the cache armed: what the first context took on the device is then known, and the
+        // experts' copy, the host memory the session can serve without, has been made.
+        // dt:open.ctx.refused-by
+        [&] {
+            if (!device_cache_armed) return detail::ContextRefusal::Device;
+            const detail::ContextRefusal r = refusal_after(cache_dev, free_before_ask, cache_asked);
+            if (r == detail::ContextRefusal::Host)
+                log_printf(LogLevel::Warn,
+                           "the context did not open with %zu MiB free on %s for the %llu MiB it needs there: the "
+                           "host's memory refused it, so the device cache is kept",
+                           free_before_ask >> 20, ggml_backend_dev_name(cache_dev),
+                           (unsigned long long) ((context_device_bytes + cache_asked) >> 20));
+            return r;
+        },
+        [&] { return release_expert_host_copy("the host's memory refused the context beside it"); });
+    // What the device holds for a context without the cache: the yardstick refusal_after reads on the
+    // next creation, the one with the cache.
+    if (opened.ok && !device_cache_armed && cache_dev && trials.pool_base_free > 0) {
+        size_t free_b = 0, total_b = 0;
+        ggml_backend_dev_memory(cache_dev, &free_b, &total_b);
+        if ((int64_t) free_b < trials.pool_base_free) context_device_bytes = (uint64_t) trials.pool_base_free - free_b;
+    }
     // What opened is what this session has, and what it reports and records: the next plan prices
     // a rate against the cache this run held, not the one it asked for.
     if (opened.ok) {
@@ -2200,6 +2258,66 @@ bool Session::Impl::arm_device_cache(Opening & o) {
     return !had_driver || init_draft_driver(o);
 }
 
+// Does the system's commit limit pay for this device's memory? Some drivers keep a backing store in
+// system memory for every device allocation, so it counts against the commit limit while the
+// system's free memory does not move: on Windows (WDDM) a cudaMalloc failed with 7 GB of the card
+// free once the host had committed the rest (#759). Measured once, by allocating on the device and
+// reading the commit left, never assumed from the platform; 0 where there is no commit limit.
+double Session::Impl::commit_charge_of(ggml_backend_dev_t dev) {
+    if (device_commit_charge >= 0.0) return device_commit_charge;
+    device_commit_charge = 0.0;
+    if (!dev) return 0.0;
+    ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
+    const uint64_t before = pio::mem_commit_left_bytes();
+    if (!buft || before == 0) return 0.0;
+    ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(buft, k_commit_probe_bytes);
+    if (!buf) return 0.0;
+    ggml_backend_buffer_clear(buf, 0); // a reservation the driver has not backed yet costs nothing
+    const uint64_t after = pio::mem_commit_left_bytes();
+    ggml_backend_buffer_free(buf);
+    const uint64_t lost = before > after ? before - after : 0;
+    device_commit_charge = lost >= k_commit_probe_bytes / 2 ? 1.0 : 0.0;
+    log_printf(LogLevel::Info, "memory: %.0f MiB on %s took %.0f MiB of what the system can commit%s",
+               (double) k_commit_probe_bytes / 1048576.0, ggml_backend_dev_name(dev), (double) lost / 1048576.0,
+               device_commit_charge > 0.0 ? ": the device's memory counts against the commit limit" : "");
+    return device_commit_charge;
+}
+
+// Which memory refused the ask just made, as far as the session can tell (llama.cpp says only that
+// the context did not open). The host, only where both hold: the system refuses what it cannot
+// commit, and the device had the room the ask needed there before it was made, what the first
+// context took plus the cache. Everywhere else the device, the answer the retries were built for.
+detail::ContextRefusal
+Session::Impl::refusal_after(ggml_backend_dev_t dev, size_t device_free_before, size_t cache_bytes) {
+    using detail::ContextRefusal;
+    if (!dev || context_device_bytes == 0 || device_free_before == 0) return ContextRefusal::Device;
+    if (pio::mem_commit_left_bytes() == 0) return ContextRefusal::Device;
+    const uint64_t need = context_device_bytes + (uint64_t) cache_bytes;
+    return (uint64_t) device_free_before >= need + need / k_device_room_slack_div ? ContextRefusal::Host
+                                                                                  : ContextRefusal::Device;
+}
+
+// Lets go of the experts' host copy while the session opens, where the host refused the context:
+// the expert tensors point at the file's mapping again (its pages read back from the file as they
+// are touched), and the cache uploads from it as it does with no copy. False where there is none.
+bool Session::Impl::release_expert_host_copy(const char * why) {
+    if (expert_host_mapped.empty() || (!expert_host_buf && !expert_host_registered)) return false;
+    size_t bytes = 0;
+    for (const auto & [t, mapped] : expert_host_mapped) {
+        bytes += ggml_nbytes(t);
+        t->data = mapped;
+    }
+    expert_host_mapped.clear();
+    expert_host_buf.reset();
+    expert_host_registered.reset();
+    if (cfg.trial.staging_side == 1) cfg.trial.staging_side = -1;
+    log_printf(LogLevel::Warn,
+               "expert host buffer: the %.0f MiB copy let go of (%s); the cache uploads from the "
+               "file's mapping",
+               (double) bytes / 1048576.0, why);
+    return true;
+}
+
 // The experts a device cache uploads from, copied into a buffer of the device backend's own host
 // type (MoeStreamConfig::expert_host_buffer): the same bytes in the same layout, and the expert
 // tensors pointed at the copy, as the streamer points them at its slots. The device is the one the
@@ -2211,6 +2329,13 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
     const std::vector<LayerExperts> & seen = hook->captured();
     const bool captured_here = std::none_of(seen.begin(), seen.end(), [](const LayerExperts & L) { return L.bound; });
     if (captured_here && !capture_warmup(o)) return false;
+    // No copy made: the cache uploads from the mapping, and a load timing the copy's side does not
+    // time it (it would record the mapping's rate as the copy's).
+    const auto without_copy = [&] {
+        if (captured_here) clear_memory(ctx.get());
+        if (cfg.trial.staging_side == 1) cfg.trial.staging_side = -1;
+        return true;
+    };
     ggml_backend_dev_t dev = ggml_backend_dev_by_name(o.cfg.moe.expert_host_buffer.c_str());
     ggml_backend_buffer_type_t buft = dev ? ggml_backend_dev_host_buffer_type(dev) : nullptr;
     std::vector<ggml_tensor *> experts;
@@ -2223,8 +2348,7 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    !dev    ? "no device of that name"
                    : !buft ? "the device's backend has no host memory of its own"
                            : "no expert tensor was found");
-        if (captured_here) clear_memory(ctx.get());
-        return true;
+        return without_copy();
     }
     const size_t align = ggml_backend_buft_get_alignment(buft);
     size_t total = 0;
@@ -2274,8 +2398,11 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
         }
     };
     const auto point_at = [&](const std::vector<pio::CopySpan> & spans) {
-        for (size_t i = 0; i < experts.size(); ++i)
+        expert_host_mapped.clear();
+        for (size_t i = 0; i < experts.size(); ++i) {
+            expert_host_mapped.emplace_back(experts[i], experts[i]->data);
             experts[i]->data = spans[i].dst;
+        }
     };
     const auto mib = [](size_t b) { return (double) b / (1024.0 * 1024.0); };
 
@@ -2321,8 +2448,28 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    "expert host buffer: %.0f MiB is more than the %.0f MiB the system can give; the cache uploads "
                    "from the file's mapping",
                    mib(total), mib((size_t) room));
-        if (captured_here) clear_memory(ctx.get());
-        return true;
+        return without_copy();
+    }
+    // Where the system refuses what it cannot back (a commit limit), the copy is charged against it
+    // as it is allocated, and so is the device cache the context allocates next, wherever the device's
+    // driver keeps a backing store for its memory (measured: commit_charge_of). On a 32 GB laptop the
+    // 9.7 GB copy left the cache's 5.8 GB and a 1.15 GB host buffer nothing to commit, with 7 GB of the
+    // card free, and the session opened at the edge and crashed on its first request (#759). The
+    // context already open is in what is left; the one made next replaces it.
+    // dt:open.host-buffer.commit
+    if (const uint64_t commit_left = pio::mem_commit_left_bytes()) {
+        const uint64_t cache = (uint64_t) std::max(0, o.cfg.moe.device_cache_mb) << 20;
+        const double charge = commit_charge_of(draft_rows_device(o.cfg));
+        const uint64_t charged = (uint64_t) (charge * (double) cache);
+        const uint64_t need = (uint64_t) total + charged + k_commit_room_kept;
+        if (need > commit_left) {
+            log_printf(LogLevel::Warn,
+                       "expert host buffer: %.0f MiB, with the %.0f MiB the device cache commits beside it and "
+                       "%.0f MiB kept for the run, is more than the %.0f MiB the system can still commit; the "
+                       "cache uploads from the file's mapping",
+                       mib(total), mib((size_t) charged), mib((size_t) k_commit_room_kept), mib((size_t) commit_left));
+            return without_copy();
+        }
     }
     const bool fits = room > 0;
     // Both entry points or neither: memory pinned that could not be unpinned would stay pinned once freed.
@@ -2374,8 +2521,7 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    "expert host buffer: %s could not allocate %.0f MiB; the cache uploads from the "
                    "file's mapping",
                    ggml_backend_buft_name(buft), mib(total));
-        if (captured_here) clear_memory(ctx.get());
-        return true;
+        return without_copy();
     }
     const std::vector<pio::CopySpan> spans = spans_at((uint8_t *) ggml_backend_buffer_get_base(buf));
     copy_handing_back(spans);
