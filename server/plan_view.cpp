@@ -429,6 +429,16 @@ std::string rate_mibs(double mibs) {
     return b;
 }
 
+// A read's size: KiB under a MiB, where the expert slices of most models sit.
+std::string request_text(uint64_t bytes) {
+    char b[48];
+    if (bytes < (1u << 20))
+        std::snprintf(b, sizeof b, "%llu KiB", (unsigned long long) (bytes >> 10));
+    else
+        std::snprintf(b, sizeof b, "%.1f MiB", bytes / 1048576.0);
+    return b;
+}
+
 const char * tri_text(Tri t) {
     return t == Tri::Yes ? "yes" : t == Tri::No ? "no" : "not measured";
 }
@@ -533,11 +543,13 @@ json plan_stage_found(const std::string & step, const AutoPlan & f) {
         }
         for (const RateSample & r : st.rate_curve)
             if (r.mib_per_s > 0)
-                o.add(size_brief(r.request_bytes) + " x " + count_text(r.lanes) + " at once", rate_mibs(r.mib_per_s));
+                o.add(request_text(r.request_bytes) + " reads, " + count_text(r.lanes) + " at once",
+                      rate_mibs(r.mib_per_s));
         if (st.rate_spread > 0) {
             char b[48];
-            std::snprintf(b, sizeof b, "%.0f%%", 100 * st.rate_spread);
-            o.add("Spread between runs", b);
+            // A ratio, fastest repeat over slowest: 1.00 is perfectly repeatable.
+            std::snprintf(b, sizeof b, "fastest %.2fx the slowest", st.rate_spread);
+            o.add("Spread between repeats", b);
         }
     } else if (step == "memory") {
         o.bytes("Memory total", hw.memory_total);
@@ -574,7 +586,21 @@ json plan_stage_found(const std::string & step, const AutoPlan & f) {
         if (p.allocation.seconds_per_token > 0)
             o.add("Decode, as priced", decode_rate_text(1.0 / p.allocation.seconds_per_token) + " tokens/s");
         o.bytes("Cache", p.allocation.cache_bytes);
-        o.add("Decisions", count_text(p.decisions.size()));
+        // Every decision, each with what it chose and why in the planner's own words: the debug view
+        // is for whoever wants the reasoning, so the whole reason, not the brief the Plan page shows.
+        for (const Decision & d : p.decisions) {
+            const json j = decision_json(d);
+            const std::string group = j["group"].get<std::string>();
+            std::string v = j["value_text"].get<std::string>();
+            if (v.empty()) v = j["value"].get<std::string>();
+            if (group == "kept") v = "kept " + v;
+            const std::string why = j["reason"].get<std::string>();
+            if (group == "notes" || v.empty() || v == "kept ")
+                v = why;
+            else if (!why.empty())
+                v += " - " + why;
+            o.add(j["label"].get<std::string>(), v);
+        }
     }
     return o.rows;
 }

@@ -2449,6 +2449,11 @@ static void plan_view_tests() {
         for (const char * step : k_plan_steps)
             all_arrays &= plan_stage_found(step, f).is_array();
         check(all_arrays && plan_stage_found("unknown", f).empty(), "plan stage: every stage answers a list");
+        f.plan.decisions.push_back(Decision{"cache-mb", "2048", Source::Measured, "what the cache is worth"});
+        bool decided = false;
+        for (const json & r : plan_stage_found("rules", f))
+            decided |= r["value"].get<std::string>().find("what the cache is worth") != std::string::npos;
+        check(decided, "plan stage: the decisions stage names each choice and its reason");
     }
 
     // Decisions: who decided, and what.
