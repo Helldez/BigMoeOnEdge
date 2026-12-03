@@ -124,4 +124,14 @@ final class PlanTests: XCTestCase {
         XCTAssertNil(PlanProgress(try JSON(parsing: #"{"step":"done"}"#)))
         XCTAssertNil(PlanProgress(try JSON(parsing: #"{}"#)))
     }
+
+    func testStageEventsCarryWhatTheyFound() throws {
+        let s = try XCTUnwrap(PlanStage(try JSON(parsing:
+            #"{"step":"storage","label":"Storage","index":3,"count":7,"seconds":1.5,"found":[{"label":"Read rate","value":"2.15 GB/s"},{"label":"bad"}]}"#)))
+        XCTAssertEqual(s.label, "Storage")
+        XCTAssertEqual(s.seconds, 1.5)
+        XCTAssertEqual(s.found, [PlanStage.Row(label: "Read rate", value: "2.15 GB/s")])
+        XCTAssertEqual(PlanStage(try JSON(parsing: #"{"step":"rules"}"#))?.found, [])
+        XCTAssertNil(PlanStage(try JSON(parsing: #"{}"#)))
+    }
 }

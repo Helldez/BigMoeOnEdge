@@ -10,6 +10,7 @@ import {
   isModelsResponse,
   isParamSpecList,
   isPlan,
+  isPlanStage,
   isTokenEvent,
 } from './guards';
 
@@ -26,6 +27,8 @@ describe('guards', () => {
     expect(isPlan({ available: true, decisions: [] })).toBe(true);
     expect(isDecideResult({ cancelled: false, best: 0, choice_logp: [-1, null] })).toBe(true);
     expect(isTokenEvent({ step: 1, wall_ms: 3 })).toBe(true);
+    expect(isPlanStage({ step: 'storage', seconds: 1.2, found: [{ label: 'Read rate', value: '3.1 GB/s' }] })).toBe(true);
+    expect(isPlanStage({ step: 'rules' })).toBe(true);
     expect(isHfModelsResponse({ repo: 'a/b', models: [{ name: 'x.gguf', bytes: 1, complete: true, files: [] }] })).toBe(true);
     expect(
       isHfFacts({
@@ -51,6 +54,7 @@ describe('guards', () => {
     expect(isPlan({ available: true })).toBe(false);
     expect(isDecideResult({ cancelled: false, best: '0', choice_logp: [] })).toBe(false);
     expect(isTokenEvent({ step: 1 })).toBe(false);
+    expect(isPlanStage({ step: 'storage', found: [{ label: 'Read rate' }] })).toBe(false);
     expect(isHfModelsResponse({ repo: 'a/b', models: [{ name: 'x.gguf' }] })).toBe(false);
     expect(isHfFacts({ name: 'x.gguf', bytes: 1, model: {}, verdict: { downloadable: true } })).toBe(false);
     expect(isHfAdded({})).toBe(false);

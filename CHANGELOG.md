@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- **The Plan page shows what each stage of a measurement does, for whoever asks** (#813). A button
+  under the progress card, "Show what each stage does", opens a debug view of the probes at work:
+  each stage, as it ends, lists the seconds it took and what it found (the devices and their memory,
+  the model's layers and experts, the bandwidth and per-device rates, the storage read curve, the
+  memory the run may hold, the fitter's placement, the outcome and its priced decode). The choice is
+  remembered, and the list stays after the measurement ends, until the next one. The same on the web
+  UI, Android and iOS. The engine reports each stage's end (`AutoPlanOptions::on_step_done`), the
+  server words the findings once for every UI (`plan_stage_found`) and sends them as a new
+  `plan_stage` event; `plan_progress` is unchanged.
+
 ## [0.51.2] - 2026-12-02
 
 ### Changed

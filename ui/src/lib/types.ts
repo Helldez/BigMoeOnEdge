@@ -182,6 +182,16 @@ export interface PlanProgress {
   count?: number;
 }
 
+/** A measurement's stage as it ended (`plan_stage`): how long it took and what it found, in the server's words. */
+export interface PlanStage {
+  step: string;
+  label?: string;
+  index?: number;
+  count?: number;
+  seconds?: number;
+  found?: { label: string; value: string }[];
+}
+
 export interface Config {
   values: Record<string, ParamValue>;
   user_keys: string[];

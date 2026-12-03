@@ -324,10 +324,13 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
     auto t_step = std::chrono::steady_clock::now();
     const auto took = [&] {
         const auto now = std::chrono::steady_clock::now();
-        if (step > 0 && step <= k_plan_step_count)
-            log_printf(LogLevel::Info, "plan: the %s stage took %.1f s", k_plan_steps[step - 1],
-                       std::chrono::duration<double>(now - t_step).count());
-        t_step = now;
+        if (step > 0 && step <= k_plan_step_count) {
+            const double seconds = std::chrono::duration<double>(now - t_step).count();
+            log_printf(LogLevel::Info, "plan: the %s stage took %.1f s", k_plan_steps[step - 1], seconds);
+            if (opt.on_step_done) opt.on_step_done(k_plan_steps[step - 1], step - 1, seconds, r);
+        }
+        // From after the report, so what a front-end does with it is no stage's time.
+        t_step = std::chrono::steady_clock::now();
     };
     const auto starting = [&] {
         took();

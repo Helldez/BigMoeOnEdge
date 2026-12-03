@@ -2428,6 +2428,29 @@ static void plan_view_tests() {
     check(plan_view(cpu, Plan{})["summary"]["sentence"] == "The model could not be read.",
           "plan view: an unread model says so");
 
+    {
+        // What each stage found, for the debug view: a measured figure as a row in words, an
+        // unmeasured one left out rather than shown as zero, and every stage key answered.
+        AutoPlan f;
+        f.hw.storage.direct_ok = Tri::Yes;
+        f.hw.storage.rate_unmapped_mibs = 2048;
+        const json st = plan_stage_found("storage", f);
+        bool rate = false, mapped = false;
+        for (const json & r : st) {
+            rate |= r["label"] == "Read rate" && r["value"] == "2.15 GB/s";
+            mapped |= r["label"] == "Read rate, mapped file";
+        }
+        check(rate && !mapped, "plan stage: storage names the rate it measured and only that");
+        f.model.ok = false;
+        f.model.error = "no such file";
+        const json mo = plan_stage_found("model", f);
+        check(mo.size() == 1 && mo[0]["value"] == "no such file", "plan stage: an unread model says why");
+        bool all_arrays = true;
+        for (const char * step : k_plan_steps)
+            all_arrays &= plan_stage_found(step, f).is_array();
+        check(all_arrays && plan_stage_found("unknown", f).empty(), "plan stage: every stage answers a list");
+    }
+
     // Decisions: who decided, and what.
     Decision dec{"cache-mb", "2048", Source::Measured, "r"};
     json dj = decision_json(dec);

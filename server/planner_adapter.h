@@ -76,6 +76,9 @@ bool planner_available();
 // starts: its key (bmoe/auto_plan.h, k_plan_steps), its words for a person, its position and how
 // many there are.
 using PlanStepFn = std::function<void(const std::string & step, const std::string & label, int index, int count)>;
+// `on_stage` (nullable) hears each stage as it ends: an object with its key, words, position, count,
+// the seconds it took and `found`, what it measured (plan_stage_found), for a UI's debug view.
+using PlanStageFn = std::function<void(const json & stage)>;
 // `routing` (nullable) is the model's own recorded routing from an earlier load (bmoe/model_records.h):
 // with it the cache is priced on the model's hit curve. `knobs` (nullable) are the knob verdicts kept
 // for the model; with `measure_knobs` the plan arms the first answer to measure what is not measured
@@ -86,7 +89,8 @@ PlanOutcome make_plan(const RunConfig & cfg,
                       const PlanStepFn & on_step = nullptr,
                       const RoutingTrace * routing = nullptr,
                       const std::vector<MeasuredKnobs> * knobs = nullptr,
-                      bool measure_knobs = false);
+                      bool measure_knobs = false,
+                      const PlanStageFn & on_stage = nullptr);
 
 // The child's side of an isolated probe: probe `device` for `model_path`, print its facts after
 // the marker, and return the process's exit code. 3 when there is no such device or no planner.

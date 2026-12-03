@@ -63,6 +63,9 @@ struct PlanView: View {
                 }
             }
             if measuring || engine.planProgress != nil { PlanProgressCard(progress: engine.planProgress) }
+            if measuring || engine.planProgress != nil || !engine.planStages.isEmpty {
+                PlanStagesCard(stages: engine.planStages, running: engine.planProgress)
+            }
             if let p = plan, p.available, engine.config != nil { autoPlan }
             content
         }
@@ -567,6 +570,60 @@ struct PlanProgressCard: View {
         HStack(spacing: 10) {
             Badge(text: state, color: colour).frame(minWidth: 80, alignment: .leading)
             Text(label).font(.ui(15)).foregroundStyle(Palette.text)
+        }
+    }
+}
+
+/// What each stage of a measurement did, for whoever wants to see the probes at work: a button
+/// opens it and the choice is kept. Each ended stage lists its seconds and what it found, rows the
+/// server words (`plan_stage`); the list stays after the measurement ends, until the next one starts.
+struct PlanStagesCard: View {
+    let stages: [PlanStage]
+    let running: PlanProgress?
+    @AppStorage("planDetails") private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(open ? "Hide stage details" : "Show what each stage does") { open.toggle() }
+                .font(.ui(15)).foregroundStyle(Palette.accent)
+            if open {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("What each stage did").font(.ui(18, bold: true)).foregroundStyle(Palette.text)
+                    if stages.isEmpty {
+                        Text("Details appear here as each stage ends.").font(.ui(13)).foregroundStyle(Palette.muted)
+                    }
+                    ForEach(Array(stages.enumerated()), id: \.offset) { _, s in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 10) {
+                                Badge(text: "done", color: Palette.ok).frame(minWidth: 80, alignment: .leading)
+                                Text(s.label).font(.ui(15, bold: true)).foregroundStyle(Palette.text)
+                                if let sec = s.seconds {
+                                    Text(String(format: "%.1f s", sec)).font(.ui(13)).foregroundStyle(Palette.muted)
+                                }
+                            }
+                            if s.found.isEmpty {
+                                Text("Nothing to report.").font(.ui(13)).foregroundStyle(Palette.muted)
+                            }
+                            ForEach(Array(s.found.enumerated()), id: \.offset) { _, r in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text(r.label).font(.ui(13)).foregroundStyle(Palette.muted)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(r.value).font(.ui(13)).foregroundStyle(Palette.text)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(.leading, 12)
+                            }
+                        }
+                    }
+                    if let p = running {
+                        HStack(spacing: 10) {
+                            Badge(text: "running", color: Palette.accent).frame(minWidth: 80, alignment: .leading)
+                            Text(p.label).font(.ui(15)).foregroundStyle(Palette.text)
+                        }
+                    }
+                }
+                .card()
+            }
         }
     }
 }

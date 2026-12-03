@@ -391,6 +391,9 @@ data class PlanDevice(
 /** A `plan_progress` event: a stage of the measurement starting, with its words. */
 data class PlanProgress(val step: String, val label: String, val index: Int, val count: Int)
 
+/** A `plan_stage` event: a stage of the measurement as it ended, how long it took and what it found, in the server's words. */
+data class PlanStage(val step: String, val label: String, val seconds: Double?, val found: List<Pair<String, String>>)
+
 /** Everything the screens observe about the engine. Immutable snapshots on one StateFlow. */
 data class EngineUi(
     val serverUp: Boolean = false,
@@ -416,6 +419,8 @@ data class EngineUi(
     val cpuTempC: Double? = null,
     /** The stage a measurement is in; null when none runs. */
     val planProgress: PlanProgress? = null,
+    /** The stages of the latest measurement that have ended; kept after it ends, cleared when the next starts. */
+    val planStages: List<PlanStage> = emptyList(),
     /**
      * When the load in progress began (wall clock, ms), 0 when none is: from the seconds the server
      * reports (`load_elapsed_s`) and the moment they arrived, so a screen that shows the count can be
@@ -726,7 +731,19 @@ object Engine {
                 val step = o.optString("step")
                 val p = if (step.isEmpty() || step == "done") null
                 else PlanProgress(step, o.optString("label").ifEmpty { step }, o.optInt("index"), o.optInt("count"))
-                _state.update { it.copy(planProgress = p) }
+                _state.update { it.copy(planProgress = p, planStages = if (p?.index == 0) emptyList() else it.planStages) }
+            }
+            "plan_stage" -> {
+                val step = o.optString("step")
+                if (step.isNotEmpty()) {
+                    val rows = o.optJSONArray("found")
+                    val found = (0 until (rows?.length() ?: 0)).mapNotNull { i ->
+                        val r = rows!!.optJSONObject(i) ?: return@mapNotNull null
+                        r.optString("label") to r.optString("value")
+                    }
+                    val s = PlanStage(step, o.optString("label").ifEmpty { step }, if (o.has("seconds")) o.optDouble("seconds") else null, found)
+                    _state.update { it.copy(planStages = it.planStages + s) }
+                }
             }
             // The conversations travel on the same stream (docs/agent.md).
             "conversation", "item", "delta", "prefill" -> Chat.onEvent(ev.event, o)

@@ -412,6 +412,173 @@ json decision_json(const Decision & d) {
             {"reason", name_params(d.reason, ParamNames::Labels)}};
 }
 
+namespace {
+
+std::string rate_gibs(double gibs) {
+    char b[48];
+    std::snprintf(b, sizeof b, "%.1f GB/s", gibs * 1.073741824);
+    return b;
+}
+
+std::string rate_mibs(double mibs) {
+    char b[48];
+    if (mibs >= 1024)
+        std::snprintf(b, sizeof b, "%.2f GB/s", mibs * 1048576.0 / 1e9);
+    else
+        std::snprintf(b, sizeof b, "%.0f MB/s", mibs * 1048576.0 / 1e6);
+    return b;
+}
+
+const char * tri_text(Tri t) {
+    return t == Tri::Yes ? "yes" : t == Tri::No ? "no" : "not measured";
+}
+
+std::string count_text(uint64_t n) {
+    return std::to_string(n);
+}
+
+std::string device_title(const ComputeDevice & d) {
+    return d.description.empty() || d.description == d.name ? d.name : d.description + " (" + d.name + ")";
+}
+
+// A stage's findings as rows of a label and a value; an unmeasured figure is left out rather than
+// shown as zero, so a row is always something the stage found.
+struct Found {
+    json rows = json::array();
+    void add(const std::string & label, const std::string & value) {
+        if (!value.empty()) rows.push_back(json{{"label", label}, {"value", value}});
+    }
+    void bytes(const std::string & label, uint64_t b) {
+        if (b > 0) add(label, size_brief(b));
+    }
+    void gibs(const std::string & label, double g) {
+        if (g > 0) add(label, rate_gibs(g));
+    }
+};
+
+} // namespace
+
+json plan_stage_found(const std::string & step, const AutoPlan & f) {
+    Found o;
+    const HardwareProfile & hw = f.hw;
+    const ModelProfile & m = f.model;
+    if (step == "devices") {
+        o.add("Machine", hw.label);
+        o.bytes("Memory installed", hw.memory_installed ? hw.memory_installed : hw.memory_total);
+        if (hw.n_cores) o.add("CPU cores", count_text(hw.n_cores));
+        o.add("Backends", count_text(hw.backends_linked) + " built in, " + count_text(hw.backends_loaded) +
+                              " loaded, " + count_text(hw.backends_placeable) + " can hold layers");
+        for (const ComputeDevice & d : hw.devices) {
+            std::string v = d.is_cpu ? "the processor" : "a compute device";
+            if (d.usable == Tri::No) v += ", not usable" + (d.unusable_reason.empty() ? "" : ": " + d.unusable_reason);
+            if (d.probed_out_of_process) v += ", asked in a process of its own";
+            o.add(device_title(d), v);
+        }
+    } else if (step == "model") {
+        if (!m.ok) {
+            o.add("Could not be read", m.error.empty() ? "no reason given" : m.error);
+            return o.rows;
+        }
+        o.add("Architecture", m.arch);
+        o.bytes("File", m.file_bytes);
+        o.add("Layers",
+              count_text(m.n_layer) + (m.n_moe_layer ? ", " + count_text(m.n_moe_layer) + " with experts" : ""));
+        if (m.is_moe)
+            o.add("Experts", count_text(m.n_expert) + " per layer, " + count_text(m.n_expert_used) + " per token");
+        else
+            o.add("Experts", "none: not a mixture-of-experts model");
+        o.bytes("Expert weights", m.expert_bytes);
+        o.bytes("Everything else", m.dense_bytes);
+        o.bytes("Read per token", m.token_cycle_bytes);
+        if (m.projector_bytes) o.bytes("Image projector", m.projector_bytes);
+        if (m.draft_file_bytes) o.bytes("Draft file", m.draft_file_bytes);
+        if (!m.drafter.path.empty()) o.bytes("Draft model", m.drafter.bytes);
+        o.add("Routing from an earlier run", m.hit_curve.measured ? "yes: the cache is priced on it" : "no");
+        for (const ComputeDevice & d : hw.devices)
+            if (!d.is_cpu && d.usable != Tri::No)
+                o.add(device_title(d),
+                      (d.memory_free ? size_brief(d.memory_free) + " free of " + size_brief(d.memory_total)
+                                     : std::string("memory not reported")) +
+                          (d.runs_expert_op == Tri::No ? ", cannot run the expert step" : ""));
+    } else if (step == "compute") {
+        o.gibs("Memory bandwidth", hw.host_bandwidth_gibs);
+        o.gibs("Expert weights on the processor", hw.host_expert_gibs);
+        o.gibs("Other weights on the processor", hw.host_dense_gibs);
+        if (hw.best_threads) o.add("Best thread count", count_text(hw.best_threads));
+        for (const auto & t : hw.thread_rates)
+            if (t.gibs > 0) o.add(count_text(t.threads) + " threads", rate_gibs(t.gibs));
+        for (const ComputeDevice & d : hw.devices) {
+            if (d.is_cpu || d.usable == Tri::No) continue;
+            std::string v;
+            if (d.expert_gibs > 0) v = "experts " + rate_gibs(d.expert_gibs);
+            if (d.dense_gibs > 0)
+                v += (v.empty() ? "" : ", ") + std::string("other weights ") + rate_gibs(d.dense_gibs);
+            if (d.upload_gibs > 0) v += (v.empty() ? "" : ", ") + std::string("upload ") + rate_gibs(d.upload_gibs);
+            if (d.identity_ok != Tri::Unknown)
+                v += (v.empty() ? "" : ", ") + std::string("same answer as the processor: ") + tri_text(d.identity_ok);
+            o.add(device_title(d), v.empty() ? "not timed" : v);
+        }
+    } else if (step == "storage") {
+        const StorageFacts & st = hw.storage;
+        if (st.rate_curve.empty() && st.rate_unmapped_mibs <= 0) {
+            o.add("Reads", "not measured");
+            return o.rows;
+        }
+        o.add("Direct reads (no system cache)", tri_text(st.direct_ok));
+        if (st.rate_unmapped_mibs > 0) o.add("Read rate", rate_mibs(st.rate_unmapped_mibs));
+        if (st.rate_mapped_mibs > 0) o.add("Read rate, mapped file", rate_mibs(st.rate_mapped_mibs));
+        if (m.expert_slice_bytes) {
+            const uint32_t lanes = st.best_lanes((uint32_t) m.expert_slice_bytes);
+            if (lanes) o.add("Best parallel reads", count_text(lanes));
+        }
+        for (const RateSample & r : st.rate_curve)
+            if (r.mib_per_s > 0)
+                o.add(size_brief(r.request_bytes) + " x " + count_text(r.lanes) + " at once", rate_mibs(r.mib_per_s));
+        if (st.rate_spread > 0) {
+            char b[48];
+            std::snprintf(b, sizeof b, "%.0f%%", 100 * st.rate_spread);
+            o.add("Spread between runs", b);
+        }
+    } else if (step == "memory") {
+        o.bytes("Memory total", hw.memory_total);
+        o.bytes("Available to the run", hw.residency_budget);
+        o.bytes("Can be held", hw.holdable_bytes);
+        if (!hw.lockable_bytes_known)
+            o.add("Can be locked", "not known");
+        else
+            o.bytes("Can be locked", hw.lockable_bytes);
+        o.add("Under pressure, memory is", hw.anon_overflow == Overflow::Swap       ? "written to swap"
+                                           : hw.anon_overflow == Overflow::Compress ? "compressed"
+                                           : hw.anon_overflow == Overflow::None     ? "never taken back"
+                                                                                    : "not measured");
+    } else if (step == "placement") {
+        const Placement & pl = f.placement;
+        o.add(
+            "Devices tried", f.backends.empty() ? "the processor only" : [&] {
+                std::string s;
+                for (const std::string & b : f.backends)
+                    s += (s.empty() ? "" : ", ") + b;
+                return s;
+            }());
+        o.add("Fitted", pl.fitted ? "yes" : "no");
+        o.add("Fitter says", pl.outcome);
+        if (pl.fitted) {
+            o.add("Layers on devices", count_text((uint64_t) std::max(0, pl.n_gpu_layers)));
+            o.bytes("Held on devices", pl.device_bytes);
+            o.bytes("Held by the processor", pl.host_resident_bytes);
+            if (pl.n_ctx) o.add("Context", count_text(pl.n_ctx) + " tokens");
+        }
+    } else if (step == "rules") {
+        const Plan & p = f.plan;
+        o.add("Outcome", summary_sentence(p));
+        if (p.allocation.seconds_per_token > 0)
+            o.add("Decode, as priced", decode_rate_text(1.0 / p.allocation.seconds_per_token) + " tokens/s");
+        o.bytes("Cache", p.allocation.cache_bytes);
+        o.add("Decisions", count_text(p.decisions.size()));
+    }
+    return o.rows;
+}
+
 std::string plan_step_label(const std::string & step) {
     if (step == "devices") return "Compute devices";
     if (step == "model") return "The model";

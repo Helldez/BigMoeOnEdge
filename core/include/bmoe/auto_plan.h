@@ -35,6 +35,8 @@ namespace bmoe {
 // it bounds is the case with no other end - a device that never answers.
 inline constexpr double k_isolated_probe_seconds = 120.0;
 
+struct AutoPlan;
+
 struct AutoPlanOptions {
     // Measure the storage with the reads this engine issues (probe_storage): a few tens of MiB, well
     // under a second. Off, the plan is made from free facts only and touches no drive, and every
@@ -58,6 +60,12 @@ struct AutoPlanOptions {
     // the number of stages, so a front-end can say which probe is running instead of a blind wait.
     // Called on the planning thread; empty, nothing is reported.
     std::function<void(const char * step, int index, int count)> on_step;
+
+    // Called as each stage ends, with its key, its position, the seconds it took and the facts
+    // gathered so far (the stage's own included), so a front-end can show what each stage found
+    // while the measurement runs: a view for whoever wants to see the probes at work. Called on the
+    // planning thread; the facts are read during the call only. Empty, nothing is reported.
+    std::function<void(const char * step, int index, double seconds, const AutoPlan & so_far)> on_step_done;
 
     // The routing this model recorded on an earlier run (Session::routing_record), kept by the
     // front-end against the model file's fingerprint (model_fingerprint in bmoe/probe.h). With it the
