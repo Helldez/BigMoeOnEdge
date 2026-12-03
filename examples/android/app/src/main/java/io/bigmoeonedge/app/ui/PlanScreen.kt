@@ -18,12 +18,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.engine.AppliedChange
 import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.PlanFigures
@@ -36,6 +38,7 @@ import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.PlanDevice
 import io.bigmoeonedge.app.engine.PlanPool
 import io.bigmoeonedge.app.engine.PlanProgress
+import io.bigmoeonedge.app.engine.PlanStage
 import io.bigmoeonedge.app.engine.PlanResult
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.SpanStyle
@@ -116,6 +119,8 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
             // A failed plan can be retried where it says so: measuring is the person's tap, never automatic.
             if (shownError.isNotEmpty()) RetryLine(shownError, canMeasure) { measure() }
             if (busy || engine.planProgress != null) PlanProgressCard(engine.planProgress)
+            if (busy || engine.planProgress != null || engine.planStages.isNotEmpty())
+                PlanStagesCard(engine.planStages, engine.planProgress)
             // While a model loads, the plan the server holds is the previous session's: the new one
             // lands when the session opens. Said so, rather than shown as the loaded model's.
             val loading = engine.loading
@@ -479,6 +484,58 @@ fun PlanProgressCard(p: PlanProgress?) {
             val left = p.count - p.index - 1
             if (left > 0) StepLine("next", MaterialTheme.colorScheme.onSurfaceVariant, "$left more")
         }
+    }
+}
+
+/**
+ * What each stage of a measurement did, for whoever wants to see the probes at work: a button opens
+ * it and the choice is kept. Each ended stage lists its seconds and what it found, rows the server
+ * words (`plan_stage`); the list stays after the measurement ends, until the next one starts.
+ */
+@Composable
+fun PlanStagesCard(stages: List<PlanStage>, running: PlanProgress?) {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(AppPrefs.planDetails(ctx)) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(shape = Corner, onClick = { open = !open; AppPrefs.setPlanDetails(ctx, open) }) {
+            Text(if (open) "Hide stage details" else "Show what each stage does")
+        }
+        if (open) Tile {
+            Text("What each stage did", fontSize = 18.sp)
+            if (stages.isEmpty()) Text("Details appear here as each stage ends.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            stages.forEach { s ->
+                StepLine("done", okColor(), s.label + (s.seconds?.let { " · " + String.format(Locale.ROOT, "%.1f s", it) } ?: ""))
+                if (s.found.isEmpty()) Text("Nothing to report.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Rows in the server's order, a heading where the step of the path changes; details folded.
+                var group = ""
+                s.found.filter { !it.detail }.forEach { r ->
+                    if (r.group.isNotEmpty() && r.group != group) {
+                        group = r.group
+                        Text(r.group, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
+                    }
+                    StageRowLine(r)
+                }
+                val details = s.found.filter { it.detail }
+                if (details.isNotEmpty()) {
+                    var more by remember { mutableStateOf(false) }
+                    Text(
+                        (if (more) "v " else "> ") + "Details (${details.size})",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, top = 6.dp).clickable { more = !more },
+                    )
+                    if (more) details.forEach { StageRowLine(it) }
+                }
+            }
+            if (running != null) StepLine("running", MaterialTheme.colorScheme.primary, running.label)
+        }
+    }
+}
+
+@Composable
+private fun StageRowLine(r: io.bigmoeonedge.app.engine.StageRow) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(r.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(r.value, fontSize = 13.sp, modifier = Modifier.weight(1f))
     }
 }
 

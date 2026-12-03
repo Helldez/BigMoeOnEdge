@@ -611,8 +611,9 @@ struct App {
         });
     }
 
-    // A measurement, with each stage announced as it starts (`plan_progress` events) and its end, so
-    // a UI says which probe is running rather than waiting blind. The caller holds measure_m.
+    // A measurement, with each stage announced as it starts (`plan_progress` events) and as it ends
+    // with what it found (`plan_stage`), so a UI says which probe is running rather than waiting
+    // blind, and can show what each one measured to whoever asks. The caller holds measure_m.
     PlanOutcome measure_plan() {
         RunConfig cfg = store.planning_config();
         // The projector the load pairs (load_current, below) is priced by the plan, so it is paired
@@ -644,7 +645,8 @@ struct App {
                     bus.publish("plan_progress",
                                 json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
                 },
-                have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true);
+                have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true,
+                [this](const json & stage) { bus.publish("plan_stage", stage); });
         });
         bus.publish("plan_progress", json{{"step", "done"}});
         p.seq = ++plan_seq;

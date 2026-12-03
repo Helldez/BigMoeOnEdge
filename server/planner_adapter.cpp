@@ -35,7 +35,8 @@ PlanOutcome make_plan(const RunConfig & cfg,
                       const PlanStepFn & on_step,
                       const RoutingTrace * routing,
                       const std::vector<MeasuredKnobs> * knobs,
-                      bool measure_knobs) {
+                      bool measure_knobs,
+                      const PlanStageFn & on_stage) {
     PlanOutcome o;
     if (cfg.model_path.empty()) {
         o.error = "choose a model first: a plan is for one model on this machine";
@@ -64,6 +65,15 @@ PlanOutcome make_plan(const RunConfig & cfg,
     if (on_step)
         opt.on_step = [&on_step](const char * step, int index, int count) {
             on_step(step, plan_step_label(step), index, count);
+        };
+    if (on_stage)
+        opt.on_step_done = [&on_stage](const char * step, int index, double seconds, const AutoPlan & so_far) {
+            on_stage(json{{"step", step},
+                          {"label", plan_step_label(step)},
+                          {"index", index},
+                          {"count", k_plan_step_count},
+                          {"seconds", seconds},
+                          {"found", plan_stage_found(step, so_far)}});
         };
     auto basis = std::make_shared<PlanBasis>();
     basis->facts = probe_and_plan(cfg, req, opt);

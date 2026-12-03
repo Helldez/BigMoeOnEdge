@@ -327,6 +327,35 @@ public struct AppliedChange: Equatable, Sendable, Identifiable {
     }
 }
 
+/// A `plan_stage` event: a stage of a measurement as it ended, how long it took and what it found,
+/// rows in the server's words. Nil without a step.
+public struct PlanStage: Equatable, Sendable {
+    /// `group`: the step of the decisions' path the row answers; `detail`: a row folded away.
+    public struct Row: Equatable, Sendable {
+        public let label: String
+        public let value: String
+        public var group: String = ""
+        public var detail: Bool = false
+    }
+    public let step: String
+    public let label: String
+    public let seconds: Double?
+    public let found: [Row]
+
+    public init?(_ j: JSON) {
+        let s = j["step"].string(or: "")
+        guard !s.isEmpty else { return nil }
+        step = s
+        let l = j["label"].string(or: "")
+        label = l.isEmpty ? s : l
+        seconds = j["seconds"].double
+        found = (j["found"].array ?? []).compactMap { r in
+            guard let label = r["label"].string, let value = r["value"].string else { return nil }
+            return Row(label: label, value: value, group: r["group"].string(or: ""), detail: r["detail"].bool(or: false))
+        }
+    }
+}
+
 /// A `plan_progress` event: a stage of a measurement starting, with its words. Nil for the closing
 /// `{"step": "done"}` (or an empty step): nothing is measuring any more.
 public struct PlanProgress: Equatable, Sendable {

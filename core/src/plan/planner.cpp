@@ -36,6 +36,13 @@ std::string u64s(uint64_t v) {
     return std::to_string((unsigned long long) v);
 }
 
+// A figure for a decision's comparison (Decision::compare): one decimal, two under 1.
+std::string num(double v) {
+    char b[48];
+    std::snprintf(b, sizeof b, v < 1.0 ? "%.2f" : "%.1f", v);
+    return b;
+}
+
 // What this process may hold. The measured figure wins where it exists, because it answers the
 // question the rules are actually asking - what can be KEPT - while the reported one answers what
 // could be allocated at this instant. They differ by more than rounding wherever a reclaim
@@ -397,6 +404,11 @@ struct Planning {
         d.reason = std::move(reason);
         d.brief = std::move(brief);
         p.decisions.push_back(std::move(d));
+    }
+
+    // What the decision just noted weighed, with the numbers that settled it (Decision::compare).
+    void vs(std::string compare) {
+        if (!p.decisions.empty()) p.decisions.back().compare = std::move(compare);
     }
 
     // A knob the caller set is a knob we do not own. Records it and reports that it is off-limits.
@@ -1086,6 +1098,7 @@ void choose_device_tier(Planning & s) {
     // that by the margin. No load is opened to try a side: the load-time calibration that did reopened
     // the model once per side before the first answer, 609 s to ready against 126 s on two 16 GB cards,
     // and a side tried on a served load cost that whole session its rate (37 tok/s against 68).
+    std::string tier_vs;
     {
         const MeasuredKnobs & mk = s.model.knobs;
         const std::string margin = u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "%";
@@ -1122,6 +1135,10 @@ void choose_device_tier(Planning & s) {
         // rented 16 GB card with Qwen3.6-35B the cache decoded 52 tok/s against the fitter's 56.8 and
         // computed a 4612-token prompt at 1252 tok/s, where the fitter's placement had computed it at 1896.
         const RequestMix mix = request_mix(s, 0);
+        if (cache_at > 0.0 && fitter_at > 0.0)
+            tier_vs = "device cache " + num(cache_at) + " (" + u64s((uint64_t) (100.0 * share + 0.5)) +
+                      "% of experts served)" + (cache_at > fitter_at ? " > " : " < ") + "whole layers " +
+                      num(fitter_at) + " tok/s";
         // The prompt counts only where both sides' prompt rates were measured on prompts alike in
         // length (prompt_lengths_alike); otherwise the decode decides, and no load is opened to time one.
         const RequestCosts rc = request_costs(
@@ -1150,6 +1167,7 @@ void choose_device_tier(Planning & s) {
                                 "than a device cache.",
                    std::string(nums) + "; " + sides + weighed + ", past the " + margin + " margin" +
                        (measured ? "" : "; this load times its own decode as it serves"));
+            if (!tier_vs.empty()) s.vs(tier_vs + " (fitter wins past " + margin + ")");
             return;
         }
         if (lost(mk.no_device_cache_unviable))
@@ -1215,6 +1233,9 @@ void choose_device_tier(Planning & s) {
            std::string("the experts used most live on the processor that computes them fastest, as the RAM "
                        "cache holds what flash would read: ") +
                nums + "; a miss is uploaded from the host");
+    s.vs(!tier_vs.empty() ? tier_vs
+                          : dev->name + " " + num(expert_rates(s.hw, *dev).device) + " > CPU " +
+                                num(expert_rates(s.hw, *dev).host) + " GiB/s on experts");
 }
 
 // Where the device cache's misses come from. A resident expert is a page of the file's mapping,
@@ -1985,6 +2006,7 @@ void choose_graph_width(Planning & s) {
                    size_brief(buffers(full)) + ".",
                widest + " reserves " + u64s(mib(buffers(full))) + " MiB of compute buffers, inside " + share +
                    ": a prompt that wide is computed in one pass." + images);
+        s.vs("buffers " + size_brief(buffers(full)) + " within " + share);
         return;
     }
     const uint64_t before = device_bound ? device_buffers(full) : buffers(full);
@@ -2007,6 +2029,7 @@ void choose_graph_width(Planning & s) {
                " MiB. A prompt takes more passes and the expert cache keeps the rest: a prompt is paid once and a "
                "token every time." +
                image_floor + images + " " + flag_spelling("ubatch") + " sets it by hand");
+    s.vs("full width " + size_brief(before) + " > " + where + "; " + u64s(w) + " tokens " + size_brief(after));
 }
 
 // A prefill device the plan armed computes every prompt's pass, as wide as the graph: held to the
@@ -2260,6 +2283,8 @@ void note_regime(Planning & s) {
                u64s(mib(s.usable)) + " MiB usable, which is the " + u64s(mib(s.holdable)) +
                " MiB this process may hold (" + headroom_name(s.hw.holdable_from) + ") less a " + u64s(mib(s.margin)) +
                " MiB margin (" + overflow_name(s.hw.anon_overflow) + ")");
+    s.vs("the CPU's share " + size_brief(s.held_all()) + (s.held_all() > s.usable ? " > " : " <= ") +
+         size_brief(s.usable) + " usable");
 
     if (s.air_short)
         s.note("residency", "not verified", Source::Derived,
@@ -2729,6 +2754,10 @@ void note_extra_offload(Planning & s, const DeviceSurvey & v) {
                    "Nothing more moves to the device: it shares this memory, its speed unmeasured.",
                    capacity + "What is left is bandwidth, and no device's own figure was measured here - "
                               "which is the number that would say whether an offload pays at all");
+        if (fastest && hw.host_bandwidth_gibs > 0.0)
+            s.vs(fastest->name + " " + num(fastest->memory_bandwidth_gibs) +
+                 (fastest->memory_bandwidth_gibs > s.host_bandwidth_win ? " > " : " <= ") + "CPU " +
+                 num(hw.host_bandwidth_gibs) + " GiB/s, but the same memory: nothing freed");
     } else if (v.candidate && v.candidate->memory_bandwidth_gibs <= 0.0) {
         s.note("extra-offload", "none", Source::Unprobed, "Nothing more moves to the device: its speed is unmeasured.",
                "a device with " + u64s(mib(v.own_memory)) +
@@ -2790,7 +2819,7 @@ void note_expert_compute(Planning & s, const DeviceSurvey & v) {
                "layout, so streamed experts could be computed on it - but what that is worth is the ratio of "
                "its bandwidth to the host's, and its own is unmeasured here");
     else if (host_capable && hw.host_bandwidth_gibs > 0.0 &&
-             host_capable->memory_bandwidth_gibs > hw.host_bandwidth_gibs)
+             host_capable->memory_bandwidth_gibs > hw.host_bandwidth_gibs) {
         s.note("experts", "device", Source::Measured,
                "Experts belong on " + host_capable->name + ", at " +
                    u64s((uint64_t) host_capable->memory_bandwidth_gibs) + " GiB/s against the CPU's " +
@@ -2800,7 +2829,9 @@ void note_expert_compute(Planning & s, const DeviceSurvey & v) {
                    u64s((uint64_t) hw.host_bandwidth_gibs) +
                    ": once the streamer can hand it their memory, "
                    "this is where they belong");
-    else
+        s.vs(host_capable->name + " " + num(host_capable->memory_bandwidth_gibs) + " > CPU " +
+             num(hw.host_bandwidth_gibs) + " GiB/s");
+    } else
         s.note("experts", "host", Source::Derived,
                repack_blocks ? "Experts compute on the CPU: the device needs a different weight layout."
                              : "Experts compute on the CPU, from memory the streamer controls.",
@@ -3434,6 +3465,8 @@ Allocation fit_prefill_device(Planning & s,
                "load. A device's arithmetic is not the host's to the last bit, so the text can differ from a host "
                "prefill's: pass an empty " +
                flag_spelling("prefill-device") + " to keep the prefill on the host" + unweighed);
+    s.vs(best.name + " " + ratio + " > CPU 1x; cache gives up " +
+         size_brief(alloc.cache_bytes > armed.cache_bytes ? alloc.cache_bytes - armed.cache_bytes : 0));
     return armed;
 }
 
@@ -3547,6 +3580,7 @@ void settle_dense_pin(Planning & s, bool pin_candidate, const Allocation & alloc
                    u64s(mib(dense_pending)) + " MiB dense set fits whole in the " + u64s(mib(ai.lockable_bytes)) +
                    " MiB this process may hold reclaim-exempt (up to " + u64s(mib(s.hw.reclaim_exempt_max)) +
                    " MiB per buffer)");
+        s.vs("dense " + size_brief(dense_pending) + " <= " + size_brief(ai.lockable_bytes) + " lockable");
         return;
     }
     s.p.config.moe.dense_weights = DenseWeightsMode::Anonymous;
@@ -3557,6 +3591,7 @@ void settle_dense_pin(Planning & s, bool pin_candidate, const Allocation & alloc
                u64s(mib(alloc.pinned_shortfall_bytes)) +
                " MiB more than can still be held that way: pinned part way it would be reclaimed from the "
                "part that was refused, so it is held whole as ordinary memory");
+    s.vs("dense " + size_brief(dense_pending) + " > lockable by " + size_brief(alloc.pinned_shortfall_bytes));
 }
 
 // The part of the dense reservation the run will never hold: the embedding tables a copying policy
@@ -3872,6 +3907,8 @@ bool size_cache(Planning & s, const Allocation & alloc) {
                    "what none of them wanted added: " +
                    u64s(mib(alloc.resident_bytes)) + " MiB committed in total, of which " + u64s(mib(budget)) +
                    " MiB is cache, over a floor of " + u64s(mib(cycle)) + " MiB");
+        s.vs("what the other groups leave of the " + size_brief(s.holdable) + " it may hold: " + size_brief(budget) +
+             " > floor " + size_brief(cycle));
 
         // The generic 1500 MiB guard predates the per-model floor and is the weaker of the two: a
         // budget above this model's own token cycle is not pathological however small it looks.
@@ -3944,6 +3981,23 @@ void choose_io_lanes(Planning & s) {
                u64s((uint64_t) moe.io_threads) + " parallel reads: the fastest rate this storage gave.",
                "the highest measured rate for this model's " + u64s(s.model.expert_slice_bytes >> 10) +
                    " KiB expert slice on this storage");
+        {
+            // The winner against the next lane count measured, at this model's read size.
+            const uint32_t slice = (uint32_t) s.model.expert_slice_bytes;
+            const double best = s.hw.storage.rate_at(slice, (uint32_t) moe.io_threads);
+            std::string cmp = u64s((uint64_t) moe.io_threads) + " reads " + num(best / 1024.0) + " GiB/s";
+            double other_rate = 0.0;
+            uint32_t other = 0;
+            for (const RateSample & r : s.hw.storage.rate_curve)
+                if (r.lanes != (uint32_t) moe.io_threads && r.mib_per_s > 0) {
+                    const double v = s.hw.storage.rate_at(slice, r.lanes);
+                    if (v > other_rate) other_rate = v, other = r.lanes;
+                }
+            if (other)
+                cmp += (num(best / 1024.0) == num(other_rate / 1024.0) ? " = " : " > ") + u64s(other) + " reads " +
+                       num(other_rate / 1024.0);
+            s.vs(cmp + " (" + u64s(slice >> 10) + " KiB reads)");
+        }
     } else {
         s.note("io-threads", u64s((uint64_t) moe.io_threads), Source::Unprobed,
                u64s((uint64_t) moe.io_threads) + " parallel reads, the default: storage speed was not measured.",
@@ -4312,6 +4366,8 @@ void note_overlap(Planning & s) {
                                    ", past the " + margin_pct(s) + " margin"
                              : std::string(other) + " was " + gain_pct(mk.overlap_gain) + ", inside the " +
                                    margin_pct(s) + " margin, so " + value + " held"));
+        s.vs(std::string(value) + " vs " + other + ": " + gain_pct(mk.overlap_gain) +
+             (switched ? ", past " : ", inside ") + margin_pct(s) + " margin");
         return;
     }
     // The trial is symmetric: a caller whose default is on (a server that arms it wherever the hook
@@ -4500,6 +4556,18 @@ void choose_threads_unmeasured(Planning & s) {
                "swept over the thread counts this machine has, on a matmul in this model's own quantized format, "
                "which is the material that matters: a sweep in F32 can pick a count the quantized kernels are "
                "much slower at");
+        {
+            double best = 0.0, other = 0.0;
+            uint32_t other_n = 0;
+            for (const auto & t : hw.thread_rates)
+                if (t.threads == hw.best_threads)
+                    best = t.gibs;
+                else if (t.gibs > other)
+                    other = t.gibs, other_n = t.threads;
+            if (best > 0.0 && other_n)
+                s.vs(u64s(hw.best_threads) + " thr " + num(best) + (num(best) == num(other) ? " = " : " > ") +
+                     u64s(other_n) + " thr " + num(other) + " GiB/s");
+        }
     } else if (hw.core_classes.size() > 1) {
         std::string shape;
         for (size_t k = 0; k < hw.core_classes.size(); ++k)
@@ -4778,6 +4846,8 @@ Plan shared_device_cache(Plan p,
                                            {rc.challenger_s, lost(mk.device_cache_unviable)}, win - 1.0);
     Decision d;
     d.knob = "device-cache-mb";
+    d.compare =
+        dev->name + " cache " + num(cache_at) + (device_wins ? " > " : " vs ") + "cores " + num(stream_at) + " tok/s";
     if (!device_wins) {
         d.value = "0";
         d.source = mk.no_device_cache_tps > 0.0 || mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
@@ -4952,6 +5022,7 @@ Plan plan_from(const RunConfig & base,
     d.source = Source::Derived;
     d.brief = "Held whole on " + dev + " if it runs the model faster; otherwise streamed, with a " +
               size_brief((uint64_t) p.config.moe.cache_mb << 20) + " cache.";
+    d.compare = "whole on " + dev + " fits " + size_brief(room) + "; the load times " + dev + " vs cores";
     d.reason = "this model does not fit beside the room this machine asks for, and the plan that streams it may "
                "hold " +
                u64s(mib(room)) + " MiB of this memory, " + u64s(mib(p.allocation.ledger.held)) + " MiB of it with a " +

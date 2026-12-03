@@ -2,9 +2,9 @@
 import { api, openEvents } from '../lib/api';
 import { auth } from '../lib/auth';
 import type { SseEvent } from '../lib/sse';
-import { isConfig, isDoneSummary, isDownloadEvent, isInfo, isPlanProgress, isTokenEvent } from '../lib/guards';
+import { isConfig, isDoneSummary, isDownloadEvent, isInfo, isPlanProgress, isPlanStage, isTokenEvent } from '../lib/guards';
 import { ema, mibPerSec, pushSample, tokPerSec, wallShare } from '../lib/metrics';
-import type { Config, DoneSummary, DownloadEvent, Info, ParamSpec, Plan, PlanProgress, TokenEvent } from '../lib/types';
+import type { Config, DoneSummary, DownloadEvent, Info, ParamSpec, Plan, PlanProgress, PlanStage, TokenEvent } from '../lib/types';
 
 const HISTORY = 120;
 const RECONNECT_MIN_MS = 1000;
@@ -36,6 +36,9 @@ class ServerStore {
   lastDone = $state<DoneSummary | null>(null);
   /** The stage a measurement is in, null when none runs (a `done` stage clears it). */
   planProgress = $state<PlanProgress | null>(null);
+  /** The stages of the latest measurement that have ended, with what each found (`plan_stage`);
+   *  kept after it ends, so the details stay readable, and cleared when the next one starts. */
+  planStages = $state<PlanStage[]>([]);
   /** The load under way: the seconds the server reported and when; a screen counts on from them. */
   loadBase = $state<{ elapsed: number; at: number } | null>(null);
   /**
@@ -206,7 +209,13 @@ class ServerStore {
         this.onJson<DownloadEvent>(ev, isDownloadEvent, (d) => this.onDownload(d));
         break;
       case 'plan_progress':
-        this.onJson<PlanProgress>(ev, isPlanProgress, (d) => (this.planProgress = d.step === 'done' ? null : d));
+        this.onJson<PlanProgress>(ev, isPlanProgress, (d) => {
+          if (d.index === 0) this.planStages = [];
+          this.planProgress = d.step === 'done' ? null : d;
+        });
+        break;
+      case 'plan_stage':
+        this.onJson<PlanStage>(ev, isPlanStage, (d) => (this.planStages = [...this.planStages, d]));
         break;
       default:
         break; // a ping, or an event this UI does not know

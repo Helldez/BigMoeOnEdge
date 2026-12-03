@@ -11,6 +11,7 @@
   import PlanDevices from '../components/plan/PlanDevices.svelte';
   import PlanMemory from '../components/plan/PlanMemory.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
+  import PlanStages from '../components/plan/PlanStages.svelte';
   import { api } from '../lib/api';
   import { commandLine, formatBytes, formatNum } from '../lib/format';
   import { appliedChanges, diagnosticText, planDecisions, rateText, speedCheck, type AppliedChange } from '../lib/plan';
@@ -123,6 +124,9 @@
 
 {#if showProgress}
   <PlanProgress progress={server.planProgress} />
+{/if}
+{#if showProgress || server.planStages.length > 0}
+  <PlanStages stages={server.planStages} progress={server.planProgress} />
 {/if}
 
 {#if !plan}

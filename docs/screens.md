@@ -366,7 +366,10 @@ the same thing and a stage or role added later reaches them all unchanged.
   open, the field focused). The two folded groups say in a line what they hold. A plan that set
   nothing says so in a sentence under the heading.
 - **Measuring.** While the probes run (Measure, or an auto load), the stages from `plan_progress`:
-  done, running, how many to go. Never a blind wait.
+  done, running, how many to go. Never a blind wait. Under it, for whoever wants it, "Show what each
+  stage does" opens what each ended stage found and the seconds it took (`plan_stage`), rows in the
+  server's words; the decisions as a path of steps, each with what it weighed and the numbers, the
+  rest folded under Details; the choice is remembered, and the list stays until the next measurement starts.
 - **Actions.** Measure again (the probes run again: storage reads, a matmul on every device; on a
   phone it takes a while and never starts on its own), Apply (the plan's values go to the settings
   without becoming the person's), the command line, and Copy diagnostic: the command and the

@@ -9,6 +9,7 @@
 
 #include "json_util.h"
 
+#include "bmoe/auto_plan.h"
 #include "bmoe/hardware_profile.h"
 #include "bmoe/plan.h"
 
@@ -65,5 +66,10 @@ json decision_json(const Decision & d);
 // The words for a stage of the measurement (bmoe/auto_plan.h, k_plan_steps); a stage this does
 // not know is worded from its key.
 std::string plan_step_label(const std::string & step);
+
+// What a stage of the measurement found, as rows of {label, value} in a person's words, read from
+// the facts gathered up to its end (AutoPlanOptions::on_step_done): the debug view a UI opens on
+// request while a measurement runs. A figure the stage did not measure is left out, not shown as 0.
+json plan_stage_found(const std::string & step, const AutoPlan & facts);
 
 } // namespace bmoe::server

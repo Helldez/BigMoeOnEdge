@@ -502,8 +502,10 @@ storage probe reads gigabytes, the headroom probe last because its active mode l
 busy - and an order written out once per front-end is an order that can drift until one of them
 measures the other's recovery. What a front-end decides is in its options: whether the storage is
 read (`--no-probe-io`), whether memory is measured by holding it (`--probe-mem`, never from the
-server), and how it starts itself again to probe a device. The composition lives with the adapters,
-because it starts llama.cpp's backends; it decides nothing, and the rules it ends in stay pure.
+server), and how it starts itself again to probe a device. It may also listen: each stage's start
+(`on_step`, the server's `plan_progress`) and its end, with the seconds it took and the facts
+gathered so far (`on_step_done`, which the server words as `plan_stage` for the Plan page's stage
+details). The composition lives with the adapters, because it starts llama.cpp's backends; it decides nothing, and the rules it ends in stay pure.
 Nothing in it opens the model to try a side of a decision: what a load cannot switch is decided by
 calculation and timed by the load that serves it
 ([measured-planning.md](measured-planning.md#decisions-fixed-at-load-priced-served-then-measured)).

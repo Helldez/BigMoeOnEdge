@@ -17,6 +17,7 @@ import type {
   ParamSpec,
   Plan,
   PlanProgress,
+  PlanStage,
   TokenEvent,
 } from './types';
 
@@ -118,4 +119,13 @@ export function isDownloadEvent(v: unknown): v is DownloadEvent {
 
 export function isPlanProgress(v: unknown): v is PlanProgress {
   return isObject(v) && isStr(v.step);
+}
+
+export function isPlanStage(v: unknown): v is PlanStage {
+  return (
+    isObject(v) &&
+    isStr(v.step) &&
+    (v.found === undefined ||
+      (Array.isArray(v.found) && v.found.every((r) => isObject(r) && isStr(r.label) && isStr(r.value))))
+  );
 }

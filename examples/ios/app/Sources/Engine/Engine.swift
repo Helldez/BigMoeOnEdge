@@ -32,6 +32,9 @@ final class Engine: ObservableObject {
     @Published private(set) var lastDone: JSON?
     /// The stage a measurement is in (Measure, or an auto load), from `plan_progress`; nil when none runs.
     @Published private(set) var planProgress: PlanProgress?
+    /// The stages of the latest measurement that have ended, with what each found (`plan_stage`);
+    /// kept after it ends, cleared when the next one starts.
+    @Published private(set) var planStages: [PlanStage] = []
     /// The load under way: the seconds the server reported and when; a screen counts on from them.
     @Published private(set) var loadBase: (elapsed: Double, at: Date)?
     /// The plan the server holds for the chosen model (`GET /api/plan?cached=1`, never a measurement):
@@ -309,6 +312,9 @@ final class Engine: ObservableObject {
             if info?.model != nil { Task { await refreshPlan() } }
         case "plan_progress":
             planProgress = PlanProgress(o)
+            if planProgress?.index == 0 { planStages = [] }
+        case "plan_stage":
+            if let s = PlanStage(o) { planStages.append(s) }
         case "log":
             log.append("\(o["level"].string(or: "info")): \(o["message"].string(or: ""))")
             if log.count > Self.logLines { log.removeFirst(log.count - Self.logLines) }

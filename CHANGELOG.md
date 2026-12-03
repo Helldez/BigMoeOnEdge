@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- **The Plan page shows what each stage of a measurement does, for whoever asks** (#813). A button
+  under the progress card, "Show what each stage does", opens a debug view of the probes at work:
+  each stage, as it ends, lists the seconds it took and what it found (the devices and their memory,
+  the model's layers and experts, the bandwidth and per-device rates, the storage read curve, the
+  memory the run may hold, the fitter's placement, the outcome and its priced decode, then every
+  decision in one line: what it chose and what it weighed, with the numbers that settled it, such as
+  `Prefill device: MTL0 · MTL0 5.0x > CPU 1x` or `Compute threads: 8 · 8 thr 59.5 > 10 thr 58.9 GiB/s`).
+  A decision now carries that line (`Decision::compare`, also in `/api/plan`'s decisions), filled
+  where it weighs two sides (cache sizes, the device cache, the prefill device, threads, read lanes,
+  the batch width, dense pinning, overlap, the regime); where it weighed none, its brief is shown. The
+  decisions read as a path of five steps (what the devices hold, the devices' memory, what the CPU
+  holds, prompts, reads and compute), the rest folded under Details. The choice is remembered, and the list stays after the measurement ends, until the next one. The same on the web
+  UI, Android and iOS. The engine reports each stage's end (`AutoPlanOptions::on_step_done`), the
+  server words the findings once for every UI (`plan_stage_found`) and sends them as a new
+  `plan_stage` event; `plan_progress` is unchanged.
+
 ## [0.51.2] - 2026-12-02
 
 ### Changed

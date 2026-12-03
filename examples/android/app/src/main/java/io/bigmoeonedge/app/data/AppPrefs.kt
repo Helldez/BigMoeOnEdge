@@ -82,5 +82,9 @@ object AppPrefs {
     /** Free the model after this long with no generation; the next message reloads it. */
     const val IDLE_UNLOAD_MINUTES = 10
 
+    /** The Plan screen shows what each stage of a measurement does (a debug view). */
+    fun planDetails(ctx: Context): Boolean = prefs(ctx).getBoolean("plan_details", false)
+    fun setPlanDetails(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("plan_details", on).apply()
+
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }

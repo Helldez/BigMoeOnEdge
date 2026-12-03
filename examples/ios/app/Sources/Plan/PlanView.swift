@@ -63,6 +63,9 @@ struct PlanView: View {
                 }
             }
             if measuring || engine.planProgress != nil { PlanProgressCard(progress: engine.planProgress) }
+            if measuring || engine.planProgress != nil || !engine.planStages.isEmpty {
+                PlanStagesCard(stages: engine.planStages, running: engine.planProgress)
+            }
             if let p = plan, p.available, engine.config != nil { autoPlan }
             content
         }
@@ -568,6 +571,80 @@ struct PlanProgressCard: View {
             Badge(text: state, color: colour).frame(minWidth: 80, alignment: .leading)
             Text(label).font(.ui(15)).foregroundStyle(Palette.text)
         }
+    }
+}
+
+/// What each stage of a measurement did, for whoever wants to see the probes at work: a button
+/// opens it and the choice is kept. Each ended stage lists its seconds and what it found, rows the
+/// server words (`plan_stage`); the list stays after the measurement ends, until the next one starts.
+struct PlanStagesCard: View {
+    let stages: [PlanStage]
+    let running: PlanProgress?
+    @AppStorage("planDetails") private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(open ? "Hide stage details" : "Show what each stage does") { open.toggle() }
+                .font(.ui(15)).foregroundStyle(Palette.accent)
+            if open {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("What each stage did").font(.ui(18, bold: true)).foregroundStyle(Palette.text)
+                    if stages.isEmpty {
+                        Text("Details appear here as each stage ends.").font(.ui(13)).foregroundStyle(Palette.muted)
+                    }
+                    ForEach(Array(stages.enumerated()), id: \.offset) { _, s in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 10) {
+                                Badge(text: "done", color: Palette.ok).frame(minWidth: 80, alignment: .leading)
+                                Text(s.label).font(.ui(15, bold: true)).foregroundStyle(Palette.text)
+                                if let sec = s.seconds {
+                                    Text(String(format: "%.1f s", sec)).font(.ui(13)).foregroundStyle(Palette.muted)
+                                }
+                            }
+                            if s.found.isEmpty {
+                                Text("Nothing to report.").font(.ui(13)).foregroundStyle(Palette.muted)
+                            }
+                            // Rows in the server's order, a heading where the step of the path changes.
+                            let shown = s.found.filter { !$0.detail }
+                            ForEach(Array(shown.enumerated()), id: \.offset) { i, r in
+                                if !r.group.isEmpty, i == 0 || shown[i - 1].group != r.group {
+                                    Text(r.group).font(.ui(14, bold: true)).foregroundStyle(Palette.text)
+                                        .padding(.leading, 12).padding(.top, 6)
+                                }
+                                StageRowView(row: r)
+                            }
+                            let details = s.found.filter(\.detail)
+                            if !details.isEmpty {
+                                DisclosureGroup("Details (\(details.count))") {
+                                    ForEach(Array(details.enumerated()), id: \.offset) { _, r in StageRowView(row: r) }
+                                }
+                                .font(.ui(13)).foregroundStyle(Palette.muted).padding(.leading, 12)
+                            }
+                        }
+                    }
+                    if let p = running {
+                        HStack(spacing: 10) {
+                            Badge(text: "running", color: Palette.accent).frame(minWidth: 80, alignment: .leading)
+                            Text(p.label).font(.ui(15)).foregroundStyle(Palette.text)
+                        }
+                    }
+                }
+                .card()
+            }
+        }
+    }
+}
+
+private struct StageRowView: View {
+    let row: PlanStage.Row
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(row.label).font(.ui(13)).foregroundStyle(Palette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(row.value).font(.ui(13)).foregroundStyle(Palette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 12)
     }
 }
 

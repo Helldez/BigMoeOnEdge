@@ -43,6 +43,11 @@ struct Decision {
     // planner vocabulary. A screen leads with this and folds the reason away; the reason alone is
     // written for whoever is checking the arithmetic.
     std::string brief{};
+
+    // What was weighed, in a few words and the numbers that settled it ("MTL0 5.0x > CPU 1x",
+    // "8 thr 63.9 > 10 thr 63.3 GB/s"): the stage details of a measurement lead with it. Empty where
+    // the decision weighed no alternative (a fact noted, a value kept); a screen falls back to the brief.
+    std::string compare{};
 };
 
 // What the planner was asked for, on top of the two profiles. Everything here is the caller's
