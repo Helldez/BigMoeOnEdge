@@ -72,6 +72,8 @@ desktop/        bmoe-desktop (docs/desktop-app.md): the native window over the s
                 update file), and os.h with one file per system (os_macos.mm, os_windows.cpp,
                 os_linux.cpp): tray, notifications, folder dialog, close-to-tray, one instance
 ui/             the web UI (Svelte + TypeScript); settings rendered from the parameter table
+design/         the look, once: palettes.json, logo.json, fonts.json and the font files; scripts/
+                design.py writes every UI's palettes, mark and faces from it (docs/design.md)
 catalog/        models.json: the curated model catalog, as data; clients.json: the apps the server can
                 serve and their settings (GET /api/connect)
 skills/         the agent's bundled skills (SKILL.md each), staged beside bmoe-server

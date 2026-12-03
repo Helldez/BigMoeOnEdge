@@ -396,7 +396,6 @@
     border: var(--edge) solid var(--line-strong);
     border-radius: var(--radius);
     background: var(--surface);
-    box-shadow: var(--shadow-md);
     padding: var(--s2) var(--s2) var(--s2) var(--s2);
     display: flex;
     flex-direction: column;
@@ -428,7 +427,7 @@
     flex-wrap: wrap;
   }
   .send {
-    border-radius: var(--pill);
+    border-radius: var(--radius-sm);
   }
   @media (pointer: coarse), (max-width: 640px) {
     .send,
@@ -474,7 +473,7 @@
     }
   }
   .stop {
-    border-radius: var(--pill);
+    border-radius: var(--radius-sm);
   }
   .full-warning {
     display: flex;

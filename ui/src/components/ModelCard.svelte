@@ -82,7 +82,7 @@
     width: 2.25rem;
     min-height: 2.25rem;
     margin: 0 auto;
-    border-radius: var(--pill);
+    border-radius: var(--radius-sm);
   }
   .inline {
     display: inline-flex;

@@ -4,6 +4,38 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.52.0] - 2026-12-03
+
+### Changed
+
+- **A new look on every UI: Secession, in four palettes.** The web UI, the desktop app and the
+  Android and iOS apps take the look of a Vienna print around 1900: an ink ground, paper sheets,
+  hairlines and square corners, flat sheets with no shadow, Crimson Pro for reading, Gloock for titles, Arsenal SC for labels,
+  JetBrains Mono for code, gold kept for the mark. Settings, Appearance offers **Ink** (dark, the
+  default), **Mist** (light), **Violet** and **Verdigris**, or **System**, which follows the device
+  (Mist by day, Ink by night); a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
+  of words and ground meets WCAG AA on every palette, checked by the web UI's contrast test. The
+  person's message has its own colours (`bubble`, `on-bubble`).
+- **A new mark.** The chip is now an emblem: a violet square in a gold frame, two verdigris eyes,
+  six pins, drawn as lines and circles rather than pixels; its lines follow the ground (ink on a
+  light palette, paper on a dark one). The horizontal logo sets "BIG MOE" over "ON EDGE". The app
+  icons, the tab icon and the README's logo are redrawn from it.
+
+### Added
+
+- **`design/`, the look written once** (`docs/design.md`). `palettes.json` holds every palette's
+  tokens, `logo.json` the mark, `fonts.json` and `design/fonts/` the faces and their licences.
+  `scripts/design.py` writes each UI's files from them: the web UI's `palettes.css`, `fonts.css`,
+  `lib/palettes.ts` and `lib/logo.ts`, the Android app's `Palettes.kt`, `Fonts.kt`, `Wordmark.kt`
+  and drawables, the iOS app's `Palettes.swift`, `Fonts.swift`, `LogoMark.swift` and font list, and
+  `docs/assets/logo/`. No UI writes a colour, a family or the mark by hand; a palette added to the
+  JSON is offered everywhere. CI runs `scripts/design.py --check`.
+
+### Removed
+
+- Hanken Grotesk, the pixel-chip logo and the Letterhead palette (`docs/design.md` describes what
+  replaced them).
+
 ## [0.51.2] - 2026-12-02
 
 ### Changed

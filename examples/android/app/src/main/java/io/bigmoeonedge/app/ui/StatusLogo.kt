@@ -20,7 +20,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.bigmoeonedge.app.R
 import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.chat.ConversationStatus.Mood
 import io.bigmoeonedge.app.engine.Engine
@@ -42,7 +41,7 @@ fun rememberConversationStatus(): ConversationStatus {
 @Composable
 fun StatusLogo(mood: Mood, size: Dp, modifier: Modifier = Modifier) {
     Icon(
-        painterResource(R.drawable.ic_logo), contentDescription = null, tint = Color.Unspecified,
+        painterResource(logoRes), contentDescription = null, tint = Color.Unspecified,
         modifier = modifier.size(size).alpha(logoAlpha(mood)),
     )
 }

@@ -134,11 +134,11 @@
     border-radius: var(--radius);
     border: 1px solid var(--line);
   }
-  /* The person's words in ink, the model's on a white sheet: who said what at a glance. */
+  /* The person's words on the bubble's colour, the model's on the sheet: who said what at a glance. */
   .bubble {
-    background: var(--shell-hi);
-    color: var(--on-shell);
-    border-radius: var(--radius) var(--radius) 3px var(--radius);
+    background: var(--bubble);
+    color: var(--on-bubble);
+    border-radius: var(--radius);
     padding: var(--s2) var(--s3);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -176,7 +176,7 @@
     min-width: 0;
     background: var(--surface);
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
+    border: var(--edge) solid var(--line);
     padding: var(--s4) var(--s5) var(--s2);
   }
   .thinking {

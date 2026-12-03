@@ -245,7 +245,6 @@
     font-weight: 500;
     background: var(--surface);
     border-color: var(--line);
-    box-shadow: var(--shadow-sm);
   }
   .try:hover:not(:disabled) {
     border-color: var(--line-strong);

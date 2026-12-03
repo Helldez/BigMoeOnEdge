@@ -1,0 +1,35 @@
+{
+  "about": "The mark (docs/design.md, 'The logo'): the chip as a Secession emblem, drawn on a 120 grid. scripts/design.py draws it for every UI from this list. 'line' is ink on a light ground and paper on a dark one.",
+  "box": [10, 10, 100, 100],
+  "colours": {
+    "body": "#4A3C6E",
+    "gold": "#B48F45",
+    "eye": "#EFE6D2",
+    "iris": "#3F7D70",
+    "line-light": "#1E1A24",
+    "line-dark": "#EFE6D2"
+  },
+  "shapes": [
+    { "line": [47, 31, 47, 19], "stroke": "line", "width": 1.6 },
+    { "line": [73, 31, 73, 19], "stroke": "line", "width": 1.6 },
+    { "line": [47, 89, 47, 101], "stroke": "line", "width": 1.6 },
+    { "line": [73, 89, 73, 101], "stroke": "line", "width": 1.6 },
+    { "line": [31, 60, 19, 60], "stroke": "line", "width": 1.6 },
+    { "line": [89, 60, 101, 60], "stroke": "line", "width": 1.6 },
+    { "circle": [47, 16, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
+    { "circle": [73, 16, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
+    { "circle": [47, 104, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
+    { "circle": [73, 104, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
+    { "circle": [16, 60, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
+    { "circle": [104, 60, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
+    { "rect": [31, 31, 58, 58], "fill": "body", "stroke": "line", "width": 1.8 },
+    { "rect": [35, 35, 50, 50], "stroke": "gold", "width": 0.8 },
+    { "circle": [49, 60, 7.2], "fill": "eye", "stroke": "gold", "width": 0.8 },
+    { "circle": [49, 60, 4.6], "fill": "iris" },
+    { "circle": [47.4, 58.4, 1.2], "fill": "eye" },
+    { "circle": [71, 60, 7.2], "fill": "eye", "stroke": "gold", "width": 0.8 },
+    { "circle": [71, 60, 4.6], "fill": "iris" },
+    { "circle": [69.4, 58.4, 1.2], "fill": "eye" }
+  ],
+  "wordmark": { "name": "BIG MOE", "tag": "ON EDGE", "name_font": "Gloock-Regular.ttf", "tag_font": "ArsenalSC-Regular.ttf", "tag_colour": "gold" }
+}

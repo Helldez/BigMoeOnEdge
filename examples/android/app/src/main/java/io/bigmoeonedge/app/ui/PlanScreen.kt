@@ -282,7 +282,7 @@ private fun PlanBody(
     Decisions(p.decisions, onOpenSetting)
 
     if (p.args.isNotEmpty()) Folded("Command") {
-        SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = CodeFont, fontSize = 11.sp) }
+        SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = MonoFont, fontSize = 11.sp) }
     }
     // The planner's whole account is not shown (every line of it has a worded twin above); it goes on
     // the clipboard with the command, for a bug report.

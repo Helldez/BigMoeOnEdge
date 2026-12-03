@@ -113,7 +113,6 @@
   }
   .tool.waiting {
     border-color: var(--warn);
-    box-shadow: var(--shadow-sm);
   }
   .head {
     display: flex;

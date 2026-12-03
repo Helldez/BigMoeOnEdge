@@ -18,7 +18,7 @@ struct ItemView: View {
     }
 }
 
-/// The person's words, verbatim, in a bubble of the shell's raised ink at the trailing edge, the
+/// The person's words, verbatim, in a square bubble of the bubble token at the trailing edge, the
 /// images sent with them above. Held, it offers Copy and Edit and send again.
 struct UserMessageView: View {
     @EnvironmentObject private var chat: ChatModel
@@ -38,11 +38,11 @@ struct UserMessageView: View {
                 if !item.text.isEmpty {
                     Text(item.text)
                         .font(.ui(16))
-                        .foregroundStyle(Palette.onShell)
-                        .tint(Palette.onShell)
+                        .foregroundStyle(Palette.onBubble)
+                        .tint(Palette.onBubble)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(BubbleShape().fill(Palette.shellHi))
+                        .background(RoundedRectangle(cornerRadius: Grid.control).fill(Palette.bubble))
                 }
             }
             .contextMenu {
@@ -53,30 +53,6 @@ struct UserMessageView: View {
                     .disabled(chat.running)
             }
         }
-    }
-}
-
-/// The person's bubble: a 10-point corner everywhere but the bottom trailing one, 3 points, which
-/// points at the edge the words came from. Drawn here since the system's uneven rectangle needs a
-/// newer iOS than the app's oldest.
-struct BubbleShape: Shape {
-    var radius = Grid.control
-    var tail: CGFloat = 3
-
-    func path(in r: CGRect) -> Path {
-        let big = min(radius, r.width / 2, r.height / 2), small = min(tail, big)
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + big, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - big, y: r.minY))
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY + big), radius: big)
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - small))
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.maxX - small, y: r.maxY), radius: small)
-        p.addLine(to: CGPoint(x: r.minX + big, y: r.maxY))
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY - big), radius: big)
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + big))
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX + big, y: r.minY), radius: big)
-        p.closeSubpath()
-        return p
     }
 }
 
@@ -184,7 +160,7 @@ struct TurnFiguresView: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .box(lifted: false, radius: Grid.radius)
+                .box(radius: Grid.radius)
                 HStack(spacing: Grid.m) {
                     Button("See the plan") { nav.open(.plan) }
                     Button("All figures") { showMetrics = true }

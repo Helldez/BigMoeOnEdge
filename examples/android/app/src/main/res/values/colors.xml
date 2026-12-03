@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0B1014</color>
+    <!-- The launcher icon's ground, and the window's before Compose draws: the "ink" palette's bg
+         in design/palettes.json. The generated ic_launcher_foreground draws its lines in paper for
+         this ground; change both together, from design/. -->
+    <color name="ic_launcher_background">#1E1A24</color>
 </resources>

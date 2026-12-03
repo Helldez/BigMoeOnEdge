@@ -183,12 +183,12 @@ struct TimeSplit: View {
             }
             .frame(height: 12)
             .background(Palette.surface2)
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: Grid.radius))
             .accessibilityElement()
             .accessibilityLabel(shares.map { "\(Self.name($0.key)) \($0.pct)%" }.joined(separator: ", "))
             ForEach(shares, id: \.key) { s in
                 HStack(spacing: Grid.s) {
-                    RoundedRectangle(cornerRadius: 3).fill(Self.colour(s.key)).frame(width: 12, height: 12)
+                    RoundedRectangle(cornerRadius: Grid.radius).fill(Self.colour(s.key)).frame(width: 12, height: 12)
                     Text(Self.name(s.key)).font(.ui(14)).foregroundStyle(Palette.text)
                     Text("\(s.pct)%").font(.figure(14)).foregroundStyle(Palette.muted)
                 }
@@ -231,7 +231,7 @@ struct RecordRow: View {
             Image(systemName: "chevron.right").foregroundStyle(Palette.muted)
         }
         .padding(12)
-        .box(lifted: false)
+        .box()
     }
 }
 

@@ -292,7 +292,7 @@ private fun CsvView(file: File, modifier: Modifier) {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     s.removePrefix("# summary ").replace(" ", "   "),
-                    fontFamily = CodeFont, fontSize = 11.sp,
+                    fontFamily = MonoFont, fontSize = 11.sp,
                     modifier = Modifier.padding(10.dp),
                 )
             }
@@ -328,7 +328,7 @@ private fun CsvView(file: File, modifier: Modifier) {
 private fun Cell(text: String, bold: Boolean = false) {
     Text(
         text,
-        fontFamily = CodeFont,
+        fontFamily = MonoFont,
         fontSize = 11.sp,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         maxLines = 1,
@@ -372,7 +372,7 @@ private fun CompareView(fa: File, fb: File, modifier: Modifier) {
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 metrics.forEach { m ->
                     DropdownMenuItem(
-                        text = { Text(m, fontFamily = CodeFont, fontSize = 13.sp) },
+                        text = { Text(m, fontFamily = MonoFont, fontSize = 13.sp) },
                         onClick = { metric = m; expanded = false },
                     )
                 }
@@ -408,7 +408,7 @@ private fun Legend(name: String, label: String, color: Color, series: List<Float
             // The configuration first, the file name second: which run this is matters more than
             // what it happens to be called.
             if (label.isNotEmpty()) Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            Text(name, fontFamily = CodeFont, fontSize = 10.sp, maxLines = 1,
+            Text(name, fontFamily = MonoFont, fontSize = 10.sp, maxLines = 1,
                  color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 if (vals.isEmpty()) "no data" else
@@ -464,7 +464,7 @@ private fun ConfigRows(rows: List<Triple<String, String, String>>, accent: Color
             Text(
                 value,
                 fontSize = 11.sp,
-                fontFamily = CodeFont,
+                fontFamily = MonoFont,
                 // A changed setting is the reason to be here; make it the thing the eye lands on.
                 fontWeight = if (isChanged) FontWeight.Bold else FontWeight.Normal,
                 color = if (isChanged) accent else MaterialTheme.colorScheme.onSurface,
@@ -571,7 +571,7 @@ private fun GlossaryView(modifier: Modifier) {
         items(MetricFields.all) { f ->
             Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(f.name, fontFamily = CodeFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(f.name, fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     BetterBadge(f.better)
                 }
                 Text(f.short, fontSize = 12.sp, fontWeight = FontWeight.Medium)
@@ -613,7 +613,7 @@ private fun GlossaryView(modifier: Modifier) {
 @Composable
 private fun GlossaryEntry(key: String, label: String, what: String) {
     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(key, fontFamily = CodeFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(key, fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         if (what.isNotEmpty()) Text(what, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -683,7 +683,7 @@ private fun CorrelateView(file: File, modifier: Modifier) {
                             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                 Checkbox(checked = c in chosen, onCheckedChange = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text(c, fontFamily = CodeFont, fontSize = 13.sp)
+                                Text(c, fontFamily = MonoFont, fontSize = 13.sp)
                             }
                         },
                         // Cap at the palette size: more lines than colours is not a chart, it is a knot.
@@ -710,7 +710,7 @@ private fun CorrelateView(file: File, modifier: Modifier) {
                 Canvas(Modifier.size(12.dp).padding(top = 3.dp)) { drawRect(palette[i % palette.size]) }
                 Column {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(name, fontFamily = CodeFont, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(name, fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         if (i == 0) Text("pivot", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                         else if (r != null) Text("r=${fmt(r)} ${corrWord(r)}", fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     }

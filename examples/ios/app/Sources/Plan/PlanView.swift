@@ -84,7 +84,7 @@ struct PlanView: View {
                 lastApplied // the error is in the banner above
             } else if p.none {
                 VStack(alignment: .leading, spacing: Grid.s) {
-                    Text("Not measured yet.").font(.ui(22, bold: true)).foregroundStyle(Palette.text)
+                    Text("Not measured yet.").font(.display(22)).foregroundStyle(Palette.text)
                     Text("Measure this device for \(target ?? "the chosen model"). The probes read "
                         + "storage and run a matmul on every device; on a phone that takes a while.")
                         .font(.ui(15)).foregroundStyle(Palette.muted)
@@ -180,7 +180,7 @@ struct PlanView: View {
                 Badge(text: "The last plan measured")
             }
             Text(p.sentence.isEmpty ? "Regime: \(p.regime)" : p.sentence)
-                .font(.ui(22, bold: true)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                .font(.display(22)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
             if !p.machine.isEmpty { Text(p.machine).font(.ui(12)).foregroundStyle(Palette.muted) }
             if p.streamingDeclined, !p.declineReason.isEmpty {
                 Text(p.declineReason).font(.ui(12)).foregroundStyle(Palette.warn)
@@ -380,10 +380,10 @@ private struct PoolBar: View {
             }
             .frame(height: 24)
             .background(Palette.surface2)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous))
             ForEach(held.indices, id: \.self) { i in
                 HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3).fill(Self.colour(i)).frame(width: 12, height: 12)
+                    RoundedRectangle(cornerRadius: Grid.radius).fill(Self.colour(i)).frame(width: 12, height: 12)
                     Text(held[i].label).font(.ui(15)).foregroundStyle(Palette.text)
                     Spacer()
                     if held[i].locked { Badge(text: "locked") }
@@ -392,7 +392,7 @@ private struct PoolBar: View {
             }
             if free > 0 {
                 HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3).strokeBorder(Palette.line, lineWidth: Grid.line).frame(width: 12, height: 12)
+                    RoundedRectangle(cornerRadius: Grid.radius).strokeBorder(Palette.line, lineWidth: Grid.line).frame(width: 12, height: 12)
                     Text("Free").font(.ui(15)).foregroundStyle(Palette.text)
                     Spacer()
                     Text(Bytes.label(free)).font(.ui(14)).foregroundStyle(Palette.text)
@@ -543,7 +543,7 @@ struct PlanProgressCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Measuring this device").font(.ui(18, bold: true)).foregroundStyle(Palette.text)
+            Text("Measuring this device").font(.display(18)).foregroundStyle(Palette.text)
             Meter(fraction: progress?.fraction ?? 0, height: 10)
             ForEach(done, id: \.self) { step(state: "done", colour: Palette.ok, label: $0) }
             if let p = progress {

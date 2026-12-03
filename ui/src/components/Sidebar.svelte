@@ -3,6 +3,7 @@
   // conversations by workspace and by date, and at the foot the loaded model and the way to every
   // other screen. Folded, it is a rail of icons; on a phone, a drawer.
   import Icon, { type IconName } from './Icon.svelte';
+  import Logo from './Logo.svelte';
   import ModelCard from './ModelCard.svelte';
   import { timeMs, type ConversationSummary } from '../lib/agent';
   import { groupConversations } from '../lib/items';
@@ -75,7 +76,7 @@
 <nav class="side" class:collapsed aria-label={t('nav.label')}>
   <div class="brand-row">
     <a class="brand" href="#/chat" onclick={onNavigate} aria-label={t('app.name')}>
-      <img src="/logo.svg" alt="" width="24" height="24" />
+      <span class="mark"><Logo size={24} /></span>
       {#if !collapsed}<span>{t('app.name')}</span>{/if}
     </a>
     {#if !drawer}
@@ -233,11 +234,12 @@
     min-width: 0;
     color: var(--text);
     text-decoration: none;
-    font-weight: 900;
-    font-size: 1.05rem;
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 1.15rem;
+    letter-spacing: 0.02em;
   }
-  .brand img {
-    image-rendering: pixelated;
+  .brand .mark {
     flex: none;
   }
   .actions {

@@ -228,11 +228,11 @@ being answered; a row's menu renames or deletes it.
 - **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
   message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
   thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
-- **The welcome.** An empty conversation shows the logo on a sheet over a yellow rule, the same
+- **The welcome.** An empty conversation shows the logo on a sheet over a gold rule, the same
   status words under it ("Private: everything stays on this phone." when all is ready), and "What
   shall we do?".
 - **The transcript.** Your messages on the right; long-press one to copy it or to edit it and send
-  it again (everything after it is dropped). The model's answers on white sheets, as GitHub-flavoured Markdown
+  it again (everything after it is dropped). The model's answers on sheets, as GitHub-flavoured Markdown
   (tables bordered and scrolling sideways when wide, drawn by multiplatform-markdown-renderer in
   the app's tokens; images are not loaded and HTML is not run; each code block under a bar with its
   language and Copy), its thinking folded above them, with Copy under each and **Answer again** under the last one, which sends the last question
@@ -256,14 +256,20 @@ them keeps nothing and the phone keeps its copy).
 
 ## The look
 
-"Letterhead", the web UI's language: words on white sheets (6 dp corners, lifted by a soft shadow,
-no frame) over a cool grey desk, controls with a 10 dp corner, the top bar and the drawer in the ink
-shell, and one ink primary button per screen (Send, Load, Apply plan). Light and dark follow the
-system or the setting. The colour values sit in one place, `ui/Theme.kt` (`LightTokens`,
-`DarkTokens`), mapped onto Material's colour roles. Text is set in Hanken Grotesk (one variable
-file) and code in JetBrains Mono, both bundled in `res/font` under the SIL Open Font License; the APK
-carries Hanken Grotesk's licence from `app/licenses/` and the others in `THIRD_PARTY_LICENSES`. The
-pixel logo is the one mark that keeps its own style.
+"Secession", the look every UI shares (early-1900s Vienna Secession, kept quiet): paper sheets on a
+desk, flat and framed by a hairline, square corners (2 dp on controls, sheets and your messages; only
+switches and progress bars are round), the top bar and the drawer in the palette's shell, and one
+primary button per screen (Send, Load, Apply plan). Four palettes, Ink (the default), Mist, Violet
+and Verdigris, chosen in Settings, or System, which follows the phone. The colours, the mark and the
+fonts come from one source, `design/` at the repository root, through `scripts/design.py`, which
+generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in `res/font`, their licences in
+`app/licenses/` and the mark's drawables (`ic_logo` with ink lines for a light palette, `ic_logo_ink`
+with paper lines for a dark one, `ic_launcher_foreground` on the ink ground of
+`ic_launcher_background`); edit there, never the generated files. `ui/Theme.kt` maps the palette's
+tokens onto Material's colour roles and writes no colour value of its own. Words are set in Crimson
+Pro, titles and the wordmark in Gloock, labels and navigation in Arsenal SC's small capitals, code in
+JetBrains Mono, all bundled under the SIL Open Font License; the APK carries each font's licence
+from `app/licenses/`, beside `LICENSE` and `THIRD_PARTY_LICENSES`.
 
 ## Settings
 
@@ -320,8 +326,10 @@ for two pings is reconnected.
 
 An **Appearance** card follows **Serve on the network**, folded too:
 
-- **Theme**: System, Light or Dark (the web UI's three). System follows the phone; the choice
-  applies at once, status and navigation bars included.
+- **Theme**: System, then every palette (Ink, Mist, Violet, Verdigris), each with a swatch; Ink
+  until one is chosen. System follows the phone: Mist by day, Ink by night. The choice applies at
+  once, status and navigation bars included (their icons dark on Mist, light on the others). A
+  Light or Dark stored by an earlier version becomes Mist or Ink.
 
 The engine cards come next, then a folded **This app** card with Stop and Start engine, and the
 **Metrics** entry, always there, which opens the Metrics screen; back returns to Settings.
