@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **A load short of host memory no longer shrinks the device cache to nothing** (#806, from #759). On a
+  Windows laptop with a 12 GB card and 32 GB of RAM, a 128K context ended with ~500 MiB free after
+  ~40 retries that cut the device cache from 5870 MiB to 1 MiB, and the first request failed in the
+  CUDA backend. Three changes:
+  - The experts' host copy goes to the card that computes. Where one card shows up as two devices
+    (CUDA and Vulkan, HIP and Vulkan), the plan no longer names the second backend, which llama.cpp
+    never runs (`drives_a_listed_card`, `bmoe/backend_choice.h`).
+  - Where the system refuses allocations it cannot commit (Windows, Linux in strict overcommit), the
+    copy is made only if it leaves room for the device cache and 1 GiB for the run
+    (`pio::mem_commit_left_bytes`). The device cache counts too where the card's memory is measured
+    to count against the commit limit.
+  - When the host refuses a context, the session first lets go of the copy and then narrows the graph,
+    keeping the device cache as planned. A refusal counts as the host's only where there is a commit
+    limit and the card had the free room the context needed. Everywhere else the retries run in the
+    order they had before.
+  A load that times the copy's side and makes no copy no longer records the mapping's rate as the
+  copy's.
+
 ## [0.52.1] - 2026-12-05
 
 ### Fixed

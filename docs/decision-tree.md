@@ -1429,6 +1429,8 @@ flowchart TD
     open_hook_decide_probe["<b>open.hook.decide-probe</b><br/>Decide's probe file"]
     open_ctx_callback["<b>open.ctx.callback</b><br/>Install the eval callback?"]
     open_ctx_op_offload["<b>open.ctx.op-offload</b><br/>llama.cpp's op offload"]
+    open_ctx_host_refused["<b>open.ctx.host-refused</b><br/>The host refused the context: free host memory first"]
+    open_ctx_refused_by["<b>open.ctx.refused-by</b><br/>Which memory refused the context"]
     open_ctx_cache_shrink["<b>open.ctx.cache-shrink</b><br/>The context would not fit: shrink the device cache"]
     open_ctx_v_f16["<b>open.ctx.v-f16</b><br/>Still no context: V cache to F16"]
     open_ctx_ubatch_halve["<b>open.ctx.ubatch-halve</b><br/>Still no context: halve the graph width"]
@@ -1461,6 +1463,7 @@ flowchart TD
     open_unstreamed_record["<b>open.unstreamed-record</b><br/>Record the routing of a resident model"]
     open_host_buffer["<b>open.host-buffer</b><br/>Copy the experts into a device's host buffer"]
     open_host_buffer_room["<b>open.host-buffer.room</b><br/>The copy must fit"]
+    open_host_buffer_commit["<b>open.host-buffer.commit</b><br/>The copy must leave the commit limit room"]
     open_host_buffer_register["<b>open.host-buffer.register</b><br/>Register our own copy, or let the backend allocate"]
     open_device_cache["<b>open.device-cache</b><br/>llama.cpp's MoE cache on the device"]
     open_prefill_open["<b>open.prefill.open</b><br/>Open the prefill device"]
@@ -1476,6 +1479,7 @@ flowchart TD
     open_load_prefill_device -->|"no prefill device"| open_load_device_list
     open_read_layout -->|"discovering"| open_read_layout_rule
     open_hook_gate_mirror -->|"route-ahead"| open_hook_gate_mirror_auto
+    open_ctx_host_refused --> open_ctx_refused_by
     open_ctx_cache_shrink -->|"still no context"| open_ctx_v_f16
     open_ctx_v_f16 -->|"still no context"| open_ctx_ubatch_halve
     open_answer_check -->|"checking"| open_answer_reference
@@ -1498,6 +1502,7 @@ flowchart TD
     open_stream -->|"streaming"| open_stream_drop_page_cache
     open_stream -->|"streaming"| open_stream_overlap_hook
     open_host_buffer -->|"a device buffer"| open_host_buffer_room
+    open_host_buffer_room -->|"a commit limit"| open_host_buffer_commit
     open_host_buffer_room -->|"fits"| open_host_buffer_register
     open_prefill_open -->|"opening"| open_prefill_layer_weights
     open_prefill_open -->|"opening"| open_prefill_slots
@@ -1515,7 +1520,8 @@ flowchart TD
     open_hook_gate_mirror -.-> open_hook_decide_probe
     open_hook_decide_probe -.-> open_ctx_callback
     open_ctx_callback -.-> open_ctx_op_offload
-    open_ctx_op_offload -.-> open_ctx_cache_shrink
+    open_ctx_op_offload -.-> open_ctx_host_refused
+    open_ctx_host_refused -.-> open_ctx_cache_shrink
     open_ctx_cache_shrink -.-> open_ctx_mtp
     open_ctx_mtp -.-> open_answer_check
     open_answer_check -.-> open_cache_warm
@@ -1693,6 +1699,22 @@ flowchart TD
 - code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!offloads_wide_matmuls(cfg.moe, cfg.n_gpu_layers, prefill != nullptr)) cparams.op_offload = false;`
 - The rule is `cfg.wide-matmuls`.
+
+#### `open.ctx.host-refused` — The host refused the context: free host memory first
+- parent: —
+- code: `core/src/engine/context_fallback.cpp` · `open_with_fallbacks`
+- condition: `if (host_refused()) {`
+- A smaller device cache frees nothing the host was short of. The experts' host copy is let go of
+  and the context asked for as planned; still the host → the graph halves with the cache as planned.
+  Still no context → the steps below, as for a device refusal (#759, #806).
+
+#### `open.ctx.refused-by` — Which memory refused the context
+- parent: `open.ctx.host-refused`
+- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- condition: `if (!device_cache_armed) return detail::ContextRefusal::Device;`
+- The host only where the system has a commit limit (`pio::mem_commit_left_bytes`) and the device had
+  free, before the ask, what the first context took there plus the cache, by a sixteenth more
+  (`Session::Impl::refusal_after`). Anywhere else the device: the order the retries had before.
 
 #### `open.ctx.cache-shrink` — The context would not fit: shrink the device cache
 - parent: —
@@ -1960,6 +1982,16 @@ flowchart TD
 - code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (room > 0 && (uint64_t) total > room) {`
 - Larger than the memory available (or the cgroup's) → kept on the mapping.
+
+#### `open.host-buffer.commit` — The copy must leave the commit limit room
+- parent: `open.host-buffer.room`
+- when: a commit limit
+- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- condition: `if (const uint64_t commit_left = pio::mem_commit_left_bytes()) {`
+- condition: `if (need > commit_left) {`
+- Where the system refuses what it cannot commit, the copy, the device cache's share the limit pays
+  for (measured once, `Session::Impl::commit_charge_of`) and 1 GiB kept for the run must fit what
+  can still be committed → else kept on the mapping.
 
 #### `open.host-buffer.register` — Register our own copy, or let the backend allocate
 - parent: `open.host-buffer.room`

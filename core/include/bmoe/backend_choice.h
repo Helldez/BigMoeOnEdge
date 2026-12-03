@@ -35,6 +35,13 @@ BackendChoice choose_backends(const HardwareProfile & hw, double min_win);
 // `hw` without the devices `choice` left out.
 HardwareProfile without_left_out(const HardwareProfile & hw, const BackendChoice & choice);
 
+// Whether `d` is a second backend's view of a card a device listed before it in `hw` already drives
+// (the same ComputeDevice::physical_id): llama.cpp keeps the first device registered for a card and
+// skips the others, so `d` never runs. choose_backends leaves such a device in where the first
+// backend wins; a rule that picks ONE device must not pick it (#806: a Vulkan view of a CUDA card was
+// named for the experts' host copy, which the CUDA run then uploaded from as ordinary memory).
+bool drives_a_listed_card(const HardwareProfile & hw, const ComputeDevice & d);
+
 // The devices of `listed` the capacity fitter is asked of. A device whose memory is the host's adds
 // no capacity, yet the fitter counts its free memory as a pool of its own and puts layers there, and
 // a placement that touches one is set aside whole, the discrete card's layers with it. So where a

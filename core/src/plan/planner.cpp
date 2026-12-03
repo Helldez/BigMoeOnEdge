@@ -671,7 +671,8 @@ const ComputeDevice * device_tier_device(const Planning & s, std::string & why) 
     const ComputeDevice * worst = nullptr;
     for (const ComputeDevice & d : s.hw.devices) {
         if (d.is_cpu || d.usable == Tri::No) continue;
-        if (!d.has_own_memory()) continue; // a shared pool has no second tier to fill
+        if (!d.has_own_memory()) continue;           // a shared pool has no second tier to fill
+        if (drives_a_listed_card(s.hw, d)) continue; // a card's second backend never runs (backend_choice.h)
         if (d.runs_expert_op != Tri::Yes) {
             why = d.name + (d.runs_expert_op == Tri::No
                                 ? " does not execute this model's expert matmul on its own layout"

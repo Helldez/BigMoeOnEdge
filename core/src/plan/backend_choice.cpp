@@ -61,6 +61,15 @@ HardwareProfile without_left_out(const HardwareProfile & hw, const BackendChoice
     return out;
 }
 
+bool drives_a_listed_card(const HardwareProfile & hw, const ComputeDevice & d) {
+    if (d.physical_id.empty()) return false;
+    for (const ComputeDevice & o : hw.devices) {
+        if (&o == &d) return false;
+        if (!o.is_cpu && o.usable != Tri::No && o.physical_id == d.physical_id) return true;
+    }
+    return false;
+}
+
 std::vector<std::string> capacity_devices(const HardwareProfile & hw, const std::vector<std::string> & listed) {
     const auto own = [&](const std::string & name) {
         for (const ComputeDevice & d : hw.devices)

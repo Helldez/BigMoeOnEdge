@@ -5037,6 +5037,23 @@ int main() {
                   "expert host buffer: faster from the backend's host memory, and the copy fits",
                   e ? e->reason : "no decision");
             check(validate(staged.config).ok, "expert host buffer: a valid config", validate(staged.config).error);
+            // The same card through a second, slower backend (#806: a Vulkan view of a CUDA card): the
+            // first is the one llama.cpp runs, so the copy goes to its host memory, not the view's.
+            {
+                HardwareProfile dup = hb;
+                dup.devices[0].physical_id = "0000:64:00.0";
+                ComputeDevice view = dup.devices[0];
+                view.name = "view";
+                view.expert_gibs /= 2.0;
+                view.memory_bandwidth_gibs /= 2.0;
+                dup.devices.push_back(view);
+                const Plan two_views = plan_on(dup, half, PlanRequest{});
+                check(two_views.config.moe.expert_host_buffer == "discrete",
+                      "expert host buffer: a card's second backend is never the one named",
+                      two_views.config.moe.expert_host_buffer);
+                check(two_views.config.moe.device_cache_mb == staged.config.moe.device_cache_mb,
+                      "device tier: a card's second backend leaves the plan as it is without it");
+            }
             // A tie is noise on a shared bus: the copy, the path the backend's uploads are built for, is
             // the first side; only a mapping faster by the margin keeps the experts in the mapping.
             hb.devices[0].upload_host_buffer_gibs = 25.0;
