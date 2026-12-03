@@ -646,6 +646,7 @@ export const en = {
   'plan.stages.took': '{s} s',
   'plan.stages.nothing': 'Nothing to report.',
   'plan.stages.waiting': 'Details appear here as each stage ends.',
+  'plan.stages.details': 'Details ({n})',
   'param.usePlan': 'Use plan value',
   'param.usePlan.value': 'Use plan value: {value}',
   'param.letPlan': 'Let the plan set it',

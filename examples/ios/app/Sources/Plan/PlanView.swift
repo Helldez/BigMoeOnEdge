@@ -604,14 +604,21 @@ struct PlanStagesCard: View {
                             if s.found.isEmpty {
                                 Text("Nothing to report.").font(.ui(13)).foregroundStyle(Palette.muted)
                             }
-                            ForEach(Array(s.found.enumerated()), id: \.offset) { _, r in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Text(r.label).font(.ui(13)).foregroundStyle(Palette.muted)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(r.value).font(.ui(13)).foregroundStyle(Palette.text)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                            // Rows in the server's order, a heading where the step of the path changes.
+                            let shown = s.found.filter { !$0.detail }
+                            ForEach(Array(shown.enumerated()), id: \.offset) { i, r in
+                                if !r.group.isEmpty, i == 0 || shown[i - 1].group != r.group {
+                                    Text(r.group).font(.ui(14, bold: true)).foregroundStyle(Palette.text)
+                                        .padding(.leading, 12).padding(.top, 6)
                                 }
-                                .padding(.leading, 12)
+                                StageRowView(row: r)
+                            }
+                            let details = s.found.filter(\.detail)
+                            if !details.isEmpty {
+                                DisclosureGroup("Details (\(details.count))") {
+                                    ForEach(Array(details.enumerated()), id: \.offset) { _, r in StageRowView(row: r) }
+                                }
+                                .font(.ui(13)).foregroundStyle(Palette.muted).padding(.leading, 12)
                             }
                         }
                     }
@@ -625,6 +632,19 @@ struct PlanStagesCard: View {
                 .card()
             }
         }
+    }
+}
+
+private struct StageRowView: View {
+    let row: PlanStage.Row
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(row.label).font(.ui(13)).foregroundStyle(Palette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(row.value).font(.ui(13)).foregroundStyle(Palette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 12)
     }
 }
 

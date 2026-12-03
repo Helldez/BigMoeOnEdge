@@ -368,7 +368,8 @@ the same thing and a stage or role added later reaches them all unchanged.
 - **Measuring.** While the probes run (Measure, or an auto load), the stages from `plan_progress`:
   done, running, how many to go. Never a blind wait. Under it, for whoever wants it, "Show what each
   stage does" opens what each ended stage found and the seconds it took (`plan_stage`), rows in the
-  server's words; the choice is remembered, and the list stays until the next measurement starts.
+  server's words; the decisions as a path of steps, each with what it weighed and the numbers, the
+  rest folded under Details; the choice is remembered, and the list stays until the next measurement starts.
 - **Actions.** Measure again (the probes run again: storage reads, a matmul on every device; on a
   phone it takes a while and never starts on its own), Apply (the plan's values go to the settings
   without becoming the person's), the command line, and Copy diagnostic: the command and the

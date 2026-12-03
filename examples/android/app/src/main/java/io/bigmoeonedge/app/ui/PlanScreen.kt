@@ -506,15 +506,36 @@ fun PlanStagesCard(stages: List<PlanStage>, running: PlanProgress?) {
             stages.forEach { s ->
                 StepLine("done", okColor(), s.label + (s.seconds?.let { " · " + String.format(Locale.ROOT, "%.1f s", it) } ?: ""))
                 if (s.found.isEmpty()) Text("Nothing to report.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                s.found.forEach { (label, value) ->
-                    Row(Modifier.fillMaxWidth().padding(start = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Text(value, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                // Rows in the server's order, a heading where the step of the path changes; details folded.
+                var group = ""
+                s.found.filter { !it.detail }.forEach { r ->
+                    if (r.group.isNotEmpty() && r.group != group) {
+                        group = r.group
+                        Text(r.group, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
                     }
+                    StageRowLine(r)
+                }
+                val details = s.found.filter { it.detail }
+                if (details.isNotEmpty()) {
+                    var more by remember { mutableStateOf(false) }
+                    Text(
+                        (if (more) "v " else "> ") + "Details (${details.size})",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, top = 6.dp).clickable { more = !more },
+                    )
+                    if (more) details.forEach { StageRowLine(it) }
                 }
             }
             if (running != null) StepLine("running", MaterialTheme.colorScheme.primary, running.label)
         }
+    }
+}
+
+@Composable
+private fun StageRowLine(r: io.bigmoeonedge.app.engine.StageRow) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(r.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(r.value, fontSize = 13.sp, modifier = Modifier.weight(1f))
     }
 }
 

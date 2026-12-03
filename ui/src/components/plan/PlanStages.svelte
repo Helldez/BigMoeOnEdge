@@ -9,6 +9,19 @@
   import { prefs } from '../../stores/prefs.svelte';
 
   let { stages, progress }: { stages: PlanStage[]; progress: PlanProgress | null } = $props();
+
+  type Row = NonNullable<PlanStage['found']>[number];
+  /** Consecutive rows of one group under one heading, in the server's order; rows without a group
+   *  form a group with no heading. Detail rows are kept apart, for a fold. */
+  function sections(rows: Row[]): { group: string; rows: Row[] }[] {
+    const out: { group: string; rows: Row[] }[] = [];
+    for (const r of rows.filter((x) => !x.detail)) {
+      const g = r.group ?? '';
+      if (out.length === 0 || out[out.length - 1].group !== g) out.push({ group: g, rows: [] });
+      out[out.length - 1].rows.push(r);
+    }
+    return out;
+  }
 </script>
 
 <div class="stages">
@@ -30,12 +43,27 @@
               {#if s.seconds !== undefined}<span class="figure muted">{t('plan.stages.took', { s: formatNum(s.seconds, 1) })}</span>{/if}
             </p>
             {#if s.found && s.found.length > 0}
-              <dl>
-                {#each s.found as row, j (j)}
-                  <dt>{row.label}</dt>
-                  <dd class="figure">{row.value}</dd>
-                {/each}
-              </dl>
+              {#each sections(s.found) as sec, k (k)}
+                {#if sec.group}<p class="group">{sec.group}</p>{/if}
+                <dl>
+                  {#each sec.rows as row, j (j)}
+                    <dt>{row.label}</dt>
+                    <dd class="figure">{row.value}</dd>
+                  {/each}
+                </dl>
+              {/each}
+              {@const details = s.found.filter((r) => r.detail)}
+              {#if details.length > 0}
+                <details>
+                  <summary>{t('plan.stages.details', { n: details.length })}</summary>
+                  <dl>
+                    {#each details as row, j (j)}
+                      <dt>{row.label}</dt>
+                      <dd class="figure">{row.value}</dd>
+                    {/each}
+                  </dl>
+                </details>
+              {/if}
             {:else}
               <p class="muted">{t('plan.stages.nothing')}</p>
             {/if}
@@ -96,6 +124,20 @@
   dt {
     color: var(--muted);
   }
+  .group {
+    margin: 0.5rem 0 0.2rem 6.1rem;
+    font-weight: 600;
+  }
+  details {
+    margin: 0.4rem 0 0 6.1rem;
+  }
+  details > dl {
+    margin: 0.3rem 0 0;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+  }
   dd {
     margin: 0;
     overflow-wrap: anywhere;
@@ -108,6 +150,8 @@
   }
   @media (max-width: 640px) {
     dl,
+    .group,
+    details,
     p.muted {
       margin-left: 0;
     }

@@ -2459,6 +2459,16 @@ static void plan_view_tests() {
         for (const json & r : plan_stage_found("rules", f))
             compared |= r["value"].get<std::string>().find("MTL0 5.0x > CPU 1x") != std::string::npos;
         check(compared, "plan stage: a decision that weighed two sides leads with the comparison");
+        f.plan.decisions.push_back(Decision{"release-mmap", "off", Source::Derived, "kept mapped"});
+        std::string cache_group;
+        bool folded = false;
+        for (const json & r : plan_stage_found("rules", f)) {
+            if (r["label"] == "Expert cache") cache_group = r.value("group", "");
+            folded |=
+                r.value("detail", false) && r["value"].get<std::string>().find("kept mapped") != std::string::npos;
+        }
+        check(cache_group == "3. What the CPU holds" && folded,
+              "plan stage: decisions sit in the step they answer, the rest folded under the details");
     }
 
     // Decisions: who decided, and what.

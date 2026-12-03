@@ -1136,7 +1136,8 @@ void choose_device_tier(Planning & s) {
         // computed a 4612-token prompt at 1252 tok/s, where the fitter's placement had computed it at 1896.
         const RequestMix mix = request_mix(s, 0);
         if (cache_at > 0.0 && fitter_at > 0.0)
-            tier_vs = "device cache " + num(cache_at) + (cache_at > fitter_at ? " > " : " < ") + "fitter " +
+            tier_vs = "device cache " + num(cache_at) + " (" + u64s((uint64_t) (100.0 * share + 0.5)) +
+                      "% of experts served)" + (cache_at > fitter_at ? " > " : " < ") + "whole layers " +
                       num(fitter_at) + " tok/s";
         // The prompt counts only where both sides' prompt rates were measured on prompts alike in
         // length (prompt_lengths_alike); otherwise the decode decides, and no load is opened to time one.
@@ -3992,7 +3993,9 @@ void choose_io_lanes(Planning & s) {
                     const double v = s.hw.storage.rate_at(slice, r.lanes);
                     if (v > other_rate) other_rate = v, other = r.lanes;
                 }
-            if (other) cmp += " > " + u64s(other) + " reads " + num(other_rate / 1024.0);
+            if (other)
+                cmp += (num(best / 1024.0) == num(other_rate / 1024.0) ? " = " : " > ") + u64s(other) + " reads " +
+                       num(other_rate / 1024.0);
             s.vs(cmp + " (" + u64s(slice >> 10) + " KiB reads)");
         }
     } else {
@@ -4562,8 +4565,8 @@ void choose_threads_unmeasured(Planning & s) {
                 else if (t.gibs > other)
                     other = t.gibs, other_n = t.threads;
             if (best > 0.0 && other_n)
-                s.vs(u64s(hw.best_threads) + " thr " + num(best) + " > " + u64s(other_n) + " thr " + num(other) +
-                     " GiB/s");
+                s.vs(u64s(hw.best_threads) + " thr " + num(best) + (num(best) == num(other) ? " = " : " > ") +
+                     u64s(other_n) + " thr " + num(other) + " GiB/s");
         }
     } else if (hw.core_classes.size() > 1) {
         std::string shape;

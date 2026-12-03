@@ -189,7 +189,8 @@ export interface PlanStage {
   index?: number;
   count?: number;
   seconds?: number;
-  found?: { label: string; value: string }[];
+  /** `group`: the step of the decisions' path a row answers; `detail`: a row a UI folds away. */
+  found?: { label: string; value: string; group?: string; detail?: boolean }[];
 }
 
 export interface Config {

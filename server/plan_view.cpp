@@ -459,6 +459,13 @@ struct Found {
     void add(const std::string & label, const std::string & value) {
         if (!value.empty()) rows.push_back(json{{"label", label}, {"value", value}});
     }
+    // A row of the decisions' path: the step it answers, or a detail a UI folds away.
+    void step(const std::string & group, const std::string & label, const std::string & value, bool detail = false) {
+        if (value.empty()) return;
+        json r{{"label", label}, {"value", value}, {"group", group}};
+        if (detail) r["detail"] = true;
+        rows.push_back(std::move(r));
+    }
     void bytes(const std::string & label, uint64_t b) {
         if (b > 0) add(label, size_brief(b));
     }
@@ -582,21 +589,59 @@ json plan_stage_found(const std::string & step, const AutoPlan & f) {
             if (pl.n_ctx) o.add("Context", count_text(pl.n_ctx) + " tokens");
         }
     } else if (step == "rules") {
+        // The decisions as a path a person can follow: each in the step it answers, steps in the order
+        // a reader asks them, decisions inside a step in the order the planner made them. Every row is
+        // a decision the plan holds or a fact the probes measured; nothing here is estimated anew.
         const Plan & p = f.plan;
-        o.add("Outcome", summary_sentence(p));
-        if (p.allocation.seconds_per_token > 0)
-            o.add("Decode, as priced", decode_rate_text(1.0 / p.allocation.seconds_per_token) + " tokens/s");
-        o.bytes("Cache", p.allocation.cache_bytes);
-        // Every decision in one short line: what it chose, then what it weighed and the numbers that
-        // settled it (Decision::compare), or where it weighed nothing, its one-sentence brief.
-        for (const Decision & d : p.decisions) {
+        o.step("Outcome", "Outcome", summary_sentence(p));
+        struct Step {
+            const char * title;
+            std::vector<std::string> knobs;
+        };
+        const std::vector<Step> steps = {
+            {"1. What the devices hold", {"placement", "placement-declined", "shared-pool", "device-split"}},
+            {"2. The devices' memory", {"device-cache-mb", "held-whole", "shared-device", "expert-host-buffer"}},
+            {"3. What the CPU holds", {"regime", "moe-stream", "cache-mb", "dense-weights"}},
+            {"4. Prompts", {"prefill-device", "ubatch"}},
+            {"5. Reads and compute", {"io-threads", "o-direct", "threads", "overlap"}},
+        };
+        // The fact the first step starts from: the model's size and the memory the devices that have
+        // their own reported free.
+        uint64_t free_own = 0;
+        int n_own = 0;
+        for (const ComputeDevice & d : hw.devices)
+            if (!d.is_cpu && d.usable != Tri::No && d.shares_host_memory == Tri::No && d.memory_free) {
+                free_own += d.memory_free;
+                ++n_own;
+            }
+        const auto line = [](const Decision & d) {
             const json j = decision_json(d);
             std::string v = j["value_text"].get<std::string>();
             if (v.empty()) v = d.value;
             if (j["group"] == "kept") v = "kept " + v;
             const std::string why = !d.compare.empty() ? d.compare : j["brief"].get<std::string>();
-            o.add(j["label"].get<std::string>(), v.empty() || j["group"] == "notes" ? why : v + " · " + why);
+            return std::make_pair(j["label"].get<std::string>(),
+                                  v.empty() || j["group"] == "notes" ? why : v + " · " + why);
+        };
+        std::vector<bool> placed(p.decisions.size(), false);
+        for (const Step & st : steps) {
+            if (st.knobs.front() == "placement" && n_own > 0 && m.file_bytes)
+                o.step(st.title, "Model, device memory free",
+                       size_brief(m.file_bytes) + "; " + size_brief(free_own) + " on " + count_text(n_own) +
+                           (n_own == 1 ? " device" : " devices"));
+            for (size_t i = 0; i < p.decisions.size(); ++i)
+                if (std::find(st.knobs.begin(), st.knobs.end(), p.decisions[i].knob) != st.knobs.end()) {
+                    const auto [label, value] = line(p.decisions[i]);
+                    o.step(st.title, label, value);
+                    placed[i] = true;
+                }
         }
+        // Every other decision stays readable, folded under the details.
+        for (size_t i = 0; i < p.decisions.size(); ++i)
+            if (!placed[i]) {
+                const auto [label, value] = line(p.decisions[i]);
+                o.step("Details", label, value, true);
+            }
     }
     return o.rows;
 }

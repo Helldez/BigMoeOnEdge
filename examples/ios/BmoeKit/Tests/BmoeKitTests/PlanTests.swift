@@ -132,6 +132,10 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(s.seconds, 1.5)
         XCTAssertEqual(s.found, [PlanStage.Row(label: "Read rate", value: "2.15 GB/s")])
         XCTAssertEqual(PlanStage(try JSON(parsing: #"{"step":"rules"}"#))?.found, [])
+        let r = try XCTUnwrap(PlanStage(try JSON(parsing:
+            #"{"step":"rules","found":[{"label":"Threads","value":"8","group":"5. Reads and compute"},{"label":"x","value":"y","group":"Details","detail":true}]}"#)))
+        XCTAssertEqual(r.found.map(\.group), ["5. Reads and compute", "Details"])
+        XCTAssertEqual(r.found.map(\.detail), [false, true])
         XCTAssertNil(PlanStage(try JSON(parsing: #"{}"#)))
     }
 }

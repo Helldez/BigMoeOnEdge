@@ -392,7 +392,10 @@ data class PlanDevice(
 data class PlanProgress(val step: String, val label: String, val index: Int, val count: Int)
 
 /** A `plan_stage` event: a stage of the measurement as it ended, how long it took and what it found, in the server's words. */
-data class PlanStage(val step: String, val label: String, val seconds: Double?, val found: List<Pair<String, String>>)
+data class PlanStage(val step: String, val label: String, val seconds: Double?, val found: List<StageRow>)
+
+/** One row a stage found; `group` is the step of the decisions' path it answers, `detail` a row folded away. */
+data class StageRow(val label: String, val value: String, val group: String, val detail: Boolean)
 
 /** Everything the screens observe about the engine. Immutable snapshots on one StateFlow. */
 data class EngineUi(
@@ -739,7 +742,7 @@ object Engine {
                     val rows = o.optJSONArray("found")
                     val found = (0 until (rows?.length() ?: 0)).mapNotNull { i ->
                         val r = rows!!.optJSONObject(i) ?: return@mapNotNull null
-                        r.optString("label") to r.optString("value")
+                        StageRow(r.optString("label"), r.optString("value"), r.optString("group"), r.optBoolean("detail"))
                     }
                     val s = PlanStage(step, o.optString("label").ifEmpty { step }, if (o.has("seconds")) o.optDouble("seconds") else null, found)
                     _state.update { it.copy(planStages = it.planStages + s) }
