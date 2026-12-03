@@ -2454,6 +2454,11 @@ static void plan_view_tests() {
         for (const json & r : plan_stage_found("rules", f))
             decided |= r["value"].get<std::string>().find("what the cache is worth") != std::string::npos;
         check(decided, "plan stage: the decisions stage names each choice and its reason");
+        f.plan.decisions.back().compare = "MTL0 5.0x > CPU 1x";
+        bool compared = false;
+        for (const json & r : plan_stage_found("rules", f))
+            compared |= r["value"].get<std::string>().find("MTL0 5.0x > CPU 1x") != std::string::npos;
+        check(compared, "plan stage: a decision that weighed two sides leads with the comparison");
     }
 
     // Decisions: who decided, and what.

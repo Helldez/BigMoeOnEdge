@@ -996,7 +996,7 @@ limit.
 | `update` | the installer's download: the same fields with `id` `update`, and with `done` its `path` and `version` |
 | `config` | the `GET /api/config` object, after any change |
 | `plan_progress` | a measurement (`GET /api/plan?measure=1`, or an auto load) entering a stage: `step` (`devices`, `model`, `compute`, `storage`, `memory`, `placement`, `rules`), its words `label`, `index` from 0 and `count`; then `{"step": "done"}` when it ends. A UI shows `label`; `step` is the protocol |
-| `plan_stage` | the same measurement leaving a stage: `step`, `label`, `index`, `count`, the `seconds` it took and `found`, what it measured as rows of `{label, value}` in a person's words (the devices and their memory, the model's shape, the rates, the storage read curve, the memory the run may hold, the placement, the outcome and every decision with what it chose and the planner's whole reason). A figure the stage did not measure is left out, not sent as 0. For the debug view a UI opens on request; a client decides nothing on its wording |
+| `plan_stage` | the same measurement leaving a stage: `step`, `label`, `index`, `count`, the `seconds` it took and `found`, what it measured as rows of `{label, value}` in a person's words (the devices and their memory, the model's shape, the rates, the storage read curve, the memory the run may hold, the placement, the outcome, and every decision in one line: what it chose and what it weighed with the numbers that settled it, else its brief). A figure the stage did not measure is left out, not sent as 0. For the debug view a UI opens on request; a client decides nothing on its wording |
 | `conversation` | an agent conversation's `{id, title, state, updated}`, whenever one of those changes ([agent.md](agent.md#events)) |
 | `item` | `{conversation, item}`: an agent item added or changed, whole |
 | `delta` | `{conversation, item, text?, reasoning?, arguments?}`: what a streaming assistant item adds, or (`arguments`) what a `composing` tool call adds to its arguments |
@@ -1352,6 +1352,8 @@ unusable instead of ending the server; `--no-isolated-probes` runs them in-proce
 `operator`: the planner never touches them. A decision's `brief` is one plain sentence for a
 person (at most 120 characters, the number that decided it, no flag names; the `reason` where a
 decision has none), and `reason` the full account `explain` prints, for a "why" a UI folds away.
+`compare` is what the decision weighed in a few words and the numbers that settled it
+("MTL0 5.0x > CPU 1x"), empty where it weighed no alternative; the stage details lead with it.
 `value_text` is `value` as a person reads it: a choice by its settings label ("pinned in memory"),
 a size in GiB or MiB, a number with its unit, a planner word as words; `value` stays the raw one.
 Its `label` is its knob's settings label from the parameter table, or, for a knob that is not a

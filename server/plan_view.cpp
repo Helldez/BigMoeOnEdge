@@ -409,7 +409,8 @@ json decision_json(const Decision & d) {
             {"source", source_name(d.source)},
             // A setting the planner's words name is the label a form shows.
             {"brief", name_params(d.brief.empty() ? d.reason : d.brief, ParamNames::Labels)},
-            {"reason", name_params(d.reason, ParamNames::Labels)}};
+            {"reason", name_params(d.reason, ParamNames::Labels)},
+            {"compare", d.compare}};
 }
 
 namespace {
@@ -586,20 +587,15 @@ json plan_stage_found(const std::string & step, const AutoPlan & f) {
         if (p.allocation.seconds_per_token > 0)
             o.add("Decode, as priced", decode_rate_text(1.0 / p.allocation.seconds_per_token) + " tokens/s");
         o.bytes("Cache", p.allocation.cache_bytes);
-        // Every decision, each with what it chose and why in the planner's own words: the debug view
-        // is for whoever wants the reasoning, so the whole reason, not the brief the Plan page shows.
+        // Every decision in one short line: what it chose, then what it weighed and the numbers that
+        // settled it (Decision::compare), or where it weighed nothing, its one-sentence brief.
         for (const Decision & d : p.decisions) {
             const json j = decision_json(d);
-            const std::string group = j["group"].get<std::string>();
             std::string v = j["value_text"].get<std::string>();
-            if (v.empty()) v = j["value"].get<std::string>();
-            if (group == "kept") v = "kept " + v;
-            const std::string why = j["reason"].get<std::string>();
-            if (group == "notes" || v.empty() || v == "kept ")
-                v = why;
-            else if (!why.empty())
-                v += " - " + why;
-            o.add(j["label"].get<std::string>(), v);
+            if (v.empty()) v = d.value;
+            if (j["group"] == "kept") v = "kept " + v;
+            const std::string why = !d.compare.empty() ? d.compare : j["brief"].get<std::string>();
+            o.add(j["label"].get<std::string>(), v.empty() || j["group"] == "notes" ? why : v + " · " + why);
         }
     }
     return o.rows;
