@@ -9,7 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -30,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.bigmoeonedge.app.R
 import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.data.CatalogEntry
 import io.bigmoeonedge.app.data.CheckState
@@ -183,7 +181,7 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
         ) {
             Head(engine.info?.ramTotalMib ?: 0, engine.info?.cpuThreads ?: 0, engine.plan?.takeIf { it.available }?.devices.orEmpty().filter { !it.cpu }.map { it.description.ifEmpty { it.name } })
             StepsIndicator(step)
-            Surface(color = tokens.surface, shape = SheetCorner, shadowElevation = SheetElevation, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = tokens.surface, shape = SheetCorner, border = sheetBorder, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         !engine.serverUp -> EngineDown(engine)
@@ -304,19 +302,17 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
     }
 }
 
-/** The logo on a sheet over the seal's rule, the promise, and the facts the engine knows about the phone. */
+/** The mark over the seal's gold hairline, the promise, and the facts the engine knows about the phone. */
 @Composable
 private fun Head(ramMib: Long, threads: Int, gpus: List<String>) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(color = tokens.surface, shape = SheetCorner, shadowElevation = SheetElevation) {
-            // As wide as the logo: the rule fills the sheet, and the sheet does not fill the screen.
-            Column(Modifier.width(IntrinsicSize.Min), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    painterResource(R.drawable.ic_logo), contentDescription = null, tint = Color.Unspecified,
-                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 11.dp).size(64.dp),
-                )
-                Box(Modifier.fillMaxWidth().height(3.dp).background(tokens.seal))
-            }
+        // No sheet around the mark: its frame is its own. The hairline is as wide as the mark.
+        Column(Modifier.width(IntrinsicSize.Min), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                painterResource(logoRes), contentDescription = null, tint = Color.Unspecified,
+                modifier = Modifier.padding(bottom = 12.dp).size(64.dp),
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(tokens.seal))
         }
         Spacer(Modifier.height(4.dp))
         Text("A private AI on this phone", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -343,19 +339,19 @@ private fun StepsIndicator(step: Int) {
             val now = n == step
             val done = n < step
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val circle = Modifier.size(24.dp).clip(CircleShape)
+                val circle = Modifier.size(24.dp).clip(Corner)
                 Box(
                     when {
-                        now -> circle.background(tokens.primaryFill)
-                        done -> circle.border(1.5.dp, tokens.ok, CircleShape)
-                        else -> circle.border(1.5.dp, tokens.edge, CircleShape)
+                        now -> circle.background(tokens.accentFill)
+                        done -> circle.border(1.dp, tokens.ok, Corner)
+                        else -> circle.border(1.dp, tokens.lineStrong, Corner)
                     },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (done) Icon(Icons.Filled.Check, contentDescription = "done", tint = tokens.ok, modifier = Modifier.size(14.dp))
-                    else Text("$n", fontSize = 12.sp, fontWeight = LabelWeight, color = if (now) tokens.onPrimary else tokens.muted)
+                    else Text("$n", fontSize = 12.sp, fontFamily = CapsFont, color = if (now) tokens.onAccent else tokens.muted)
                 }
-                Text(name, fontSize = 14.sp, fontWeight = LabelWeight, color = if (now) tokens.text else tokens.muted)
+                Text(name, fontSize = 14.sp, fontFamily = CapsFont, color = if (now) tokens.text else tokens.muted)
             }
         }
     }

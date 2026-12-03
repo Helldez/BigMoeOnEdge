@@ -57,7 +57,8 @@ quantization. Speeds by machine and release: [Performance](#performance).
 - **Every backend.** CPU, Metal, CUDA, HIP, Vulkan, OpenCL and the Hexagon NPU. On a graphics card,
   the experts used most stay in its VRAM.
 - **Apps and a server.** A desktop app, phone apps, and an OpenAI- and Anthropic-compatible server
-  for coding agents, and an agent of its own in the desktop app.
+  for coding agents, and an agent of its own in the desktop app. One look on all of them, in four
+  palettes (Ink, Mist, Violet, Verdigris): [design.md](docs/design.md).
 - **Sees images.** Put a model's projector file (`mmproj`) beside it and the server reads images on
   every API; the CLI with `--mmproj` and `--image`. Any vision model llama.cpp's projector library
   knows, any quantization, every backend.
@@ -306,7 +307,9 @@ A llama.cpp backend is a CMake flag passed through: `scripts/build-host.sh -DGGM
 `scripts/build-android.ps1`, then the APK in [examples/android](examples/android). On the phone
 itself, in Termux: `pkg install git cmake clang make nodejs-lts`, then the steps above with
 `scripts/build-host.sh -DBMOE_BACKEND_MODULES=OFF`, one CPU library for that phone's cores instead
-of a module per instruction-set tier. More: [CONTRIBUTING.md](CONTRIBUTING.md).
+of a module per instruction-set tier. The colours, the logo and the fonts of every UI are written
+from `design/` by `python3 scripts/design.py` ([design.md](docs/design.md)). More:
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
@@ -324,3 +327,5 @@ on Apple silicon.
 
 Apache-2.0 ([LICENSE](LICENSE)). The binaries and apps also carry llama.cpp, ggml and other libraries
 under MIT, BSD, Apache-2.0 and SIL OFL 1.1: [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
+<p align="center"><img src="docs/assets/big-moe-vs-oom.png" width="360" alt="Big Moe versus OOM, an arcade fight: the chip throws an expert at the out-of-memory error."></p>

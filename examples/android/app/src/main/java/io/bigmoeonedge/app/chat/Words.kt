@@ -1,9 +1,9 @@
 package io.bigmoeonedge.app.chat
 
 /**
- * The words of the conversation's status line, its welcome and the figures under an answer: the
- * web UI's (ui/src/lib/text/en.ts, keys `buddy.*`, `conversation.welcome*` and `figure.*`), kept in
- * one place so the three UIs say the same thing. Where the web says "this computer" the phone says
+ * The words of the conversation's status line, its welcome, the figures under an answer and the
+ * theme setting: the web UI's (ui/src/lib/text/en.ts, keys `buddy.*`, `conversation.welcome*`,
+ * `figure.*` and `settings.theme*`), kept in one place so the three UIs say the same thing. Where the web says "this computer" the phone says
  * "this phone"; the welcome drops the folder clause, since a phone has no workspaces.
  */
 object Words {
@@ -51,4 +51,21 @@ object Words {
     const val FIGURES_OPEN = "How it ran"
     const val TO_PLAN = "See the plan"
     const val TO_METRICS = "All figures"
+
+    const val THEME = "Theme"
+    const val THEME_SYSTEM = "System"
+
+    /** Each palette's name, by its id (ui/Palettes.kt). A test checks that every palette has one. */
+    val PALETTE_NAMES = mapOf(
+        "ink" to "Ink",
+        "mist" to "Mist",
+        "violet" to "Violet",
+        "verdigris" to "Verdigris",
+    )
+
+    /** A palette's name; an id with none here reads as itself, capitalised, rather than as nothing. */
+    fun paletteName(id: String): String = PALETTE_NAMES[id] ?: id.replaceFirstChar { it.uppercaseChar() }
+
+    /** What System does, naming the palettes it picks: [light] by day, [dark] by night. */
+    fun themeHint(light: String, dark: String) = "System follows the device: ${paletteName(light)} by day, ${paletteName(dark)} by night."
 }

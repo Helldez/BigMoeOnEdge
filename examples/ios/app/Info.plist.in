@@ -38,10 +38,11 @@
     <!-- The faces every word is set in (docs/design.md), bundled from Resources/Fonts. -->
     <key>UIAppFonts</key>
     <array>
-        <string>HankenGrotesk-Regular.ttf</string>
-        <string>HankenGrotesk-Medium.ttf</string>
-        <string>HankenGrotesk-SemiBold.ttf</string>
-        <string>HankenGrotesk-Bold.ttf</string>
+        <string>Gloock-Regular.ttf</string>
+        <string>CrimsonPro-Regular.ttf</string>
+        <string>CrimsonPro-Italic.ttf</string>
+        <string>CrimsonPro-Bold.ttf</string>
+        <string>ArsenalSC-Regular.ttf</string>
         <string>JetBrainsMono-Regular.ttf</string>
         <string>JetBrainsMono-Bold.ttf</string>
     </array>

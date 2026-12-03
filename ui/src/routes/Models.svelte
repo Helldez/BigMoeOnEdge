@@ -404,7 +404,6 @@
     border: var(--edge) solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
-    box-shadow: var(--shadow-sm);
   }
   .skel {
     display: flex;

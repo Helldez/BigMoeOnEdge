@@ -4,6 +4,7 @@
   // the engine's own count (`prefill` events). No figure: a long prompt on a slow device is minutes
   // of reading, and what a person needs is to see it move, not a percentage.
   import { prefillShare } from '../../lib/agent';
+  import Logo from '../Logo.svelte';
   import { agent } from '../../stores/agent.svelte';
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
@@ -41,7 +42,7 @@
 </script>
 
 <div class="waiting" role="status" aria-live="polite">
-  <img src="/logo.svg" alt="" width="28" height="28" />
+  <span class="mark"><Logo size={28} /></span>
   <div class="body">
     <p>{words}</p>
     {#if bar}
@@ -57,9 +58,8 @@
     gap: var(--s3);
     padding: var(--s2) 0;
   }
-  img {
+  .mark {
     flex: none;
-    image-rendering: pixelated;
   }
   .body {
     display: flex;
@@ -90,7 +90,7 @@
     transition: transform 0.6s ease-out;
   }
   @media (prefers-reduced-motion: no-preference) {
-    img {
+    .mark {
       animation: breathe 1.4s ease-in-out infinite alternate;
     }
     @keyframes breathe {

@@ -28,8 +28,8 @@ export default defineConfig(({ mode }) => ({
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
-    // The contrast test reads the stylesheet's tokens as text (`app.css?raw`): CSS is not
+    // The contrast test reads the palettes as text (`palettes.css?raw`): CSS is not
     // emptied for it.
-    css: { include: [/app\.css/] },
+    css: { include: [/palettes\.css/] },
   },
 }));

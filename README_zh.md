@@ -306,3 +306,5 @@ AirLLM、Apple 的 *LLM in a flash*、FlexGen、PowerInfer、EdgeMoE，以及
 
 Apache-2.0（[LICENSE](LICENSE)）。二进制文件和应用还包含 llama.cpp、ggml 以及采用 MIT、BSD、Apache-2.0 和
 SIL OFL 1.1 许可的其他库：[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)。
+
+<p align="center"><img src="docs/assets/big-moe-vs-oom.png" width="360" alt="Big Moe 对战 OOM 的街机对决：芯片向内存不足错误投出一个专家。"></p>

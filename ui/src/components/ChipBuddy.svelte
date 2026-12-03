@@ -1,9 +1,10 @@
 <script lang="ts">
-  // The logo's chip on an empty conversation's welcome (docs/design.md, "The seal"): a few plain
+  // The mark on an empty conversation's welcome (docs/design.md, "The seal"): a few plain
   // words on what the engine is doing, so a person never needs a figure to know whether it is ready,
   // loading or stuck, and the promise that nothing leaves once a model can answer. The same rules as
   // the phone apps' welcome; the figures stay behind "How it ran".
   import { server } from '../stores/server.svelte';
+  import Logo from './Logo.svelte';
   import { t } from '../lib/text';
 
   type Mood = 'idle' | 'busy' | 'alert' | 'sleep';
@@ -21,7 +22,7 @@
 </script>
 
 <div class="buddy {said.mood}" role="status" aria-live="polite">
-  <img src="/logo.svg" alt="" width="96" height="96" />
+  <span class="mark"><Logo size={96} /></span>
   <p class="bubble">{said.text}</p>
 </div>
 
@@ -33,15 +34,12 @@
     gap: var(--s3);
     min-width: 0;
   }
-  /* The chip sits on a sheet over the seal's yellow rule, as at the head of an answer. */
-  img {
+  /* The mark on the ground itself, its own frame enough, over a short gold hairline: the seal. */
+  .mark {
+    display: block;
     flex: none;
-    image-rendering: pixelated;
-    padding: 14px;
-    border-radius: var(--radius);
-    background: var(--surface);
-    box-shadow: var(--shadow-md);
-    border-bottom: 3px solid var(--seal);
+    padding-bottom: var(--s3);
+    border-bottom: 1px solid var(--seal);
   }
   .bubble {
     margin: 0;
@@ -54,13 +52,13 @@
   .alert .bubble {
     color: var(--warn);
   }
-  .sleep img {
+  .sleep .mark {
     filter: grayscale(0.8);
     opacity: 0.7;
   }
   @media (prefers-reduced-motion: no-preference) {
-    /* Busy, the chip breathes: the one motion that says "working". */
-    .busy img {
+    /* Busy, the mark breathes: the one motion that says "working". */
+    .busy .mark {
       animation: breathe 1.4s ease-in-out infinite alternate;
     }
     @keyframes breathe {

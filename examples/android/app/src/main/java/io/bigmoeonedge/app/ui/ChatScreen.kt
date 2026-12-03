@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -371,7 +370,7 @@ private fun Transcript(modifier: Modifier, nav: ChatNav) {
 }
 
 /**
- * The empty conversation: the logo on a white sheet over the seal's yellow rule, the status in words
+ * The empty conversation: the mark on the ground over the seal's gold hairline, the status in words
  * under it (when all is ready, the promise that nothing leaves the phone), and the question.
  */
 @Composable
@@ -393,16 +392,14 @@ private fun EmptyChat(unsupported: Boolean) {
             return@Column
         }
         val status = rememberConversationStatus()
-        Surface(color = tokens.surface, shape = SheetCorner, shadowElevation = SheetElevation) {
-            // As wide as the logo: the rule fills the sheet, and the sheet does not fill the screen.
-            Column(Modifier.width(IntrinsicSize.Min), horizontalAlignment = Alignment.CenterHorizontally) {
-                StatusLogo(status.mood, 64.dp, Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 11.dp))
-                Box(Modifier.fillMaxWidth().height(3.dp).background(tokens.seal))
-            }
+        // No sheet around the mark: its frame is its own. The hairline is as wide as the mark.
+        Column(Modifier.width(IntrinsicSize.Min), horizontalAlignment = Alignment.CenterHorizontally) {
+            StatusLogo(status.mood, 64.dp, Modifier.padding(bottom = 12.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(tokens.seal))
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            status.text, style = MaterialTheme.typography.bodyLarge, fontWeight = LabelWeight, color = statusColour(status.mood),
+            status.text, style = MaterialTheme.typography.bodyLarge, color = statusColour(status.mood),
             textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
         Spacer(Modifier.height(20.dp))
@@ -415,7 +412,7 @@ private fun EmptyChat(unsupported: Boolean) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Words.TRIES.forEach { q ->
                     Surface(
-                        color = tokens.surface, shape = Corner, border = BorderStroke(1.dp, tokens.line), shadowElevation = 1.dp,
+                        color = tokens.surface, shape = Corner, border = BorderStroke(1.dp, tokens.line),
                         modifier = Modifier.fillMaxWidth().clip(Corner).clickable { Chat.send(q) },
                     ) {
                         Text(q, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
@@ -568,9 +565,9 @@ private fun Composer() {
         }
     }
 
-    // A white sheet with a field's edge, lifted off the desk: where the next message is written.
+    // A sheet with a field's edge: where the next message is written.
     Surface(
-        color = tokens.surface, shape = Corner, shadowElevation = SheetElevation, border = BorderStroke(1.dp, tokens.edge),
+        color = tokens.surface, shape = Corner, border = BorderStroke(1.dp, tokens.lineStrong),
         modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 10.dp),
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -673,7 +670,7 @@ private fun Composer() {
                 } else {
                     val options = if (choose) Decide.parseOptions(optionsText) else emptyList()
                     FilledIconButton(
-                        shape = CircleShape,
+                        shape = Corner,
                         colors = primaryIconButtonColors(),
                         onClick = {
                             // Drop focus so the keyboard retracts: the answer streams into the space it covered.

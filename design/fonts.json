@@ -1,0 +1,12 @@
+{
+  "about": "The faces every UI bundles, copied from design/fonts by scripts/design.py. role: display (titles, the wordmark), text (every word), caps (labels, navigation, badges), mono (code). Each platform's name for the file is given where it needs its own.",
+  "faces": [
+    { "file": "Gloock-Regular.ttf", "role": "display", "family": "Gloock", "weight": 400, "style": "normal", "android": "gloock_regular.ttf", "licence": "OFL-Gloock.txt" },
+    { "file": "CrimsonPro-Regular.ttf", "role": "text", "family": "Crimson Pro", "weight": 400, "style": "normal", "android": "crimson_pro_regular.ttf", "licence": "OFL-CrimsonPro.txt" },
+    { "file": "CrimsonPro-Italic.ttf", "role": "text", "family": "Crimson Pro", "weight": 400, "style": "italic", "android": "crimson_pro_italic.ttf", "licence": "OFL-CrimsonPro.txt" },
+    { "file": "CrimsonPro-Bold.ttf", "role": "text", "family": "Crimson Pro", "weight": 700, "style": "normal", "android": "crimson_pro_bold.ttf", "licence": "OFL-CrimsonPro.txt" },
+    { "file": "ArsenalSC-Regular.ttf", "role": "caps", "family": "Arsenal SC", "weight": 400, "style": "normal", "android": "arsenal_sc_regular.ttf", "licence": "OFL-ArsenalSC.txt" },
+    { "file": "JetBrainsMono-Regular.ttf", "role": "mono", "family": "JetBrains Mono", "weight": 400, "style": "normal", "android": "jetbrains_mono_regular.ttf", "licence": "OFL-JetBrainsMono.txt" },
+    { "file": "JetBrainsMono-Bold.ttf", "role": "mono", "family": "JetBrains Mono", "weight": 700, "style": "normal", "android": "jetbrains_mono_bold.ttf", "licence": "OFL-JetBrainsMono.txt" }
+  ]
+}

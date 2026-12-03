@@ -303,3 +303,5 @@ AirLLM、Apple の *LLM in a flash*、FlexGen、PowerInfer、EdgeMoE、そして
 
 Apache-2.0（[LICENSE](LICENSE)）。バイナリとアプリには、MIT、BSD、Apache-2.0、SIL OFL 1.1 の下で提供される llama.cpp、
 ggml、その他のライブラリも含まれます：[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)。
+
+<p align="center"><img src="docs/assets/big-moe-vs-oom.png" width="360" alt="Big Moe 対 OOM のアーケード対戦：チップがメモリ不足エラーにエキスパートを投げつける。"></p>

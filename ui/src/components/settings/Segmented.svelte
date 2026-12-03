@@ -41,6 +41,6 @@
   button[aria-checked='true'] {
     background: var(--surface);
     color: var(--text);
-    box-shadow: var(--shadow-sm);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
   }
 </style>

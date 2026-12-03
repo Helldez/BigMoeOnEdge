@@ -475,15 +475,13 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(port, forKey: "BmoePort") }
     }
 
-    /// How the app looks: the system's light or dark, or always one of them. The web UI's choice.
-    enum Theme: String, CaseIterable, Identifiable {
-        case system, light, dark
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
-    }
-
-    @Published var theme: Theme {
-        didSet { defaults.set(theme.rawValue, forKey: "theme") }
+    /// How the app looks: "system" (the device's appearance picks the palette) or one palette's id,
+    /// as on the web UI. Only ever one of `ThemeChoices.app.choices`.
+    @Published var theme: String {
+        didSet {
+            defaults.set(theme, forKey: "theme")
+            Palette.choice = theme
+        }
     }
 
     /// Metrics: write a per-token CSV for every loaded model and show Metrics in Settings. Off until
@@ -496,6 +494,10 @@ final class Preferences: ObservableObject {
         shareOnNetwork = defaults.bool(forKey: "shareOnNetwork")
         port = ListenPort.chosen(String(defaults.integer(forKey: "BmoePort"))) ?? 0
         metricsCSV = defaults.object(forKey: "metricsCSV") as? Bool ?? false
-        theme = defaults.string(forKey: "theme").flatMap(Theme.init(rawValue:)) ?? .system
+        // Read back through the rule, which carries the old "light" and "dark" over to their
+        // palettes, and stored again so the old value is gone.
+        theme = ThemeChoices.app.restore(defaults.string(forKey: "theme"))
+        defaults.set(theme, forKey: "theme")
+        Palette.choice = theme
     }
 }

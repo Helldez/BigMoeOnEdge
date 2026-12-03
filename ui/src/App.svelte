@@ -3,6 +3,7 @@
   // conversation. Under 900 px the sidebar is a drawer behind a top bar; the preview covers the
   // screen when there is no room beside it.
   import { onMount, untrack } from 'svelte';
+  import Logo from './components/Logo.svelte';
   import Icon from './components/Icon.svelte';
   import PreviewPane from './components/PreviewPane.svelte';
   import ModelCard from './components/ModelCard.svelte';
@@ -183,7 +184,7 @@
 {#if server.authRequired}
   <div class="veil" role="dialog" aria-modal="true" aria-labelledby="key-title">
     <form class="key card" onsubmit={submitKey}>
-      <img src="/logo.svg" alt="" width="32" height="32" />
+      <span class="mark"><Logo size={32} /></span>
       <h2 id="key-title">{t('key.title')}</h2>
       <p class="muted">{t('key.help')}</p>
       <label class="visually-hidden" for="api-key">{t('key.label')}</label>
@@ -328,9 +329,6 @@
     width: min(24rem, calc(100vw - 2rem));
     padding: var(--s5);
     box-shadow: var(--shadow-lg);
-  }
-  .key img {
-    image-rendering: pixelated;
   }
   .key h2,
   .key p {

@@ -1,193 +1,30 @@
-/* The visual language (docs/design.md, "Letterhead"): company stationery. Deep ink for the shell
-   and the one primary action, white sheets on a pale ground, the logo's chip as the seal at the
-   head of every answer with the chip's yellow as its rule. Hanken Grotesk for words, JetBrains
-   Mono for code. Light and dark follow the
-   system unless the person picked one (`data-theme` on <html>). Every token below is checked for
-   contrast by src/lib/contrast.test.ts, which reads this file: change a hex here and the test says
-   whether the pairs the UI draws still read. */
-@font-face {
-  font-family: 'Hanken Grotesk';
-  src: url('/fonts/HankenGrotesk-latin.woff2') format('woff2');
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'Hanken Grotesk';
-  src: url('/fonts/HankenGrotesk-latin-ext.woff2') format('woff2');
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: 'JetBrains Mono';
-  src: url('/fonts/JetBrainsMono-Variable.woff2') format('woff2');
-  font-weight: 100 800;
-  font-style: normal;
-  font-display: swap;
-}
-
-/* tokens:light */
-:root {
-  --bg: #f3f4f8;
-  --surface: #ffffff;
-  --surface-2: #eceef4;
-  --hover: #e6e8f1;
-  --line: #dcdfea;
-  --line-strong: #6e7396;
-  --text: #1b1f3a;
-  --muted: #555a7c;
-  --accent: #2f3a8f;
-  --accent-ink: #2f3a8f;
-  --accent-fill: #1b1f3a;
-  --accent-fill-hover: #2c3160;
-  --accent-edge: #1b1f3a;
-  --on-accent: #ffffff;
-  --accent-tint: #e6e8f4;
-  --focus: #2f3a8f;
-  --ok: #157a3c;
-  --ok-tint: #e6f4ea;
-  --warn: #9a4a00;
-  --warn-tint: #fff1d6;
-  --series-1: #2f3a8f;
-  --series-2: #0b8ea8;
-  --series-3: #b87400;
-  --series-4: #2e8b57;
-  --series-5: #c2416e;
-  --series-6: #6b6f88;
-  --err: #b42318;
-  --err-tint: #fdecea;
-  --code-bg: #f3f4f8;
-  --shell: #1b1f3a;
-  --shell-2: #12152b;
-  --shell-hi: #2c3160;
-  --on-shell: #ffffff;
-  --on-shell-muted: #c7cae0;
-  --seal: #ffc53d;
-  --scrim: rgb(27 31 58 / 0.45);
-  --shadow-sm: 0 1px 2px rgb(27 31 58 / 0.08);
-  --shadow-md: 0 1px 2px rgb(27 31 58 / 0.08), 0 8px 24px rgb(27 31 58 / 0.08);
-  --shadow-lg: 0 2px 6px rgb(27 31 58 / 0.1), 0 16px 40px rgb(27 31 58 / 0.18);
-  color-scheme: light;
-}
-/* end tokens */
-
-/* The dark tokens appear twice, for the system's choice and for the person's: CSS cannot share a
-   block between a media query and an attribute selector. The contrast test checks they agree. */
-@media (prefers-color-scheme: dark) {
-  /* tokens:dark-system */
-  :root:not([data-theme='light']) {
-    --bg: #10121f;
-    --surface: #191c30;
-    --surface-2: #20243c;
-    --hover: #272b47;
-    --line: #2c3150;
-    --line-strong: #7d82a8;
-    --text: #e8e9f4;
-    --muted: #a9adc9;
-    --accent: #8e9bff;
-    --accent-ink: #aab4ff;
-    --accent-fill: #e8e9f4;
-    --accent-fill-hover: #ffffff;
-    --accent-edge: #e8e9f4;
-    --on-accent: #10121f;
-    --accent-tint: #23284a;
-    --focus: #8e9bff;
-    --ok: #4ade80;
-    --ok-tint: #12261b;
-    --warn: #fbbf24;
-    --warn-tint: #2a2111;
-    --series-1: #8e9bff;
-    --series-2: #21e6ff;
-    --series-3: #ffc53d;
-    --series-4: #4ade80;
-    --series-5: #fb7185;
-    --series-6: #a7abc4;
-    --err: #f87171;
-    --err-tint: #2c1517;
-    --code-bg: #141729;
-    --shell: #0b0d18;
-    --shell-2: #05060d;
-    --shell-hi: #23284a;
-    --on-shell: #ffffff;
-    --on-shell-muted: #b7bad4;
-    --seal: #ffc53d;
-    --scrim: rgb(0 0 0 / 0.6);
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-md: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
-    --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.45), 0 16px 40px rgb(0 0 0 / 0.5);
-    color-scheme: dark;
-  }
-  /* end tokens */
-}
-/* tokens:dark */
-:root[data-theme='dark'] {
-  --bg: #10121f;
-  --surface: #191c30;
-  --surface-2: #20243c;
-  --hover: #272b47;
-  --line: #2c3150;
-  --line-strong: #7d82a8;
-  --text: #e8e9f4;
-  --muted: #a9adc9;
-  --accent: #8e9bff;
-  --accent-ink: #aab4ff;
-  --accent-fill: #e8e9f4;
-  --accent-fill-hover: #ffffff;
-  --accent-edge: #e8e9f4;
-  --on-accent: #10121f;
-  --accent-tint: #23284a;
-  --focus: #8e9bff;
-  --ok: #4ade80;
-  --ok-tint: #12261b;
-  --warn: #fbbf24;
-  --warn-tint: #2a2111;
-  --series-1: #8e9bff;
-  --series-2: #21e6ff;
-  --series-3: #ffc53d;
-  --series-4: #4ade80;
-  --series-5: #fb7185;
-  --series-6: #a7abc4;
-  --err: #f87171;
-  --err-tint: #2c1517;
-  --code-bg: #141729;
-  --shell: #0b0d18;
-  --shell-2: #05060d;
-  --shell-hi: #23284a;
-  --on-shell: #ffffff;
-  --on-shell-muted: #b7bad4;
-  --seal: #ffc53d;
-  --scrim: rgb(0 0 0 / 0.6);
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-md: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
-  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.45), 0 16px 40px rgb(0 0 0 / 0.5);
-  color-scheme: dark;
-}
-/* end tokens */
+/* The visual language (docs/design.md, "Secession"): ink, mist, violet and verdigris, the palette
+   of a Vienna print around 1900, with the gold kept for the few marks that carry the name. Every
+   colour comes from design/palettes.json through scripts/design.py (palettes.css), every face from
+   design/fonts.json (fonts.css): this file names tokens and roles, never a colour or a family. */
+@import './palettes.css';
+@import './fonts.css';
 
 :root {
-  /* Geometry: a 4/8 px grid, 8 px corners on cards and fields, pills for badges, 1 px lines. */
+  /* Geometry: a 4/8 px grid, square corners (2 px, a sheet's paper edge), hairlines; pills only
+     where a control slides (a switch, a progress track). */
   --s1: 0.25rem;
   --s2: 0.5rem;
   --s3: 0.75rem;
   --s4: 1rem;
   --s5: 1.5rem;
   --s6: 2rem;
-  --radius: 10px;
-  --radius-sm: 6px;
+  --radius: 2px;
+  --radius-sm: 2px;
   --pill: 999px;
   --edge: 1px;
-  --ui: 'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
   --slow: 200ms;
   /* The text size the person picked (Settings, Appearance); every size below is in rem. */
   --text-scale: 1;
   font-family: var(--ui);
-  font-size: calc(15px * var(--text-scale));
+  font-size: calc(16px * var(--text-scale));
   line-height: 1.5;
   color: var(--text);
   background: var(--bg);
@@ -237,8 +74,9 @@ a:hover {
 h1,
 h2,
 h3 {
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: 0.005em;
   line-height: 1.25;
 }
 h1 {
@@ -284,7 +122,6 @@ a.button {
   line-height: 1.2;
   text-decoration: none;
   cursor: pointer;
-  box-shadow: var(--shadow-sm);
   transition:
     background var(--fast) var(--ease),
     border-color var(--fast) var(--ease),
@@ -473,12 +310,12 @@ kbd {
   background: var(--surface);
 }
 
-/* A card is a sheet: white on the pale ground, lifted by a soft shadow rather than a frame. */
+/* A card is a sheet: paper on the ground, edged by a hairline, flat like a print. Only what floats
+   over the page (a menu, a dialog) casts a shadow. */
 .card {
   background: var(--surface);
   border: var(--edge) solid var(--line);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-md);
   padding: var(--s4);
 }
 
@@ -532,12 +369,13 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
+  font-family: var(--caps);
   font-size: 0.75rem;
-  font-weight: 550;
+  letter-spacing: 0.06em;
   line-height: 1.5;
   padding: 0 var(--s2);
   border: var(--edge) solid var(--line);
-  border-radius: var(--pill);
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--muted);
   white-space: nowrap;

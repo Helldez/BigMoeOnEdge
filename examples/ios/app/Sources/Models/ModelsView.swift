@@ -132,7 +132,7 @@ struct ModelsView: View {
     /// With nothing on the device and nothing coming: the three steps to a first model.
     private func firstModel(_ suggested: [Library.Row]) -> some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            Text("Get your first model").font(.ui(22, bold: true)).foregroundStyle(Palette.text)
+            Text("Get your first model").font(.display(22)).foregroundStyle(Palette.text)
             VStack(alignment: .leading, spacing: 6) {
                 step(1, "Find a model", "search by name, or paste a repository.")
                 step(2, "Check it fits here", "the server reads its header and sets it against this device, before any download.")
@@ -188,7 +188,7 @@ struct ModelsView: View {
         let (label, colour) = stateText(r.state)
         let meta = metaLine(r)
         return VStack(alignment: .leading, spacing: Grid.s) {
-            Text(r.title).font(.ui(17, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+            Text(r.title).font(.display(18)).foregroundStyle(Palette.text).lineLimit(2)
             HStack(spacing: 6) {
                 if let q = e?.quant, !q.isEmpty { Badge(text: q) }
                 Badge(text: label, color: colour)
@@ -444,7 +444,7 @@ struct HuggingFaceSection: View {
                 SecureField("Token for a gated or private repository", text: $token)
                     .font(.code)
                     .padding(10)
-                    .box(lifted: false)
+                    .box()
                 Text("Used for these requests and kept nowhere.").font(.ui(12)).foregroundStyle(Palette.muted)
             }
             if let failure { Banner(text: failure, color: Palette.err) }
@@ -469,7 +469,7 @@ struct HuggingFaceSection: View {
                         Text(updated.isEmpty ? "\(r.downloads)↓" : "\(r.downloads)↓ · \(updated)").font(.ui(13)).foregroundStyle(Palette.muted)
                     }
                     .padding(10)
-                    .box(lifted: false)
+                    .box()
                 }
             }
         }
@@ -547,7 +547,7 @@ struct HuggingFaceSection: View {
     private func verdict(_ f: HFFacts, _ m: HFModel) -> some View {
         let tone = f.tone.color
         return VStack(alignment: .leading, spacing: Grid.s) {
-            Text(f.headline.isEmpty ? f.mode : f.headline).font(.ui(18, bold: true)).foregroundStyle(tone ?? Palette.text)
+            Text(f.headline.isEmpty ? f.mode : f.headline).font(.display(18)).foregroundStyle(tone ?? Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Grid.s) {
                 Badge(text: f.mode, color: tone ?? Palette.muted)
@@ -581,7 +581,7 @@ struct HuggingFaceSection: View {
             }
         }
         .padding(12)
-        .box(fill: Palette.bg, edge: tone ?? Palette.line, lifted: false)
+        .box(fill: Palette.bg, edge: tone ?? Palette.line)
         .fixedSize(horizontal: false, vertical: true)
     }
 

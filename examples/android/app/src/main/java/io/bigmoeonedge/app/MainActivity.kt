@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         Engine.start(this)
         setContent {
             val theme by AppPrefs.theme(this).collectAsStateWithLifecycle()
-            BmoeTheme(dark = AppPrefs.darkFor(theme, isSystemInDarkTheme())) {
+            BmoeTheme(AppPrefs.paletteFor(theme, isSystemInDarkTheme())) {
                 Surface(color = MaterialTheme.colorScheme.background) { Root() }
             }
         }

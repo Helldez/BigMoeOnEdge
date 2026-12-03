@@ -110,7 +110,7 @@ conversation with no folder.
   expected, when it predicts one), Found in memory, Waiting for disk, Reading the message, Context
   used `900 of 16,384 tokens`, Guesses kept under speculation, Stopped; then links to the Plan and to
   Metrics. A disclosure, never a tooltip: a finger and a keyboard reach it. The answer itself sits on
-  a white sheet with no header: the model's name is in the composer and the model card, not on
+  a paper sheet with no header: the model's name is in the composer and the model card, not on
   every answer. Before the first word: "Reading
   your message…".
 - **System prompt.** A button in the conversation's header, on a new chat too, opens the person's
@@ -179,10 +179,10 @@ conversation with no folder.
 - **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
   the logo breathing (still when the person asked for less motion) beside a few words on the stage,
   "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then
-  "Thinking…", and while the prompt is read a thin bar in the seal's yellow that fills with the
+  "Thinking…", and while the prompt is read a thin bar in the seal's gold that fills with the
   engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
   under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
-- **An empty conversation** opens on the chip on a white sheet over the logo's yellow rule, the
+- **An empty conversation** opens on the mark over the seal's gold hairline, the
   engine's state in words (with a model ready: "Private: everything stays on this computer."), "What
   shall we do?", what the conversation can do (a folder, or none), and, once a model can answer,
   three questions to try, each sent with one click. While a model loads, the line under the
@@ -196,7 +196,7 @@ conversation with no folder.
 With no model on the device and none coming, the first screen is the way to the first private
 answer, in the steps the screen marks as such (1 Pick a model · 2 Download · 3 Start, after a Graphics card step where one applies; the current
 one filled, the done ones checked), the step following the model's state, never a button. Over them
-the logo on a sheet with its yellow rule, "A private AI on this computer" (on a phone, "this
+the mark over its gold hairline, "A private AI on this computer" (on a phone, "this
 phone"), one line on what it is ("Big models run here, and nothing you write leaves this computer.
 Setting up is one download."), and the machine in one muted line (memory, processor threads, the
 graphics the plan saw).
@@ -410,7 +410,8 @@ What it is: the engine tunables a person sets, rendered from the parameter table
 that are the UI's own. Five sections, each a tab (`#/settings/<section>`), the fifth Metrics, always
 there on every front-end (#465):
 
-- **General.** Appearance: the theme (system, light, dark) and the text size (90 to 125%), kept on
+- **General.** Appearance: the theme (System, which follows the device, or one of the palettes: Ink, Mist,
+  Violet, Verdigris; [design.md](design.md)) and the text size (90 to 125%), kept on
   the device. Inside the desktop app, the app's own
   preferences through its bridge ([desktop-app.md](desktop-app.md)): keep running in the tray when
   the window closes, notifications, the interface size, and the port (a new one restarts the
@@ -473,7 +474,7 @@ there on every front-end (#465):
   address on the local network to copy, with the port the server took, the key (hidden until shown,
   copyable, replaceable with New key, which restarts the engine), the line a client needs (base URL
   and key), a Port field (empty for the server's default; it says where the engine went when the
-  port chosen is in use; a change restarts the engine) and a warning that the traffic is unencrypted. Then **Appearance**: the theme (System, Light, Dark, as on the web).
+  port chosen is in use; a change restarts the engine) and a warning that the traffic is unencrypted. Then **Appearance**: the theme (System or one of the palettes, as on the web).
   Then **This app**: Stop/Start engine. Then **Metrics**, always. Never an engine parameter.
 
 ## Metrics

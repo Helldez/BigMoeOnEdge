@@ -1,6 +1,5 @@
 package io.bigmoeonedge.app.ui
 
-import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
@@ -287,10 +286,10 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                 )
                 if (whereOpen) {
                     Hint("Downloads and imports land in this app's own storage, where streamed reads run fastest:")
-                    Text(m.modelsDir, fontFamily = CodeFont, fontSize = 11.sp)
+                    Text(m.modelsDir, fontFamily = MonoFont, fontSize = 11.sp)
                     if (m.scanDirs.isNotEmpty()) {
                         Hint("Also listed, and loaded in place:")
-                        m.scanDirs.forEach { Text(it, fontFamily = CodeFont, fontSize = 11.sp) }
+                        m.scanDirs.forEach { Text(it, fontFamily = MonoFont, fontSize = 11.sp) }
                     }
                     Hint(ModelManager.pushHint())
                 }
@@ -395,7 +394,7 @@ private fun ModelRow(
     LaunchedEffect(followed, r.state) { if (followed) runCatching { bring.bringIntoView() } }
     val edge = if (followed || r.state == RowState.LOADED) tokens.accent else tokens.line
     Column(
-        Modifier.fillMaxWidth().bringIntoViewRequester(bring).shadow(1.dp, Corner).background(tokens.surface, Corner).border(1.dp, edge, Corner).padding(12.dp),
+        Modifier.fillMaxWidth().bringIntoViewRequester(bring).background(tokens.surface, Corner).border(1.dp, edge, Corner).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -6,6 +6,7 @@
   // itself when the download ends; the conversation opens with a few questions to try. Skip and
   // "Already have gguf files?" stay one click away throughout.
   import { onMount, untrack } from 'svelte';
+  import Logo from '../components/Logo.svelte';
   import Icon from '../components/Icon.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
   import { api } from '../lib/api';
@@ -227,7 +228,7 @@
 
 <div class="page-col setup">
   <header class="hero">
-    <img src="/logo.svg" alt="" width="64" height="64" />
+    <span class="mark"><Logo size={64} /></span>
     <h1>{t('setup.title')}</h1>
     <p class="muted">{t('setup.lead')}</p>
     {#if host}
@@ -390,14 +391,10 @@
     margin: var(--s5) 0 var(--s5);
   }
   /* The chip on a sheet over the seal's yellow rule, as on the conversation's welcome. */
-  .hero img {
-    image-rendering: pixelated;
-    padding: 12px;
-    border-radius: var(--radius);
-    background: var(--surface);
-    box-shadow: var(--shadow-md);
-    border-bottom: 3px solid var(--seal);
-    box-sizing: content-box;
+  .hero .mark {
+    display: block;
+    padding-bottom: var(--s3);
+    border-bottom: 1px solid var(--seal);
   }
   .hero h1 {
     margin: var(--s3) 0 0;
@@ -451,7 +448,7 @@
   .sheet {
     background: var(--surface);
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
+    border: var(--edge) solid var(--line);
     padding: var(--s5);
     display: flex;
     flex-direction: column;

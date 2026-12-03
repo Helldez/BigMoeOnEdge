@@ -1,12 +1,15 @@
 package io.bigmoeonedge.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -19,6 +22,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.bigmoeonedge.app.chat.Words
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.engine.ConfigState
 import io.bigmoeonedge.app.engine.ContextWarning
@@ -341,7 +346,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
         if (port != null) lan.forEach { ip ->
             val address = LanAddress.address(ip, port)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(address, fontFamily = CodeFont, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(address, fontFamily = MonoFont, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 TextButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(address)) }) { Text("Copy") }
             }
         }
@@ -352,7 +357,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
         // copies the raw key.
         Text(
             (if (showKey) key else "•".repeat(key.length)).chunked(4).joinToString(" "),
-            fontFamily = CodeFont, fontSize = 15.sp, modifier = Modifier.fillMaxWidth(),
+            fontFamily = MonoFont, fontSize = 15.sp, modifier = Modifier.fillMaxWidth(),
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(shape = Corner, onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
@@ -466,25 +471,41 @@ private fun Updates(serverUp: Boolean) {
     }
 }
 
-/** How the app looks: the theme, applied at once. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** How the app looks: the theme (System, or one palette), applied at once. */
 @Composable
 private fun Appearance() {
     val context = LocalContext.current
     val theme by AppPrefs.theme(context).collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Theme", fontSize = 15.sp)
-        Hint("Follow the system, or always light or dark.")
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            AppPrefs.THEMES.forEachIndexed { i, (value, label) ->
-                SegmentedButton(
-                    selected = theme == value,
-                    onClick = { AppPrefs.setTheme(context, value) },
-                    shape = SegmentedButtonDefaults.itemShape(i, AppPrefs.THEMES.size),
-                ) { Text(label) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(Words.THEME, fontSize = 15.sp)
+        Hint(Words.themeHint(SystemLightPalette, SystemDarkPalette))
+        AppPrefs.THEMES.forEach { value ->
+            val label = if (value == AppPrefs.SYSTEM_THEME) Words.THEME_SYSTEM else Words.paletteName(value)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                    .selectable(selected = theme == value, role = Role.RadioButton, onClick = { AppPrefs.setTheme(context, value) }),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RadioButton(selected = theme == value, onClick = null)
+                if (value == AppPrefs.SYSTEM_THEME) {
+                    Row { Swatch(paletteById(SystemLightPalette)); Swatch(paletteById(SystemDarkPalette)) }
+                } else {
+                    Swatch(paletteById(value))
+                }
+                Text(label, style = MaterialTheme.typography.bodyLarge)
             }
         }
     }
+}
+
+/** A palette at a glance: its desk with its accent on it, framed by the current palette's edge. */
+@Composable
+private fun Swatch(p: Palette) {
+    Box(
+        Modifier.size(22.dp).background(p.tokens.bg).border(1.dp, tokens.lineStrong),
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(8.dp).background(p.tokens.accent)) }
 }
 
 /** The engine process: the settings that are this app's own besides sharing and appearance. */
