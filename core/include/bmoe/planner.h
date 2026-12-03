@@ -164,8 +164,7 @@ struct PlannerPolicy {
     float min_backend_win = 0.10f;
     // How much faster a model must decode with a draft before the draft is kept, as a fraction. The two
     // rates are two loads' own, so the same tenth the speed margin above gives a probe's repeatability;
-    // and a draft is not free when it does not win: its context holds memory beside the model, and a
-    // conversation that drafts decodes greedily.
+    // and a draft is not free when it does not win: its context holds memory beside the model.
     float min_draft_win = 0.10f;
     // Tokens a plan-armed draft proposes per verify (SpecConfig::draft_max), where the caller typed no
     // width. A verify computes 1 + this many positions and reads the union of their experts, so a wider

@@ -278,8 +278,9 @@ struct RunSummary {
 
     // Self-speculation (zero when SpecConfig::source is none). These are the LOOP's counters, not a
     // source's: whichever drafted, `mtp_drafted` counts tokens proposed and `mtp_accepted` how many
-    // the target's argmax confirmed. Their ratio is the acceptance on this prompt, the one number
-    // that decides whether the feature can pay. Tokens per verify decode (n_generated / mtp_decodes)
+    // the target confirmed (its argmax, or a draw under a sampling chain). Their ratio is the
+    // acceptance on this prompt, the one number that decides whether the feature can pay; under
+    // sampling it falls with the temperature. Tokens per verify decode (n_generated / mtp_decodes)
     // is the amortisation actually achieved — it is what tok/s is bought with, and it is always
     // below 1 + draft_max. The keys keep the mtp_ prefix they were published under; renaming them
     // would break every CSV and dashboard already holding measurements.

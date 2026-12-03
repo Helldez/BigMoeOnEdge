@@ -349,26 +349,21 @@ void speculation(const std::string & model, const GrammarOracle & oracle) {
     check(neutral_out.result.ok && neutral_out.result.summary.drafted_steps > 0 && neutral_out.pieces == drafted.pieces,
           "a greedy request that spells out neutral penalties drafts as before", neutral_out.result.error);
 
-    // A request that samples is decoded without a draft and with its own sampling, as a session that
-    // never drafts would decode it; the conversation goes on without one until it is cleared.
-    auto plain_session = bmoe::Session::open(config(model, false), error);
-    check(plain_session != nullptr, "the session without a draft opens", error);
-    if (!plain_session) return;
+    // A request that samples keeps the draft: each draft is checked against the request's own draw
+    // (accept()), so nothing marks its conversation and the turns after it draft as before. That it
+    // draws what it draws without speculation is request_controls' check.
     auto sampled = request("", 16);
     sampled.sampling = bmoe::RequestSampling{};
     sampled.sampling->temp = 1.0f;
     sampled.sampling->seed = 1234u;
     const auto drawn = generate(*session, sampled);
-    const auto drawn_plain = generate(*plain_session, sampled);
-    check(drawn.result.ok && drawn.result.summary.drafted_steps == 0 && drawn_plain.result.ok &&
-              drawn.result.generated_text == drawn_plain.result.generated_text,
-          "a sampling request on a drafting session decodes without a draft, its sampling applied",
-          drawn.result.error + " drafted_steps=" + std::to_string(drawn.result.summary.drafted_steps));
+    check(drawn.result.ok && !drawn.result.generated_text.empty(), "a sampling request on a drafting session decodes",
+          drawn.result.error);
     auto followed = req;
     followed.clear_kv = false;
     const auto follow = generate(*session, followed);
-    check(follow.result.ok && follow.result.summary.drafted_steps == 0,
-          "the conversation that sampled goes on without a draft", follow.result.error);
+    check(follow.result.ok && follow.result.summary.drafted_steps > 0, "the conversation that sampled keeps its draft",
+          follow.result.error);
     auto renewed = req;
     renewed.clear_kv = true;
     const auto fresh = generate(*session, renewed);
@@ -439,6 +434,29 @@ void request_controls(const std::string & model) {
           "request controls: a request's seed reproduces its answer");
     check(generate(*greedy, plain).result.generated_text == ref,
           "request controls: the next request without sampling decodes as before");
+
+    // The same request with speculation armed draws as it does without (#618). The n-gram source is
+    // held to the longest match it allows, and no run that long occurs twice in the rendered prompt
+    // and this short answer, so it never drafts (drafted_steps is checked) and every token is drawn by
+    // the request's own chain, in the same order: the identity is structural, not one a wide verify
+    // batch could move (docs/ngram.md). The second check keeps it from holding for the boring reason,
+    // a sampled answer that is the greedy one.
+    auto spec_cfg = config(model, false);
+    spec_cfg.spec.source = bmoe::DraftSource::ngram;
+    spec_cfg.spec.draft_max = 3;
+    spec_cfg.spec.ngram_min_match = bmoe::SpecConfig::ngram_match_limit;
+    spec_cfg.spec.ngram_max_match = bmoe::SpecConfig::ngram_match_limit;
+    auto speculating = bmoe::Session::open(spec_cfg, error);
+    check(speculating != nullptr, "request controls: a speculating session opens", error);
+    if (speculating) {
+        const auto drawn = generate(*speculating, req);
+        check(drawn.result.ok && drawn.result.summary.drafted_steps == 0 &&
+                  drawn.result.generated_text == first.result.generated_text,
+              "request controls: a request's sampling applies under speculation, draw for draw",
+              drawn.result.error + " drafted=" + std::to_string(drawn.result.summary.drafted_steps));
+        check(drawn.result.generated_text != ref,
+              "request controls: a sampled request is not decoded greedily under speculation");
+    }
 
     // A stop ends the answer before it, says which stop, and is never shown while it forms. Two
     // ASCII characters past the first: the fixture writes stray bytes too, which the answer's text
