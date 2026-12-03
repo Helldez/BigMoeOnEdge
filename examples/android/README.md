@@ -223,8 +223,10 @@ are plain chat, with no tools, no workspaces and no tasks. The agent is the desk
 on a phone is not one. The drawer lists the conversations, newest first, with a mark on one that is
 being answered; a row's menu renames or deletes it.
 
-- **No strip over the chat.** The top bar holds the drawer, the system prompt and New chat, with no
-  title (the drawer names the conversation) and no line of what the engine is doing under it.
+- **No strip over the chat.** The top bar holds the drawer, the open conversation's title ("New
+  chat" before it has one), the system prompt and New chat. While the conversation is being
+  answered, the model writing it is named under the title in small words; no line of what the
+  engine is doing.
 - **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
   message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
   thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.

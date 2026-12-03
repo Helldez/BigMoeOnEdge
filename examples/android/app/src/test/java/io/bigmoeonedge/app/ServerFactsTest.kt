@@ -25,6 +25,14 @@ import java.nio.file.Files
  */
 class ServerFactsTest {
     @Test
+    fun theModelOverAnAnswerIsItsFileNameWithoutExtensionOrShard() {
+        fun label(name: String) = ModelInfo.of(JSONObject().put("name", name))!!.label
+        assertEquals("Qwen3-30B-A3B-Q4_K_M", label("Qwen3-30B-A3B-Q4_K_M.gguf"))
+        assertEquals("DeepSeek-V4.1-Q2_K", label("DeepSeek-V4.1-Q2_K-00001-of-00004.gguf"))
+        assertEquals(".gguf", label(".gguf"))
+    }
+
+    @Test
     fun theFlashBarIsTheTermTheServerChoseAndComputeDividesByItsThreads() {
         val t = Telemetry().applyToken(
             JSONObject("""{"step":3,"steps":10,"wall_ms":100,"io_ms":400,"stall_ms":20,"flash_wait_ms":20,"mgmt_ms":5,"cpu_ms":240}"""),
