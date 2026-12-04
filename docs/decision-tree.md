@@ -513,9 +513,11 @@ flowchart TD
 - The first of these that is given wins:
   1. `think`;
   2. `chat_template_kwargs.enable_thinking`;
-  3. `reasoning_effort != "none"`.
-- Otherwise → `api_config().think` (`srv.api-think`). The Anthropic dialect reads `thinking.type`;
-  the Responses dialect reads `reasoning.effort`.
+  3. `reasoning_effort` (or `chat_template_kwargs.reasoning_effort`): `none`/`off` is off, any other
+     value on (`think_with_effort`).
+- Otherwise → `api_config().think` with the `reasoning-effort` parameter over it (`srv.api-think`).
+  The effort sent, or else the parameter, goes to the template (`req.render.effort`). The Anthropic
+  dialect reads `thinking.type`; the Responses dialect reads `reasoning.effort`.
 
 #### `srv.request.sampling` — A request's own sampling, when it sends any
 - parent: —
@@ -2032,6 +2034,7 @@ flowchart TD
     req_new_chat["<b>req.new-chat</b><br/>A new chat forgets the conversation"]
     req_render["<b>req.render</b><br/>Messages or a raw prompt"]
     req_render_no_think["<b>req.render.no-think</b><br/>Thinking off on a template that cannot switch it: prefill an empty reasoning"]
+    req_render_effort["<b>req.render.effort</b><br/>The reasoning effort passed to the template, or not"]
     req_render_grammar["<b>req.render.grammar</b><br/>The request's grammar, or the template's tool grammar"]
     req_render_parallel["<b>req.render.parallel</b><br/>Several tool calls in one turn: the request's, or the template's"]
     req_tokenize["<b>req.tokenize</b><br/>Text or images"]
@@ -2048,6 +2051,7 @@ flowchart TD
     req_prefill_fail["<b>req.prefill.fail</b><br/>A prefill decode failed"]
     req_trial_resume["<b>req.trial.resume</b><br/>Resume this load's trial before decoding"]
     req_sampler["<b>req.sampler</b><br/>The request's sampling, or the session's"]
+    req_reasoning_budget["<b>req.reasoning-budget</b><br/>A reasoning span past its budget: its close is forced"]
     req_grammar["<b>req.grammar</b><br/>A token the grammar refuses"]
     req_decode_eog["<b>req.decode.eog</b><br/>End of generation"]
     req_draft["<b>req.draft</b><br/>Draft tokens to verify"]
@@ -2069,6 +2073,7 @@ flowchart TD
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
     req_decide_prefix_cache["<b>req.decide.prefix-cache</b><br/>decide(): keep the shared prefix's state"]
     req_render -->|"chat"| req_render_no_think
+    req_render -->|"chat"| req_render_effort
     req_render -->|"chat"| req_render_grammar
     req_render -->|"tools"| req_render_parallel
     req_tokenize -->|"tokenized"| req_budget
@@ -2092,7 +2097,8 @@ flowchart TD
     req_sampled_spec_off -.-> req_prefill_chunk
     req_prefill_chunk -.-> req_trial_resume
     req_trial_resume -.-> req_sampler
-    req_sampler -.-> req_grammar
+    req_sampler -.-> req_reasoning_budget
+    req_reasoning_budget -.-> req_grammar
     req_grammar -.-> req_decode_eog
     req_decode_eog -.-> req_draft
     req_draft -.-> req_verify
@@ -2135,6 +2141,16 @@ flowchart TD
 - code: `core/src/engine/thinking_control.cpp` · `build_turn_inputs`
 - condition: `if (!think && ctl == ThinkControl::Prefill) {`
 - The answer then starts after an empty reasoning block.
+
+#### `req.render.effort` — The reasoning effort passed to the template, or not
+- parent: `req.render`
+- when: chat
+- code: `core/src/engine/thinking_control.cpp` · `build_turn_inputs`
+- condition: `if (off ? (!think && listed(caps.levels, effort)) : think)`
+- A level (`reasoning_effort`, any value but `none`/`off`) → passed as given, to a turn that thinks.
+- `none` or `off` → passed only to a turn that does not think, and only when the template lists it
+  among its own levels (read at open from llama.cpp's template caps), as llama-server does.
+- A level the template is known to raise on → refused before rendering, with the levels it takes.
 
 #### `req.render.grammar` — The request's grammar, or the template's tool grammar
 - parent: `req.render`
@@ -2279,6 +2295,16 @@ flowchart TD
   (`--presence-penalty` and the rest) is only ever in this chain: the session's chain is never
   reset between the turns of a chat, so a penalty there would count every earlier conversation.
   Zero temperature with no penalties or bias is argmax.
+
+#### `req.reasoning-budget` — A reasoning span past its budget: its close is forced
+- parent: —
+- code: `core/src/engine/session.cpp` · `Turn::sample`
+- condition: `if (reasoning_budget.active()) {`
+- Armed when the request's `reasoning_budget` is 0 or more and the template declares a reasoning
+  span (`thinking_start_tag`, `thinking_end_tags`). A generation prompt that opens the span and does
+  not close it starts the count at the model's first token.
+- Past the budget → the template's first close is forced token by token (llama.cpp's
+  reasoning-budget sampler); a draft that is not the forced token ends the verified group.
 
 #### `req.grammar` — A token the grammar refuses
 - parent: —

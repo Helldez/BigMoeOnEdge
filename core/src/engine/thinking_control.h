@@ -11,6 +11,9 @@
 
 #include "chat.h"
 
+#include <string>
+#include <vector>
+
 namespace bmoe::detail {
 
 // Turn a rendered turn into one that starts with the model's reasoning span already closed.
@@ -53,14 +56,36 @@ void add_no_think_prefill(common_chat_templates_inputs & inputs);
 // because a probe that itself failed is no evidence that the flag is inert.
 ThinkControl probe_think_control(const common_chat_templates * tmpls);
 
+// The reasoning-effort levels this template renders distinctly, and the ones it raises on, as
+// llama.cpp's template analyzer finds them (common_chat_templates_get_caps). Both empty for a
+// template that reads no effort. Read once at open(), like the think control: the engine holds no
+// list of levels of its own, so whatever it knows of a level it reads here, from the template.
+struct EffortLevels {
+    std::vector<std::string> levels;   // lowest to highest
+    std::vector<std::string> rejected; // the template raises on these
+};
+EffortLevels template_effort_levels(const common_chat_templates * tmpls);
+
+// Why `effort` cannot be passed to this template, or empty when it can: a level the template is
+// known to raise on, refused with the levels it takes, as llama-server refuses it. Asked before
+// rendering, so the caller answers a bad request instead of the template throwing mid-render.
+std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps);
+
 // The template inputs for the assistant turn that follows `messages`, with a think=false request
 // honoured the way this model supports it (`ctl`, from probe_think_control). One definition for
 // every caller that renders a turn, so a decision and a generation over the same conversation see
 // the same prompt. Returns true when the reasoning span was closed in the prompt, i.e. the output
 // starts mid-answer and there is no reasoning to parse out of it.
+//
+// `effort` goes to the template as its `reasoning_effort` variable (GenerateRequest::reasoning_effort):
+// a level only to a turn that thinks; a value that means off only to one that does not, and only when
+// the template lists it (`caps`), since a template may raise on a level it does not know. Empty
+// passes nothing.
 bool build_turn_inputs(common_chat_templates_inputs & inputs,
                        std::vector<common_chat_msg> messages,
                        bool think,
-                       ThinkControl ctl);
+                       ThinkControl ctl,
+                       const std::string & effort = {},
+                       const EffortLevels & caps = {});
 
 } // namespace bmoe::detail

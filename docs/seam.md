@@ -262,6 +262,17 @@ suggestion it can decline (LFM2.5 does), while a model that declares none separa
 structurally and cannot. Both facts come from the loaded model, never from its name.
 `tests/think_control_test.cpp` pins all of it against the vendored templates, again with no model.
 
+How *hard* a model reasons crosses the same two places. A reasoning effort (`--reasoning-effort`, a
+request's `reasoning_effort`) is handed to the template as its `reasoning_effort` variable through
+`common_chat_templates_inputs::chat_template_kwargs`, as llama-server hands it; what the engine knows of
+a template's levels it reads from `common_chat_templates_get_caps` (`reasoning_effort_levels`,
+`reasoning_effort_rejected`), so `core/` holds no list of levels. A reasoning budget
+(`--reasoning-budget`, a request's `reasoning_budget_tokens`) is `common/reasoning-budget.h`'s sampler
+(`common_reasoning_budget_init`, `_get_state`), built in `chat_parse.cpp` over the span the applied
+template declares (`thinking_start_tag`, `thinking_end_tags`) and applied in the session's own
+sampling step beside the tool grammar, since the session does not use `common_sampler`. Both are
+`common`, re-read on every bump; `think_control_test` and `chat_messages_test` cover them.
+
 ### Request-local output constraints
 
 The server maps `response_format` and the top-level `json_schema` field to a serialized schema

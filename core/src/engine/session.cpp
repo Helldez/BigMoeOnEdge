@@ -527,6 +527,9 @@ struct Session::Impl {
     // Whether the template takes several tool calls in one turn: what a request that does not say
     // gets (GenerateRequest::parallel_tool_calls). Read once at open(), like think_ctl.
     bool parallel_tool_calls = false;
+    // The reasoning-effort levels the template renders and the ones it raises on, read once at open()
+    // like think_ctl: what a request's GenerateRequest::reasoning_effort is checked against.
+    detail::EffortLevels effort_levels;
     bool backend_inited = false;
     // What release_file_mappings left behind on purpose; released only after `model` is gone
     // (its teardown still unmaps/closes what it believes is its mapping; see mapping_release.h).
@@ -781,8 +784,11 @@ bool Session::render_chat(const GenerateRequest & req, std::string & prompt, std
     }
     try {
         // The same inputs a turn builds (Turn::render_prompt), from the request's messages alone.
+        error = detail::effort_refusal(req.reasoning_effort, req.think, im.effort_levels);
+        if (!error.empty()) return false;
         common_chat_templates_inputs inputs;
-        detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), req.think, im.think_ctl);
+        detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), req.think, im.think_ctl,
+                                  req.reasoning_effort, im.effort_levels);
         detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
         inputs.json_schema = req.json_schema;
         prompt = common_chat_templates_apply(im.chat_tmpls.get(), inputs).prompt.str();
@@ -1458,6 +1464,7 @@ bool Session::Impl::read_model(Opening & o) {
             // it is settled once here rather than re-derived on every turn.
             think_ctl = detail::probe_think_control(chat_tmpls.get());
             parallel_tool_calls = detail::template_parallel_tool_calls(chat_tmpls.get());
+            effort_levels = detail::template_effort_levels(chat_tmpls.get());
         } catch (const std::exception & e) {
             log_printf(LogLevel::Warn, "chat template unavailable (%s); using raw prompts", e.what());
             chat_on = false;
@@ -3434,6 +3441,8 @@ struct Session::Impl::Turn {
     common_chat_parser_params parse_params;
     detail::ToolGrammar grammar;        // the template's grammar, off when it has none
     std::vector<llama_token_data> cand; // the full candidate list, built only when the grammar refuses
+    // GenerateRequest::reasoning_budget over the template's reasoning span; off when unlimited.
+    detail::ReasoningBudget reasoning_budget;
     // The prompt as tokens, images included as spans of placeholders (prompt_stream.h); `tokens`
     // is the flat list the text paths read, the same storage.
     detail::MediaInput::Tokenized tk;
@@ -3657,6 +3666,10 @@ struct Session::Impl::Turn {
             prompt = req.prompt;
             return true;
         }
+        // A level the template is known to raise on is the request's to fix, said before anything changes.
+        const std::string effort_err =
+            detail::effort_refusal(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+        if (!effort_err.empty()) return fail(RunError::InvalidRequest, effort_err);
         try {
             if (replace) {
                 history_before = std::move(im.chat_history);
@@ -3675,8 +3688,8 @@ struct Session::Impl::Turn {
             // template, so no marker for any family is spelled out here. See thinking_control.h.
             common_chat_templates_inputs inputs;
             // A grammar holds the answer from its first token, so the model is asked not to reason first.
-            prefilled_answer =
-                detail::build_turn_inputs(inputs, im.chat_history, req.think && req.grammar.empty(), im.think_ctl);
+            prefilled_answer = detail::build_turn_inputs(inputs, im.chat_history, req.think && req.grammar.empty(),
+                                                         im.think_ctl, req.reasoning_effort, im.effort_levels);
             // The tools go to the template, which writes them in the syntax this model was trained
             // on, and the parser built from the same call reads the model's calls back out.
             if (replace)
@@ -3688,6 +3701,9 @@ struct Session::Impl::Turn {
             parse_params = detail::build_parse_params(cp, im.vocab);
             message_delimiters = cp.message_delimiters;
             message_delimiters.tokenize(im.vocab);
+            // Armed over the template's own span before a request grammar takes the generation prompt
+            // away: a turn the prompt opens inside the span counts from its first token.
+            reasoning_budget.init(cp, im.vocab, req.reasoning_budget);
             // The request's own grammar stands for the template's: whole, from the answer's first
             // token, which is where the generation prompt ends.
             // dt:req.render.grammar
@@ -4152,7 +4168,16 @@ struct Session::Impl::Turn {
         const float * lg = llama_get_logits_ith(ctx, row);
         llama_sampler * chain = sampler();
         llama_token t = chain ? llama_sampler_sample(chain, ctx, row) : argmax(lg, im.n_vocab);
+        // A reasoning span past its budget is closed by the template's own close, one token at a time,
+        // whatever the model would have chosen (common_sampler's reasoning-budget sampler). The draw
+        // above still ran, so a seeded chain advances as it would have.
+        // dt:req.reasoning-budget
+        if (reasoning_budget.active()) {
+            const llama_token f = reasoning_budget.forced();
+            if (f != LLAMA_TOKEN_NULL) t = f;
+        }
         if (!grammar.active()) {
+            reasoning_budget.accept(t);
             if (req.n_probs > 0) tok_probs = position_logprobs(lg, im.n_vocab, im.vocab, t, req.n_probs);
             return t;
         }
@@ -4182,6 +4207,7 @@ struct Session::Impl::Turn {
         // and accept() switches the grammar off with a warning while the parser fallback still holds.
         if (constrained() && !grammar.allows(t)) return LLAMA_TOKEN_NULL;
         grammar.accept(t);
+        reasoning_budget.accept(t);
         if (req.n_probs > 0) tok_probs = position_logprobs(lg, im.n_vocab, im.vocab, t, req.n_probs);
         return t;
     }
@@ -4294,6 +4320,9 @@ struct Session::Impl::Turn {
             const llama_token want = argmax(llama_get_logits_ith(ctx, i), im.n_vocab);
             // dt:req.accept
             if (want != im.draft_buf[i]) break;
+            // A draft the budget would not have let through (its close is being forced) ends the group,
+            // and the next token is the forced one, sampled from this row as without speculation.
+            if (!reasoning_budget.allows(want)) break;
             // A draft the grammar refuses ends the group here, and the next token is sampled from
             // this same row under the grammar, exactly as it would have been without speculation.
             if (grammar.active()) {
@@ -4304,6 +4333,7 @@ struct Session::Impl::Turn {
                     return fail(RunError::InvalidOutput, "the response grammar rejected a drafted token");
                 }
             }
+            reasoning_budget.accept(want);
             ++s.n_acc; // accepted: it is in the KV whether or not the caller gets to see it
             if (llama_vocab_is_eog(im.vocab, want)) {
                 s.eog_hit = true; // end-of-generation is never emitted, here as on the plain path

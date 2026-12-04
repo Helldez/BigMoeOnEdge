@@ -958,6 +958,20 @@ struct RunConfig {
     // reasoning model can spend a whole turn's budget thinking before it answers (#331).
     bool think = false;
 
+    // How hard a reasoning model thinks, passed to the chat template as its `reasoning_effort`
+    // variable: a template that reads it renders the level it names, one that does not ignores it.
+    // Empty (the default) passes nothing, so the template's own default holds. The engine keeps no
+    // list of levels: a level is the template's word. A value that means off (reasoning_effort_off)
+    // turns thinking off, any other turns it on (think_with_effort), whatever `think` says.
+    std::string reasoning_effort;
+
+    // Most tokens a reasoning span may take before the engine closes it and the model answers
+    // (llama.cpp's --reasoning-budget, its reasoning-budget sampler). The span's open and close are
+    // the ones the model's chat template declares. -1 (the default): no limit; 0: the span is closed
+    // as soon as it opens. A model whose template declares no span is unaffected.
+    static constexpr int reasoning_budget_unlimited = -1;
+    int reasoning_budget = reasoning_budget_unlimited;
+
     // Override the number of active MoE experts per token (top-k routing). 0 = use the
     // model's own <arch>.expert_used_count from the gguf. A lower value cuts per-token
     // compute (and, with moe.enabled, flash I/O) proportionally, at a quality cost — it
@@ -1077,6 +1091,15 @@ struct ValidationResult {
 // requires a model path; cache_mb is 0 or >= cache_min_mb (unless force_cache);
 // io_threads in range; n_predict/n_threads positive. Pure function — no I/O.
 ValidationResult validate(const RunConfig & cfg);
+
+// Whether a reasoning-effort value asks for no reasoning at all: "none" (OpenAI's word for it) or
+// "off". The only two values the engine reads; every other one is the chat template's to interpret.
+bool reasoning_effort_off(const std::string & effort);
+
+// The thinking switch a reasoning-effort value implies over `think`: empty keeps `think`, a value
+// that means off turns it off, any other value turns it on. One rule for every front-end, so a
+// session default and a request's own field resolve alike.
+bool think_with_effort(bool think, const std::string & effort);
 
 // Whether a run lets its GPU backends take a wide graph's matmuls over host-resident weights (llama.cpp's
 // op offload: a prompt's expert matmuls computed on the device the layers are on, the weights copied
