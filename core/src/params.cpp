@@ -1310,7 +1310,8 @@ std::vector<ParamDesc> build() {
         ParamDesc d = row("mtp-head", "MTP head file", G::Speculation, L::Advanced,
                           "MTP only: a GGUF holding the model's MTP head on its own (llama.cpp's converter "
                           "writes one with --mtp), for a model file that ships without it. Empty uses the "
-                          "head inside the model.");
+                          "head inside the model. With --auto and no --mtp, the plan weighs drafting with "
+                          "it and arms it only where it decodes faster.");
         d.type = ParamType::Text;
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.mtp_head; });

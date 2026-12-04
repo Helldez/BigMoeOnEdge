@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.52.1] - 2026-12-04
+
+### Fixed
+
+- **`--auto` weighs an MTP head kept in a file of its own.** A model whose file ships without its MTP head
+  (Qwen4-35B-A3B's head is a separate GGUF) could be planned with its head only by pinning the draft
+  (`--auto --mtp --mtp-head FILE`): `--auto --mtp-head FILE` alone was refused at the config check
+  ("`--mtp-head` ... needs `--mtp`"), and the server, whose settings name the file the same way, did not load
+  the model at start. An `--mtp-head` without `--mtp` is now the head paired with the model
+  (`ModelProfile::mtp_head_file`): the plan weighs it beside no draft across loads, as it weighs a head inside
+  the model, places it where `plan.draft-home` would put a draft file, and names the file only where it arms
+  it. On a rented 24 GB card Qwen4 with its head pinned decoded 109 tok/s against 131 without (41% of the
+  drafts accepted): where a load measures it slower, the plan leaves it off
+  ([mtp.md](docs/mtp.md#a-head-in-a-file-of-its-own---mtp-head)). (#819)
+
 ## [0.52.0] - 2026-12-04
 
 ### Added

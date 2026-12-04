@@ -142,6 +142,13 @@ and writes a directory the converter reads like the checkpoint:
     python3 scripts/convert-mtp-head.py mtp-src --like model-00001-of-00002.gguf --outfile head.gguf
     bmoe-cli -m model.gguf --auto --mtp --mtp-head head.gguf
 
+With `--auto` and without `--mtp`, the file is the head paired with the model: the plan weighs drafting
+with it beside no draft, across loads, the way it weighs a head inside the model, and arms it only where
+it decodes faster ([hardware-planning.md](hardware-planning.md)). Before 0.52.1 `--auto --mtp-head FILE`
+without `--mtp` was refused.
+
+    bmoe-cli -m model.gguf --auto --mtp-head head.gguf
+
 `convert-mtp-head.py` runs `convert_hf_to_gguf.py --mtp` unchanged but for one fact it takes from the
 model file the head will draft for: the tokenizer's pre-tokenizer name. The converter recognises a
 pre-tokenizer by hashing what it does to a fixed text, and a tokenizer newer than its table stops the
