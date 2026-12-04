@@ -98,13 +98,18 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
             plan = plan_run(narrow, hw, model, at_width, req);
             // Narrowed again on the new placement: that decision stands, it is the narrower one. So does
             // a width trial the first plan set, and the narrow width its requests are recorded against:
-            // the second sees its narrow width as the full one.
+            // the second sees its narrow width as the full one. Where the second armed a side of its own
+            // that is timed before the width's (the device tier's), or that it already settled against
+            // (a shared-memory device, a draft), the width's waits; the experts' copy yields to it
+            // (one_trial_a_load, which settles the plan this sequence hands over).
             if (plan.config.n_ubatch == (int) width) {
                 for (Decision & d : plan.decisions)
                     if (d.knob == "ubatch" && !kept.knob.empty()) d = kept;
-                if ((trial.width_side >= 0 || trial.width_narrow > 0) && plan.config.trial.device_tier < 0) {
-                    plan.config.trial.width_side = trial.width_side;
-                    plan.config.trial.width_narrow = trial.width_narrow;
+                KnobTrialConfig & now = plan.config.trial;
+                if ((trial.width_side >= 0 || trial.width_narrow > 0) && now.device_tier < 0 &&
+                    now.shared_device_side < 0 && now.spec_side < 0) {
+                    now.width_side = trial.width_side;
+                    now.width_narrow = trial.width_narrow;
                 }
             }
         }
@@ -309,9 +314,15 @@ Plan plan_on_facts(const AutoPlan & facts, const RunConfig & cfg, const PlanRequ
     if (!cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter()) {
         RunConfig unpaired = cfg;
         unpaired.spec.drafter_file.clear();
-        return give_way(facts, unpaired, req, model, plan_layout(facts, unpaired, req, model));
+        Plan p = give_way(facts, unpaired, req, model, plan_layout(facts, unpaired, req, model));
+        one_trial_a_load(p.config);
+        return p;
     }
-    return give_way(facts, cfg, req, model, plan_layout(facts, cfg, req, model));
+    // Planned more than once (a narrower graph or a draft placed again, a context given way), with sides
+    // carried from one plan into the next: what the load gets times one.
+    Plan p = give_way(facts, cfg, req, model, plan_layout(facts, cfg, req, model));
+    one_trial_a_load(p.config);
+    return p;
 }
 
 } // namespace

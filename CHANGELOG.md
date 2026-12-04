@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.52.1] - 2026-12-04
+
+### Fixed
+
+- **A model `--auto` planned on an earlier load's measurements opens again.** Each decision fixed across
+  loads (the device tier, the graph width, a shared-memory device, a draft, the experts' copy) times one
+  side a load, and `validate()` refuses two at once. Where the plan narrowed the graph, the `--auto`
+  sequence placed it again at that width and carried the first plan's width trial over the second plan,
+  which had armed the copy's: the load was refused at its config check (`--trial-expert-host-buffer and
+  ... one at a time`) before it timed anything, so it recorded nothing, and every later load was given the
+  same two. Since 0.51, on every front-end, from the second load of a model on a card too small for its
+  widest graph. What a plan hands a load is now settled once, its fallback too (`one_trial_a_load`): the
+  side armed first in `validate()`'s order is timed and every later one waits for a load that times
+  nothing before it. A test plans every state those decisions can be in, through the sequence that plans
+  again, and requires every load to open.
+
 ## [0.52.0] - 2026-12-04
 
 ### Added
