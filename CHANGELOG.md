@@ -33,6 +33,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- **A greedy request that leaves out the penalties drafts again** (#762). Since 0.51.0 a request's
+  sampling turned speculation off when it could choose a token other than the model's argmax, and a
+  penalty the request did not send was read as set: an empty field compared with its neutral value
+  reads as unequal. So `temperature: 0` without `repeat_penalty`, `frequency_penalty` and
+  `presence_penalty`, which is what most OpenAI-compatible clients send, decoded the whole
+  conversation without the model's own head, a paired drafter or n-gram drafts. A field left out is
+  now off, as it is when the request is sampled.
+
 - **The open conversation's title is back in the bar over it, on every UI** (#803). Since 0.51.1
   (#773) only the drawer or the sidebar named it, and on a phone the drawer is closed. The Android
   app's top bar, the iPhone app's navigation bar, the web UI's top bar on a phone and the
