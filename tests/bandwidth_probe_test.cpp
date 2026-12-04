@@ -44,10 +44,31 @@ int main() {
     }
     CHECK(n > 0, "ggml names at least one format that needs importance weights");
 
+    // Every format whose scale lives outside its blocks (FP8, NVFP4: ggml_needs_scale). ggml aborts
+    // on a matmul of one without its scale, and the probes built theirs without one: `--auto` on
+    // such a model died in the bandwidth probe and the device support question before it loaded.
+    int n_scaled = 0;
+    for (int t = 0; t < GGML_TYPE_COUNT; ++t) {
+        const ggml_type type = (ggml_type) t;
+        if (ggml_blck_size(type) <= 0 || !ggml_needs_scale(type)) continue;
+        ++n_scaled;
+        bmoe::HardwareProfile hw = base;
+        bmoe::ModelProfile model;
+        model.n_expert = 8;
+        model.n_expert_used = 2;
+        model.expert_type_id = t;
+        model.expert_type_ids = {t};
+        bmoe::probe_device_support(hw, model); // aborted here before the fix
+        bmoe::probe_bandwidth(hw, model);      // and here
+        CHECK(hw.host_bandwidth_gibs > 0.0, ggml_type_name(type));
+    }
+    CHECK(n_scaled > 0, "ggml names at least one format that needs a weight scale");
+
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;
     }
-    std::printf("bandwidth_probe: ok (%d format(s) that need importance weights)\n", n);
+    std::printf("bandwidth_probe: ok (%d format(s) that need importance weights, %d that need a weight scale)\n", n,
+                n_scaled);
     return 0;
 }

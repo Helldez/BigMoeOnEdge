@@ -1,6 +1,7 @@
 #include "device_arena.h"
 
 #include "../io/platform_io.h"
+#include "weight_matmul.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -25,7 +26,7 @@ constexpr int64_t k_probe_cols = 256;
 bool device_matmul_takes(ggml_backend_dev_t dev, ggml_type type, const ggml_tensor * w) {
     if (ggml_is_quantized(type) && w->ne[0] % ggml_blck_size(type) != 0) return false;
     ggml_init_params ip{};
-    ip.mem_size = ggml_tensor_overhead() * 4;
+    ip.mem_size = ggml_tensor_overhead() * 5; // the weight, its scale where it has one, x, the product
     ip.no_alloc = true;
     ggml_context * c = ggml_init(ip);
     if (!c) return false;
@@ -35,7 +36,7 @@ bool device_matmul_takes(ggml_backend_dev_t dev, ggml_type type, const ggml_tens
     if (b) {
         ggml_backend_buffer_set_usage(b, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
         ggml_tensor * x = ggml_new_tensor_2d(c, GGML_TYPE_F32, w->ne[0], k_probe_cols);
-        ok = ggml_backend_dev_supports_op(dev, ggml_mul_mat(c, p, x));
+        ok = ggml_backend_dev_supports_op(dev, weight_mul_mat(c, p, x));
         ggml_backend_buffer_free(b);
     }
     ggml_free(c);

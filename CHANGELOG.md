@@ -4,6 +4,36 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.52.0] - 2026-12-04
+
+### Added
+
+- **Qwen 4.** Qwen4-35B-A3B loads and streams, and the catalog offers its `ggml-org` Q4_K_M build (36.0 GB,
+  one file) on every UI. Its files are the `qwen4exp` architecture Qwen3.8-Flash-Next already ran on; what
+  0.51 lacked was llama.cpp's support for the new release itself (#33626): its tokenizer (`qwen4`), the
+  40-layer model, and a chat template whose thinking and tool turns are laid out differently, all of which
+  come with the bump below. The engine needed no row of its own: the experts are found in the file as for
+  every model ([which-models-stream.md](docs/which-models-stream.md)). (#816)
+
+### Changed
+
+- **llama.cpp moves to upstream `dd6b0fa` of 2026-12-04**, 219 commits past the previous base, on the fork
+  branch `bmoe/rc-0.52.0-qwen4`. The expert-ready hook and the prefetch skip (#777) moved over unchanged; the
+  Hexagon weight writes and the device expert cache were carried over upstream's Hexagon 2.0 and its FP8/NVFP4
+  quant scales, and the cache's in-place fills, warm and read-ahead now write the scale rows of the slots they
+  fill ([seam.md](docs/seam.md)). The base fixes upstream's MoE cache on a looped model (Inkling 2 Mini) across
+  two devices, which asserted, and makes Metal's routing deterministic where the fused top-k ran beside the
+  router's matmul; it adds MiniCPM5 MoE, Apertus v1.5, RAON-1-mini and Amazon Ergo, which load but have no
+  byte-identity gate yet. On an iPhone, Metal goes back to one command buffer per graph.
+
+### Fixed
+
+- **`--auto` on an FP8 or NVFP4 model.** At this base ggml aborts on a matmul of such a weight built without
+  its scale, and the planner's probes and the device arena built theirs that way: the process would have died
+  before the model loaded. They now build it with a unit scale (`weight_matmul.h`), and
+  `bandwidth_probe_test` runs every such type. A file of these types made before upstream's scales, without
+  its `.scale` tensors, is now refused by llama.cpp at load: re-convert it.
+
 ## [0.51.2] - 2026-12-02
 
 ### Changed
