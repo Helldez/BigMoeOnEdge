@@ -15,6 +15,11 @@ Semantic Versioning.
   come with the bump below. The engine needed no row of its own: the experts are found in the file as for
   every model ([which-models-stream.md](docs/which-models-stream.md)). (#816)
 
+- **The phone apps name the model writing an answer** (#803). On Android and iPhone, while the
+  open conversation is being answered, the bar shows the loaded model under the title: its file's
+  name without `.gguf` or a shard suffix (`ModelInfo.label` in both apps). Nothing is stored with
+  the conversation.
+
 ### Changed
 
 - **llama.cpp moves to upstream `dd6b0fa` of 2026-12-04**, 219 commits past the previous base, on the fork
@@ -27,6 +32,12 @@ Semantic Versioning.
   byte-identity gate yet. On an iPhone, Metal goes back to one command buffer per graph.
 
 ### Fixed
+
+- **The open conversation's title is back in the bar over it, on every UI** (#803). Since 0.51.1
+  (#773) only the drawer or the sidebar named it, and on a phone the drawer is closed. The Android
+  app's top bar, the iPhone app's navigation bar, the web UI's top bar on a phone and the
+  conversation's head on a wide screen show it again, "New chat" before it has one, cut with an
+  ellipsis when long. The strip of what the engine is doing stays removed.
 
 - **`--auto` on an FP8 or NVFP4 model.** At this base ggml aborts on a matmul of such a weight built without
   its scale, and the planner's probes and the device arena built theirs that way: the process would have died
