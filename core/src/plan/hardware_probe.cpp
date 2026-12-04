@@ -7,6 +7,7 @@
 #include "../engine/llama_log.h"
 #include "memory_topology.h"
 #include "open_device.h"
+#include "../moe/weight_matmul.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -488,7 +489,7 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
         ggml_tensor * w = ggml_new_tensor_3d(ctx, type, n_embd, n_ff, (int64_t) model.n_expert);
         ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, 1, 1);
         ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, 1);
-        if (w && x && ids) ops.push_back(ggml_mul_mat_id(ctx, w, x, ids));
+        if (w && x && ids) ops.push_back(weight_mul_mat_id(ctx, w, x, ids));
     }
     if (!ops.empty() && ops.size() == types.size()) {
         for (ComputeDevice & d : hw.devices) {

@@ -55,7 +55,13 @@ data class ModelInfo(
     /** The model reads images: it was loaded with its projector file (docs/server-api.md, "Images"). */
     val vision: Boolean = false,
 ) {
+    /** The name a person reads over an answer: the file's, without `.gguf` or a shard's `-00001-of-00003`. */
+    val label: String
+        get() = name.removeSuffix(".gguf").replace(SHARD, "").ifEmpty { name }
+
     companion object {
+        private val SHARD = Regex("-\\d{5}-of-\\d{5}$")
+
         fun of(o: JSONObject?): ModelInfo? {
             if (o == null) return null
             return ModelInfo(

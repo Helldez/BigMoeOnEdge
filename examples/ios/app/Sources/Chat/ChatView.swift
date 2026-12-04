@@ -27,6 +27,18 @@ struct ChatView: View {
                     .tint(Palette.onShell)
                     .accessibilityLabel("Conversations")
             }
+            // The open conversation's title, the conversations being a sheet a person has to open,
+            // and while it is answered the model writing it in small words under it (#803).
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(chat.current?.displayTitle ?? "New chat")
+                        .font(.ui(16, weight: .semibold)).foregroundStyle(Palette.onShell).lineLimit(1).truncationMode(.tail)
+                    if chat.running, let model = engine.info?.model?.label {
+                        Text(model).font(.ui(11)).foregroundStyle(Palette.onShellMuted).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack {
                     Button { showSystem = true } label: { Image(systemName: "info.circle") }

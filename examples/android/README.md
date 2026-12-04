@@ -123,7 +123,7 @@ live**, at the foot of the screen, names them. The server groups split sets, rea
 architecture, says whether this build streams it and whether the file is a model at all; the app
 reads no gguf itself. Nothing below needs a storage permission except the last option.
 
-1. **Built-in catalog** (both flavors): six models from 5 GB to 300 GB, a small dense one that runs
+1. **Built-in catalog** (both flavors): seven models from 5 GB to 300 GB, a small dense one that runs
    whole in memory up to MoE models whose experts stream, one tap each. The
    catalog is the project's one data file, `catalog/models.json`, shipped in the APK and read by
    the server; the app does the transfers itself (a phone has no `curl` for the server to run), in
@@ -223,8 +223,10 @@ are plain chat, with no tools, no workspaces and no tasks. The agent is the desk
 on a phone is not one. The drawer lists the conversations, newest first, with a mark on one that is
 being answered; a row's menu renames or deletes it.
 
-- **No strip over the chat.** The top bar holds the drawer, the system prompt and New chat, with no
-  title (the drawer names the conversation) and no line of what the engine is doing under it.
+- **No strip over the chat.** The top bar holds the drawer, the open conversation's title ("New
+  chat" before it has one), the system prompt and New chat. While the conversation is being
+  answered, the model writing it is named under the title in small words; no line of what the
+  engine is doing.
 - **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
   message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
   thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.

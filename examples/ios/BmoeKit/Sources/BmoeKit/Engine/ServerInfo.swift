@@ -55,6 +55,14 @@ public struct ModelInfo: Equatable, Sendable {
             ctxAdvice = nil
         }
     }
+
+    /// The name a person reads over an answer: the file's, without `.gguf` or a shard's
+    /// `-00001-of-00003` (the Android app's `ModelInfo.label`).
+    public var label: String {
+        var s = name.hasSuffix(".gguf") ? String(name.dropLast(5)) : name
+        if let r = s.range(of: #"-\d{5}-of-\d{5}$"#, options: .regularExpression) { s.removeSubrange(r) }
+        return s.isEmpty ? name : s
+    }
 }
 
 /// What the screens say about the loaded session's context against what a client of the server
