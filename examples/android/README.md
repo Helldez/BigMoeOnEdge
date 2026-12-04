@@ -123,7 +123,7 @@ live**, at the foot of the screen, names them. The server groups split sets, rea
 architecture, says whether this build streams it and whether the file is a model at all; the app
 reads no gguf itself. Nothing below needs a storage permission except the last option.
 
-1. **Built-in catalog** (both flavors): six models from 5 GB to 300 GB, a small dense one that runs
+1. **Built-in catalog** (both flavors): seven models from 5 GB to 300 GB, a small dense one that runs
    whole in memory up to MoE models whose experts stream, one tap each. The
    catalog is the project's one data file, `catalog/models.json`, shipped in the APK and read by
    the server; the app does the transfers itself (a phone has no `curl` for the server to run), in
