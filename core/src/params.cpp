@@ -297,6 +297,36 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
+        ParamDesc d = row("reasoning-effort", "Reasoning effort", G::Generation, L::Advanced,
+                          "How hard a reasoning model thinks, passed to the chat template as `reasoning_effort`. "
+                          "Templates that read it use it, others ignore it. Empty: the template's default. "
+                          "none or off turns thinking off; any other value turns it on.");
+        d.type = ParamType::Text;
+        d.value_hint = "LEVEL";
+        d.scope = ParamScope::Request;
+        bind_string(d, [](RunConfig & c) -> std::string & { return c.reasoning_effort; });
+        d.details = "The levels are the model's own (low, medium, high and the like, as its card says). A model "
+                    "whose template reads no level thinks the same at any value; use the reasoning budget to "
+                    "bound how long it thinks instead.";
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("reasoning-budget", "Reasoning budget", G::Generation, L::Advanced,
+                          "Most tokens a reasoning span may take before it is closed and the model answers. The "
+                          "span is the one the model's chat template declares. -1 = no limit, 0 = no reasoning "
+                          "tokens.");
+        d.value_hint = "N";
+        d.scope = ParamScope::Request;
+        bounds(d, RunConfig::reasoning_budget_unlimited, RunConfig::tokens_max, "tokens");
+        special(d, "-1", "no limit");
+        special(d, "0", "no reasoning tokens");
+        bind_int(d, [](RunConfig & c) -> int & { return c.reasoning_budget; });
+        d.details = "A thinking model can spend a whole answer's budget reasoning. A budget cuts the reasoning "
+                    "where it runs out and makes the model answer from what it has, which is faster and can be "
+                    "less careful. A model without a reasoning span ignores it.";
+        t.push_back(d);
+    }
+    {
         ParamDesc d = row("ctx-size", "Context", G::Generation, L::Basic,
                           "Context size in tokens. The KV cache and the compute buffers are reserved for it, "
                           "so a larger context takes RAM from the expert cache.");

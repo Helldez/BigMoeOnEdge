@@ -33,6 +33,7 @@
 #include "chat.h"
 #include "common.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <fstream>
@@ -86,6 +87,93 @@ static std::string render(const common_chat_templates * tmpls, bool think, bool 
     if (prefill) bmoe::detail::add_no_think_prefill(inputs);
 
     return common_chat_templates_apply(const_cast<common_chat_templates *>(tmpls), inputs).prompt.str();
+}
+
+// A turn rendered as generate() renders it, with a reasoning effort.
+static std::string render_effort(const common_chat_templates * tmpls,
+                                 bool think,
+                                 const std::string & effort,
+                                 const bmoe::detail::EffortLevels & caps,
+                                 common_chat_templates_inputs * out = nullptr) {
+    common_chat_msg user;
+    user.role = "user";
+    user.content = "hi";
+    common_chat_templates_inputs inputs;
+    bmoe::detail::build_turn_inputs(inputs, {user}, think, bmoe::ThinkControl::Template, effort, caps);
+    if (out) *out = inputs;
+    return common_chat_templates_apply(const_cast<common_chat_templates *>(tmpls), inputs).prompt.str();
+}
+
+// Reasoning effort is the template's word: the engine forwards it as typed, keeps no list of levels
+// and reads what it knows of a level from the template itself (llama.cpp's template caps).
+static void effort_checks() {
+    using bmoe::detail::EffortLevels;
+    // A template that prints the level it is given, and raises on one of them: what a template that
+    // reads reasoning_effort does, without naming any real model's levels.
+    auto t = common_chat_templates_init(
+        nullptr, "{%- for m in messages %}{{ m.role }}: {{ m.content }}\n{% endfor %}"
+                 "{%- if reasoning_effort is defined %}"
+                 "{%- if reasoning_effort == 'max' %}{{ raise_exception('no such effort') }}{% endif %}"
+                 "effort={{ reasoning_effort }}\n{% endif %}assistant:");
+    const EffortLevels caps = bmoe::detail::template_effort_levels(t.get());
+    expect("effort: the template's levels are read from it", !caps.levels.empty());
+
+    common_chat_templates_inputs in;
+    const std::string xhigh = render_effort(t.get(), /*think*/ true, "xhigh", caps, &in);
+    expect("effort: a level is forwarded verbatim to a turn that thinks",
+           xhigh.find("effort=xhigh") != std::string::npos && in.chat_template_kwargs.count("reasoning_effort") == 1 &&
+               in.chat_template_kwargs.at("reasoning_effort") == "\"xhigh\"",
+           xhigh);
+    const std::string unknown = render_effort(t.get(), /*think*/ true, "a-level-no-model-has", caps);
+    expect("effort: a value the engine has never heard of is forwarded all the same",
+           unknown.find("effort=a-level-no-model-has") != std::string::npos, unknown);
+    const std::string none = render_effort(t.get(), /*think*/ true, "", caps, &in);
+    expect("effort: empty passes nothing, so the template's default holds",
+           none.find("effort=") == std::string::npos && in.chat_template_kwargs.count("reasoning_effort") == 0, none);
+    render_effort(t.get(), /*think*/ false, "high", caps, &in);
+    expect("effort: a level does not reach a turn that does not think",
+           in.chat_template_kwargs.count("reasoning_effort") == 0);
+    render_effort(t.get(), /*think*/ true, "off", caps, &in);
+    expect("effort: an off value does not reach a turn that thinks",
+           in.chat_template_kwargs.count("reasoning_effort") == 0);
+    // An off value is passed only where the template lists it among its own levels (llama-server's rule).
+    const bool none_listed = std::find(caps.levels.begin(), caps.levels.end(), "none") != caps.levels.end();
+    render_effort(t.get(), /*think*/ false, "none", caps, &in);
+    expect("effort: none reaches a turn without thinking where the template lists it",
+           in.chat_template_kwargs.count("reasoning_effort") == (none_listed ? 1u : 0u));
+    render_effort(t.get(), /*think*/ false, "none", EffortLevels{}, &in);
+    expect("effort: none is dropped where the template does not list it",
+           in.chat_template_kwargs.count("reasoning_effort") == 0);
+
+    // A level the template raises on is refused before rendering, with the levels it takes.
+    const bool max_rejected = std::find(caps.rejected.begin(), caps.rejected.end(), "max") != caps.rejected.end();
+    expect("effort: a level the template raises on is read as rejected", max_rejected);
+    const std::string refusal = bmoe::detail::effort_refusal("max", /*think*/ true, caps);
+    expect("effort: a rejected level is refused, naming the levels taken",
+           !refusal.empty() && refusal.find(caps.levels.front()) != std::string::npos, refusal);
+    expect("effort: a level the template takes is not refused",
+           bmoe::detail::effort_refusal("xhigh", true, caps).empty() &&
+               bmoe::detail::effort_refusal("max", /*think*/ false, caps).empty() &&
+               bmoe::detail::effort_refusal("", true, caps).empty());
+
+    // A template with no effort of its own: nothing read, and a level changes nothing it renders.
+    auto plain = common_chat_templates_init(
+        nullptr, "{% for m in messages %}{{ m.role }}: {{ m.content }}\n{% endfor %}assistant:");
+    const EffortLevels none_caps = bmoe::detail::template_effort_levels(plain.get());
+    expect("effort: a template that reads no effort lists no levels",
+           none_caps.levels.empty() && none_caps.rejected.empty());
+    expect("effort: and renders the same at any level",
+           render_effort(plain.get(), true, "high", none_caps) == render_effort(plain.get(), true, "", none_caps));
+    expect("effort: null templates read as no levels", bmoe::detail::template_effort_levels(nullptr).levels.empty());
+
+    // A real template that reads it: gpt-oss prints its level into the system turn.
+    auto oss = load(BMOE_TMPL_GPTOSS);
+    const EffortLevels oss_caps = bmoe::detail::template_effort_levels(oss.get());
+    const std::string oss_default = render_effort(oss.get(), true, "", oss_caps);
+    const std::string oss_low = render_effort(oss.get(), true, "low", oss_caps);
+    expect("gpt-oss: reads reasoning_effort", !oss_caps.levels.empty());
+    expect("gpt-oss: the level given replaces the template's default",
+           oss_low != oss_default && oss_low.find("Reasoning: low") != std::string::npos);
 }
 
 // The check that the rejected logit-level attempt could not make: is the reasoning span CLOSED?
@@ -187,6 +275,8 @@ int main() {
                std::string(bmoe::think_control_name(bmoe::ThinkControl::Prefill)) == "prefill" &&
                    std::string(bmoe::think_control_name(bmoe::ThinkControl::None)) == "none" &&
                    std::string(bmoe::think_control_name(bmoe::ThinkControl::Template)) == "template");
+
+        effort_checks();
     } catch (const std::exception & e) {
         std::printf("[FAIL] unexpected exception: %s\n", e.what());
         ++failures;

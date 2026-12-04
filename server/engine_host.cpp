@@ -513,6 +513,8 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
     }
     gr.n_predict = req.n_predict;
     gr.think = req.think;
+    gr.reasoning_effort = req.reasoning_effort;
+    gr.reasoning_budget = req.reasoning_budget;
     gr.json_schema = req.json_schema;
     gr.render_text = true;
     gr.stop = stop;

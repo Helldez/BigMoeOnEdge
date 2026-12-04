@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.53.0] - 2026-12-04
+
+### Added
+
+- **Reasoning effort and a reasoning budget, for any model.** Thinking was a switch; two settings now
+  say how much. `--reasoning-effort` (the `reasoning-effort` parameter, in every settings form) is
+  passed to the chat template as `reasoning_effort`, as llama.cpp's own flag passes it: a template
+  that reads it uses it (Qwen 4's and gpt-oss's do), others ignore it. The engine
+  keeps no list of levels; `none` and `off` turn thinking off as before, any other value turns it on,
+  and a level the template is known to raise on is refused with the levels it takes, read from the
+  template. `--reasoning-budget` bounds the reasoning in tokens on any model whose template declares a
+  reasoning span (`-1` no limit, the default; `0` none): past it the span is closed with the
+  template's own close and the model answers, through llama.cpp's reasoning-budget sampler. Both are
+  per request, with no reload: `/v1/chat/completions` forwards `reasoning_effort` (and
+  `chat_template_kwargs.reasoning_effort`) to the template and reads llama-server's
+  `reasoning_budget_tokens` (or `thinking_budget_tokens`), `/v1/responses` forwards
+  `reasoning.effort`, `/v1/messages` reads `thinking.budget_tokens`, the line protocol takes
+  `reasoning_effort` and `reasoning_budget`, and the agent passes the person's settings on every
+  round ([settings.md](docs/settings.md#reasoning), [server-api.md](docs/server-api.md)).
+
 ## [0.52.0] - 2026-12-04
 
 ### Added

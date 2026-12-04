@@ -289,8 +289,9 @@ key, under the same security statement.
   returns the schema; values travel as `{key: value}` objects, where a value has the JSON type the
   schema's `type` says (`bool`, `int`, `float`) or is a string (`path`, `text`, `choice`, and the literal
   `"auto"` for a parameter with `accepts_auto`).
-- **Scope.** A `request`-scoped parameter (`n-predict`, `think`) applies to the next message. A
-  `session`-scoped one is fixed while a model is loaded: changing it marks the config
+- **Scope.** A `request`-scoped parameter (`n-predict`, `think`, `reasoning-effort`,
+  `reasoning-budget`) applies to the next message. A `session`-scoped one is fixed while a model
+  is loaded: changing it marks the config
   `reload_required` and takes effect on the next `POST /api/session/load`.
 - **User-set keys.** The server remembers which keys the user set explicitly (`user_keys`).
   Everything else follows the server's defaults, so improving a default reaches existing users.
@@ -467,7 +468,9 @@ Request fields that are read:
 | `stream`, `stream_options.include_usage` | streaming, and a last chunk with the token counts. |
 | `return_progress` | llama-server's field: while the prompt is prefilled, streamed chunks with an empty assistant delta and `prompt_progress: {total, cache, processed, time_ms}`, one before the first piece and one after each. `cache` is the part the context already held; `processed` reaches `total - cache`. |
 | `max_tokens` / `max_completion_tokens` | default: the `n-predict` parameter (also for `null` and `0`), whose server default `0` means no ceiling but the context. Clamped to that parameter's upper bound; a negative or non-integer value is refused with `400`. It is a ceiling, not a reservation: the answer gets at most what the context has left after the prompt and then stops with `finish_reason: "length"`. Only a conversation that leaves no room at all is refused, with `400`. |
-| `think`, `chat_template_kwargs.enable_thinking`, `reasoning_effort` | thinking on or off, most specific first: this server's own `think` (bool), the template argument llama.cpp clients send, then `reasoning_effort`, where `"none"` turns it off and any other level turns it on. Default: on, unless the person set the `think` parameter (a launch flag or a saved setting), which then holds. A client that never asks gets the model's own reasoning, as from a llama.cpp server. |
+| `think`, `chat_template_kwargs.enable_thinking`, `reasoning_effort` | thinking on or off, most specific first: this server's own `think` (bool), the template argument llama.cpp clients send, then `reasoning_effort` (or `chat_template_kwargs.reasoning_effort`), where `"none"` or `"off"` turns it off and any other level turns it on. Default: on, unless the person set the `think` parameter (a launch flag or a saved setting), which then holds; a `reasoning-effort` parameter the person set decides it the same way. A client that never asks gets the model's own reasoning, as from a llama.cpp server. |
+| `reasoning_effort` (the level) | passed to the chat template as `reasoning_effort`, as typed: templates that read it use it, others ignore it. Absent, the `reasoning-effort` parameter; empty passes nothing and the template's default holds. A level goes only to a turn that thinks; `"none"` and `"off"` go only to one that does not, and only where the template lists them among its own levels, as llama-server does. A level the template is known to raise on is a `400` naming the levels it takes. |
+| `reasoning_budget_tokens` (or `thinking_budget_tokens`) | llama-server's field: the most tokens the reasoning span may take before the server closes it with the template's own close and the model answers. `0`: no reasoning tokens; `-1` or absent: the `reasoning-budget` parameter (no limit by default). Below `-1` or not an integer is a `400`. A model whose template declares no reasoning span is unaffected. |
 | `response_format` | `{"type":"json_object"}` requests JSON object output; `{"type":"json_schema","json_schema":{"schema":{...}}}` supplies a schema. Omitted, `null` or `{"type":"text"}` leaves the top-level `json_schema` unchanged; without one, output is ordinary text. See the support boundary below. |
 | `json_schema` | llama.cpp-compatible top-level schema for this request. A JSON object supplies schema keywords; `null` or omission adds no constraint. An empty object defaults to `{"type":"object"}`. |
 | `temperature`, `top_p`, `top_k`, `min_p`, `seed` | this request's sampling. A field left out keeps the session's (the `temp`, `top-k`, `top-p` and `seed` parameters); `temperature: 0` is greedy, `seed: -1` a fresh seed. A request that sets none samples exactly as the session does. Bounds: `temperature` 0 to 100, `top_p` and `min_p` 0 to 1, `top_k` a non-negative integer. |
@@ -761,7 +764,7 @@ The Anthropic Messages API. Request fields that are read:
 | `tools` | client tools, `{name, description, input_schema}`. A tool with `defer_loading: true` is not described to the model (tool search loads it later). A server tool (one with a `type` such as `web_search_20250305`) is refused with `400`: nothing here runs it. |
 | `tool_choice` | `{type: "auto"}` (default), `"any"` or `"tool"` (both required: the engine can require a call, not choose which), `"none"`. `disable_parallel_tool_use: true` allows one call per turn; otherwise the template decides, as for `parallel_tool_calls` on the chat endpoint. |
 | `max_tokens` | the budget, read as `max_tokens` on the chat endpoint. Required by the protocol; absent, the `n-predict` parameter. |
-| `thinking` | `{type: "enabled"}` or `"adaptive"` turns thinking on, `"disabled"` off; absent, on unless the person set the `think` parameter. `budget_tokens` and `display` are not read. |
+| `thinking` | `{type: "enabled"}` or `"adaptive"` turns thinking on, `"disabled"` off; absent, on unless the person set the `think` parameter. `budget_tokens` is the turn's reasoning budget, as `reasoning_budget_tokens` on the chat endpoint; absent, the `reasoning-budget` parameter. `display` is not read. |
 | `output_config.format` | `{type: "json_schema", schema}`: the answer must match the schema, as `response_format` on the chat endpoint. |
 | `temperature`, `top_p`, `top_k` | this request's sampling, as on the chat endpoint. |
 | `stop_sequences` | the answer stops before the first that appears, as `stop` on the chat endpoint; `stop_reason` is then `stop_sequence` and `stop_sequence` names it. |
@@ -807,7 +810,7 @@ state they name; `store` itself is accepted and not read. Request fields that ar
 | `tool_choice` | `"auto"` (default), `"none"`, `"required"`, or `{type: "function", name}`, honoured as required. |
 | `parallel_tool_calls` | as on the chat endpoint. |
 | `max_output_tokens` | the budget, read as `max_tokens` on the chat endpoint. |
-| `reasoning.effort` | `"none"` turns thinking off, any other level on; absent, on unless the person set the `think` parameter. |
+| `reasoning.effort` | passed to the chat template as `reasoning_effort`, as `reasoning_effort` on the chat endpoint: `"none"` or `"off"` turns thinking off, any other level on; absent, the `reasoning-effort` parameter, and thinking on unless the person set the `think` parameter. |
 | `text.format` | `{type: "json_schema", schema}` or `{type: "json_object"}` constrains the answer, as `response_format` on the chat endpoint. |
 | `temperature`, `top_p` | this request's sampling, as on the chat endpoint. |
 | `stream` | stream the answer as events. |
@@ -847,7 +850,7 @@ under the same key and origin rules as `/api/*` and `/v1/*`, except that `/healt
 | `GET /slots` | the one slot: `[{"id": 0, "n_ctx": ..., "is_processing": ...}]`. Saving and restoring a slot is not implemented. |
 | `POST /tokenize` | `{"content": "...", "add_special": false, "parse_special": true, "with_pieces": false}` (llama-server's defaults) to `{"tokens": [ids]}`, or `[{"id", "piece"}]` with `with_pieces`; a piece that is not whole UTF-8 is its bytes. `content` must be a string. |
 | `POST /detokenize` | `{"tokens": [ids]}` to `{"content": "..."}`, special tokens spelled out. An id outside the vocabulary is a `400`. |
-| `POST /apply-template` | a chat completions body (messages, tools, `think`, `response_format`) to `{"prompt": "..."}`: what a turn would decode, by the model's own template. |
+| `POST /apply-template` | a chat completions body (messages, tools, `think`, `reasoning_effort`, `response_format`) to `{"prompt": "..."}`: what a turn would decode, by the model's own template. |
 | `POST /chat/completions/input_tokens` (and `/v1/...`) | a chat completions body to `{"input_tokens": N}`, counted as `count_tokens` counts. |
 | `POST /responses/input_tokens` (and `/v1/...`) | a Responses body to `{"object": "response.input_tokens", "input_tokens": N}`. |
 
@@ -925,8 +928,10 @@ no model ready or on a provider route). A client of `/v1/chat/completions`, `/v1
 
 **Runs.** `POST /api/conversations/<id>/messages` (`text`, optional `images` and `think`) answers
 `202 {item}` as soon as the person's item is stored. `think` turns the model's reasoning on or off for
-this message; absent, the `think` parameter decides: off unless the person turned it on (the API
-routes below default to on, as llama.cpp's server does). `POST .../edit` takes the same fields and
+this message; absent, the `think` parameter decides, with a `reasoning-effort` the person set over
+it (`none`/`off` off, any other level on): off unless the person turned it on (the API routes
+below default to on, as llama.cpp's server does). Each round passes the `reasoning-effort` and
+`reasoning-budget` parameters as they stand. `POST .../edit` takes the same fields and
 `item`, the message it replaces. Everything after that arrives on `/api/events` (`conversation`,
 `item`, `delta`) and is in the stored conversation. A UI that reconnects reads
 `GET /api/conversations/<id>`. An approval card is a `tool` item in state `waiting`, answered with

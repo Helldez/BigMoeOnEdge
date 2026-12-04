@@ -1024,6 +1024,7 @@ int count_prompt_tokens(App & app, const ChatRequest & turn) {
     gr.tools = turn.tools;
     gr.tool_choice = turn.tool_choice;
     gr.think = turn.think;
+    gr.reasoning_effort = turn.reasoning_effort;
     gr.json_schema = turn.json_schema;
     int n = -1;
     app.host.with_session([&](const HostedSession & s) {
@@ -1123,6 +1124,7 @@ void register_llama_routes(httplib::Server & svr, App & app) {
         gr.tools = cr.turn.tools;
         gr.tool_choice = cr.turn.tool_choice;
         gr.think = cr.turn.think;
+        gr.reasoning_effort = cr.turn.reasoning_effort;
         gr.json_schema = cr.turn.json_schema;
         std::string prompt;
         bool rendered = false;
