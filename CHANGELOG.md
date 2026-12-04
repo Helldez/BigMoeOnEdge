@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.52.1] - 2026-12-04
+
+### Fixed
+
+- **The catalog's Qwen4-35B-A3B download works again.** It failed at once with a 404: hours after 0.52.0
+  shipped, `ggml-org` renamed the repository the catalog named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and
+  published a new, split conversion under the old name, which does not hold the commit the catalog pins. The
+  catalog now names the same commit in the renamed repository: the same file, size and SHA-256
+  ([field-reports.md](docs/field-reports.md)). (#826)
+
 ## [0.52.0] - 2026-12-04
 
 ### Added
@@ -1169,7 +1179,7 @@ allows (hard rule 1), by decision for this release; each is a candidate to upstr
   peak of 37.4 GiB, the copy made in 8 s, decode 24.0 / 20.8 tok/s where 0.42.0 without the copy
   did 19.2 / 17.1. And a copy larger than the system can give is no longer handed to the backend to
   allocate as pinned memory: the cache uploads from the mapping instead, and the log says so
-  ([field-reports.md](docs/field-reports.md)).
+  ([field-reports.md](docs/field-reports.md)). (#826)
 - **A read of an expert that fails ends the run in every read mode** (the serial path, which is
   the default). Without `--overlap` a failed read (a storage error, a shard cut
   short, a drive removed) returned to a caller that dropped the result: the entry was already

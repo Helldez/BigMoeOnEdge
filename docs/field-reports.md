@@ -92,6 +92,19 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Qwen4-35B-A3B fails as soon as its download starts: 404 (#826)
+
+- **Seen on** 0.52.0, every platform, from 2026-12-04.
+- **How to recognise it.** The catalog download of Qwen4-35B-A3B stops at once with an HTTP 404.
+- **Cause.** Confirmed against Hugging Face: on 2026-12-04 `ggml-org` renamed the repository the catalog
+  named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and created a new one under the old name, a split
+  conversion with other digests. The commit the catalog pins is only in the renamed repository, so the
+  old name answers 404 for it.
+- **Fixed in** 0.52.1: the catalog names the same commit in `ggml-org/Qwen4-35B-A3B-GGUF-old`, the
+  same file, size and SHA-256.
+- **Workaround.** In "From Hugging Face", paste `ggml-org/Qwen4-35B-A3B-GGUF-old` and download its
+  Q4_K_M from there.
+
 ### Android, a phone with an Adreno GPU: no model loads, error 139 and "unexpected end of stream"
 
 - **Seen on** 0.51.0, Android, a 12 GB phone with an Adreno GPU: every model load failed.
