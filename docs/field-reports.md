@@ -92,6 +92,20 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Android, Snapdragon NPU: every load ends with exit 134 when the KV cache is `q4_0` (#831, #829)
+
+- **Seen on** 0.50.1 to 0.52.1, Android phones with a Snapdragon NPU, KV cache type `q4_0` (Settings,
+  Quality trades), any model, with devices `auto` or `cpu`.
+- **How to recognise it.** The load stops at Placement; the app says "The engine stopped unexpectedly
+  (exit 134)". The server's log ends with `pre-allocated tensor (cache_k_l… (view)) in a buffer (HTP0)
+  that cannot run the operation (SET_ROWS)`.
+- **Cause.** Confirmed on a phone and in the code: the plan's capacity fitter places the KV cache with
+  its layers, on the NPU, whose backend writes cache rows in F32, F16 and Q8_0 only. With devices `cpu`
+  the fitter was handed no list, which llama.cpp reads as every device.
+- **Fixed in** 0.52.2: a run on the cores is fitted on the cores, and a device that cannot write the
+  cache's type keeps the cache on the host, in the plan and in the run.
+- **Workaround.** Keep the KV cache type at the default `q8_0`.
+
 ### Qwen4-35B-A3B fails as soon as its download starts: 404 (#826)
 
 - **Seen on** 0.52.0, every platform, from 2026-12-04.

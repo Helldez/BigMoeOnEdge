@@ -57,7 +57,8 @@ const Placement & fitted_at(
     if (at == facts.placement_at_width.end()) {
         at = facts.placement_at_width
                  .emplace(key, probe_placement(cfg.model_path.c_str(), model, facts.hw, (uint32_t) cfg.n_ctx, width,
-                                               cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec))
+                                               cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec,
+                                               facts.fit_host_only))
                  .first;
         detail::log_memory_snapshot(snapshot);
     }
@@ -282,8 +283,9 @@ Plan give_way(
         RunConfig shorter = base;
         shorter.n_ctx = (int) n_ctx;
         AutoPlan at = facts;
-        at.placement = probe_placement(cfg.model_path.c_str(), model, facts.hw, n_ctx, (uint32_t) shorter.graph_width(),
-                                       cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec);
+        at.placement =
+            probe_placement(cfg.model_path.c_str(), model, facts.hw, n_ctx, (uint32_t) shorter.graph_width(),
+                            cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec, facts.fit_host_only);
         detail::log_memory_snapshot("auto-probe-context");
         if (!at.placement.fitted && facts.placement.fitted) break;
         Plan q = plan_layout(at, shorter, req, model);
@@ -456,8 +458,9 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
                                        ? BackendChoice{}
                                        : choose_backends(r.hw, (double) PlannerPolicy::defaults().min_backend_win);
     const std::vector<std::string> & fitter_devices = req.is_pinned("device-list") ? cfg.device_list : backends.keep;
+    r.fit_host_only = req.is_pinned("devices") && cfg.device_use == DeviceUse::CpuOnly;
     r.placement = probe_placement(path, r.model, r.hw, (uint32_t) cfg.n_ctx, (uint32_t) cfg.graph_width(),
-                                  cfg.cache_type_k, cfg.cache_type_v, fitter_devices, &cfg.spec);
+                                  cfg.cache_type_k, cfg.cache_type_v, fitter_devices, &cfg.spec, r.fit_host_only);
     r.backends = fitter_devices;
     detail::log_memory_snapshot("auto-probe-end");
     starting(); // rules

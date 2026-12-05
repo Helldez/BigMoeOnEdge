@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.52.2] - 2026-12-05
+
+### Fixed
+
+- **A KV cache type a device cannot write no longer ends the engine at load.** On a phone with the
+  Snapdragon NPU, a `q4_0` KV cache aborted every load at the plan's placement step (exit 134), with
+  `--devices cpu` too: the capacity fitter, handed no device list on a run pinned to the cores, took
+  every registered device and put the cache on the NPU, whose backend writes F32, F16 and Q8_0 rows
+  only, and the scheduler aborted on the first `SET_ROWS`. A run pinned to the cores is now fitted on
+  the cores alone, and where a device the load may put a layer on cannot write the cache's rows in its
+  types (asked of the backend, as the expert matmuls are), the KV cache and the attention over it stay
+  on the host, in the plan's fit and in the session alike, and the log says which device refused. No
+  device or type is named in the rule. Since at least 0.50.1 ([field-reports.md](docs/field-reports.md)).
+  (#831, #829)
+
 ## [0.52.1] - 2026-12-05
 
 ### Fixed
