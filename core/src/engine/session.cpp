@@ -6,6 +6,7 @@
 #include "bmoe/probe.h"
 #include "bmoe/ngram_draft.h"
 #include "bmoe/log.h"
+#include "bmoe/planner.h"
 #include "chat_messages.h"
 #include "chat_parse.h"
 #include "decide/decider.h"
@@ -430,6 +431,7 @@ struct Session::Impl {
     } trials;
     int threads_now = 0; // the decode thread count the contexts run with
     void arm_trials();
+    void fit_cache_to_free(const MoeStreamConfig & moe);
     void start_trial_stage(bool settle);
     void next_trial_stage(bool settled);
     void rate_step(double seconds, int tokens, uint64_t lookups, uint64_t hits);
@@ -683,6 +685,10 @@ struct Session::Impl {
     bool capture_warmup(Opening & o);
     bool arm_device_cache(Opening & o);
     bool device_cache_armed = false;
+    // The devices this load may put a layer on, and so a layer's KV cache (load_model): asked by
+    // create_contexts whether they can write the cache's rows in its types.
+    std::vector<ggml_backend_dev_t> layer_devices;
+    bool kv_host_logged = false; // said once, though a context may be created several times
     bool bind_expert_offsets(Opening & o, const GgufOffsets & offs, std::vector<LayerExperts> & layers, int & n_expert);
     void hand_over_dense_weights(const SessionConfig & cfg,
                                  const GgufOffsets & offs,
@@ -1284,6 +1290,17 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         return true;
     };
     mparams.progress_callback_user_data = &progress;
+    // Where a layer may land, its KV cache lands too. None on the cores alone, or where the prefill
+    // device holds no layer of its own; otherwise the devices handed over, or llama.cpp's default.
+    layer_devices.clear();
+    if (!cpu_only && !prefill && cfg.n_gpu_layers != 0) {
+        if (mparams.devices) {
+            for (ggml_backend_dev_t * d = mparams.devices; *d; ++d)
+                layer_devices.push_back(*d);
+        } else {
+            layer_devices = detail::default_layer_devices();
+        }
+    }
     llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
     if (!m) return o.fail("could not load the model: " + cfg.model_path);
     if (reference) {
@@ -1600,6 +1617,19 @@ bool Session::Impl::create_contexts(Opening & o) {
     // where a prompt runs by the same function. The prefill device is this session's own, armed.
     // dt:open.ctx.op-offload
     if (!offloads_wide_matmuls(cfg.moe, cfg.n_gpu_layers, prefill != nullptr)) cparams.op_offload = false;
+    // A device holding layers that cannot write the cache's rows in these types (an NPU with no
+    // q4_0 SET_ROWS) would make the scheduler abort at the first reservation (#831). The cache and
+    // the attention over it stay on the host then; the layers stay where they were placed.
+    std::string kv_refused_by;
+    // dt:open.ctx.kv-host
+    if (!detail::kv_offload_writable(layer_devices, cparams.type_k, cparams.type_v, &kv_refused_by)) {
+        cparams.offload_kqv = false;
+        if (!kv_host_logged) {
+            log_printf(LogLevel::Info, "KV cache on the host: %s cannot write %s/%s rows", kv_refused_by.c_str(),
+                       kv_cache_type_name(cfg.cache_type_k), kv_cache_type_name(this->cfg.cache_type_v));
+            kv_host_logged = true;
+        }
+    }
     // Logit rows are reserved for as many outputs as a graph may return, and left at llama.cpp's
     // default that is the whole ubatch. A row is the whole vocabulary, and the reservation goes where
     // the output layer is: on a CPU-only run of a 35B-A3B at 2048 tokens it was 1.7 GiB of compute
@@ -3518,9 +3548,29 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     im.describe_run(o);
     im.warn_about_load(cfg);
 
+    im.fit_cache_to_free(cfg.moe);
+
     im.load_seconds = secs(t_load0, clock_t_::now());
     detail::log_memory_snapshot("session-ready");
     return self;
+}
+
+// The cache must fit in what is free once the session is open (CacheBrake::fitted): the first prompt
+// fills it before any decoded token exists for the brake to read. This holds whether or not the
+// kernel may drop the cache's entries: dropping them under pressure is the kernel's last resort, and
+// how a system behaves on the way there (a stall, a reclaim storm, a killed system process) is not
+// something the engine can count on (#817, #830).
+void Session::Impl::fit_cache_to_free(const MoeStreamConfig & moe) {
+    // dt:open.cache-fit
+    if (!moe.enabled || !moe.cache_brake || source.cache_budget() == 0) return;
+    const size_t budget = source.cache_budget();
+    const size_t next = CacheBrake::fitted(budget, source.cache_resident(), pio::mem_available_bytes(),
+                                           PlannerPolicy{}.margin_min_bytes, source.cache_floor());
+    if (next >= budget) return;
+    source.set_cache_budget(next);
+    log_printf(LogLevel::Info,
+               "cache fit: %zu MiB of the cache would not fit in what is free now; cache %zu -> %zu MiB",
+               (budget - next) >> 20, budget >> 20, next >> 20);
 }
 
 // Before a turn touches the context: say what the run is, reset the cancel latch, drop a kept

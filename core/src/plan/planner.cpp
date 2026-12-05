@@ -2144,8 +2144,9 @@ Regime residency_regime(Planning & s) {
     // refaulted a page at a time under whatever else the machine is doing. The bar is a policy ratio
     // rather than a measurement, and the reason it can be this crude is that the error is asymmetric
     // by two orders of magnitude: streaming a model that would have fitted costs some reads, while
-    // residency on a model that does not is 0.1 tok/s against 5.0. Until the headroom probe exists,
-    // the cheap side of that asymmetry is the right default, and a caller who disagrees drops --auto.
+    // residency on a model that does not is 0.1 tok/s against 5.0. The bar is a fifth of the model
+    // beyond the margin (PlannerPolicy::fits_air_ratio): enough to keep a model that fits only just
+    // off residency, not so much that a machine with room to spare streams.
     s.air = s.usable > s.held_all() ? s.usable - s.held_all() : 0;
     // The pass that plans the model as held whole (whole_room) is asked what that plan is, not
     // whether to make it: the plan that streams was made first and is what it is weighed against.

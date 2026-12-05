@@ -59,6 +59,18 @@ bool ExpertStreamSource::init(const std::vector<std::string> & shard_paths,
     n_expert_ = n_expert;
     layers_ = std::move(layers);
     n_layer_ = (int) layers_.size();
+    // Read before the rebind below takes them: where each bound expert tensor's bytes are now.
+    std::vector<MappedExperts> mapped;
+    for (const LayerExperts & L : layers_) {
+        if (!L.bound) continue;
+        for (int p = 0; p < ExpertLayout::max_slots; ++p) {
+            const ExpertTensorRef & r = L.proj[p];
+            if (!r.tensor || !r.tensor->data || !r.tensor->buffer || !ggml_backend_buffer_is_host(r.tensor->buffer))
+                continue;
+            mapped.push_back(
+                {(const char *) r.tensor->data, (size_t) r.nb2 * (size_t) n_expert, r.file_idx, r.file_off});
+        }
+    }
     load_all_ = cfg.load_all;
     pin_ = cfg.cache_pin;
     pin_fit_ = cfg.cache_pin_fit;
@@ -328,6 +340,8 @@ bool ExpertStreamSource::init(const std::vector<std::string> & shard_paths,
         }
     }
 
+    hand_back_mapped(mapped, shard_paths);
+
     active_ = true;
     // Serial: lane 0 is the calling thread (it drains inline), workers own lanes 1..N-1.
     // Overlap: the caller never drains — every lane 0..N-1 gets a worker so reads proceed
@@ -341,6 +355,36 @@ bool ExpertStreamSource::init(const std::vector<std::string> & shard_paths,
     log_printf(LogLevel::Info, "expert streaming ON  n_expert=%d o_direct=%d io_threads=%d cache=%zu MiB shards=%zu",
                n_expert_, (int) effective_direct_, io_threads_, cache_max_ >> 20, readers_.size());
     return true;
+}
+
+// One copy of the experts in memory: the streamer's. Where the loader read the model ahead at load
+// (a whole-file prefetch, which on Linux maps every page into this process), the bound experts'
+// pages stayed resident beside the cache, and while the mapping lives no page-cache advice can drop
+// them. Under pressure the kernel then took the cache, which it may drop, instead: a 48 GB box held
+// 33.8 GB of mapping and kept 7 GB of a 19.5 GB cache, re-reading ~24 GB per answer (#837). Once
+// rebound, nothing reads these ranges through the mapping (the streamer reads the file, and a device
+// cache uploads from the rebound tensors), so their pages are handed back. A clean read-only mapping
+// refaults from the file, so this costs no correctness. Aligned inward to whole pages, so a page
+// shared with a tensor still read through the mapping is never touched. The system's cache of the
+// file is dropped too only where the reads bypass it; buffered reads are served from it.
+void ExpertStreamSource::hand_back_mapped(const std::vector<MappedExperts> & spans,
+                                          const std::vector<std::string> & shard_paths) {
+    const uintptr_t page = (uintptr_t) page_;
+    uint64_t handed = 0;
+    for (const MappedExperts & s : spans) {
+        const uintptr_t a0 = ((uintptr_t) s.addr + page - 1) & ~(page - 1);
+        const uintptr_t a1 = ((uintptr_t) s.addr + s.size) & ~(page - 1);
+        if (a1 <= a0) continue;
+        pio::vm_drop_file_pages((void *) a0, (size_t) (a1 - a0));
+        // dt:open.stream.hand-back-experts
+        if (effective_direct_ && s.file_idx >= 0 && (size_t) s.file_idx < shard_paths.size())
+            pio::drop_file_cache_range(shard_paths[(size_t) s.file_idx].c_str(),
+                                       s.file_off + (uint64_t) (a0 - (uintptr_t) s.addr), (uint64_t) (a1 - a0));
+        handed += a1 - a0;
+    }
+    if (handed)
+        log_printf(LogLevel::Info, "expert pages: %llu MiB of the model's mapping handed back",
+                   (unsigned long long) (handed >> 20));
 }
 
 // One readiness cell per (projection, expert), and a map from each bound expert tensor (the

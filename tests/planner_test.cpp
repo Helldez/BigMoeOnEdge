@@ -795,6 +795,19 @@ int main() {
               "fits barely: the reason names the machine's reclaim", d ? d->reason : "no decision");
     }
 
+    // The bar is a fifth of the model, not the model again: the same reclaim with well over a fifth
+    // to spare, but less than the model's own size, holds it resident. At "leave as much as you take"
+    // this streamed every model holding more than half of what the process may hold.
+    {
+        HardwareProfile roomy = phone();
+        roomy.residency_budget = 40 * GiB; // the 21 GiB model fits, with about 14 GiB beyond it
+        roomy.memory_total = 48 * GiB;
+        const Plan p = plan_run(base_cfg(), roomy, model, PlanRequest{});
+        check(p.regime == Regime::Fits, "fits with room under the model's size: resident");
+        check(!p.config.moe.enabled, "fits with room under the model's size: streaming off");
+        check(!find(p, "residency"), "fits with room under the model's size: no demotion");
+    }
+
     // The same shape on a machine where nothing is taken from us is left alone: a hard per-process
     // cap is explicit, and the margin for it is already the largest of the three. (27 GiB, because
     // that margin is 20%: the model has to clear the bar before the air rule is even reached.)
@@ -4090,7 +4103,7 @@ int main() {
             ModelProfile snug_model = dense;
             snug_model.knobs = MeasuredKnobs{};
             HardwareProfile snug = roomy;
-            snug.residency_budget = 8 * GiB; // the model fits, not with as much again beside it
+            snug.residency_budget = 6 * GiB + 256 * MiB; // fits, under a fifth of a copy beside it
             HardwareProfile snug_in_place = snug;
             for (ComputeDevice & d : snug_in_place.devices)
                 if (!d.is_cpu) d.host_ptr_buffers = d.host_ptr_verified = Tri::Yes;
