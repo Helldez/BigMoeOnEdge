@@ -306,6 +306,10 @@ scripts/build-host.sh
 build/bin/bmoe-server --open
 ```
 
+L'interfaccia web si compila con Vite 8, il cui minimo è Node 22.12: Ubuntu 24.04 fornisce 18.19, dove
+`node:util` non ha `styleText` e la compilazione si ferma. Installa prima Node 22 (nvm o NodeSource), poi la
+riga `ui` qui sopra; un `npm ci` precedente lascia un `node_modules` da rimuovere (`rm -rf ui/node_modules`).
+
 Un backend di llama.cpp è un'opzione CMake passata così com'è: `scripts/build-host.sh -DGGML_VULKAN=ON`
 (o `-DGGML_CUDA=ON`). Test: `cd build && ctest --output-on-failure` (richiede `python3` con `gguf`). Android:
 `scripts/build-android.ps1`, poi l'APK in [examples/android](examples/android). Sul telefono
