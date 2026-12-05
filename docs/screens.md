@@ -511,6 +511,10 @@ beside the files it writes). The phone's screen lists them,
   shows one with its configuration preamble and per-turn summaries, correlates columns of one
   file, compares one column of two files on one axis, and shares a file. A glossary names every
   column and every configuration key.
+- **Engine log (phone).** Under the switch, a **Share** for the engine's own log: every line the
+  server wrote during this start and the one before, kept in a file whether or not Record is on. A
+  model that never finished loading leaves no CSV, and a phone that went down while loading leaves no
+  in-memory tail; the start after is the one that comes next, so it keeps the earlier file beside its own.
 
 ## What is deliberately not a screen
 

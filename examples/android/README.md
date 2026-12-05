@@ -337,7 +337,9 @@ why. Nothing in the app names a device. See `../../docs/npu-prefill.md`.
 ## Metrics
 
 The Metrics screen, opened from Settings, has the **Record** switch (off by default: one per-token
-CSV file per model loaded while it is on) and shows the live card for the current or last generation (the rate; while it writes, the share of
+CSV file per model loaded while it is on), a **Share** for the engine's log (every line the server
+wrote during this start and the one before, kept whether or not Record is on: what a report of a
+model that never loaded can carry) and shows the live card for the current or last generation (the rate; while it writes, the share of
 each token's time spent waiting for the disk and what it finds in memory; for the last answer, each
 token's time split into computing, waiting for the disk, managing the cache and what nothing claims,
 as whole shares that add up to 100%), then the CSV files: view one, share one, correlate its
