@@ -574,6 +574,7 @@ flowchart TD
     plan_facts_routing["<b>plan.facts.routing</b><br/>The model's own hit curve, when a routing record fits"]
     plan_facts_knobs["<b>plan.facts.knobs</b><br/>Verdicts measured on this machine, this engine version"]
     plan_facts_drafter["<b>plan.facts.drafter</b><br/>A draft model named without --drafter is a paired one"]
+    plan_facts_head_file["<b>plan.facts.head-file</b><br/>An MTP head's file named without --mtp is a paired one"]
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
@@ -651,7 +652,8 @@ flowchart TD
     plan_facts_isolated -.-> plan_facts_routing
     plan_facts_routing -.-> plan_facts_knobs
     plan_facts_knobs -.-> plan_facts_drafter
-    plan_facts_drafter -.-> plan_facts_gate
+    plan_facts_drafter -.-> plan_facts_head_file
+    plan_facts_head_file -.-> plan_facts_gate
     plan_facts_gate -.-> plan_facts_storage
     plan_facts_storage -.-> plan_facts_backends
     plan_facts_backends -.-> plan_layout_narrow
@@ -736,10 +738,18 @@ flowchart TD
 #### `plan.facts.drafter` — A draft model named without `--drafter` is a paired one
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `plan_on_facts`
-- condition: `if (!cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter()) {`
+- condition: `const bool paired_drafter = !cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter();`
 - A `drafter-file` with no `spec=drafter` (typed with `--auto`, or paired by the server) → the plan
   starts from a configuration without it, and `ModelProfile::drafter` (its size, blocks and
   `target_layers` from its header) makes it a side of `plan.spec`. The engine never looks for a file.
+
+#### `plan.facts.head-file` — An MTP head's file named without `--mtp` is a paired one
+- parent: —
+- code: `core/src/plan/auto_plan.cpp` · `plan_on_facts`
+- condition: `const bool paired_head = !cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp();`
+- An `mtp-head` with no `spec=mtp` (typed with `--auto`, or named by a server's settings) → the plan
+  starts from a configuration without it, and `ModelProfile::mtp_head_file` (its path and size) makes
+  it the head side of `plan.spec`, which names the file again only where it arms it.
 
 #### `plan.facts.gate` — Time the gate GEMV (route-ahead only)
 - parent: —
@@ -1326,9 +1336,9 @@ flowchart TD
 - condition: `if (all.empty() || !req.measure_knobs) return;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
 - Asked by `plan_run` on the plan as it will serve. The model has a draft
-  (`draft_options`: its own MTP head, and a draft model the front-end paired with it,
-  `ModelProfile::drafter`), the front-end keeps records, `spec`, `mtp-head` and `trial-spec` are
-  not pinned, no draft is armed, and this load times no other side and checks no device's answers.
+  (`draft_options`: its own MTP head, inside the file or a paired file, `ModelProfile::mtp_head_file`,
+  and a draft model the front-end paired with it, `ModelProfile::drafter`), the front-end keeps
+  records, `spec` and `trial-spec` are not pinned, no draft is armed, and this load times no other side and checks no device's answers.
   Otherwise → nothing.
 - Each draft is armed as it would run, at each width it may run at (a typed `--draft`; the width its
   load was measured at; else `draft_tokens` 3 and `draft_tokens_wide` 5): a draft model names the
