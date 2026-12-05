@@ -869,8 +869,9 @@ SideCost side_at(double tokens_per_second, int failed_opens) {
 }
 
 // ── what a draft takes on the device its target runs on ──
-// The drafts this model has, as the sides of one decision: its own head, read from its file, and a
-// draft model the front-end paired with it (ModelProfile::drafter). The engine never looks for a
+// The drafts this model has, as the sides of one decision: its own head, read from its file or in a file
+// of its own the front-end paired with it (ModelProfile::mtp_head_file), and a draft model the front-end
+// paired with it (ModelProfile::drafter). The engine never looks for a
 // draft file; the rules ask which drafts there are and never name a kind.
 struct DraftOption {
     DraftSource source = DraftSource::none;
@@ -883,7 +884,7 @@ struct DraftOption {
 };
 std::vector<DraftOption> draft_options(const ModelProfile & m) {
     std::vector<DraftOption> out;
-    if (m.has_mtp)
+    if (m.has_mtp || !m.mtp_head_file.path.empty())
         out.push_back({DraftSource::mtp, KnobTrialConfig::spec_side_head, m.knobs.spec_tps, m.knobs.spec_unviable,
                        m.knobs.spec_prompt_tps, m.knobs.spec_prompt_at, "its own MTP head"});
     if (!m.drafter.path.empty())
@@ -2926,12 +2927,13 @@ void calibrate_decode_cost(Planning & s) {
     const int threads = planned_decode_threads(s);
     // dt:plan.decode-cost
     if (mk.decode_gpu_layers != c.n_gpu_layers || (mk.decode_device_cache_mb > 0) != (c.moe.device_cache_mb > 0)) {
+        const auto layers = [](int n) { return n < 0 ? std::string("every layer") : u64s((uint64_t) n) + " layers"; };
         s.note("decode-cost", "probed", Source::Derived,
                "Decode is priced from the probes: the decode measured here ran with another device placement.",
-               "an earlier load measured this decode with " + u64s((uint64_t) mk.decode_gpu_layers) +
-                   " layers on devices and " + (mk.decode_device_cache_mb > 0 ? std::string("a") : std::string("no")) +
-                   " device expert cache, and this plan places " + u64s((uint64_t) std::max(0, c.n_gpu_layers)) +
-                   " layers with " + (c.moe.device_cache_mb > 0 ? "a" : "no") +
+               "an earlier load measured this decode with " + layers(mk.decode_gpu_layers) + " on devices and " +
+                   (mk.decode_device_cache_mb > 0 ? std::string("a") : std::string("no")) +
+                   " device expert cache, and this plan places " + layers(c.n_gpu_layers) + " with " +
+                   (c.moe.device_cache_mb > 0 ? "a" : "no") +
                    " device cache: a figure measured under another placement does not answer for this one");
         return;
     }
@@ -5244,8 +5246,10 @@ void place_draft_file(Planning & s) {
     const auto on_host = [&](const std::string & why) {
         s.note(knob.param, "false", Source::Derived, "The " + what + " drafts on the host.", why);
     };
-    const uint64_t weights =
-        m.draft_file_bytes > 0 ? m.draft_file_bytes : (c.spec.is_drafter() ? m.drafter.bytes : (uint64_t) 0);
+    const uint64_t weights = m.draft_file_bytes > 0 ? m.draft_file_bytes
+                             : c.spec.is_drafter()  ? m.drafter.bytes
+                             : c.spec.is_mtp()      ? m.mtp_head_file.bytes
+                                                    : (uint64_t) 0;
     if (weights == 0) return on_host("the file's size is unknown");
     std::vector<const ComputeDevice *> devs = draft_devices(s.hw);
     if (device_pinned) // the caller named the device: it is the only one weighed
@@ -5450,7 +5454,9 @@ void choose_spec(Plan & p,
     // and that plan asked: asked again here on the uncredited curve, a draft it priced out would be
     // weighed on a different hit rate.
     if (!m.hit_curve.credited() && m.is_moe && m.expert_bytes > 0 && m.token_cycle_bytes > 0) return;
-    for (const char * knob : {"spec", "mtp-head", "trial-spec"})
+    // A typed mtp-head is not a pin here: without spec=mtp it is the head file the front-end paired
+    // (plan_on_facts), and with it spec is pinned.
+    for (const char * knob : {"spec", "trial-spec"})
         if (req.is_pinned(knob)) return;
     for (const Decision & x : p.decisions)
         if (x.knob == "spec") return; // a plan made again from this one already asked
@@ -5541,6 +5547,22 @@ void choose_spec(Plan & p,
                 a.config.spec.draft_max = d;
                 uint64_t file_weights = 0;
                 StepRates at = rates;
+                // A head in a file of its own is placed by the plan made again with it armed (place_draft_file),
+                // as a draft model off a card's cache is.
+                if (head && !m.mtp_head_file.path.empty()) {
+                    a.config.spec.mtp_head = m.mtp_head_file.path;
+                    RunConfig armed = base;
+                    armed.spec = a.config.spec;
+                    armed.spec.mtp_head_on_devices = false;
+                    auto q = std::make_shared<Plan>(plan_run_placed(armed, hw, m, projected, req, pol));
+                    if (q->config.spec.is_mtp() && !names_side(q->config.trial) &&
+                        q->config.trial.answer_device.empty()) {
+                        a.config = q->config;
+                        a.replanned = q;
+                        at = step_rates(a.config, hw, m);
+                        if (!at.ok) at = rates;
+                    }
+                }
                 if (drafter) {
                     a.config.spec.drafter_file = m.drafter.path;
                     if (home >= 0) a.config.spec.drafter_on_devices = home == 1;
@@ -5943,6 +5965,24 @@ void cap_failed_width(Plan & p, const ModelProfile & model, const PlanRequest & 
 
 } // namespace
 
+void one_trial_a_load(KnobTrialConfig & t) {
+    bool timed = false;
+    for (int * side : {&t.device_tier, &t.width_side, &t.shared_device_side, &t.spec_side, &t.staging_side}) {
+        if (*side < 0) continue;
+        if (timed) *side = -1;
+        timed = true;
+    }
+}
+
+void one_trial_a_load(RunConfig & c) {
+    one_trial_a_load(c.trial);
+    if (c.fallback) {
+        RunConfig f = *c.fallback;
+        one_trial_a_load(f);
+        c.fallback = std::make_shared<const RunConfig>(std::move(f));
+    }
+}
+
 Plan plan_run(const RunConfig & base,
               const HardwareProfile & hw,
               const ModelProfile & model,
@@ -5951,14 +5991,18 @@ Plan plan_run(const RunConfig & base,
               const PlannerPolicy & pol) {
     Plan p = plan_run_placed(base, hw, model, projected, req, pol);
     cap_failed_width(p, model, req);
-    // A rule after the staging one may have started a trial of its own: one side is timed per load, and
-    // the copy's then waits for a load that times nothing else.
-    KnobTrialConfig & t = p.config.trial;
-    if (t.staging_side >= 0 && (t.device_tier >= 0 || t.width_side >= 0 || t.shared_device_side >= 0))
-        t.staging_side = -1;
+    // A rule after the staging one may have started a trial of its own: settled before the draft's rule,
+    // which arms its side only on a configuration validate() accepts, and again on what is handed over.
+    one_trial_a_load(p.config);
     choose_cache_warm(p, hw, model, req, pol);
     choose_spec(p, base, hw, model, projected, req, pol);
+    // dt:plan.staging.drafting
+    // A draft armed after the copy's rule (choose_spec decides last): a load that drafts keeps no rate
+    // for the copy's side (record_side_rate), so the copy's trial would be armed again on every load and
+    // never close. The load serves the side the copy's rule chose and times nothing for it.
+    if (p.config.spec.enabled()) p.config.trial.staging_side = -1;
     choose_record_unstreamed(p, model, req);
+    one_trial_a_load(p.config);
     return p;
 }
 

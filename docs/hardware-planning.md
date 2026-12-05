@@ -1565,15 +1565,18 @@ reads the union of their experts:
 
 So the draft is a decision across loads (`choose_spec`), among the drafts the model has and none. It
 is asked on the plan as it will serve, after every other rule, and only where:
-- the model has a draft (`draft_options`): its own head, and a draft model the front-end paired with it
+- the model has a draft (`draft_options`): its own head, inside the file or in a file of its own the
+  front-end paired with it (`ModelProfile::mtp_head_file`: an `--mtp-head` typed with `--auto` and without
+  `--mtp`, `plan.facts.head-file`), and a draft model the front-end paired with it
   (`ModelProfile::drafter`). The server pairs the draft model of the model's folder from the headers
   (`drafter_for`); with the CLI, a `--drafter-file` typed with `--auto` and without `--drafter` is the
-  pairing (`plan.facts.drafter`). The engine never looks for a file;
+  pairing (`plan.facts.drafter`). A head's file is placed by the plan made again with it armed
+  (`place_draft_file`). The engine never looks for a file;
 - the side keeps a verify's reads in memory (`verify_reads_held`): the model held whole, or a device
   expert cache that holds `1 + draft` token cycles (`token_cycle_bytes`), the most a verify's union can
   read, on a device that shares the host's memory or on a card with memory of its own;
-- the front-end keeps records, the session decodes greedily (`temp` 0), and `spec`, `mtp-head` and
-  `trial-spec` are not pinned.
+- the front-end keeps records, the session decodes greedily (`temp` 0), and `spec` and `trial-spec` are
+  not pinned.
 
 **A draft's gain is the cache's.** A verify reads the union of its positions' experts, so what a draft
 buys depends on whether the cache holds that union. On a 16 GB laptop a draft model paid +56% on
