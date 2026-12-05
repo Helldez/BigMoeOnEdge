@@ -2927,12 +2927,13 @@ void calibrate_decode_cost(Planning & s) {
     const int threads = planned_decode_threads(s);
     // dt:plan.decode-cost
     if (mk.decode_gpu_layers != c.n_gpu_layers || (mk.decode_device_cache_mb > 0) != (c.moe.device_cache_mb > 0)) {
+        const auto layers = [](int n) { return n < 0 ? std::string("every layer") : u64s((uint64_t) n) + " layers"; };
         s.note("decode-cost", "probed", Source::Derived,
                "Decode is priced from the probes: the decode measured here ran with another device placement.",
-               "an earlier load measured this decode with " + u64s((uint64_t) mk.decode_gpu_layers) +
-                   " layers on devices and " + (mk.decode_device_cache_mb > 0 ? std::string("a") : std::string("no")) +
-                   " device expert cache, and this plan places " + u64s((uint64_t) std::max(0, c.n_gpu_layers)) +
-                   " layers with " + (c.moe.device_cache_mb > 0 ? "a" : "no") +
+               "an earlier load measured this decode with " + layers(mk.decode_gpu_layers) + " on devices and " +
+                   (mk.decode_device_cache_mb > 0 ? std::string("a") : std::string("no")) +
+                   " device expert cache, and this plan places " + layers(c.n_gpu_layers) + " with " +
+                   (c.moe.device_cache_mb > 0 ? "a" : "no") +
                    " device cache: a figure measured under another placement does not answer for this one");
         return;
     }
@@ -5979,6 +5980,11 @@ Plan plan_run(const RunConfig & base,
         t.staging_side = -1;
     choose_cache_warm(p, hw, model, req, pol);
     choose_spec(p, base, hw, model, projected, req, pol);
+    // dt:plan.staging.drafting
+    // A draft armed after the copy's rule (choose_spec decides last): a load that drafts keeps no rate
+    // for the copy's side (record_side_rate), so the copy's trial would be armed again on every load and
+    // never close. The load serves the side the copy's rule chose and times nothing for it.
+    if (p.config.spec.enabled()) p.config.trial.staging_side = -1;
     choose_record_unstreamed(p, model, req);
     return p;
 }

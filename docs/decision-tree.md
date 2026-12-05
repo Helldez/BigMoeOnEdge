@@ -604,6 +604,7 @@ flowchart TD
     plan_placement["<b>plan.placement</b><br/>Apply the fitter's placement"]
     plan_layers_home["<b>plan.layers-home</b><br/>Price bringing the split layers home to the host"]
     plan_staging["<b>plan.staging</b><br/>Copy the experts into the device's host buffer"]
+    plan_staging_drafting["<b>plan.staging.drafting</b><br/>A draft armed after the copy's rule times nothing for the copy"]
     plan_resident["<b>plan.resident</b><br/>The model is held resident: no streaming"]
     plan_shared["<b>plan.shared</b><br/>A shared-memory device computes the whole resident model"]
     plan_shared_sides["<b>plan.shared.sides</b><br/>Device or cores: lost, unmeasured, priced"]
@@ -637,6 +638,7 @@ flowchart TD
     plan_tier_measured -->|"cache wins"| plan_tier_arm
     plan_width -->|"not pinned"| plan_width_bound
     plan_width_bound -->|"bound or full"| plan_width_loads
+    plan_staging --> plan_staging_drafting
     plan_resident -->|"resident"| plan_shared
     plan_shared -->|"a candidate"| plan_shared_sides
     plan_prefill -->|"not pinned"| plan_prefill_survey
@@ -1090,6 +1092,15 @@ flowchart TD
   being timed or the load drafts (`spec.enabled()`), which then serves the timed side again.
 - Nothing timed → the copy (`expert_host_buffer = <device>`), unless the mapping uploaded 10% faster;
   the load times its side, unless another side is being timed or it drafts.
+
+#### `plan.staging.drafting` — A draft armed after the copy's rule times nothing for the copy
+- parent: `plan.staging`
+- code: `core/src/plan/planner.cpp` · `plan_run`
+- condition: `if (p.config.spec.enabled()) p.config.trial.staging_side = -1;`
+- The draft is decided last (`plan.spec`), after the copy's rule armed its trial. A load that drafts
+  keeps no rate for the copy's side (`record_side_rate`) → the copy's trial is dropped, and the load
+  serves the side the copy's rule chose. Left armed, the trial came back on every load and never
+  closed.
 
 #### `plan.resident` — The model is held resident: no streaming
 - parent: —
