@@ -78,6 +78,19 @@ int main() {
     check(CacheBrake::braked(581u << 20, 581u << 20) == (581u << 20), "at the floor there is nothing left to give");
 
     {
+        // #817, a Windows laptop's last run: 5024 MiB planned, 3532 MiB free once open, nothing held.
+        const size_t M = 1u << 20;
+        check(CacheBrake::fitted(5024 * M, 0, 3532ull * M, 256ull * M, 581 * M) == 3276 * M,
+              "a cache that cannot be dropped keeps what is free less the margin");
+        check(CacheBrake::fitted(1024 * M, 0, 3532ull * M, 256ull * M, 581 * M) == 1024 * M,
+              "a budget that fits stands");
+        check(CacheBrake::fitted(5024 * M, 0, 0, 256ull * M, 581 * M) == 5024 * M, "unreported memory moves nothing");
+        check(CacheBrake::fitted(5024 * M, 0, 500ull * M, 256ull * M, 581 * M) == 581 * M, "never under the floor");
+        check(CacheBrake::fitted(5024 * M, 1000 * M, 3000ull * M, 256ull * M, 581 * M) == 3744 * M,
+              "what the cache already holds is its own, not taken from what is free");
+    }
+
+    {
         CacheBrake b;
         bool any = false;
         for (int i = 0; i < 7; ++i)

@@ -233,6 +233,23 @@ after the kernel has been quiet, and each brake doubles how long it waits ([cach
 16 GB Mac a brake that set the halved budget as the new one held Gemma-4-26B at 0.8 GB of cache and 10.9 tok/s for the
 rest of a ten-turn chat.
 
+## A cache the system cannot drop is fitted to what is free at open
+
+Where the cache cannot be offered (Windows, where `OfferVirtualMemory` measured slower than an
+ordinary cache, so `vm_discard_supported()` is false), nothing takes it back under pressure, and the
+brake cannot help either: it reads decoded tokens, and the first prompt fills the cache before one
+exists. The plan sizes the cache from what was free before the probes and the open, and on Windows
+the open took 1.5 to 2.1 GB more than it priced on every load with a host cache (an ARM laptop in
+#817, an x86 laptop with 8.2 GB free), so an uncapped `--auto` used the last of the RAM in the
+first prompt and never reached a token.
+
+So once the session is open, before any prompt, a cache that cannot be dropped keeps at most what it
+holds plus what is free less the plan's minimum margin (256 MiB), never under its floor
+(`CacheBrake::fitted`, `open.cache-fit` in [decision-tree.md](decision-tree.md)). The log says
+`cache fit: ... cache X -> Y MiB`. A discardable cache is untouched. On the x86 laptop the fitted
+run decoded at the speed of the same cache set by hand (3.46 against 3.23 tok/s, 70.8% hits each).
+`--no-cache-brake` turns this off with the brake.
+
 ## Portability of what remains
 
 The one runtime signal left is diagnostic: the dense-residency telemetry (`dense_resident_frac`),
