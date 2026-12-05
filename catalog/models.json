@@ -32,7 +32,7 @@
       "files": [
         {"name": "Qwen4-35B-A3B-Q4_K_M.gguf", "bytes": 36007915136,
          "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea",
-         "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/139730111990ae9f6dee8c4660d15a3b7a127c95/Qwen4-35B-A3B-Q4_K_M.gguf?download=true"}
+         "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF-old/resolve/139730111990ae9f6dee8c4660d15a3b7a127c95/Qwen4-35B-A3B-Q4_K_M.gguf?download=true"}
       ]
     },
     {
