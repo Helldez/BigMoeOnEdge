@@ -64,6 +64,28 @@ Semantic Versioning.
   a device that shares the host's memory, so that move is asked of more models too; the load still times
   both sides and keeps the faster.
 
+- **A load short of host memory no longer shrinks the device cache to nothing** (#806, from #759). On a
+  Windows laptop with a 12 GB card and 32 GB of RAM, a 128K context ended with ~500 MiB free after
+  ~40 retries that cut the device cache from 5870 MiB to 1 MiB, and the first request failed in the
+  CUDA backend. Three changes:
+  - Every rule of the plan sees a card once. Where one card shows up as two devices (CUDA and
+    Vulkan on NVIDIA, HIP and Vulkan on AMD) and the first registered drives it, the second stayed
+    in the plan's view though llama.cpp never runs it. It was named for the experts' host copy
+    (#759: a Vulkan view of the CUDA card). Two placement rules also skipped any machine like that,
+    because they ask for a single card with memory of its own. The plan now sets those backends
+    apart (`one_backend_per_card`, `bmoe/backend_choice.h`); only the prefill device, which
+    llama.cpp is handed by name, still weighs them.
+  - Where the system refuses allocations it cannot commit (Windows, Linux in strict overcommit), the
+    copy is made only if it leaves room for the device cache and 1 GiB for the run
+    (`pio::mem_commit_left_bytes`). The device cache counts too where the card's memory is measured
+    to count against the commit limit.
+  - When the host refuses a context, the session first lets go of the copy and then narrows the graph,
+    keeping the device cache as planned. A refusal counts as the host's only where there is a commit
+    limit and the card had the free room the context needed. Everywhere else the retries run in the
+    order they had before.
+  A load that times the copy's side and makes no copy no longer records the mapping's rate as the
+  copy's.
+
 ## [0.52.1] - 2026-12-05
 
 ### Fixed

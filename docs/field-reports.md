@@ -16,6 +16,35 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
+
+**Seen on** 0.50.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a 10 GB model
+with `--auto` at a 128K context. The load takes about 100 s, ends with about 500 MiB of system
+memory free, and the first request fails inside the CUDA backend.
+
+**How to recognise it.** The log says `expert host buffer: ... copied into Vulkan_Host` although
+the run computes on `CUDA0` (`ggml_vulkan: Failed to allocate pinned memory` just above), then
+`cudaMalloc failed: out of memory` for the device cache with several GB of the card free, then
+dozens of `the ... MiB device expert cache did not fit beside the context`, the later ones after
+`failed to allocate CUDA_Host buffer`.
+
+**Cause.** Three, the first two confirmed in the code:
+- The plan named the card's Vulkan view for the experts' host copy (the slower of the card's two
+  backends), which llama.cpp does not run; its pinned allocation failed and the 9.7 GB copy was made
+  in ordinary memory.
+- A context the host refused was retried with a smaller device cache, which frees nothing on the
+  host: 40 retries down to a 1 MiB cache.
+- Windows refuses an allocation it cannot commit (RAM plus the page files) however much memory is
+  free, and the copy was checked against the free memory only. Reports from others say that on
+  Windows device memory counts against the commit limit too; on the reporter's machine this is not
+  yet confirmed.
+
+**Fix.** In the release after 0.51.2: the plan sees each card once, so the copy goes to the card that computes; it is made only where it
+leaves the commit limit room for the device cache and the run, and a refusal of the host's lets go
+of the copy and narrows the graph instead of shrinking the cache. Waiting for the reporter's run.
+
+**Workaround.** A shorter context, or a larger page file.
+
 ### The CUDA pack extracted beside `bmoe-cli`: the card is never used
 
 **Seen on** 0.40.2, Linux, the release archives used by hand: a 12 GB card, 128 GB of RAM, a model

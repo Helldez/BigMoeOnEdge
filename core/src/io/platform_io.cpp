@@ -297,6 +297,15 @@ uint64_t mem_available_bytes() {
     return GlobalMemoryStatusEx(&ms) ? (uint64_t) ms.ullAvailPhys : 0;
 }
 
+// ullAvailPageFile is what this process can still commit: the commit limit less the system's
+// commit charge, capped by a job object's own limit where one applies.
+uint64_t mem_commit_left_bytes() {
+    MEMORYSTATUSEX ms;
+    ms.dwLength = sizeof(ms);
+    if (!GlobalMemoryStatusEx(&ms)) return 0;
+    return ms.ullAvailPageFile > 0 ? (uint64_t) ms.ullAvailPageFile : 1; // 1: at the limit, not unlimited
+}
+
 uint64_t mem_total_bytes() {
     MEMORYSTATUSEX ms;
     ms.dwLength = sizeof(ms);
@@ -686,6 +695,35 @@ uint64_t mem_available_bytes() {
     if (pages > 0 && ps > 0) return (uint64_t) pages * (uint64_t) ps;
 #endif
     return 0;
+}
+
+// Linux refuses an allocation at commit time only under strict accounting (vm.overcommit_memory
+// = 2): CommitLimit less Committed_AS then. Elsewhere an allocation is backed as it is touched, and
+// what can be backed is `mem_available_bytes`, so there is no commit limit to report.
+uint64_t mem_commit_left_bytes() {
+#if defined(__linux__)
+    int mode = -1;
+    if (FILE * f = std::fopen("/proc/sys/vm/overcommit_memory", "re")) {
+        if (std::fscanf(f, "%d", &mode) != 1) mode = -1;
+        std::fclose(f);
+    }
+    if (mode != 2) return 0;
+    unsigned long long limit_kb = 0, committed_kb = 0;
+    bool has_limit = false, has_committed = false;
+    if (FILE * f = std::fopen("/proc/meminfo", "re")) {
+        char line[256];
+        while (std::fgets(line, sizeof(line), f)) {
+            if (std::sscanf(line, "CommitLimit: %llu kB", &limit_kb) == 1) has_limit = true;
+            if (std::sscanf(line, "Committed_AS: %llu kB", &committed_kb) == 1) has_committed = true;
+        }
+        std::fclose(f);
+    }
+    if (!has_limit || !has_committed) return 0;
+    // At the limit the answer is "nothing left", which 0 cannot say: one byte says it.
+    return limit_kb > committed_kb ? (uint64_t) (limit_kb - committed_kb) * 1024ull : 1;
+#else
+    return 0;
+#endif
 }
 
 uint64_t major_faults() {

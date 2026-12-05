@@ -5050,6 +5050,60 @@ int main() {
                   "expert host buffer: faster from the backend's host memory, and the copy fits",
                   e ? e->reason : "no decision");
             check(validate(staged.config).ok, "expert host buffer: a valid config", validate(staged.config).error);
+            // The same card through a second, slower backend (#806: a Vulkan view of a CUDA card): the
+            // first is the one llama.cpp runs, so the copy goes to its host memory, not the view's.
+            {
+                HardwareProfile dup = hb;
+                dup.devices[0].physical_id = "0000:64:00.0";
+                ComputeDevice view = dup.devices[0];
+                view.name = "view";
+                view.expert_gibs /= 2.0;
+                view.memory_bandwidth_gibs /= 2.0;
+                dup.devices.push_back(view);
+                const Plan two_views = plan_on(dup, half, PlanRequest{});
+                check(two_views.config.moe.expert_host_buffer == "discrete",
+                      "expert host buffer: a card's second backend is never the one named",
+                      two_views.config.moe.expert_host_buffer);
+                // Every rule sees the card once: the same decisions, word for word, as with one backend.
+                std::string differs;
+                if (two_views.decisions.size() != staged.decisions.size())
+                    differs = std::to_string(two_views.decisions.size()) + " decisions against " +
+                              std::to_string(staged.decisions.size());
+                for (size_t i = 0; differs.empty() && i < staged.decisions.size(); ++i) {
+                    const Decision & a = staged.decisions[i];
+                    const Decision & b = two_views.decisions[i];
+                    if (a.knob != b.knob || a.value != b.value || a.reason != b.reason)
+                        differs = a.knob + "=" + a.value + " against " + b.knob + "=" + b.value;
+                }
+                check(differs.empty() && two_views.config.moe.device_cache_mb == staged.config.moe.device_cache_mb,
+                      "one card, two backends: the plan is the plan of the card alone", differs);
+                // The same with the second backend the faster one inside the margin, and with no host
+                // copy to name: every decision as with the card alone.
+                const auto same_plan = [&](const HardwareProfile & alone, const HardwareProfile & twice) {
+                    const Plan a = plan_on(alone, half, PlanRequest{});
+                    const Plan b = plan_on(twice, half, PlanRequest{});
+                    if (a.decisions.size() != b.decisions.size()) return std::string("decision count");
+                    for (size_t i = 0; i < a.decisions.size(); ++i)
+                        if (a.decisions[i].knob != b.decisions[i].knob ||
+                            a.decisions[i].value != b.decisions[i].value ||
+                            a.decisions[i].reason != b.decisions[i].reason)
+                            return a.decisions[i].knob + "=" + a.decisions[i].value + " against " +
+                                   b.decisions[i].knob + "=" + b.decisions[i].value;
+                    return std::string();
+                };
+                HardwareProfile faster_view = dup;
+                faster_view.devices.back().expert_gibs = dup.devices[0].expert_gibs * 1.05;
+                faster_view.devices.back().memory_bandwidth_gibs = dup.devices[0].memory_bandwidth_gibs * 1.05;
+                const std::string d1 = same_plan(hb, faster_view);
+                check(d1.empty(), "one card, two backends, the second faster inside the margin: the card's plan", d1);
+                HardwareProfile plain = card, plain_twice = card;
+                plain.devices[0].physical_id = plain_twice.devices[0].physical_id = "0000:64:00.0";
+                ComputeDevice plain_view = plain_twice.devices[0];
+                plain_view.name = "view";
+                plain_twice.devices.push_back(plain_view);
+                const std::string d2 = same_plan(plain, plain_twice);
+                check(d2.empty(), "one card, two backends, no host copy: the card's plan", d2);
+            }
             // A tie is noise on a shared bus: the copy, the path the backend's uploads are built for, is
             // the first side; only a mapping faster by the margin keeps the experts in the mapping.
             hb.devices[0].upload_host_buffer_gibs = 25.0;
@@ -5633,6 +5687,18 @@ int main() {
         b.expert_gibs = 300.0;
         two.devices.push_back(b);
         check(choose_backends(two, 0.10).left_out.empty(), "backends: the first registered holds when it is faster");
+        {
+            const BackendChoice held = choose_backends(two, 0.10);
+            const HardwareProfile seen = one_backend_per_card(two, held);
+            bool cuda_in = false, vulkan_in = false;
+            for (const ComputeDevice & dv : seen.devices) {
+                cuda_in = cuda_in || dv.name == "CUDA0";
+                vulkan_in = vulkan_in || dv.name == "Vulkan0";
+            }
+            check(held.second == std::vector<std::string>{"Vulkan0"} && cuda_in && !vulkan_in &&
+                      seen.other_backends.size() == 1 && seen.other_backends[0].name == "Vulkan0",
+                  "backends: where the first holds, the rules see it alone and the other is set apart");
+        }
         two.devices.back().expert_gibs = 520.0;
         check(choose_backends(two, 0.10).left_out.empty(), "backends: inside the margin, the first holds");
         two.devices.back().expert_gibs = 640.0;
