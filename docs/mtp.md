@@ -5,7 +5,8 @@ trained into the gguf, then verifies every drafted token in a single wider decod
 
 Unlike [turbo top-k](settings.md#speed-and-quality) and
 [expert dropping](expert-dropping.md), this one is **not** a quality trade: a draft is accepted only
-when it equals the target model's own argmax at that position, so nothing is approximated and no
+when it equals the token the target model itself produces at that position (its argmax, or under a
+sampling chain its draw, [below](#under-a-sampling-chain)), so nothing is approximated and no
 weight is skipped. The quality is the full model's.
 
 ## It is exact, but it is not bit-reproducible
@@ -223,14 +224,37 @@ and at draft 3 above roughly half of them were rejected.
 It is a knob rather than a default because the useful value is a property of the device's balance
 between drafting cost and acceptance, and 0 is what the host numbers were measured at.
 
-Speculation requires greedy decoding: `validate()` rejects `--mtp` together with `--temp > 0`,
-because acceptance under a sampling chain would depend on which draws happened to agree and the run
-would no longer be the single-token run it claims to be. A penalty (`--presence-penalty`,
-`--frequency-penalty`, `--repeat-penalty`) is rejected with it too, at any temperature: it moves the
-answer off the model's own most likely token, which is what a draft is checked against. A request that
-asks for sampling of its own (a temperature above 0, a penalty, a bias) is therefore decoded without a
-draft, its sampling applied. The draft context then misses that turn, so the conversation goes on
-without a draft until the next new chat, as it does once it holds an image.
+## Under a sampling chain
+
+Speculation runs at any `--temp`, with any penalty (`--presence-penalty`, `--frequency-penalty`,
+`--repeat-penalty`), and under a request's own sampling. Greedy, a draft is checked against the
+argmax. With a sampling chain it is checked against a **draw**: at each drafted position the loop
+draws the token the unspeculated run would emit there, with the same chain, and keeps the draft while
+the draw equals it. The first draw that differs ends the group and *is* the next token. It is carried
+to the next step and not drawn again from the same row. So every emitted token costs exactly one
+draw, in the order the unspeculated run makes them, and a chain's state (its RNG, its penalty window,
+the grammar) moves exactly as it does without speculation. This is llama.cpp's
+`common_sampler_sample_and_accept_n`, written against the public `llama_sampler` API. The draft
+context sees every turn, so a conversation keeps its draft whatever its requests sample.
+
+One case spends draws the unspeculated run never makes: a turn that ends while it holds draws not
+yet emitted, at a stop string inside an accepted group or by a cancel. They were made when the drafts
+were checked, so the reply is the same, but the chain has moved past them. A request's own chain ends
+with its turn; the session's chain is carried into the next one, so with a fixed `--seed` a later turn
+can differ from the same conversation run without speculation.
+
+What that buys is the caller's distribution, not an approximation of it. With a fixed `--seed`, a
+run that drafts nothing is the unspeculated run token for token (gate G13d), and a chain cut to one
+candidate verifies exactly as greedy does (G13e). Once a verify batch is wide, the batched-verify
+caveat above applies, and under sampling it reaches further. Where the wide verify rows reproduce the
+single-token rows bit for bit, a sampled run that accepts drafts is still the unspeculated run token
+for token. Where they differ, as on a phone, argmax moves only at a near-tie, but a draw reacts to any
+change in the distribution, so a sampled text parts from the unspeculated one early. Each token is
+still drawn from the target's own distribution at its position, as the wide batch computes it.
+
+Acceptance is lower than greedy, since a draft must now match a draw rather than the most likely
+token, and the hotter the chain the lower it gets. Whether speculation pays at a given temperature
+is the same measurement as greedy, on the same device.
 
 ## Under `--auto`
 
@@ -239,7 +263,8 @@ records: the model held whole, or served from a device expert cache that holds a
 (experimental). It keeps the head only where it decodes faster: one load times it with the head and one
 without, and the head stays where it wins by 10%. It drafts 3 tokens (`PlannerPolicy::draft_tokens`)
 unless `--draft` is typed. Where the model streams on the cores it is never offered, for the reason above
-([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
+([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)), nor
+to a session that samples (`--temp` above 0, or a penalty): there `--mtp` arms it.
 
 ## How it is wired
 
@@ -268,9 +293,10 @@ from that and are easy to get wrong:
   position or the first draft is conditioned on a state that never saw the prompt.
 
 Per step the loop is: draft `--draft` tokens from the head, decode
-`[confirmed token, drafts…]` asking for logits at every position, accept the longest prefix whose
-argmax matches, let the draft context catch up on **that prefix**, roll the target's KV back over the
-rejected tail, and read the next token for free out of the logits at the first unverified position.
+`[confirmed token, drafts…]` asking for logits at every position, accept the longest prefix the
+target agrees with (its argmax, or its draw under a sampling chain), let the draft context catch up
+on **that prefix**, roll the target's KV back over the rejected tail, and read the next token for
+free out of the logits at the first unverified position.
 
 ### The catch-up runs on the accepted prefix, not the whole batch
 
@@ -300,8 +326,8 @@ acceptance around 60%, roughly one position per group stops being computed and s
 mtp: 41/63 drafts accepted (65.1%), 2.31 tokens per verify decode (57 decodes for 132 tokens)
 ```
 
-- **Acceptance** is a property of the model's trained head, not of this engine. It bounds everything
-  else: at 0% the feature is pure overhead.
+- **Acceptance** is a property of the model's trained head (and, sampled, of the temperature), not of
+  this engine. It bounds everything else: at 0% the feature is pure overhead.
 - **Tokens per verify decode** is what was actually bought — the factor the decode count fell by. It
   is always below `1 + --draft`.
 - **The effective rate**, on the second line, is the one to believe. `tok/s` is computed from decode

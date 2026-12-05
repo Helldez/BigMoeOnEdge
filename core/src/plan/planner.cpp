@@ -5668,6 +5668,13 @@ void choose_spec(Plan & p,
         RunConfig armed = a.config;
         armed.trial.spec_side = side;
         if (side >= 0) armed.trial.staging_side = -1;
+        // validate() takes a draft beside a sampling chain, but the plan arms one only where the session
+        // decodes greedily, as it did while validate() refused the pair: a draft under a chain is the
+        // caller's choice (--spec), and the plan's choice stays what it was.
+        if (armed.spec.enabled() && (armed.sampling.temp > 0.0f || armed.sampling.penalized())) {
+            refused = "the session samples, and the plan arms a draft only for greedy decoding (--spec arms one)";
+            return false;
+        }
         const ValidationResult v = validate(armed);
         if (!v.ok) {
             refused = v.error;

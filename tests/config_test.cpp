@@ -491,7 +491,7 @@ int main() {
                        1024);
     }
 
-    // Speculation: lossless only under greedy, and the draft width is bounded on both sides.
+    // Speculation: valid under any temperature, and the draft width is bounded on both sides.
     // These rules are shared by every draft source, so they are checked against the MTP one.
     {
         RunConfig c = ok_base();
@@ -518,8 +518,7 @@ int main() {
         expect_fail("a negative confidence floor is rejected", c);
         c.spec.draft_p_min = 0.0f;
         c.sampling.temp = 0.8f;
-        expect_fail("speculation with a sampling chain is rejected", c);
-        // The same temperature is fine once speculation is off: the rejection is about the pair.
+        expect_ok("speculation with a sampling chain is valid (a draft is checked against a draw)", c);
         c.spec.source = DraftSource::none;
         expect_ok("sampling without speculation stays valid", c);
     }
@@ -559,10 +558,10 @@ int main() {
         c.spec.source = DraftSource::ngram;
         expect_ok("the n-gram source with its defaults is valid", c);
         c.sampling.temp = 0.8f;
-        expect_fail("the n-gram source with a sampling chain is rejected", c);
+        expect_ok("the n-gram source with a sampling chain is valid", c);
         c.sampling.temp = 0.0f;
         c.sampling.presence_penalty = 1.5f;
-        expect_fail("speculation with a penalty is rejected, at temperature 0 too", c);
+        expect_ok("speculation with a penalty is valid, at temperature 0 too", c);
         c.sampling.presence_penalty = 0.0f;
         c.spec.draft_max = SpecConfig::draft_max_limit + 1;
         expect_fail("the draft-width limit applies to the n-gram source too", c);

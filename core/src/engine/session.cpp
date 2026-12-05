@@ -68,16 +68,6 @@ namespace bmoe {
 
 namespace {
 
-// Whether a request's sampling could pick a token other than the model's argmax: a temperature above
-// 0, a penalty, or a bias. The cutoffs and the seed only shape a draw, which greedy decoding never
-// makes. A field the request left out is off: an empty optional compared with a value reads as
-// unequal, so each one is read through its neutral value (#762).
-bool request_moves_choice(const RequestSampling & r) {
-    return r.temp.value_or(0.0f) > 0.0f || r.repeat_penalty.value_or(1.0f) != 1.0f ||
-           r.frequency_penalty.value_or(0.0f) != 0.0f || r.presence_penalty.value_or(0.0f) != 0.0f ||
-           !r.logit_bias.empty();
-}
-
 using detail::batch_fill;
 using detail::PrefillTally;
 
@@ -554,12 +544,6 @@ struct Session::Impl {
     // conversation that has held an image runs without a draft until it is cleared (said once).
     bool media_in_conversation = false;
     bool media_spec_logged = false;
-    // A draft is accepted by the target's argmax, so a request that asks to choose otherwise (a
-    // temperature, a penalty, a bias: request_moves_choice) is decoded without one, and the draft
-    // context, which then misses that turn, sits out the conversation until it is cleared, as it does
-    // for an image (said once).
-    bool sampled_in_conversation = false;
-    bool request_sampling_logged = false;
     // What a refused cut of the KV rolls back to (context_checkpoints.h). They describe a prefix of
     // kv, so they go wherever it goes.
     detail::ContextCheckpoints checkpoints;
@@ -570,7 +554,6 @@ struct Session::Impl {
         kv.clear();
         checkpoints.clear();
         media_in_conversation = false;
-        sampled_in_conversation = false;
     }
     // Keep the first n tokens of the KV and drop the rest. Where the memory refuses the cut, or a
     // sliding window has already let go of what the cut would read (memory_covers), the
@@ -2927,9 +2910,9 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
             trials.host_wide_seconds += sum.prefill_seconds;
         }
         // Filed under the sides this load opened with (served_sides), so only a turn that ran as they
-        // say: not one whose conversation turned the draft off (an image, a request that samples),
-        // nor one on a width trial's narrowed graph, which computes every side's prompt slower.
-        const bool draft_off_here = cfg.spec.enabled() && (media_in_conversation || sampled_in_conversation);
+        // say: not one whose conversation turned the draft off (an image), nor one on a width trial's
+        // narrowed graph, which computes every side's prompt slower.
+        const bool draft_off_here = cfg.spec.enabled() && media_in_conversation;
         if (sum.prefill_seconds > 0.0 && !draft_off_here && cfg.trial.width_side != 0) {
             trials.served_wide_tokens += sum.n_prompt;
             trials.served_wide_seconds += sum.prefill_seconds;
@@ -3506,6 +3489,9 @@ struct Session::Impl::Turn {
         double c0 = 0.0, c1 = 0.0;
         int n_acc = 0;
         bool eog_hit = false;
+        // Under a sampling chain, the draw that rejected a draft: the next token, already drawn from
+        // row n_acc (draw_draft). LLAMA_TOKEN_NULL while the next token is still to be drawn.
+        llama_token drawn = LLAMA_TOKEN_NULL;
     };
 
     Turn(Impl & im_, const GenerateRequest & req_, RunResult & res_)
@@ -3543,10 +3529,6 @@ struct Session::Impl::Turn {
         const SamplingConfig & d = im.cfg.sampling;
         // dt:req.sampler
         if (!req.sampling && !d.penalized()) return true;
-        // A turn that drafts asked nothing that moves the choice (prefill turned the draft off for one
-        // that did), and the session's own penalties are refused with speculation (validate): it decodes
-        // greedily, as a draft is checked.
-        if (spec_on) return true;
         static const RequestSampling unset{};
         const RequestSampling & r = req.sampling ? *req.sampling : unset;
         for (const auto & b : r.logit_bias)
@@ -3596,6 +3578,24 @@ struct Session::Impl::Turn {
     // ── stop text (GenerateRequest::stop) ──
     bool stop_hit = false;
     detail::AnswerStart answer_start; // a stop is matched in the answer, never in the reasoning before it
+
+    // Under a sampling chain a draft is checked against a draw, not the argmax: the token the
+    // unspeculated run would emit at row i, drawn by the same chain in the same order (sample(), which
+    // also holds it to the grammar). A draw that differs is the next token: it is kept in s.drawn and
+    // not drawn again from that row, so every emitted token costs exactly one draw and the chain's RNG,
+    // penalty window and grammar move as they do without speculation. The one exception is a turn that
+    // ends while it holds draws not yet emitted (a stop inside an accepted group, a cancel): the chain
+    // is then a few draws ahead. llama.cpp's common_sampler_sample_and_accept_n, on the public
+    // llama_sampler API.
+    // LLAMA_TOKEN_NULL: the draw failed the turn (sample_next said why).
+    llama_token draw_draft(Step & s, int i) {
+        const llama_token kept = tok; // the token being verified; sample_next writes tok
+        if (!sample_next(i)) return LLAMA_TOKEN_NULL;
+        const llama_token want = tok;
+        tok = kept;
+        if (want != im.draft_buf[i]) s.drawn = want;
+        return want;
+    }
 
     bool sample_next(int32_t row) {
         try {
@@ -3944,18 +3944,6 @@ struct Session::Impl::Turn {
             spec_on = false;
             driver_on = false;
         }
-        if (req.sampling && request_moves_choice(*req.sampling)) im.sampled_in_conversation = true;
-        // dt:req.sampled-spec-off
-        if (im.sampled_in_conversation && (spec_on || driver_on)) {
-            if (!im.request_sampling_logged) {
-                im.request_sampling_logged = true;
-                log_printf(LogLevel::Info, "speculation is off for a conversation whose requests sample: a draft is "
-                                           "accepted by the model's own argmax, so a request's sampling is applied "
-                                           "without one. It is back with a new conversation");
-            }
-            spec_on = false;
-            driver_on = false;
-        }
         // With a prefill device the prompt goes in one ubatch per decode, so each graph's width is one
         // we chose and can place: wide pieces on the device, a narrow tail on the CPU. Left to
         // llama_decode, a batch would be split into ubatches whose last one could be one token wide —
@@ -4283,20 +4271,24 @@ struct Session::Impl::Turn {
     // ── accept ──
     // `tok` was settled before the decode, so it is confirmed unconditionally. Each draft is
     // confirmed only while it matches what the target itself would have produced at that
-    // position — no approximation enters here. The batch's arithmetic is still not bit-identical
-    // to a single-token pass, so a near-tie can land differently; see docs/mtp.md.
+    // position: its argmax, or under a sampling chain a draw from it (draw_draft). No approximation
+    // enters here. The batch's arithmetic is still not bit-identical to a single-token pass, so a
+    // near-tie can land differently, and under a chain so can a draw; see docs/mtp.md.
     bool accept(Step & s) {
         confirmed.clear();
         confirmed.push_back(tok);
         confirmed_probs.clear();
         if (req.n_probs > 0) confirmed_probs.push_back(tok_probs);
+        llama_sampler * const chain = sampler(); // null: greedy, a draft is checked against the argmax
         for (int i = 0; i < s.n_draft; ++i) {
-            const llama_token want = argmax(llama_get_logits_ith(ctx, i), im.n_vocab);
+            const llama_token want = chain ? draw_draft(s, i) : argmax(llama_get_logits_ith(ctx, i), im.n_vocab);
+            if (want == LLAMA_TOKEN_NULL) return false; // the draw failed the turn
             // dt:req.accept
             if (want != im.draft_buf[i]) break;
-            // A draft the grammar refuses ends the group here, and the next token is sampled from
-            // this same row under the grammar, exactly as it would have been without speculation.
-            if (grammar.active()) {
+            // Greedy, a draft the grammar refuses ends the group here, and the next token is sampled
+            // from this same row under the grammar, exactly as it would have been without speculation.
+            // A draw was held to the grammar when it was drawn (sample()).
+            if (!chain && grammar.active()) {
                 if (!grammar.allows(want)) break;
                 grammar.accept(want);
                 if (constrained() && !grammar.active()) {
@@ -4539,11 +4531,15 @@ struct Session::Impl::Turn {
             if (s.eog_hit || stop_hit || (constrained() && n_gen >= n_predict)) break;
             // The accepted group is now KV-resident, and the logits at the first unverified position
             // hold the target's own continuation — the next token, arrived at for free. Off the
-            // speculative path the row index stays -1, exactly as before: one token, one row.
+            // speculative path the row index stays -1, exactly as before: one token, one row. A draw
+            // that rejected a draft already took that row's token, and it is not drawn twice.
             n_past += 1 + s.n_acc;
             const int32_t row = s.wide ? s.n_acc : -1;
             logits = llama_get_logits_ith(ctx, row);
-            if (!sample_next(row)) return false;
+            if (s.drawn != LLAMA_TOKEN_NULL)
+                tok = s.drawn;
+            else if (!sample_next(row))
+                return false;
         }
         return true;
     }

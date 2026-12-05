@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- **Speculative decoding runs under a sampling chain** (#618). `--mtp`, `--ngram` and `--drafter` no
+  longer need `--temp 0` and no penalty, and a request that samples keeps its draft, where since 0.51.0
+  it turned speculation off for its conversation until the next new chat. A draft is checked against a
+  draw from the same chain rather than against the argmax. The draw that rejects a draft is the next
+  token and is not drawn again, so every emitted token costs exactly one draw, in the order the
+  unspeculated run makes them, and the chain's RNG, penalties and the grammar move as they do without
+  speculation. Only a turn that ends while it holds draws not yet emitted (a stop string inside an
+  accepted group, a cancel) leaves the chain a few draws ahead: the reply is the same, and with a fixed
+  `--seed` a later turn on the session's chain can differ. It is llama.cpp's
+  `common_sampler_sample_and_accept_n`, over the public sampler API
+  ([mtp.md](docs/mtp.md#under-a-sampling-chain)). Greedy decoding is unchanged, and so is `--auto`: it
+  arms a draft only for a session that decodes greedily. New gates: G13d (sampled, the n-gram source
+  forced to abstain, equals the sampled run without speculation), G13e (drafting under a chain cut to
+  one candidate equals greedy drafting) and G13f (sampled drafting still drafts and generates), and a
+  session test: a request's own sampling under `--ngram` draws what it draws without it. By @pt7777
+  (#618).
+
 ## [0.52.1] - 2026-12-05
 
 ### Fixed

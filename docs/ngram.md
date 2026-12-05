@@ -7,8 +7,10 @@ exact run occurred before — in the prompt or in what has been generated — an
 followed it. No head, no draft context, no decode, no expert read. Off by default.
 
 Like `--mtp` it is not a quality trade. A draft is accepted only where it equals the target's own
-argmax, so nothing is approximated and no weight is skipped. It inherits the same caveat about
-bit-reproducibility, for the same reason — the verify batch, not the source — so read
+choice: its argmax greedily, a draw from the same chain under sampling
+([mtp.md](mtp.md#under-a-sampling-chain)). So nothing is approximated and no weight is skipped. It
+inherits the same caveat about bit-reproducibility, for the same reason — the verify batch, not the
+source — so read
 [mtp.md's "It is exact, but it is not bit-reproducible"](mtp.md#it-is-exact-but-it-is-not-bit-reproducible)
 as written for both, and never put either in a byte-identity gate.
 

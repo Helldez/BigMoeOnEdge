@@ -478,12 +478,10 @@ Request fields that are read:
 | `logprobs`, `top_logprobs` (or llama-server's `n_probs`) | each token's log-probability and up to 20 candidates at its position, from the model's own distribution before sampling, in `choices[0].logprobs.content` (`token`, `logprob`, `bytes`, `top_logprobs` with `id`, `token`, `logprob`, `bytes`). Streamed, each token's chunk carries its own. |
 | `n` | must be 1 (or absent): one choice per request. |
 
-`model` is not read: the loaded model answers. With speculation armed (`mtp`, or the n-gram
-drafter) the session decodes greedily, since a draft is accepted by the model's own argmax: there,
-a request's sampling fields are read and not applied (said once in the log), while `stop`,
-`grammar` and `logprobs` still are; the penalty parameters, like `temp`, are refused together with
-it. An audio or file content part is refused with `400` rather than
-dropped.
+`model` is not read: the loaded model answers. With speculation armed (`mtp`, `ngram` or `drafter`)
+a request's sampling applies as without it: a draft is checked against a draw from the request's
+chain, one draw per emitted token ([mtp.md](mtp.md#under-a-sampling-chain)). An audio or file content
+part is refused with `400` rather than dropped.
 
 **Images.** A model loaded with its projector reads them (`GET /api/info` says so: `model.vision`,
 and `model.projector` names the file). The projector is the `mmproj` GGUF the model's own conversion
@@ -746,7 +744,7 @@ each agent at the server. What they share:
 - **Images** are read as on the chat endpoint (Images, above): inline as base64, on a model loaded
   with its projector. **Files** are refused with `400` rather than dropped.
 - **Sampling**: `temperature` and `top_p` on both, and `top_k` on Messages, are this request's, as
-  on the chat endpoint (with its bounds, and its rule under speculation).
+  on the chat endpoint (with its bounds).
 - **Ignored**: `model` (the loaded one answers), and the fields that only mean something to a hosted
   service (prompt caching, metadata, `store`, `include`, `prompt_cache_key`).
 
