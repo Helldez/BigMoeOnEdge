@@ -432,6 +432,12 @@ struct HardwareProfile {
     double gate_gemv_int8_us = 0.0;
 
     std::vector<ComputeDevice> devices;
+    // The other backends of a card a device in `devices` already drives (the same physical_id), set
+    // apart by the planner before its rules run (one_backend_per_card, bmoe/backend_choice.h):
+    // llama.cpp runs one backend per card, so a rule that weighed both counted the card twice. Only
+    // the prefill device, which llama.cpp is handed by name and which then runs on its own, still
+    // looks here. Empty in a profile the probes return.
+    std::vector<ComputeDevice> other_backends;
 
     // What this BUILD could see, which bounds what the machine appears to have. A backend that was
     // not compiled in and was not found beside the executable enumerates no device, so an empty

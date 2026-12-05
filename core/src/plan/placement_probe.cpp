@@ -72,7 +72,8 @@ Placement probe_placement(const char * model_path,
                           KvCacheType type_k,
                           KvCacheType type_v,
                           const std::vector<std::string> & devices,
-                          const SpecConfig * spec) {
+                          const SpecConfig * spec,
+                          bool host_only) {
     Placement pl;
     if (!model_path || !*model_path || !model.ok) return pl;
     // One path, as llama.cpp's own loader takes it (common_model_load): the first file of a split set
@@ -140,12 +141,38 @@ Placement probe_placement(const char * model_path,
     // Only the devices that add capacity: one layer on an integrated GPU beside a discrete card would
     // set the whole placement aside below (capacity_devices).
     std::vector<ggml_backend_dev_t> listed;
-    for (const std::string & n : capacity_devices(hw, alive))
-        if (ggml_backend_dev_t dev = ggml_backend_dev_by_name(n.c_str())) listed.push_back(dev);
-    if (!listed.empty()) {
+    // A run on the cores alone is fitted on the cores alone. Left without a list the fitter takes
+    // every registered device, places the KV and layers there, and a device the run will never use
+    // can end the plan: an NPU that cannot write the cache's rows aborted a `--devices cpu` load at
+    // this step (#831). An empty list is how the session itself says "no device" (open.load.cpu-only).
+    // dt:plan.fit.host-only
+    if (host_only) {
         listed.push_back(nullptr);
         mparams.devices = listed.data();
+    } else {
+        for (const std::string & n : capacity_devices(hw, alive))
+            if (ggml_backend_dev_t dev = ggml_backend_dev_by_name(n.c_str())) listed.push_back(dev);
+        if (!listed.empty()) {
+            listed.push_back(nullptr);
+            mparams.devices = listed.data();
+        }
     }
+    // The KV cache goes with its layer, so every device the fitter may put a layer on must be able to
+    // write the cache's rows in its types; where one cannot, the cache is fitted on the host, as the
+    // session opens it (open.ctx.kv-host). Asked of the same devices the fitter is handed.
+    std::vector<ggml_backend_dev_t> fit_devices;
+    if (!host_only) {
+        if (mparams.devices) {
+            for (ggml_backend_dev_t * d = mparams.devices; *d; ++d)
+                fit_devices.push_back(*d);
+        } else {
+            fit_devices = detail::default_layer_devices();
+        }
+    }
+    std::string kv_refused_by;
+    const bool kv_on_host = !detail::kv_offload_writable(fit_devices, detail::to_ggml_type(type_k),
+                                                         detail::to_ggml_type(type_v), &kv_refused_by);
+    if (kv_on_host) cparams.offload_kqv = false;
 
     // Any speculation keeps rollback snapshots of the recurrent state, one per drafted position, in
     // the target's own context (Session::open).
@@ -206,6 +233,9 @@ Placement probe_placement(const char * model_path,
                      : "the capacity fitter could not make the model fit the devices";
     if (fit_draft && !with_draft)
         pl.outcome += ", without the draft file, which it could not measure (the plan charges it from its file)";
+    if (kv_on_host)
+        pl.outcome += ", with the KV cache on the host (" + kv_refused_by + " cannot write " +
+                      kv_cache_type_name(type_k) + "/" + kv_cache_type_name(type_v) + " rows)";
     pl.n_ctx = cparams.n_ctx;
 
     // With no device at all, "layers on devices" means nothing: the fitter leaves n_gpu_layers at
