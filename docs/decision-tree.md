@@ -1468,6 +1468,7 @@ flowchart TD
     open_prefill_slots["<b>open.prefill.slots</b><br/>Expert slots: held for the session or taken per prefill"]
     open_prefill_confirm["<b>open.prefill.confirm</b><br/>Check the prefill device's answers"]
     open_prefill_record["<b>open.prefill-record</b><br/>What came of the prefill device, for this model's record"]
+    open_cache_fit["<b>open.cache-fit</b><br/>A cache the system cannot drop is fitted to what is free once open"]
     open_trials["<b>open.trials</b><br/>Which knobs this load times"]
     open_entry -->|"no check ran"| open_unopened
     open_entry -->|"check ran"| open_verdict
@@ -1528,7 +1529,8 @@ flowchart TD
     open_host_buffer -.-> open_device_cache
     open_device_cache -.-> open_prefill_open
     open_prefill_open -.-> open_prefill_record
-    open_prefill_record -.-> open_trials
+    open_prefill_record -.-> open_cache_fit
+    open_cache_fit -.-> open_trials
 ```
 <!-- /dt:graph -->
 
@@ -2021,6 +2023,12 @@ flowchart TD
   - `+1` → kept;
   - `-1` → refused by its check;
   - `0` → it would not open. That is one more load that did not keep it, not a verdict.
+
+#### `open.cache-fit` — A cache the system cannot drop is fitted to what is free once open
+- parent: —
+- code: `core/src/engine/session.cpp` · `Session::Impl::fit_cache_to_free`
+- condition: `if (!moe.enabled || !moe.cache_brake || source.cache_discardable() || source.cache_budget() == 0) return;`
+- Where the kernel may drop the cache's entries, nothing changes. Otherwise the budget becomes what the cache holds plus what is free less the plan's minimum margin, never under the floor (`CacheBrake::fitted`), before the first prompt fills it (#817).
 
 #### `open.trials` — Which knobs this load times
 - parent: —

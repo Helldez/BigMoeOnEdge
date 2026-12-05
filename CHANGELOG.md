@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **On Windows, an uncapped `--auto` reaches its first token again.** The expert cache there is ordinary
+  memory the system cannot drop (the offer #528 added stays off on Windows), and the plan sized it from what
+  was free before the model opened, which then took 1.5 to 2.1 GB more than it priced. The first prompt
+  filled the cache past free memory before the brake, which reads decoded tokens, could act, and the run
+  stopped with no token. Once the session is open, a cache that cannot be dropped is now fitted to what is
+  free less the plan's minimum margin (`cache fit` in the log); a discardable cache is untouched. On an x86
+  laptop the fitted run decoded at the speed of the same cache set by hand (3.46 against 3.23 tok/s); the
+  CLI's `mode:` line reports the budget the run ended with
+  ([pressure.md](docs/pressure.md#a-cache-the-system-cannot-drop-is-fitted-to-what-is-free-at-open)). (#817)
+
 ## [0.52.1] - 2026-12-05
 
 ### Fixed

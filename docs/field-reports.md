@@ -92,6 +92,22 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Windows: an uncapped `--auto` stops before the first token, memory used up (#817)
+
+- **Seen on** 0.51.2 and 0.52.0, Windows (an ARM laptop and an x86 laptop, 15-16 GB), streaming
+  with the expert cache in host memory.
+- **How to recognise it.** Available memory falls to almost nothing during the first prompt and no
+  token comes; `phase=session-ready` in the log reports less memory free than the
+  `expert streaming ON ... cache=` budget. A run with `--cache-ceil-mb` finishes.
+- **Cause.** On Windows the expert cache is ordinary memory the system cannot drop (#528 leaves the
+  offer off there). The plan sized it from what was free before the open, which then took 1.5 to
+  2.1 GB more than it priced, so the first prompt filled the cache past free memory before the
+  decode-time brake could act.
+- **Fixed in** the next release: once the session is open, a cache that cannot be dropped is fitted
+  to what is free less a margin (`cache fit` in the log). Why the open costs more than the plan
+  prices is still open.
+- **Workaround.** `--cache-ceil-mb` at what `phase=session-ready` reports free, less ~300 MiB.
+
 ### Qwen4-35B-A3B fails as soon as its download starts: 404 (#826)
 
 - **Seen on** 0.52.0, every platform, from 2026-12-04.
