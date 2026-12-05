@@ -6,6 +6,7 @@
 #include "bmoe/probe.h"
 #include "bmoe/ngram_draft.h"
 #include "bmoe/log.h"
+#include "bmoe/planner.h"
 #include "chat_messages.h"
 #include "chat_parse.h"
 #include "decide/decider.h"
@@ -407,6 +408,7 @@ struct Session::Impl {
     } trials;
     int threads_now = 0; // the decode thread count the contexts run with
     void arm_trials();
+    void fit_cache_to_free(const MoeStreamConfig & moe);
     void start_trial_stage(bool settle);
     void next_trial_stage(bool settled);
     void rate_step(double seconds, int tokens, uint64_t lookups, uint64_t hits);
@@ -3400,9 +3402,29 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     im.describe_run(o);
     im.warn_about_load(cfg);
 
+    im.fit_cache_to_free(cfg.moe);
+
     im.load_seconds = secs(t_load0, clock_t_::now());
     detail::log_memory_snapshot("session-ready");
     return self;
+}
+
+// The cache must fit in what is free once the session is open (CacheBrake::fitted): the first prompt
+// fills it before any decoded token exists for the brake to read. This holds whether or not the
+// kernel may drop the cache's entries: dropping them under pressure is the kernel's last resort, and
+// how a system behaves on the way there (a stall, a reclaim storm, a killed system process) is not
+// something the engine can count on (#817, #830).
+void Session::Impl::fit_cache_to_free(const MoeStreamConfig & moe) {
+    // dt:open.cache-fit
+    if (!moe.enabled || !moe.cache_brake || source.cache_budget() == 0) return;
+    const size_t budget = source.cache_budget();
+    const size_t next = CacheBrake::fitted(budget, source.cache_resident(), pio::mem_available_bytes(),
+                                           PlannerPolicy{}.margin_min_bytes, source.cache_floor());
+    if (next >= budget) return;
+    source.set_cache_budget(next);
+    log_printf(LogLevel::Info,
+               "cache fit: %zu MiB of the cache would not fit in what is free now; cache %zu -> %zu MiB",
+               (budget - next) >> 20, budget >> 20, next >> 20);
 }
 
 // Before a turn touches the context: say what the run is, reset the cancel latch, drop a kept

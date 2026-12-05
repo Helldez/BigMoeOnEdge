@@ -164,6 +164,8 @@ public:
     double cache_lost_frac(int n);
     // The budget a brake may not go under: one token's worst-case cycle (set_pin_floor).
     size_t cache_floor() const { return pin_floor_; }
+    // The bytes the cache holds now.
+    size_t cache_resident() const { return cresident_; }
 
     // The cliff from cache-sizing.md, computed at init from model shape alone: the bytes one
     // token's pass over the layer stack demands in the worst case, i.e. every bound layer's top_k
