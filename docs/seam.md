@@ -216,6 +216,11 @@ every platform: the free memory is the backend's own query, no `#ifdef`, no envi
 Linux, Android and macOS that query reports all RAM as free, so the check sees a model larger than the
 RAM, not memory other processes hold. Sunset: dropped at the bump where upstream checks the size itself.
 
+A model smaller than the RAM is still prefetched, and on Linux that prefetch maps every page into the
+process (`MAP_POPULATE`), where page-cache advice cannot drop it while the mapping lives. The streamer
+does not rely on the check for that case: once it has rebound the experts it hands their pages back from
+the mapping itself (`ExpertStreamSource::hand_back_mapped`, #837).
+
 ## The chat glue: llama.cpp `common` (not the streaming seam)
 
 Separate from the two streaming hooks above, `session.cpp` links llama.cpp's `common`
