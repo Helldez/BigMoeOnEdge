@@ -24,6 +24,13 @@ Semantic Versioning.
 
 ### Fixed
 
+- **The UI build says which Node it needs.** Vite 8's floor is Node 22.12, and CI pinned 22 all along, but the
+  only place that said so was the workflow file: a build on Ubuntu 24.04, whose 18.19 has no
+  `node:util.styleText`, stopped inside Vite's bundler with a `SyntaxError` that named no version
+  ([#815](https://github.com/Helldez/BigMoeOnEdge/issues/815)). `ui/package.json` now declares
+  `"engines": { "node": ">=22.12" }`, and every build guide (the README and its translations,
+  CONTRIBUTING, AGENTS.md, `ui/README.md`) names Node 22 up front. By @Kishlay-notabot (#834).
+
 - **An uncapped `--auto` no longer fills the cache past free memory in its first prompt.** The plan sized the
   expert cache from what was free before the model opened, which then took 1.5 to 2.1 GB more than it priced.
   The first prompt filled the cache past free memory before the brake, which reads decoded tokens, could act:

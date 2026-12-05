@@ -285,6 +285,10 @@ scripts/build-host.sh
 build/bin/bmoe-server --open
 ```
 
+Web UI 用 Vite 8 构建，下限是 Node 22.12：Ubuntu 24.04 自带 18.19，其中的 `node:util` 没有 `styleText`，
+构建会在那里停下。请先安装 Node 22（nvm 或 NodeSource），再执行上面的 `ui` 一行；之前 `npm ci` 留下的
+`node_modules` 需要删掉（`rm -rf ui/node_modules`）。
+
 llama.cpp 后端只需原样传入一个 CMake 选项：`scripts/build-host.sh -DGGML_VULKAN=ON`
 （或 `-DGGML_CUDA=ON`）。测试：`cd build && ctest --output-on-failure`（需要安装了 `gguf` 的 `python3`）。Android：
 `scripts/build-android.ps1`，然后在 [examples/android](examples/android) 中构建 APK。在手机上的 Termux 中：
