@@ -423,6 +423,15 @@ private:
     void shrink_for_drop(size_t bytes);
     void regrow_for_load();
     bool entry_body(int32_t id, int p, uintptr_t & b0, uintptr_t & b1) const;
+    // Where a bound expert tensor's bytes sat before init rebound it: its pages in the model's
+    // mapping, which nothing reads once the streamer serves the tensor (hand_back_mapped).
+    struct MappedExperts {
+        const char * addr = nullptr;
+        size_t size = 0;
+        int file_idx = 0;
+        uint64_t file_off = 0;
+    };
+    void hand_back_mapped(const std::vector<MappedExperts> & spans, const std::vector<std::string> & shard_paths);
     int32_t chead_ = -1, ctail_ = -1;
     uint32_t cgen_ = 0;
     size_t cresident_ = 0;

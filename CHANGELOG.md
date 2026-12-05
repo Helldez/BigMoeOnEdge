@@ -19,6 +19,7 @@ Semantic Versioning.
   device or type is named in the rule. Since at least 0.50.1 ([field-reports.md](docs/field-reports.md)).
   (#831, #829)
 
+
 ## [Unreleased]
 
 ### Fixed
@@ -34,6 +35,18 @@ Semantic Versioning.
   laptop the fitted run decoded at the speed of the same cache set by hand (3.46 against 3.23 tok/s); the
   CLI's `mode:` line reports the budget the run ended with
   ([pressure.md](docs/pressure.md#the-cache-is-fitted-to-what-is-free-at-open)). (#817)
+
+- **On Linux, a streamed model no longer holds its experts twice.** Where the model files are smaller than
+  the RAM, llama.cpp still reads them ahead at load, and on Linux that maps every page into the process,
+  where no page-cache advice can drop them while the mapping lives (an MTP head, a table left mapped or a
+  card holding layers keeps it). The experts then sat in memory twice, in the mapping and in the cache, and
+  under pressure the kernel dropped the cache, the copy the run reads: on a 48 GB desktop with a 12 GB card,
+  Qwen4-35B-A3B UD-Q5_K_XL held 33.8 GB of mapping, kept 7 GB of a planned 19.5 GB cache and re-read ~24 GB
+  from the drive for every 200-token answer, at 4.0-4.5 tok/s. Once the streamer has taken the experts over,
+  their pages leave the mapping, and the file's cached copy of them goes too where reads bypass it
+  (`expert pages: N MiB of the model's mapping handed back` in the log). Nothing reads those pages there
+  after the rebind; a device cache uploads from the streamer's tensors
+  ([field-reports.md](docs/field-reports.md)). (#837)
 
 ## [0.52.1] - 2026-12-05
 

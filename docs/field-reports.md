@@ -92,6 +92,24 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Linux: the expert cache never grows, and every answer re-reads the experts from the drive (#837)
+
+- **Seen on** 0.52.0, a Linux desktop with 48 GB of RAM and a 12 GB card, Qwen4-35B-A3B UD-Q5_K_XL
+  (40.2 GiB in two files) with `--auto --mtp`: 4.0-4.5 tok/s, where llama.cpp decodes the same file at ~27.
+- **How to recognise it.** The process's `RssFile` stays near the model's size after load (33.8 GB here),
+  its `RssAnon` stops far below the planned cache (6-7 GB of 19.5), the drive reads at hundreds of MB/s
+  through every answer, and the `decode cost` line names a cache smaller than the one `expert streaming
+  ON` opened with.
+- **Cause.** Confirmed in the code and in the reporter's load log. The model is smaller than the RAM, so
+  llama.cpp reads it ahead at load (the size check of [seam.md](seam.md) §3d compares with the whole RAM on
+  Linux), and on Linux that read maps every page into the process (`MAP_POPULATE`). The mapping stays for
+  the run (here the MTP head, the Engram table left mapped and the card's layers each keep it), and the
+  page-cache advice the load gives afterwards cannot drop pages that are mapped. The experts were then in
+  memory twice, and the kernel, short of memory, dropped the copy it may drop: the cache.
+- **Fixed in** the next release: once the streamer has taken the experts over, their pages leave the
+  mapping (`expert pages: N MiB of the model's mapping handed back`).
+- **Workaround.** None tested.
+
 ### Windows: an uncapped `--auto` stops before the first token, memory used up (#817)
 
 - **Seen on** 0.51.2 and 0.52.0, Windows (an ARM laptop and an x86 laptop, 15-16 GB), streaming

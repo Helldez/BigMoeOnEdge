@@ -1471,6 +1471,7 @@ flowchart TD
     open_stream_dense_rows["<b>open.stream.dense.rows</b><br/>Row tables that qualify"]
     open_stream_release["<b>open.stream.release</b><br/>Hand the model's mapping back"]
     open_stream_drop_page_cache["<b>open.stream.drop-page-cache</b><br/>Hand the page cache back"]
+    open_stream_hand_back_experts["<b>open.stream.hand-back-experts</b><br/>Hand the experts' mapped pages back"]
     open_stream_overlap_hook["<b>open.stream.overlap-hook</b><br/>Overlap needs the fork's hook"]
     open_unstreamed_record["<b>open.unstreamed-record</b><br/>Record the routing of a resident model"]
     open_host_buffer["<b>open.host-buffer</b><br/>Copy the experts into a device's host buffer"]
@@ -1511,6 +1512,7 @@ flowchart TD
     open_stream_dense -->|"row streaming"| open_stream_dense_rows
     open_stream -->|"streaming"| open_stream_release
     open_stream -->|"streaming"| open_stream_drop_page_cache
+    open_stream -->|"streaming"| open_stream_hand_back_experts
     open_stream -->|"streaming"| open_stream_overlap_hook
     open_host_buffer -->|"a device buffer"| open_host_buffer_room
     open_host_buffer_room -->|"fits"| open_host_buffer_register
@@ -1962,6 +1964,14 @@ flowchart TD
 - code: `core/src/engine/session.cpp` · `Session::Impl::bind_streaming`
 - condition: `if (cfg.moe.dense_weights == DenseWeightsMode::Anonymous || cfg.moe.dense_weights == DenseWeightsMode::Pinned) {`
 - The dense copy is private now, so the read-ahead pages are dropped.
+
+#### `open.stream.hand-back-experts` — Hand the experts' mapped pages back
+- parent: `open.stream`
+- when: streaming
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::hand_back_mapped`
+- condition: `if (effective_direct_ && s.file_idx >= 0 && (size_t) s.file_idx < shard_paths.size())`
+- The bound experts' pages leave the mapping always (nothing reads them there once rebound); the
+  file's cached pages too where reads bypass the cache, kept where buffered reads are served from it (#837).
 
 #### `open.stream.overlap-hook` — Overlap needs the fork's hook
 - parent: `open.stream`
