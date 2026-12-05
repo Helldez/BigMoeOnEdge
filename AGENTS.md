@@ -82,7 +82,8 @@ scripts/build-host.sh
 cd build && ctest --output-on-failure         # byte-identity gates (needs python3 + gguf)
 ```
 
-Desktop app: `cd ui && npm ci && npm test && npm run build`, then the CMake build above stages
+Desktop app (Node 22.12+, the floor of `ui/package.json`'s `engines` and what CI pins):
+`cd ui && npm ci && npm test && npm run build`, then the CMake build above stages
 `ui/dist` and the catalog beside `build/bin/bmoe-server` (run it, open `http://127.0.0.1:8765/`).
 
 Android CLI: `pwsh scripts/build-android.ps1` (needs the NDK), then build the APK in
