@@ -1442,9 +1442,9 @@ flowchart TD
     open_hook_decide_probe["<b>open.hook.decide-probe</b><br/>Decide's probe file"]
     open_ctx_callback["<b>open.ctx.callback</b><br/>Install the eval callback?"]
     open_ctx_op_offload["<b>open.ctx.op-offload</b><br/>llama.cpp's op offload"]
+    open_ctx_kv_host["<b>open.ctx.kv-host</b><br/>A device that cannot write the cache's rows keeps the KV on the host"]
     open_ctx_host_refused["<b>open.ctx.host-refused</b><br/>The host refused the context: free host memory first"]
     open_ctx_refused_by["<b>open.ctx.refused-by</b><br/>Which memory refused the context"]
-    open_ctx_kv_host["<b>open.ctx.kv-host</b><br/>A device that cannot write the cache's rows keeps the KV on the host"]
     open_ctx_cache_shrink["<b>open.ctx.cache-shrink</b><br/>The context would not fit: shrink the device cache"]
     open_ctx_v_f16["<b>open.ctx.v-f16</b><br/>Still no context: V cache to F16"]
     open_ctx_ubatch_halve["<b>open.ctx.ubatch-halve</b><br/>Still no context: halve the graph width"]
@@ -1537,9 +1537,9 @@ flowchart TD
     open_hook_gate_mirror -.-> open_hook_decide_probe
     open_hook_decide_probe -.-> open_ctx_callback
     open_ctx_callback -.-> open_ctx_op_offload
-    open_ctx_op_offload -.-> open_ctx_host_refused
-    open_ctx_host_refused -.-> open_ctx_kv_host
-    open_ctx_kv_host -.-> open_ctx_cache_shrink
+    open_ctx_op_offload -.-> open_ctx_kv_host
+    open_ctx_kv_host -.-> open_ctx_host_refused
+    open_ctx_host_refused -.-> open_ctx_cache_shrink
     open_ctx_cache_shrink -.-> open_ctx_mtp
     open_ctx_mtp -.-> open_answer_check
     open_answer_check -.-> open_cache_warm
@@ -1719,6 +1719,17 @@ flowchart TD
 - condition: `if (!offloads_wide_matmuls(cfg.moe, cfg.n_gpu_layers, prefill != nullptr)) cparams.op_offload = false;`
 - The rule is `cfg.wide-matmuls`.
 
+#### `open.ctx.kv-host` — A device that cannot write the cache's rows keeps the KV on the host
+- parent: —
+- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- condition: `if (!detail::kv_offload_writable(layer_devices, cparams.type_k, cparams.type_v, &kv_refused_by)) {`
+- The devices are those the load may put a layer on: none on the cores alone or with a prefill device,
+  else the list handed to llama.cpp, else its default (the discrete GPUs, or the integrated ones).
+- one cannot write `type_k` or `type_v` rows → `offload_kqv` off: the KV cache and the attention over
+  it run on the host, the layers stay where they were placed, and the log says which device refused.
+  Without it the scheduler aborts at the first reservation (#831).
+- all can → llama.cpp's default (the cache with its layer).
+
 #### `open.ctx.host-refused` — The host refused the context: free host memory first
 - parent: —
 - code: `core/src/engine/context_fallback.cpp` · `open_with_fallbacks`
@@ -1734,17 +1745,6 @@ flowchart TD
 - The host only where the system has a commit limit (`pio::mem_commit_left_bytes`) and the device had
   free, before the ask, what the first context took there plus the cache, by a sixteenth more
   (`Session::Impl::refusal_after`). Anywhere else the device: the order the retries had before.
-
-#### `open.ctx.kv-host` — A device that cannot write the cache's rows keeps the KV on the host
-- parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
-- condition: `if (!detail::kv_offload_writable(layer_devices, cparams.type_k, cparams.type_v, &kv_refused_by)) {`
-- The devices are those the load may put a layer on: none on the cores alone or with a prefill device,
-  else the list handed to llama.cpp, else its default (the discrete GPUs, or the integrated ones).
-- one cannot write `type_k` or `type_v` rows → `offload_kqv` off: the KV cache and the attention over
-  it run on the host, the layers stay where they were placed, and the log says which device refused.
-  Without it the scheduler aborts at the first reservation (#831).
-- all can → llama.cpp's default (the cache with its layer).
 
 #### `open.ctx.cache-shrink` — The context would not fit: shrink the device cache
 - parent: —
