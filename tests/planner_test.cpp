@@ -5063,6 +5063,24 @@ int main() {
                               std::to_string(both.config.trial.staging_side) + " staging side; " +
                               validate(both.config).error);
                 }
+                // A draft the loads already settled on: the plan drafts without timing it, and a drafting load
+                // keeps no rate for the copy's side (record_side_rate), so the copy is not timed on it. Armed
+                // anyway, that trial came back on every load and never closed.
+                {
+                    ModelProfile headed = seen;
+                    headed.has_mtp = true;
+                    headed.knobs.spec_tps = 90.0;
+                    headed.knobs.no_spec_tps = 60.0;
+                    PlanRequest keep;
+                    keep.measure_knobs = true;
+                    const Plan settled = plan_run(base_cfg(), hb, headed, half, keep, PlannerPolicy::defaults());
+                    check(settled.config.spec.is_mtp() && settled.config.trial.spec_side == -1 &&
+                              settled.config.trial.staging_side == -1 && validate(settled.config).ok,
+                          "expert host buffer, a draft settled on: the copy is not timed on a load that drafts",
+                          std::string(settled.config.spec.source_name()) + " draft, " +
+                              std::to_string(settled.config.trial.spec_side) + " spec side, " +
+                              std::to_string(settled.config.trial.staging_side) + " staging side");
+                }
                 // The copy timed: the next load serves the mapping and times it.
                 const Plan second = staged_on(25.0, 66.0, 0.0);
                 check(second.config.moe.expert_host_buffer.empty() && second.config.trial.staging_side == 0 &&

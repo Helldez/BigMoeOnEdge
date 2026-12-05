@@ -21,6 +21,13 @@ Semantic Versioning.
   catalog now names the same commit in the renamed repository: the same file, size and SHA-256
   ([field-reports.md](docs/field-reports.md)). (#826)
 
+- **A plan that drafts no longer keeps the experts' copy trial open forever.** The draft is decided after
+  the rule that times the experts' host copy against the mapping, and a load that drafts keeps no rate
+  for the copy's side, so a model whose loads had settled on drafting (its MTP head on a card with a
+  device expert cache) armed the copy's trial again on every load and never decided it. The load now
+  serves the side the copy's rule chose and times nothing for it. Found by planning recorded machines
+  as bmoe-server does, load after load (`bmoe-planlab`, #591): a rented 16 GB card with Qwen3.6-35B.
+
 ## [0.52.0] - 2026-12-04
 
 ### Added

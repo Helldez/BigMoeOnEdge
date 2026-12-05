@@ -5959,6 +5959,11 @@ Plan plan_run(const RunConfig & base,
         t.staging_side = -1;
     choose_cache_warm(p, hw, model, req, pol);
     choose_spec(p, base, hw, model, projected, req, pol);
+    // dt:plan.staging.drafting
+    // A draft armed after the copy's rule (choose_spec decides last): a load that drafts keeps no rate
+    // for the copy's side (record_side_rate), so the copy's trial would be armed again on every load and
+    // never close. The load serves the side the copy's rule chose and times nothing for it.
+    if (p.config.spec.enabled()) p.config.trial.staging_side = -1;
     choose_record_unstreamed(p, model, req);
     return p;
 }
