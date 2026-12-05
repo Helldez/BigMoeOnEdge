@@ -4,9 +4,59 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [Unreleased]
+## [0.52.1] - 2026-12-05
 
 ### Fixed
+
+- **The catalog's Qwen4-35B-A3B download works again.** It failed at once with a 404: hours after 0.52.0
+  shipped, `ggml-org` renamed the repository the catalog named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and
+  published a new, split conversion under the old name, which does not hold the commit the catalog pins. The
+  catalog now names the same commit in the renamed repository: the same file, size and SHA-256
+  ([field-reports.md](docs/field-reports.md)). (#826)
+
+- **A model held whole on its devices keeps what `--auto` measured on it.** A load that measured the decode's
+  own cost (#540) wrote the layer count it ran at, which is -1, every layer, where the plan holds the model
+  whole on a card; the next load refused the whole record as out of range and planned as on a first load. So
+  on such a card every other load started the measurements over: on a rented 24 GB card Qwen4-35B-A3B
+  offered its MTP head alternated draft, no draft, draft for five loads, and the same refusal shows in the
+  logs of Qwen3.6-35B there. Every-layer counts are now read back. Since 0.41.0. (#821)
+
+- **`--auto` weighs an MTP head kept in a file of its own.** A model whose file ships without its MTP head
+  (Qwen4-35B-A3B's head is a separate GGUF) could be planned with its head only by pinning the draft
+  (`--auto --mtp --mtp-head FILE`): `--auto --mtp-head FILE` alone was refused at the config check
+  ("`--mtp-head` ... needs `--mtp`"), and the server, whose settings name the file the same way, did not load
+  the model at start. An `--mtp-head` without `--mtp` is now the head paired with the model
+  (`ModelProfile::mtp_head_file`): the plan weighs it beside no draft across loads, as it weighs a head inside
+  the model, places it where `plan.draft-home` would put a draft file, and names the file only where it arms
+  it. On a rented 24 GB card Qwen4 with its head pinned decoded 109 tok/s against 131 without (41% of the
+  drafts accepted): where a load measures it slower, the plan leaves it off
+  ([mtp.md](docs/mtp.md#a-head-in-a-file-of-its-own---mtp-head)). (#819)
+
+- **A model `--auto` planned on an earlier load's measurements opens again.** Each decision fixed across
+  loads (the device tier, the graph width, a shared-memory device, a draft, the experts' copy) times one
+  side a load, and `validate()` refuses two at once. Where the plan narrowed the graph, the `--auto`
+  sequence placed it again at that width and carried the first plan's width trial over the second plan,
+  which had armed the copy's: the load was refused at its config check (`--trial-expert-host-buffer and
+  ... one at a time`) before it timed anything, so it recorded nothing, and every later load was given the
+  same two. Since 0.51, on every front-end, from the second load of a model on a card too small for its
+  widest graph. What a plan hands a load is now settled once, its fallback too (`one_trial_a_load`): the
+  side armed first in `validate()`'s order is timed and every later one waits for a load that times
+  nothing before it. A test plans every state those decisions can be in, through the sequence that plans
+  again, and requires every load to open.
+
+- **A plan that drafts no longer keeps the experts' copy trial open forever.** The draft is decided after
+  the rule that times the experts' host copy against the mapping, and a load that drafts keeps no rate
+  for the copy's side, so a model whose loads had settled on drafting (its MTP head on a card with a
+  device expert cache) armed the copy's trial again on every load and never decided it. The load now
+  serves the side the copy's rule chose and times nothing for it. Found by planning recorded machines
+  as bmoe-server does, load after load (`bmoe-planlab`, #591): a rented 16 GB card with Qwen3.6-35B.
+
+- **The composer shrinks back after a message is sent.** The field's growth was measured in a
+  render effect, before Svelte wrote a bound value into the field: clearing the text on Send (or on
+  Choose) measured the message that was still there and kept its height, and a refused message coming
+  back collapsed the field to one line. The measurement now waits for the field to hold the new text,
+  so it shrinks to one line on Send and stays tall when a refused message is restored. A window
+  resize re-applies the cap in the same place. By @Kishlay-notabot (#832).
 
 - **Hugging Face search keeps its results, and sits at the top of Models.** Opening a repository from a
   search threw the results away and put the repository's id in the field, so looking at another one meant
@@ -1181,7 +1231,7 @@ allows (hard rule 1), by decision for this release; each is a candidate to upstr
   peak of 37.4 GiB, the copy made in 8 s, decode 24.0 / 20.8 tok/s where 0.42.0 without the copy
   did 19.2 / 17.1. And a copy larger than the system can give is no longer handed to the backend to
   allocate as pinned memory: the cache uploads from the mapping instead, and the log says so
-  ([field-reports.md](docs/field-reports.md)).
+  ([field-reports.md](docs/field-reports.md)). (#826)
 - **A read of an expert that fails ends the run in every read mode** (the serial path, which is
   the default). Without `--overlap` a failed read (a storage error, a shard cut
   short, a drive removed) returned to a caller that dropped the result: the entry was already
