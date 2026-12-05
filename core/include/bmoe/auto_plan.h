@@ -91,6 +91,9 @@ struct AutoPlan {
     // the rules on again.
     Placement placement;
     std::vector<std::string> backends;
+    // Whether the run was pinned to the cores (`--devices cpu`): every fit is then asked of the host
+    // alone (probe_placement's host_only), the first one and the re-fits.
+    bool fit_host_only = false;
 
     // What a re-fit answers from besides the facts' own file, devices and backends: the graph's width,
     // the context, the KV cache's types and the draft context the fit makes room for.
