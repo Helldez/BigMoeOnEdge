@@ -24,6 +24,13 @@ Semantic Versioning.
 
 ### Fixed
 
+- **The UI build says which Node it needs.** Vite 8's floor is Node 22.12, and CI pinned 22 all along, but the
+  only place that said so was the workflow file: a build on Ubuntu 24.04, whose 18.19 has no
+  `node:util.styleText`, stopped inside Vite's bundler with a `SyntaxError` that named no version
+  ([#815](https://github.com/Helldez/BigMoeOnEdge/issues/815)). `ui/package.json` now declares
+  `"engines": { "node": ">=22.12" }`, and every build guide (the README and its translations,
+  CONTRIBUTING, AGENTS.md, `ui/README.md`) names Node 22 up front. By @Kishlay-notabot (#834).
+
 - **An uncapped `--auto` no longer fills the cache past free memory in its first prompt.** The plan sized the
   expert cache from what was free before the model opened, which then took 1.5 to 2.1 GB more than it priced.
   The first prompt filled the cache past free memory before the brake, which reads decoded tokens, could act:
@@ -154,13 +161,6 @@ Semantic Versioning.
   of after the list and the suggestions; the direct link and the file import stay at the bottom. On every UI
   ([screens.md](docs/screens.md)).
 
-- **The UI build says which Node it needs.** Vite 8's floor is Node 22.12, and CI pinned 22 all along, but the
-  only place that said so was the workflow file: a build on Ubuntu 24.04, whose 18.19 has no
-  `node:util.styleText`, stopped inside Vite's bundler with a `SyntaxError` that named no version
-  ([#815](https://github.com/Helldez/BigMoeOnEdge/issues/815)). `ui/package.json` now declares
-  `"engines": { "node": ">=22.12" }`, and every build guide (the README and its translations,
-  CONTRIBUTING, AGENTS.md, `ui/README.md`) names Node 22 up front.
-
 ## [0.52.0] - 2026-12-04
 
 ### Added
@@ -189,13 +189,6 @@ Semantic Versioning.
   byte-identity gate yet. On an iPhone, Metal goes back to one command buffer per graph.
 
 ### Fixed
-
-- **The composer keeps the height of the message just sent.** The field's growth was measured in a
-  render effect, before Svelte wrote a bound value into the field: clearing the text on Send (or on
-  Choose) measured the message that was still there and kept its height, and a refused message coming
-  back collapsed the field to one line. The measurement now waits for the field to hold the new text,
-  so it shrinks to one line on Send and stays tall when a refused message is restored. A window
-  resize re-applies the cap in the same place.
 
 - **A greedy request that leaves out the penalties drafts again** (#762). Since 0.51.0 a request's
   sampling turned speculation off when it could choose a token other than the model's argmax, and a
