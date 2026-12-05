@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- **`--auto` holds a model resident with a fifth of it to spare, not the whole of it again.** Where the
+  system takes pages back cheaply (macOS, and Linux with zram), a model that fits was held resident only
+  with as much memory again left beside it (`fits_air_ratio` 1.0); otherwise its experts streamed from
+  storage. That bar grew with the model rather than with what the machine may take back, so any model
+  holding more than half of what the process may hold streamed: a 21 GB model on a 31 GB Linux laptop
+  ran from storage with an expert cache nearly as large as its experts
+  ([field-reports.md](docs/field-reports.md)). The bar is now a fifth of the model beyond the margin the
+  budget already keeps, which still streams a model that fits only just, the case the rule guards
+  ([hardware-planning.md](docs/hardware-planning.md)). The same bar weighs moving a model held whole onto
+  a device that shares the host's memory, so that move is asked of more models too; the load still times
+  both sides and keeps the faster.
+
 ## [0.52.1] - 2026-12-05
 
 ### Fixed
