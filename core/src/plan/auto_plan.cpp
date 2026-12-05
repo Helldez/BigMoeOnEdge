@@ -311,9 +311,14 @@ Plan plan_on_facts(const AutoPlan & facts, const RunConfig & cfg, const PlanRequ
     // (ModelProfile::drafter): a side of the draft decision, not a draft the run makes. The plan names
     // it again only where it arms it, so the configuration it starts from carries none.
     // dt:plan.facts.drafter
-    if (!cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter()) {
+    // An MTP head's file named without spec=mtp is paired the same way (ModelProfile::mtp_head_file).
+    // dt:plan.facts.head-file
+    const bool paired_drafter = !cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter();
+    const bool paired_head = !cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp();
+    if (paired_drafter || paired_head) {
         RunConfig unpaired = cfg;
-        unpaired.spec.drafter_file.clear();
+        if (paired_drafter) unpaired.spec.drafter_file.clear();
+        if (paired_head) unpaired.spec.mtp_head.clear();
         Plan p = give_way(facts, unpaired, req, model, plan_layout(facts, unpaired, req, model));
         one_trial_a_load(p.config);
         return p;
@@ -392,6 +397,12 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
             r.model.drafter.n_block = (uint32_t) std::max(0, h.n_block);
             r.model.drafter.target_layers = (uint32_t) std::max(0, h.n_target_layers);
         }
+    }
+    // An MTP head's file paired with the model: its size is what placing it costs, should the plan arm it.
+    if (!cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp()) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(cfg.spec.mtp_head, ec);
+        if (!ec) r.model.mtp_head_file = {cfg.spec.mtp_head, (uint64_t) size};
     }
     // The projector the same: held whole for the run, so its size is what it costs where it goes.
     if (!cfg.mmproj.empty()) {

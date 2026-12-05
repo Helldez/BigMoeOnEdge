@@ -5093,6 +5093,24 @@ int main() {
                               std::to_string(both.config.trial.staging_side) + " staging side; " +
                               validate(both.config).error);
                 }
+                // A draft the loads already settled on: the plan drafts without timing it, and a drafting load
+                // keeps no rate for the copy's side (record_side_rate), so the copy is not timed on it. Armed
+                // anyway, that trial came back on every load and never closed.
+                {
+                    ModelProfile headed = seen;
+                    headed.has_mtp = true;
+                    headed.knobs.spec_tps = 90.0;
+                    headed.knobs.no_spec_tps = 60.0;
+                    PlanRequest keep;
+                    keep.measure_knobs = true;
+                    const Plan settled = plan_run(base_cfg(), hb, headed, half, keep, PlannerPolicy::defaults());
+                    check(settled.config.spec.is_mtp() && settled.config.trial.spec_side == -1 &&
+                              settled.config.trial.staging_side == -1 && validate(settled.config).ok,
+                          "expert host buffer, a draft settled on: the copy is not timed on a load that drafts",
+                          std::string(settled.config.spec.source_name()) + " draft, " +
+                              std::to_string(settled.config.trial.spec_side) + " spec side, " +
+                              std::to_string(settled.config.trial.staging_side) + " staging side");
+                }
                 // The copy timed: the next load serves the mapping and times it.
                 const Plan second = staged_on(25.0, 66.0, 0.0);
                 check(second.config.moe.expert_host_buffer.empty() && second.config.trial.staging_side == 0 &&
@@ -5923,6 +5941,26 @@ int main() {
               d ? d->reason : "no decision");
         check(!first.config.fallback || !first.config.fallback->spec.enabled(),
               "device-cache draft: the stream behind the device does not draft");
+
+        // A head in a file of its own, paired by the front-end: the same side, armed naming the file.
+        {
+            ModelProfile filed = settled;
+            filed.mtp_head_file = {"/m/mtp-head.gguf", 600 * MiB};
+            const Plan f = plan_on(long_ctx, filed, keep);
+            check(f.config.spec.is_mtp() && f.config.spec.mtp_head == "/m/mtp-head.gguf" &&
+                      f.config.trial.spec_side == 1 && validate(f.config).ok,
+                  "device-cache draft: a paired head file drafts like the model's own head, naming the file");
+            PlanRequest typed = keep;
+            typed.pinned = {"mtp-head"};
+            check(plan_on(long_ctx, filed, typed).config.spec.is_mtp(),
+                  "device-cache draft: a typed mtp-head without spec=mtp is the pairing, not a pin");
+            ModelProfile slower = filed;
+            slower.knobs.spec_tps = 20.0;
+            slower.knobs.no_spec_tps = 24.0;
+            const Plan off = plan_on(long_ctx, slower, keep);
+            check(!off.config.spec.enabled() && off.config.spec.mtp_head.empty() && validate(off.config).ok,
+                  "device-cache draft: a paired head file measured slower is left out, and the run opens");
+        }
 
         // No head: nothing armed, nothing said.
         const Plan headless = plan_on(long_ctx, settled, keep);

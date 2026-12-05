@@ -255,6 +255,14 @@ struct ModelProfile {
         uint32_t n_block = 0;       // its blocks (`<arch>.block_count`), each holding a KV of its own
         uint32_t target_layers = 0; // the model's layers whose input it reads (`<arch>.target_layers`)
     } drafter;
+    // An MTP head in a file of its own that the front-end paired with this model (an --mtp-head typed
+    // without --mtp, or one a server's settings name): a head the file itself lacks, or one the caller
+    // would rather draft with. The plan's draft rule weighs it as the model's head (draft_options) and,
+    // where it arms it, names this file as SpecConfig::mtp_head. Empty `path`: no head file paired.
+    struct PairedHead {
+        std::string path;
+        uint64_t bytes = 0; // the file's size: what placing it on a device costs
+    } mtp_head_file;
     // What a draft's context takes on a device beyond its weights, where the front-end that opens it
     // knows better than the plan's derivation (its KV, its compute, the model's layer input a drafter
     // reads): 0 to have the plan derive it (draft_device_bytes).
