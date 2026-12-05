@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { desktop, desktopBridge, isDesktop } from './desktop';
+import { desktop, desktopBridge, isDesktop, visibleDesktopNotice } from './desktop';
 
 describe('the desktop bridge', () => {
   it('is absent in a browser, and every call answers without throwing', async () => {
@@ -40,5 +40,13 @@ describe('the desktop bridge', () => {
     const scope = { bmoeDesktop: { notify: () => {}, pickFolder: () => { throw new Error('no'); } } };
     expect(await desktop.info(scope)).toBeNull();
     expect(await desktop.pickFolder(scope)).toBeNull();
+  });
+
+  it('shows a desktop notice until that notice is dismissed', () => {
+    expect(visibleDesktopNotice('  Port 8080 is in use.  ', null)).toBe('Port 8080 is in use.');
+    expect(visibleDesktopNotice('Port 8080 is in use.', 'Port 8080 is in use.')).toBeNull();
+    expect(visibleDesktopNotice('Port 8081 is in use.', 'Port 8080 is in use.')).toBe('Port 8081 is in use.');
+    expect(visibleDesktopNotice('   ', null)).toBeNull();
+    expect(visibleDesktopNotice(undefined, null)).toBeNull();
   });
 });
