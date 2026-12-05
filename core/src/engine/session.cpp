@@ -70,10 +70,12 @@ namespace {
 
 // Whether a request's sampling could pick a token other than the model's argmax: a temperature above
 // 0, a penalty, or a bias. The cutoffs and the seed only shape a draw, which greedy decoding never
-// makes.
+// makes. A field the request left out is off: an empty optional compared with a value reads as
+// unequal, so each one is read through its neutral value (#762).
 bool request_moves_choice(const RequestSampling & r) {
-    return (r.temp && *r.temp > 0.0f) || r.repeat_penalty != 1.0f || r.frequency_penalty != 0.0f ||
-           r.presence_penalty != 0.0f || !r.logit_bias.empty();
+    return r.temp.value_or(0.0f) > 0.0f || r.repeat_penalty.value_or(1.0f) != 1.0f ||
+           r.frequency_penalty.value_or(0.0f) != 0.0f || r.presence_penalty.value_or(0.0f) != 0.0f ||
+           !r.logit_bias.empty();
 }
 
 using detail::batch_fill;

@@ -202,7 +202,9 @@ struct MeasuredKnobs {
     // management excluded (the CSV's compute_ms); 0 when not measured. `decode_threads` is the decode
     // thread count it ran at, `decode_hit` the expert cache's hit rate over the same windows (-1: not
     // seen) at a host cache of `decode_cache_mib`, and `decode_gpu_layers` / `decode_device_cache_mb`
-    // the placement it ran under: a figure only answers for a plan of the same configuration.
+    // the placement it ran under: a figure only answers for a plan of the same configuration. Its layer count
+    // is RunConfig::n_gpu_layers as the load ran it, -1 for every layer (a model the plan holds whole on its
+    // devices).
     double decode_compute_s = 0.0;
     int decode_threads = 0;
     double decode_hit = -1.0;

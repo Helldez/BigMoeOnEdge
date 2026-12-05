@@ -174,8 +174,11 @@ conversation with no folder.
   figures will land: the live `tg`. When the answer ends its line takes over in the same place. The
   full card is in Metrics.
 - **The head.** Over the conversation only what it adds: the folder, the mode, the system prompt
-  and the preview. No title (the sidebar names the conversation) and no line of what the engine is
-  doing (the model card says it); the phone apps' top bars carry no title either.
+  and the preview, after the conversation's title (cut with an ellipsis when long). No line of what
+  the engine is doing (the model card says it). On a phone the top bar names the conversation, since
+  the drawer is closed there; on the Android and iPhone apps, while the open conversation is being
+  answered, the loaded model's name (its file's, without `.gguf` or a shard suffix) sits under the
+  title in small muted words.
 - **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
   the logo breathing (still when the person asked for less motion) beside a few words on the stage,
   "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then

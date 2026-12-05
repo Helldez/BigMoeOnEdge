@@ -406,6 +406,21 @@ int main() {
                   std::fabs(dback[0].decode_hit - 0.8125) < 1e-9 &&
                   std::fabs(dback[0].decode_cache_mib - 1536.0) < 1e-9,
               "record: the decode's cost reads back as written");
+        // A model held whole on its devices runs at n_gpu_layers -1, every layer: the record it writes is
+        // read back, not refused with every other verdict beside it (on a 24 GB card each load after one
+        // that measured the decode's cost started the plan's measurements over).
+        {
+            MeasuredKnobs whole = dc;
+            whole.decode_gpu_layers = -1;
+            whole.no_spec_tps = 134.46;
+            std::vector<MeasuredKnobs> wb;
+            check(parse_measured_knobs(format_measured_knobs({whole}), wb, err) && wb.size() == 1 &&
+                      wb[0].decode_gpu_layers == -1 && std::fabs(wb[0].no_spec_tps - 134.46) < 1e-9,
+                  "record: a decode measured with every layer on the devices reads back");
+            std::vector<MeasuredKnobs> nb;
+            check(!parse_measured_knobs("bmoe-measured-knobs 1\nhardware=a engine=b decode_gpu_layers=-2\n", nb, err),
+                  "record: a layer count below every layer is refused");
+        }
         keep_measured_knobs(back, dc);
         const MeasuredKnobs * kd = find_measured_knobs(back, a.hardware, "0.35.1");
         check(kd && kd->decode_threads == 4 && std::fabs(kd->decode_hit - 0.8125) < 1e-9 && kd->width_narrow == 1024,

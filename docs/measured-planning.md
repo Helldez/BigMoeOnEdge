@@ -509,8 +509,8 @@ without a device of their own, an unchanged plan.
   arm no trial too. It keeps, in `MeasuredKnobs`: `decode_compute_s`, the median window's compute
   per token (the wall less the flash waits and the cache's management, the CSV's `compute_ms`);
   `decode_threads`, the count it ran at; `decode_hit`, the cache's hits over the same windows, at
-  `decode_cache_mib`, the host cache's budget then; and the placement, `decode_gpu_layers` and
-  `decode_device_cache_mb`. They are keys of the same `bmoe-measured-knobs 1` line, which an older
+  `decode_cache_mib`, the host cache's budget then; and the placement, `decode_gpu_layers` (-1: every
+  layer, a model held whole on its devices) and `decode_device_cache_mb`. They are keys of the same `bmoe-measured-knobs 1` line, which an older
   engine reads past and which, missing, read as not measured. A later load's figure replaces the
   whole measurement, never half of it, and it counts in `verdicts()`, so the front-end keeps it.
 - **How the plan uses it** (`planner.cpp`, `calibrate_decode_cost`). Only for the configuration it

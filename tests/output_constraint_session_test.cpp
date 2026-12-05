@@ -332,6 +332,23 @@ void speculation(const std::string & model, const GrammarOracle & oracle) {
     check(ordinary.result.ok && !ordinary.result.cancelled,
           "ordinary generation remains usable after constrained speculative turns", ordinary.result.error);
 
+    // A greedy request that names only some sampling fields still drafts: a field it leaves out is off,
+    // so a client that sends `temperature: 0` and no penalties, as most do, keeps the draft (#762).
+    auto greedy = req;
+    greedy.clear_kv = true;
+    greedy.sampling = bmoe::RequestSampling{};
+    greedy.sampling->temp = 0.0f;
+    const auto greedy_out = generate(*session, greedy);
+    check(greedy_out.result.ok && greedy_out.result.summary.drafted_steps > 0 && greedy_out.pieces == drafted.pieces,
+          "a greedy request that sends only its temperature drafts as before",
+          greedy_out.result.error + " drafted_steps=" + std::to_string(greedy_out.result.summary.drafted_steps));
+    greedy.sampling->repeat_penalty = 1.0f;
+    greedy.sampling->frequency_penalty = 0.0f;
+    greedy.sampling->presence_penalty = 0.0f;
+    const auto neutral_out = generate(*session, greedy);
+    check(neutral_out.result.ok && neutral_out.result.summary.drafted_steps > 0 && neutral_out.pieces == drafted.pieces,
+          "a greedy request that spells out neutral penalties drafts as before", neutral_out.result.error);
+
     // A request that samples is decoded without a draft and with its own sampling, as a session that
     // never drafts would decode it; the conversation goes on without one until it is cleared.
     auto plain_session = bmoe::Session::open(config(model, false), error);

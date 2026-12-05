@@ -4,9 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [Unreleased]
+## [0.52.1] - 2026-12-04
 
 ### Fixed
+
+- **A model held whole on its devices keeps what `--auto` measured on it.** A load that measured the decode's
+  own cost (#540) wrote the layer count it ran at, which is -1, every layer, where the plan holds the model
+  whole on a card; the next load refused the whole record as out of range and planned as on a first load. So
+  on such a card every other load started the measurements over: on a rented 24 GB card Qwen4-35B-A3B
+  offered its MTP head alternated draft, no draft, draft for five loads, and the same refusal shows in the
+  logs of Qwen3.6-35B there. Every-layer counts are now read back. Since 0.41.0. (#821)
+
+- **The catalog's Qwen4-35B-A3B download works again.** It failed at once with a 404: hours after 0.52.0
+  shipped, `ggml-org` renamed the repository the catalog named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and
+  published a new, split conversion under the old name, which does not hold the commit the catalog pins. The
+  catalog now names the same commit in the renamed repository: the same file, size and SHA-256
+  ([field-reports.md](docs/field-reports.md)). (#826)
 
 - **A plan that drafts no longer keeps the experts' copy trial open forever.** The draft is decided after
   the rule that times the experts' host copy against the mapping, and a load that drafts keeps no rate
@@ -14,6 +27,55 @@ Semantic Versioning.
   device expert cache) armed the copy's trial again on every load and never decided it. The load now
   serves the side the copy's rule chose and times nothing for it. Found by planning recorded machines
   as bmoe-server does, load after load (`bmoe-planlab`, #591): a rented 16 GB card with Qwen3.6-35B.
+
+## [0.52.0] - 2026-12-04
+
+### Added
+
+- **Qwen 4.** Qwen4-35B-A3B loads and streams, and the catalog offers its `ggml-org` Q4_K_M build (36.0 GB,
+  one file) on every UI. Its files are the `qwen4exp` architecture Qwen3.8-Flash-Next already ran on; what
+  0.51 lacked was llama.cpp's support for the new release itself (#33626): its tokenizer (`qwen4`), the
+  40-layer model, and a chat template whose thinking and tool turns are laid out differently, all of which
+  come with the bump below. The engine needed no row of its own: the experts are found in the file as for
+  every model ([which-models-stream.md](docs/which-models-stream.md)). (#816)
+
+- **The phone apps name the model writing an answer** (#803). On Android and iPhone, while the
+  open conversation is being answered, the bar shows the loaded model under the title: its file's
+  name without `.gguf` or a shard suffix (`ModelInfo.label` in both apps). Nothing is stored with
+  the conversation.
+
+### Changed
+
+- **llama.cpp moves to upstream `dd6b0fa` of 2026-12-04**, 219 commits past the previous base, on the fork
+  branch `bmoe/rc-0.52.0-qwen4`. The expert-ready hook and the prefetch skip (#777) moved over unchanged; the
+  Hexagon weight writes and the device expert cache were carried over upstream's Hexagon 2.0 and its FP8/NVFP4
+  quant scales, and the cache's in-place fills, warm and read-ahead now write the scale rows of the slots they
+  fill ([seam.md](docs/seam.md)). The base fixes upstream's MoE cache on a looped model (Inkling 2 Mini) across
+  two devices, which asserted, and makes Metal's routing deterministic where the fused top-k ran beside the
+  router's matmul; it adds MiniCPM5 MoE, Apertus v1.5, RAON-1-mini and Amazon Ergo, which load but have no
+  byte-identity gate yet. On an iPhone, Metal goes back to one command buffer per graph.
+
+### Fixed
+
+- **A greedy request that leaves out the penalties drafts again** (#762). Since 0.51.0 a request's
+  sampling turned speculation off when it could choose a token other than the model's argmax, and a
+  penalty the request did not send was read as set: an empty field compared with its neutral value
+  reads as unequal. So `temperature: 0` without `repeat_penalty`, `frequency_penalty` and
+  `presence_penalty`, which is what most OpenAI-compatible clients send, decoded the whole
+  conversation without the model's own head, a paired drafter or n-gram drafts. A field left out is
+  now off, as it is when the request is sampled.
+
+- **The open conversation's title is back in the bar over it, on every UI** (#803). Since 0.51.1
+  (#773) only the drawer or the sidebar named it, and on a phone the drawer is closed. The Android
+  app's top bar, the iPhone app's navigation bar, the web UI's top bar on a phone and the
+  conversation's head on a wide screen show it again, "New chat" before it has one, cut with an
+  ellipsis when long. The strip of what the engine is doing stays removed.
+
+- **`--auto` on an FP8 or NVFP4 model.** At this base ggml aborts on a matmul of such a weight built without
+  its scale, and the planner's probes and the device arena built theirs that way: the process would have died
+  before the model loaded. They now build it with a unit scale (`weight_matmul.h`), and
+  `bandwidth_probe_test` runs every such type. A file of these types made before upstream's scales, without
+  its `.scale` tensors, is now refused by llama.cpp at load: re-convert it.
 
 ## [0.51.2] - 2026-12-02
 
@@ -1131,7 +1193,7 @@ allows (hard rule 1), by decision for this release; each is a candidate to upstr
   peak of 37.4 GiB, the copy made in 8 s, decode 24.0 / 20.8 tok/s where 0.42.0 without the copy
   did 19.2 / 17.1. And a copy larger than the system can give is no longer handed to the backend to
   allocate as pinned memory: the cache uploads from the mapping instead, and the log says so
-  ([field-reports.md](docs/field-reports.md)).
+  ([field-reports.md](docs/field-reports.md)). (#826)
 - **A read of an expert that fails ends the run in every read mode** (the serial path, which is
   the default). Without `--overlap` a failed read (a storage error, a shard cut
   short, a drive removed) returned to a caller that dropped the result: the entry was already

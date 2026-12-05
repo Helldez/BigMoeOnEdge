@@ -33,6 +33,7 @@
 #include "../io/platform_io.h"
 #include "layer_probe.h"
 #include "open_device.h"
+#include "../moe/weight_matmul.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -191,7 +192,8 @@ RunResult run_gemv(ggml_backend_dev_t dev, const Probe & p, int n_threads, bool 
 
     ggml_tensor * w = ggml_new_tensor_2d(ctx, p.type, p.cols, p.rows);
     ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, p.cols, p.batch);
-    ggml_tensor * y = (w && x) ? ggml_mul_mat(ctx, w, x) : nullptr;
+    std::vector<ggml_tensor *> scales;
+    ggml_tensor * y = (w && x) ? weight_mul_mat(ctx, w, x, &scales) : nullptr;
 
     // Ask before allocating: a backend without a kernel for this shape would otherwise be charged
     // for a fallback that says nothing about its own path to memory.
@@ -216,6 +218,7 @@ RunResult run_gemv(ggml_backend_dev_t dev, const Probe & p, int n_threads, bool 
         if (placed && own_buf) {
             if (!host_ptr_buffer) ggml_backend_tensor_set(w, p.weight.data(), 0, ggml_nbytes(w));
             ggml_backend_tensor_set(x, p.x.data(), 0, ggml_nbytes(x));
+            set_unit_scales(scales);
 
             ggml_cgraph * gf = ggml_new_graph(ctx);
             ggml_build_forward_expand(gf, y);

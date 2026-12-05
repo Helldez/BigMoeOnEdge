@@ -13,6 +13,13 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(JSON.double(2.0).display, "2")
     }
 
+    func testTheModelOverAnAnswerIsItsFileNameWithoutExtensionOrShard() throws {
+        func label(_ name: String) throws -> String? { ModelInfo(try JSON(parsing: #"{"name":"\#(name)"}"#))?.label }
+        XCTAssertEqual(try label("Qwen3-30B-A3B-Q4_K_M.gguf"), "Qwen3-30B-A3B-Q4_K_M")
+        XCTAssertEqual(try label("DeepSeek-V4.1-Q2_K-00001-of-00004.gguf"), "DeepSeek-V4.1-Q2_K")
+        XCTAssertEqual(try label(".gguf"), ".gguf")
+    }
+
     func testInfoReadsTheStateAndTheSession() throws {
         let info = ServerInfo(try JSON(parsing: #"""
             {"version":"0.31.0","planner_available":true,"host":{"ram_total_mib":7680,"ram_available_mib":3100,"cpu_threads":6},
