@@ -51,6 +51,21 @@ Semantic Versioning.
   serves the side the copy's rule chose and times nothing for it. Found by planning recorded machines
   as bmoe-server does, load after load (`bmoe-planlab`, #591): a rented 16 GB card with Qwen3.6-35B.
 
+- **The composer shrinks back after a message is sent.** The field's growth was measured in a
+  render effect, before Svelte wrote a bound value into the field: clearing the text on Send (or on
+  Choose) measured the message that was still there and kept its height, and a refused message coming
+  back collapsed the field to one line. The measurement now waits for the field to hold the new text,
+  so it shrinks to one line on Send and stays tall when a refused message is restored. A window
+  resize re-applies the cap in the same place. By @Kishlay-notabot (#832).
+
+- **Hugging Face search keeps its results, and sits at the top of Models.** Opening a repository from a
+  search threw the results away and put the repository's id in the field, so looking at another one meant
+  typing the search again. Now the results stay: "Back to the results" returns to the same list, the field
+  still holding the search, on the web UI and on Android, as the iPhone app already did. And once a model is
+  on the device, Get another model, the Hugging Face field, comes first on Models, above Your models, instead
+  of after the list and the suggestions; the direct link and the file import stay at the bottom. On every UI
+  ([screens.md](docs/screens.md)).
+
 ## [0.52.0] - 2026-12-04
 
 ### Added
@@ -79,13 +94,6 @@ Semantic Versioning.
   byte-identity gate yet. On an iPhone, Metal goes back to one command buffer per graph.
 
 ### Fixed
-
-- **The composer keeps the height of the message just sent.** The field's growth was measured in a
-  render effect, before Svelte wrote a bound value into the field: clearing the text on Send (or on
-  Choose) measured the message that was still there and kept its height, and a refused message coming
-  back collapsed the field to one line. The measurement now waits for the field to hold the new text,
-  so it shrinks to one line on Send and stays tall when a refused message is restored. A window
-  resize re-applies the cap in the same place.
 
 - **A greedy request that leaves out the penalties drafts again** (#762). Since 0.51.0 a request's
   sampling turned speculation off when it could choose a token other than the model's argmax, and a

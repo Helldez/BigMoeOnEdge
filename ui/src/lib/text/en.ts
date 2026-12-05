@@ -683,6 +683,7 @@ export const en = {
   'hf.token.label': 'Hugging Face access token',
   'hf.noMatch': 'No repository with gguf files matches',
   'hf.found': 'Repositories found',
+  'hf.back': 'Back to the results',
   'hf.hit.stats': '{downloads} downloads · {likes} likes',
   'hf.hit.updated': 'updated {date}',
   'hf.gated': 'gated',

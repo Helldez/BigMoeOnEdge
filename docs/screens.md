@@ -244,7 +244,9 @@ questions to try, each sent with one click.
 ## Models
 
 What it is: what is on this device, how to get a model onto it, and which one is loaded. One
-list, a guided way to add to it, and nothing else.
+list, a guided way to add to it, and nothing else. Once a model is on the device, the way to add
+one (Get another model, the Hugging Face field) comes first, above the list: finding a model is
+what a person opens this screen for.
 
 - **Your models: one list.** What the server lists (`GET /api/models`): the models on the device
   (`local`) and the catalog's entries, merged by file, so a model the catalog downloaded is one row,
@@ -283,6 +285,8 @@ list, a guided way to add to it, and nothing else.
   URL, in one field, and the steps shown as such, the current one marked (`docs/server-api.md`,
   "Models"). Find: a name searches the site and the repositories found are offered, the most
   downloaded first, a gated one marked, with the date it last changed; a repository is listed.
+  Opening a result keeps the search: "Back to the results" returns to the same list, with the
+  field still holding what was searched, so another repository is one tap away.
   Pick: every gguf it holds, split sets as one model, with quantisation, size and whether every
   shard is there, and the files whose names suggest a projector or a draft head folded apart after
   the models. Check: the model's header read through a range request before any download, and the
