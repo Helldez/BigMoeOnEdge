@@ -1256,6 +1256,13 @@ the air being counted is real spare capacity rather than an accounting figure, a
 multiplier is still policy. The same measurement is what stops the budget being read as a floor
 on a compressing machine, which is why the two were one piece of work rather than two.
 
+The multiplier is a fifth. It was 1.0, "leave as much as you take", and a bar that grows with the
+model is the wrong shape for a risk that grows with what the rest of the machine may take back: a
+model that fits with almost nothing beside it is the case, and a fifth of it beyond the margin
+already separates that case, while 1.0 streamed any model holding more than half of what the process
+may hold: a 21 GB model on a 31 GB Linux laptop streamed with an expert cache nearly as large as its
+experts ([field-reports.md](field-reports.md)).
+
 ## What is not probed yet
 
 - **A machine with a device to try it on.** The bandwidth probe runs on every backend that
