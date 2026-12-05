@@ -29,6 +29,7 @@ import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.data.Better
 import io.bigmoeonedge.app.data.ConfigGlossary
 import io.bigmoeonedge.app.data.Csv
+import io.bigmoeonedge.app.data.EngineLog
 import io.bigmoeonedge.app.data.PreambleFacts
 import io.bigmoeonedge.app.data.MetricFields
 import io.bigmoeonedge.app.data.fmt
@@ -174,6 +175,21 @@ private fun RecordSwitch() {
             "Write a per-token CSV for each model loaded from now on, to compare runs or attach to a report.",
             on,
         ) { v -> on = v; AppPrefs.setMetricsCsv(context, v) }
+        // The engine's log is kept whether or not Record is on: it is what a report of a model that
+        // never loaded can carry, since no CSV exists before a model has loaded.
+        val logs = remember { EngineLog.files(context) }
+        if (logs.isNotEmpty()) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Engine log", fontSize = 15.sp)
+                    Text(
+                        "What the engine said during this start and the one before, to attach to a report.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(shape = Corner, onClick = { EngineLog.share(context) }) { Text("Share") }
+            }
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the FileProvider may hand out: the metrics CSVs, under the app's own external files dir,
+<!-- What the FileProvider may hand out: the metrics CSVs and the engine's log, under the app's own external files dir,
      and the cache folder the camera app writes a photo for the chat into. Deliberately not the
      parent of either (which also holds downloaded multi-GB models) — a share sheet or a camera has
      no business being able to reach those. -->
@@ -7,6 +7,9 @@
     <external-files-path
         name="metrics"
         path="metrics/" />
+    <external-files-path
+        name="logs"
+        path="logs/" />
     <cache-path
         name="camera"
         path="camera/" />

@@ -309,6 +309,14 @@ bool file_mapped_regions(const char * basename, std::vector<MappedRegion> & out)
 // size the expert cache to the device (--cache-mb auto); the budget is fixed for the run thereafter.
 uint64_t mem_available_bytes();
 
+// How much more memory this process may still COMMIT, in bytes, where the system refuses an
+// allocation it could not back (a commit limit: RAM plus the page files), 0 where it does not.
+// Where it does, an allocation fails when it is made, however much physical memory is free: on a
+// 32 GB laptop with 16.8 GB available an ordinary 1.15 GB allocation failed (#759). Device memory
+// may count against it too (a driver that keeps a backing store for every device allocation), which
+// is a fact measured where it is used, not assumed here.
+uint64_t mem_commit_left_bytes();
+
 // What a memory control group still lets this process take, in bytes: the tightest of its group
 // and every ancestor it can see, each as the limit less what the group holds, plus the group's own
 // file pages (active and inactive, as MemAvailable counts them), which the kernel drops before it

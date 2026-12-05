@@ -16,6 +16,35 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
+
+**Seen on** 0.50.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a 10 GB model
+with `--auto` at a 128K context. The load takes about 100 s, ends with about 500 MiB of system
+memory free, and the first request fails inside the CUDA backend.
+
+**How to recognise it.** The log says `expert host buffer: ... copied into Vulkan_Host` although
+the run computes on `CUDA0` (`ggml_vulkan: Failed to allocate pinned memory` just above), then
+`cudaMalloc failed: out of memory` for the device cache with several GB of the card free, then
+dozens of `the ... MiB device expert cache did not fit beside the context`, the later ones after
+`failed to allocate CUDA_Host buffer`.
+
+**Cause.** Three, the first two confirmed in the code:
+- The plan named the card's Vulkan view for the experts' host copy (the slower of the card's two
+  backends), which llama.cpp does not run; its pinned allocation failed and the 9.7 GB copy was made
+  in ordinary memory.
+- A context the host refused was retried with a smaller device cache, which frees nothing on the
+  host: 40 retries down to a 1 MiB cache.
+- Windows refuses an allocation it cannot commit (RAM plus the page files) however much memory is
+  free, and the copy was checked against the free memory only. Reports from others say that on
+  Windows device memory counts against the commit limit too; on the reporter's machine this is not
+  yet confirmed.
+
+**Fix.** In the release after 0.51.2: the plan sees each card once, so the copy goes to the card that computes; it is made only where it
+leaves the commit limit room for the device cache and the run, and a refusal of the host's lets go
+of the copy and narrows the graph instead of shrinking the cache. Waiting for the reporter's run.
+
+**Workaround.** A shorter context, or a larger page file.
+
 ### The CUDA pack extracted beside `bmoe-cli`: the card is never used
 
 **Seen on** 0.40.2, Linux, the release archives used by hand: a 12 GB card, 128 GB of RAM, a model
@@ -91,6 +120,54 @@ limit case is not addressed yet: the plan's margin is what covers what a backend
 lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
+
+### Linux: the expert cache never grows, and every answer re-reads the experts from the drive (#837)
+
+- **Seen on** 0.52.0, a Linux desktop with 48 GB of RAM and a 12 GB card, Qwen4-35B-A3B UD-Q5_K_XL
+  (40.2 GiB in two files) with `--auto --mtp`: 4.0-4.5 tok/s, where llama.cpp decodes the same file at ~27.
+- **How to recognise it.** The process's `RssFile` stays near the model's size after load (33.8 GB here),
+  its `RssAnon` stops far below the planned cache (6-7 GB of 19.5), the drive reads at hundreds of MB/s
+  through every answer, and the `decode cost` line names a cache smaller than the one `expert streaming
+  ON` opened with.
+- **Cause.** Confirmed in the code and in the reporter's load log. The model is smaller than the RAM, so
+  llama.cpp reads it ahead at load (the size check of [seam.md](seam.md) §3d compares with the whole RAM on
+  Linux), and on Linux that read maps every page into the process (`MAP_POPULATE`). The mapping stays for
+  the run (here the MTP head, the Engram table left mapped and the card's layers each keep it), and the
+  page-cache advice the load gives afterwards cannot drop pages that are mapped. The experts were then in
+  memory twice, and the kernel, short of memory, dropped the copy it may drop: the cache.
+- **Fixed in** the next release: once the streamer has taken the experts over, their pages leave the
+  mapping (`expert pages: N MiB of the model's mapping handed back`).
+- **Workaround.** None tested.
+
+### Windows: an uncapped `--auto` stops before the first token, memory used up (#817)
+
+- **Seen on** 0.51.2 and 0.52.0, Windows (an ARM laptop and an x86 laptop, 15-16 GB), streaming
+  with the expert cache in host memory.
+- **How to recognise it.** Available memory falls to almost nothing during the first prompt and no
+  token comes; `phase=session-ready` in the log reports less memory free than the
+  `expert streaming ON ... cache=` budget. A run with `--cache-ceil-mb` finishes.
+- **Cause.** On Windows the expert cache is ordinary memory the system cannot drop (#528 leaves the
+  offer off there). The plan sized it from what was free before the open, which then took 1.5 to
+  2.1 GB more than it priced, so the first prompt filled the cache past free memory before the
+  decode-time brake could act.
+- **Fixed in** the next release: once the session is open, the cache is fitted to what is free less
+  a margin, on every platform (`cache fit` in the log). Why the open costs more than the plan
+  prices is still open.
+- **Workaround.** `--cache-ceil-mb` at what `phase=session-ready` reports free, less ~300 MiB.
+
+### Android, Snapdragon NPU: every load ends with exit 134 when the KV cache is `q4_0` (#831, #829)
+
+- **Seen on** 0.50.1 to 0.52.1, Android phones with a Snapdragon NPU, KV cache type `q4_0` (Settings,
+  Quality trades), any model, with devices `auto` or `cpu`.
+- **How to recognise it.** The load stops at Placement; the app says "The engine stopped unexpectedly
+  (exit 134)". The server's log ends with `pre-allocated tensor (cache_k_l… (view)) in a buffer (HTP0)
+  that cannot run the operation (SET_ROWS)`.
+- **Cause.** Confirmed on a phone and in the code: the plan's capacity fitter places the KV cache with
+  its layers, on the NPU, whose backend writes cache rows in F32, F16 and Q8_0 only. With devices `cpu`
+  the fitter was handed no list, which llama.cpp reads as every device.
+- **Fixed in** 0.52.2: a run on the cores is fitted on the cores, and a device that cannot write the
+  cache's type keeps the cache on the host, in the plan and in the run.
+- **Workaround.** Keep the KV cache type at the default `q8_0`.
 
 ### Qwen4-35B-A3B fails as soon as its download starts: 404 (#826)
 
