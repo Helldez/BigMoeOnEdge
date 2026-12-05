@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.system.Os
 import android.util.Log
 import io.bigmoeonedge.app.data.AppPrefs
+import io.bigmoeonedge.app.data.EngineLog
 import io.bigmoeonedge.app.data.ModelManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +100,7 @@ class ServerProcess(private val ctx: Context) {
         val p = pb.start()
         process = p
         errTail.setLength(0)
+        val log = EngineLog.open(ctx)
         thread(name = "bmoe-server-err") {
             try {
                 BufferedReader(InputStreamReader(p.errorStream)).forEachLine { line ->
@@ -106,10 +108,12 @@ class ServerProcess(private val ctx: Context) {
                         errTail.append(line).append('\n')
                         if (errTail.length > 6000) errTail.delete(0, errTail.length - 4000)
                     }
+                    log?.let { w -> runCatching { w.write(line); w.write("\n"); w.flush() } }
                 }
             } catch (_: Throwable) {
                 // the stream closes with the process
             }
+            runCatching { log?.close() }
         }
         // The port, once the server has bound it: before its slow start-up (the compute backends),
         // so the app connects and waits in the listen queue rather than guess. Given up when the

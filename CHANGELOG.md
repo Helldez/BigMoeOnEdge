@@ -86,6 +86,12 @@ Semantic Versioning.
   A load that times the copy's side and makes no copy no longer records the mapping's rate as the
   copy's.
 
+- **The Android app keeps the engine's log, so a model that never loads can still be reported.** The app held
+  only the server's last lines in memory, to show when it exits, and the metrics CSV is written once a model
+  has loaded: a phone that rebooted while loading a model (#830) left nothing to attach. Every line the
+  server writes is now also kept in a file, with the previous start's beside it, and Metrics has a **Share**
+  for both.
+
 ## [0.52.1] - 2026-12-05
 
 ### Fixed
