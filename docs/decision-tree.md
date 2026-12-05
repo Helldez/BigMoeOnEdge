@@ -1073,8 +1073,8 @@ flowchart TD
   10% when it compresses, 4% when it swaps, 20% when it kills, 15% otherwise, and never under
   256 MiB.
 - A whole-room pass (`plan.held-whole`) is Fits.
-- Fits, but reclaim is cheap (compress, refault) and the air left is under what the model holds →
-  demoted to ExpertsStream or DenseOversized.
+- Fits, but reclaim is cheap (compress, refault) and the air left is under a fifth of what the model
+  holds (`fits_air_ratio`) → demoted to ExpertsStream or DenseOversized.
 
 #### `plan.placement` — Apply the fitter's placement
 - parent: —
