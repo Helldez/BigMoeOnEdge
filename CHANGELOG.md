@@ -33,6 +33,13 @@ Semantic Versioning.
 
 ### Fixed
 
+- **The composer keeps the height of the message just sent.** The field's growth was measured in a
+  render effect, before Svelte wrote a bound value into the field: clearing the text on Send (or on
+  Choose) measured the message that was still there and kept its height, and a refused message coming
+  back collapsed the field to one line. The measurement now waits for the field to hold the new text,
+  so it shrinks to one line on Send and stays tall when a refused message is restored. A window
+  resize re-applies the cap in the same place.
+
 - **A greedy request that leaves out the penalties drafts again** (#762). Since 0.51.0 a request's
   sampling turned speculation off when it could choose a token other than the model's argmax, and a
   penalty the request did not send was read as set: an empty field compared with its neutral value
