@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **Hugging Face search keeps its results, and sits at the top of Models.** Opening a repository from a
+  search threw the results away and put the repository's id in the field, so looking at another one meant
+  typing the search again. Now the results stay: "Back to the results" returns to the same list, the field
+  still holding the search, on the web UI and on Android, as the iPhone app already did. And once a model is
+  on the device, Get another model, the Hugging Face field, comes first on Models, above Your models, instead
+  of after the list and the suggestions; the direct link and the file import stay at the bottom. On every UI
+  ([screens.md](docs/screens.md)).
+
 ## [0.52.0] - 2026-12-04
 
 ### Added

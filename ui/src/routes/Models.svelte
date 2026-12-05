@@ -333,6 +333,10 @@
       </details>
     </section>
   {:else}
+    <!-- Finding a model is what a person comes here for once they have one: first, above the list. -->
+    <h2>{t('models.another')}</h2>
+    <HuggingFace onAdded={added} />
+
     <h2>{t('models.yours')}</h2>
     <ul class="rows" aria-label={t('models.yours')}>
       {#each yours as r (r.key)}{@render row(r)}{/each}
@@ -365,8 +369,6 @@
       </ul>
     {/if}
 
-    <h2>{t('models.another')}</h2>
-    <HuggingFace onAdded={added} />
     <details class="card more">
       <summary>{t('models.anyLink')}</summary>
       <UrlImport onAdded={added} />
