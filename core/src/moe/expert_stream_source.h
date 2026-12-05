@@ -164,9 +164,7 @@ public:
     double cache_lost_frac(int n);
     // The budget a brake may not go under: one token's worst-case cycle (set_pin_floor).
     size_t cache_floor() const { return pin_floor_; }
-    // Whether the kernel may drop this cache's entries under pressure (MoeStreamConfig::cache_discard
-    // where the platform offers it), and the bytes it holds now.
-    bool cache_discardable() const { return disc_.enabled(); }
+    // The bytes the cache holds now.
     size_t cache_resident() const { return cresident_; }
 
     // The cliff from cache-sizing.md, computed at init from model shape alone: the bytes one

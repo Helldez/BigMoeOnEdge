@@ -233,7 +233,7 @@ after the kernel has been quiet, and each brake doubles how long it waits ([cach
 16 GB Mac a brake that set the halved budget as the new one held Gemma-4-26B at 0.8 GB of cache and 10.9 tok/s for the
 rest of a ten-turn chat.
 
-## A cache the system cannot drop is fitted to what is free at open
+## The cache is fitted to what is free at open
 
 Where the cache cannot be offered (Windows, where `OfferVirtualMemory` measured slower than an
 ordinary cache, so `vm_discard_supported()` is false), nothing takes it back under pressure, and the
@@ -243,10 +243,13 @@ the open took 1.5 to 2.1 GB more than it priced on every load with a host cache 
 #817, an x86 laptop with 8.2 GB free), so an uncapped `--auto` used the last of the RAM in the
 first prompt and never reached a token.
 
-So once the session is open, before any prompt, a cache that cannot be dropped keeps at most what it
-holds plus what is free less the plan's minimum margin (256 MiB), never under its floor
-(`CacheBrake::fitted`, `open.cache-fit` in [decision-tree.md](decision-tree.md)). The log says
-`cache fit: ... cache X -> Y MiB`. A discardable cache is untouched. On the x86 laptop the fitted
+So once the session is open, before any prompt, the cache keeps at most what it holds plus what is
+free less the plan's minimum margin (256 MiB), never under its floor (`CacheBrake::fitted`,
+`open.cache-fit` in [decision-tree.md](decision-tree.md)). The log says `cache fit: ... cache X -> Y
+MiB`. This holds for a cache the kernel may drop too: dropping it is the kernel's answer once the
+system is already under pressure, and what a system does on the way there (a stall, a reclaim storm,
+a system process killed) differs from one to the next. Where the open priced right nothing moves: on a
+16 GB Mac, Qwen4-35B-A3B and Qwen3.6-35B-A3B under `--auto` fitted nothing on any load. On the x86 laptop the fitted
 run decoded at the speed of the same cache set by hand (3.46 against 3.23 tok/s, 70.8% hits each).
 `--no-cache-brake` turns this off with the brake.
 

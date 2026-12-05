@@ -3381,19 +3381,21 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     return self;
 }
 
-// A cache the system cannot drop must fit in what is free once the session is open (CacheBrake::
-// fitted): the first prompt fills it before any decoded token exists for the brake to read.
+// The cache must fit in what is free once the session is open (CacheBrake::fitted): the first prompt
+// fills it before any decoded token exists for the brake to read. This holds whether or not the
+// kernel may drop the cache's entries: dropping them under pressure is the kernel's last resort, and
+// how a system behaves on the way there (a stall, a reclaim storm, a killed system process) is not
+// something the engine can count on (#817, #830).
 void Session::Impl::fit_cache_to_free(const MoeStreamConfig & moe) {
     // dt:open.cache-fit
-    if (!moe.enabled || !moe.cache_brake || source.cache_discardable() || source.cache_budget() == 0) return;
+    if (!moe.enabled || !moe.cache_brake || source.cache_budget() == 0) return;
     const size_t budget = source.cache_budget();
     const size_t next = CacheBrake::fitted(budget, source.cache_resident(), pio::mem_available_bytes(),
                                            PlannerPolicy{}.margin_min_bytes, source.cache_floor());
     if (next >= budget) return;
     source.set_cache_budget(next);
     log_printf(LogLevel::Info,
-               "cache fit: this cache is ordinary memory the system cannot drop, and %zu MiB of it would not fit in "
-               "what is free now; cache %zu -> %zu MiB",
+               "cache fit: %zu MiB of the cache would not fit in what is free now; cache %zu -> %zu MiB",
                (budget - next) >> 20, budget >> 20, next >> 20);
 }
 

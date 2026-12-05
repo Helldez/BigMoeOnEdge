@@ -103,8 +103,8 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
   offer off there). The plan sized it from what was free before the open, which then took 1.5 to
   2.1 GB more than it priced, so the first prompt filled the cache past free memory before the
   decode-time brake could act.
-- **Fixed in** the next release: once the session is open, a cache that cannot be dropped is fitted
-  to what is free less a margin (`cache fit` in the log). Why the open costs more than the plan
+- **Fixed in** the next release: once the session is open, the cache is fitted to what is free less
+  a margin, on every platform (`cache fit` in the log). Why the open costs more than the plan
   prices is still open.
 - **Workaround.** `--cache-ceil-mb` at what `phase=session-ready` reports free, less ~300 MiB.
 
