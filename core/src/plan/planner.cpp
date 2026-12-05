@@ -5965,6 +5965,24 @@ void cap_failed_width(Plan & p, const ModelProfile & model, const PlanRequest & 
 
 } // namespace
 
+void one_trial_a_load(KnobTrialConfig & t) {
+    bool timed = false;
+    for (int * side : {&t.device_tier, &t.width_side, &t.shared_device_side, &t.spec_side, &t.staging_side}) {
+        if (*side < 0) continue;
+        if (timed) *side = -1;
+        timed = true;
+    }
+}
+
+void one_trial_a_load(RunConfig & c) {
+    one_trial_a_load(c.trial);
+    if (c.fallback) {
+        RunConfig f = *c.fallback;
+        one_trial_a_load(f);
+        c.fallback = std::make_shared<const RunConfig>(std::move(f));
+    }
+}
+
 Plan plan_run(const RunConfig & base,
               const HardwareProfile & hw,
               const ModelProfile & model,
@@ -5973,11 +5991,9 @@ Plan plan_run(const RunConfig & base,
               const PlannerPolicy & pol) {
     Plan p = plan_run_placed(base, hw, model, projected, req, pol);
     cap_failed_width(p, model, req);
-    // A rule after the staging one may have started a trial of its own: one side is timed per load, and
-    // the copy's then waits for a load that times nothing else.
-    KnobTrialConfig & t = p.config.trial;
-    if (t.staging_side >= 0 && (t.device_tier >= 0 || t.width_side >= 0 || t.shared_device_side >= 0))
-        t.staging_side = -1;
+    // A rule after the staging one may have started a trial of its own: settled before the draft's rule,
+    // which arms its side only on a configuration validate() accepts, and again on what is handed over.
+    one_trial_a_load(p.config);
     choose_cache_warm(p, hw, model, req, pol);
     choose_spec(p, base, hw, model, projected, req, pol);
     // dt:plan.staging.drafting
@@ -5986,6 +6002,7 @@ Plan plan_run(const RunConfig & base,
     // never close. The load serves the side the copy's rule chose and times nothing for it.
     if (p.config.spec.enabled()) p.config.trial.staging_side = -1;
     choose_record_unstreamed(p, model, req);
+    one_trial_a_load(p.config);
     return p;
 }
 

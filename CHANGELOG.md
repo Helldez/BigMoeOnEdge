@@ -4,9 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [0.52.1] - 2026-12-04
+## [0.52.1] - 2026-12-05
 
 ### Fixed
+
+- **The catalog's Qwen4-35B-A3B download works again.** It failed at once with a 404: hours after 0.52.0
+  shipped, `ggml-org` renamed the repository the catalog named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and
+  published a new, split conversion under the old name, which does not hold the commit the catalog pins. The
+  catalog now names the same commit in the renamed repository: the same file, size and SHA-256
+  ([field-reports.md](docs/field-reports.md)). (#826)
+
+- **A model held whole on its devices keeps what `--auto` measured on it.** A load that measured the decode's
+  own cost (#540) wrote the layer count it ran at, which is -1, every layer, where the plan holds the model
+  whole on a card; the next load refused the whole record as out of range and planned as on a first load. So
+  on such a card every other load started the measurements over: on a rented 24 GB card Qwen4-35B-A3B
+  offered its MTP head alternated draft, no draft, draft for five loads, and the same refusal shows in the
+  logs of Qwen3.6-35B there. Every-layer counts are now read back. Since 0.41.0. (#821)
 
 - **`--auto` weighs an MTP head kept in a file of its own.** A model whose file ships without its MTP head
   (Qwen4-35B-A3B's head is a separate GGUF) could be planned with its head only by pinning the draft
@@ -19,18 +32,17 @@ Semantic Versioning.
   drafts accepted): where a load measures it slower, the plan leaves it off
   ([mtp.md](docs/mtp.md#a-head-in-a-file-of-its-own---mtp-head)). (#819)
 
-- **A model held whole on its devices keeps what `--auto` measured on it.** A load that measured the decode's
-  own cost (#540) wrote the layer count it ran at, which is -1, every layer, where the plan holds the model
-  whole on a card; the next load refused the whole record as out of range and planned as on a first load. So
-  on such a card every other load started the measurements over: on a rented 24 GB card Qwen4-35B-A3B
-  offered its MTP head alternated draft, no draft, draft for five loads, and the same refusal shows in the
-  logs of Qwen3.6-35B there. Every-layer counts are now read back. Since 0.41.0. (#821)
-
-- **The catalog's Qwen4-35B-A3B download works again.** It failed at once with a 404: hours after 0.52.0
-  shipped, `ggml-org` renamed the repository the catalog named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and
-  published a new, split conversion under the old name, which does not hold the commit the catalog pins. The
-  catalog now names the same commit in the renamed repository: the same file, size and SHA-256
-  ([field-reports.md](docs/field-reports.md)). (#826)
+- **A model `--auto` planned on an earlier load's measurements opens again.** Each decision fixed across
+  loads (the device tier, the graph width, a shared-memory device, a draft, the experts' copy) times one
+  side a load, and `validate()` refuses two at once. Where the plan narrowed the graph, the `--auto`
+  sequence placed it again at that width and carried the first plan's width trial over the second plan,
+  which had armed the copy's: the load was refused at its config check (`--trial-expert-host-buffer and
+  ... one at a time`) before it timed anything, so it recorded nothing, and every later load was given the
+  same two. Since 0.51, on every front-end, from the second load of a model on a card too small for its
+  widest graph. What a plan hands a load is now settled once, its fallback too (`one_trial_a_load`): the
+  side armed first in `validate()`'s order is timed and every later one waits for a load that times
+  nothing before it. A test plans every state those decisions can be in, through the sequence that plans
+  again, and requires every load to open.
 
 - **A plan that drafts no longer keeps the experts' copy trial open forever.** The draft is decided after
   the rule that times the experts' host copy against the mapping, and a load that drafts keeps no rate

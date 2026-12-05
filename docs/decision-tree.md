@@ -785,9 +785,12 @@ flowchart TD
 - condition: `if (!req.is_pinned("ubatch") && placement.fitted && !placement.shared_memory_placement &&`
 - The first plan narrowed the graph below the width the fitter placed. The fitter is asked again at
   that width, since a narrower graph frees device memory.
-- fitted → `plan_run` again on that placement. The first plan's `ubatch` decision and its width
-  trial are carried over.
+- fitted → `plan_run` again on that placement. The first plan's `ubatch` decision is carried over,
+  and so is its width trial unless the second plan armed the device tier's, the shared-memory
+  device's or the draft's side; the experts' copy's side yields to it.
 - not fitted → the first plan stands.
+- Either way the plan handed to the load times one side (`one_trial_a_load`, in validate()'s order:
+  device tier, graph width, shared-memory device, draft, the experts' copy), its fallback too.
 
 #### `plan.layout.whole` — Narrow the graph until the whole model fits the device
 - parent: —
@@ -1089,7 +1092,8 @@ flowchart TD
 - Both sides timed by loads (`staging_tps`, `no_staging_tps`) → the faster serves, whatever the
   probe reads.
 - One side timed → this load serves the other, with `trial.staging_side` set, unless another side is
-  being timed or the load drafts (`spec.enabled()`), which then serves the timed side again.
+  being timed or the load drafts (`spec.enabled()`), which then serves the timed side again. A side
+  another stage arms later on the same load wins over it (`one_trial_a_load`): the copy's waits.
 - Nothing timed → the copy (`expert_host_buffer = <device>`), unless the mapping uploaded 10% faster;
   the load times its side, unless another side is being timed or it drafts.
 

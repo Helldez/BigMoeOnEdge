@@ -201,6 +201,36 @@ static const Decision * find(const Plan & p, const char * knob) {
 int main() {
     const ModelProfile model = moe_model();
 
+    // One trial a load: the experts' copy armed by one plan and the width's restored from another (the
+    // narrowed re-plan in probe_and_plan) failed every load after the first at validate(). Sides are
+    // kept in validate()'s order, and a lone side stays.
+    {
+        RunConfig c;
+        c.model_path = "model.gguf";
+        c.moe.enabled = true;
+        c.moe.device_cache_mb = 3307;
+        c.trial.staging_side = 0;
+        check(validate(c).ok, "one trial: a lone copy trial is valid", validate(c).error);
+        one_trial_a_load(c.trial);
+        check(c.trial.staging_side == 0, "one trial: a lone copy trial stays");
+        c.trial.width_side = 1;
+        c.trial.width_narrow = 512;
+        check(!validate(c).ok, "one trial: the copy's and the width's together are refused");
+        one_trial_a_load(c.trial);
+        check(c.trial.staging_side == -1 && c.trial.width_side == 1, "one trial: the copy yields to the width's");
+        check(validate(c).ok, "one trial: what is left opens", validate(c).error);
+        for (int which = 0; which < 3; ++which) {
+            KnobTrialConfig t;
+            t.staging_side = 1;
+            if (which == 0) t.device_tier = 1;
+            if (which == 1) t.shared_device_side = 1;
+            if (which == 2) t.spec_side = 0;
+            one_trial_a_load(t);
+            check(t.staging_side == -1, "one trial: the copy yields to the device tier's, the shared device's and "
+                                        "the draft's");
+        }
+    }
+
     // The one rule every decision fixed at load settles by: the side in force holds inside the margin,
     // a failed side never takes over, a failed side in force gives way, and where both failed the side
     // in force stands.
@@ -5087,6 +5117,92 @@ int main() {
                           validate(second.config).ok,
                       "expert host buffer, the copy timed: the mapping served and timed",
                       validate(second.config).error);
+                // Every state the decisions timed across loads can be in, on every path a plan is handed
+                // over by (one plan, and the --auto sequence that plans again): each load opens, so
+                // it times at most one side, and so does the configuration it falls back to.
+                {
+                    int plans = 0, bad = 0, narrowed = 0;
+                    std::string first_bad;
+                    // The probed placement as wide as a long context's graph, the fitter's answers at
+                    // every narrower width kept with the facts (no fitter runs here): a plan that narrows
+                    // the graph is placed again at its width, as --auto does.
+                    RunConfig long_ctx = base_cfg();
+                    long_ctx.n_ctx = 16384;
+                    const auto wide_at = [&](uint64_t per_token, bool head_on_host) {
+                        Placement w = half;
+                        // The output head left on the host: the devices' share then bounds the graph.
+                        if (head_on_host) w.n_gpu_layers = (int32_t) model.n_layer;
+                        w.compute_width = 8192;
+                        w.device_compute_per_token = per_token;
+                        w.device_compute_bytes = (uint64_t) w.compute_width * per_token;
+                        w.host_compute_per_token = per_token / 2;
+                        w.raw_host_compute_bytes = (uint64_t) w.compute_width * w.host_compute_per_token;
+                        return w;
+                    };
+                    const auto opens = [&](const RunConfig & c) {
+                        const ValidationResult v = validate(c);
+                        if (!v.ok) return v.error;
+                        if (c.fallback) {
+                            const ValidationResult f = validate(*c.fallback);
+                            if (!f.ok) return "fallback: " + f.error;
+                        }
+                        return std::string();
+                    };
+                    for (int tier = 0; tier < 3; ++tier)
+                        for (int copy = 0; copy < 4; ++copy)
+                            for (int width = 0; width < 3; ++width)
+                                for (int head = 0; head < 2; ++head)
+                                    for (int measure = 0; measure < 2; ++measure)
+                                        for (double probe : {5.0, 25.0, 48.0})
+                                            for (uint64_t per_token : {64 * KiB, 1 * MiB, 3 * MiB})
+                                                for (bool head_on_host : {false, true}) {
+                                                    const Placement wide = wide_at(per_token, head_on_host);
+                                                    HardwareProfile h = hb;
+                                                    h.devices[0].upload_host_buffer_gibs = probe;
+                                                    ModelProfile m2 = model;
+                                                    m2.has_mtp = head == 1;
+                                                    m2.knobs.device_cache_tps = tier >= 1 ? 50.0 : 0.0;
+                                                    m2.knobs.no_device_cache_tps = tier == 2 ? 20.0 : 0.0;
+                                                    m2.knobs.staging_tps = copy & 1 ? 66.0 : 0.0;
+                                                    m2.knobs.no_staging_tps = copy & 2 ? 44.0 : 0.0;
+                                                    m2.knobs.width_narrow =
+                                                        width ? 2048 : 0; // the devices' share width here
+                                                    m2.knobs.wide_decode_tps = width == 1 ? 50.0 : 0.0;
+                                                    m2.knobs.narrow_decode_tps = width == 2 ? 52.0 : 0.0;
+                                                    PlanRequest r;
+                                                    r.measure_knobs = measure == 1;
+                                                    AutoPlan facts;
+                                                    facts.hw = h;
+                                                    facts.model = m2;
+                                                    facts.placement = wide;
+                                                    for (uint32_t w = wide.compute_width / 2; w >= 64; w /= 2) {
+                                                        AutoPlan::FitKey k;
+                                                        k.width = w;
+                                                        k.n_ctx = (uint32_t) long_ctx.n_ctx;
+                                                        k.type_k = long_ctx.cache_type_k;
+                                                        k.type_v = long_ctx.cache_type_v;
+                                                        facts.placement_at_width[k] = wide.at_width(w);
+                                                    }
+                                                    for (const Plan & q : {plan_run(base_cfg(), h, m2, half, r,
+                                                                                    PlannerPolicy::defaults()),
+                                                                           replan(facts, long_ctx, r, m2.knobs)}) {
+                                                        ++plans;
+                                                        if (q.config.n_ubatch > 0 && q.config.n_ubatch < 8192)
+                                                            ++narrowed;
+                                                        const std::string why = opens(q.config);
+                                                        if (why.empty()) continue;
+                                                        if (!bad++)
+                                                            first_bad = "tier " + std::to_string(tier) + ", copy " +
+                                                                        std::to_string(copy) + ", width " +
+                                                                        std::to_string(width) + ", head " +
+                                                                        std::to_string(head) + ": " + why;
+                                                    }
+                                                }
+                    check(bad == 0, "one trial: every load opens, in every state of the decisions timed across loads",
+                          std::to_string(bad) + " of " + std::to_string(plans) + "; " + first_bad);
+                    check(narrowed > 0, "one trial: the sweep reaches plans placed again at a narrower graph",
+                          std::to_string(narrowed) + " of " + std::to_string(plans));
+                }
                 // The flip: both timed, the copy faster, and a noisy probe now reads the mapping far ahead.
                 // The measured win holds and nothing is timed again.
                 const Plan flip = staged_on(5.0, 66.0, 44.0);
