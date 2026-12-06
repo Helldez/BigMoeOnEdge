@@ -522,7 +522,7 @@ int main() {
             RunConfig{}, {{"CPU", "Some Processor 9000", true, "", "CPU"}, {"GPU0", "A card", false, "", "Metal"}});
         check(row_of(named_cpu, "devices").find("\"label\":\"Processor only: Some Processor 9000\"") !=
                       std::string::npos &&
-                  row_of(named_cpu, "devices").find("\"label\":\"Processor and A card \u00b7 Metal\"") !=
+                  row_of(named_cpu, "devices").find("\"label\":\"Processor and A card \xc2\xb7 Metal\"") !=
                       std::string::npos,
               "the processor by its own name alone, as the processor beside a card");
         // One card two backends drive is one entry that lists both, on the first registered unless a
