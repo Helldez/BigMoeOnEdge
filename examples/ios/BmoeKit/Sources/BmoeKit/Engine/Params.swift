@@ -11,6 +11,28 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public struct Choice: Equatable, Sendable, Hashable {
         public let value: String
         public let label: String
+        /// A choice several values stand for (a card two backends drive): each, by its own words. A
+        /// form picks between them beside the choice; `value` is the one it starts on.
+        public var backends: [Backend] = []
+        /// A plan's finding against it, in the server's words: short, and the sentence.
+        public var verdict: String = ""
+        public var verdictWhy: String = ""
+
+        public init(value: String, label: String, backends: [Backend] = [], verdict: String = "", verdictWhy: String = "") {
+            self.value = value
+            self.label = label
+            self.backends = backends
+            self.verdict = verdict
+            self.verdictWhy = verdictWhy
+        }
+
+        /// The values this choice stands for: itself, or each of its backends.
+        public var values: [String] { backends.isEmpty ? [value] : backends.map(\.value) }
+    }
+
+    public struct Backend: Equatable, Sendable, Hashable {
+        public let value: String
+        public let label: String
     }
 
     /// A value that means something other than its number (`0` is off), as the value's text.
@@ -49,6 +71,15 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public let lossy: Bool
     public let choices: [Choice]
     public let defaultValue: JSON
+    /// A choice that also offers "let the plan decide" (`automaticLabel`), first: taking it removes
+    /// the person's value rather than setting one. The machine's devices are such a choice.
+    public let automatic: Bool
+    public let automaticLabel: String
+    /// Several choices may hold at once: a form ticks them and stores their values joined by ',',
+    /// or `emptyValue` (named `emptyLabel`) with none ticked.
+    public let multiple: Bool
+    public let emptyValue: String
+    public let emptyLabel: String
 
     public var id: String { key }
 
@@ -88,9 +119,19 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
         choices = (j["choices"].array ?? []).map {
             let v = $0["value"].display
             let l = $0["label"].string(or: "")
-            return Choice(value: v, label: l.isEmpty ? v : l)
+            let backends = ($0["backends"].array ?? []).map { b -> Backend in
+                let bl = b["label"].string(or: "")
+                return Backend(value: b["value"].display, label: bl.isEmpty ? b["value"].display : bl)
+            }
+            return Choice(value: v, label: l.isEmpty ? v : l, backends: backends,
+                          verdict: $0["verdict"]["badge"].string(or: ""), verdictWhy: $0["verdict"]["why"].string(or: ""))
         }
         defaultValue = j["default"]
+        automatic = j["automatic"].bool(or: false)
+        automaticLabel = j["automatic_label"].string(or: "")
+        multiple = j["multiple"].bool(or: false)
+        emptyValue = j["empty_value"].string(or: "")
+        emptyLabel = j["empty_label"].string(or: "")
     }
 
     public static func parse(_ j: JSON) -> [ParamSpec] { (j.array ?? []).map(ParamSpec.init) }

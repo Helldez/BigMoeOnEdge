@@ -303,6 +303,35 @@ std::string note_label(const std::string & knob) {
 
 } // namespace
 
+std::vector<ParamDevice> param_devices(const HardwareProfile & hw) {
+    std::vector<ParamDevice> out;
+    for (const ComputeDevice & d : hw.devices)
+        if (d.usable != Tri::No) out.push_back({d.name, d.description, d.is_cpu, d.physical_id, d.backend, false});
+    return out;
+}
+
+void name_lanes(json & decisions, const HardwareProfile & hw, const Plan & plan) {
+    const std::vector<ParamChoice> labels = device_labels(param_devices(hw));
+    const auto words = [&](const std::vector<std::string> & names) {
+        std::string s;
+        for (const std::string & n : names) {
+            std::string w = n;
+            for (const ParamChoice & l : labels)
+                if (l.value == n) w = l.label;
+            if (s.find(w) == std::string::npos) s += (s.empty() ? "" : ", ") + w;
+        }
+        return s;
+    };
+    const json lanes = lanes_json(hw, plan);
+    for (json & d : decisions) {
+        const std::string knob = d.value("knob", "");
+        const char * phase = knob == "prefill-device" ? "prompt" : knob == "devices" ? "tokens" : nullptr;
+        if (!phase) continue;
+        for (const json & l : lanes)
+            if (l.value("phase", "") == phase) d["now_text"] = words(l["on"].get<std::vector<std::string>>());
+    }
+}
+
 json plan_view(const HardwareProfile & hw, const Plan & plan) {
     // Decode as the plan priced it, the figures bmoe-cli --auto prints after a run, so a client can
     // set a load's measured figures beside them.

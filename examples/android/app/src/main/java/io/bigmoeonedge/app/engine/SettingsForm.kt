@@ -81,6 +81,57 @@ fun valueSource(userSet: Boolean, decision: PlanDecision?): ValueSource = when {
     else -> ValueSource.DEFAULT
 }
 
+/** The values one choice stands for: itself, or each backend of a card two drive. */
+fun choiceValues(spec: ParamSpec, choice: String): List<String> =
+    spec.choiceBackends[choice]?.map { it.first }?.takeIf { it.isNotEmpty() } ?: listOf(choice)
+
+/** The choice (its value) a value is one of, a card by any of its backends, or null. */
+fun choiceOf(spec: ParamSpec, value: String): String? =
+    spec.choices.map { it.first }.firstOrNull { it == value || value in choiceValues(spec, it) }
+
+/** The values a `multiple` row's value holds, each one of its choices': its names split at ',', every
+ *  choice for `all`, none for its empty value or anything that names no choice ("auto"). Same rule as
+ *  the web UI. */
+fun multiSelected(spec: ParamSpec, value: Any?): List<String> {
+    val text = value?.let { paramValueText(it) } ?: return emptyList()
+    if (text == "all") return spec.choices.map { it.first }
+    return text.split(',').filter { choiceOf(spec, it) != null }
+}
+
+/** What a `multiple` row stores for the ticked values: one per choice, in the row's order, joined by
+ *  ',', or its empty value with none. */
+fun multiValue(spec: ParamSpec, ticked: Collection<String>): String {
+    val chosen = spec.choices.mapNotNull { (c, _) -> choiceValues(spec, c).firstOrNull { it in ticked } }
+    return if (chosen.isEmpty()) spec.emptyValue else chosen.joinToString(",")
+}
+
+/** The ticked values with one choice moved to another of its values (a card to another backend). */
+fun withBackend(spec: ParamSpec, ticked: Collection<String>, choice: String, to: String): List<String> {
+    val mine = choiceValues(spec, choice)
+    return ticked.filter { it !in mine && it != choice } + to
+}
+
+/**
+ * What a row's "Automatic" currently comes to: who the plan says computes it, else the row's own
+ * choice labels for the value in force or the plan's, else the plan's words; empty when nothing says.
+ * Same rule as the web UI.
+ */
+fun automaticNow(spec: ParamSpec, value: Any?, decision: PlanDecision?): String {
+    if (!decision?.nowText.isNullOrEmpty()) return decision!!.nowText
+    fun labelOf(v: String) = choiceOf(spec, v)?.let { c -> spec.choices.firstOrNull { it.first == c }?.second }
+    fun label(v: Any?): String? {
+        val text = v?.let { paramValueText(it) }?.takeIf { it.isNotEmpty() } ?: return null
+        if (spec.multiple) {
+            if (text == spec.emptyValue) return spec.emptyLabel.ifEmpty { null }
+            val names = multiSelected(spec, text)
+            if (names.isEmpty()) return null
+            return names.joinToString(", ") { n -> labelOf(n) ?: n }
+        }
+        return labelOf(text)
+    }
+    return label(value) ?: label(decision?.value) ?: decision?.valueText.orEmpty()
+}
+
 /** True when the plan decided this row and the value in force is not the one it decided. */
 fun differsFromPlan(value: Any?, decision: PlanDecision?): Boolean {
     if (decision == null || !decision.isSet() || value == null) return false

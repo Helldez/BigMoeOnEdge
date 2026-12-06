@@ -1,6 +1,6 @@
 // Schema helpers: everything the settings form knows about parameters comes from here, and all
 // of it is derived from the `GET /api/params` rows. No parameter is named in this module.
-import type { ParamSpec, ParamValue, PlanDecision } from './types';
+import type { ParamChoice, ParamSpec, ParamValue, PlanDecision } from './types';
 
 /** Whether a settings form offers a row: the table says so (`form`); a server too old to say, its basic rows. */
 export function inForm(p: ParamSpec): boolean {
@@ -154,3 +154,71 @@ export function helpParts(help: string): { lead: string; rest: string } {
   return { lead: text, rest: '' };
 }
 
+
+/** The option value a form uses for a row's "Automatic": no value of any row, since taking it sets
+ * none (the person's value is removed and the plan decides). */
+export const AUTOMATIC = '\u0000automatic';
+
+/** What a row with `automatic` shows selected: Automatic until the person sets a value. */
+export function automaticSelection(userSet: boolean, value: ParamValue | undefined): string {
+  return userSet && value !== undefined ? String(value) : AUTOMATIC;
+}
+
+/** The values one choice stands for: itself, or each backend of a card two drive. */
+export function choiceValues(c: ParamChoice): string[] {
+  return c.backends?.length ? c.backends.map((b) => b.value) : [c.value];
+}
+
+/** The choice a value is one of (a card by any of its backends), or undefined. */
+export function choiceOf(spec: ParamSpec, value: ParamValue | undefined): ParamChoice | undefined {
+  if (value === undefined || value === null) return undefined;
+  const v = String(value);
+  return spec.choices?.find((c) => c.value === v || choiceValues(c).includes(v));
+}
+
+/** The values a `multiple` row's value holds, each one of its choices': its names split at ',', every
+ * choice for `all`, none for its `empty_value` or anything that names no choice ("auto"). */
+export function multiSelected(spec: ParamSpec, value: ParamValue | undefined): string[] {
+  if (value === undefined || value === null) return [];
+  const text = String(value);
+  if (text === 'all') return (spec.choices ?? []).map((c) => c.value);
+  return text.split(',').filter((v) => choiceOf(spec, v) !== undefined);
+}
+
+/** What a `multiple` row stores for the ticked values: one per choice, in the row's order, joined by
+ * ',', or its `empty_value` with none. */
+export function multiValue(spec: ParamSpec, ticked: string[]): string {
+  const chosen: string[] = [];
+  for (const c of spec.choices ?? []) {
+    const v = choiceValues(c).find((x) => ticked.includes(x)) ?? (ticked.includes(c.value) ? c.value : undefined);
+    if (v !== undefined) chosen.push(v);
+  }
+  return chosen.length ? chosen.join(',') : (spec.empty_value ?? '');
+}
+
+/** The ticked values with one choice moved to another of its values (a card to another backend). */
+export function withBackend(spec: ParamSpec, ticked: string[], choice: ParamChoice, to: string): string[] {
+  const mine = choiceValues(choice);
+  return [...ticked.filter((v) => !mine.includes(v) && v !== choice.value), to];
+}
+
+/** What Automatic currently comes to: who the plan says computes it (`now_text`), else the row's own
+ * choice labels for the value in force or the plan's, else the plan's words; '' when nothing says. */
+export function automaticNow(
+  spec: ParamSpec,
+  value: ParamValue | undefined,
+  decision: PlanDecision | undefined,
+): string {
+  if (decision?.now_text) return decision.now_text;
+  const label = (v: ParamValue | undefined): string | undefined => {
+    if (v === undefined || v === '') return undefined;
+    if (spec.multiple) {
+      if (spec.empty_value !== undefined && String(v) === spec.empty_value) return spec.empty_label || undefined;
+      const names = multiSelected(spec, v);
+      if (!names.length) return undefined;
+      return names.map((n) => choiceOf(spec, n)?.label ?? n).join(', ');
+    }
+    return choiceOf(spec, v)?.label;
+  };
+  return label(value) ?? label(decision?.value) ?? decision?.value_text ?? '';
+}

@@ -58,6 +58,10 @@ struct ComputeDevice {
     // plan arms a device by.
     std::string name;
     std::string description; //
+    // The registry the device came from, by its own name (ggml_backend_reg_name: "CUDA", "Vulkan",
+    // "Metal", ...): which backend drives it, as the backend declares it. Shown to a person beside
+    // the device, never read by a rule.
+    std::string backend;
     // Which physical device this is, as the backend reports it (ggml_backend_dev_props::device_id:
     // the PCI bus id for a PCI device), empty when the backend does not say. Two backends that
     // drive the same card - CUDA and Vulkan on one NVIDIA board, HIP and Vulkan on one AMD board -

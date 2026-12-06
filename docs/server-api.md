@@ -381,7 +381,7 @@ is being encoded. Always `200`.
 
 The parameter table as a JSON array, exactly `bmoe-cli --describe-params`, except that `default`
 is the server's default (the server turns on streaming, the auto-sized cache and the chat
-template). Each element:
+template) and that the rows of the machine's devices list them (below). Each element:
 
 ```json
 {"key": "cache-mb", "label": "Expert cache", "type": "int", "group": "cache",
@@ -407,8 +407,52 @@ tokens"). A form shows the groups in `group_order` (a
 row's place in the array is not its group's: a group's rows need not be contiguous), each under its
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
 sets with a control of its own (the model file, from the model list), which a settings form shows
-without editing; the field is absent otherwise. The prompt's device and reads are their own group,
-`prefill`.
+without editing; the field is absent otherwise. The prompt's reads are their own group, `prefill`;
+the devices the prompt and the answer run on are `devices` ("Where it runs").
+
+A row whose choices are the machine's own devices (`devices`, "Writing the answer", and
+`prefill-device`, "Reading your message") is sent as `"type": "choice"` with `choices` built from
+the devices this server's backends registered (what each declares; none is opened to list it), and
+with `"automatic": true, "automatic_label": "Automatic"`:
+
+```json
+{"key": "prefill-device", "label": "Reading your message", "type": "choice", "group": "devices",
+ "choices": [{"value": "cpu", "label": "Same as writing the answer"},
+             {"value": "CUDA0", "label": "NVIDIA GeForce RTX 3060 (1)",
+              "backends": [{"value": "CUDA0", "label": "CUDA"}, {"value": "Vulkan0", "label": "Vulkan"}]},
+             {"value": "CUDA1", "label": "NVIDIA GeForce RTX 3060 (2)",
+              "backends": [{"value": "CUDA1", "label": "CUDA"}, {"value": "Vulkan1", "label": "Vulkan"}]}],
+ "automatic": true, "automatic_label": "Automatic", "default": "cpu", "...": "..."}
+```
+
+The choices are the machine's cards, each once, in the words the devices declare (no table of names:
+a device's description from its backend, the backend's own registry name, the processor's brand
+string as ggml reads it). Two backends that drive one card (CUDA and Vulkan on one board) declare the
+same physical id: the card is one choice whose `backends` lists each of them (`value` the device's
+name, `label` its backend's), and whose `value` is the one the plan in force keeps for that card
+(its `device-list`), else the first registered - the one llama.cpp keeps when nothing says
+otherwise. A form shows a small picker beside such a choice, and stores the backend picked. A device
+that declares no physical id (#421) is a choice of its own, its backend's name in its label. A choice
+with one backend names it after its description ("... · CUDA"); cards a person would read alike are
+numbered in registration order ("... (1)", "... (2)"). Where the plan in force found a device
+`refused` or `unusable` (`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the
+plan's own words, for a form to show beside it. `prefill-device` offers `cpu`, "Same as writing the
+answer" (no prompt device: where cards hold layers they read the prompt, otherwise the processor
+does), and each card. `devices` with one card is a list, `cpu` ("Processor only", with the
+processor's own name where it declares one) and that card ("Processor and" its label); with two or
+more it is `"multiple": true` with `"empty_value": "cpu"` and `"empty_label": "Processor only"`, its
+`choices` the cards alone: a form ticks any of them and stores their names joined by `,` in the
+choices' order (every card ticked is every name, not `all`), or `empty_value` with none ticked. `automatic` is not a value: a form shows `automatic_label` first, selected while the
+key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form adds
+what Automatic comes to now: the decision's `now_text` where the plan gives one (below), else the label
+of the choice the plan's decision or the value in force names.
+
+The plan's decisions on these two rows (in `/api/plan` and `/api/config`'s `plan`) carry `now_text`:
+who computes that phase in this plan, the prompt's lane for `prefill-device` and the tokens' lane for
+`devices` (`summary.lanes`), named as the rows name the devices. With no prompt device on a machine
+whose cards hold layers, that is the cards, not the processor.
+`bmoe-cli --describe-params` lists the same rows as the table has them (`devices` with its
+`auto|all|cpu` choices, `prefill-device` as text), without the machine's devices.
 
 ### `GET /api/config`
 
