@@ -26,6 +26,13 @@ Semantic Versioning.
   and the server closed the session. Seen on a 24 GB card with Qwen4-35B-A3B and Qwen3.6-35B-A3B on
   0.51.2, 0.52.0 and 0.52.2, and not on 0.50.1. The warm-up now drops what it decoded from
   both contexts itself, whichever step asked for it ([mtp.md](docs/mtp.md)).
+- **A phone's NPU computes the prefill again.** Since 0.52.0 the Hexagon backend (llama.cpp's Hexagon 2.0)
+  fuses an `rms_norm` into the matmul that reads it and drops the norm's output once no other node of the
+  graph it was handed reads it. The device prefill hands it a layer in parts (the engine stops at each
+  layer's routing), so the expert matmuls after the routing read a norm that was never written. The check
+  before every prefill caught it (the NPU matched the CPU on 0 of 31 positions) and the prompt ran on the
+  CPU, at a tenth of the NPU's rate. The fork's Hexagon backend now keeps an output that a later part of
+  the graph reads, by the use counts the whole graph already carries ([seam.md](docs/seam.md)).
 
 ## [0.52.2] - 2026-12-06
 
@@ -2036,7 +2043,6 @@ Everything in 0.45.1, which stayed a pre-release, and the fix below.
   7-13% because an op of every decoded token went to the DSP, and with Gemma 4 26B-A4B the load never
   finished: the plan armed the NPU wherever there was room (a 4096 context, for one), and the DSP
   never returned from the first layer.
-
 
 ## [0.42.0] - 2026-11-12
 
