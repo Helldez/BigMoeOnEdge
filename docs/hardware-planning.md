@@ -905,7 +905,9 @@ text's perplexity from 32.4 to 711 445 - no next token right in 1070.
 So the session confirms the device on the model before keeping it (`--prefill-verify`, on by
 default). After the load it prefills a fixed text on the host and on the device - 64 tokens, or the
 device's narrowest graph (`--prefill-min-tokens`) where that is wider - and keeps the device only
-if the top next token agrees in at least 90% of 31 positions spread across it. Not all of them: each
+if the top next token agrees in at least 80% of 31 positions spread across it (90% until 0.52.2:
+Hexagon 2.0's NPU, coherent and with the host's answers on long prompts, agreed on 87-94% and was
+refused at random from load to load; a broken device lands far below either). Not all of them: each
 compared position is a row of the output head, the model's largest matrix, and from 32 rows up
 ggml's BLAS backend unpacks it into float32 and keeps that copy - 1940 MiB on a 248k vocabulary, at
 load, which ended the run on a phone. Compared this way, a 16 GB Mac's peak footprint at load fell

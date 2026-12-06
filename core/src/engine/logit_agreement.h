@@ -30,7 +30,7 @@ struct LogitAgreement {
     // The verdict: the candidate picks the reference's next token in nearly every row. The distance
     // figures are logged beside it and do not decide: a near tie that flips moves them little, and a
     // backend that rounds differently moves them without changing an answer.
-    bool matches() const { return rows > 0 && agree() >= (double) PrefillDeviceConfig::verify_min_agree; }
+    bool matches() const { return rows > 0 && agree() >= PrefillDeviceConfig::verify_min_agree; }
 };
 
 } // namespace bmoe::detail

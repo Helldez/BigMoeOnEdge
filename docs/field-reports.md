@@ -133,7 +133,7 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 - **Cause.** Confirmed in the log and the code: a lent cache must sit inside the device's compute buffer,
   and the NPU's backend allocates buffers of at most 512 MiB, so the 2.2 GiB cache was allocated beside a
   compute buffer widened for the lend: about 5 GiB on 2.7 GiB available.
-- **Fixed in** the release after 0.52.2: the plan lends the cache only where it fits in one buffer the
+- **Fixed in** 0.52.3: the plan lends the cache only where it fits in one buffer the
   device allocates. 0.52.2 did not move the cache to the NPU in our runs, but its rule is the same.
 - **Workaround.** Devices `cpu`, or `--no-device-cache-lend`.
 
@@ -145,7 +145,7 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 - **Cause.** Confirmed on a phone (a fusion switched off by the backend's own option brought the
   answers back) and in the code: llama.cpp's Hexagon 2.0 drops a fused-away output that only a later part
   of a split graph reads, and the device prefill splits each layer at its routing.
-- **Fixed in** the release after 0.52.2, by a commit on the fork's Hexagon backend ([seam.md](seam.md)).
+- **Fixed in** 0.52.3, by a commit on the fork's Hexagon backend ([seam.md](seam.md)).
 - **Workaround.** None in the app; the CLI can set `GGML_HEXAGON_OPFUSION` to a mask without bit 262144.
 
 ### Android, Snapdragon NPU: every load ends with exit 134 when the KV cache is `q4_0` (#831, #829)
