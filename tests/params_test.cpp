@@ -479,7 +479,7 @@ int main() {
         // Automatic; without them (the CLI's --describe-params) they read as the table has them.
         check(js.find("\"automatic\"") == std::string::npos, "params_json without devices offers no Automatic");
         const std::vector<ParamDevice> machine = {
-            {"CPU", "The processor", true}, {"GPU0", "A graphics card", false}, {"NPU0", "An NPU", false}};
+            {"CPU", "The processor", true, ""}, {"GPU0", "A graphics card", false, ""}, {"NPU0", "An NPU", false, ""}};
         const std::string dj = params_json(RunConfig{}, machine);
         const size_t at_devices = dj.find("{\"key\":\"devices\"");
         const size_t at_prompt = dj.find("{\"key\":\"prefill-device\"");
@@ -502,20 +502,21 @@ int main() {
                   prompt_row.find("\"multiple\"") == std::string::npos,
               "params_json offers the prompt's devices one at a time, the CPU as the processor");
         // One card: a list, the processor alone or with it.
-        const std::string one = params_json(RunConfig{}, {{"CPU", "The processor", true}, {"GPU0", "A card", false}});
+        const std::string one =
+            params_json(RunConfig{}, {{"CPU", "The processor", true, ""}, {"GPU0", "A card", false, ""}});
         check(one.find("{\"value\":\"GPU0\",\"label\":\"Processor and A card\"}") != std::string::npos &&
                   one.find("{\"value\":\"cpu\",\"label\":\"Processor only\"}") != std::string::npos &&
                   one.find("\"multiple\"") == std::string::npos,
               "with one card, the answer's row is a list");
         // One card two backends drive is one card, by the first registered; two of one model are
         // numbered in that order.
-        const std::string shared = params_json(RunConfig{}, {{"CPU", "The processor", true},
+        const std::string shared = params_json(RunConfig{}, {{"CPU", "The processor", true, ""},
                                                              {"CUDA0", "Card X", false, "0000:01:00.0"},
                                                              {"Vulkan0", "Card X (Vulkan)", false, "0000:01:00.0"}});
         check(shared.find("\"Vulkan0\"") == std::string::npos && shared.find("\"multiple\"") == std::string::npos &&
                   shared.find("{\"value\":\"CUDA0\",\"label\":\"Processor and Card X\"}") != std::string::npos,
               "a card two backends drive is offered once, by the first registered");
-        const std::string twins = params_json(RunConfig{}, {{"CPU", "The processor", true},
+        const std::string twins = params_json(RunConfig{}, {{"CPU", "The processor", true, ""},
                                                             {"CUDA0", "Card X", false, "0000:01:00.0"},
                                                             {"CUDA1", "Card X", false, "0000:02:00.0"},
                                                             {"Vulkan0", "Card X", false, "0000:01:00.0"},
