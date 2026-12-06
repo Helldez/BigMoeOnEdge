@@ -2116,7 +2116,7 @@ std::vector<ParamChoice> card_choices(const std::vector<ParamDevice> & devices) 
             for (const ParamDevice * d : c.drivers)
                 ch.backends.emplace_back(d->name, d->backend.empty() ? d->name : d->backend);
         } else if (!c.drivers.front()->backend.empty()) {
-            ch.label += " \u00b7 " + c.drivers.front()->backend;
+            ch.label += " \xc2\xb7 " + c.drivers.front()->backend;
         }
         out.push_back(std::move(ch));
     }
@@ -2174,7 +2174,7 @@ std::vector<ParamChoice> device_labels(const std::vector<ParamDevice> & devices)
         }
         // A card two backends drive: whichever of them runs, named with it.
         for (const auto & b : c.backends)
-            out.push_back({b.first, c.label + " \u00b7 " + b.second, {}});
+            out.push_back({b.first, c.label + " \xc2\xb7 " + b.second, {}});
     }
     return out;
 }
