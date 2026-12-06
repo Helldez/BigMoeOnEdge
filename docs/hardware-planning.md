@@ -173,8 +173,11 @@ buffers of its own, and the one rule that reads it is the move of a whole model 
 
 What the host holds of a placement is read off llama.cpp's own assignment, not a share of the dense
 set by layer count (`layer_slots`, `host_dense_of`): `n_gpu_layers` counts slots from the top, the
-output first and then the blocks downwards, and the input layer, which holds the embedding tables,
-never leaves the host. So the host figure is the blocks below the first device slot (each block's own
+output first, then a multi-token-prediction head's blocks, then the blocks downwards, and the input
+layer, which holds the embedding tables, never leaves the host. The head's blocks are slots whether
+the run loads the head or not, and llama.cpp's fitter puts them on the output's device, so a split
+the plan redraws over several cards hands them back to that card: one drawn over the blocks and the
+output alone placed one slot fewer than `n_gpu_layers` asked for, and the load was refused. So the host figure is the blocks below the first device slot (each block's own
 bytes), the tables whole, the output head where it was not moved, and the little outside the blocks
 (the final norm and the like). A share by layer count counted a table the host always holds at the
 fraction of blocks left there: with every slot on a card, none of a 27 GB per-layer table; split,

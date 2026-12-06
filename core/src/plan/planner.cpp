@@ -161,11 +161,11 @@ const char * regime_name(Regime r) {
     return "?";
 }
 
-LayerSlots layer_slots(int32_t n_gpu_layers, uint32_t n_layer) {
+LayerSlots layer_slots(int32_t n_gpu_layers, const ModelProfile & m) {
     LayerSlots s;
-    s.n_layer = n_layer;
-    const uint32_t slots = n_layer + 1;
-    s.on_device = n_gpu_layers < 0 ? slots : std::min<uint32_t>((uint32_t) n_gpu_layers, slots);
+    s.n_layer = m.n_layer;
+    s.n_head = m.n_mtp_layer;
+    s.on_device = n_gpu_layers < 0 ? s.count() : std::min<uint32_t>((uint32_t) n_gpu_layers, s.count());
     return s;
 }
 
@@ -522,16 +522,18 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         out.budget = on_devices + spare_sum;
         return out;
     }
-    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m.n_layer);
-    const uint32_t slots = m.n_layer + 1;
+    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m);
+    const uint32_t slots = ls.count();
     const auto is_moe = [&](uint32_t il) {
         return m.moe_layers.empty() || std::find(m.moe_layers.begin(), m.moe_layers.end(), il) != m.moe_layers.end();
     };
     const auto experts_home = [&](uint32_t il) {
         return std::find(pl.host_expert_layers.begin(), pl.host_expert_layers.end(), il) != pl.host_expert_layers.end();
     };
+    // `tail` is the slots past the blocks a card holds (the head's and the output's): they stay
+    // where the fitter put them, so a new split gives them back to the same card.
     struct Card {
-        uint32_t layers = 0, whole = 0, output = 0;
+        uint32_t layers = 0, whole = 0, tail = 0;
         uint64_t spare = 0;
         double room = 0.0;
     };
@@ -542,8 +544,8 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         for (const auto & sp : pl.device_spare)
             if (sp.first == pl.device_split[i].first) c.spare = sp.second;
         for (uint32_t k = 0; k < pl.device_split[i].second && at < slots; ++k, ++at) {
-            if (at == m.n_layer) {
-                c.output = 1;
+            if (at >= m.n_layer) {
+                ++c.tail;
                 continue;
             }
             ++c.layers;
@@ -661,8 +663,7 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         out.resplit = true;
         out.split.clear();
         for (size_t i = 0; i < cards.size(); ++i)
-            if (even[i] + cards[i].output > 0)
-                out.split.emplace_back(pl.device_split[i].first, even[i] + cards[i].output);
+            if (even[i] + cards[i].tail > 0) out.split.emplace_back(pl.device_split[i].first, even[i] + cards[i].tail);
     }
     return out;
 }
@@ -970,13 +971,13 @@ void choose_device_tier(Planning & s) {
     // The dense part of every layer must already be on the devices: it is read by every token, so it
     // has the first claim on the fast memory, and the fitter gives it that claim before any expert.
     // A layer whose dense part is left on the host would cross to reach a cache on the device.
-    // llama.cpp counts n_layer + 1 slots, the output last, and fills the devices from the top, so
-    // every block is there only from n_layer + 1: at n_layer the first block is still the host's,
-    // which is the count choose_graph_width calls short too.
-    if ((uint32_t) pl.n_gpu_layers <= m.n_layer) {
+    // llama.cpp fills its slots (LayerSlots) from the top, the output first, so the first block is
+    // the last to reach a device, which is the count choose_graph_width calls short too.
+    const LayerSlots every = layer_slots(pl.n_gpu_layers, m);
+    if (!every.every_block_on_device()) {
         s.note("device-cache-mb", "0", Source::Derived,
                "Not every layer's dense part fits on the device: no cache of experts there.",
-               "the capacity fitter put " + u64s((uint64_t) pl.n_gpu_layers) + " of " + u64s(m.n_layer + 1) +
+               "the capacity fitter put " + u64s((uint64_t) every.on_device) + " of " + u64s(every.count()) +
                    " layers on the devices, so some dense parts are on the host, and a cache would leave them there");
         return;
     }
@@ -1391,8 +1392,8 @@ void price_layers_home(Planning & s) {
     if (s.p.config.moe.device_cache_mb > 0) return; // the device tier keeps every layer on the device
 
     // The device slots, top down as llama.cpp fills them: the layers and, last, the output.
-    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m.n_layer);
-    const uint32_t slots = m.n_layer + 1, ngl = ls.on_device;
+    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m);
+    const uint32_t slots = ls.count(), ngl = ls.on_device;
     std::vector<std::pair<std::string, uint32_t>> split = pl.device_split;
     if (split.empty()) {
         for (const ComputeDevice & d : s.hw.devices)
@@ -1408,6 +1409,7 @@ void price_layers_home(Planning & s) {
     struct Part {
         const ComputeDevice * dev = nullptr;
         uint32_t dense_only = 0, whole = 0;
+        uint32_t head = 0; // the head's slots: they stay where they are
         bool output = false;
     };
     std::vector<Part> parts;
@@ -1417,8 +1419,10 @@ void price_layers_home(Planning & s) {
         for (const ComputeDevice & d : s.hw.devices)
             if (!d.is_cpu && d.name == e.first) q.dev = &d;
         for (uint32_t k = 0; k < e.second && at < slots; ++k, ++at) {
-            if (at == m.n_layer)
+            if (at == ls.output_slot())
                 q.output = true;
+            else if (at >= m.n_layer)
+                ++q.head;
             else if (is_moe(at) && experts_home(at))
                 ++q.dense_only;
             else
@@ -1486,7 +1490,7 @@ void price_layers_home(Planning & s) {
     std::string refused = layer_bound == 0 || dense_home == 0 ? "the size of the file's layers is unknown" : "";
     uint32_t whole_total = 0;
     for (const Part & q : parts) {
-        const uint32_t keep = q.whole + (q.output ? 1 : 0);
+        const uint32_t keep = q.whole + q.head + (q.output ? 1 : 0);
         whole_total += keep;
         if (keep == 0 || !refused.empty()) continue;
         const uint64_t bound = (uint64_t) q.whole * layer_bound + (q.output ? m.group(WeightGroup::Output).bytes : 0) +
@@ -1506,7 +1510,7 @@ void price_layers_home(Planning & s) {
     w.device_split.clear();
     if (!pl.device_split.empty())
         for (const Part & q : parts) {
-            const uint32_t keep = q.whole + (q.output ? 1 : 0);
+            const uint32_t keep = q.whole + q.head + (q.output ? 1 : 0);
             if (keep && q.dev) w.device_split.emplace_back(q.dev->name, keep);
         }
     // Below the devices' slots every block is the host's, experts and all, so no override is needed,
@@ -2494,7 +2498,7 @@ void choose_shared_device(Planning & s, uint64_t resident) {
     std::snprintf(measured, sizeof(measured), "%.2f tok/s on %s against %.2f on the CPU", on, dev.name.c_str(), off);
 
     const auto on_device = [&](Source src, const std::string & brief, const std::string & reason) {
-        const int layers = (int) s.model.n_layer + 1; // every block and the output head
+        const int layers = (int) layer_slots(-1, s.model).count(); // every slot
         c.n_gpu_layers = layers;
         c.buft_overrides.clear();
         c.device_split.assign(1, {dev.name, layers});
@@ -4805,7 +4809,7 @@ Plan shared_device_cache(Plan p,
     }
     Plan q = p;
     RunConfig & c = q.config;
-    const int layers = (int) m.n_layer + 1; // every block and the output head
+    const int layers = (int) layer_slots(-1, m).count(); // every slot
     c.n_gpu_layers = layers;
     c.device_split.assign(1, {dev->name, layers});
     c.buft_overrides = projected.all_expert_patterns;
@@ -5204,7 +5208,7 @@ std::vector<uint32_t> expert_layers_on(const Planning & s, const std::string & d
     const ModelProfile & m = s.model;
     std::vector<uint32_t> out;
     if (!pl.fitted || pl.n_gpu_layers == 0 || !m.is_moe) return out;
-    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m.n_layer);
+    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m);
     std::vector<std::pair<std::string, uint32_t>> split = pl.device_split;
     if (split.empty()) {
         size_t own = 0;
@@ -5221,7 +5225,7 @@ std::vector<uint32_t> expert_layers_on(const Planning & s, const std::string & d
     };
     uint32_t at = ls.first_device_slot();
     for (const auto & e : split)
-        for (uint32_t k = 0; k < e.second && at < m.n_layer + 1; ++k, ++at)
+        for (uint32_t k = 0; k < e.second && at < ls.count(); ++k, ++at)
             if (e.first == dev && at < m.n_layer && is_moe(at) && !home(at)) out.push_back(at);
     return out;
 }

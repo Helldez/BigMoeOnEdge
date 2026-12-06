@@ -213,6 +213,7 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     // the format says it, so a block's demand is counted `runs` times as an average over all of
     // them: exact for the token's total wherever the blocks are alike, which is every model so far.
     m.n_block = (uint32_t) blocks.size();
+    m.n_mtp_layer = (uint32_t) mtp_layers.size();
     m.n_layer = std::max(m.n_block, engine_layers);
     const auto over_runs = [&m](uint64_t bytes) {
         return m.n_block ? (uint64_t) ((double) bytes * (double) m.n_layer / (double) m.n_block) : bytes;
