@@ -407,9 +407,24 @@ list live (`task` events).
 ## Connect apps
 
 What it is: the coding agents and apps the server can serve, with the exact settings for this
-server ([agent.md](agent.md#connecting-other-apps)). One card per client: how to connect it, the
-settings file when there is one, the snippet with Copy, and, where the server may write the file,
-Write settings, asked once, then the file written and the backup kept beside it.
+server ([agent.md](agent.md#connecting-other-apps)).
+
+- **On the computer that runs the engine.** Two lines first: which model connected agents use
+  (they follow each load) and whether other devices can reach the engine (on the desktop, a link
+  to Serve on the network). Then one card per coding agent found on the computer, with its state
+  (Not connected, Connected, Connected out of date, Connected changed by you) and one action:
+  **Connect**, or **Disconnect** (with **Update** when out of date). After Connect, the card says
+  the agent now uses this engine until disconnected, the command that starts it with Copy, and
+  where the copy of each changed file is kept; after Disconnect, that its settings are back and
+  which ones it kept because the person changed them. A key note says where the engine's key is
+  read from, never the key. Folded: **What Connect changes** (the files) and **Set it up by hand**
+  (the snippet with Copy). The agents not found are one compact list below (Get it, Connect), and
+  the apps set up by hand come last, as cards with their snippet.
+- **From any other device.** A banner says the page is used from another device, that Connect
+  changes settings only on the engine's computer, and that the settings shown already point at
+  the address this device reaches it at. Every agent is a card with its snippet, Copy, where to
+  get it and, with a key, the variable to set. No button changes anything.
+- **On a device with no home folder** (a phone's own server): a note, and the settings to copy.
 
 ## Settings
 

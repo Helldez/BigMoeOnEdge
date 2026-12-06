@@ -194,8 +194,12 @@ env_key = "BMOE_API_KEY"   # export BMOE_API_KEY=local
 
 </details>
 
-Under **Connect apps**, the app writes the settings for opencode and Codex CLI and shows the ones for
-Claude Code.
+The quickest way is one button: under **Connect apps**, press **Connect** on Claude Code, Codex CLI,
+OpenCode, Pi, Oh My Pi, Cline, Hermes Agent or OpenClaw. Only the settings that point the agent at
+this engine change, they follow the model you load, and **Disconnect** puts them back as they were.
+On a server with no screen, `bmoe-server connect <agent>` does the same. Opened from another device,
+the page shows each agent's settings with this computer's address, to copy there
+([docs/agent.md](docs/agent.md#connecting-other-apps)).
 
 **The agent.** The desktop app has its own agent: it works in a folder you choose, reads and edits
 files and runs commands, and asks before it changes anything unless you allow it. A conversation can

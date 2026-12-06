@@ -15,6 +15,7 @@
 #include "cpu_thermal.h"
 #include "anthropic_messages.h"
 #include "connect.h"
+#include "connect_command.h"
 #include "decide_protocol.h"
 #include "engine_host.h"
 #include "openai_chat.h"
@@ -252,10 +253,12 @@ void print_usage(const char * argv0) {
                 "lists them; bmoe-cli's own run options, such as --plan-explain, are not among them). Given\n"
                 "here, they hold for this run and outrank saved settings; -m loads that model at start.\n"
                 "\n"
+                "%s connect [<agent> [--off]]: set a coding agent on this computer to use the running\n"
+                "server, or give its settings back (%s connect --help).\n"
                 "%s service install|uninstall|start|stop|status: the server as a service of your init\n"
                 "system, started at login (%s service --help).\n",
                 argv0, kDefaultHost, kDefaultPort, kPortFallbackTries, kDefaultHfEndpoint,
-                (int) (kLogRotateBytes >> 20), argv0, argv0);
+                (int) (kLogRotateBytes >> 20), argv0, argv0, argv0, argv0);
 }
 
 // -1: continue; otherwise the exit code.
@@ -530,7 +533,12 @@ struct App {
 
     // A load's fallback (fallback_for) runs on the host's loader thread and reaches into the members
     // declared after the host (the routing store): the loader is joined while they are all alive.
-    ~App() { host.unload(); }
+    // Raised first on the way out: a load that ends meanwhile does not reach into what is going.
+    std::atomic<bool> closing{false};
+    ~App() {
+        closing = true;
+        host.unload();
+    }
 
     // Each model's measurements, kept for the next plan of that file (bmoe/model_records.h).
     ModelRecords routing;
@@ -575,6 +583,7 @@ struct App {
     std::unique_ptr<agent::AgentStore> agent_store;
     std::unique_ptr<McpHub> mcp; // before the agent, so it outlives it
     std::unique_ptr<agent::Agent> agent;
+    std::unique_ptr<Connections> connections;
     AgentRouteDeps agent_routes;
 
     json config_object(const json * rejected = nullptr) {
@@ -1951,6 +1960,7 @@ int run(int argc, char ** argv) {
 int run(int argc, char ** argv, const Embedding & embedding) {
     // `service <verb>`: the server as a service of the init system (service_manager.h). The
     // installer parses the arguments the service will start with exactly as this start does.
+    if (argc >= 2 && std::string(argv[1]) == "connect") return run_connect_command(argc - 2, argv + 2);
     if (argc >= 2 && std::string(argv[1]) == "service")
         return run_service_command(argc - 2, argv + 2, [argv](const std::vector<std::string> & args) {
             std::vector<char *> av{argv[0]};
@@ -2196,7 +2206,21 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     app.agent_routes.bus = &app.bus;
     app.agent_routes.user_skills_dir = (fs::u8path(data_dir) / "skills").u8string();
     app.agent_routes.has_key = !o.api_key.empty();
-    app.agent_routes.home = platform::home_dir();
+    app.agent_routes.serves_network = !is_loopback_host(o.host);
+    app.agent_routes.home =
+        embedding.seams && !embedding.seams->home.empty() ? embedding.seams->home : platform::home_dir();
+    // What Connect wrote, and what each key held before, is kept beside the server's other data.
+    app.connections = std::make_unique<Connections>(app.agent_routes.clients,
+                                                    (fs::u8path(data_dir) / "connections.json").u8string());
+    app.agent_routes.connections = app.connections.get();
+    app.agent_routes.configured_ctx = [&app] { return app.store.config().n_ctx; };
+    // A model loaded: the agents Connect set up ask for it, at its context, from now on.
+    app.host.set_ready_sink([&app] {
+        if (app.closing) return;
+        const std::vector<std::string> ids = app.connections->refresh(local_connect_facts(app.agent_routes));
+        for (const std::string & id : ids)
+            log_printf(LogLevel::Info, "connect: %s now asks for the loaded model", id.c_str());
+    });
 
     register_guards(svr, o);
     register_routes(svr, app);

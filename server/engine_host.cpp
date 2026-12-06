@@ -296,6 +296,7 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
         // load nobody asks anything of does not leave the record saying it never finished opening.
         if (s) keep_knobs(*s);
         publish_state();
+        if (s && ready_sink_) ready_sink_();
         // Said at load, where a person starting the server reads it, and not first by a client that
         // shows the refusal as an unknown error after its first request.
         if (s && s->n_ctx() < RunConfig::ctx_for_clients) {

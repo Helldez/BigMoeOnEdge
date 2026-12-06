@@ -99,6 +99,11 @@ public:
         knobs_sink_ = std::move(sink);
     }
 
+    // Called on the loader's thread each time a model has loaded and is ready, after the state is
+    // published: what follows the loaded model (the agents Connect set up) is brought up to date.
+    // Set before any load.
+    void set_ready_sink(std::function<void()> sink) { ready_sink_ = std::move(sink); }
+
     // A load in auto mode measures the machine before it loads, for tens of seconds on a phone,
     // with nothing loaded meanwhile: `state` reads "planning" between these two calls, so a UI can
     // say what is happening the moment a person asks for a load.
@@ -219,6 +224,7 @@ private:
     int knobs_kept_ = 0; // verdicts in the record last handed on; under gen_m_
 
     std::function<void(const std::string &, const RoutingTrace &)> routing_sink_;
+    std::function<void()> ready_sink_;
     uint32_t routing_kept_ = 0; // decoded tokens of the record last handed on; under gen_m_
 
     // Declared before the loader and the sessions, so it outlives everything that hands it work.

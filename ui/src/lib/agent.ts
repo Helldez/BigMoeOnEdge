@@ -156,19 +156,67 @@ export interface ProviderDraft {
   api_key?: string;
 }
 
+/** One coding agent or app of `GET /api/connect` (docs/agent.md, "Connecting other apps"). */
 export interface ConnectClient {
   id: string;
   name: string;
-  /** How to connect it, in words. */
+  /** `agent`: its settings live in files Connect can change; `app`: set up by hand only. */
+  kind: 'agent' | 'app';
+  /** What it is, in one line. */
+  about: string;
+  /** How to set it up by hand, in words. */
   how: string;
+  /** The settings to set by hand, already pointing at this server as the client reaches it. */
   snippet: string;
-  /** The settings file the snippet belongs in, when there is one. */
-  file?: string | null;
+  /** The command that starts it, once connected. */
+  start: string;
+  /** Where to get it, when it is not here. */
+  install: string;
+  /** Connect can change its settings: an agent, asked from the computer that runs the server. */
   writable: boolean;
+  /** Whether it was found on this computer; null when not known (an app, or a client on the network). */
+  installed: boolean | null;
+  /** `changed`: connected, and a setting Connect wrote was changed by hand since. */
+  state: 'off' | 'connected' | 'changed';
+  /** Connected for another model or context than the server serves now. */
+  outdated: boolean;
+  /** This server has a key and the agent cannot read it from its environment: it is set by hand. */
+  needs_key: boolean;
+  /** This server has a key the agent reads from this environment variable. */
+  key_env: string | null;
+  /** The settings files Connect changes. */
+  files: string[];
 }
-export interface ConnectWritten {
-  file: string;
-  backup?: string | null;
+export interface ConnectList {
+  /** The page is open on the computer that runs the server. */
+  local: boolean;
+  /** That computer has a home folder with agents' settings (a phone has none). */
+  home: boolean;
+  /** The server asks for an API key. */
+  key: boolean;
+  /** The loaded model, null when none. */
+  model: string | null;
+  /** Other devices on the network can reach the server. */
+  network: boolean;
+  clients: ConnectClient[];
+}
+export interface ConnectFile {
+  path: string;
+  /** The copy of the file kept on the first Connect, when there was a file. */
+  backup: string | null;
+  changed: boolean;
+}
+export interface ConnectResult {
+  state: ConnectClient['state'];
+  files: ConnectFile[];
+  /** Settings left for the person: `key`, the server's key; `login`, the agent's own sign-in kept. */
+  skipped: { file: string; key: string; why: string }[];
+}
+export interface DisconnectResult {
+  state: ConnectClient['state'];
+  files: string[];
+  /** Settings changed by hand since Connect, left as they are. */
+  kept: { file: string; key: string }[];
 }
 
 /** One backend pack of `GET /api/backends`. */
@@ -314,7 +362,11 @@ export const isWorkspace = (v: unknown): v is Workspace => isObject(v) && isStr(
 export const isSkill = (v: unknown): v is Skill => isObject(v) && isStr(v.name);
 export const isTask = (v: unknown): v is Task => isObject(v) && isStr(v.id) && isObject(v.schedule);
 export const isProvider = (v: unknown): v is Provider => isObject(v) && isStr(v.id) && Array.isArray(v.models);
-export const isConnectClient = (v: unknown): v is ConnectClient => isObject(v) && isStr(v.id) && isStr(v.snippet);
+export const isConnectClient = (v: unknown): v is ConnectClient =>
+  isObject(v) && isStr(v.id) && isStr(v.name) && isStr(v.snippet) && typeof v.writable === 'boolean' && Array.isArray(v.files);
+export const isConnectList = (v: unknown): v is ConnectList =>
+  isObject(v) && typeof v.local === 'boolean' && Array.isArray(v.clients) && v.clients.every(isConnectClient);
+export const isConnectResult = (v: unknown): v is ConnectResult => isObject(v) && isStr(v.state) && Array.isArray(v.files);
 export const isBackends = (v: unknown): v is Backends => isObject(v) && Array.isArray(v.packs);
 export const isUpdateInfo = (v: unknown): v is UpdateInfo => isObject(v) && typeof v.available === 'boolean';
 

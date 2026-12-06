@@ -408,6 +408,17 @@ int main() {
         return p;
     };
     seams.load_backends = false; // nothing here computes; the start does not wait on the machine's driver
+    // Connect writes into a home of the test's own, from a client catalog of its own.
+    seams.home = (dir / "home").u8string();
+    {
+        fs::create_directories(dir / "catalog");
+        std::ofstream c(dir / "catalog" / "clients.json", std::ios::binary);
+        c << R"({"clients": [{"id": "t", "name": "T", "files": [{"path": "~/.t/settings.json", "format": "json",
+              "set": [{"key": ["model"], "value": "{{model}}"}, {"key": ["ctx"], "value": "{{context}}"}]}]}]})";
+        fs::create_directories(dir / "home" / ".t");
+        std::ofstream t(dir / "home" / ".t" / "settings.json", std::ios::binary);
+        t << "{\n  \"model\": \"theirs\"\n}\n";
+    }
     std::promise<int> port_promise;
     seams.bound = [&](int port) { port_promise.set_value(port); };
 
@@ -437,9 +448,11 @@ int main() {
 
     const std::string dir_s = dir.u8string(), models_s = (dir / "models").u8string(), model_s = model.u8string();
     const std::string port_file = (dir / "server.port").u8string();
+    const std::string catalog_s = (dir / "catalog" / "models.json").u8string();
     std::vector<std::string> args = {"bmoe-server",     "--host",      "127.0.0.1", "--port",     std::to_string(held),
                                      "--port-fallback", "--port-file", port_file,   "--data-dir", dir_s,
-                                     "--models-dir",    models_s,      "--model",   model_s};
+                                     "--models-dir",    models_s,      "--model",   model_s,      "--catalog",
+                                     catalog_s};
     std::vector<char *> argv;
     for (std::string & a : args)
         argv.push_back(a.data());
@@ -646,6 +659,42 @@ int main() {
               "then a second request on it");
         check(turns.count(turns.answered) == answered + 2 && turns.count(turns.stopped) == stopped,
               "both turns answered, none stopped");
+    }
+
+    // Connect: an agent set up from the loaded model, brought to the next model when it loads, and
+    // given back as it was.
+    {
+        const fs::path settings = dir / "home" / ".t" / "settings.json";
+        const auto read = [&] {
+            std::ifstream f(settings, std::ios::binary);
+            std::stringstream ss;
+            ss << f.rdbuf();
+            return ss.str();
+        };
+        check(wait_info(cli, ready), "a model is ready to connect an agent to");
+        check(post(cli, "/api/connect/t", json::object()) == 200, "Connect answers");
+        json s = json::parse(read(), nullptr, false);
+        check(s.value("model", "") == "fake.gguf" && s.value("ctx", 0) == 32768,
+              "the agent asks for the loaded model, at its context");
+        check(get_json(cli, "/api/connect")["clients"][0].value("state", "") == "connected", "and is listed connected");
+        const fs::path other = dir / "models" / "other.gguf";
+        {
+            std::ofstream f(other, std::ios::binary);
+            f << "not a real model either";
+        }
+        check(post(cli, "/api/session/load", {{"model", other.u8string()}}) == 202, "another model is loaded");
+        check(wait_info(cli, [](const json & i) {
+                  return ready(i) && i.value("model", json::object()).value("name", "") == "other.gguf";
+              }),
+              "and is ready");
+        const auto until = std::chrono::steady_clock::now() + k_ceiling;
+        while (std::chrono::steady_clock::now() < until && read().find("other.gguf") == std::string::npos)
+            std::this_thread::sleep_for(5ms);
+        check(read().find("\"model\": \"other.gguf\"") != std::string::npos,
+              "a load brings the connected agent to the new model");
+        auto del = cli.Delete("/api/connect/t", "{}", "application/json");
+        check(del && del->status == 200 && read() == "{\n  \"model\": \"theirs\"\n}\n",
+              "Disconnect gives the agent's settings back as they were");
     }
 
     const bool listening = stop_future.wait_for(k_ceiling) == std::future_status::ready;

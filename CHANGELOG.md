@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.53.0] - 2026-12-06
+
+### Added
+
+- **One button connects a coding agent, and one gives its settings back** (#849). Under **Connect
+  apps**, **Connect** points Claude Code, Codex CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent or
+  OpenClaw at this engine, and **Disconnect** puts its settings back as they were. Connect changes
+  only the keys it owns in each settings file, in place: comments, order and every other setting stay
+  as written (JSON with comments and JSON5, TOML, YAML). What each key held is kept in
+  `<data>/connections.json`; a setting changed by hand since is left as it is. Connect then Disconnect
+  gives every file back byte for byte, checked for every agent in the catalog. Each agent is told the
+  loaded model, its context, the most an answer asks for, and whether it reads images and reasons;
+  when another model loads, connected agents follow it. The server's key is never written: an agent
+  reads it from `BMOE_API_KEY`, or the page says to add it by hand. An agent signed in to its own
+  account keeps that sign-in. The agents are data (`catalog/clients.json`), so a new one is an entry.
+- **The Connect page is clear about where the settings go.** On the computer that runs the engine,
+  it says which model connected agents use and whether other devices can reach the engine. Agents
+  found on the computer come first, each with its state and one action; the ones not installed are
+  a short list with where to get them. Opened from another device, it says Connect changes settings
+  only on the engine's computer. It then shows each agent's settings to copy, already with the
+  address that device reaches the engine at (`GET /api/connect` now answers anywhere; Connect and
+  Disconnect stay local only).
+- **`bmoe-server connect`**: list, connect (`connect <agent>`) and disconnect (`connect <agent> --off`)
+  from a terminal, through the running server. A server with no screen is set up over SSH the same way.
+
+### Changed
+
+- **Codex CLI is set up without profiles.** Its current config no longer reads a top-level
+  `profile`, so Connect sets `model`, `model_provider` and the provider table instead. The marked block
+  that earlier versions wrote is taken out on the first Connect.
+
 ## [0.52.3] - 2026-12-06
 
 ### Changed

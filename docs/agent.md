@@ -230,14 +230,47 @@ for a provider on this machine or the local network.
 
 ## Connecting other apps
 
-`GET /api/connect` lists the coding agents and apps the server can serve, with the settings for
-this server (address, the loaded model, whether a key is needed: the key itself is never written
-into a snippet or a file), from `catalog/clients.json` (data, beside the model catalog). For a
-client whose settings live in a file, `POST /api/connect/<id>` writes them there, keeping a backup
-of the file it replaces (`<file>.bmoe-backup-<UTC time>`): a TOML file gets a block of its own
-between two marker lines, replaced on the next write, and a JSON file has the snippet merged into
-it key by key (one that does not parse is not touched). It needs a loaded model, whose id the
-client asks for.
+One button per coding agent: **Connect** points the agent at this server, **Disconnect** gives its
+settings back as they were. The agents and apps are data, `catalog/clients.json` (beside the model
+catalog): Claude Code, Codex CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent and OpenClaw, and
+apps set up by hand (an OpenAI client library, Open WebUI). A new agent is a catalog entry, not code.
+
+**What Connect writes.** Each agent entry names its settings files and, in each, the keys Connect
+owns (`set`): the provider pointing at this server, the model, its context and the most an answer
+asks for, whether it reads images and reasons. Connect changes those keys in place and nothing else
+(`server/config_edit`): comments, order and every other key stay as the person wrote them, in
+JSON (with comments, trailing commas and JSON5's bare keys), TOML (top-level keys and whole tables)
+and YAML (block mappings). A file it cannot read is refused with the reason and not touched; a
+change to several files is all or none. The first Connect keeps a copy of each file it changes
+(`<file>.bmoe-backup-<UTC time>`).
+
+**What Disconnect gives back.** What each key held before is kept in the server's own record,
+`<data>/connections.json`. Disconnect puts that back, removes what Connect added (the levels it
+made too, and a file it created) and leaves a key the person changed since as they set it: theirs,
+reported in `kept`. Connect then Disconnect gives back each file byte for byte
+(`tests/agent_test.cpp` checks it for every agent in the catalog).
+
+**The model follows the load.** When a model finishes loading, every connected agent whose keys
+still hold what Connect wrote is written again for that model and its context, so an agent never
+asks for a model the server no longer serves. An agent the person changed by hand is left alone.
+The server answers every request with the model it has loaded, whatever model name it is sent.
+
+**Keys and logins.** The server's API key is never written into a file or shown in a snippet. An
+agent that can read it from its environment is set up to read `BMOE_API_KEY` (the catalog's
+`key_env`), and the list says so; one that cannot gets `needs_key`, and the person adds the key to
+its settings. A setting that would replace the agent's own sign-in (Claude Code with an account) is
+not written while that sign-in is there (`when: no_login`), and the result says so (`skipped`).
+
+**From another device.** Connect changes files on the computer that runs the server, so it answers
+only there (a loopback client, with a home folder: a phone has none). Any other client gets the
+same list as settings to type by hand: each `snippet` already carries the server's address as
+that client reached it (the request's `Host`), so a laptop on the network copies settings that
+work from the laptop. `network` says whether other devices can reach the server at all.
+
+**From a terminal.** `bmoe-server connect` lists the agents and their state, `bmoe-server connect
+<id>` connects one and `bmoe-server connect <id> --off` disconnects it, through the running server
+on this computer (`--server URL`, `--api-key-file FILE` when it has a key): a server with no screen
+is set up over SSH the same way.
 
 ## Other agents
 
@@ -283,10 +316,11 @@ only (see below).
 Everything that reaches this computer's files, processes or secrets answers only to a client whose
 connection comes from loopback, whatever the server's `--host` and whatever key it sends: adding or
 removing a workspace (and listing them, or the skills, tasks, providers and clients: a workspace
-names a folder here, the rest carries this computer's text and settings), a message (or an edit) in
+names a folder here, the rest carries this computer's text and settings; the clients to connect
+are listed anywhere, as settings to type by hand), a message (or an edit) in
 a conversation that has a workspace or a provider
 route, a workspace file's preview, an approval, writing a skill or switching one, saving a
-provider, writing a client's settings, and creating, changing or running a task. A conversation
+provider, connecting or disconnecting an agent, and creating, changing or running a task. A conversation
 with a workspace or a provider route is this computer's alone: from the network it is not listed,
 cannot be read, changed, deleted or stopped, and its events (`conversation`, `item`, `delta`) go
 to local streams only, as do `task` events. A client on the network may not give a conversation a
@@ -307,7 +341,7 @@ model on a phone is not an agent; the agent is the desktop's. On iOS the server 
 
 A server elsewhere decides what it offers from the platform's facts, not from the app:
 `exec_shell_command` and the MCP servers are offered only where `platform::can_run_commands()`
-holds, and `GET /api/connect` lists no file to write where there is no home folder.
+holds, and `GET /api/connect` offers no agent to connect where there is no home folder.
 
 ## Routes
 
@@ -339,8 +373,9 @@ All JSON; errors are `{"error", "code"}` as everywhere in the API. Times are Uni
 | `GET /api/providers` | `[{id, name, base_url, models, has_key}]` |
 | `POST /api/providers`, `PUT /api/providers/<id>` | `{name, base_url, models, api_key?}`: `api_key` absent keeps the key, `""` removes it |
 | `DELETE /api/providers/<id>` | forgets it and its key |
-| `GET /api/connect` | `[{id, name, how, snippet, file, writable}]` |
-| `POST /api/connect/<id>` | writes the settings: `{file, backup}`; `409` with no model loaded |
+| `GET /api/connect` | `{local, home, key, model, network, clients: [{id, name, kind, about, how, snippet, start, install, writable, installed, state, outdated, needs_key, key_env, files}]}`; anywhere, a client on the network gets snippets only |
+| `POST /api/connect/<id>` | Connect: `{state, files: [{path, backup, changed}], skipped: [{file, key, why}]}`; `400` for an app set up by hand, `409` for a file that cannot be read |
+| `DELETE /api/connect/<id>` | Disconnect: `{state, files, kept: [{file, key}]}` |
 
 ## Events
 

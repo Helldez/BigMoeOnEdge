@@ -29,6 +29,7 @@
 #include "agent_skills.h"
 #include "agent_store.h"
 #include "agent_tools.h"
+#include "config_edit.h"
 #include "connect.h"
 #include "engine_host.h"
 #include "provider_protocol.h"
@@ -43,7 +44,9 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -1031,54 +1034,272 @@ static void provider_tests() {
     }
 }
 
+static void config_edit_tests() {
+    std::string err;
+    std::optional<json> v;
+    // JSON with comments: one key changes, every other byte stays.
+    std::string j = "{\n  // mine\n  \"theme\": \"dark\", /* c */\n  \"env\": {\n    \"B\": \"1\"\n  }\n}\n";
+    const std::string j0 = j;
+    check(config_set(ConfigFormat::Json, j, {"env", "A"}, json("x"), err) &&
+              j.find("// mine") != std::string::npos && j.find("/* c */") != std::string::npos &&
+              config_get(ConfigFormat::Json, j, {"env", "A"}, v, err) && v && *v == "x",
+          "json: a key is added beside the person's, comments kept");
+    check(config_set(ConfigFormat::Json, j, {"env", "A"}, std::nullopt, err) && j == j0,
+          "json: removing it gives back the same bytes");
+    std::string j5 = "{\n  models: {providers: {a: 1,},},\n}\n";
+    check(config_set(ConfigFormat::Json, j5, {"models", "providers", "b"}, json{{"k", 2}}, err) &&
+              config_get(ConfigFormat::Json, j5, {"models", "providers", "a"}, v, err) && v && *v == 1 &&
+              config_get(ConfigFormat::Json, j5, {"models", "providers", "b", "k"}, v, err) && v && *v == 2,
+          "json5: bare keys and trailing commas read and kept");
+    std::string jbad = "{ \"a\": }";
+    check(!config_set(ConfigFormat::Json, jbad, {"a"}, json(1), err) && jbad == "{ \"a\": }",
+          "json: a file that does not read is refused and left as it is");
+    std::string jarr = "{\"env\": 3}";
+    check(!config_set(ConfigFormat::Json, jarr, {"env", "A"}, json(1), err), "json: a key under a non-object is refused");
+
+    // TOML: top-level keys before every table, whole tables replaced or removed.
+    std::string t = "model = \"gpt\"\n\n[profiles.x]\nmodel = \"y\"\n";
+    check(config_set(ConfigFormat::Toml, t, {"model_provider"}, json("bmoe"), err) &&
+              t.find("model_provider = \"bmoe\"") < t.find("[profiles.x]"),
+          "toml: a top-level key goes before the first table");
+    check(config_set(ConfigFormat::Toml, t, {"model_providers", "bmoe"}, json{{"name", "B"}, {"n", 3}}, err) &&
+              config_get(ConfigFormat::Toml, t, {"model_providers", "bmoe"}, v, err) && v &&
+              *v == json{{"name", "B"}, {"n", 3}},
+          "toml: a table is written and read back");
+    check(config_set(ConfigFormat::Toml, t, {"model_providers", "bmoe"}, std::nullopt, err) &&
+              config_set(ConfigFormat::Toml, t, {"model_provider"}, std::nullopt, err) &&
+              t == "model = \"gpt\"\n\n[profiles.x]\nmodel = \"y\"\n",
+          "toml: removing both gives back the file");
+
+    // YAML: block mappings, a flow mapping on the path refused.
+    std::string y = "# hermes\nmodel:\n  default: gpt-5 # mine\n  provider: openrouter\nagent:\n  max_turns: 3\n";
+    const std::string y0 = y;
+    check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, json{{"api", "u"}, {"models", {{"m", {{"n", 4}}}}}},
+                     err) &&
+              config_get(ConfigFormat::Yaml, y, {"providers", "bmoe", "models", "m", "n"}, v, err) && v && *v == 4 &&
+              config_get(ConfigFormat::Yaml, y, {"agent", "max_turns"}, v, err) && v && *v == 3,
+          "yaml: a nested mapping is added and the rest still reads");
+    check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, std::nullopt, err) &&
+              config_set(ConfigFormat::Yaml, y, {"providers"}, std::nullopt, err) && y == y0,
+          "yaml: removing it gives back the same bytes");
+    std::string yf = "providers: {a: 1}\n";
+    check(!config_set(ConfigFormat::Yaml, yf, {"providers", "b"}, json(1), err) && yf == "providers: {a: 1}\n",
+          "yaml: a flow mapping on the path is refused, not rewritten");
+    std::string ys = "list:\n- id: a\n  name: A\n- id: b\n";
+    check(config_get(ConfigFormat::Yaml, ys, {"list"}, v, err) && v &&
+              *v == json::array({json{{"id", "a"}, {"name", "A"}}, json{{"id", "b"}}}),
+          "yaml: a sequence of mappings reads");
+}
+
+static ConnectFacts test_facts(const fs::path & home) {
+    ConnectFacts f;
+    f.origin = "http://127.0.0.1:8765";
+    f.model = "Qwen.gguf";
+    f.context = 65536;
+    f.home = home.u8string();
+    f.has_program = [](const std::string &) { return false; };
+    return f;
+}
+
 static void connect_tests() {
-    std::string out, err;
-    const std::string existing = "model = \"mine\"\n\n[profiles.other]\nmodel = \"x\"\n";
-    check(merge_settings("toml_block", existing, "[profiles.bmoe]\nmodel = \"m\"\n", out, err) &&
-              out.find(existing) == 0 && out.find("[profiles.bmoe]") != std::string::npos,
-          "toml: the person's settings stay, the block is added at the end");
-    std::string twice;
-    check(merge_settings("toml_block", out, "[profiles.bmoe]\nmodel = \"n\"\n", twice, err) &&
-              twice.find("model = \"m\"") == std::string::npos && twice.find("model = \"n\"") != std::string::npos &&
-              twice.find(existing) == 0,
-          "toml: a second connect replaces its own block, not the person's");
-    check(merge_settings("json_merge", "{\"theme\":\"dark\",\"provider\":{\"other\":{}}}",
-                         "{\"provider\":{\"bmoe\":{\"name\":\"B\"}}}", out, err) &&
-              json::parse(out)["theme"] == "dark" && json::parse(out)["provider"].contains("other") &&
-              json::parse(out)["provider"]["bmoe"]["name"] == "B",
-          "json: the snippet is merged key by key");
-    check(!merge_settings("json_merge", "{ // a comment\n}", "{}", out, err),
-          "json: a file that does not parse is not overwritten");
-    ConnectFacts f{"http://127.0.0.1:8765", true, "qwen \"3\"", ""};
-    check(fill_template("{{base_url}} {{api_key}} {{model}}", f, true) ==
-              "http://127.0.0.1:8765/v1 <this server's API key> qwen \\\"3\\\"",
+    std::string err;
+    ConnectFacts f0 = test_facts("/nowhere");
+    f0.has_key = true;
+    check(fill_template("{{base_url}} {{api_key}} {{model}} {{context}}", f0, false) ==
+              "http://127.0.0.1:8765/v1 <this server's API key> Qwen.gguf 65536",
           "placeholders filled, the key itself never");
+
+    const json catalog = json::parse(R"({
+      "key_env": "BMOE_API_KEY",
+      "clients": [
+        {"id": "a", "name": "A", "find": ["~/.a"], "programs": ["a"],
+         "login": [{"file": "~/.a/login.json", "key": ["token"]}],
+         "files": [
+           {"path": "~/.a/settings.json", "format": "json", "set": [
+             {"key": ["env", "URL"], "value": "{{origin}}"},
+             {"key": ["env", "TOKEN"], "value": "{{api_key}}", "when": "no_login"},
+             {"key": ["env", "CTX"], "value": "{{context}}", "as": "string"},
+             {"key": ["model"], "value": "{{model}}"}]},
+           {"path": "~/.a/config.toml", "format": "toml", "set": [
+             {"key": ["model_provider"], "value": "bmoe"},
+             {"key": ["providers", "bmoe"], "value": {"base_url": "{{base_url}}", "env_key": "{{api_key_ref}}"}}]}],
+         "snippet": "URL={{origin}}"},
+        {"id": "k", "name": "K", "key_ref": "$BMOE_API_KEY", "files": [
+           {"path": "~/.k/models.yml", "format": "yaml", "set": [
+             {"key": ["providers", "bmoe"], "value": {"apiKey": "{{api_key}}", "auth": "{{auth_none}}",
+                                                     "models": [{"id": "{{model}}", "input": "{{input}}"}]}}]}]},
+        {"id": "s", "name": "S", "snippet": "only a snippet"}
+      ]})");
     TempDir home("home");
-    f.home = home.path.u8string();
-    f.model = "m";
-    const json catalog = json{{"clients",
-                               {{{"id", "c"},
-                                 {"name", "C"},
-                                 {"how", "h"},
-                                 {"file", "~/.c/config.toml"},
-                                 {"write", "toml_block"},
-                                 {"snippet", "[x]\nm = \"{{model}}\"\n"}},
-                                {{"id", "s"}, {"name", "S"}, {"snippet", "only a snippet"}}}}};
-    const json list = connect_list(catalog, f);
-    check(list.size() == 2 && list[0]["writable"] == true && list[1]["writable"] == false &&
-              list[0]["file"] == (home.path / ".c" / "config.toml").u8string(),
-          "the list says which clients the server can write, with the file");
-    spit(home.path / ".c" / "config.toml", "a = 1\n");
+    TempDir data("connect");
+    const std::string settings = (home.path / ".a" / "settings.json").u8string();
+    const std::string toml = (home.path / ".a" / "config.toml").u8string();
+    const std::string mine = "{\n  // the person's own\n  \"model\": \"opus\",\n  \"theme\": \"dark\"\n}\n";
+    const std::string mine_toml = "# >>> bmoe-server (old)\n[profiles.bmoe]\nmodel = \"m\"\n# <<< bmoe-server\n";
+    spit(settings, mine);
+    spit(toml, "model = \"gpt\"\n");
+    Connections conn(catalog, (data.path / "connections.json").u8string());
+    ConnectFacts f = test_facts(home.path);
+
+    json list = conn.list(f, true);
+    const json & a = list["clients"][0];
+    check(list["clients"].size() == 3 && a["kind"] == "agent" && a["writable"] == true && a["installed"] == true &&
+              a["state"] == "off" && a["files"].size() == 2 && list["clients"][2]["kind"] == "app",
+          "the list says which agents are here, connected or not, and the files Connect changes");
+
     json result;
     int status = 0;
-    check(connect_write(catalog, "c", f, result, status, err), "a client's settings are written");
-    const std::string backup = result.value("backup", "");
-    check(!backup.empty() && slurp(fs::u8path(backup)) == "a = 1\n", "the file it replaced is kept as a backup");
-    check(slurp(home.path / ".c" / "config.toml").find("m = \"m\"") != std::string::npos, "the new settings are there");
-    check(!connect_write(catalog, "s", f, result, status, err) && status == 400,
-          "a snippet-only client is not written");
-    f.model.clear();
-    check(!connect_write(catalog, "c", f, result, status, err) && status == 409, "no model loaded: nothing is written");
+    check(conn.connect("a", f, result, status, err), "an agent is connected: " + err);
+    const json s1 = json::parse(slurp(settings), nullptr, true, true);
+    check(s1["env"]["URL"] == "http://127.0.0.1:8765" && s1["env"]["TOKEN"] == "local" && s1["env"]["CTX"] == "65536" &&
+              s1["model"] == "Qwen.gguf" && s1["theme"] == "dark" &&
+              slurp(settings).find("// the person's own") != std::string::npos,
+          "its keys are written, the person's stay, comments too");
+    check(slurp(toml).find("model_provider = \"bmoe\"") != std::string::npos &&
+              slurp(toml).find("env_key") == std::string::npos,
+          "toml written; a key reference is left out on a server without a key");
+    check(result["files"][0]["backup"].is_string() && slurp(fs::u8path(result["files"][0]["backup"].get<std::string>())) == mine,
+          "the first Connect keeps a backup of each file it changes");
+    check(conn.list(f, true)["clients"][0]["state"] == "connected", "the list says it is connected");
+
+    // Another model: refresh writes it, since nothing was changed by hand.
+    f.model = "Other.gguf";
+    check(conn.list(f, true)["clients"][0]["outdated"] == true, "another model makes it out of date");
+    check(conn.refresh(f) == std::vector<std::string>{"a"} &&
+              json::parse(slurp(settings), nullptr, true, true)["model"] == "Other.gguf",
+          "a load brings a connected agent to the loaded model");
+    check(conn.refresh(f).empty(), "and nothing more once it is up to date");
+
+    // Disconnect gives back what each key held: the person's model, no env at all.
+    check(conn.disconnect("a", f, result, status, err) && slurp(settings) == mine &&
+              slurp(toml) == "model = \"gpt\"\n" && result["kept"].empty(),
+          "Disconnect gives back the files as they were");
+    check(conn.list(f, true)["clients"][0]["state"] == "off", "and the list says so");
+
+    // A key changed by hand is the person's: refresh leaves the agent alone, Disconnect leaves the key.
+    check(conn.connect("a", f, result, status, err), "connected again");
+    std::string edited = slurp(settings);
+    check(config_set(ConfigFormat::Json, edited, {"model"}, json("my-pick"), err), "the person picks a model");
+    spit(settings, edited);
+    check(conn.list(f, true)["clients"][0]["state"] == "changed", "the list says it was changed by hand");
+    f.model = "Third.gguf";
+    check(conn.refresh(f).empty(), "refresh does not overwrite a hand change");
+    check(conn.disconnect("a", f, result, status, err) && result["kept"].size() == 1 &&
+              json::parse(slurp(settings), nullptr, true, true)["model"] == "my-pick" &&
+              !json::parse(slurp(settings), nullptr, true, true).contains("env"),
+          "Disconnect keeps the hand-changed key and takes the rest back");
+
+    // A login of the agent's own: the placeholder token is not written.
+    spit(home.path / ".a" / "login.json", "{\"token\": {\"x\": 1}}");
+    check(conn.connect("a", f, result, status, err) &&
+              !json::parse(slurp(settings), nullptr, true, true)["env"].contains("TOKEN") && result["skipped"].size() == 1,
+          "an agent with its own login keeps it");
+    check(conn.disconnect("a", f, result, status, err), "disconnected");
+    fs::remove(home.path / ".a" / "login.json");
+
+    // A file that cannot be read stops the whole Connect: the other file is not touched either.
+    spit(toml, mine_toml);
+    spit(settings, "{ \"model\": }");
+    check(!conn.connect("a", f, result, status, err) && status == 409 && slurp(toml) == mine_toml,
+          "one unreadable file: nothing is changed, " + err);
+    spit(settings, mine);
+    check(conn.connect("a", f, result, status, err) && slurp(toml).find(">>> bmoe-server") == std::string::npos &&
+              slurp(toml).find("[profiles.bmoe]") == std::string::npos,
+          "an earlier version's marked block is taken out " + err + slurp(toml));
+    check(conn.disconnect("a", f, result, status, err), "disconnected");
+
+    // A server with a key: an agent that reads it from its environment is pointed there; one that
+    // cannot has that key left out and is told so. The key itself is in no file.
+    f.has_key = true;
+    list = conn.list(f, true);
+    check(list["clients"][0]["needs_key"] == true && list["clients"][1]["key_env"] == "BMOE_API_KEY",
+          "the list says where the key must be set");
+    check(conn.connect("k", f, result, status, err), "an agent connected on a server with a key " + err);
+    const std::string yml = slurp(home.path / ".k" / "models.yml");
+    check(yml.find("$BMOE_API_KEY") != std::string::npos && yml.find("auth") == std::string::npos,
+          "its key is read from the environment, and it is not told the server has none: " + yml);
+    check(conn.disconnect("k", f, result, status, err) && !fs::exists(home.path / ".k" / "models.yml"),
+          "a file Connect created is removed again");
+    f.has_key = false;
+
+    // To a client on the network: settings to type there, no file here, nothing to switch.
+    ConnectFacts remote = f;
+    remote.origin = "http://192.168.1.5:8765";
+    remote.home.clear();
+    list = conn.list(remote, false);
+    check(list["local"] == false && list["clients"][0]["writable"] == false && list["clients"][0]["files"].empty() &&
+              list["clients"][0]["snippet"] == "URL=http://192.168.1.5:8765",
+          "the network gets the settings with this server's address as it reaches it");
+    check(!conn.connect("s", f, result, status, err) && status == 400, "an app with only a snippet is not written");
+    check(!conn.connect("nope", f, result, status, err) && status == 404, "an unknown app is 404");
+}
+
+// The real catalog: every agent connects in a home that already has its settings, and Disconnect
+// gives every file back byte for byte.
+static void catalog_round_trip_tests() {
+    std::ifstream in(fs::u8path(BMOE_CATALOG_DIR) / "clients.json", std::ios::binary);
+    const json catalog = json::parse(in);
+    TempDir home("catalog-home");
+    TempDir data("catalog-data");
+    // What a person's settings may already hold, in each format.
+    const std::map<std::string, std::string> before = {
+        {"json", "{\n  // kept\n  \"model\": \"theirs\",\n  \"env\": {\"X\": \"1\"},\n  \"providers\": {},\n  "
+                 "\"version\": 1\n}\n"},
+        {"toml", "model = \"gpt-5\"\nmodel_provider = \"openai\"\n\n[profiles.fast]\nmodel = \"x\"\n"},
+        {"yaml", "# kept\nmodel:\n  default: gpt-5\n  provider: openrouter\nproviders:\n  other:\n    api: x\n"}};
+    Connections conn(catalog, (data.path / "connections.json").u8string());
+    ConnectFacts f = test_facts(home.path);
+    f.vision = true;
+    // The settings to type by hand name where an agent reads the key only on a server with one, and
+    // never say it has no key there.
+    {
+        ConnectFacts keyed = f;
+        keyed.has_key = true;
+        const json with_key = conn.list(keyed, false), without = conn.list(f, false);
+        for (const json & item : with_key["clients"])
+            if (item["id"] == "codex" || item["id"] == "openclaw") {
+                const std::string sn = item["snippet"];
+                check(sn.find("BMOE_API_KEY") != std::string::npos && sn.find("\"none\"") == std::string::npos &&
+                          sn.find("{{") == std::string::npos && item["key_env"] == "BMOE_API_KEY",
+                      item["id"].get<std::string>() + ": its snippet reads the key from the environment: " + sn);
+            }
+        for (const json & item : without["clients"])
+            if (item["id"] == "codex" || item["id"] == "openclaw") {
+                const std::string sn = item["snippet"];
+                check(sn.find("BMOE_API_KEY") == std::string::npos && sn.find("{{") == std::string::npos,
+                      item["id"].get<std::string>() + ": without a key its snippet names none: " + sn);
+            }
+    }
+    int agents = 0;
+    for (const json & c : catalog["clients"]) {
+        if (!c.contains("files")) continue;
+        ++agents;
+        const std::string id = c["id"];
+        std::map<std::string, std::string> files;
+        for (const json & file : c["files"]) {
+            const std::string path = (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
+            files[path] = before.at(file["format"]);
+            spit(fs::u8path(path), files[path]);
+        }
+        json result;
+        int status = 0;
+        std::string err;
+        check(conn.connect(id, f, result, status, err), id + ": connects: " + err);
+        bool changed = true;
+        for (const auto & [path, text] : files)
+            changed = changed && slurp(fs::u8path(path)) != text;
+        check(changed, id + ": every file it names is changed");
+        check(conn.list(f, true)["clients"].size() > 0 && conn.refresh(f).empty(), id + ": up to date after Connect");
+        check(conn.disconnect(id, f, result, status, err), id + ": disconnects: " + err);
+        bool same = true;
+        for (const auto & [path, text] : files) {
+            const bool eq = slurp(fs::u8path(path)) == text;
+            if (!eq) std::printf("  %s:\n%s\n", path.c_str(), slurp(fs::u8path(path)).c_str());
+            same = same && eq;
+        }
+        check(same, id + ": Disconnect gives back every file byte for byte");
+    }
+    check(agents >= 8, "the catalog's agents were all tried");
 }
 
 static void store_tests() {
@@ -1211,8 +1432,10 @@ static void access_tests() {
         check(!network_may_not_set(f), "the network may set " + f.dump());
     // Whatever the method: reading them is as local as changing them.
     for (const char * p : {"/api/skills", "/api/skills/x", "/api/tasks", "/api/tasks/t/run", "/api/providers",
-                           "/api/providers/p", "/api/connect", "/api/connect/codex"})
+                           "/api/providers/p", "/api/connect/codex"})
         check(agent_route_locality(p) == Locality::Always, std::string("local only: ") + p);
+    check(agent_route_locality("/api/connect") == Locality::Anywhere,
+          "the Connect list answers the network: it is the settings to type on another computer");
     check(agent_route_locality("/api/skillsx") == Locality::Anywhere, "a prefix is matched on a path boundary");
 }
 
@@ -1809,7 +2032,9 @@ int main() {
     skill_tests();
     schedule_tests();
     provider_tests();
+    config_edit_tests();
     connect_tests();
+    catalog_round_trip_tests();
     store_tests();
     access_tests();
     audience_tests();

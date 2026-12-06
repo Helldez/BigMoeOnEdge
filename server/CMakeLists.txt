@@ -104,7 +104,9 @@ add_library(bmoe_server_core STATIC
     agent_schedule.cpp
     agent_store.cpp
     provider_protocol.cpp
+    config_edit.cpp
     connect.cpp
+    connect_command.cpp
     json_rpc.cpp
     mcp.cpp
     feed.cpp
