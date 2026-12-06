@@ -2014,6 +2014,12 @@ bool Session::Impl::capture_warmup(Opening & o) {
         if (llama_decode(c, warm) != 0) return o.fail("capture warm-up decode failed");
     }
     hook->end_capture();
+    // What a capture keeps is the tensors the hook saw, never what it decoded: its position 0 is
+    // dropped from both contexts here, once, rather than by every caller. A draft context left holding
+    // it refused the first prefill, which starts at 0 again; the first turn of a conversation does not
+    // rewind the draft context (there is no earlier turn to rewind to), so that turn failed.
+    clear_memory(c);
+    if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), /*data=*/true);
     return true;
 }
 
@@ -2246,7 +2252,6 @@ bool Session::Impl::arm_unstreamed_record(Opening & o) {
     const ExpertLayout layout = o.layout.ok ? o.layout : discover_expert_layout(offs.extents, o.gguf().n_expert);
     shape.expert_bytes = expert_bytes_per_layer(layout, offs.extents, offs.size_by_name, o.n_layer_streamed);
     hook->set_routing_record(o.cfg.moe.routing_record_tokens, std::move(shape));
-    clear_memory(ctx.get()); // discard the capture's KV
     return true;
 }
 
@@ -2364,7 +2369,6 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
     // No copy made: the cache uploads from the mapping, and a load timing the copy's side does not
     // time it (it would record the mapping's rate as the copy's).
     const auto without_copy = [&] {
-        if (captured_here) clear_memory(ctx.get());
         if (cfg.trial.staging_side == 1) cfg.trial.staging_side = -1;
         return true;
     };
@@ -2531,7 +2535,6 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                            "copying, %.1f s pinning); %.0f MiB of the mapping handed back",
                            experts.size(), mib(total), ggml_backend_dev_name(dev), secs(t0, t_copied),
                            secs(t_copied, clock_t_::now()), mib(handed_back));
-                if (captured_here) clear_memory(ctx.get()); // discard the capture's KV
                 return true;
             }
         }
@@ -2564,7 +2567,6 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                "copying); %.0f MiB of the mapping handed back",
                experts.size(), mib(total), ggml_backend_buft_name(buft), secs(t_alloc, t_copy),
                secs(t_copy, clock_t_::now()), mib(handed_back));
-    if (captured_here) clear_memory(ctx.get()); // discard the capture's KV
     return true;
 }
 
@@ -2631,8 +2633,6 @@ bool Session::Impl::bind_streaming(Opening & o) {
         return o.fail("{overlap} needs the expert-ready hook of the bmoe llama.cpp fork, and the CPU backend "
                       "loaded here does not expose it: turn {overlap} off (docs/seam.md)");
 
-    clear_memory(ctx.get()); // discard warm-up KV
-    if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), true);
     return true;
 }
 

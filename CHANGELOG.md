@@ -17,6 +17,15 @@ Semantic Versioning.
   42"). Seen with Qwen4-35B-A3B on two 12 GB cards on 0.52.0 and 0.52.2. The plan now counts the head's
   slots, from the file, as llama.cpp does, and "every slot" on a model with a head includes them
   ([hardware-planning.md](docs/hardware-planning.md)).
+- **The first message to a model drafting with its MTP head or a draft model no longer fails and
+  unloads it.** Since 0.51.0, `--auto` records the routing of a model it holds whole and has no routing
+  record for yet, which opens the session with a capture warm-up; with a draft armed that warm-up also
+  decodes position 0 in the draft context, and only the target's KV was discarded after it. The first
+  turn of a conversation then started its prefill at a position the draft context already held:
+  llama.cpp refused it, the request ended with "MTP draft context failed to process the prefill batch",
+  and the server closed the session. Seen on a 24 GB card with Qwen4-35B-A3B and Qwen3.6-35B-A3B on
+  0.51.2, 0.52.0 and 0.52.2, and not on 0.50.1. The warm-up now drops what it decoded from
+  both contexts itself, whichever step asked for it ([mtp.md](docs/mtp.md)).
 
 ## [0.52.2] - 2026-12-06
 

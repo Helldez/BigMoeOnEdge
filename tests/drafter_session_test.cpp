@@ -117,6 +117,30 @@ int main(int argc, char ** argv) {
         }
     }
 
+    // A run that does not stream but keeps its routing (what --auto asks of a model with no routing
+    // record yet) opens with a capture warm-up, and with a draft that warm-up decodes in the draft
+    // context too. The first turn of a conversation, which does not ask for a cleared context, must
+    // still find the draft context empty: it once held the warm-up's position 0, and that first turn
+    // failed ("MTP draft context failed to process the prefill batch") and closed the session.
+    {
+        bmoe::SessionConfig cfg = config(model);
+        cfg.moe.enabled = false;
+        cfg.moe.record_unstreamed = true;
+        cfg.spec.source = bmoe::DraftSource::drafter;
+        cfg.spec.drafter_file = drafter;
+        cfg.spec.draft_max = 3;
+        err.clear();
+        std::unique_ptr<bmoe::Session> s = bmoe::Session::open(cfg, err);
+        check(s != nullptr, "a drafted session that records its routing unstreamed opens", err);
+        if (s) {
+            bmoe::GenerateRequest req = request();
+            req.clear_kv = false;
+            const bmoe::RunResult r = s->generate(req);
+            check(static_cast<bool>(r) && r.summary.n_generated > 0,
+                  "its first turn, without a cleared context, drafts and completes", r.error);
+        }
+    }
+
     // What a file is comes from its header, so a file that is not a draft is refused by name of the
     // parameter that named it, at load.
     {
