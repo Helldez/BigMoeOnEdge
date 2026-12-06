@@ -22,16 +22,24 @@
 namespace bmoe {
 
 // llama.cpp's assignment of a model's layers to devices, the one rule every figure of a placement is
-// read against. `n_gpu_layers` counts slots from the top: the output first, then the blocks downwards,
-// and -1 is every slot. The input layer, which holds the embedding tables, never leaves the host.
+// read against. The slots are the blocks, then a multi-token-prediction head's blocks (numbered after
+// them, and counted whether they are loaded or not), then the output. `n_gpu_layers` counts slots from
+// the top: the output first, then the head, then the blocks downwards, and -1 is every slot. A split
+// over several devices is a count of these same slots per device, contiguous from the first device
+// slot, so one that walks only the blocks and the output places fewer than it asks for. The input
+// layer, which holds the embedding tables, never leaves the host.
 struct LayerSlots {
-    uint32_t n_layer = 0;   // the blocks; the slots are these and the output
-    uint32_t on_device = 0; // the slots a device holds, the output first: 0 to n_layer + 1
-    uint32_t first_device_slot() const { return n_layer + 1 - on_device; }
+    uint32_t n_layer = 0;   // the blocks the engine runs
+    uint32_t n_head = 0;    // the head's blocks, between those and the output
+    uint32_t on_device = 0; // the slots a device holds, the output first: 0 to count()
+    uint32_t count() const { return n_layer + n_head + 1; }
+    uint32_t output_slot() const { return n_layer + n_head; }
+    uint32_t first_device_slot() const { return count() - on_device; }
     uint32_t host_blocks() const { return first_device_slot() < n_layer ? first_device_slot() : n_layer; }
     bool output_on_device() const { return on_device > 0; }
+    bool every_block_on_device() const { return first_device_slot() == 0; }
 };
-LayerSlots layer_slots(int32_t n_gpu_layers, uint32_t n_layer);
+LayerSlots layer_slots(int32_t n_gpu_layers, const ModelProfile & m);
 
 // The model's non-expert bytes the host holds under that assignment, read from the file's own parts:
 // the blocks below the first device slot (each block's own bytes where the profile has them, a share

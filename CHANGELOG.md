@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.52.3] - 2026-12-06
+
+### Fixed
+
+- **A model with a multi-token-prediction head loads on two or more cards again.** llama.cpp counts the
+  head's block as a slot between the model's blocks and its output, whether it loads the head or not,
+  and its capacity fitter puts that slot on the output's card. Wherever `--auto` redraws the layers over
+  several cards (the device tier of the expert cache, bringing split layers home), the new split was
+  walked over the blocks and the output alone, so it placed one slot fewer than the layer count it was
+  loaded with and the load was refused ("Layers per device places 41 layers but Layers on a device is
+  42"). Seen with Qwen4-35B-A3B on two 12 GB cards on 0.52.0 and 0.52.2. The plan now counts the head's
+  slots, from the file, as llama.cpp does, and "every slot" on a model with a head includes them
+  ([hardware-planning.md](docs/hardware-planning.md)).
+
 ## [0.52.2] - 2026-12-06
 
 ### Changed

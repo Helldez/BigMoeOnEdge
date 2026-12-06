@@ -557,7 +557,7 @@ int main() {
         m.group(WeightGroup::Embedding).bytes = 100;
         m.group(WeightGroup::Output).bytes = 50;
         m.dense_bytes = 100 + 50 + 100 + 5;
-        const auto host = [&](int32_t ngl) { return host_dense_of(m, layer_slots(ngl, m.n_layer)); };
+        const auto host = [&](int32_t ngl) { return host_dense_of(m, layer_slots(ngl, m)); };
         check(host(-1).bytes == 105 && host(-1).tables == 100, "slots: every slot leaves the tables and the norm",
               std::to_string(host(-1).bytes));
         check(host(5).bytes == 105, "slots: n_layer + 1 is every slot");
@@ -565,16 +565,24 @@ int main() {
               std::to_string(host(4).bytes));
         check(host(2).bytes == 165, "slots: two slots are the output and the top block", std::to_string(host(2).bytes));
         check(host(0).bytes == m.dense_bytes, "slots: none is the whole dense set");
-        check(layer_slots(4, 4).host_blocks() == 1 && layer_slots(-1, 4).host_blocks() == 0 &&
-                  layer_slots(0, 4).host_blocks() == 4 && !layer_slots(0, 4).output_on_device(),
+        check(layer_slots(4, m).host_blocks() == 1 && layer_slots(-1, m).host_blocks() == 0 &&
+                  layer_slots(0, m).host_blocks() == 4 && !layer_slots(0, m).output_on_device(),
               "slots: the blocks the host keeps");
+        // A multi-token-prediction head's block is a slot of its own between the blocks and the
+        // output, counted by llama.cpp whether it loads the head or not: every block is on the
+        // devices only once the head's slot is counted too.
+        ModelProfile headed = m;
+        headed.n_mtp_layer = 1;
+        check(layer_slots(-1, headed).count() == 6 && layer_slots(5, headed).host_blocks() == 1 &&
+                  layer_slots(6, headed).every_block_on_device() && !layer_slots(5, headed).every_block_on_device(),
+              "slots: a head's block is a slot between the blocks and the output");
 
         // Without each block's bytes the blocks are what the tables and the head leave, by count.
         ModelProfile coarse = m;
         coarse.layer_dense_bytes.clear();
-        check(host_dense_of(coarse, layer_slots(3, 4)).bytes == 100 + 105 / 2,
+        check(host_dense_of(coarse, layer_slots(3, coarse)).bytes == 100 + 105 / 2,
               "slots: a share of the blocks where their bytes are unknown",
-              std::to_string(host_dense_of(coarse, layer_slots(3, 4)).bytes));
+              std::to_string(host_dense_of(coarse, layer_slots(3, coarse)).bytes));
     }
 
     // ── a placement's tables left mapped are not charged as dense ───────────────────
@@ -597,7 +605,7 @@ int main() {
         pl.n_ctx = 4096;
         for (uint32_t il = 0; il < tabled.n_layer; ++il)
             pl.host_expert_layers.push_back(il);
-        const HostDense dense = host_dense_of(tabled, layer_slots(pl.n_gpu_layers, tabled.n_layer));
+        const HostDense dense = host_dense_of(tabled, layer_slots(pl.n_gpu_layers, tabled));
         pl.host_resident_bytes = dense.bytes + 256 * MiB;
         pl.raw_host_compute_bytes = 256 * MiB;
         pl.host_table_bytes = dense.tables;
@@ -5394,6 +5402,30 @@ int main() {
                       validate(pair.config).ok,
                   "device tier, two cards: the layers follow the room, every slot still placed",
                   ds ? ds->reason : "no device-split decision");
+
+            // A model with a multi-token-prediction head: llama.cpp counts the head's block as a slot
+            // between the blocks and the output, and its fitter puts it on the output's card. A new
+            // split keeps it there; walking only the blocks and the output dropped it, so the split
+            // placed one slot fewer than n_gpu_layers and the load was refused (Qwen4-35B-A3B on two
+            // 12 GB cards: "places 41 layers but ... is 42").
+            {
+                ModelProfile headed = model;
+                headed.has_mtp = true;
+                headed.n_mtp_layer = 1;
+                Placement two_headed = two;
+                two_headed.n_gpu_layers = (int32_t) model.n_layer + 2;
+                two_headed.device_split = {{"discrete", 37}, {"second", 13}};
+                const Plan hp =
+                    plan_run(base_cfg(), slow_cores, headed, two_headed, PlanRequest{}, PlannerPolicy::defaults());
+                uint32_t placed = 0;
+                for (const auto & e : hp.config.device_split)
+                    placed += (uint32_t) e.second;
+                check(find(hp, "device-split") && placed == (uint32_t) hp.config.n_gpu_layers && placed == 50 &&
+                          validate(hp.config).ok,
+                      "device tier, two cards and a head: the new split still places the head's slot",
+                      std::to_string(placed) + " of " + std::to_string(hp.config.n_gpu_layers) + ": " +
+                          validate(hp.config).error);
+            }
 
             // The case it is for: two equal cards, the fitter's whole layers all on the first (its room
             // is their experts) and dense-only layers on the second. With the fitter's split the first

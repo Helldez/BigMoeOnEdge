@@ -169,6 +169,10 @@ struct ModelProfile {
     // figure above because llama.cpp loads it only when a draft asks, and then it is loaded whole,
     // experts and all, wherever its block is placed. 0 where the file has none.
     uint64_t mtp_block_bytes = 0;
+    // That block's count, in blocks. llama.cpp numbers them after the engine's layers and counts them
+    // among the slots `n_gpu_layers` fills, between the layers and the output, whether it loads them
+    // or not: a placement that leaves them out of a split places fewer slots than it asks for.
+    uint32_t n_mtp_layer = 0;
     // The multimodal projector's size, where the run names one (RunConfig::mmproj): what llama.cpp's
     // library holds beside the model to read images, whole, on a device the run uses or on the host.
     // Dense, so never streamed. 0 where there is no file or it cannot be read.
