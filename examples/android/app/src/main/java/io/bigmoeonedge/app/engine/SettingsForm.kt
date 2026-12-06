@@ -81,13 +81,35 @@ fun valueSource(userSet: Boolean, decision: PlanDecision?): ValueSource = when {
     else -> ValueSource.DEFAULT
 }
 
+/** The choices a `multiple` row's value holds: its names split at ',', every choice for `all`, none for
+ *  its empty value or anything that names no choice ("auto"). Same rule as the web UI. */
+fun multiSelected(spec: ParamSpec, value: Any?): List<String> {
+    val all = spec.choices.map { it.first }
+    val text = value?.let { paramValueText(it) } ?: return emptyList()
+    if (text == "all") return all
+    return text.split(',').filter { it in all }
+}
+
+/** What a `multiple` row stores for the ticked choices: their values in the row's order joined by ',',
+ *  or its empty value with none. */
+fun multiValue(spec: ParamSpec, ticked: Collection<String>): String {
+    val chosen = spec.choices.map { it.first }.filter { it in ticked }
+    return if (chosen.isEmpty()) spec.emptyValue else chosen.joinToString(",")
+}
+
 /**
- * What a row's "Automatic" currently comes to: the row's own choice label for the value in force, else
+ * What a row's "Automatic" currently comes to: the row's own choice labels for the value in force, else
  * for the plan's value, else the plan's words; empty when nothing says. Same rule as the web UI.
  */
 fun automaticNow(spec: ParamSpec, value: Any?, decision: PlanDecision?): String {
     fun label(v: Any?): String? {
         val text = v?.let { paramValueText(it) }?.takeIf { it.isNotEmpty() } ?: return null
+        if (spec.multiple) {
+            if (text == spec.emptyValue) return spec.emptyLabel.ifEmpty { null }
+            val names = multiSelected(spec, text)
+            if (names.isEmpty()) return null
+            return names.joinToString(", ") { n -> spec.choices.firstOrNull { it.first == n }?.second ?: n }
+        }
         return spec.choices.firstOrNull { it.first == text }?.second
     }
     return label(value) ?: label(decision?.value) ?: decision?.valueText.orEmpty()

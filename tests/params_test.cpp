@@ -485,22 +485,58 @@ int main() {
         const size_t at_prompt = dj.find("{\"key\":\"prefill-device\"");
         const std::string devices_row = dj.substr(at_devices, dj.find("\"default\"", at_devices) - at_devices);
         const std::string prompt_row = dj.substr(at_prompt, dj.find("\"default\"", at_prompt) - at_prompt);
+        // Two cards: the answer's row ticks any of them, the processor alone with none.
         check(devices_row.find("\"type\":\"choice\"") != std::string::npos &&
                   devices_row.find("\"automatic\":true,\"automatic_label\":\"Automatic\"") != std::string::npos &&
-                  devices_row.find("{\"value\":\"cpu\",\"label\":\"Processor only\"}") != std::string::npos &&
-                  devices_row.find("{\"value\":\"GPU0\",\"label\":\"Processor and A graphics card\"}") !=
+                  devices_row.find("\"multiple\":true,\"empty_value\":\"cpu\",\"empty_label\":\"Processor only\"") !=
                       std::string::npos &&
-                  devices_row.find("{\"value\":\"all\",\"label\":\"Processor and every device\"}") !=
-                      std::string::npos &&
+                  devices_row.find("{\"value\":\"GPU0\",\"label\":\"A graphics card\"}") != std::string::npos &&
+                  devices_row.find("{\"value\":\"NPU0\",\"label\":\"An NPU\"}") != std::string::npos &&
+                  devices_row.find("\"value\":\"cpu\"") == std::string::npos &&
                   devices_row.find("\"value\":\"auto\"") == std::string::npos,
-              "params_json offers the answer's devices by the machine's own names");
+              "params_json offers the answer's cards to tick, by the machine's own names");
         check(prompt_row.find("\"type\":\"choice\"") != std::string::npos &&
                   prompt_row.find("{\"value\":\"cpu\",\"label\":\"Processor\"}") != std::string::npos &&
                   prompt_row.find("{\"value\":\"NPU0\",\"label\":\"An NPU\"}") != std::string::npos &&
-                  prompt_row.find("\"value\":\"CPU\"") == std::string::npos,
-              "params_json offers the prompt's devices, the CPU as the processor");
+                  prompt_row.find("\"value\":\"CPU\"") == std::string::npos &&
+                  prompt_row.find("\"multiple\"") == std::string::npos,
+              "params_json offers the prompt's devices one at a time, the CPU as the processor");
+        // One card: a list, the processor alone or with it.
         const std::string one = params_json(RunConfig{}, {{"CPU", "The processor", true}, {"GPU0", "A card", false}});
-        check(one.find("Processor and every device") == std::string::npos, "with one device, every device is that one");
+        check(one.find("{\"value\":\"GPU0\",\"label\":\"Processor and A card\"}") != std::string::npos &&
+                  one.find("{\"value\":\"cpu\",\"label\":\"Processor only\"}") != std::string::npos &&
+                  one.find("\"multiple\"") == std::string::npos,
+              "with one card, the answer's row is a list");
+        // One card two backends drive is one card, by the first registered; two of one model are
+        // numbered in that order.
+        const std::string shared = params_json(RunConfig{}, {{"CPU", "The processor", true},
+                                                             {"CUDA0", "Card X", false, "0000:01:00.0"},
+                                                             {"Vulkan0", "Card X (Vulkan)", false, "0000:01:00.0"}});
+        check(shared.find("\"Vulkan0\"") == std::string::npos && shared.find("\"multiple\"") == std::string::npos &&
+                  shared.find("{\"value\":\"CUDA0\",\"label\":\"Processor and Card X\"}") != std::string::npos,
+              "a card two backends drive is offered once, by the first registered");
+        const std::string twins = params_json(RunConfig{}, {{"CPU", "The processor", true},
+                                                            {"CUDA0", "Card X", false, "0000:01:00.0"},
+                                                            {"CUDA1", "Card X", false, "0000:02:00.0"},
+                                                            {"Vulkan0", "Card X", false, "0000:01:00.0"},
+                                                            {"Vulkan1", "Card X", false, "0000:02:00.0"}});
+        check(twins.find("{\"value\":\"CUDA0\",\"label\":\"Card X (1)\"}") != std::string::npos &&
+                  twins.find("{\"value\":\"CUDA1\",\"label\":\"Card X (2)\"}") != std::string::npos &&
+                  twins.find("\"Vulkan") == std::string::npos && twins.find("\"multiple\":true") != std::string::npos,
+              "two cards of one model are told apart, each once");
+        // What a form stores for a subset of them reads back as that subset.
+        {
+            const ParamDesc * dv = find_param("devices");
+            RunConfig c;
+            std::string err;
+            check(dv->set(c, "CUDA1", err) && dv->get(c) == "CUDA1" &&
+                      c.device_list == std::vector<std::string>{"CUDA1"},
+                  "devices: one ticked card round-trips");
+            check(dv->set(c, "CUDA0,CUDA1", err) && dv->get(c) == "CUDA0,CUDA1",
+                  "devices: two ticked cards round-trip");
+            RunConfig none;
+            check(dv->set(none, "cpu", err) && dv->get(none) == "cpu", "devices: none ticked is the processor alone");
+        }
         check(params_json(RunConfig{}, {}) == js, "params_json with no devices is params_json");
         // A number or bool row's value goes into the JSON bare, so one whose value is not of its type
         // (a text field left at the default Int, #651) breaks the whole answer and every settings form

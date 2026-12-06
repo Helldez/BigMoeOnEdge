@@ -2026,26 +2026,65 @@ std::string name_params(const std::string & message, ParamNames how) {
 
 namespace {
 
-// A row's choices among this machine's devices (ParamDesc::device_choices). The CPU is always there
-// and always first; a device the backends found is offered by the backend's own description, since
-// that is what a person recognises, and stored by its name, since that is what a run reads.
-std::vector<ParamChoice> device_choices(DeviceChoices kind, const std::vector<ParamDevice> & devices) {
-    std::vector<const ParamDevice *> others;
-    for (const ParamDevice & dev : devices)
-        if (!dev.is_cpu && !dev.name.empty()) others.push_back(&dev);
+// What a row among this machine's devices offers (ParamDesc::device_choices).
+struct DeviceRow {
+    std::vector<ParamChoice> choices;
+    // Several may be ticked: the value is their names joined by ',', or `empty_value` with none.
+    bool multiple = false;
+    std::string empty_value, empty_label;
+};
+
+// The machine's cards, each once, in the order the backends registered them. Two backends that drive
+// one card (CUDA and Vulkan on one board) declare the same physical id: the card is offered once, by
+// the first registered of them - the one llama.cpp keeps when nothing says otherwise, and the one
+// --auto keeps unless it measured another faster (choose_backends). A device that declares no
+// physical id is a card of its own. Cards whose backends describe them alike (two of one model) are
+// told apart by their place among them, "(1)", "(2)", in that same order.
+std::vector<ParamChoice> machine_cards(const std::vector<ParamDevice> & devices) {
+    std::vector<const ParamDevice *> cards;
+    for (const ParamDevice & dev : devices) {
+        if (dev.is_cpu || dev.name.empty()) continue;
+        bool seen = false;
+        for (const ParamDevice * c : cards)
+            seen = seen || (!dev.physical_id.empty() && c->physical_id == dev.physical_id);
+        if (!seen) cards.push_back(&dev);
+    }
     auto named = [](const ParamDevice & dev) { return dev.description.empty() ? dev.name : dev.description; };
     std::vector<ParamChoice> out;
-    if (kind == DeviceChoices::Answer) {
-        out.push_back({"cpu", "Processor only"});
-        for (const ParamDevice * dev : others)
-            out.push_back({dev->name, "Processor and " + named(*dev)});
-        if (others.size() > 1) out.push_back({"all", "Processor and every device"});
-    } else if (kind == DeviceChoices::Prompt) {
-        out.push_back({"cpu", "Processor"});
-        for (const ParamDevice * dev : others)
-            out.push_back({dev->name, named(*dev)});
+    for (const ParamDevice * c : cards) {
+        size_t alike = 0, place = 0;
+        for (const ParamDevice * o : cards)
+            if (named(*o) == named(*c)) {
+                ++alike;
+                if (o == c) place = alike;
+            }
+        out.push_back({c->name, alike > 1 ? named(*c) + " (" + std::to_string(place) + ")" : named(*c)});
     }
     return out;
+}
+
+// The CPU is always there; a card is offered by the backend's own description, since that is what a
+// person recognises, and stored by its name, since that is what a run reads. The answer can be
+// written on any set of cards: with two or more a form ticks them (`multiple`), with one it picks
+// "the processor and that card" from a list.
+DeviceRow device_row(DeviceChoices kind, const std::vector<ParamDevice> & devices) {
+    const std::vector<ParamChoice> cards = machine_cards(devices);
+    DeviceRow r;
+    if (kind == DeviceChoices::Answer && cards.size() > 1) {
+        r.multiple = true;
+        r.empty_value = "cpu";
+        r.empty_label = "Processor only";
+        r.choices = cards;
+    } else if (kind == DeviceChoices::Answer) {
+        r.choices.push_back({"cpu", "Processor only"});
+        for (const ParamChoice & c : cards)
+            r.choices.push_back({c.value, "Processor and " + c.label});
+    } else if (kind == DeviceChoices::Prompt) {
+        r.choices.push_back({"cpu", "Processor"});
+        for (const ParamChoice & c : cards)
+            r.choices.push_back(c);
+    }
+    return r;
 }
 
 } // namespace
@@ -2062,10 +2101,12 @@ std::string params_json(const RunConfig & defaults, const std::vector<ParamDevic
         // caller knows them; without them it reads as the table has it.
         const bool on_devices = row.device_choices != DeviceChoices::None && !devices.empty();
         ParamDesc shown;
+        DeviceRow dr;
         if (on_devices) {
+            dr = device_row(row.device_choices, devices);
             shown = row;
             shown.type = ParamType::Choice;
-            shown.choices = device_choices(row.device_choices, devices);
+            shown.choices = dr.choices;
         }
         const ParamDesc & d = on_devices ? shown : row;
         if (!first) o += ',';
@@ -2160,6 +2201,12 @@ std::string params_json(const RunConfig & defaults, const std::vector<ParamDevic
         if (d.lossy) o += ",\"lossy\":true";
         if (d.accepts_auto) o += ",\"accepts_auto\":true";
         if (on_devices) o += ",\"automatic\":true,\"automatic_label\":\"Automatic\"";
+        if (dr.multiple) {
+            o += ",\"multiple\":true,\"empty_value\":";
+            json_str(o, dr.empty_value);
+            o += ",\"empty_label\":";
+            json_str(o, dr.empty_label);
+        }
         o += ",\"default\":";
         json_value(o, d, d.get(defaults));
         o += '}';

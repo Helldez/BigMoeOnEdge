@@ -53,6 +53,11 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     /// the person's value rather than setting one. The machine's devices are such a choice.
     public let automatic: Bool
     public let automaticLabel: String
+    /// Several choices may hold at once: a form ticks them and stores their values joined by ',',
+    /// or `emptyValue` (named `emptyLabel`) with none ticked.
+    public let multiple: Bool
+    public let emptyValue: String
+    public let emptyLabel: String
 
     public var id: String { key }
 
@@ -97,6 +102,9 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
         defaultValue = j["default"]
         automatic = j["automatic"].bool(or: false)
         automaticLabel = j["automatic_label"].string(or: "")
+        multiple = j["multiple"].bool(or: false)
+        emptyValue = j["empty_value"].string(or: "")
+        emptyLabel = j["empty_label"].string(or: "")
     }
 
     public static func parse(_ j: JSON) -> [ParamSpec] { (j.array ?? []).map(ParamSpec.init) }

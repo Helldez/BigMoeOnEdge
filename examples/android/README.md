@@ -330,7 +330,8 @@ The engine cards come next, then a folded **This app** card with Stop and Start 
 
 **Where it runs** is the first engine card: **Reading your message** (the prefill device) and
 **Writing the answer** (the devices beside the cores), each a list of this phone's own devices as
-the server reads them, **Processor** first, and **Automatic** above them all. Automatic is no value:
+the server reads them, **Processor** first, and **Automatic** above them all (on a machine with two
+or more cards, the answer's row ticks them instead, as the server's `multiple` says). Automatic is no value:
 choosing it removes yours, and the planner chooses, as before. It measures every compute device the
 build carries (the GPU through Vulkan or OpenCL, a Snapdragon's NPU through Hexagon, all three in
 the release APK) on the prefill's wide matmul and arms the fastest, for the prefill only; decode

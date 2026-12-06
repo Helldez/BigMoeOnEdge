@@ -463,7 +463,7 @@ const std::vector<ParamDevice> & machine_devices() {
     static const std::vector<ParamDevice> devices = [] {
         std::vector<ParamDevice> out;
         for (const ComputeDevice & d : probe_hardware(nullptr).devices)
-            if (d.usable != Tri::No) out.push_back({d.name, d.description, d.is_cpu});
+            if (d.usable != Tri::No) out.push_back({d.name, d.description, d.is_cpu, d.physical_id});
         return out;
     }();
     return devices;

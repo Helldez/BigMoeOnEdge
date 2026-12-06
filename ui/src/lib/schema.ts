@@ -164,6 +164,23 @@ export function automaticSelection(userSet: boolean, value: ParamValue | undefin
   return userSet && value !== undefined ? String(value) : AUTOMATIC;
 }
 
+/** The choices a `multiple` row's value holds: its names split at ',', every choice for `all`, none
+ * for its `empty_value` or anything that names no choice ("auto"). */
+export function multiSelected(spec: ParamSpec, value: ParamValue | undefined): string[] {
+  const all = (spec.choices ?? []).map((c) => c.value);
+  if (value === undefined || value === null) return [];
+  const text = String(value);
+  if (text === 'all') return all;
+  return text.split(',').filter((v) => all.includes(v));
+}
+
+/** What a `multiple` row stores for the ticked choices: their values in the row's order joined by
+ * ',', or its `empty_value` with none. */
+export function multiValue(spec: ParamSpec, ticked: string[]): string {
+  const chosen = (spec.choices ?? []).map((c) => c.value).filter((v) => ticked.includes(v));
+  return chosen.length ? chosen.join(',') : (spec.empty_value ?? '');
+}
+
 /** What Automatic currently comes to, by the row's own choice labels where the value is one of them
  * (the value in force, else the plan's), else the plan's words; '' when nothing says. */
 export function automaticNow(
@@ -171,7 +188,15 @@ export function automaticNow(
   value: ParamValue | undefined,
   decision: PlanDecision | undefined,
 ): string {
-  const label = (v: ParamValue | undefined) =>
-    v === undefined || v === '' ? undefined : spec.choices?.find((c) => c.value === String(v))?.label;
+  const label = (v: ParamValue | undefined): string | undefined => {
+    if (v === undefined || v === '') return undefined;
+    if (spec.multiple) {
+      if (spec.empty_value !== undefined && String(v) === spec.empty_value) return spec.empty_label || undefined;
+      const names = multiSelected(spec, v);
+      if (!names.length) return undefined;
+      return names.map((n) => spec.choices?.find((c) => c.value === n)?.label ?? n).join(', ');
+    }
+    return spec.choices?.find((c) => c.value === String(v))?.label;
+  };
   return label(value) ?? label(decision?.value) ?? decision?.value_text ?? '';
 }

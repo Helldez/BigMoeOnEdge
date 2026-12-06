@@ -6,6 +6,8 @@ import io.bigmoeonedge.app.engine.ChatMessage
 import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.automaticNow
+import io.bigmoeonedge.app.engine.multiSelected
+import io.bigmoeonedge.app.engine.multiValue
 import io.bigmoeonedge.app.engine.paramValueFromText
 import io.bigmoeonedge.app.engine.paramValueText
 import org.json.JSONArray
@@ -75,6 +77,27 @@ class ParamsAndConversationsTest {
         assertEquals("", automaticNow(row, "", null))
         // A table without the field offers no Automatic.
         assertTrue(ParamSpec.parse(table).none { it.automatic })
+    }
+
+    @Test
+    fun cardsTickedTogetherReadAndStoreAsTheirNames() {
+        val row = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"devices","label":"Writing the answer","type":"choice","group":"devices",
+                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--devices",
+                    "choices":[{"value":"GPU0","label":"Card (1)"},{"value":"GPU1","label":"Card (2)"}],
+                    "automatic":true,"automatic_label":"Automatic","multiple":true,
+                    "empty_value":"cpu","empty_label":"Processor only","default":"auto"}""",
+            ),
+        )
+        assertTrue(row.multiple)
+        assertEquals(listOf("GPU0", "GPU1"), multiSelected(row, "all"))
+        assertEquals(listOf("GPU1"), multiSelected(row, "GPU1"))
+        assertEquals(emptyList<String>(), multiSelected(row, "cpu"))
+        assertEquals("GPU0,GPU1", multiValue(row, listOf("GPU1", "GPU0")))
+        assertEquals("cpu", multiValue(row, emptyList()))
+        assertEquals("Card (1), Card (2)", automaticNow(row, "GPU0,GPU1", null))
+        assertEquals("Processor only", automaticNow(row, "cpu", null))
     }
 
     @Test

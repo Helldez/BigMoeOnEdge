@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { coerceInput, displayValue } from '../../lib/coerce';
-  import { AUTOMATIC, automaticNow, automaticSelection, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
+  import { AUTOMATIC, automaticNow, automaticSelection, multiSelected, multiValue, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
   import type { ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
   import { settings } from '../../stores/settings.svelte';
   import { t } from '../../lib/text';
@@ -67,6 +67,21 @@
   function choose(v: string) {
     if (v === AUTOMATIC) settings.reset(spec.key);
     else commit(v);
+  }
+
+  // A row whose choices may hold together (the cards the answer is written on): ticked, not picked.
+  // Automatic ticked leaves them to the plan and shows what it holds; unticked, they are the person's,
+  // starting from what was in force.
+  let ticked = $derived(automatic && spec.multiple ? multiSelected(spec, value) : []);
+
+  function tickAutomatic(on: boolean) {
+    if (on) settings.reset(spec.key);
+    else settings.set(spec.key, multiValue(spec, ticked));
+  }
+
+  function tick(v: string, on: boolean) {
+    const next = on ? [...ticked, v] : ticked.filter((x) => x !== v);
+    settings.set(spec.key, multiValue(spec, next));
   }
   let sourceTitle = $derived(
     source === 'you'
@@ -146,7 +161,27 @@
     </div>
   {:else if spec.type !== 'bool'}
     <div class="control">
-      {#if automatic && spec.choices}
+      {#if automatic && spec.multiple && spec.choices}
+        <fieldset class="ticks" id={id}>
+          <legend class="visually-hidden">{spec.label}</legend>
+          <label class="tick">
+            <input type="checkbox" checked={!userSet} onchange={(e) => tickAutomatic(e.currentTarget.checked)} />
+            {automaticText}
+          </label>
+          {#each spec.choices as c (c.value)}
+            <label class="tick" class:off={!userSet}>
+              <input
+                type="checkbox"
+                checked={ticked.includes(c.value)}
+                disabled={!userSet}
+                onchange={(e) => tick(c.value, e.currentTarget.checked)}
+              />
+              {c.label}
+            </label>
+          {/each}
+          {#if userSet && ticked.length === 0 && spec.empty_label}<span class="muted">{spec.empty_label}</span>{/if}
+        </fieldset>
+      {:else if automatic && spec.choices}
         <select id={id} value={automaticSelection(userSet, value)} onchange={(e) => choose(e.currentTarget.value)}>
           <option value={AUTOMATIC}>{automaticText}</option>
           {#if userSet && value !== undefined && !spec.choices.some((c) => c.value === String(value))}
@@ -252,6 +287,24 @@
     gap: 0.5rem;
     flex-wrap: wrap;
     margin-top: 0.35rem;
+  }
+  .ticks {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+  .tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+  }
+  .tick.off {
+    opacity: 0.6;
+    cursor: default;
   }
   .control input[type='number'],
   .control input[type='text'] {

@@ -48,6 +48,11 @@ data class ParamSpec(
      *  person's value rather than setting one. The machine's devices are such a choice. */
     val automatic: Boolean = false,
     val automaticLabel: String = "",
+    /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
+     *  [emptyValue] (named [emptyLabel]) with none ticked. */
+    val multiple: Boolean = false,
+    val emptyValue: String = "",
+    val emptyLabel: String = "",
 ) {
     /** The name of [value] when it is a special one ("off" for 0), or null. */
     fun specialLabel(value: Any?): String? {
@@ -129,6 +134,9 @@ data class ParamSpec(
                 groupReadOnly = o.optBoolean("group_read_only", false),
                 automatic = o.optBoolean("automatic", false),
                 automaticLabel = o.optString("automatic_label", ""),
+                multiple = o.optBoolean("multiple", false),
+                emptyValue = o.optString("empty_value", ""),
+                emptyLabel = o.optString("empty_label", ""),
             )
         }
 

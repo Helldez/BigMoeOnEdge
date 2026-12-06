@@ -320,6 +320,27 @@ struct ParamRow: View {
     @ViewBuilder
     private var control: some View {
         switch spec.kind {
+        case .choice where spec.automatic && spec.multiple:
+            // The cards the answer is written on, ticked together. Automatic ticked leaves them to the
+            // plan and shows what it holds; unticked, they are the person's, from what was in force.
+            let ticked = SettingsForm.multiSelected(spec, value)
+            VStack(alignment: .leading, spacing: Grid.s) {
+                Toggle(automaticText, isOn: Binding(get: { !userSet }, set: { on in
+                    on ? reset() : set(.string(SettingsForm.multiValue(spec, ticked)))
+                }))
+                ForEach(spec.choices, id: \.value) { c in
+                    Toggle(c.label, isOn: Binding(get: { ticked.contains(c.value) }, set: { on in
+                        let next = on ? ticked + [c.value] : ticked.filter { $0 != c.value }
+                        set(.string(SettingsForm.multiValue(spec, next)))
+                    }))
+                    .disabled(!userSet)
+                }
+                if userSet, ticked.isEmpty, !spec.emptyLabel.isEmpty {
+                    Text(spec.emptyLabel).font(.ui(12)).foregroundStyle(Palette.muted)
+                }
+            }
+            .font(.ui(15))
+            .tint(Palette.accent)
         case .choice where spec.automatic:
             // "Automatic" first, selected until the person sets a value; taking it removes theirs.
             Picker(spec.label, selection: Binding(get: { userSet ? value.display : Self.automatic },

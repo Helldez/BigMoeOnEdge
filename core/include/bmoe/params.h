@@ -79,6 +79,9 @@ struct ParamDevice {
     std::string name;        // the backend's name, which is the value a row stores
     std::string description; // the backend's own description, as a person reads it
     bool is_cpu = false;
+    // Which physical card it is, as the backend declares it (empty when it does not): two backends
+    // that drive one card share it, and the card is offered once.
+    std::string physical_id;
 };
 
 struct ParamChoice {
@@ -220,7 +223,10 @@ std::string name_params(const std::string & message, ParamNames how);
 std::string params_json(const RunConfig & defaults);
 // The same, with the machine's devices: a row with device_choices is reported as a choice among
 // them, plus "Automatic" (`automatic`, `automatic_label`), which a form offers first and takes as
-// removing the person's value. Without devices it is params_json(defaults).
+// removing the person's value. A card two backends drive is offered once, and cards described alike
+// are numbered. Where several may be chosen at once (the answer's cards, two or more of them) the row
+// says `multiple`: a form ticks them and stores their names joined by ',', or `empty_value` with none.
+// Without devices it is params_json(defaults).
 std::string params_json(const RunConfig & defaults, const std::vector<ParamDevice> & devices);
 
 // The current value of every parameter as a JSON object keyed by parameter key.

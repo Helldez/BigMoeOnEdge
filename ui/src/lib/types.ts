@@ -54,6 +54,11 @@ export interface ParamSpec {
    * person's value rather than setting one. The machine's devices are such a choice. */
   automatic?: boolean;
   automatic_label?: string;
+  /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
+   * `empty_value` (named `empty_label`) with none ticked. */
+  multiple?: boolean;
+  empty_value?: string;
+  empty_label?: string;
 }
 
 export interface ParamSpecial {

@@ -4,6 +4,8 @@ import {
   advancedCards,
   automaticNow,
   automaticSelection,
+  multiSelected,
+  multiValue,
   differsFromPlan,
   helpParts,
   inForm,
@@ -243,5 +245,50 @@ describe('automatic choices', () => {
     expect(automaticNow(devices, '', planned)).toBe('The NPU');
     expect(automaticNow(devices, '', { ...planned, value: 'off', value_text: 'off' })).toBe('off');
     expect(automaticNow(devices, '', undefined)).toBe('');
+  });
+});
+
+describe('cards ticked together', () => {
+  const cards: ParamSpec = {
+    key: 'devices',
+    label: 'Writing the answer',
+    type: 'choice',
+    group: 'devices',
+    group_label: 'Where it runs',
+    level: 'advanced',
+    scope: 'session',
+    help: '',
+    flag: '--devices',
+    default: 'auto',
+    automatic: true,
+    automatic_label: 'Automatic',
+    multiple: true,
+    empty_value: 'cpu',
+    empty_label: 'Processor only',
+    choices: [
+      { value: 'GPU0', label: 'Card (1)' },
+      { value: 'GPU1', label: 'Card (2)' },
+    ],
+  };
+
+  it('reads a value as the cards it holds', () => {
+    expect(multiSelected(cards, 'GPU1')).toEqual(['GPU1']);
+    expect(multiSelected(cards, 'GPU0,GPU1')).toEqual(['GPU0', 'GPU1']);
+    expect(multiSelected(cards, 'all')).toEqual(['GPU0', 'GPU1']);
+    expect(multiSelected(cards, 'cpu')).toEqual([]);
+    expect(multiSelected(cards, 'auto')).toEqual([]);
+  });
+
+  it('stores the ticked cards in the row\'s order, the empty value with none', () => {
+    expect(multiValue(cards, ['GPU1', 'GPU0'])).toBe('GPU0,GPU1');
+    expect(multiValue(cards, ['GPU1'])).toBe('GPU1');
+    expect(multiValue(cards, [])).toBe('cpu');
+    expect(multiSelected(cards, multiValue(cards, ['GPU1']))).toEqual(['GPU1']);
+  });
+
+  it('names what Automatic comes to by the cards\' labels', () => {
+    expect(automaticNow(cards, 'GPU0,GPU1', undefined)).toBe('Card (1), Card (2)');
+    expect(automaticNow(cards, 'cpu', undefined)).toBe('Processor only');
+    expect(automaticNow(cards, 'auto', { knob: 'devices', value: 'cpu only', source: 'derived', reason: '', value_text: 'cpu only' })).toBe('cpu only');
   });
 });

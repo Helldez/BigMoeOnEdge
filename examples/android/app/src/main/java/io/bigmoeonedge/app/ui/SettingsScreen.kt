@@ -41,6 +41,8 @@ import io.bigmoeonedge.app.engine.LanAddress
 import io.bigmoeonedge.app.engine.ListenPort
 import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.automaticNow
+import io.bigmoeonedge.app.engine.multiSelected
+import io.bigmoeonedge.app.engine.multiValue
 import io.bigmoeonedge.app.engine.ValueSource
 import io.bigmoeonedge.app.engine.differsFromPlan
 import io.bigmoeonedge.app.engine.paramValueFromText
@@ -537,6 +539,23 @@ private fun ParamRow(
                 Text(paramValueText(value).substringAfterLast('/').ifEmpty { "none" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             spec.type == "bool" -> SwitchRow(spec.label, null, value == true) { onSet(it) }
+            spec.type == "choice" && spec.automatic && spec.multiple -> {
+                // The cards the answer is written on, ticked together. Automatic ticked leaves them to
+                // the plan and shows what it holds; unticked, they are the person's, from what was in force.
+                val now = automaticNow(spec, value, decision)
+                val auto = spec.automaticLabel.ifEmpty { "Automatic" }
+                val ticked = multiSelected(spec, value)
+                Text(spec.label, fontSize = 15.sp)
+                TickRow(if (!mine && now.isNotEmpty()) "$auto (now: $now)" else auto, !mine, true) { on ->
+                    if (on) onReset() else onSet(multiValue(spec, ticked))
+                }
+                spec.choices.forEach { (v, label) ->
+                    TickRow(label, v in ticked, mine) { on ->
+                        onSet(multiValue(spec, if (on) ticked + v else ticked - v))
+                    }
+                }
+                if (mine && ticked.isEmpty() && spec.emptyLabel.isNotEmpty()) Hint(spec.emptyLabel)
+            }
             spec.type == "choice" && spec.automatic -> {
                 // "Automatic" first, selected until the person sets a value; taking it removes theirs.
                 val now = automaticNow(spec, value, decision)
@@ -642,4 +661,16 @@ private fun NumberOrTextField(spec: ParamSpec, value: Any?, focus: FocusRequeste
         keyboardActions = KeyboardActions(onDone = { commit() }),
         modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { if (!it.isFocused) commit() },
     )
+}
+
+/** One choice of several that may hold together: a tick and its words, both tappable. */
+@Composable
+private fun TickRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.6f))
+    }
 }

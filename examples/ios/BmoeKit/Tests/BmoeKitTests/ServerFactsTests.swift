@@ -128,6 +128,22 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertFalse(ParamSpec(.object(["key": "k"])).automatic)
     }
 
+    func testCardsTickedTogetherReadAndStoreAsTheirNames() throws {
+        let row = ParamSpec(try JSON(parsing: #"""
+        {"key": "devices", "type": "choice", "automatic": true, "automatic_label": "Automatic", "multiple": true,
+         "empty_value": "cpu", "empty_label": "Processor only",
+         "choices": [{"value": "GPU0", "label": "Card (1)"}, {"value": "GPU1", "label": "Card (2)"}], "default": "auto"}
+        """#))
+        XCTAssertTrue(row.multiple)
+        XCTAssertEqual(SettingsForm.multiSelected(row, .string("all")), ["GPU0", "GPU1"])
+        XCTAssertEqual(SettingsForm.multiSelected(row, .string("GPU1")), ["GPU1"])
+        XCTAssertEqual(SettingsForm.multiSelected(row, .string("cpu")), [])
+        XCTAssertEqual(SettingsForm.multiValue(row, ["GPU1", "GPU0"]), "GPU0,GPU1")
+        XCTAssertEqual(SettingsForm.multiValue(row, []), "cpu")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("GPU0,GPU1"), nil), "Card (1), Card (2)")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("cpu"), nil), "Processor only")
+    }
+
     func testHelpSplitsAtTheFirstSentenceThatStandsAlone() throws {
         func parts(_ help: String) -> (String, String) {
             let p = ParamSpec(.object(["key": "k", "help": .string(help)])).helpParts

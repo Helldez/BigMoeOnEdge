@@ -14,7 +14,9 @@ Semantic Versioning.
   `auto | all | CPU only`, which left the NPU on: choosing CPU only there did not turn the prompt's
   device off). Each lists this machine's devices as the server's backends declare them, Processor
   first, and **Automatic** above them, which is no value: choosing it removes yours and the plan
-  decides, and it says what it comes to now ("Automatic (now: ...)"). Same on the desktop, Android
+  decides, and it says what it comes to now ("Automatic (now: ...)"). With two or more cards the answer's
+  row ticks any of them; a card two backends drive (CUDA and Vulkan on one board) is listed once, by
+  the first registered, and two cards of one model are numbered, "(1)", "(2)". Same on the desktop, Android
   and iOS, built from `GET /api/params` (`automatic`, `automatic_label`, choices from the devices:
   [server-api.md](docs/server-api.md#get-apiparams)). `--devices` also takes device names, which run
   on those devices only, as `--device-list` does, and `--prefill-device cpu` is no prefill device and

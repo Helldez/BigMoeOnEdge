@@ -421,9 +421,15 @@ with `"automatic": true, "automatic_label": "Automatic"`:
  "automatic": true, "automatic_label": "Automatic", "default": "cpu", "...": "..."}
 ```
 
-`devices` offers `cpu` ("Processor only"), each device by name ("Processor and" its description) and,
-with two or more, `all`; `prefill-device` offers `cpu` ("Processor") and each device by its
-description. `automatic` is not a value: a form shows `automatic_label` first, selected while the
+The choices are the machine's cards, each once: two backends that drive one card (CUDA and Vulkan on
+one board) declare the same physical id, and the card is offered by the first registered of them,
+the one llama.cpp keeps when nothing says otherwise and the one `--auto` keeps unless it measured
+another faster. Cards their backends describe alike are numbered in that order ("... (1)",
+"... (2)"). `prefill-device` offers `cpu` ("Processor") and each card. `devices` with one card is a
+list, `cpu` ("Processor only") and that card ("Processor and" its description); with two or more it
+is `"multiple": true` with `"empty_value": "cpu"` and `"empty_label": "Processor only"`, its
+`choices` the cards alone: a form ticks any of them and stores their names joined by `,` in the
+choices' order (every card ticked is every name, not `all`), or `empty_value` with none ticked. `automatic` is not a value: a form shows `automatic_label` first, selected while the
 key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form may add
 what Automatic comes to now, the label of the choice the plan's decision or the value in force names.
 `bmoe-cli --describe-params` lists the same rows as the table has them (`devices` with its
