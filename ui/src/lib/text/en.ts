@@ -643,6 +643,7 @@ export const en = {
   'param.usePlan': 'Use plan value',
   'param.usePlan.value': 'Use plan value: {value}',
   'param.letPlan': 'Let the plan set it',
+  'param.automatic.now': '{label} (now: {value})',
   'param.reset': 'Reset to default',
   'param.lossy': 'changes output',
   'param.lossy.title': 'This setting changes what the model outputs',

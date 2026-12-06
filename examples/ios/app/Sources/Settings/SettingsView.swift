@@ -275,6 +275,15 @@ struct ParamRow: View {
         .onChange(of: focusRequest) { if $0 { focused = true } }
     }
 
+    /// The tag of "Automatic": no value of any row, since taking it sets none.
+    private static let automatic = "\u{0}automatic"
+
+    private var automaticText: String {
+        let label = spec.automaticLabel.isEmpty ? "Automatic" : spec.automaticLabel
+        let now = SettingsForm.automaticNow(spec, value, decision)
+        return !userSet && !now.isEmpty ? "\(label) (now: \(now))" : label
+    }
+
     private var readOnlyText: String {
         let shown = spec.kind == .path ? (value.display as NSString).lastPathComponent : value.display
         return shown.isEmpty ? "none" : shown
@@ -311,6 +320,18 @@ struct ParamRow: View {
     @ViewBuilder
     private var control: some View {
         switch spec.kind {
+        case .choice where spec.automatic:
+            // "Automatic" first, selected until the person sets a value; taking it removes theirs.
+            Picker(spec.label, selection: Binding(get: { userSet ? value.display : Self.automatic },
+                                                  set: { $0 == Self.automatic ? reset() : set(.string($0)) })) {
+                Text(automaticText).tag(Self.automatic)
+                ForEach(spec.choices, id: \.value) { Text($0.label).tag($0.value) }
+                if userSet, !spec.choices.contains(where: { $0.value == value.display }) {
+                    Text(value.display).tag(value.display)
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(Palette.accent)
         case .choice:
             Picker(spec.label, selection: Binding(get: { value.display }, set: { set(.string($0)) })) {
                 ForEach(spec.choices, id: \.value) { Text($0.label).tag($0.value) }

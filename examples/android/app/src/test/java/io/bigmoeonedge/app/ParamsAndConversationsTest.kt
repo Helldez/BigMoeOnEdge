@@ -4,6 +4,8 @@ import io.bigmoeonedge.app.data.Conversation
 import io.bigmoeonedge.app.data.ConversationStore
 import io.bigmoeonedge.app.engine.ChatMessage
 import io.bigmoeonedge.app.engine.ParamSpec
+import io.bigmoeonedge.app.engine.PlanDecision
+import io.bigmoeonedge.app.engine.automaticNow
 import io.bigmoeonedge.app.engine.paramValueFromText
 import io.bigmoeonedge.app.engine.paramValueText
 import org.json.JSONArray
@@ -53,6 +55,26 @@ class ParamsAndConversationsTest {
         val groups = ParamSpec.grouped(specs)
         assertEquals(listOf("Early", "Late", "Unordered"), groups.map { it.first })
         assertEquals(listOf("a", "c"), groups[1].second.map { it.key })
+    }
+
+    @Test
+    fun aDeviceRowOffersAutomaticAndNamesWhatItComesTo() {
+        val row = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"prefill-device","label":"Reading your message","type":"choice","group":"devices",
+                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--prefill-device",
+                    "choices":[{"value":"cpu","label":"Processor"},{"value":"NPU0","label":"The NPU"}],
+                    "automatic":true,"automatic_label":"Automatic","default":""}""",
+            ),
+        )
+        assertTrue(row.automatic)
+        assertEquals("Automatic", row.automaticLabel)
+        assertEquals("The NPU", automaticNow(row, "NPU0", null))
+        val planned = PlanDecision(knob = "prefill-device", value = "NPU0", source = "measured", reason = "")
+        assertEquals("The NPU", automaticNow(row, "", planned))
+        assertEquals("", automaticNow(row, "", null))
+        // A table without the field offers no Automatic.
+        assertTrue(ParamSpec.parse(table).none { it.automatic })
     }
 
     @Test

@@ -14,6 +14,22 @@ a 4096-token context and 1024 tokens to generate.
 `--auto` sets them from the machine and the model ([hardware-planning.md](hardware-planning.md)); a
 setting passed by hand is left alone.
 
+## Where it runs
+
+The first card a form shows: which parts of the machine read your message and write the answer.
+Each row lists the machine's own devices, by what their backends call them, and **Automatic** above
+them: no value at all, so the plan decides (a form takes it as removing yours, and says what it
+comes to now). The server builds the lists from the devices it found (`GET /api/params`,
+[server-api.md](server-api.md#get-apiparams)); the CLI takes the same values as flags.
+
+| Setting | Flag and values | What it does |
+|---|---|---|
+| Reading your message | `--prefill-device` &nbsp;a device's name, or `cpu` (or empty) for none &nbsp;(default `cpu`; set by `--auto`) | Computes a prompt's wide passes on an NPU or GPU while the answer is written on the processor. It holds two layers of experts and its own buffers while it works, which the plan weighs against the expert cache; `--auto` arms the fastest device that gives the processor's answers, where it wins ([how](hardware-planning.md#the-prefill-plan), [npu-prefill.md](npu-prefill.md)). `cpu` (Processor) keeps every prompt on the processor and the plan from arming one. |
+| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
+
+`--device-list` (which backend drives a card that two backends see) and `--draft-device` (where a
+draft file is computed) are in the same group, under Advanced settings: the plan sets both.
+
 ## Streaming
 
 | Setting | Flag and values | What it does |

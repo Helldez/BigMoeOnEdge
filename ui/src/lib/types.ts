@@ -50,6 +50,10 @@ export interface ParamSpec {
   special?: ParamSpecial[];
   lossy?: boolean;
   accepts_auto?: boolean;
+  /** A choice that also offers "let the plan decide" (`automatic_label`), first: taking it removes the
+   * person's value rather than setting one. The machine's devices are such a choice. */
+  automatic?: boolean;
+  automatic_label?: string;
 }
 
 export interface ParamSpecial {

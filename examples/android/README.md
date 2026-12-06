@@ -328,11 +328,15 @@ An **Appearance** card follows **Serve on the network**, folded too:
 The engine cards come next, then a folded **This app** card with Stop and Start engine, and the
 **Metrics** entry, always there, which opens the Metrics screen; back returns to Settings.
 
-The prefill device (`prefill-device`) is a row like any other, and the planner chooses it: it
-measures every compute device the build carries (the GPU through Vulkan or OpenCL, a Snapdragon's
-NPU through Hexagon, all three in the release APK) on the prefill's wide matmul and arms the
-fastest, for the prefill only; decode stays on the cores. The Plan screen says which it chose and
-why. Nothing in the app names a device. See `../../docs/npu-prefill.md`.
+**Where it runs** is the first engine card: **Reading your message** (the prefill device) and
+**Writing the answer** (the devices beside the cores), each a list of this phone's own devices as
+the server reads them, **Processor** first, and **Automatic** above them all. Automatic is no value:
+choosing it removes yours, and the planner chooses, as before. It measures every compute device the
+build carries (the GPU through Vulkan or OpenCL, a Snapdragon's NPU through Hexagon, all three in
+the release APK) on the prefill's wide matmul and arms the fastest, for the prefill only; decode
+stays on the cores. Automatic says what it comes to now ("Automatic (now: ...)"), and the Plan
+screen says why. The app names no device: the list and its words are the server's. See
+`../../docs/npu-prefill.md`.
 
 ## Metrics
 

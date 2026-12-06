@@ -1,6 +1,7 @@
 #include "bmoe/params.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -1060,7 +1061,7 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("device-list", "Device backends", G::Memory, L::Advanced,
+        ParamDesc d = row("device-list", "Device backends", G::Devices, L::Advanced,
                           "The devices llama.cpp may use, by name, separated by ','. Where two backends drive "
                           "one card (CUDA and Vulkan, HIP and Vulkan), --auto lists the one it measured faster; "
                           "empty leaves the choice to llama.cpp, which keeps the first registered.");
@@ -1085,35 +1086,87 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("devices", "Compute devices", G::Memory, L::Advanced,
-                          "Which compute devices llama.cpp may use. auto gives it all of them when a layer is "
-                          "placed on one and the CPU alone otherwise: a device left registered but unused "
-                          "still takes graph nodes, each one a boundary crossing (with streaming and nothing "
-                          "placed, none: the experts' ops stay on the CPU). The prefill device is named "
-                          "separately and is not affected.");
+        ParamDesc d = row("devices", "Writing the answer", G::Devices, L::Advanced,
+                          "Which devices write the answer beside the CPU: auto, all, cpu, or devices by name "
+                          "separated by ','. auto gives llama.cpp every device when a layer is placed on one and "
+                          "the CPU alone otherwise: a device left registered but unused still takes graph nodes, "
+                          "each one a boundary crossing (with streaming and nothing placed, none: the experts' "
+                          "ops stay on the CPU). Names are all, on those devices only (--device-list). Reading "
+                          "the prompt is set separately (--prefill-device).");
         d.form = true;
         d.type = ParamType::Choice;
-        d.value_hint = "auto|all|cpu";
-        bind_choice<DeviceUse>(d, [](RunConfig & c) -> DeviceUse & { return c.device_use; },
-                               {{DeviceUse::Auto, {"auto", "auto"}},
-                                {DeviceUse::All, {"all", "all"}},
-                                {DeviceUse::CpuOnly, {"cpu", "CPU only"}}});
-        d.details = "auto uses a device only when the plan places layers on it. The prompt's device is set separately.";
+        d.value_hint = "auto|all|cpu|NAMES";
+        d.device_choices = DeviceChoices::Answer;
+        const std::vector<std::pair<DeviceUse, ParamChoice>> uses = {{DeviceUse::Auto, {"auto", "auto"}},
+                                                                     {DeviceUse::All, {"all", "all"}},
+                                                                     {DeviceUse::CpuOnly, {"cpu", "CPU only"}}};
+        for (const auto & u : uses)
+            d.choices.push_back(u.second);
+        // Every device and some devices by name are one setting: a person picks "the processor and this
+        // card" in one place, not "all" here and a list in another. The list stays its own row too
+        // (device-list), which --auto sets where two backends drive one card.
+        d.get = [uses](const RunConfig & c) {
+            if (c.device_use == DeviceUse::All && !c.device_list.empty()) {
+                std::string s;
+                for (const std::string & n : c.device_list)
+                    s += (s.empty() ? "" : ",") + n;
+                return s;
+            }
+            for (const auto & u : uses)
+                if (u.first == c.device_use) return u.second.value;
+            return std::string();
+        };
+        d.set = [uses](RunConfig & c, const std::string & s, std::string & err) {
+            for (const auto & u : uses)
+                if (u.second.value == s) {
+                    c.device_use = u.first;
+                    return true;
+                }
+            std::vector<std::string> names;
+            for (size_t a = 0; !s.empty();) {
+                const size_t b = s.find(',', a);
+                names.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a));
+                if (names.back().empty()) break;
+                if (b == std::string::npos) break;
+                a = b + 1;
+            }
+            if (names.empty() || names.back().empty()) {
+                err = "expects auto|all|cpu or device names separated by ',', got '" + s + "'";
+                return false;
+            }
+            c.device_use = DeviceUse::All;
+            c.device_list = std::move(names);
+            return true;
+        };
+        d.details = "Automatic uses a device only when the plan places part of the model on it. The processor "
+                    "alone leaves every other device idle; naming devices keeps the model to those.";
         t.push_back(d);
     }
 
     // ── prefill device ───────────────────────────────────────────────────────────────
     {
-        ParamDesc d = row("prefill-device", "Prefill device", G::Prefill, L::Experimental,
+        ParamDesc d = row("prefill-device", "Reading your message", G::Devices, L::Advanced,
                           "Run wide prefill graphs on this ggml device (e.g. HTP0, MTL0) while decode stays on "
                           "the CPU. With streaming the experts reach it through a two-layer arena. Not with "
                           "row streaming; with speculation, a verify narrower than --prefill-min-tokens. "
-                          "Empty is off.");
+                          "Empty or cpu is off, and under --auto keeps the planner from arming one.");
+        d.form = true;
         d.type = ParamType::Text;
-        d.value_hint = "D";
-        bind_string(d, [](RunConfig & c) -> std::string & { return c.prefill.device; });
-        d.details = "An NPU or GPU that reads long prompts faster than the CPU, while the answer is written on the "
-                    "CPU. The plan measures each device and picks the fastest that gives the same results.";
+        d.value_hint = "D|cpu";
+        d.device_choices = DeviceChoices::Prompt;
+        // None reads as the CPU, so a form shows the choice that says so rather than a blank one.
+        d.get = [](const RunConfig & c) { return c.prefill.device.empty() ? std::string("cpu") : c.prefill.device; };
+        d.set = [](RunConfig & c, const std::string & s, std::string &) {
+            std::string lower = s;
+            for (char & ch : lower)
+                ch = (char) std::tolower((unsigned char) ch);
+            // The CPU reads the prompt when no device does: naming it is naming none.
+            c.prefill.device = lower == "cpu" ? std::string() : s;
+            return true;
+        };
+        d.details = "An NPU or GPU that reads long prompts faster than the processor, while the answer is still "
+                    "written on the processor. It holds some memory of its own while it works, which the "
+                    "plan weighs; Automatic arms it only where it measured faster and giving the same results.";
         t.push_back(d);
     }
     {
@@ -1350,7 +1403,7 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("draft-device", "Draft device", G::Speculation, L::Advanced,
+        ParamDesc d = row("draft-device", "Draft device", G::Devices, L::Advanced,
                           "MTP head file or drafter on the devices: the one device that computes it, by its "
                           "backend name. Empty spreads it over the model's devices. Set by the hardware planner "
                           "to the device that computes dense weights fastest where there are several.");
@@ -1731,6 +1784,8 @@ const char * param_group_name(ParamGroup g) {
         return "model";
     case ParamGroup::Generation:
         return "generation";
+    case ParamGroup::Devices:
+        return "devices";
     case ParamGroup::Sampling:
         return "sampling";
     case ParamGroup::Streaming:
@@ -1759,6 +1814,8 @@ const char * param_group_label(ParamGroup g) {
         return "Model";
     case ParamGroup::Generation:
         return "Generation";
+    case ParamGroup::Devices:
+        return "Where it runs";
     case ParamGroup::Sampling:
         return "Sampling";
     case ParamGroup::Streaming:
@@ -1787,6 +1844,8 @@ const char * param_group_help(ParamGroup g) {
         return "The model file to run. A front-end with a model list chooses it there.";
     case ParamGroup::Generation:
         return "The answer and what it is computed with: its length, thinking, the context and the threads.";
+    case ParamGroup::Devices:
+        return "Which parts of this machine read your message and write the answer.";
     case ParamGroup::Sampling:
         return "Greedy and deterministic by default; a temperature above zero turns sampling on.";
     case ParamGroup::Streaming:
@@ -1965,10 +2024,50 @@ std::string name_params(const std::string & message, ParamNames how) {
     return out;
 }
 
+namespace {
+
+// A row's choices among this machine's devices (ParamDesc::device_choices). The CPU is always there
+// and always first; a device the backends found is offered by the backend's own description, since
+// that is what a person recognises, and stored by its name, since that is what a run reads.
+std::vector<ParamChoice> device_choices(DeviceChoices kind, const std::vector<ParamDevice> & devices) {
+    std::vector<const ParamDevice *> others;
+    for (const ParamDevice & dev : devices)
+        if (!dev.is_cpu && !dev.name.empty()) others.push_back(&dev);
+    auto named = [](const ParamDevice & dev) { return dev.description.empty() ? dev.name : dev.description; };
+    std::vector<ParamChoice> out;
+    if (kind == DeviceChoices::Answer) {
+        out.push_back({"cpu", "Processor only"});
+        for (const ParamDevice * dev : others)
+            out.push_back({dev->name, "Processor and " + named(*dev)});
+        if (others.size() > 1) out.push_back({"all", "Processor and every device"});
+    } else if (kind == DeviceChoices::Prompt) {
+        out.push_back({"cpu", "Processor"});
+        for (const ParamDevice * dev : others)
+            out.push_back({dev->name, named(*dev)});
+    }
+    return out;
+}
+
+} // namespace
+
 std::string params_json(const RunConfig & defaults) {
+    return params_json(defaults, {});
+}
+
+std::string params_json(const RunConfig & defaults, const std::vector<ParamDevice> & devices) {
     std::string o = "[";
     bool first = true;
-    for (const ParamDesc & d : params()) {
+    for (const ParamDesc & row : params()) {
+        // A row whose choices are the machine's devices is reported as a choice among them, once the
+        // caller knows them; without them it reads as the table has it.
+        const bool on_devices = row.device_choices != DeviceChoices::None && !devices.empty();
+        ParamDesc shown;
+        if (on_devices) {
+            shown = row;
+            shown.type = ParamType::Choice;
+            shown.choices = device_choices(row.device_choices, devices);
+        }
+        const ParamDesc & d = on_devices ? shown : row;
         if (!first) o += ',';
         first = false;
         o += "{\"key\":";
@@ -2060,6 +2159,7 @@ std::string params_json(const RunConfig & defaults) {
         }
         if (d.lossy) o += ",\"lossy\":true";
         if (d.accepts_auto) o += ",\"accepts_auto\":true";
+        if (on_devices) o += ",\"automatic\":true,\"automatic_label\":\"Automatic\"";
         o += ",\"default\":";
         json_value(o, d, d.get(defaults));
         o += '}';

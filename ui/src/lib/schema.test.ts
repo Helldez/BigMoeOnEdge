@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTOMATIC,
   advancedCards,
+  automaticNow,
+  automaticSelection,
   differsFromPlan,
   helpParts,
   inForm,
@@ -208,3 +211,37 @@ describe('helpParts', () => {
   });
 });
 
+
+describe('automatic choices', () => {
+  const devices: ParamSpec = {
+    key: 'prefill-device',
+    label: 'Reading your message',
+    type: 'choice',
+    group: 'devices',
+    group_label: 'Where it runs',
+    level: 'advanced',
+    scope: 'session',
+    help: '',
+    flag: '--prefill-device',
+    default: 'cpu',
+    automatic: true,
+    automatic_label: 'Automatic',
+    choices: [
+      { value: 'cpu', label: 'Processor' },
+      { value: 'NPU0', label: 'The NPU' },
+    ],
+  };
+
+  it('is selected until the person sets a value', () => {
+    expect(automaticSelection(false, 'NPU0')).toBe(AUTOMATIC);
+    expect(automaticSelection(true, 'cpu')).toBe('cpu');
+  });
+
+  it('names what Automatic comes to by the row\'s own labels', () => {
+    expect(automaticNow(devices, 'NPU0', undefined)).toBe('The NPU');
+    const planned: PlanDecision = { knob: 'prefill-device', value: 'NPU0', source: 'measured', reason: '' };
+    expect(automaticNow(devices, '', planned)).toBe('The NPU');
+    expect(automaticNow(devices, '', { ...planned, value: 'off', value_text: 'off' })).toBe('off');
+    expect(automaticNow(devices, '', undefined)).toBe('');
+  });
+});

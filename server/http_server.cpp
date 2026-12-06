@@ -455,6 +455,20 @@ bool starts_with(const std::string & s, const std::string & prefix) {
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
 }
 
+// The machine's compute devices as a settings form offers them (params_json): what each backend
+// declares, read once. The backends are registered before the first request, and a pack installed
+// later loads on the next start, so the list does not change while the server runs. Declared facts
+// only: no device is opened (probe_hardware's device half).
+const std::vector<ParamDevice> & machine_devices() {
+    static const std::vector<ParamDevice> devices = [] {
+        std::vector<ParamDevice> out;
+        for (const ComputeDevice & d : probe_hardware(nullptr).devices)
+            if (d.usable != Tri::No) out.push_back({d.name, d.description, d.is_cpu});
+        return out;
+    }();
+    return devices;
+}
+
 struct App {
     Options opt;
     EventBus bus;
@@ -1157,7 +1171,7 @@ void register_routes(httplib::Server & svr, App & app) {
     svr.Get("/api/info", [&](const httplib::Request &, httplib::Response & res) { send_json(res, app.host.info()); });
 
     svr.Get("/api/params", [&](const httplib::Request &, httplib::Response & res) {
-        res.set_content(params_json(app.store.defaults()), "application/json");
+        res.set_content(params_json(app.store.defaults(), machine_devices()), "application/json");
     });
 
     svr.Get("/api/config",

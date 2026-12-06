@@ -44,6 +44,10 @@ data class ParamSpec(
     val groupHelp: String = "",
     /** The group is set with a control of its own (the model, from Models): shown, not edited. */
     val groupReadOnly: Boolean = false,
+    /** A choice that also offers "let the plan decide" ([automaticLabel]), first: taking it removes the
+     *  person's value rather than setting one. The machine's devices are such a choice. */
+    val automatic: Boolean = false,
+    val automaticLabel: String = "",
 ) {
     /** The name of [value] when it is a special one ("off" for 0), or null. */
     fun specialLabel(value: Any?): String? {
@@ -123,6 +127,8 @@ data class ParamSpec(
                 groupOrder = if (o.has("group_order") && !o.isNull("group_order")) o.optInt("group_order") else null,
                 groupHelp = o.optString("group_help", ""),
                 groupReadOnly = o.optBoolean("group_read_only", false),
+                automatic = o.optBoolean("automatic", false),
+                automaticLabel = o.optString("automatic_label", ""),
             )
         }
 

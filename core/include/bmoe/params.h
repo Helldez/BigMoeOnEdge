@@ -39,6 +39,7 @@ enum class ParamType { Bool, Int, Float, Choice, Path, Text };
 enum class ParamGroup {
     Model,
     Generation,
+    Devices,
     Sampling,
     Streaming,
     Prefill,
@@ -62,6 +63,22 @@ enum class ParamLevel {
 enum class ParamScope {
     Request, // per generation (GenerateRequest): no reload
     Session, // fixed when the session opens: changing it reopens the session
+};
+
+// Which of the machine's own devices a row offers as its choices. The table cannot list them: they
+// are whatever the backends found on the machine the front-end runs on, so params_json() is handed
+// them and builds the choices there.
+enum class DeviceChoices {
+    None,
+    Answer, // the devices the answer is written on, beside the CPU
+    Prompt, // the one device a prompt is read on, or the CPU
+};
+
+// A compute device as a settings form names it: what the backend calls it and what it says it is.
+struct ParamDevice {
+    std::string name;        // the backend's name, which is the value a row stores
+    std::string description; // the backend's own description, as a person reads it
+    bool is_cpu = false;
 };
 
 struct ParamChoice {
@@ -127,6 +144,9 @@ struct ParamDesc {
     bool lossy = false;              // changes the output: a quality trade, not an optimisation
     bool accepts_auto = false;       // an Int that also takes the literal "auto"
     bool exclusive_switches = false; // two different switches on one command line are a contradiction
+    // Its choices are the machine's devices (params_json with a device list). Such a row also offers
+    // "Automatic", which is no value at all: the person's value removed, so the plan decides.
+    DeviceChoices device_choices = DeviceChoices::None;
 
     // Read the parameter as the string a flag would carry; write it from one. `set` rejects a
     // malformed value with a reason and leaves the config untouched.
@@ -198,6 +218,10 @@ std::string name_params(const std::string & message, ParamNames how);
 // The table as a JSON array, one object per parameter, with `default` read from `defaults` — so a
 // front-end that resolves its own defaults (the CLI turns the cache on with streaming) can say so.
 std::string params_json(const RunConfig & defaults);
+// The same, with the machine's devices: a row with device_choices is reported as a choice among
+// them, plus "Automatic" (`automatic`, `automatic_label`), which a form offers first and takes as
+// removing the person's value. Without devices it is params_json(defaults).
+std::string params_json(const RunConfig & defaults, const std::vector<ParamDevice> & devices);
 
 // The current value of every parameter as a JSON object keyed by parameter key.
 std::string config_json(const RunConfig & cfg);

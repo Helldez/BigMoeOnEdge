@@ -154,3 +154,24 @@ export function helpParts(help: string): { lead: string; rest: string } {
   return { lead: text, rest: '' };
 }
 
+
+/** The option value a form uses for a row's "Automatic": no value of any row, since taking it sets
+ * none (the person's value is removed and the plan decides). */
+export const AUTOMATIC = '\u0000automatic';
+
+/** What a row with `automatic` shows selected: Automatic until the person sets a value. */
+export function automaticSelection(userSet: boolean, value: ParamValue | undefined): string {
+  return userSet && value !== undefined ? String(value) : AUTOMATIC;
+}
+
+/** What Automatic currently comes to, by the row's own choice labels where the value is one of them
+ * (the value in force, else the plan's), else the plan's words; '' when nothing says. */
+export function automaticNow(
+  spec: ParamSpec,
+  value: ParamValue | undefined,
+  decision: PlanDecision | undefined,
+): string {
+  const label = (v: ParamValue | undefined) =>
+    v === undefined || v === '' ? undefined : spec.choices?.find((c) => c.value === String(v))?.label;
+  return label(value) ?? label(decision?.value) ?? decision?.value_text ?? '';
+}

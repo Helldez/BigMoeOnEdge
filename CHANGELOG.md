@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.53.0] - 2026-12-06
+
+### Changed
+
+- **Settings say where the model runs, with the machine's own devices.** A new first card, **Where it
+  runs**, holds two rows: **Reading your message** (the prefill device, until now an experimental text
+  field that took a backend's name) and **Writing the answer** (until now "Compute devices",
+  `auto | all | CPU only`, which left the NPU on: choosing CPU only there did not turn the prompt's
+  device off). Each lists this machine's devices as the server's backends declare them, Processor
+  first, and **Automatic** above them, which is no value: choosing it removes yours and the plan
+  decides, and it says what it comes to now ("Automatic (now: ...)"). Same on the desktop, Android
+  and iOS, built from `GET /api/params` (`automatic`, `automatic_label`, choices from the devices:
+  [server-api.md](docs/server-api.md#get-apiparams)). `--devices` also takes device names, which run
+  on those devices only, as `--device-list` does, and `--prefill-device cpu` is no prefill device and
+  keeps `--auto` from arming one ([settings.md](docs/settings.md#where-it-runs)).
+
 ## [0.52.3] - 2026-12-06
 
 ### Changed

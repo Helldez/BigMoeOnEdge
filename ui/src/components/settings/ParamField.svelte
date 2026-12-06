@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { coerceInput, displayValue } from '../../lib/coerce';
-  import { differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
+  import { AUTOMATIC, automaticNow, automaticSelection, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
   import type { ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
   import { settings } from '../../stores/settings.svelte';
   import { t } from '../../lib/text';
@@ -55,6 +55,19 @@
   let source = $derived(valueSource(userSet, decision));
   let planOffer = $derived(userSet && differsFromPlan(value, decision));
   let planText = $derived(decision?.value_text || decision?.value || '');
+  // A row that offers "Automatic" (the machine's devices): selected until the person sets a value,
+  // and taking it removes theirs, so the plan decides again.
+  let automatic = $derived(spec.type === 'choice' && !!spec.automatic && !!spec.choices);
+  let automaticText = $derived.by(() => {
+    const label = spec.automatic_label || t('param.auto');
+    const now = automaticNow(spec, value, decision);
+    return now && !userSet ? t('param.automatic.now', { label, value: now }) : label;
+  });
+
+  function choose(v: string) {
+    if (v === AUTOMATIC) settings.reset(spec.key);
+    else commit(v);
+  }
   let sourceTitle = $derived(
     source === 'you'
       ? 'You set this value; defaults and plans do not change it'
@@ -133,7 +146,17 @@
     </div>
   {:else if spec.type !== 'bool'}
     <div class="control">
-      {#if spec.type === 'choice' && spec.choices}
+      {#if automatic && spec.choices}
+        <select id={id} value={automaticSelection(userSet, value)} onchange={(e) => choose(e.currentTarget.value)}>
+          <option value={AUTOMATIC}>{automaticText}</option>
+          {#if userSet && value !== undefined && !spec.choices.some((c) => c.value === String(value))}
+            <option value={String(value)}>{displayValue(value)}</option>
+          {/if}
+          {#each spec.choices as c (c.value)}
+            <option value={c.value}>{c.label}</option>
+          {/each}
+        </select>
+      {:else if spec.type === 'choice' && spec.choices}
         <select id={id} value={displayValue(value)} onchange={(e) => commit(e.currentTarget.value)}>
           {#each spec.choices as c (c.value)}
             <option value={c.value}>{c.label}</option>

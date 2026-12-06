@@ -17,6 +17,7 @@
 #include "bmoe/auto_plan.h"
 #include "bmoe/backend_choice.h"
 #include "bmoe/measured_knobs.h"
+#include "bmoe/params.h"
 #include "bmoe/planner.h"
 #include "bmoe/probe.h"
 #include "bmoe/routing.h"
@@ -5756,6 +5757,17 @@ int main() {
         pinned.pinned = {"devices"};
         check(plan_run(base_cfg(), two, model, pinned).config.device_list.empty(),
               "backends: the caller's devices are the caller's");
+        // The caller's devices by name, as "Writing the answer" sets them: the plan keeps exactly those,
+        // even where it measured another backend faster.
+        {
+            RunConfig named = base_cfg();
+            std::string err;
+            check(find_param("devices")->set(named, "CUDA0", err), "backends: devices take a name", err);
+            const Plan kept = plan_run(named, two, model, pinned);
+            check(kept.config.device_list == std::vector<std::string>{"CUDA0"} &&
+                      kept.config.device_use == DeviceUse::All && !find(kept, "device-list"),
+                  "backends: devices named by the caller are kept as named");
+        }
 
         // An integrated GPU beside the card: the choice keeps it (it is a card of its own), and the
         // fitter must not be asked of it, or one layer there sets the card's placement aside too.

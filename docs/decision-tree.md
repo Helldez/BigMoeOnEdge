@@ -775,7 +775,8 @@ flowchart TD
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
 - condition: `const BackendChoice backends = req.is_pinned("device-list") || req.is_pinned("devices") ? BackendChoice{}`
-- pinned → the fitter sees what was pinned.
+- pinned → the fitter sees what was pinned: the list (`--device-list`, or devices named in `--devices`),
+  else llama.cpp's own.
 - otherwise → `choose_backends`: one backend per physical card, the one at least 10% faster than
   the first (`plan.backends`).
 

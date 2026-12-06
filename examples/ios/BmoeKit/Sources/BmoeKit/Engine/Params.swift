@@ -49,6 +49,10 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public let lossy: Bool
     public let choices: [Choice]
     public let defaultValue: JSON
+    /// A choice that also offers "let the plan decide" (`automaticLabel`), first: taking it removes
+    /// the person's value rather than setting one. The machine's devices are such a choice.
+    public let automatic: Bool
+    public let automaticLabel: String
 
     public var id: String { key }
 
@@ -91,6 +95,8 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
             return Choice(value: v, label: l.isEmpty ? v : l)
         }
         defaultValue = j["default"]
+        automatic = j["automatic"].bool(or: false)
+        automaticLabel = j["automatic_label"].string(or: "")
     }
 
     public static func parse(_ j: JSON) -> [ParamSpec] { (j.array ?? []).map(ParamSpec.init) }

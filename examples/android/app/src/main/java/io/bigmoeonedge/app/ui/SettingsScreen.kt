@@ -40,6 +40,7 @@ import io.bigmoeonedge.app.engine.UpdateInfo
 import io.bigmoeonedge.app.engine.LanAddress
 import io.bigmoeonedge.app.engine.ListenPort
 import io.bigmoeonedge.app.engine.PlanDecision
+import io.bigmoeonedge.app.engine.automaticNow
 import io.bigmoeonedge.app.engine.ValueSource
 import io.bigmoeonedge.app.engine.differsFromPlan
 import io.bigmoeonedge.app.engine.paramValueFromText
@@ -536,6 +537,22 @@ private fun ParamRow(
                 Text(paramValueText(value).substringAfterLast('/').ifEmpty { "none" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             spec.type == "bool" -> SwitchRow(spec.label, null, value == true) { onSet(it) }
+            spec.type == "choice" && spec.automatic -> {
+                // "Automatic" first, selected until the person sets a value; taking it removes theirs.
+                val now = automaticNow(spec, value, decision)
+                val auto = spec.automaticLabel.ifEmpty { "Automatic" }
+                val options = buildList {
+                    add(null to (if (!mine && now.isNotEmpty()) "$auto (now: $now)" else auto))
+                    spec.choices.forEach { add(it.first to it.second) }
+                    val text = paramValueText(value)
+                    if (mine && spec.choices.none { it.first == text }) add(text to text)
+                }
+                val idx = if (!mine) 0 else options.indexOfFirst { it.first == paramValueText(value) }.coerceAtLeast(0)
+                LabeledDropdown(spec.label, options.map { it.second }, idx) { i ->
+                    val v = options[i].first
+                    if (v == null) onReset() else onSet(v)
+                }
+            }
             spec.type == "choice" -> {
                 val idx = spec.choices.indexOfFirst { it.first == value?.toString() }.coerceAtLeast(0)
                 LabeledDropdown(spec.label, spec.choices.map { it.second }, idx) { i -> onSet(spec.choices[i].first) }

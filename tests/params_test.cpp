@@ -429,6 +429,32 @@ int main() {
         check(name_params("", ParamNames::Labels).empty(), "name_params of nothing is nothing");
     }
 
+    // ── where it runs ────────────────────────────────────────────────────────────────
+    {
+        RunConfig c;
+        std::string err;
+        const ParamDesc * devices = find_param("devices");
+        check(devices->set(c, "GPU0,GPU1", err) && c.device_use == DeviceUse::All &&
+                  c.device_list == std::vector<std::string>{"GPU0", "GPU1"} && devices->get(c) == "GPU0,GPU1",
+              "devices by name are every device, on those only");
+        check(devices->set(c, "cpu", err) && c.device_use == DeviceUse::CpuOnly && devices->get(c) == "cpu",
+              "devices: cpu is the CPU alone");
+        RunConfig a;
+        check(devices->set(a, "all", err) && devices->get(a) == "all", "devices: all without names reads all");
+        check(!devices->set(a, "GPU0,", err) && !devices->set(a, ",GPU0", err) && a.device_use == DeviceUse::All,
+              "devices: an empty name is refused");
+        const ParamDesc * prompt = find_param("prefill-device");
+        RunConfig p;
+        check(prompt->set(p, "NPU0", err) && p.prefill.device == "NPU0", "prefill-device takes a device");
+        check(prompt->set(p, "CPU", err) && p.prefill.device.empty() && !p.prefill.enabled(),
+              "prefill-device: cpu is no device");
+        check(prompt->set(p, "cpu", err) && p.prefill.device.empty(), "prefill-device: cpu in any case");
+        check(prompt->get(p) == "cpu" && prompt->get(RunConfig{}) == "cpu", "prefill-device: none reads as cpu");
+        check(devices->device_choices == DeviceChoices::Answer && prompt->device_choices == DeviceChoices::Prompt &&
+                  devices->group == ParamGroup::Devices && prompt->group == ParamGroup::Devices && prompt->form,
+              "the two roles are offered together, on the form");
+    }
+
     // ── schema ───────────────────────────────────────────────────────────────────────
     {
         const std::string js = params_json(RunConfig{});
@@ -449,6 +475,33 @@ int main() {
         c.moe.cache_auto = true;
         check(params_json(c).find("\"default\":\"auto\"") != std::string::npos, "params_json takes caller defaults");
         check(config_json(RunConfig{}).find("\"moe-stream\":false") != std::string::npos, "config_json types bools");
+        // With the machine's devices, the two rows of "Where it runs" are choices among them, plus
+        // Automatic; without them (the CLI's --describe-params) they read as the table has them.
+        check(js.find("\"automatic\"") == std::string::npos, "params_json without devices offers no Automatic");
+        const std::vector<ParamDevice> machine = {
+            {"CPU", "The processor", true}, {"GPU0", "A graphics card", false}, {"NPU0", "An NPU", false}};
+        const std::string dj = params_json(RunConfig{}, machine);
+        const size_t at_devices = dj.find("{\"key\":\"devices\"");
+        const size_t at_prompt = dj.find("{\"key\":\"prefill-device\"");
+        const std::string devices_row = dj.substr(at_devices, dj.find("\"default\"", at_devices) - at_devices);
+        const std::string prompt_row = dj.substr(at_prompt, dj.find("\"default\"", at_prompt) - at_prompt);
+        check(devices_row.find("\"type\":\"choice\"") != std::string::npos &&
+                  devices_row.find("\"automatic\":true,\"automatic_label\":\"Automatic\"") != std::string::npos &&
+                  devices_row.find("{\"value\":\"cpu\",\"label\":\"Processor only\"}") != std::string::npos &&
+                  devices_row.find("{\"value\":\"GPU0\",\"label\":\"Processor and A graphics card\"}") !=
+                      std::string::npos &&
+                  devices_row.find("{\"value\":\"all\",\"label\":\"Processor and every device\"}") !=
+                      std::string::npos &&
+                  devices_row.find("\"value\":\"auto\"") == std::string::npos,
+              "params_json offers the answer's devices by the machine's own names");
+        check(prompt_row.find("\"type\":\"choice\"") != std::string::npos &&
+                  prompt_row.find("{\"value\":\"cpu\",\"label\":\"Processor\"}") != std::string::npos &&
+                  prompt_row.find("{\"value\":\"NPU0\",\"label\":\"An NPU\"}") != std::string::npos &&
+                  prompt_row.find("\"value\":\"CPU\"") == std::string::npos,
+              "params_json offers the prompt's devices, the CPU as the processor");
+        const std::string one = params_json(RunConfig{}, {{"CPU", "The processor", true}, {"GPU0", "A card", false}});
+        check(one.find("Processor and every device") == std::string::npos, "with one device, every device is that one");
+        check(params_json(RunConfig{}, {}) == js, "params_json with no devices is params_json");
         // A number or bool row's value goes into the JSON bare, so one whose value is not of its type
         // (a text field left at the default Int, #651) breaks the whole answer and every settings form
         // with it.

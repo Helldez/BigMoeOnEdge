@@ -381,7 +381,7 @@ is being encoded. Always `200`.
 
 The parameter table as a JSON array, exactly `bmoe-cli --describe-params`, except that `default`
 is the server's default (the server turns on streaming, the auto-sized cache and the chat
-template). Each element:
+template) and that the rows of the machine's devices list them (below). Each element:
 
 ```json
 {"key": "cache-mb", "label": "Expert cache", "type": "int", "group": "cache",
@@ -407,8 +407,27 @@ tokens"). A form shows the groups in `group_order` (a
 row's place in the array is not its group's: a group's rows need not be contiguous), each under its
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
 sets with a control of its own (the model file, from the model list), which a settings form shows
-without editing; the field is absent otherwise. The prompt's device and reads are their own group,
-`prefill`.
+without editing; the field is absent otherwise. The prompt's reads are their own group, `prefill`;
+the devices the prompt and the answer run on are `devices` ("Where it runs").
+
+A row whose choices are the machine's own devices (`devices`, "Writing the answer", and
+`prefill-device`, "Reading your message") is sent as `"type": "choice"` with `choices` built from
+the devices this server's backends registered (what each declares; none is opened to list it), and
+with `"automatic": true, "automatic_label": "Automatic"`:
+
+```json
+{"key": "prefill-device", "label": "Reading your message", "type": "choice", "group": "devices",
+ "choices": [{"value": "cpu", "label": "Processor"}, {"value": "HTP0", "label": "Hexagon"}],
+ "automatic": true, "automatic_label": "Automatic", "default": "cpu", "...": "..."}
+```
+
+`devices` offers `cpu` ("Processor only"), each device by name ("Processor and" its description) and,
+with two or more, `all`; `prefill-device` offers `cpu` ("Processor") and each device by its
+description. `automatic` is not a value: a form shows `automatic_label` first, selected while the
+key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form may add
+what Automatic comes to now, the label of the choice the plan's decision or the value in force names.
+`bmoe-cli --describe-params` lists the same rows as the table has them (`devices` with its
+`auto|all|cpu` choices, `prefill-device` as text), without the machine's devices.
 
 ### `GET /api/config`
 

@@ -81,6 +81,18 @@ fun valueSource(userSet: Boolean, decision: PlanDecision?): ValueSource = when {
     else -> ValueSource.DEFAULT
 }
 
+/**
+ * What a row's "Automatic" currently comes to: the row's own choice label for the value in force, else
+ * for the plan's value, else the plan's words; empty when nothing says. Same rule as the web UI.
+ */
+fun automaticNow(spec: ParamSpec, value: Any?, decision: PlanDecision?): String {
+    fun label(v: Any?): String? {
+        val text = v?.let { paramValueText(it) }?.takeIf { it.isNotEmpty() } ?: return null
+        return spec.choices.firstOrNull { it.first == text }?.second
+    }
+    return label(value) ?: label(decision?.value) ?: decision?.valueText.orEmpty()
+}
+
 /** True when the plan decided this row and the value in force is not the one it decided. */
 fun differsFromPlan(value: Any?, decision: PlanDecision?): Boolean {
     if (decision == null || !decision.isSet() || value == null) return false

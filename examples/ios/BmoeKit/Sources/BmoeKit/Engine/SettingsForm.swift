@@ -132,6 +132,17 @@ public enum SettingsForm {
         return !(value.sameValue(as: .string(decision.value)) || value.display == decision.value)
     }
 
+    /// What a row's "Automatic" currently comes to: the row's own choice label for the value in
+    /// force, else for the plan's value, else the plan's words; empty when nothing says. Same rule as
+    /// the web UI.
+    public static func automaticNow(_ spec: ParamSpec, _ value: JSON, _ decision: PlanDecision?) -> String {
+        func label(_ v: String?) -> String? {
+            guard let v, !v.isEmpty else { return nil }
+            return spec.choices.first { $0.value == v }?.label
+        }
+        return label(value.isNull ? nil : value.display) ?? label(decision?.value) ?? decision?.valueText ?? ""
+    }
+
     public static func isDefault(_ spec: ParamSpec, _ value: JSON) -> Bool {
         value.isNull || spec.defaultValue.sameValue(as: value)
     }

@@ -114,6 +114,20 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(cards.map { $0.rows.map(\.key) }, [["io-threads", "temp"], ["seed", "ctx"]])
     }
 
+    func testADeviceRowOffersAutomaticAndNamesWhatItComesTo() throws {
+        let row = ParamSpec(try JSON(parsing: #"""
+        {"key": "prefill-device", "type": "choice", "automatic": true, "automatic_label": "Automatic",
+         "choices": [{"value": "cpu", "label": "Processor"}, {"value": "NPU0", "label": "The NPU"}], "default": ""}
+        """#))
+        XCTAssertTrue(row.automatic)
+        XCTAssertEqual(row.automaticLabel, "Automatic")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("NPU0"), nil), "The NPU")
+        let planned = PlanDecision(knob: "prefill-device", value: "NPU0", source: "measured", reason: "")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string(""), planned), "The NPU")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .null, nil), "")
+        XCTAssertFalse(ParamSpec(.object(["key": "k"])).automatic)
+    }
+
     func testHelpSplitsAtTheFirstSentenceThatStandsAlone() throws {
         func parts(_ help: String) -> (String, String) {
             let p = ParamSpec(.object(["key": "k", "help": .string(help)])).helpParts

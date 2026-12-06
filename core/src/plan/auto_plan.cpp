@@ -457,7 +457,10 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
     const BackendChoice backends = req.is_pinned("device-list") || req.is_pinned("devices")
                                        ? BackendChoice{}
                                        : choose_backends(r.hw, (double) PlannerPolicy::defaults().min_backend_win);
-    const std::vector<std::string> & fitter_devices = req.is_pinned("device-list") ? cfg.device_list : backends.keep;
+    // Devices named in "Writing the answer" are a list as much as the list's own row is.
+    const bool listed = req.is_pinned("device-list") ||
+                        (req.is_pinned("devices") && cfg.device_use == DeviceUse::All && !cfg.device_list.empty());
+    const std::vector<std::string> & fitter_devices = listed ? cfg.device_list : backends.keep;
     r.fit_host_only = req.is_pinned("devices") && cfg.device_use == DeviceUse::CpuOnly;
     r.placement = probe_placement(path, r.model, r.hw, (uint32_t) cfg.n_ctx, (uint32_t) cfg.graph_width(),
                                   cfg.cache_type_k, cfg.cache_type_v, fitter_devices, &cfg.spec, r.fit_host_only);
