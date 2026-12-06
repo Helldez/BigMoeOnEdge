@@ -121,6 +121,33 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Android, Snapdragon NPU: a 35B model freezes and reboots the phone at load (0.52.0; possibly #830)
+
+- **Seen on** 0.52.0, a 12 GB phone with a Snapdragon NPU, Qwen3.6-35B-A3B Q4_K_M streamed with `--auto`,
+  about 2.7 GiB available after the load. Reproduced on our test phone; #830 (another phone with the same
+  NPU) matches the symptom but its log was not seen.
+- **How to recognise it.** The plan says the stream's cache moves onto `HTP0` and that a prompt borrows
+  its memory for 4096-token passes; the log then says `MoE cache: the HTP0 compute buffer has no room past
+  what small batches use, ... MiB of its own` and `HTP0 compute buffer size = 2852 MiB`. The phone stops
+  answering a few seconds later.
+- **Cause.** Confirmed in the log and the code: a lent cache must sit inside the device's compute buffer,
+  and the NPU's backend allocates buffers of at most 512 MiB, so the 2.2 GiB cache was allocated beside a
+  compute buffer widened for the lend: about 5 GiB on 2.7 GiB available.
+- **Fixed in** the release after 0.52.2: the plan lends the cache only where it fits in one buffer the
+  device allocates. 0.52.2 did not move the cache to the NPU in our runs, but its rule is the same.
+- **Workaround.** Devices `cpu`, or `--no-device-cache-lend`.
+
+### Android, Snapdragon NPU: the prompt always runs on the CPU (0.52.0 to 0.52.2)
+
+- **Seen on** 0.52.0 to 0.52.2, phones with a Snapdragon NPU, any model with a device prefill.
+- **How to recognise it.** The log's check before the first prefill refuses `HTP0` (its answers match the
+  CPU's on almost no position), and every later load plans the prompt on another device or the CPU.
+- **Cause.** Confirmed on a phone (a fusion switched off by the backend's own option brought the
+  answers back) and in the code: llama.cpp's Hexagon 2.0 drops a fused-away output that only a later part
+  of a split graph reads, and the device prefill splits each layer at its routing.
+- **Fixed in** the release after 0.52.2, by a commit on the fork's Hexagon backend ([seam.md](seam.md)).
+- **Workaround.** None in the app; the CLI can set `GGML_HEXAGON_OPFUSION` to a mask without bit 262144.
+
 ### Android, Snapdragon NPU: every load ends with exit 134 when the KV cache is `q4_0` (#831, #829)
 
 - **Seen on** 0.50.1 to 0.52.1, Android phones with a Snapdragon NPU, KV cache type `q4_0` (Settings,

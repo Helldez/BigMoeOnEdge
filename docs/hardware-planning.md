@@ -1512,7 +1512,13 @@ Q4_K_M at an 8192-token context, a 2959-token prompt: 215 tok/s in 1024-token pa
 experts filled, 7.5 s), 367 in one pass (25 thousand, 3.1 s), first token 21.4 -> 15.8 s, the decode
 unchanged (25.0 / 25.1 tok/s, hit rate 94.7%) and the text identical. Giving the wide pass its own
 buffers instead took the memory from the cache: the same prefill, the decode 10% slower. The plan arms
-lending on this side; the mechanism itself serves any device, the misses written in place where the host
+lending on this side only where the cache and the small batches' buffers fit in one buffer the device's
+backend allocates (`buffer_max_bytes`, its buffer type's largest size, read by the hardware probe): a
+backend that allocates its compute buffer in smaller pieces cannot bind the cache inside it, keeps the
+cache in memory of its own beside it, and a pass widened on the lend would then hold both. On a 12 GB
+phone, 0.52.0 widened the NPU's passes to 4096 tokens on a 2.2 GiB cache the backend could not hold in
+its 512 MiB buffers: a 2.8 GiB compute buffer beside the cache, with 2.7 GiB available, froze the
+phone. A size not read is not one the lend can be shown to fit, so it stays off there too; the mechanism itself serves any device, the misses written in place where the host
 writes the device's memory and uploaded on the backend's queue elsewhere (gate G25g runs it on a device
 of the second kind, G25h on one of the first where the build has one: misses filled in place, read ahead
 in the background, every background fill held back so that a lookup that reads a slot before its fill

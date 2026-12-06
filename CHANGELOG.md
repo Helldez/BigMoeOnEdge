@@ -31,8 +31,15 @@ Semantic Versioning.
   graph it was handed reads it. The device prefill hands it a layer in parts (the engine stops at each
   layer's routing), so the expert matmuls after the routing read a norm that was never written. The check
   before every prefill caught it (the NPU matched the CPU on 0 of 31 positions) and the prompt ran on the
-  CPU, at a tenth of the NPU's rate. The fork's Hexagon backend now keeps an output that a later part of
+  CPU instead. The fork's Hexagon backend now keeps an output that a later part of
   the graph reads, by the use counts the whole graph already carries ([seam.md](docs/seam.md)).
+- **A phone no longer freezes when the plan moves the expert cache to its NPU.** The plan lent that cache
+  to a prompt's passes and widened them into its memory, but a cache can only be lent inside the device's
+  compute buffer, and a backend that allocates in pieces smaller than the cache (the NPU's are 512 MiB)
+  keeps it beside that buffer instead. On a 12 GB phone the 4096-token passes' 2.8 GiB buffer then sat
+  beside a 2.2 GiB cache with 2.7 GiB available, and the phone froze and rebooted (0.52.0; likely #830
+  too). The hardware probe now reads each device's largest buffer, and the plan lends the cache only where
+  it fits in one ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## [0.52.2] - 2026-12-06
 

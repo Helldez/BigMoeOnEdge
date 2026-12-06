@@ -121,6 +121,11 @@ struct ComputeDevice {
     // What of it is free when it was read, in the whole buffers the backend allocates there: what a
     // device can actually put in it, and so the only part any rule credits.
     uint64_t private_memory_free = 0;
+    // The largest single buffer this device's backend allocates (its buffer type's max size, as ggml
+    // reports it). What must be one buffer fits only under it: the expert cache a prompt's passes
+    // borrow is bound inside the compute buffer, and a backend that allocates its compute buffer in
+    // smaller pieces keeps that cache in memory of its own beside them. 0 where it was not read.
+    uint64_t buffer_max_bytes = 0;
 
     // Whether the buffers this device allocates are held reclaim-exempt, and so come out of the
     // same total the dense set and the expert cache are locked against. Where they are, a device
