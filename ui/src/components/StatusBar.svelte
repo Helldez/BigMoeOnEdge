@@ -6,7 +6,9 @@
   // lives in the sidebar's model card; an answer the composer shows has its Stop there.
   import Icon from './Icon.svelte';
   import { api } from '../lib/api';
+  import { visibleDesktopNotice } from '../lib/desktop';
   import { agent } from '../stores/agent.svelte';
+  import { desktopState } from '../stores/desktop.svelte';
   import { router } from '../stores/router.svelte';
   import { contextAdvice, dismissContextWarning, dismissedContextWarning, warningText } from '../lib/context';
   import { href } from '../lib/route';
@@ -16,6 +18,8 @@
   let info = $derived(server.info);
   let ctx = $derived(contextAdvice(info?.model, server.params));
   let dismissed = $state(dismissedContextWarning());
+  let dismissedDesktopNotice = $state<string | null>(null);
+  let desktopNotice = $derived(visibleDesktopNotice(desktopState.info?.notice, dismissedDesktopNotice));
   // A load's seconds, so a long one reads as progress rather than a hang: counted from what the
   // server reported and when (the store's), so leaving a screen does not restart the count. This
   // banner is the one place a load is announced; screens show only its stages.
@@ -66,6 +70,15 @@
     <p class="banner info">
       <span class="skeleton spin"></span><span class="grow">{t('status.generating')}</span>
       <button type="button" class="button small" disabled={stopping} onclick={stop}>{t('composer.stop')}</button>
+    </p>
+  {/if}
+  {#if desktopNotice}
+    <p class="banner warn">
+      <Icon name="info" size={16} />
+      <span class="grow">{desktopNotice}</span>
+      <button type="button" class="ghost icon small" aria-label={t('action.dismiss')} title={t('action.dismiss')} onclick={() => (dismissedDesktopNotice = desktopNotice)}>
+        <Icon name="close" size={16} />
+      </button>
     </p>
   {/if}
   {#if ctx?.warn && ctx.dismissKey !== dismissed}
