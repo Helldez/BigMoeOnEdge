@@ -143,7 +143,17 @@ the lowering leaves alone. The `set_tensor_2d` and `set_tensor_n` entries still 
 before; upstream calls them only from a tensor-split backend and a session-state restore, and the engine
 writes weights through `ggml_backend_tensor_set` alone.
 
-Nothing changes off Hexagon: the commit touches only `ggml/src/ggml-hexagon`. Sunset: when upstream
+Hexagon 2.0 also fuses ops after the fact: an `rms_norm`+`mul` folded into the matmul that reads it, a matmul's
+GLU, the GDN state, the SSM concat. Each pass drops the folded producer's output once no other node of the
+graph it was handed reads it. Here that graph is a view: the scheduler computes a split in parts wherever the
+eval callback asks to see a node, and the arena's pacing asks at every layer's routing. The expert matmuls
+after the routing read the ffn norm that the part before it had fused into the router's matmul and never
+written, so the device prefill matched the host on 0 of 31 positions (0.52.0 to 0.52.2) and was refused at
+every load. A second fork commit makes the passes check the whole graph's use counts, which a view shares, and
+keep an output read in a later part. A graph computed whole fuses as before. Sunset: when upstream's passes
+weigh a view's outside readers, which is a fix for any eval-callback user and is to be proposed there.
+
+Nothing changes off Hexagon: the commits touch only `ggml/src/ggml-hexagon`. Sunset: when upstream
 tiles on a weight write and leaves the session alone there, or gives a streamer another public way to
 refill a weight buffer between graphs, this commit is dropped at the next bump.
 
@@ -487,8 +497,8 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.52.0-qwen4`, commit `3b7be05`:
-the prefetch skipped for a model larger than memory (section 3d) on the RPC commit and the device expert cache
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/hexagon-split-fusion`, commit `283b96c`:
+the Hexagon fused-output commit (section 3b) on `bmoe/rc-0.52.0-qwen4` (`3b7be05`): the prefetch skipped for a model larger than memory (section 3d) on the RPC commit and the device expert cache
 (section 3c) on the Hexagon weight-writes commit (section 3b) on the expert-ready-hook commit (section 3), in
 the variant that also answers the CPU registry's `get_proc_address` so a build that loads the CPU backend as a
 module reaches it, on top of upstream `ggml-org/llama.cpp` commit `dd6b0fa` of 2026-12-04 (219 commits past

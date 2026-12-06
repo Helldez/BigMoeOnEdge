@@ -4834,14 +4834,23 @@ Plan shared_device_cache(Plan p,
     // nothing; and on this side every pass re-reads each expert the cache does not hold, so a pass fewer is that read
     // fewer. Measured on a 16 GB laptop, Qwen3.6-35B, 2959-token prompt: 215 tok/s in 1024-token passes, 390 in one
     // pass, the decode's cache unchanged.
+    //
+    // The lend binds the cache inside the device's compute buffer, past what small batches use there, so
+    // the two have to be one buffer. A backend that allocates its compute buffer in pieces smaller than
+    // that keeps the cache in memory of its own beside it, and a pass widened on the lend then holds
+    // both: on a 12 GB phone a 2.2 GiB cache beside a 2.8 GiB compute buffer for 4096-token passes, a
+    // backend whose largest buffer is 512 MiB, took the memory from under the system. A size not read
+    // is not one the lend can be shown to fit.
+    const uint32_t now = (uint32_t) p.config.graph_width();
+    const uint64_t small_bytes = projected.at_width(now).device_compute_bytes;
+    const bool lend_fits = dev->buffer_max_bytes > 0 && small_bytes + cache_bytes <= dev->buffer_max_bytes;
     uint32_t lent_width = 0;
-    if (!req.is_pinned("device-cache-lend")) c.moe.device_cache_lend = true;
+    if (!req.is_pinned("device-cache-lend")) c.moe.device_cache_lend = lend_fits;
     if (c.moe.device_cache_lend && !req.is_pinned("ubatch") && projected.compute_width > 0) {
         auto buffers = [&](uint32_t w) {
             const Placement at = projected.at_width(w);
             return at.raw_host_compute_bytes + at.device_compute_bytes; // one pool: the device reads host memory
         };
-        const uint32_t now = (uint32_t) p.config.graph_width();
         const uint64_t room = buffers(now) + cache_bytes;
         const uint32_t w = narrowed_width(projected.compute_width, now, [&](uint32_t x) { return buffers(x) > room; });
         if (w > now) {
@@ -4865,23 +4874,30 @@ Plan shared_device_cache(Plan p,
     d.source = sized_by_caller ? Source::Operator : mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
               " cache in this memory filled from the file.";
-    d.reason = (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) +
-               weighed + (sized_by_caller ? std::string() : ", past " + margin) +
-               "; the streaming plan's expert cache becomes the device's (the same memory)" +
-               (own > 0 ? ", with " + u64s(mib(own)) + " MiB of " + dev->name +
-                              "'s own memory beside it, which the host does not count"
+    d.reason =
+        (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) + weighed +
+        (sized_by_caller ? std::string() : ", past " + margin) +
+        "; the streaming plan's expert cache becomes the device's (the same memory)" +
+        (own > 0 ? ", with " + u64s(mib(own)) + " MiB of " + dev->name +
+                       "'s own memory beside it, which the host does not count"
+                 : std::string()) +
+        ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " + u64s(m.n_expert_used) +
+        " experts per token read ahead; where the device cannot open the model the session reopens as "
+        "the stream" +
+        (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
+        (!c.moe.device_cache_lend && !lend_fits
+             ? "; a prompt does not borrow the cache's memory: the cache and the small batches' buffers (" +
+                   u64s(mib(cache_bytes + small_bytes)) + " MiB) are not one buffer " + dev->name + " allocates (" +
+                   (dev->buffer_max_bytes ? u64s(mib(dev->buffer_max_bytes)) + " MiB at most"
+                                          : std::string("its size unread")) +
+                   "), so the cache is held beside the compute buffer and the passes keep their width"
+             : std::string()) +
+        (lent_width > 0 ? "; a prompt borrows the cache's memory for passes " + u64s(lent_width) +
+                              " tokens wide, re-reading the experts it misses once per pass"
                         : std::string()) +
-               ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " +
-               u64s(m.n_expert_used) +
-               " experts per token read ahead; where the device cannot open the model the session reopens as "
-               "the stream" +
-               (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
-               (lent_width > 0 ? "; a prompt borrows the cache's memory for passes " + u64s(lent_width) +
-                                     " tokens wide, re-reading the experts it misses once per pass"
-                               : std::string()) +
-               (confirmed ? "; its answers for this model matched the cores' on this machine"
-                          : "; the load compares its answers for this model with the cores' before it serves, and "
-                            "reopens as the stream where they differ");
+        (confirmed ? "; its answers for this model matched the cores' on this machine"
+                   : "; the load compares its answers for this model with the cores' before it serves, and "
+                     "reopens as the stream where they differ");
     q.decisions.push_back(d);
     return q;
 }

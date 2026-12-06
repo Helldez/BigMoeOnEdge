@@ -2929,6 +2929,7 @@ int main() {
         src.dense_gibs = 33.25;
         src.private_memory_total = 1ull << 30;
         src.private_memory_free = 768ull << 20;
+        src.buffer_max_bytes = 512ull << 20;
         ComputeDevice dst;
         dst.name = "accel";
         const std::string line = device_facts_to_text(src);
@@ -2940,7 +2941,7 @@ int main() {
                   dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
                   dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
-                  dst.private_memory_free == (768ull << 20),
+                  dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20),
               "isolated: and every one of them is what was sent");
         // A line cut short - a child that died while printing - is applied not at all.
         ComputeDevice untouched;
@@ -2949,7 +2950,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=4"), 3, "v=3");
+        old_line.replace(old_line.find("v=5"), 3, "v=4");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");
@@ -5894,6 +5895,7 @@ int main() {
         acc.runs_expert_op = Tri::Yes;
         acc.identity_ok = Tri::Yes;
         acc.memory_bandwidth_gibs = 120.0;
+        acc.buffer_max_bytes = 64 * GiB; // one buffer holds the cache and the small batches' buffers together
         Placement pl;
         pl.n_gpu_layers = (int32_t) model.n_layer + 1;
         for (uint32_t il = 0; il < model.n_layer; ++il)
@@ -5936,6 +5938,19 @@ int main() {
             check(!unlent.config.moe.device_cache_lend &&
                       unlent.config.graph_width() == unlent.config.fallback->graph_width(),
                   "shared cache: lending typed off keeps the stream's width");
+            // A backend whose buffers are smaller than the cache cannot bind it inside its compute buffer: the
+            // cache is then memory of its own beside that buffer, and a pass widened on the lend would hold both.
+            for (const uint64_t max : {(uint64_t) 0, (uint64_t) 512 * MiB}) {
+                HardwareProfile pieces = uma;
+                pieces.devices[1].buffer_max_bytes = max;
+                const Plan small = plan_run(long_ctx, pieces, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+                const std::string what = max ? "a 512 MiB largest buffer" : "a largest buffer never read";
+                check(small.config.moe.device_cache_mb > 0 && !small.config.moe.device_cache_lend &&
+                          small.config.graph_width() == small.config.fallback->graph_width(),
+                      "shared cache: on " + what + " the cache is not lent and the passes keep their width",
+                      std::to_string(small.config.moe.device_cache_mb) + " MiB, width " +
+                          std::to_string(small.config.graph_width()));
+            }
             // Memory the firmware set aside for the device, which the host never counted: the cache is a
             // buffer of the device's own, so it grows by all of what is free there and the stream behind
             // it keeps its own cache, the host's pool unchanged.
