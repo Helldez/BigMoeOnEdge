@@ -263,7 +263,12 @@ from that and are easy to get wrong:
 
 - The capture warm-up has to run on the **draft** context too. The MTP graph is only ever built by a
   decode there, so a warm-up on the target alone never harvests the head's expert tensors, and they
-  would stay mmap-resident — the fault storm streaming exists to avoid.
+  would stay mmap-resident — the fault storm streaming exists to avoid. What it decodes is then
+  dropped from **both** contexts by the warm-up itself (`capture_warmup`), whoever asked for it: a
+  draft context left holding the warm-up's position 0 refuses the first prefill, which starts at 0
+  again, and the first turn of a conversation does not rewind the draft context (there is no earlier
+  turn to rewind to). That turn failed and the server closed the session; `--auto` asks for a capture
+  on every model it has no routing record for yet (`record_unstreamed`), streamed or not.
 - Prefill goes through the driver as well. The draft context's KV must reach the last prompt
   position or the first draft is conditioned on a state that never saw the prompt.
 
