@@ -27,6 +27,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bmoe {
@@ -75,7 +76,19 @@ enum class DeviceChoices {
 };
 
 // A compute device as a settings form names it: what the backend calls it and what it says it is.
+// Built by its constructor, positionally, never as a partial aggregate: the fields after `is_cpu` are
+// optional facts, and a brace list that leaves them out is what -Wmissing-field-initializers refuses.
 struct ParamDevice {
+    ParamDevice() = default;
+    ParamDevice(std::string name_,
+                std::string description_,
+                bool is_cpu_,
+                std::string physical_id_ = "",
+                std::string backend_ = "",
+                bool preferred_ = false)
+        : name(std::move(name_)), description(std::move(description_)), is_cpu(is_cpu_),
+          physical_id(std::move(physical_id_)), backend(std::move(backend_)), preferred(preferred_) {}
+
     std::string name;        // the backend's name, which is the value a row stores
     std::string description; // the backend's own description, as a person reads it
     bool is_cpu = false;
@@ -93,7 +106,13 @@ struct ParamDevice {
     std::string verdict, verdict_why;
 };
 
+// A value and its words; the rest is what a few rows add (a card's backends, a plan's verdict), so it
+// is built by its constructor rather than as an aggregate whose later fields every row would spell.
 struct ParamChoice {
+    ParamChoice() = default;
+    ParamChoice(std::string value_, std::string label_, std::vector<std::pair<std::string, std::string>> backends_ = {})
+        : value(std::move(value_)), label(std::move(label_)), backends(std::move(backends_)) {}
+
     std::string value; // as typed on the command line and stored by a front-end
     std::string label; // as shown in a form
     // A card two backends drive: each of them, `value` the device's name and `label` its backend's,
