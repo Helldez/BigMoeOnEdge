@@ -1,9 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { coerceInput, displayValue } from '../../lib/coerce';
-  import { AUTOMATIC, automaticNow, automaticSelection, multiSelected, multiValue, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
-  import type { ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
+  import { AUTOMATIC, automaticNow, automaticSelection, choiceOf, choiceValues, multiSelected, multiValue, withBackend, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
+  import type { ParamChoice, ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
   import { settings } from '../../stores/settings.svelte';
+  import Segmented from './Segmented.svelte';
   import { t } from '../../lib/text';
 
   let {
@@ -64,9 +65,20 @@
     return now && !userSet ? t('param.automatic.now', { label, value: now }) : label;
   });
 
+  // A device's value goes in as it is: a card's other backend is not one of the listed values.
   function choose(v: string) {
     if (v === AUTOMATIC) settings.reset(spec.key);
-    else commit(v);
+    else settings.set(spec.key, v);
+  }
+
+  // The choice in force (a card by whichever backend drives it) and, for a card two backends drive,
+  // which of them: the value's own where it is one of them, else the one the card starts on.
+  let chosen = $derived(automatic && !spec.multiple ? choiceOf(spec, value) : undefined);
+  function backendOf(c: ParamChoice, held: string[]): string {
+    return choiceValues(c).find((v) => held.includes(v)) ?? c.value;
+  }
+  function optionText(c: ParamChoice): string {
+    return c.verdict?.badge ? `${c.label} (${c.verdict.badge})` : c.label;
   }
 
   // A row whose choices may hold together (the cards the answer is written on): ticked, not picked.
@@ -79,8 +91,9 @@
     else settings.set(spec.key, multiValue(spec, ticked));
   }
 
-  function tick(v: string, on: boolean) {
-    const next = on ? [...ticked, v] : ticked.filter((x) => x !== v);
+  function tick(c: ParamChoice, on: boolean) {
+    const mine = choiceValues(c);
+    const next = on ? [...ticked, c.value] : ticked.filter((x) => !mine.includes(x) && x !== c.value);
     settings.set(spec.key, multiValue(spec, next));
   }
   let sourceTitle = $derived(
@@ -169,28 +182,45 @@
             {automaticText}
           </label>
           {#each spec.choices as c (c.value)}
-            <label class="tick" class:off={!userSet}>
-              <input
-                type="checkbox"
-                checked={ticked.includes(c.value)}
-                disabled={!userSet}
-                onchange={(e) => tick(c.value, e.currentTarget.checked)}
-              />
-              {c.label}
-            </label>
+            {@const on = choiceValues(c).some((v) => ticked.includes(v))}
+            <div class="tickrow">
+              <label class="tick" class:off={!userSet}>
+                <input type="checkbox" checked={on} disabled={!userSet} onchange={(e) => tick(c, e.currentTarget.checked)} />
+                {c.label}
+              </label>
+              {#if c.verdict?.badge}<span class="badge warn" title={c.verdict.why}>{c.verdict.badge}</span>{/if}
+              {#if c.backends && c.backends.length > 1 && on && userSet}
+                <Segmented
+                  options={c.backends}
+                  value={backendOf(c, ticked)}
+                  label={c.label}
+                  onchange={(v) => settings.set(spec.key, multiValue(spec, withBackend(spec, ticked, c, v)))}
+                />
+              {/if}
+            </div>
+            {#if c.verdict?.why}<p class="muted verdict">{c.verdict.why}</p>{/if}
           {/each}
           {#if userSet && ticked.length === 0 && spec.empty_label}<span class="muted">{spec.empty_label}</span>{/if}
         </fieldset>
       {:else if automatic && spec.choices}
-        <select id={id} value={automaticSelection(userSet, value)} onchange={(e) => choose(e.currentTarget.value)}>
+        <select id={id} value={userSet ? (chosen?.value ?? String(value)) : automaticSelection(false, value)} onchange={(e) => choose(e.currentTarget.value)}>
           <option value={AUTOMATIC}>{automaticText}</option>
-          {#if userSet && value !== undefined && !spec.choices.some((c) => c.value === String(value))}
+          {#if userSet && value !== undefined && !chosen}
             <option value={String(value)}>{displayValue(value)}</option>
           {/if}
           {#each spec.choices as c (c.value)}
-            <option value={c.value}>{c.label}</option>
+            <option value={c.value}>{optionText(c)}</option>
           {/each}
         </select>
+        {#if userSet && chosen?.backends && chosen.backends.length > 1}
+          <Segmented
+            options={chosen.backends}
+            value={backendOf(chosen, [String(value)])}
+            label={chosen.label}
+            onchange={(v) => settings.set(spec.key, v)}
+          />
+        {/if}
+        {#if userSet && chosen?.verdict?.why}<p class="muted verdict">{chosen.verdict.why}</p>{/if}
       {:else if spec.type === 'choice' && spec.choices}
         <select id={id} value={displayValue(value)} onchange={(e) => commit(e.currentTarget.value)}>
           {#each spec.choices as c (c.value)}
@@ -301,6 +331,16 @@
     align-items: center;
     gap: 0.4rem;
     cursor: pointer;
+  }
+  .tickrow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .verdict {
+    margin: 0 0 0.2rem 1.6rem;
+    font-size: 0.8rem;
   }
   .tick.off {
     opacity: 0.6;

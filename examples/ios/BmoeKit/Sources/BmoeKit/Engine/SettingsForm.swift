@@ -132,36 +132,47 @@ public enum SettingsForm {
         return !(value.sameValue(as: .string(decision.value)) || value.display == decision.value)
     }
 
-    /// The choices a `multiple` row's value holds: its names split at ',', every choice for `all`,
-    /// none for its empty value or anything that names no choice ("auto"). Same rule as the web UI.
-    public static func multiSelected(_ spec: ParamSpec, _ value: JSON) -> [String] {
-        let all = spec.choices.map(\.value)
-        if value.isNull { return [] }
-        let text = value.display
-        if text == "all" { return all }
-        return text.split(separator: ",").map(String.init).filter { all.contains($0) }
+    /// The choice a value is one of (a card by any of its backends), or nil.
+    public static func choiceOf(_ spec: ParamSpec, _ value: String) -> ParamSpec.Choice? {
+        spec.choices.first { $0.value == value || $0.values.contains(value) }
     }
 
-    /// What a `multiple` row stores for the ticked choices: their values in the row's order joined by
-    /// ',', or its empty value with none.
+    /// The values a `multiple` row's value holds, each one of its choices': its names split at ',',
+    /// every choice for `all`, none for its empty value or anything that names no choice ("auto").
+    /// Same rule as the web UI.
+    public static func multiSelected(_ spec: ParamSpec, _ value: JSON) -> [String] {
+        if value.isNull { return [] }
+        let text = value.display
+        if text == "all" { return spec.choices.map(\.value) }
+        return text.split(separator: ",").map(String.init).filter { choiceOf(spec, $0) != nil }
+    }
+
+    /// What a `multiple` row stores for the ticked values: one per choice, in the row's order, joined
+    /// by ',', or its empty value with none.
     public static func multiValue(_ spec: ParamSpec, _ ticked: [String]) -> String {
-        let chosen = spec.choices.map(\.value).filter { ticked.contains($0) }
+        let chosen = spec.choices.compactMap { c in c.values.first { ticked.contains($0) } }
         return chosen.isEmpty ? spec.emptyValue : chosen.joined(separator: ",")
     }
 
-    /// What a row's "Automatic" currently comes to: the row's own choice labels for the value in
-    /// force, else for the plan's value, else the plan's words; empty when nothing says. Same rule as
-    /// the web UI.
+    /// The ticked values with one choice moved to another of its values (a card to another backend).
+    public static func withBackend(_ ticked: [String], _ choice: ParamSpec.Choice, _ to: String) -> [String] {
+        ticked.filter { !choice.values.contains($0) && $0 != choice.value } + [to]
+    }
+
+    /// What a row's "Automatic" currently comes to: who the plan says computes it, else the row's own
+    /// choice labels for the value in force or the plan's, else the plan's words; empty when nothing
+    /// says. Same rule as the web UI.
     public static func automaticNow(_ spec: ParamSpec, _ value: JSON, _ decision: PlanDecision?) -> String {
+        if let now = decision?.nowText, !now.isEmpty { return now }
         func label(_ v: String?) -> String? {
             guard let v, !v.isEmpty else { return nil }
             if spec.multiple {
                 if v == spec.emptyValue { return spec.emptyLabel.isEmpty ? nil : spec.emptyLabel }
                 let names = multiSelected(spec, .string(v))
                 if names.isEmpty { return nil }
-                return names.map { n in spec.choices.first { $0.value == n }?.label ?? n }.joined(separator: ", ")
+                return names.map { n in choiceOf(spec, n)?.label ?? n }.joined(separator: ", ")
             }
-            return spec.choices.first { $0.value == v }?.label
+            return choiceOf(spec, v)?.label
         }
         return label(value.isNull ? nil : value.display) ?? label(decision?.value) ?? decision?.valueText ?? ""
     }

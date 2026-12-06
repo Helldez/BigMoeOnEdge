@@ -417,21 +417,40 @@ with `"automatic": true, "automatic_label": "Automatic"`:
 
 ```json
 {"key": "prefill-device", "label": "Reading your message", "type": "choice", "group": "devices",
- "choices": [{"value": "cpu", "label": "Processor"}, {"value": "HTP0", "label": "Hexagon"}],
+ "choices": [{"value": "cpu", "label": "Same as writing the answer"},
+             {"value": "CUDA0", "label": "NVIDIA GeForce RTX 3060 (1)",
+              "backends": [{"value": "CUDA0", "label": "CUDA"}, {"value": "Vulkan0", "label": "Vulkan"}]},
+             {"value": "CUDA1", "label": "NVIDIA GeForce RTX 3060 (2)",
+              "backends": [{"value": "CUDA1", "label": "CUDA"}, {"value": "Vulkan1", "label": "Vulkan"}]}],
  "automatic": true, "automatic_label": "Automatic", "default": "cpu", "...": "..."}
 ```
 
-The choices are the machine's cards, each once: two backends that drive one card (CUDA and Vulkan on
-one board) declare the same physical id, and the card is offered by the first registered of them,
-the one llama.cpp keeps when nothing says otherwise and the one `--auto` keeps unless it measured
-another faster. Cards their backends describe alike are numbered in that order ("... (1)",
-"... (2)"). `prefill-device` offers `cpu` ("Processor") and each card. `devices` with one card is a
-list, `cpu` ("Processor only") and that card ("Processor and" its description); with two or more it
-is `"multiple": true` with `"empty_value": "cpu"` and `"empty_label": "Processor only"`, its
+The choices are the machine's cards, each once, in the words the devices declare (no table of names:
+a device's description from its backend, the backend's own registry name, the processor's brand
+string as ggml reads it). Two backends that drive one card (CUDA and Vulkan on one board) declare the
+same physical id: the card is one choice whose `backends` lists each of them (`value` the device's
+name, `label` its backend's), and whose `value` is the one the plan in force keeps for that card
+(its `device-list`), else the first registered - the one llama.cpp keeps when nothing says
+otherwise. A form shows a small picker beside such a choice, and stores the backend picked. A device
+that declares no physical id (#421) is a choice of its own, its backend's name in its label. A choice
+with one backend names it after its description ("... · CUDA"); cards a person would read alike are
+numbered in registration order ("... (1)", "... (2)"). Where the plan in force found a device
+`refused` or `unusable` (`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the
+plan's own words, for a form to show beside it. `prefill-device` offers `cpu`, "Same as writing the
+answer" (no prompt device: where cards hold layers they read the prompt, otherwise the processor
+does), and each card. `devices` with one card is a list, `cpu` ("Processor only", with the
+processor's own name where it declares one) and that card ("Processor and" its label); with two or
+more it is `"multiple": true` with `"empty_value": "cpu"` and `"empty_label": "Processor only"`, its
 `choices` the cards alone: a form ticks any of them and stores their names joined by `,` in the
 choices' order (every card ticked is every name, not `all`), or `empty_value` with none ticked. `automatic` is not a value: a form shows `automatic_label` first, selected while the
-key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form may add
-what Automatic comes to now, the label of the choice the plan's decision or the value in force names.
+key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form adds
+what Automatic comes to now: the decision's `now_text` where the plan gives one (below), else the label
+of the choice the plan's decision or the value in force names.
+
+The plan's decisions on these two rows (in `/api/plan` and `/api/config`'s `plan`) carry `now_text`:
+who computes that phase in this plan, the prompt's lane for `prefill-device` and the tokens' lane for
+`devices` (`summary.lanes`), named as the rows name the devices. With no prompt device on a machine
+whose cards hold layers, that is the cards, not the processor.
 `bmoe-cli --describe-params` lists the same rows as the table has them (`devices` with its
 `auto|all|cpu` choices, `prefill-device` as text), without the machine's devices.
 

@@ -463,7 +463,7 @@ const std::vector<ParamDevice> & machine_devices() {
     static const std::vector<ParamDevice> devices = [] {
         std::vector<ParamDevice> out;
         for (const ComputeDevice & d : probe_hardware(nullptr).devices)
-            if (d.usable != Tri::No) out.push_back({d.name, d.description, d.is_cpu, d.physical_id});
+            if (d.usable != Tri::No) out.push_back({d.name, d.description, d.is_cpu, d.physical_id, d.backend});
         return out;
     }();
     return devices;
@@ -1171,7 +1171,28 @@ void register_routes(httplib::Server & svr, App & app) {
     svr.Get("/api/info", [&](const httplib::Request &, httplib::Response & res) { send_json(res, app.host.info()); });
 
     svr.Get("/api/params", [&](const httplib::Request &, httplib::Response & res) {
-        res.set_content(params_json(app.store.defaults(), machine_devices()), "application/json");
+        // The plan in force, where there is one: which backend it keeps for a card two drive, and what
+        // it found against a device, in its own words (its `devices`).
+        std::vector<ParamDevice> devices = machine_devices();
+        {
+            std::lock_guard<std::mutex> lk(app.plan_m);
+            const PlanOutcome & p = app.last_plan.ok ? app.last_plan : app.load_plan;
+            if (p.ok) {
+                const auto kept = p.values.find("device-list");
+                for (ParamDevice & d : devices) {
+                    if (kept != p.values.end())
+                        d.preferred = ("," + kept->second + ",").find("," + d.name + ",") != std::string::npos;
+                    if (!p.body.contains("devices") || !p.body["devices"].is_array()) continue;
+                    for (const json & v : p.body["devices"]) {
+                        const std::string status = v.value("status", "");
+                        if (v.value("name", "") != d.name || (status != "refused" && status != "unusable")) continue;
+                        d.verdict = v.value("badge", "");
+                        d.verdict_why = v.value("why", "");
+                    }
+                }
+            }
+        }
+        res.set_content(params_json(app.store.defaults(), devices), "application/json");
     });
 
     svr.Get("/api/config",

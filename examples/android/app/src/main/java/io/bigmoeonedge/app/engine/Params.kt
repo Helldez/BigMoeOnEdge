@@ -53,6 +53,11 @@ data class ParamSpec(
     val multiple: Boolean = false,
     val emptyValue: String = "",
     val emptyLabel: String = "",
+    /** A choice several values stand for (a card two backends drive): its value to each of them, as
+     *  value to label. A form picks between them beside the choice. */
+    val choiceBackends: Map<String, List<Pair<String, String>>> = emptyMap(),
+    /** A plan's finding against a choice, by its value: short to the sentence. */
+    val choiceVerdicts: Map<String, Pair<String, String>> = emptyMap(),
 ) {
     /** The name of [value] when it is a special one ("off" for 0), or null. */
     fun specialLabel(value: Any?): String? {
@@ -99,6 +104,22 @@ data class ParamSpec(
                     x.optString("value") to x.optString("label").ifEmpty { x.optString("value") }
                 }
             }.orEmpty()
+            val backends = mutableMapOf<String, List<Pair<String, String>>>()
+            val verdicts = mutableMapOf<String, Pair<String, String>>()
+            o.optJSONArray("choices")?.let { c ->
+                for (i in 0 until c.length()) {
+                    val x = c.getJSONObject(i)
+                    x.optJSONArray("backends")?.let { b ->
+                        backends[x.optString("value")] = (0 until b.length()).map { k ->
+                            val y = b.getJSONObject(k)
+                            y.optString("value") to y.optString("label").ifEmpty { y.optString("value") }
+                        }
+                    }
+                    x.optJSONObject("verdict")?.let { v ->
+                        verdicts[x.optString("value")] = v.optString("badge") to v.optString("why")
+                    }
+                }
+            }
             val typical = o.optJSONObject("typical")?.let { r ->
                 if (r.has("min") && r.has("max")) r.getDouble("min")..r.getDouble("max") else null
             }
@@ -137,6 +158,8 @@ data class ParamSpec(
                 multiple = o.optBoolean("multiple", false),
                 emptyValue = o.optString("empty_value", ""),
                 emptyLabel = o.optString("empty_label", ""),
+                choiceBackends = backends,
+                choiceVerdicts = verdicts,
             )
         }
 

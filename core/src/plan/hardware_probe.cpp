@@ -167,6 +167,8 @@ void probe_devices(HardwareProfile & h) {
 
             ComputeDevice d;
             d.name = props.name ? props.name : "";
+            const char * reg_name = ggml_backend_reg_name(reg);
+            d.backend = reg_name ? reg_name : "";
             d.description = props.description ? props.description : "";
             d.physical_id = props.device_id ? props.device_id : "";
             d.memory_free = props.memory_free;

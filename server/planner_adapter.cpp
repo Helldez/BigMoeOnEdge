@@ -113,6 +113,7 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
             not_applicable.push_back("tensor override " + p);
     for (const Decision & d : plan.decisions)
         o.decisions.push_back(decision_json(d));
+    name_lanes(o.decisions, hw, plan);
 
     o.ok = true;
     o.held_bytes = plan.allocation.ledger.held;

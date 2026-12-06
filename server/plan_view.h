@@ -40,6 +40,15 @@ HeldPlan held_plan(const PlanRead & r);
 // memory, devices, devices_none and devices_none_text, as one object to merge into /api/plan.
 json plan_view(const HardwareProfile & hw, const Plan & plan);
 
+// The machine's devices as a settings form names them (bmoe/params.h, ParamDevice).
+std::vector<ParamDevice> param_devices(const HardwareProfile & hw);
+
+// Gives the decisions of the two "Where it runs" rows (`prefill-device`, `devices`) a `now_text`: who
+// computes that phase in this plan, by the words the rows use for each device - the prompt's lane and
+// the tokens' lane. A row's "no device" is not "the processor" where cards hold layers: they read the
+// prompt then, and this is where a form learns it.
+void name_lanes(json & decisions, const HardwareProfile & hw, const Plan & plan);
+
 // Decode as a finished turn measured it against decode as the plan priced it (seconds per token
 // each), worded once for every UI: `badge` ("+26%", or "84x" once the two are more than
 // k_speed_ratio_from apart either way, where a percentage says less than how many times apart they

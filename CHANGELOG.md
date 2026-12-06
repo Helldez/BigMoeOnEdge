@@ -16,7 +16,13 @@ Semantic Versioning.
   first, and **Automatic** above them, which is no value: choosing it removes yours and the plan
   decides, and it says what it comes to now ("Automatic (now: ...)"). With two or more cards the answer's
   row ticks any of them; a card two backends drive (CUDA and Vulkan on one board) is listed once, by
-  the first registered, and two cards of one model are numbered, "(1)", "(2)". Same on the desktop, Android
+  the first registered, and two cards of one model are numbered, "(1)", "(2)". Every device is named as it
+  declares itself: the processor by its own brand string ("Processor only: Apple M5"), each card with
+  its backend ("NVIDIA GeForce RTX 3060 (1) · CUDA"); a card two backends drive is one entry with a
+  picker for its backend, and a backend that declares no physical id (#421) stays an entry of its own.
+  Where the plan found a device unusable or giving wrong results, its words go beside that choice.
+  The prompt's "no device" reads "Same as writing the answer" (cards that hold layers read the prompt),
+  and Automatic says who reads it now, from the plan's lanes (`now_text`). Same on the desktop, Android
   and iOS, built from `GET /api/params` (`automatic`, `automatic_label`, choices from the devices:
   [server-api.md](docs/server-api.md#get-apiparams)). `--devices` also takes device names, which run
   on those devices only, as `--device-list` does, and `--prefill-device cpu` is no prefill device and

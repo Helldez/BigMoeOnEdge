@@ -16,9 +16,11 @@ public struct PlanDecision: Equatable, Sendable {
     public let brief: String
     /// `value` as a person reads it ("4.6 GiB", "pinned in memory").
     public let valueText: String
+    /// Who computes what this setting decides in this plan, in its choices' words ("Where it runs").
+    public let nowText: String
 
     public init(knob: String, value: String, source: String, reason: String, label: String = "", group: String = "",
-                brief: String = "", valueText: String = "")
+                brief: String = "", valueText: String = "", nowText: String = "")
     {
         self.knob = knob
         self.value = value
@@ -28,6 +30,7 @@ public struct PlanDecision: Equatable, Sendable {
         self.group = group
         self.brief = brief
         self.valueText = valueText
+        self.nowText = nowText
     }
 
     public static func list(_ j: JSON) -> [PlanDecision] {
@@ -35,7 +38,7 @@ public struct PlanDecision: Equatable, Sendable {
             PlanDecision(knob: $0["knob"].string(or: ""), value: $0["value"].display, source: $0["source"].string(or: ""),
                          reason: $0["reason"].string(or: ""), label: $0["label"].string(or: ""),
                          group: $0["group"].string(or: ""), brief: $0["brief"].string(or: ""),
-                         valueText: $0["value_text"].string(or: ""))
+                         valueText: $0["value_text"].string(or: ""), nowText: $0["now_text"].string(or: ""))
         }
     }
 

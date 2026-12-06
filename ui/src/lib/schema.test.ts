@@ -4,6 +4,8 @@ import {
   advancedCards,
   automaticNow,
   automaticSelection,
+  choiceOf,
+  withBackend,
   multiSelected,
   multiValue,
   differsFromPlan,
@@ -290,5 +292,47 @@ describe('cards ticked together', () => {
     expect(automaticNow(cards, 'GPU0,GPU1', undefined)).toBe('Card (1), Card (2)');
     expect(automaticNow(cards, 'cpu', undefined)).toBe('Processor only');
     expect(automaticNow(cards, 'auto', { knob: 'devices', value: 'cpu only', source: 'derived', reason: '', value_text: 'cpu only' })).toBe('cpu only');
+  });
+});
+
+describe('a card two backends drive', () => {
+  const cards: ParamSpec = {
+    key: 'devices',
+    label: 'Writing the answer',
+    type: 'choice',
+    group: 'devices',
+    group_label: 'Where it runs',
+    level: 'advanced',
+    scope: 'session',
+    help: '',
+    flag: '--devices',
+    default: 'auto',
+    automatic: true,
+    multiple: true,
+    empty_value: 'cpu',
+    empty_label: 'Processor only',
+    choices: [
+      { value: 'A0', label: 'Card (1)', backends: [{ value: 'A0', label: 'One' }, { value: 'B0', label: 'Two' }] },
+      { value: 'A1', label: 'Card (2)', verdict: { badge: 'Wrong results', why: 'It did not match.' } },
+    ],
+  };
+
+  it('is one choice whichever backend the value names', () => {
+    expect(choiceOf(cards, 'B0')?.label).toBe('Card (1)');
+    expect(choiceOf(cards, 'A1')?.label).toBe('Card (2)');
+    expect(choiceOf(cards, 'C9')).toBeUndefined();
+  });
+
+  it('ticks and stores the backend in force, one per card', () => {
+    expect(multiSelected(cards, 'B0,A1')).toEqual(['B0', 'A1']);
+    expect(multiValue(cards, ['A1', 'B0'])).toBe('B0,A1');
+    const moved = withBackend(cards, ['A0', 'A1'], cards.choices![0], 'B0');
+    expect(multiValue(cards, moved)).toBe('B0,A1');
+    expect(automaticNow(cards, 'B0', undefined)).toBe('Card (1)');
+  });
+
+  it('says who the plan runs it on before anything else', () => {
+    const d: PlanDecision = { knob: 'prefill-device', value: 'off', source: 'derived', reason: '', now_text: 'Card (1), Card (2)' };
+    expect(automaticNow(cards, 'cpu', d)).toBe('Card (1), Card (2)');
   });
 });

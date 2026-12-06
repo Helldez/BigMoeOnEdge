@@ -82,11 +82,25 @@ struct ParamDevice {
     // Which physical card it is, as the backend declares it (empty when it does not): two backends
     // that drive one card share it, and the card is offered once.
     std::string physical_id;
+    // The backend that drives it, by its registry's own name ("CUDA", "Vulkan", ...), shown beside it.
+    std::string backend;
+    // The backend a plan keeps for its card, where two drive one (the plan's device list): the one a
+    // card's entry starts on. Without a plan, the first registered.
+    bool preferred = false;
+    // What a plan found against it, in the server's words, where it will not be used whatever a
+    // person picks (its results did not match the processor's, its probe did not come back): `verdict`
+    // short, beside the choice, and `verdict_why` the sentence. Empty without a plan or such a finding.
+    std::string verdict, verdict_why;
 };
 
 struct ParamChoice {
     std::string value; // as typed on the command line and stored by a front-end
     std::string label; // as shown in a form
+    // A card two backends drive: each of them, `value` the device's name and `label` its backend's,
+    // for a form to pick between beside the card. Empty where one backend drives it.
+    std::vector<std::pair<std::string, std::string>> backends;
+    // The plan's finding against the device (ParamDevice::verdict), shown beside the choice.
+    std::string verdict, verdict_why;
 };
 
 // A bare flag that sets its parameter to a fixed value: --no-odirect sets o-direct=false, --mtp sets
@@ -228,6 +242,11 @@ std::string params_json(const RunConfig & defaults);
 // says `multiple`: a form ticks them and stores their names joined by ',', or `empty_value` with none.
 // Without devices it is params_json(defaults).
 std::string params_json(const RunConfig & defaults, const std::vector<ParamDevice> & devices);
+// Every device by the words a form uses for it, keyed by its name: a card as its entry reads
+// ("NVIDIA GeForce RTX 3060 (1) · CUDA"), the CPU by what it declares itself ("Apple M5
+// (processor)", or "Processor" where it declares nothing more than its name). What a plan's lanes
+// are named by, so a row and a plan say the same.
+std::vector<ParamChoice> device_labels(const std::vector<ParamDevice> & devices);
 
 // The current value of every parameter as a JSON object keyed by parameter key.
 std::string config_json(const RunConfig & cfg);

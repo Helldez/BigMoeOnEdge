@@ -41,6 +41,9 @@ import io.bigmoeonedge.app.engine.LanAddress
 import io.bigmoeonedge.app.engine.ListenPort
 import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.automaticNow
+import io.bigmoeonedge.app.engine.choiceOf
+import io.bigmoeonedge.app.engine.choiceValues
+import io.bigmoeonedge.app.engine.withBackend
 import io.bigmoeonedge.app.engine.multiSelected
 import io.bigmoeonedge.app.engine.multiValue
 import io.bigmoeonedge.app.engine.ValueSource
@@ -550,8 +553,13 @@ private fun ParamRow(
                     if (on) onReset() else onSet(multiValue(spec, ticked))
                 }
                 spec.choices.forEach { (v, label) ->
-                    TickRow(label, v in ticked, mine) { on ->
-                        onSet(multiValue(spec, if (on) ticked + v else ticked - v))
+                    val mineValues = choiceValues(spec, v)
+                    val on = mineValues.any { it in ticked }
+                    TickRow(label, on, mine) { tick ->
+                        onSet(multiValue(spec, if (tick) ticked + v else ticked.filter { it !in mineValues && it != v }))
+                    }
+                    ChoiceExtras(spec, v, if (on && mine) mineValues.firstOrNull { it in ticked } else null) { to ->
+                        onSet(multiValue(spec, withBackend(spec, ticked, v, to)))
                     }
                 }
                 if (mine && ticked.isEmpty() && spec.emptyLabel.isNotEmpty()) Hint(spec.emptyLabel)
@@ -560,17 +568,21 @@ private fun ParamRow(
                 // "Automatic" first, selected until the person sets a value; taking it removes theirs.
                 val now = automaticNow(spec, value, decision)
                 val auto = spec.automaticLabel.ifEmpty { "Automatic" }
+                val text = paramValueText(value)
+                val chosen = if (mine) choiceOf(spec, text) else null
                 val options = buildList {
                     add(null to (if (!mine && now.isNotEmpty()) "$auto (now: $now)" else auto))
-                    spec.choices.forEach { add(it.first to it.second) }
-                    val text = paramValueText(value)
-                    if (mine && spec.choices.none { it.first == text }) add(text to text)
+                    spec.choices.forEach { (v, label) ->
+                        add(v to (spec.choiceVerdicts[v]?.first?.takeIf { it.isNotEmpty() }?.let { "$label ($it)" } ?: label))
+                    }
+                    if (mine && chosen == null) add(text to text)
                 }
-                val idx = if (!mine) 0 else options.indexOfFirst { it.first == paramValueText(value) }.coerceAtLeast(0)
+                val idx = if (!mine) 0 else options.indexOfFirst { it.first == (chosen ?: text) }.coerceAtLeast(0)
                 LabeledDropdown(spec.label, options.map { it.second }, idx) { i ->
                     val v = options[i].first
                     if (v == null) onReset() else onSet(v)
                 }
+                if (chosen != null) ChoiceExtras(spec, chosen, text) { to -> onSet(to) }
             }
             spec.type == "choice" -> {
                 val idx = spec.choices.indexOfFirst { it.first == value?.toString() }.coerceAtLeast(0)
@@ -672,5 +684,30 @@ private fun TickRow(label: String, checked: Boolean, enabled: Boolean, onChange:
     ) {
         Checkbox(checked = checked, onCheckedChange = onChange, enabled = enabled)
         Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.6f))
+    }
+}
+
+/**
+ * Beside one device choice: the plan's finding against it, in the server's words, and, for a card two
+ * backends drive, which of them, once the choice is the person's ([current] is the value in force).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChoiceExtras(spec: ParamSpec, choice: String, current: String?, onBackend: (String) -> Unit) {
+    spec.choiceVerdicts[choice]?.let { (badge, why) ->
+        if (badge.isNotEmpty()) Chip(badge, warnColor())
+        if (why.isNotEmpty()) Hint(why)
+    }
+    val backends = spec.choiceBackends[choice].orEmpty()
+    if (current != null && backends.size > 1) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            backends.forEachIndexed { i, (v, label) ->
+                SegmentedButton(
+                    selected = v == current,
+                    onClick = { onBackend(v) },
+                    shape = SegmentedButtonDefaults.itemShape(i, backends.size),
+                ) { Text(label) }
+            }
+        }
     }
 }
