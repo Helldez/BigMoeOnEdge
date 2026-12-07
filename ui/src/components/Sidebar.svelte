@@ -4,6 +4,7 @@
   // other screen. Folded, it is a rail of icons; on a phone, a drawer.
   import Icon, { type IconName } from './Icon.svelte';
   import Logo from './Logo.svelte';
+  import { WORDMARK } from '../lib/logo';
   import ModelCard from './ModelCard.svelte';
   import { timeMs, type ConversationSummary } from '../lib/agent';
   import { groupConversations } from '../lib/items';
@@ -77,7 +78,7 @@
   <div class="brand-row">
     <a class="brand" href="#/chat" onclick={onNavigate} aria-label={t('app.name')}>
       <span class="mark"><Logo size={24} /></span>
-      {#if !collapsed}<span>{t('app.name')}</span>{/if}
+      {#if !collapsed}<span>{WORDMARK.name}</span>{/if}
     </a>
     {#if !drawer}
       <button
@@ -193,12 +194,11 @@
 </nav>
 
 <style>
-  /* The ink shell (docs/design.md, "Letterhead"). Everything inside reads its colours from the
-     shell, so the shared tokens are redefined for it here. */
+  /* The shell (docs/design.md, "The shell"). Everything inside reads its colours from the shell,
+     so the shared tokens are redefined for it here. */
   .side {
     --text: var(--on-shell);
     --muted: var(--on-shell-muted);
-    --hover: rgb(255 255 255 / 0.1);
     --line: var(--shell-2);
     --bg: var(--shell-2);
     --surface: var(--shell);
@@ -234,10 +234,11 @@
     min-width: 0;
     color: var(--text);
     text-decoration: none;
-    font-family: var(--display);
-    font-weight: 400;
+    /* The wordmark is set in the mono face (design/logo.json), the name as a machine would write it. */
+    font-family: var(--mono);
+    font-weight: 700;
     font-size: 1.15rem;
-    letter-spacing: 0.02em;
+    letter-spacing: -0.02em;
   }
   .brand .mark {
     flex: none;

@@ -59,8 +59,6 @@ object Words {
     val PALETTE_NAMES = mapOf(
         "ink" to "Ink",
         "mist" to "Mist",
-        "violet" to "Violet",
-        "verdigris" to "Verdigris",
     )
 
     /** A palette's name; an id with none here reads as itself, capitalised, rather than as nothing. */

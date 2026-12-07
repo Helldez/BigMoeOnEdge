@@ -62,7 +62,7 @@ struct SetupView: View {
 
     private var head: some View {
         VStack(spacing: Grid.s) {
-            SealedLogo(size: 64).padding(.bottom, Grid.s)
+            SealedLogo(size: 96).padding(.bottom, Grid.s)
             Text("A private AI on this phone").font(.display(24)).foregroundStyle(Palette.text)
                 .accessibilityAddTraits(.isHeader)
             Text("Big models run here, and nothing you write leaves this phone. Setting up is one download.")

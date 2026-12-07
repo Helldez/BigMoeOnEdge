@@ -1,35 +1,40 @@
 {
-  "about": "The mark (docs/design.md, 'The logo'): the chip as a Secession emblem, drawn on a 120 grid. scripts/design.py draws it for every UI from this list. 'line' is ink on a light ground and paper on a dark one.",
-  "box": [10, 10, 100, 100],
+  "about": "The mark (docs/design.md, 'The logo'): the chip, drawn in one stroke, with two uneven eyes, the left one larger and lower, like the mascot's. It is drawn only in the ground's ink: black on a light ground, white on a dark one, never in colour. On a 64 grid; scripts/design.py draws it for every UI from this file. 'small' is the stamp drawn below 'below' px: the chip filled, its eyes cut out. 'icon' is the app icon: the mark in white, its share of the side, on a near-black ground; the gradient is the other ground offered.",
+  "box": [0, 0, 64, 64],
   "colours": {
-    "body": "#4A3C6E",
-    "gold": "#B48F45",
-    "eye": "#EFE6D2",
-    "iris": "#3F7D70",
-    "line-light": "#1E1A24",
-    "line-dark": "#EFE6D2"
+    "line-light": "#111014",
+    "line-dark": "#F2F2F4"
   },
   "shapes": [
-    { "line": [47, 31, 47, 19], "stroke": "line", "width": 1.6 },
-    { "line": [73, 31, 73, 19], "stroke": "line", "width": 1.6 },
-    { "line": [47, 89, 47, 101], "stroke": "line", "width": 1.6 },
-    { "line": [73, 89, 73, 101], "stroke": "line", "width": 1.6 },
-    { "line": [31, 60, 19, 60], "stroke": "line", "width": 1.6 },
-    { "line": [89, 60, 101, 60], "stroke": "line", "width": 1.6 },
-    { "circle": [47, 16, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
-    { "circle": [73, 16, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
-    { "circle": [47, 104, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
-    { "circle": [73, 104, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
-    { "circle": [16, 60, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
-    { "circle": [104, 60, 3.4], "fill": "gold", "stroke": "line", "width": 1.1 },
-    { "rect": [31, 31, 58, 58], "fill": "body", "stroke": "line", "width": 1.8 },
-    { "rect": [35, 35, 50, 50], "stroke": "gold", "width": 0.8 },
-    { "circle": [49, 60, 7.2], "fill": "eye", "stroke": "gold", "width": 0.8 },
-    { "circle": [49, 60, 4.6], "fill": "iris" },
-    { "circle": [47.4, 58.4, 1.2], "fill": "eye" },
-    { "circle": [71, 60, 7.2], "fill": "eye", "stroke": "gold", "width": 0.8 },
-    { "circle": [71, 60, 4.6], "fill": "iris" },
-    { "circle": [69.4, 58.4, 1.2], "fill": "eye" }
+    { "line": [ 25, 12, 25, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
+    { "line": [ 25, 52, 25, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
+    { "line": [ 39, 12, 39, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
+    { "line": [ 39, 52, 39, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
+    { "line": [ 12, 32, 5.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
+    { "line": [ 52, 32, 58.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
+    { "rect": [ 14.5, 14.5, 35, 35 ], "radius": 9, "stroke": "line", "width": 5 },
+    { "circle": [ 27.2, 31.6, 5 ], "fill": "line" },
+    { "circle": [ 38.4, 30.6, 3.7 ], "fill": "line" }
   ],
-  "wordmark": { "name": "BIG MOE", "tag": "ON EDGE", "name_font": "Gloock-Regular.ttf", "tag_font": "ArsenalSC-Regular.ttf", "tag_colour": "gold" }
+  "small": {
+    "below": 24,
+    "shapes": [
+      { "line": [ 25, 12, 25, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
+      { "line": [ 25, 52, 25, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
+      { "line": [ 39, 12, 39, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
+      { "line": [ 39, 52, 39, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
+      { "line": [ 12, 32, 5.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
+      { "line": [ 52, 32, 58.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
+      { "rect": [ 14.5, 14.5, 35, 35 ], "radius": 9, "fill": "line", "stroke": "line", "width": 5, "holes": [ [ 27.2, 31.6, 5 ], [ 38.4, 30.6, 3.7 ] ] }
+    ]
+  },
+  "icon": {
+    "ground": "#111014",
+    "scale": 0.62,
+    "gradient": ["#1E3A8A", "#5E17EB"]
+  },
+  "wordmark": {
+    "name": "bigmoe",
+    "name_font": "JetBrainsMono-Bold.ttf"
+  }
 }

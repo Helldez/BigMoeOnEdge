@@ -1,10 +1,10 @@
 <script lang="ts">
-  // The mark on an empty conversation's welcome (docs/design.md, "The seal"): a few plain
+  // The mascot on an empty conversation's welcome (docs/design.md, "The mascot"), its face the
+  // engine's mood: a few plain
   // words on what the engine is doing, so a person never needs a figure to know whether it is ready,
   // loading or stuck, and the promise that nothing leaves once a model can answer. The same rules as
   // the phone apps' welcome; the figures stay behind "How it ran".
   import { server } from '../stores/server.svelte';
-  import Logo from './Logo.svelte';
   import { t } from '../lib/text';
 
   type Mood = 'idle' | 'busy' | 'alert' | 'sleep';
@@ -22,7 +22,7 @@
 </script>
 
 <div class="buddy {said.mood}" role="status" aria-live="polite">
-  <span class="mark"><Logo size={96} /></span>
+  <img class="mark" src="/mascot/{said.mood}.svg" width="112" height="112" alt="" />
   <p class="bubble">{said.text}</p>
 </div>
 
@@ -34,12 +34,12 @@
     gap: var(--s3);
     min-width: 0;
   }
-  /* The mark on the ground itself, its own frame enough, over a short gold hairline: the seal. */
+  /* The mascot is a sticker: its own white edge is its frame on either ground. */
   .mark {
     display: block;
     flex: none;
-    padding-bottom: var(--s3);
-    border-bottom: 1px solid var(--seal);
+    width: 112px;
+    height: 112px;
   }
   .bubble {
     margin: 0;
@@ -52,12 +52,8 @@
   .alert .bubble {
     color: var(--warn);
   }
-  .sleep .mark {
-    filter: grayscale(0.8);
-    opacity: 0.7;
-  }
   @media (prefers-reduced-motion: no-preference) {
-    /* Busy, the mark breathes: the one motion that says "working". */
+    /* Busy, the mascot breathes: the one motion that says "working". */
     .busy .mark {
       animation: breathe 1.4s ease-in-out infinite alternate;
     }

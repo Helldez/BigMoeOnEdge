@@ -6,7 +6,6 @@
   // itself when the download ends; the conversation opens with a few questions to try. Skip and
   // "Already have gguf files?" stay one click away throughout.
   import { onMount, untrack } from 'svelte';
-  import Logo from '../components/Logo.svelte';
   import Icon from '../components/Icon.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
   import { api } from '../lib/api';
@@ -228,7 +227,7 @@
 
 <div class="page-col setup">
   <header class="hero">
-    <span class="mark"><Logo size={64} /></span>
+    <img class="mark" src="/mascot/idle.svg" width="96" height="96" alt="" />
     <h1>{t('setup.title')}</h1>
     <p class="muted">{t('setup.lead')}</p>
     {#if host}
@@ -390,11 +389,11 @@
     gap: var(--s2);
     margin: var(--s5) 0 var(--s5);
   }
-  /* The chip on a sheet over the seal's yellow rule, as on the conversation's welcome. */
+  /* The mascot, as on the conversation's welcome: its sticker edge is its frame. */
   .hero .mark {
     display: block;
-    padding-bottom: var(--s3);
-    border-bottom: 1px solid var(--seal);
+    width: 96px;
+    height: 96px;
   }
   .hero h1 {
     margin: var(--s3) 0 0;

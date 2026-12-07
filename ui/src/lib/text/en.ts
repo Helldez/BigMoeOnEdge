@@ -365,8 +365,6 @@ export const en = {
   'settings.theme.system': 'System',
   'settings.theme.ink': 'Ink',
   'settings.theme.mist': 'Mist',
-  'settings.theme.violet': 'Violet',
-  'settings.theme.verdigris': 'Verdigris',
   'settings.textSize': 'Text size',
   'settings.textSize.help': 'Makes every word on these screens larger or smaller.',
   'settings.app': 'App',

@@ -392,11 +392,8 @@ private fun EmptyChat(unsupported: Boolean) {
             return@Column
         }
         val status = rememberConversationStatus()
-        // No sheet around the mark: its frame is its own. The hairline is as wide as the mark.
-        Column(Modifier.width(IntrinsicSize.Min), horizontalAlignment = Alignment.CenterHorizontally) {
-            StatusLogo(status.mood, 64.dp, Modifier.padding(bottom = 12.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(tokens.seal))
-        }
+        // The mascot is a sticker: its white edge is its frame on either ground.
+        StatusLogo(status.mood, 104.dp)
         Spacer(Modifier.height(16.dp))
         Text(
             status.text, style = MaterialTheme.typography.bodyLarge, color = statusColour(status.mood),
@@ -740,7 +737,7 @@ private fun WaitingRow(sending: Boolean, prefill: Prefill?) {
     }
     val share by androidx.compose.animation.core.animateFloatAsState(prefill?.share ?: 0f, label = "read")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        StatusLogo(ConversationStatus.Mood.BUSY, 28.dp)
+        WaitingLogo(28.dp)
         Column(Modifier.widthIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // One order on every UI: a model still loading, the message on its way, the prompt
             // read, then the wait for the first word.

@@ -5,7 +5,8 @@
     python3 scripts/design.py --check   # fail if any generated file differs from design/
 
 design/palettes.json  the palettes: each one's id, light or dark, and its tokens
-design/logo.json      the mark, as lines, circles and rectangles on a 120 grid
+design/logo.json      the mark, as lines, circles and rectangles on its grid, its small face, the app icon
+design/mascot        the mascot, one SVG per mood (and its PNG for the phones), copied as it is
 design/fonts.json     the faces every UI bundles (the files are in design/fonts), by role
 
 Out: the web UI's stylesheets and data (ui/src), its logo and fonts (ui/public), the Android
@@ -110,7 +111,7 @@ def css_block(p, selector, logo):
         f"  --shadow-sm: 0 1px 2px rgb({s} / {a[0]});",
         f"  --shadow-md: 0 1px 2px rgb({s} / {a[0]}), 0 8px 24px rgb({s} / {a[1]});",
         f"  --shadow-lg: 0 2px 6px rgb({s} / {a[2]}), 0 16px 40px rgb({s} / {a[3]});",
-        f"  --logo-line: {logo['colours']['line-' + p['scheme']].lower()};",
+        *(f"  --logo-{k}: {ink(logo, k, p['scheme']).lower()};" for k in INKS),
         f"  color-scheme: {p['scheme']};",
     ]
     return f"{selector} {{\n" + "\n".join(lines) + "\n}"
@@ -203,15 +204,25 @@ def swift_palettes(data):
 
 # ------------------------------------------------------------------------------------ logo
 
-INKS = ("line", "body", "gold", "eye", "iris")
+INKS = ("line",)
+CAPS = ("butt", "round")
+MOODS = ("idle", "busy", "alert", "sleep")
 
 
 def load_logo():
     logo = json.loads((DESIGN / "logo.json").read_text())
-    for k in ("body", "gold", "eye", "iris", "line-light", "line-dark"):
+    # The mark has one colour, the ground's ink: one for a light ground, one for a dark one.
+    for k in ("line-light", "line-dark"):
         if not HEX.match(logo["colours"].get(k, "")):
             fail(f"logo.json: colour {k} is not #rrggbb")
-    for s in logo["shapes"]:
+    icon = logo.get("icon", {})
+    if not (HEX.match(icon.get("ground", "")) and 0 < icon.get("scale", 0) <= 1
+            and all(HEX.match(c) for c in icon.get("gradient", []))):
+        fail("logo.json: icon is its ground (#rrggbb), the mark's share of its side, and the gradient of the other ground")
+    small = logo.get("small")
+    if small is not None and not (isinstance(small.get("below"), int) and small.get("shapes")):
+        fail("logo.json: small is a size below which it is drawn (px) and its shapes")
+    for s in logo["shapes"] + (small["shapes"] if small else []):
         kinds = [k for k in ("line", "circle", "rect") if k in s]
         if len(kinds) != 1:
             fail(f"logo.json: a shape is one of line, circle, rect: {s}")
@@ -220,24 +231,56 @@ def load_logo():
                 fail(f"logo.json: {k} {s[k]!r} is one of {INKS}")
         if "stroke" in s and "width" not in s:
             fail(f"logo.json: a stroked shape has a width: {s}")
+        if "radius" in s and "rect" not in s:
+            fail(f"logo.json: only a rect has a radius: {s}")
+        if "cap" in s and ("line" not in s or s["cap"] not in CAPS):
+            fail(f"logo.json: a line's cap is one of {CAPS}: {s}")
+        if "holes" in s and ("rect" not in s or "fill" not in s
+                             or not all(isinstance(h, list) and len(h) == 3 for h in s["holes"])):
+            fail(f"logo.json: holes (cx, cy, r) are cut out of a filled rect: {s}")
     return logo
 
 
 def ink(logo, name, ground):
-    return logo["colours"][f"line-{ground}" if name == "line" else name]
+    return logo["colours"][f"{name}-{ground}"]
+
+
+def shapes_of(logo, small=False):
+    """The shapes drawn at a size: the small face where there is one and it is asked for."""
+    return logo["small"]["shapes"] if small and logo.get("small") else logo["shapes"]
 
 
 def num(v):
     return f"{v:g}"
 
 
-def logo_svg_shapes(logo, ground):
+def rect_d(x, y, w, h, r, p=num):
+    """A rectangle's outline, its corners rounded by r, clockwise from the top left."""
+    if not r:
+        return f"M{p(x)},{p(y)}h{p(w)}v{p(h)}h{p(-w)}z"
+    return (f"M{p(x + r)},{p(y)}h{p(w - 2 * r)}a{p(r)},{p(r)} 0 0,1 {p(r)},{p(r)}"
+            f"v{p(h - 2 * r)}a{p(r)},{p(r)} 0 0,1 {p(-r)},{p(r)}h{p(2 * r - w)}"
+            f"a{p(r)},{p(r)} 0 0,1 {p(-r)},{p(-r)}v{p(2 * r - h)}a{p(r)},{p(r)} 0 0,1 {p(r)},{p(-r)}z")
+
+
+def circle_d(cx, cy, r, p=num):
+    return f"M{p(cx - r)},{p(cy)}a{p(r)},{p(r)} 0 1,0 {p(2 * r)},0a{p(r)},{p(r)} 0 1,0 {p(-2 * r)},0z"
+
+
+def logo_svg_shapes(logo, ground, small=False):
     out = []
-    for s in logo["shapes"]:
+    for s in shapes_of(logo, small):
         paint = (f' fill="{ink(logo, s["fill"], ground)}"' if "fill" in s else ' fill="none"')
         if "stroke" in s:
             paint += f' stroke="{ink(logo, s["stroke"], ground)}" stroke-width="{num(s["width"])}"'
-        if "line" in s:
+        if s.get("cap", "butt") != "butt":
+            paint += f' stroke-linecap="{s["cap"]}"'
+        if "holes" in s:
+            # The eyes cut out of the stamp: the ground shows through them, whatever it is.
+            x, y, w, h = s["rect"]
+            d = rect_d(x, y, w, h, s.get("radius", 0)) + "".join(circle_d(*c) for c in s["holes"])
+            out.append(f'<path fill-rule="evenodd" d="{d}"{paint}/>')
+        elif "line" in s:
             x1, y1, x2, y2 = s["line"]
             out.append(f'<line x1="{num(x1)}" y1="{num(y1)}" x2="{num(x2)}" y2="{num(y2)}"{paint}/>')
         elif "circle" in s:
@@ -245,13 +288,14 @@ def logo_svg_shapes(logo, ground):
             out.append(f'<circle cx="{num(cx)}" cy="{num(cy)}" r="{num(r)}"{paint}/>')
         else:
             x, y, w, h = s["rect"]
-            out.append(f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}"{paint}/>')
+            rx = f' rx="{num(s["radius"])}"' if "radius" in s else ""
+            out.append(f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}"{rx}{paint}/>')
     return out
 
 
-def logo_svg(logo, ground):
+def logo_svg(logo, ground, small=False):
     x, y, w, h = logo["box"]
-    body = "\n  ".join(logo_svg_shapes(logo, ground))
+    body = "\n  ".join(logo_svg_shapes(logo, ground, small))
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{num(x)} {num(y)} {num(w)} {num(h)}" role="img" aria-labelledby="t">\n'
             f'  <title id="t">BigMoeOnEdge</title>\n  <!-- {HEADER} -->\n  {body}\n</svg>\n')
 
@@ -281,13 +325,18 @@ def wordmark_paths(logo, ground, x0, height):
             cursor += gs[g].width * scale + tracking
         return paths, cursor - tracking - x
 
+    text_ink = ink(logo, "line", ground)
+    if not wm.get("tag"):
+        # The name alone, on the mark's middle: its x-height centred on the chip's eyes.
+        name_size = height * 0.5
+        name, wn = run(wm["name_font"], wm["name"], name_size, x0, height * 0.64, 0)
+        return [f'<path fill="{text_ink}" d="{" ".join(name)}"/>'], wn
     name_size = height * 0.52
     tag_size = height * 0.17
     name, wn = run(wm["name_font"], wm["name"], name_size, x0, height * 0.58, name_size * 0.06)
     tag_tracking = tag_size * 0.5
     _, wt = run(wm["tag_font"], wm["tag"], tag_size, 0, 0, tag_tracking)
     tag, _ = run(wm["tag_font"], wm["tag"], tag_size, x0 + (wn - wt) / 2, height * 0.86, tag_tracking)
-    text_ink = ink(logo, "line", ground)
     tag_ink = ink(logo, wm["tag_colour"], ground)
     out = [f'<path fill="{text_ink}" d="{" ".join(name)}"/>', f'<path fill="{tag_ink}" d="{" ".join(tag)}"/>']
     return out, max(wn, wt)
@@ -295,7 +344,7 @@ def wordmark_paths(logo, ground, x0, height):
 
 def horizontal_svg(logo, ground):
     bx, by, bw, bh = logo["box"]
-    gap = bw * 0.18
+    gap = bw * (0.12 if not logo["wordmark"].get("tag") else 0.18)
     words, w = wordmark_paths(logo, ground, bw + gap, bh)
     width = bw + gap + w + bw * 0.04
     mark = "\n    ".join(logo_svg_shapes(logo, ground))
@@ -306,61 +355,75 @@ def horizontal_svg(logo, ground):
 
 
 def web_logo_ts(logo):
+    small = logo.get("small")
+    data = {"box": logo["box"], "shapes": logo["shapes"],
+            "small": {"below": small["below"], "shapes": small["shapes"]} if small else None}
     return (f"// {HEADER}\n\n"
-            "/** A colour of the mark: `line` is the ground's ink, the rest are the mark's own. */\n"
-            "export type LogoInk = 'line' | 'body' | 'gold' | 'eye' | 'iris';\n"
+            "/** The mark's one colour, the ground's ink: the palette's `--logo-line`, so it follows the palette. */\n"
+            "export type LogoInk = 'line';\n"
             "export type LogoShape =\n"
-            "  | { line: [number, number, number, number]; stroke: LogoInk; width: number }\n"
+            "  | { line: [number, number, number, number]; stroke: LogoInk; width: number; cap?: 'butt' | 'round' }\n"
             "  | { circle: [number, number, number]; fill?: LogoInk; stroke?: LogoInk; width?: number }\n"
-            "  | { rect: [number, number, number, number]; fill?: LogoInk; stroke?: LogoInk; width?: number };\n\n"
-            "/** The mark on a 120 grid: its box, its colours (`line-light` on a light ground, `line-dark` on a dark one), its shapes. */\n"
-            f"export const LOGO = {json.dumps({'box': logo['box'], 'colours': logo['colours'], 'shapes': logo['shapes']}, indent=2)} as const satisfies {{\n"
-            "  box: readonly number[];\n  colours: Record<string, string>;\n  shapes: readonly LogoShape[];\n};\n\n"
-            "/** The wordmark: the name, and the tag line under it. */\n"
-            f"export const WORDMARK = {{ name: '{logo['wordmark']['name']}', tag: '{logo['wordmark']['tag']}' }} as const;\n")
+            "  | {\n      rect: [number, number, number, number];\n      radius?: number;\n"
+            "      holes?: readonly (readonly [number, number, number])[];\n"
+            "      fill?: LogoInk;\n      stroke?: LogoInk;\n      width?: number;\n    };\n\n"
+            "/** The mark: its box, its shapes, and the face drawn below `small.below` px (or none). */\n"
+            f"export const LOGO = {json.dumps(data, indent=2)} as const satisfies {{\n"
+            "  box: readonly number[];\n  shapes: readonly LogoShape[];\n"
+            "  small: { below: number; shapes: readonly LogoShape[] } | null;\n};\n\n"
+            "/** The wordmark: the name, and the tag line under it (empty when there is none). */\n"
+            f"export const WORDMARK = {{ name: '{logo['wordmark']['name']}', tag: '{logo['wordmark'].get('tag', '')}' }} as const;\n")
 
 
-def vector_paths(logo, ground, scale=1.0, dx=0.0, dy=0.0):
+def vector_paths(logo, ground, scale=1.0, dx=0.0, dy=0.0, small=False, colour=None):
     out = []
 
     def p(v):
         return f"{v * scale:.3f}".rstrip("0").rstrip(".")
 
-    for s in logo["shapes"]:
+    for s in shapes_of(logo, small):
         attrs = ""
         if "fill" in s:
-            attrs += f' android:fillColor="{ink(logo, s["fill"], ground)}"'
+            attrs += f' android:fillColor="{colour or ink(logo, s["fill"], ground)}"'
         if "stroke" in s:
-            attrs += f' android:strokeColor="{ink(logo, s["stroke"], ground)}" android:strokeWidth="{p(s["width"])}"'
-        if "line" in s:
+            attrs += f' android:strokeColor="{colour or ink(logo, s["stroke"], ground)}" android:strokeWidth="{p(s["width"])}"'
+        if s.get("cap", "butt") != "butt":
+            attrs += f' android:strokeLineCap="{s["cap"]}"'
+        if "holes" in s:
+            x, y, w, h = s["rect"]
+            d = rect_d(x + dx, y + dy, w, h, s.get("radius", 0), p) + "".join(
+                circle_d(cx + dx, cy + dy, r, p) for cx, cy, r in s["holes"])
+            attrs += ' android:fillType="evenOdd"'
+        elif "line" in s:
             x1, y1, x2, y2 = s["line"]
             d = f"M{p(x1 + dx)},{p(y1 + dy)}L{p(x2 + dx)},{p(y2 + dy)}"
         elif "circle" in s:
             cx, cy, r = s["circle"]
-            d = (f"M{p(cx - r + dx)},{p(cy + dy)}a{p(r)},{p(r)} 0 1,0 {p(2 * r)},0"
-                 f"a{p(r)},{p(r)} 0 1,0 {p(-2 * r)},0z")
+            d = circle_d(cx + dx, cy + dy, r, p)
         else:
             x, y, w, h = s["rect"]
-            d = f"M{p(x + dx)},{p(y + dy)}h{p(w)}v{p(h)}h{p(-w)}z"
+            d = rect_d(x + dx, y + dy, w, h, s.get("radius", 0), p)
         out.append(f'    <path android:pathData="{d}"{attrs} />')
     return out
 
 
-def vector_drawable(logo, ground):
+def vector_drawable(logo, ground, small=False):
     bx, by, bw, bh = logo["box"]
-    body = "\n".join(vector_paths(logo, ground, 1.0, -bx, -by))
+    body = "\n".join(vector_paths(logo, ground, 1.0, -bx, -by, small))
     return (f'<?xml version="1.0" encoding="utf-8"?>\n<!-- {HEADER} -->\n'
             '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
             f'    android:width="24dp"\n    android:height="24dp"\n'
             f'    android:viewportWidth="{num(bw)}"\n    android:viewportHeight="{num(bh)}">\n{body}\n</vector>\n')
 
 
-def launcher_foreground(logo, ground):
-    # An adaptive icon is 108 dp, of which the middle 66 always shows: the mark fills that circle.
+def launcher_foreground(logo, colour):
+    # An adaptive icon is 108 dp, of which the middle 66 always shows: the mark takes the icon's
+    # share of that, in white on the icon's ground (or in the system's colour, for a themed icon).
     bx, by, bw, bh = logo["box"]
-    scale = 66 / bw
-    off = (108 - 66) / 2
-    body = "\n".join(vector_paths(logo, ground, scale, -bx + off / scale, -by + off / scale))
+    side = 108 * logo["icon"]["scale"] * 0.8
+    scale = side / bw
+    off = (108 - side) / 2
+    body = "\n".join(vector_paths(logo, "dark", scale, -bx + off / scale, -by + off / scale, colour=colour))
     return (f'<?xml version="1.0" encoding="utf-8"?>\n<!-- {HEADER} -->\n'
             '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
             '    android:width="108dp"\n    android:height="108dp"\n'
@@ -369,56 +432,85 @@ def launcher_foreground(logo, ground):
 
 
 def swift_logo(logo):
-    def ink_case(n):
-        return "." + camel(n)
+    def swift_shapes(shapes):
+        lines = []
+        for s in shapes:
+            kind = next(k for k in ("line", "circle", "rect") if k in s)
+            v = ", ".join(num(x) for x in s[kind])
+            holes = ", ".join("[" + ", ".join(num(x) for x in h) + "]" for h in s.get("holes", []))
+            lines.append(f"        LogoShape(kind: .{kind}, values: [{v}], radius: {num(s.get('radius', 0))}, "
+                         f"filled: {'true' if 'fill' in s else 'false'}, width: {num(s.get('width', 0))}, "
+                         f"round: {'true' if s.get('cap') == 'round' else 'false'}, holes: [{holes}])")
+        return "[\n" + ",\n".join(lines) + "\n    ]"
 
-    lines = []
-    for s in logo["shapes"]:
-        fill = ink_case(s["fill"]) if "fill" in s else "nil"
-        stroke = ink_case(s["stroke"]) if "stroke" in s else "nil"
-        width = num(s.get("width", 0))
-        if "line" in s:
-            v = ", ".join(num(x) for x in s["line"])
-            lines.append(f"        LogoShape(kind: .line, values: [{v}], fill: nil, stroke: {stroke}, width: {width})")
-        elif "circle" in s:
-            v = ", ".join(num(x) for x in s["circle"])
-            lines.append(f"        LogoShape(kind: .circle, values: [{v}], fill: {fill}, stroke: {stroke}, width: {width})")
-        else:
-            v = ", ".join(num(x) for x in s["rect"])
-            lines.append(f"        LogoShape(kind: .rect, values: [{v}], fill: {fill}, stroke: {stroke}, width: {width})")
-    c = logo["colours"]
-    hexes = "\n".join(f"        case .{camel(k)}: return 0x{c[k].lstrip('#').upper()}" for k in ("body", "gold", "eye", "iris"))
+    small = logo.get("small")
     bx, by, bw, bh = logo["box"]
+    light, dark = (ink(logo, "line", g).lstrip("#").upper() for g in ("light", "dark"))
     return (f"// {HEADER}\n\nimport CoreGraphics\n\n"
-            "/// A colour of the mark: `line` is the ground's ink, the rest are the mark's own.\n"
-            "enum LogoInk {\n    case line, body, gold, eye, iris\n\n"
-            "    /// The colour as 0xRRGGBB on a light or a dark ground.\n"
-            "    func hex(darkGround: Bool) -> UInt32 {\n        switch self {\n"
-            f"        case .line: return darkGround ? 0x{c['line-dark'].lstrip('#').upper()} : 0x{c['line-light'].lstrip('#').upper()}\n"
-            f"{hexes}\n        }}\n    }}\n}}\n\n"
-            "/// One shape of the mark on its 120 grid: a line (x1, y1, x2, y2), a circle (cx, cy, r) or a rect (x, y, w, h).\n"
+            "/// One shape of the mark on its grid, drawn in the ground's ink: a line (x1, y1, x2, y2), a\n"
+            "/// circle (cx, cy, r) or a rect (x, y, w, h) with its corners' radius and the circles cut out of it.\n"
             "struct LogoShape {\n    enum Kind { case line, circle, rect }\n    let kind: Kind\n    let values: [CGFloat]\n"
-            "    let fill: LogoInk?\n    let stroke: LogoInk?\n    let width: CGFloat\n}\n\n"
+            "    let radius: CGFloat\n    let filled: Bool\n    /// The stroke's width, 0 for none.\n    let width: CGFloat\n"
+            "    /// Whether a line's ends are round.\n    let round: Bool\n    let holes: [[CGFloat]]\n}\n\n"
             "enum LogoMark {\n"
+            "    /// The mark's one colour as 0xRRGGBB: the ink of a light or of a dark ground.\n"
+            f"    static func ink(darkGround: Bool) -> UInt32 {{ darkGround ? 0x{dark} : 0x{light} }}\n\n"
             f"    /// The part of the grid the mark occupies.\n    static let box = CGRect(x: {num(bx)}, y: {num(by)}, width: {num(bw)}, height: {num(bh)})\n"
-            f"    static let shapes: [LogoShape] = [\n" + ",\n".join(lines) + "\n    ]\n\n"
-            "    /// The wordmark: the name, and the tag line under it.\n"
+            f"    static let shapes: [LogoShape] = {swift_shapes(logo['shapes'])}\n\n"
+            "    /// The face drawn below `smallBelow` points: the stamp, nothing too fine to show.\n"
+            f"    static let smallBelow: CGFloat = {num(small['below']) if small else 0}\n"
+            f"    static let smallShapes: [LogoShape] = {swift_shapes(small['shapes']) if small else '[]'}\n\n"
+            "    /// The wordmark: the name, and the tag line under it (empty when there is none).\n"
             f"    static let name = \"{logo['wordmark']['name']}\"\n"
-            f"    static let tag = \"{logo['wordmark']['tag']}\"\n}}\n")
+            f"    static let tag = \"{logo['wordmark'].get('tag', '')}\"\n}}\n")
+
+
+def app_icon_svg(logo, gradient=False):
+    """The app icon: the mark in white on the icon's ground (a square; each system rounds it)."""
+    icon = logo["icon"]
+    bx, by, bw, bh = logo["box"]
+    k = icon["scale"] * 64 / bw
+    off = (64 - bw * k) / 2
+    white = {**logo, "colours": {**logo["colours"], "line-dark": "#FFFFFF"}}
+    mark = "\n    ".join(logo_svg_shapes(white, "dark"))
+    if gradient:
+        a, b = icon["gradient"]
+        ground = (f'<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="{a}"/>'
+                  f'<stop offset="1" stop-color="{b}"/></linearGradient></defs>\n  <rect width="64" height="64" fill="url(#g)"/>')
+    else:
+        ground = f'<rect width="64" height="64" fill="{icon["ground"]}"/>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="t">\n'
+            f'  <title id="t">BigMoeOnEdge</title>\n  <!-- {HEADER} -->\n  {ground}\n'
+            f'  <g transform="translate({num(off)} {num(off)}) scale({k:g}) translate({num(-bx)} {num(-by)})">\n    {mark}\n  </g>\n</svg>\n')
+
+
+def launcher_background(logo):
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            f'<!-- {HEADER} -->\n<resources>\n'
+            "    <!-- The launcher icon's ground, and the window's before Compose draws: design/logo.json's icon. -->\n"
+            f'    <color name="ic_launcher_background">{logo["icon"]["ground"]}</color>\n</resources>\n')
 
 
 def kotlin_wordmark(logo):
     wm = logo["wordmark"]
     return (f"// {HEADER}\npackage io.bigmoeonedge.app.ui\n\n"
             "/** The wordmark beside the mark: the name, and the tag line under it. */\n"
-            f"object Wordmark {{\n    const val NAME = \"{wm['name']}\"\n    const val TAG = \"{wm['tag']}\"\n}}\n")
+            f"object Wordmark {{\n    const val NAME = \"{wm['name']}\"\n    const val TAG = \"{wm.get('tag', '')}\"\n}}\n")
 
 
 # ------------------------------------------------------------------------------------ fonts
 
 ROLES = ("display", "text", "caps", "mono")
-FALLBACK = {"display": "Georgia, serif", "text": "Georgia, 'Times New Roman', serif",
-            "caps": "Georgia, serif", "mono": "ui-monospace, SFMono-Regular, Consolas, monospace"}
+SANS = "-apple-system, 'Segoe UI', Roboto, sans-serif"
+FALLBACK = {"display": SANS, "text": SANS, "caps": SANS, "mono": "ui-monospace, SFMono-Regular, Consolas, monospace"}
+
+
+def files(faces):
+    """Each bundled file once: one file can take more than one role (the bold of the text is the display)."""
+    seen = {}
+    for f in faces:
+        seen.setdefault(f["file"], f)
+    return list(seen.values())
 
 
 def load_fonts():
@@ -443,7 +535,7 @@ def family(faces, role):
 
 def web_fonts_css(faces):
     rules = [f"/* {HEADER}\n   The bundled faces (ui/public/fonts, their licences beside them) and the role each takes. */"]
-    for f in faces:
+    for f in files(faces):
         rules.append("@font-face {\n"
                      f"  font-family: '{f['family']}';\n  src: url('/fonts/{f['file']}') format('truetype');\n"
                      f"  font-weight: {f['weight']};\n  font-style: {f['style']};\n  font-display: swap;\n}}")
@@ -458,7 +550,7 @@ def kotlin_fonts(faces):
            "import androidx.compose.ui.text.font.FontStyle\nimport androidx.compose.ui.text.font.FontWeight",
            "import io.bigmoeonedge.app.R\n"]
     doc = {"display": "Titles and the wordmark.", "text": "Every word the app shows.",
-           "caps": "Labels, the navigation, badges: small capitals.", "mono": "Code, a path, a key, a diff."}
+           "caps": "Labels, the navigation, badges.", "mono": "Code, a path, a key, a diff."}
     for r in ROLES:
         fonts = ", ".join(
             f"Font(R.font.{f['android'][:-4]}, FontWeight({f['weight']}), "
@@ -474,7 +566,7 @@ def swift_fonts(faces):
         for f in faces)
     return (f"// {HEADER}\n\n"
             "/// The bundled faces (Resources/Fonts, registered in Info.plist) and the role each takes:\n"
-            "/// display for titles and the wordmark, text for every word, caps for labels, mono for code.\n"
+            "/// display for titles, text for every word, caps for labels, mono for the wordmark and code.\n"
             "enum FontRole { case display, text, caps, mono }\n\n"
             "struct Face {\n    let role: FontRole\n    /// The PostScript name, which is also the file's name.\n"
             "    let name: String\n    let weight: Int\n    let italic: Bool\n}\n\n"
@@ -490,8 +582,8 @@ def swift_fonts(faces):
 
 
 def info_plist(faces, current):
-    files = "\n".join(f"        <string>{f['file']}</string>" for f in faces)
-    block = f"<key>UIAppFonts</key>\n    <array>\n{files}\n    </array>"
+    names = "\n".join(f"        <string>{f['file']}</string>" for f in files(faces))
+    block = f"<key>UIAppFonts</key>\n    <array>\n{names}\n    </array>"
     new, n = re.subn(r"<key>UIAppFonts</key>\s*<array>.*?</array>", block, current, flags=re.S)
     if n != 1:
         fail("examples/ios/app/Info.plist.in has no UIAppFonts array to fill")
@@ -508,19 +600,25 @@ def outputs():
         UI / "src" / "lib" / "palettes.ts": web_palettes_ts(pal),
         UI / "src" / "fonts.css": web_fonts_css(faces),
         UI / "src" / "lib" / "logo.ts": web_logo_ts(logo),
-        UI / "public" / "logo.svg": logo_svg(logo, "light"),
+        # The tab icon: a browser draws it at 16 px, so it is the small face.
+        UI / "public" / "logo.svg": logo_svg(logo, "light", small=True),
         ANDROID_UI / "Palettes.kt": kotlin_palettes(pal),
         ANDROID_UI / "Fonts.kt": kotlin_fonts(faces),
         ANDROID_UI / "Wordmark.kt": kotlin_wordmark(logo),
         ANDROID_RES / "drawable" / "ic_logo.xml": vector_drawable(logo, "light"),
         ANDROID_RES / "drawable" / "ic_logo_ink.xml": vector_drawable(logo, "dark"),
-        ANDROID_RES / "drawable" / "ic_launcher_foreground.xml": launcher_foreground(logo, "dark"),
+        ANDROID_RES / "drawable" / "ic_launcher_foreground.xml": launcher_foreground(logo, "#FFFFFF"),
+        ANDROID_RES / "drawable" / "ic_launcher_monochrome.xml": launcher_foreground(logo, "#000000"),
+        ANDROID_RES / "values" / "colors.xml": launcher_background(logo),
         IOS_DESIGN / "Palettes.swift": swift_palettes(pal),
         IOS_DESIGN / "Fonts.swift": swift_fonts(faces),
         IOS_DESIGN / "LogoMark.swift": swift_logo(logo),
         IOS / "Info.plist.in": info_plist(faces, (IOS / "Info.plist.in").read_text()),
         LOGO_DIR / "icon.svg": logo_svg(logo, "light"),
         LOGO_DIR / "icon-ink.svg": logo_svg(logo, "dark"),
+        LOGO_DIR / "icon-small.svg": logo_svg(logo, "light", small=True),
+        LOGO_DIR / "app-icon.svg": app_icon_svg(logo),
+        LOGO_DIR / "app-icon-gradient.svg": app_icon_svg(logo, gradient=True),
     }
     try:
         text[LOGO_DIR / "horizontal.svg"] = horizontal_svg(logo, "light")
@@ -528,6 +626,14 @@ def outputs():
     except ImportError:
         print("fontTools is not installed: the wordmark files are left as they are", file=sys.stderr)
     copies = {}
+    # The mascot, one face per mood of the engine: the web draws the SVG, the phones the PNG.
+    for m in MOODS:
+        svg, png = DESIGN / "mascot" / f"{m}.svg", DESIGN / "mascot" / f"{m}.png"
+        if not (svg.exists() and png.exists()):
+            fail(f"mascot/{m}.svg and mascot/{m}.png are both needed")
+        copies[UI / "public" / "mascot" / f"{m}.svg"] = svg
+        copies[ANDROID_RES / "drawable-nodpi" / f"mascot_{m}.png"] = png
+        copies[IOS / "Resources" / "Mascot" / f"mascot-{m}.png"] = png
     for f in faces:
         src = DESIGN / "fonts" / f["file"]
         lic = DESIGN / "fonts" / f["licence"]

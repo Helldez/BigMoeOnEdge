@@ -57,8 +57,8 @@ quantization. Speeds by machine and release: [Performance](#performance).
 - **Every backend.** CPU, Metal, CUDA, HIP, Vulkan, OpenCL and the Hexagon NPU. On a graphics card,
   the experts used most stay in its VRAM.
 - **Apps and a server.** A desktop app, phone apps, and an OpenAI- and Anthropic-compatible server
-  for coding agents, and an agent of its own in the desktop app. One look on all of them, in four
-  palettes (Ink, Mist, Violet, Verdigris): [design.md](docs/design.md).
+  for coding agents, and an agent of its own in the desktop app. One look on all of them, light or
+  dark (Mist, Ink): [design.md](docs/design.md).
 - **Sees images.** Put a model's projector file (`mmproj`) beside it and the server reads images on
   every API; the CLI with `--mmproj` and `--image`. Any vision model llama.cpp's projector library
   knows, any quantization, every backend.

@@ -1,12 +1,11 @@
-/* The visual language (docs/design.md, "Secession"): ink, mist, violet and verdigris, the palette
-   of a Vienna print around 1900, with the gold kept for the few marks that carry the name. Every
-   colour comes from design/palettes.json through scripts/design.py (palettes.css), every face from
+/* The visual language (docs/design.md): black and white, one violet accent, the mark in the
+   ground's ink and the mascot where the app greets a person. Every colour comes from design/palettes.json through scripts/design.py (palettes.css), every face from
    design/fonts.json (fonts.css): this file names tokens and roles, never a colour or a family. */
 @import './palettes.css';
 @import './fonts.css';
 
 :root {
-  /* Geometry: a 4/8 px grid, square corners (2 px, a sheet's paper edge), hairlines; pills only
+  /* Geometry: a 4/8 px grid, soft corners (10 px, 7 px for small parts), hairlines; pills only
      where a control slides (a switch, a progress track). */
   --s1: 0.25rem;
   --s2: 0.5rem;
@@ -14,8 +13,8 @@
   --s4: 1rem;
   --s5: 1.5rem;
   --s6: 2rem;
-  --radius: 2px;
-  --radius-sm: 2px;
+  --radius: 10px;
+  --radius-sm: 7px;
   --pill: 999px;
   --edge: 1px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -75,8 +74,8 @@ h1,
 h2,
 h3 {
   font-family: var(--display);
-  font-weight: 400;
-  letter-spacing: 0.005em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   line-height: 1.25;
 }
 h1 {

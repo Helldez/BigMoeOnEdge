@@ -1,21 +1,24 @@
 // Renders the app icon from the mark: the lines, circles and rects of docs/assets/logo/icon-ink.svg
-// (the mark for a dark ground, generated from design/logo.json) on the ink palette's `bg`, read
-// from design/palettes.json (docs/design.md, "The logo"), at the one size the asset catalog needs.
+// (the mark for a dark ground, generated from design/logo.json) in white on the icon's ground, at
+// the icon's share of the side, both read from design/logo.json's `icon` (docs/design.md, "The
+// app icon"), at the one size the asset catalog needs.
 //
 //   xcrun swift examples/ios/app/Resources/make-icon.swift docs/assets/logo/icon-ink.svg \
-//       design/palettes.json examples/ios/app/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+//       design/logo.json examples/ios/app/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
 import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
 let args = CommandLine.arguments
-precondition(args.count == 4, "usage: make-icon.swift <icon-ink.svg> <palettes.json> <out.png>")
+precondition(args.count == 4, "usage: make-icon.swift <icon-ink.svg> <logo.json> <out.png>")
 let svg = try String(contentsOfFile: args[1], encoding: .utf8)
 let side: CGFloat = 1024
+let icon = (try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as! [String: Any])["icon"] as! [String: Any]
 /// The mark's box takes this share of the side; the rest is the ground around it, so the system's
 /// rounded mask cuts nothing of it.
-let fill: CGFloat = 0.76
+let fill = CGFloat(icon["scale"] as! Double)
+let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
 
 func attribute(_ name: String, _ tag: Substring) -> String? {
     guard let r = tag.range(of: " \(name)=\"") else { return nil }
@@ -28,19 +31,9 @@ func color(_ hex: String) -> CGColor? {
     return CGColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
 }
 
-/// The ground: the bg of the palette the icon's mark is drawn for, the ink one (the dark palette
-/// the system's dark appearance picks).
-func ground(_ path: String) throws -> CGColor {
-    let json = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any]
-    let id = (json["system"] as! [String: Any])["dark"] as! String
-    let palettes = json["palettes"] as! [[String: Any]]
-    let tokens = palettes.first { $0["id"] as? String == id }!["tokens"] as! [String: Any]
-    return color(tokens["bg"] as! String)!
-}
-
 let ctx = CGContext(data: nil, width: Int(side), height: Int(side), bitsPerComponent: 8, bytesPerRow: 0,
                     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-ctx.setFillColor(try ground(args[2]))
+ctx.setFillColor(color(icon["ground"] as! String)!)
 ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
 
 // The SVG's viewBox onto the middle of the icon, its y growing down as the SVG's does.
@@ -64,18 +57,21 @@ while let start = rest.range(of: "<"), let end = rest[start.upperBound...].range
     } else if tag.hasPrefix("circle ") {
         path.addEllipse(in: CGRect(x: n("cx") - n("r"), y: n("cy") - n("r"), width: 2 * n("r"), height: 2 * n("r")))
     } else if tag.hasPrefix("rect ") {
-        path.addRect(CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height")))
+        let r = n("rx")
+        path.addRoundedRect(in: CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height")), cornerWidth: r, cornerHeight: r)
     } else {
         continue
     }
-    if let f = attribute("fill", tag).flatMap(color) {
+    // The mark is white on the icon, whatever ink the dark ground's file uses.
+    if attribute("fill", tag).flatMap(color) != nil {
         ctx.addPath(path)
-        ctx.setFillColor(f)
+        ctx.setFillColor(white)
         ctx.fillPath()
     }
-    if let s = attribute("stroke", tag).flatMap(color), n("stroke-width") > 0 {
+    if attribute("stroke", tag).flatMap(color) != nil, n("stroke-width") > 0 {
         ctx.addPath(path)
-        ctx.setStrokeColor(s)
+        ctx.setStrokeColor(white)
+        ctx.setLineCap(attribute("stroke-linecap", tag) == "round" ? .round : .butt)
         ctx.setLineWidth(n("stroke-width"))
         ctx.strokePath()
     }

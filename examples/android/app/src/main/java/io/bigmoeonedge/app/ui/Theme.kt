@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -202,17 +203,17 @@ fun shellTopBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
 @Composable
 fun shellActionColors(): ButtonColors = ButtonDefaults.textButtonColors(contentColor = tokens.onShell)
 
-/** The mark drawn for the palette: ink lines on a light one, paper lines on a dark one. */
+/** The mark drawn for the palette's ground: black on a light one, white on a dark one. */
 val logoRes: Int @Composable get() = if (LocalPalette.current.dark) R.drawable.ic_logo_ink else R.drawable.ic_logo
 
-/** The mark beside the wordmark (design/logo.json) in the display face, in [colour] (the shell's words by default). */
+/** The mark beside the wordmark (design/logo.json) in the mono face, in [colour] (the shell's words by default). */
 @Composable
 fun BrandMark(wordmark: Boolean = true, colour: Color = tokens.onShell) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(logoRes), contentDescription = "BigMoeOnEdge", tint = Color.Unspecified, modifier = Modifier.size(28.dp))
         if (wordmark) {
             Spacer(Modifier.width(8.dp))
-            Text(Wordmark.NAME, fontFamily = DisplayFont, fontSize = 19.sp, letterSpacing = 0.5.sp, color = colour)
+            Text(Wordmark.NAME, fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = (-0.3).sp, color = colour)
         }
     }
 }

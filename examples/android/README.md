@@ -228,7 +228,7 @@ being answered; a row's menu renames or deletes it.
 - **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
   message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
   thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
-- **The welcome.** An empty conversation shows the logo on a sheet over a gold rule, the same
+- **The welcome.** An empty conversation shows the mascot, its face the engine's mood, the same
   status words under it ("Private: everything stays on this phone." when all is ready), and "What
   shall we do?".
 - **The transcript.** Your messages on the right; long-press one to copy it or to edit it and send
@@ -256,20 +256,21 @@ them keeps nothing and the phone keeps its copy).
 
 ## The look
 
-"Secession", the look every UI shares (early-1900s Vienna Secession, kept quiet): paper sheets on a
-desk, flat and framed by a hairline, square corners (2 dp on controls, sheets and your messages; only
-switches and progress bars are round), the top bar and the drawer in the palette's shell, and one
-primary button per screen (Send, Load, Apply plan). Four palettes, Ink (the default), Mist, Violet
-and Verdigris, chosen in Settings, or System, which follows the phone. The colours, the mark and the
-fonts come from one source, `design/` at the repository root, through `scripts/design.py`, which
-generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in `res/font`, their licences in
-`app/licenses/` and the mark's drawables (`ic_logo` with ink lines for a light palette, `ic_logo_ink`
-with paper lines for a dark one, `ic_launcher_foreground` on the ink ground of
-`ic_launcher_background`); edit there, never the generated files. `ui/Theme.kt` maps the palette's
-tokens onto Material's colour roles and writes no colour value of its own. Words are set in Crimson
-Pro, titles and the wordmark in Gloock, labels and navigation in Arsenal SC's small capitals, code in
-JetBrains Mono, all bundled under the SIL Open Font License; the APK carries each font's licence
-from `app/licenses/`, beside `LICENSE` and `THIRD_PARTY_LICENSES`.
+One look every UI shares (`docs/design.md`): black and white, with one violet accent for links,
+focus, meters and your own messages; white or dark sheets framed by a hairline, soft corners
+(10 dp, 7 dp on small parts), the top bar and the drawer in the palette's shell, and one primary
+button per screen (Send, Load, Apply plan), in ink. Two palettes, Mist (light) and Ink (dark),
+chosen in Settings, or System, the default, which follows the phone. The colours, the mark, the
+mascot and the fonts come from one source, `design/` at the repository root, through
+`scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in
+`res/font`, their licences in `app/licenses/`, the mark's drawables (`ic_logo` in black for a light
+palette, `ic_logo_ink` in white for a dark one; `ic_launcher_foreground` and the themed icon's
+`ic_launcher_monochrome` on the near-black of `ic_launcher_background`) and the mascot's faces
+(`drawable-nodpi/mascot_*.png`); edit there, never the generated files. `ui/Theme.kt` maps the
+palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels
+and titles are set in Inter, code, figures and the wordmark in JetBrains Mono, both bundled under
+the SIL Open Font License; the APK carries each font's licence from `app/licenses/`, beside
+`LICENSE` and `THIRD_PARTY_LICENSES`.
 
 ## Settings
 
@@ -326,9 +327,9 @@ for two pings is reconnected.
 
 An **Appearance** card follows **Serve on the network**, folded too:
 
-- **Theme**: System, then every palette (Ink, Mist, Violet, Verdigris), each with a swatch; Ink
-  until one is chosen. System follows the phone: Mist by day, Ink by night. The choice applies at
-  once, status and navigation bars included (their icons dark on Mist, light on the others). A
+- **Theme**: System, then every palette (Mist, Ink), each with a swatch; System until one is
+  chosen. System follows the phone: Mist by day, Ink by night. The choice applies at once, status
+  and navigation bars included (their icons dark on Mist, light on Ink). A
   Light or Dark stored by an earlier version becomes Mist or Ink.
 
 The engine cards come next, then a folded **This app** card with Stop and Start engine, and the

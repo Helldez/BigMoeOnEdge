@@ -8,7 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -20,6 +20,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.bigmoeonedge.app.R
 import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.chat.ConversationStatus.Mood
 import io.bigmoeonedge.app.engine.Engine
@@ -37,27 +38,35 @@ fun rememberConversationStatus(): ConversationStatus {
     )
 }
 
-/** The logo as the status's face: breathing while it works, dimmed asleep, still otherwise. */
+/** The mascot as the status's face (design/mascot, one face per mood): breathing while it works. */
 @Composable
 fun StatusLogo(mood: Mood, size: Dp, modifier: Modifier = Modifier) {
-    Icon(
-        painterResource(logoRes), contentDescription = null, tint = Color.Unspecified,
-        modifier = modifier.size(size).alpha(logoAlpha(mood)),
-    )
+    val face = when (mood) {
+        Mood.BUSY -> R.drawable.mascot_busy
+        Mood.ALERT -> R.drawable.mascot_alert
+        Mood.SLEEP -> R.drawable.mascot_sleep
+        else -> R.drawable.mascot_idle
+    }
+    Image(painterResource(face), contentDescription = null, modifier = modifier.size(size).alpha(logoAlpha(mood)))
+}
+
+/** The mark, breathing: what waits for the first word, as on the web and the iPhone. */
+@Composable
+fun WaitingLogo(size: Dp, modifier: Modifier = Modifier) {
+    Image(painterResource(logoRes), contentDescription = null, modifier = modifier.size(size).alpha(logoAlpha(Mood.BUSY)))
 }
 
 /** The status's words: muted, or warn-coloured when something needs the person. */
 @Composable
 fun statusColour(mood: Mood): Color = if (mood == Mood.ALERT) tokens.warn else tokens.muted
 
-/** Busy, the logo breathes (1 to 0.45 over 1.4 s, there and back); asleep, it is dimmed; otherwise still. */
+/** Busy, the mascot breathes (1 to 0.45 over 1.4 s, there and back); otherwise it is still. */
 @Composable
-private fun logoAlpha(mood: Mood): Float {
+fun logoAlpha(mood: Mood): Float {
     val context = LocalContext.current
     val reduced = remember(context) {
         runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
     }
-    if (mood == Mood.SLEEP) return 0.7f
     if (mood != Mood.BUSY || reduced) return 1f
     val breath by rememberInfiniteTransition(label = "breath").animateFloat(
         initialValue = 1f, targetValue = 0.45f,

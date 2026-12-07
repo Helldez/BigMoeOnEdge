@@ -89,15 +89,15 @@ struct ChatView: View {
 
     private static let bottom = "bottom"
 
-    /// The welcome: the mark over the seal's gold hairline and the name, the promise that nothing
+    /// The welcome: the mascot over the name, the promise that nothing
     /// leaves, and the question. A phone has no folders to give a job, so the line asks only for a
     /// question; with no model loaded the way to Models is under it (the composer says to load one).
     private var empty: some View {
         VStack(spacing: 12) {
-            SealedLogo(size: 64).padding(.bottom, 4)
             // The state while there is one to say ("No model loaded", "Loading the model…"); the
-            // promise that nothing leaves once a model can answer.
+            // promise that nothing leaves once a model can answer. The mascot wears its mood.
             let said = StatusWords.say(.of(engine: engine))
+            SealedLogo(size: 96, mood: said.mood).padding(.bottom, 4)
             Text(said.text)
                 .font(.ui(15, weight: .medium)).foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted)
             Text("What shall we do?")

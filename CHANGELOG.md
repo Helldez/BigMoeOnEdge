@@ -8,18 +8,24 @@ Semantic Versioning.
 
 ### Changed
 
-- **A new look on every UI: Secession, in four palettes.** The web UI, the desktop app and the
-  Android and iOS apps take the look of a Vienna print around 1900: an ink ground, paper sheets,
-  hairlines and square corners, flat sheets with no shadow, Crimson Pro for reading, Gloock for titles, Arsenal SC for labels,
-  JetBrains Mono for code, gold kept for the mark. Settings, Appearance offers **Ink** (dark, the
-  default), **Mist** (light), **Violet** and **Verdigris**, or **System**, which follows the device
-  (Mist by day, Ink by night); a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
-  of words and ground meets WCAG AA on every palette, checked by the web UI's contrast test. The
-  person's message has its own colours (`bubble`, `on-bubble`).
-- **A new mark.** The chip is now an emblem: a violet square in a gold frame, two verdigris eyes,
-  six pins, drawn as lines and circles rather than pixels; its lines follow the ground (ink on a
-  light palette, paper on a dark one). The horizontal logo sets "BIG MOE" over "ON EDGE". The app
-  icons, the tab icon and the README's logo are redrawn from it.
+- **A new look on every UI: black and white with one violet.** The web UI, the desktop app and the
+  Android and iOS apps take one neutral look: a near-white or near-black ground, white or dark
+  sheets, soft corners (10 px, 7 px for small parts), Inter for words and titles, JetBrains Mono
+  for the wordmark, figures and code. The violet (`#5E17EB`, lifted to `#A586FF` on a dark ground)
+  is the one accent: links, the focus ring, a meter's fill, the person's own message. The primary
+  button is ink. Settings, Appearance offers **Mist** (light), **Ink** (dark) or **System**, the
+  default, which follows the device; a choice stored as "light" or "dark" becomes Mist or Ink.
+  Every pair of words and ground meets WCAG AA, checked by the web UI's contrast test.
+- **A new mark.** The chip in one stroke: a rounded square, six pins with round ends and two
+  uneven eyes, the left one larger and lower. It is drawn only in the ground's ink (black on a
+  light ground, white on a dark one), never in colour; below 24 px it is a stamp, the chip filled
+  with its eyes cut out. The wordmark is "bigmoe" in JetBrains Mono bold. The app icon is the mark
+  in white on near-black (Android 13's themed icons get a monochrome layer); the tab icon and the
+  README's logo are redrawn from it.
+- **A mascot on the welcome.** An empty conversation, and the first run, show the chip as a
+  hand-drawn sticker in violet and yellow, its face the engine's mood: drowsy-eyed when ready,
+  glancing aside while it works, one brow up on an error, lost when there is no model. While the
+  engine works it fades in and out; the breathing mark stays where an answer is awaited.
 
 ### Added
 
@@ -28,13 +34,13 @@ Semantic Versioning.
   `scripts/design.py` writes each UI's files from them: the web UI's `palettes.css`, `fonts.css`,
   `lib/palettes.ts` and `lib/logo.ts`, the Android app's `Palettes.kt`, `Fonts.kt`, `Wordmark.kt`
   and drawables, the iOS app's `Palettes.swift`, `Fonts.swift`, `LogoMark.swift` and font list, and
-  `docs/assets/logo/`. No UI writes a colour, a family or the mark by hand; a palette added to the
+  `docs/assets/logo/`; `design/mascot/` holds the mascot's faces, copied to each UI. No UI writes a colour, a family or the mark by hand; a palette added to the
   JSON is offered everywhere. CI runs `scripts/design.py --check`.
 
 ### Removed
 
-- Hanken Grotesk, the pixel-chip logo and the Letterhead palette (`docs/design.md` describes what
-  replaced them).
+- Hanken Grotesk, the pixel-chip logo, the Letterhead palette and the gold hairline under the
+  welcome's mark (`docs/design.md` describes what replaced them).
 
 ## [0.51.2] - 2026-12-02
 
