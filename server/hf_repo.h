@@ -34,7 +34,13 @@ struct HfFile {
     std::string path; // inside the repository, with its folders
     uint64_t bytes = 0;
     std::string sha256; // the LFS object id, which is the file's SHA-256; "" when the listing has none
+    // The name it is saved under, when not its own: a file standing in for a split set's missing
+    // shard is saved as that shard (complete_split_sets), so the set loads as gguf-split wrote it.
+    std::string save_as;
 };
+
+// The name a file of the listing is saved under: its `save_as`, else its base name.
+std::string hf_file_name(const HfFile & f);
 
 // One model a repository offers: a gguf, or a split set listed by its first shard.
 struct HfModel {
@@ -54,6 +60,32 @@ struct HfModel {
 // a directory. Sorted by name, the files whose names suggest a model first and the companion
 // files (projectors, draft heads) after them. False with the reason when the JSON is not a listing.
 bool parse_hf_tree(const json & tree, std::vector<HfModel> & out, std::string & error);
+
+// A split set's shard may live under another name in the same repository: one file shared by
+// several sets (a table every quantization of a model reads), kept once, which the set loads once
+// it is saved under the shard's name. The name cannot say so; the file's header can, with the keys
+// gguf-split writes into every file of a set. So the lone files of a listing that has a set
+// missing shards are candidates, read for their header (model_inspect.h: read_split_parts), and
+// each file that declares itself file k of N completes the sets of N files missing file k.
+
+// The lone files whose header is worth reading: the single-file models of `models`, when one of
+// its split sets is missing a shard; none otherwise, so a complete listing costs no request. At
+// most `max`, the listing's order.
+std::vector<HfFile> hf_stand_in_candidates(const std::vector<HfModel> & models, size_t max);
+
+// What a lone file's header says of its place in a split set (probe_gguf_header's split keys).
+struct HfSplitPart {
+    HfFile file;
+    int split_no = -1; // 0-based, as the header has it
+    int split_count = 0;
+};
+
+// Completes each split set missing shards with the parts that declare themselves those shards:
+// one model per way of completing it (a set whose missing shard two files can be lists twice),
+// named "<first shard>+<stand-in path>" and saved with each stand-in under the shard's name. A
+// part used this way is a shard, not a model, so its own entry leaves the listing; a set no part
+// completes stays as it was. At most `max_ways` models per set.
+void complete_split_sets(std::vector<HfModel> & models, const std::vector<HfSplitPart> & parts, size_t max_ways);
 
 // The quantization a gguf file name spells, or "".
 std::string quant_from_name(const std::string & name);
