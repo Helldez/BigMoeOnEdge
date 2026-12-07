@@ -262,6 +262,11 @@ what a person opens this screen for.
   same rows: across, words a second here; up, parameters; both on log scales, with the reading pace
   marked; a point in its verdict's colour, a tap selects the row. Each row carries its action
   (Download, the size; On this computer; Downloading).
+  Beyond the shipped catalog, the advisor's store also asks the server for the models it discovered
+  at the publishers `catalog/sources.json` names (`GET /api/discover`: fresh within six hours,
+  refreshed in the background, the last answer kept offline, with no list edited by hand) and
+  queues each for the same check, by its id; one is added with `POST /api/hf/add` at the commit it
+  was found at (`docs/server-api.md`, `GET /api/discover`).
 - **Your models: one list.** What the server lists (`GET /api/models`): the models on the device
   (`local`) and the catalog's entries, merged by file, so a model the catalog downloaded is one row,
   not a file row and a catalog card. A row has one state and one primary action for it:

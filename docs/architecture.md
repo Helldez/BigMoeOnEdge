@@ -55,6 +55,8 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 downloads; planner_adapter: /api/plan, a change tried against it (/api/plan/try), a
                 model priced before download;
                 hf_repo (a Hugging Face repository as a source of models, pure rules),
+                model_discover (models found at the publishers catalog/sources.json names, kept
+                and refreshed in the background: GET /api/discover),
                 model_inspect (a model's gguf header read before download, against this machine),
                 request_sampling (the sampling fields every protocol may carry, read once),
                 decide_protocol (the decide request and answer at the server's edge, docs/decide.md),

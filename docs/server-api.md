@@ -1036,6 +1036,7 @@ limit.
 | `done` | per generation, the CLI's `BMOE_DONE` keys (`docs/telemetry.md`): `cancelled`, `tokens`, `tok_s`, `load_s`, `prefill_s`, `prefill_tps`, `prefill_read_mib`, `prefill_dev_tokens`, `n_prompt`, `n_past`, `cache_hit_pct`, `read_mib`, `io_s_tok`, `compute_s_tok`, `stall_s_tok`, `flash_wait_s_tok`, `mgmt_s_tok`, `majflt_tok`, `cpu_s_tok`, `loop_overhead_s_tok`, `cache_resident_mib`, `cache_budget_mib`, `cache_evictions`, `cache_rereads`, `cache_discarded`, `token_demand_mib`, `mtp_drafted`, `mtp_accepted`, `mtp_decodes`, `drafted_steps`, `mtp_draft_s_tok`, `ttft_s` |
 | `decide` | per decision: the `POST /api/decide` answer |
 | `download` | a download's progress: `id`, `file`, `received`, `total`, `state` (`running`, `done`, `error`, `cancelled`), `error` (with `running`: why the last attempt failed while the server waits to resume) |
+| `discover` | a refresh of the discovered models ended ([`GET /api/discover`](#get-apidiscover)): ask for the list again. An empty object |
 | `backend` | a backend pack's install: `id` (the pack), `kind` (`backend`), `file`, `received`, `total`, `state` (`running`, `done`, `error`, `cancelled`), `error` (with `running`: the step, such as `unpacking`); with `done`, `restart_required` and `in_place` (false when the pack replaces one in use and takes its place at the next start) |
 | `update` | the installer's download: the same fields with `id` `update`, and with `done` its `path` and `version` |
 | `config` | the `GET /api/config` object, after any change |
@@ -1147,7 +1148,8 @@ it names a folder the server writes to.
 
 ### `POST /api/models/inspect`
 
-Body `{"id": "<catalog id>"}`. What a catalog entry is on this machine before a byte of it is
+Body `{"id": "<catalog id>"}`, or the id of a model [`GET /api/discover`](#get-apidiscover) found
+(the id it will have once added). What a catalog entry is on this machine before a byte of it is
 downloaded: the check [`POST /api/hf/inspect`](#post-apihfinspect) makes of a repository's model,
 asked by the entry's id and read from the entry's own files (the first tens of megabytes of each,
 through a range request), so a client never takes a URL apart to ask it.
@@ -1245,6 +1247,48 @@ that downloads for itself does what it does for `POST /api/hf/add`: it fetches t
 `files[].url` from `GET /api/models` (the Android app, whose download ends at once, with the host's
 status on its row, when the host answers a definite `4xx`; a refusal here is shown as the server
 words it).
+
+### `GET /api/discover`
+
+Models offered beyond the shipped catalog, with nobody editing a list. `catalog/sources.json`
+(beside `models.json`, or `--sources PATH`) names the publishers trusted for gguf and the rules
+that pick from them, as data: `rules.sort` (a field the site sorts by), `repos_per_publisher`,
+`max_entries`, `min_gib` / `max_gib`, `quants` (taken in that order of preference) and
+`pipeline_tags` (a repository naming another task, an embedding model say, is left out; one naming
+none is kept), and per publisher an optional `repos` and `sort`. For each publisher the server lists
+its gguf repositories (`/api/models?author=…&filter=gguf&sort=…`, with each repository's commit
+`sha`), skips gated ones, lists each repository's files at that commit, and takes the first
+quantization of `quants` it has as a complete model within the size window; publishers are merged
+round-robin up to `max_entries`.
+
+```json
+{"configured": true, "fetched_at": 1796680372, "stale": false, "refreshing": false, "error": "",
+ "ttl_s": 21600,
+ "models": [{"id": "hf:ggml-org/gpt-oss-20b-GGUF/gpt-oss-20b-MXFP4.gguf", "title": "gpt-oss-20b-MXFP4",
+             "quant": "MXFP4", "bytes": 12109566624, "blurb": "Found on Hugging Face: ggml-org/gpt-oss-20b-GGUF",
+             "files": [{"name": "gpt-oss-20b-MXFP4.gguf",
+                        "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/<sha>/gpt-oss-20b-MXFP4.gguf?download=true",
+                        "bytes": 12109566624, "sha256": "…"}],
+             "publisher": "ggml-org", "repo": "ggml-org/gpt-oss-20b-GGUF", "revision": "<sha>",
+             "name": "gpt-oss-20b-MXFP4.gguf", "downloads": 0, "likes": 0,
+             "modified": "…", "pipeline_tag": "text-generation"}]}
+```
+
+How it stays fresh: the answer is kept in memory and in the data folder
+(`discovered-models.json`), and a request is always answered at once from it. When it is older than
+`ttl_s` (six hours), or `?refresh=1` asks, a refresh starts in the background and `refreshing` says
+so; when it ends a `discover` event goes out on [`/api/events`](#get-apievents) and the next request
+has the new list. A refresh that finds nothing (no network) keeps the last answer, says why in
+`error`, and is not tried again for ten minutes. An answer kept for other sources is shown as
+`stale` and refreshed at once. `configured` is false when no sources file was read: nothing is
+discovered, and `models` is empty. A model the catalog already lists (by id, or by its first file's
+name) is left out.
+
+What a model is (MoE or dense, whether it streams, whether it fits here, its speed) is not read from
+its name: ask [`POST /api/models/inspect`](#post-apimodelsinspect) with its `id`, the same header
+check a catalog entry gets (the web UI's advisor store asks two at a time). To add one, `POST
+/api/hf/add` with `{"repo": "<repo>/tree/<revision>", "name": "<name>"}`: the entry is pinned to the
+commit the model was found at, and the download is then the catalog's, by id.
 
 ### `POST /api/hf/search`
 

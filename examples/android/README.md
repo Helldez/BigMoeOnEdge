@@ -126,7 +126,8 @@ reads no gguf itself. Nothing below needs a storage permission except the last o
 1. **Built-in catalog** (both flavors): seven models from 5 GB to 300 GB, a small dense one that runs
    whole in memory up to MoE models whose experts stream, one tap each. The
    catalog is the project's one data file, `catalog/models.json`, shipped in the APK and read by
-   the server; the app does the transfers itself (a phone has no `curl` for the server to run), in
+   the server (with `catalog/sources.json` beside it, the publishers the server discovers more
+   models from); the app does the transfers itself (a phone has no `curl` for the server to run), in
    a foreground worker that survives the app being killed and resumes an interrupted transfer.
    Its notification shows the progress as the row does. A file whose catalog row names a `sha256`
    is checked against it before it becomes the model; a mismatch deletes the download and says so.

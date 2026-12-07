@@ -517,6 +517,49 @@ export interface HfAdded {
   bytes: number;
 }
 
+/** One file of a discovered model, as a catalog entry names it. */
+export interface DiscoveredFile {
+  name: string;
+  url: string;
+  bytes: number;
+  sha256: string;
+}
+
+/** A model found at a publisher `catalog/sources.json` names (`GET /api/discover`): shaped like a
+ *  catalog entry, its files pinned to the commit the repository was at. Checked by
+ *  `inspectEntry(id)`, added by `discoverAdd`; what it is (MoE, fit) is the check's to say. */
+export interface DiscoveredModel {
+  id: string;
+  title: string;
+  quant: string;
+  bytes: number;
+  blurb: string;
+  files: DiscoveredFile[];
+  publisher: string;
+  repo: string;
+  revision: string;
+  /** The first file's path in the repository: the `name` `/api/hf/add` takes. */
+  name: string;
+  downloads: number;
+  likes: number;
+  modified: string;
+  pipeline_tag: string;
+}
+
+export interface DiscoverResponse {
+  /** A sources file was read; false, nothing is ever discovered. */
+  configured: boolean;
+  /** Unix seconds of the answer shown, 0 when there is none yet. */
+  fetched_at: number;
+  stale: boolean;
+  /** A refresh runs in the background; a `discover` event says when it ends. */
+  refreshing: boolean;
+  /** Why the last refresh found nothing, "" when it did. */
+  error: string;
+  ttl_s: number;
+  models: DiscoveredModel[];
+}
+
 /** Which folders the person chose and which the server was launched with (those stay). */
 export interface ModelFolders {
   default_models_dir: string;

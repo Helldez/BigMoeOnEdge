@@ -77,12 +77,23 @@ struct HfRepoHit {
     uint64_t likes = 0;
     std::string modified; // the site's lastModified, as given
     bool gated = false;   // a token is needed to read it
+    // Asked for by hf_author_url only (absent from a search hit): the commit the repository is at,
+    // which a discovered model's files are pinned to, and the task the repository says it is for.
+    std::string sha;
+    std::string pipeline_tag;
 };
 
 // The search URL on `endpoint`: repositories with gguf files whose name matches `query`
 // (percent-encoded here), the most downloaded first, at most `limit`. The fields a hit carries are
 // asked for by name: the site's listing leaves `lastModified` and `gated` out unless they are.
 std::string hf_search_url(const std::string & endpoint, const std::string & query, int limit);
+
+// The listing URL of one publisher's repositories with gguf files, sorted by `sort` (a field the
+// site sorts by: "downloads", "likes", "lastModified", "createdAt", "trendingScore"), the first
+// first, at most `limit`, each with the fields a hit carries plus its commit and its task.
+// `author` and `sort` are percent-encoded here, so a value from a data file cannot add a parameter.
+std::string
+hf_author_url(const std::string & endpoint, const std::string & author, const std::string & sort, int limit);
 
 // The repositories a search listing holds (the JSON array `/api/models?search=` answers). An
 // entry without an id is skipped. False with the reason when the JSON is not a listing.

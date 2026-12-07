@@ -6,6 +6,7 @@ import type {
   CatalogCheck,
   Config,
   DecideResult,
+  DiscoverResponse,
   DoneSummary,
   DownloadEvent,
   HfAdded,
@@ -87,6 +88,15 @@ export function isCatalogCheck(v: unknown): v is CatalogCheck {
 
 export function isHfFacts(v: unknown): v is HfFacts {
   return isObject(v) && isStr(v.name) && isNum(v.bytes) && hasCheck(v);
+}
+
+export function isDiscoverResponse(v: unknown): v is DiscoverResponse {
+  return (
+    isObject(v) &&
+    isBool(v.configured) &&
+    Array.isArray(v.models) &&
+    v.models.every((m) => isObject(m) && isStr(m.id) && isStr(m.repo) && isStr(m.revision) && isStr(m.name))
+  );
 }
 
 export function isHfAdded(v: unknown): v is HfAdded {

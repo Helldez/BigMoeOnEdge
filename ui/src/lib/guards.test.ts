@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isConfig,
   isDecideResult,
+  isDiscoverResponse,
   isHfAdded,
   isHfFacts,
   isHfModelsResponse,
@@ -37,6 +38,10 @@ describe('guards', () => {
     ).toBe(true);
     expect(isHfAdded({ id: 'hf:a/b/x.gguf' })).toBe(true);
     expect(isHfSearchResponse({ query: 'gemma', repos: [{ id: 'a/b' }] })).toBe(true);
+    expect(
+      isDiscoverResponse({ configured: true, models: [{ id: 'hf:a/b/x.gguf', repo: 'a/b', revision: 'abc', name: 'x.gguf' }] }),
+    ).toBe(true);
+    expect(isDiscoverResponse({ configured: true, models: [{ id: 'hf:a/b/x.gguf' }] })).toBe(false);
   });
 
   it('refuse what is not one: a page of HTML, a list for an object, a missing field', () => {

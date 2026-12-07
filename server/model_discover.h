@@ -1,0 +1,159 @@
+// Models offered with nobody editing a catalog by hand. Which publishers are trusted for gguf, and
+// how a model is picked from what they publish, is data (catalog/sources.json); this asks the
+// repository site what those publishers hold now, picks one model of each repository by those rules
+// and keeps the answer, in memory and in the data folder, so the list is there offline and never
+// waits on the network. What a picked model is (MoE or dense, whether it fits) is not decided here:
+// the same header check every catalog entry gets answers that (model_inspect.h).
+#pragma once
+
+#include "hf_repo.h"
+#include "http_fetch.h"
+#include "json_util.h"
+#include "model_library.h"
+
+#include <atomic>
+#include <cstdint>
+#include <ctime>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace bmoe::server {
+
+// How old an answer may be before a request for it starts a fresh one in the background: what a
+// publisher releases shows up within a day without asking the site on every visit.
+constexpr std::time_t kDiscoverTtlSeconds = 6 * 60 * 60;
+// After a refresh that failed (no network), how long before another is tried.
+constexpr std::time_t kDiscoverRetrySeconds = 10 * 60;
+// Bounds on the numbers a sources file may ask for: the site's own page size, and a list a screen shows.
+constexpr int kDiscoverMaxReposPerPublisher = 50;
+constexpr int kDiscoverMaxEntries = 200;
+
+struct DiscoverPublisher {
+    std::string author; // the publisher's account on the site
+    int repos = 0;      // its repositories asked for; 0 takes the rules'
+    std::string sort;   // "" takes the rules'
+};
+
+struct DiscoverRules {
+    std::string sort = "downloads";
+    int repos_per_publisher = 8;
+    int max_entries = 32;
+    uint64_t min_bytes = 0; // the picked model's size; 0 no bound
+    uint64_t max_bytes = 0;
+    // The quantizations taken, the first one a repository has winning; a repository with none of
+    // them is skipped. Compared without case, as quant_from_name spells them ("UD-Q4_K_XL").
+    std::vector<std::string> quants;
+    // A repository that names a task outside these is skipped (an embedding or speech model); one
+    // that names none is kept, and the header check says what it is. Empty takes every task.
+    std::vector<std::string> pipeline_tags;
+};
+
+struct DiscoverSources {
+    std::vector<DiscoverPublisher> publishers;
+    DiscoverRules rules;
+};
+
+// catalog/sources.json. False with the reason when it is not usable at all; a field out of bounds
+// is a warning and keeps its default.
+bool parse_discover_sources(const json & doc,
+                            DiscoverSources & out,
+                            std::vector<std::string> & warnings,
+                            std::string & error);
+
+// The model of one repository the rules pick: a model by its name, complete, within the size bounds,
+// of the first preferred quantization the repository has. False when nothing qualifies.
+bool pick_discovered(const std::vector<HfModel> & models, const DiscoverRules & rules, HfModel & out);
+
+// Whether a repository found is one to list: readable without a token, at a commit, of a task taken.
+bool discover_hit_wanted(const HfRepoHit & hit, const DiscoverRules & rules);
+
+// One model found: the catalog entry it becomes (id "hf:<repo>/<name>", files pinned to the commit
+// the repository was at), and where it came from.
+struct DiscoveredModel {
+    std::string publisher, repo, revision;
+    HfModel model;
+    uint64_t downloads = 0, likes = 0;
+    std::string modified, pipeline_tag;
+};
+
+// The catalog entry of a discovered model, on `endpoint`.
+CatalogEntry discovered_entry(const std::string & endpoint, const DiscoveredModel & d);
+// The /api/discover object of one model: the entry's id, title, quant, bytes and files (with their
+// URLs), and its repository, revision, file name, publisher and counts.
+json discovered_json(const std::string & endpoint, const DiscoveredModel & d);
+// What the data folder keeps of a model, and back. False for a kept record that does not validate
+// (a repository id, revision or path this server would refuse from a person).
+json discovered_record(const DiscoveredModel & d);
+bool discovered_from_record(const json & rec, DiscoveredModel & out);
+
+// One pass over the sources, synchronously: each publisher's listing, then each wanted repository's
+// files, picked by the rules, at most `rules.max_entries` taken round-robin across publishers so
+// every one is represented. `stop` ends it between requests. A publisher or repository that could
+// not be read is skipped and named in `errors`; the answer is what was read.
+std::vector<DiscoveredModel> discover_models(HttpFetch & net,
+                                             const std::string & endpoint,
+                                             const DiscoverSources & src,
+                                             const std::atomic<bool> & stop,
+                                             std::vector<std::string> & errors);
+
+// The list kept between requests: answered from memory at once, refreshed in the background when
+// older than kDiscoverTtlSeconds (or asked to), written to `cache_path` after each refresh that
+// found anything and read back from it at start, so it works offline with the last answer.
+class Discovery {
+public:
+    struct Snapshot {
+        bool configured = false; // a sources file was read
+        std::vector<DiscoveredModel> models;
+        std::time_t fetched_at = 0; // 0 never
+        bool stale = true;
+        bool refreshing = false;
+        std::string error; // why the last refresh found nothing, "" when it did
+    };
+
+    // `on_refreshed` is called from the refresh thread when one ends, whatever it found.
+    Discovery(HttpFetch & net,
+              std::string endpoint,
+              std::string cache_path,
+              std::function<void()> on_refreshed = {},
+              std::function<std::time_t()> clock = {});
+    ~Discovery();
+    Discovery(const Discovery &) = delete;
+    Discovery & operator=(const Discovery &) = delete;
+
+    // The sources, and the last answer kept in the data folder, if any. Warnings for the log.
+    std::vector<std::string> configure(const DiscoverSources & src);
+
+    // What is known now; starts a refresh in the background when the answer is stale (and the last
+    // failure is not too recent) or when `refresh` asks, unless one runs.
+    Snapshot snapshot(bool refresh);
+    // The catalog entry of a discovered model, by id.
+    bool entry(const std::string & id, CatalogEntry & out) const;
+    // Ends a refresh that runs and waits for it.
+    void cancel();
+    // A refresh in this thread (what the background one runs); for tests and a first start.
+    void refresh_now();
+
+private:
+    void start_refresh_locked();
+    std::time_t now() const;
+
+    HttpFetch & net_;
+    const std::string endpoint_, cache_path_;
+    std::function<void()> on_refreshed_;
+    std::function<std::time_t()> clock_;
+
+    mutable std::mutex m_;
+    bool configured_ = false;
+    DiscoverSources src_;
+    std::vector<DiscoveredModel> models_;
+    std::time_t fetched_at_ = 0, failed_at_ = 0;
+    std::string error_;
+    bool refreshing_ = false;
+    std::thread worker_;
+    std::atomic<bool> stop_{false};
+};
+
+} // namespace bmoe::server

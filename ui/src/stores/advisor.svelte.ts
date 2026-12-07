@@ -4,11 +4,14 @@
 // a time, so a catalog of twenty does not open twenty range requests at once.
 import { api } from '../lib/api';
 import type { CheckState } from '../lib/modelCheck';
+import type { DiscoverResponse } from '../lib/types';
 
 const PARALLEL = 2;
 
 class AdvisorStore {
   checks = $state<Record<string, CheckState>>({});
+  /** The models found at the server's sources (`GET /api/discover`); null until asked. */
+  discovered = $state<DiscoverResponse | null>(null);
   private queue: string[] = [];
   private running = 0;
 
@@ -17,6 +20,18 @@ class AdvisorStore {
     if (first && !this.checks[first]) this.queue.unshift(first);
     for (const id of ids) if (!this.checks[id] && !this.queue.includes(id)) this.queue.push(id);
     this.pump();
+  }
+
+  /** Ask the server what its sources hold now, and queue each model for the same check a catalog
+   *  entry gets (by id, through `POST /api/models/inspect`). The answer is the server's kept one;
+   *  while it refreshes, ask again on its `discover` event. */
+  async discover(refresh = false): Promise<void> {
+    try {
+      this.discovered = await api.discover(refresh);
+      this.want(this.discovered.models.map((m) => m.id));
+    } catch {
+      // Discovery is an extra: the catalog and the search stand without it.
+    }
   }
 
   /** Forget the answers: the machine was measured again, so speeds may now be priced. */

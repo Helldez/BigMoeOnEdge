@@ -29,6 +29,7 @@
 #include "server_seams.h"
 #include "json_util.h"
 #include "listen_port.h"
+#include "model_discover.h"
 #include "model_inspect.h"
 #include "model_library.h"
 #include "device_pictures.h"
@@ -161,8 +162,9 @@ struct Options {
     bool port_fallback = false; // --port-fallback: a taken port moves the server to the next free one
     std::string port_file;      // --port-file: where the port taken is written once bound
     std::string ui_dir, models_dir, data_dir, catalog;
-    std::string skills_dir;             // the agent's bundled skills; default skills/ beside this binary
-    std::string mcp_config;             // the MCP servers' config; default <data>/mcp.json
+    std::string sources;    // --sources: where models are discovered from; default sources.json beside the catalog
+    std::string skills_dir; // the agent's bundled skills; default skills/ beside this binary
+    std::string mcp_config; // the MCP servers' config; default <data>/mcp.json
     std::vector<std::string> scan_dirs; // more directories whose models are listed, never written
     std::vector<std::string> allow_origins;
     std::string api_key;
@@ -218,6 +220,8 @@ void print_usage(const char * argv0) {
                 "  --ui-dir PATH        the built web UI (default: ui/ beside this binary)\n"
                 "  --catalog PATH       the model catalog (default: catalog/models.json beside this binary);\n"
                 "                       the client catalog (clients.json) is read from the same folder\n"
+                "  --sources PATH       the publishers and rules models are discovered by (default:\n"
+                "                       sources.json beside the catalog; none there, nothing is discovered)\n"
                 "  --skills-dir PATH    the agent's bundled skills (default: skills/ beside this binary)\n"
                 "  --mcp-servers-config PATH\n"
                 "                       the MCP servers whose tools the agent offers, as {\"mcpServers\": ...}\n"
@@ -298,6 +302,8 @@ int parse_args(int argc, char ** argv, Options & o) {
             o.ui_dir = next();
         else if (a == "--catalog")
             o.catalog = next();
+        else if (a == "--sources")
+            o.sources = next();
         else if (a == "--skills-dir")
             o.skills_dir = next();
         else if (a == "--mcp-servers-config")
@@ -556,6 +562,9 @@ struct App {
     // The network, for reading a repository (http_fetch.h), and where its bytes in flight go.
     std::unique_ptr<HttpFetch> net;
     std::string scratch_dir;
+    // The models found at the publishers catalog/sources.json names (model_discover.h). Declared
+    // after the network it reads through, so its refresh thread is joined while that still exists.
+    std::unique_ptr<Discovery> discovery;
     // The release feed, backend packs and updates (update_service.h); made once the backends are
     // known.
     std::unique_ptr<UpdateService> updates;
@@ -1725,7 +1734,9 @@ void register_routes(httplib::Server & svr, App & app) {
         if (!body.contains("id") || !body["id"].is_string())
             return send_error(res, 400, "id must be a catalog id string", "invalid_request");
         CatalogEntry e;
-        if (!app.lib.entry(body["id"].get<std::string>(), e))
+        const std::string id = body["id"].get<std::string>();
+        // A discovered model (GET /api/discover) is checked by the same id it will have once added.
+        if (!app.lib.entry(id, e) && !(app.discovery && app.discovery->entry(id, e)))
             return send_error(res, 404, "no catalog entry has this id", "not_found");
         json facts;
         std::string err;
@@ -1785,6 +1796,37 @@ void register_routes(httplib::Server & svr, App & app) {
         for (uint64_t n : sizes)
             total += n;
         send_json(res, json{{"id", e.id}, {"title", e.title}, {"quant", e.quant}, {"bytes", total}}, 201);
+    });
+
+    // Models found at the publishers catalog/sources.json names (model_discover.h): answered at once
+    // from what is kept, refreshed in the background when stale or when `?refresh=1` asks. A model the
+    // catalog already lists is left out. Each is checked by POST /api/models/inspect with its id and
+    // added by POST /api/hf/add with `repo` "<repo>/tree/<revision>" and `name`.
+    svr.Get("/api/discover", [&](const httplib::Request & req, httplib::Response & res) {
+        if (!app.discovery) return send_json(res, json{{"configured", false}, {"models", json::array()}});
+        const Discovery::Snapshot s = app.discovery->snapshot(req.get_param_value("refresh") == "1");
+        std::set<std::string> listed;
+        const json lib = app.lib.list();
+        if (lib.contains("catalog") && lib["catalog"].is_array())
+            for (const json & c : lib["catalog"]) {
+                listed.insert(c.value("id", ""));
+                listed.insert("file:" + c.value("file", ""));
+            }
+        json models = json::array();
+        for (const DiscoveredModel & d : s.models) {
+            json j = discovered_json(app.opt.hf_endpoint, d);
+            const json & files = j["files"];
+            const std::string first = files.empty() ? "" : files[0].value("name", "");
+            if (listed.count(j.value("id", "")) || listed.count("file:" + first)) continue;
+            models.push_back(std::move(j));
+        }
+        send_json(res, json{{"configured", s.configured},
+                            {"fetched_at", (long long) s.fetched_at},
+                            {"stale", s.stale},
+                            {"refreshing", s.refreshing},
+                            {"error", s.error},
+                            {"ttl_s", (long long) kDiscoverTtlSeconds},
+                            {"models", models}});
     });
 
     // ── a model from a Hugging Face repository (hf_repo.h, the helpers above register_routes) ──
@@ -2219,6 +2261,37 @@ int run(int argc, char ** argv, const Embedding & embedding) {
 
     const std::string routing_dir = frontend::records_dir(data_dir);
     App app(o, settings, models_dir, catalog, added, scratch, routing_dir, embedding);
+    {
+        // The publishers models are discovered from (catalog/sources.json, model_discover.h), and the
+        // last answer, kept in the data folder so the list is there offline.
+        app.discovery = std::make_unique<Discovery>(*app.net, o.hf_endpoint,
+                                                    (fs::u8path(data_dir) / "discovered-models.json").u8string(),
+                                                    [&app] { app.bus.publish("discover", json::object()); });
+        const fs::path path =
+            o.sources.empty() ? fs::u8path(catalog).parent_path() / "sources.json" : fs::u8path(o.sources);
+        std::error_code ec;
+        if (fs::exists(path, ec)) {
+            std::ifstream in(path, std::ios::binary);
+            try {
+                DiscoverSources src;
+                std::vector<std::string> warnings;
+                std::string err;
+                if (parse_discover_sources(json::parse(in), src, warnings, err)) {
+                    for (const std::string & w : app.discovery->configure(src))
+                        warnings.push_back(w);
+                } else {
+                    warnings.push_back(path.u8string() + ": " + err + "; no model is discovered");
+                }
+                for (const std::string & w : warnings)
+                    std::fprintf(stderr, "warning: %s\n", w.c_str());
+            } catch (const std::exception & e) {
+                std::fprintf(stderr, "warning: %s does not parse: %s\n", path.u8string().c_str(), e.what());
+            }
+        } else if (!o.sources.empty()) {
+            std::fprintf(stderr, "bmoe-server: --sources %s: no such file\n", o.sources.c_str());
+            return 2;
+        }
+    }
     app.default_models_dir = absolute((fs::u8path(data_dir) / "models").u8string());
     for (const std::string & w : app.store.load())
         std::fprintf(stderr, "warning: %s\n", w.c_str());

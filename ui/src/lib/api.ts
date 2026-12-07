@@ -6,6 +6,7 @@ import { parseChunk } from './chatStream';
 import {
   isConfig,
   isDecideResult,
+  isDiscoverResponse,
   isHfAdded,
   isCatalogCheck,
   isHfFacts,
@@ -23,6 +24,8 @@ import type {
   Config,
   ConfigUpdate,
   DecideResult,
+  DiscoveredModel,
+  DiscoverResponse,
   HfAdded,
   HfFacts,
   HfModelsResponse,
@@ -144,6 +147,13 @@ export const api = {
   /** The model as a catalog entry; the download is then `download(id)`. */
   hfAdd: (repo: string, name: string, token?: string) =>
     request<HfAdded>('POST', 'api/hf/add', token ? { repo, name, token } : { repo, name }, isHfAdded),
+  /** Models found at the publishers the server's sources name, answered from what it keeps; `refresh`
+   *  asks for a new look in the background. */
+  discover: (refresh = false) =>
+    request<DiscoverResponse>('GET', refresh ? 'api/discover?refresh=1' : 'api/discover', undefined, isDiscoverResponse),
+  /** A discovered model as a catalog entry, at the commit it was found at; the download is then `download(id)`. */
+  discoverAdd: (m: DiscoveredModel) =>
+    request<HfAdded>('POST', 'api/hf/add', { repo: `${m.repo}/tree/${m.revision}`, name: m.name }, isHfAdded),
   removeAdded: (id: string) => request<unknown>('DELETE', `api/hf/entry/${encodeURIComponent(id)}`),
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),

@@ -201,6 +201,43 @@ const MODELS = {
   ],
 };
 
+// What GET /api/discover answers: models the publishers in catalog/sources.json hold, pinned to a
+// commit, shaped like catalog entries. Example repositories, not real ones.
+const discovered = (publisher: string, repo: string, name: string, quant: string, bytes: number, downloads: number) => {
+  const revision = '0123456789abcdef0123456789abcdef01234567';
+  const file = name.split('/').pop()!;
+  return {
+    id: `hf:${publisher}/${repo}/${name}`,
+    title: file.replace(/\.gguf$/, ''),
+    quant,
+    bytes,
+    blurb: `Found on Hugging Face: ${publisher}/${repo}`,
+    files: [{ name: file, url: `https://huggingface.co/${publisher}/${repo}/resolve/${revision}/${name}?download=true`, bytes, sha256: '' }],
+    publisher,
+    repo: `${publisher}/${repo}`,
+    revision,
+    name,
+    downloads,
+    likes: Math.round(downloads / 900),
+    modified: '2026-11-30T12:00:00.000Z',
+    pipeline_tag: 'text-generation',
+  };
+};
+const DISCOVER = {
+  configured: true,
+  fetched_at: Math.floor(Date.now() / 1000) - 3600,
+  stale: false,
+  refreshing: false,
+  error: '',
+  ttl_s: 21600,
+  models: [
+    discovered('ggml-org', 'Example-MoE-120B-GGUF', 'Example-MoE-120B-MXFP4.gguf', 'MXFP4', 63_387_346_464, 412_000),
+    discovered('unsloth', 'Example-MoE-30B-GGUF', 'Example-MoE-30B-UD-Q4_K_XL.gguf', 'UD-Q4_K_XL', 17_664_000_000, 288_000),
+    discovered('bartowski', 'Example-Dense-8B-GGUF', 'Example-Dense-8B-Q4_K_M.gguf', 'Q4_K_M', 4_920_000_000, 191_000),
+    discovered('lmstudio-community', 'Example-Dense-4B-GGUF', 'Example-Dense-4B-Q4_K_M.gguf', 'Q4_K_M', 2_490_000_000, 97_000),
+  ],
+};
+
 const RUNS = [
   { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 3600, auto: true, sentence: 'Experts stream from storage, with a 5.0 GiB cache', predicted_tok_s: 28, measured_tok_s: 29.4, tokens: 412, changed: [] },
   { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 7200, auto: false, sentence: 'Experts stream from storage, with a 1.5 GiB cache', predicted_tok_s: 17, measured_tok_s: 15.8, tokens: 230, changed: [{ key: 'cache-mb', label: 'Expert cache', value_text: '1.5 GiB' }] },
@@ -393,10 +430,12 @@ async function handle(req: Req, res: Res, next: () => void) {
     return send(res, 200, { ...tried, effects, tried: values });
   }
   if (p === '/api/runs') return send(res, 200, { runs: RUNS });
+  if (p === '/api/discover') return send(res, 200, DISCOVER);
   // The header check of a catalog entry, with the plan's price for this machine.
   if (p === '/api/models/inspect' && m === 'POST') {
-    const { id: entry } = (await body(req)) as { id?: string };
-    const e = MODELS.catalog.find((c) => c.id === entry);
+    const { id, entry } = (await body(req)) as { id?: string; entry?: string };
+    const want = id ?? entry;
+    const e = [...MODELS.catalog, ...DISCOVER.models].find((c) => c.id === want);
     if (!e) return send(res, 404, { error: 'no such entry' });
     await wait(400);
     const n = (e.bytes * 8) / 4.8;

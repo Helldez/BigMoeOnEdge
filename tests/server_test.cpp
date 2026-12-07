@@ -40,6 +40,7 @@
 #include "llama_compat.h"
 #include "text_completion.h"
 #include "model_delete.h"
+#include "model_discover.h"
 #include "model_files.h"
 #include "openai_chat.h"
 #include "openai_responses.h"
@@ -61,6 +62,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <limits>
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -3280,6 +3282,218 @@ static void client_watch_tests() {
 
 // The device pictures are data: the shipped table loads whole, a specific row wins over the fallback,
 // and a row that would leave the UI's folder is refused.
+// Models discovered at the publishers catalog/sources.json names (model_discover.h): the sources as
+// data, the URL each publisher is listed by, the model a repository's listing gives, and the kept
+// list, against a fake site and a fake clock. No network.
+static void discover_tests() {
+    std::string err;
+    std::vector<std::string> warnings;
+    DiscoverSources src;
+    {
+        std::ifstream in(BMOE_SOURCES_PATH, std::ios::binary);
+        check(in.good(), "discover: catalog/sources.json is readable");
+        check(parse_discover_sources(json::parse(in), src, warnings, err) && !src.publishers.empty() &&
+                  !src.rules.quants.empty() && warnings.empty() && src.rules.max_bytes > src.rules.min_bytes,
+              "discover: the shipped sources parse cleanly: " + err);
+    }
+    check(!parse_discover_sources(json{{"version", 2}}, src, warnings, err), "discover: another version is refused");
+    check(!parse_discover_sources(json::parse(R"({"version":1,"rules":{"quants":["Q4_K_M"]},"publishers":[]})"), src,
+                                  warnings, err),
+          "discover: no publisher is refused");
+    check(!parse_discover_sources(json::parse(R"({"version":1,"publishers":[{"author":"a"}]})"), src, warnings, err),
+          "discover: no quantization to take is refused");
+    warnings.clear();
+    check(parse_discover_sources(json::parse(R"({"version":1,
+            "rules":{"quants":["q4_k_m"],"repos_per_publisher":999,"sort":"down&loads","min_gib":1.5},
+            "publishers":[{"author":"good"},{"author":"../bad"},{"author":"good"},{"author":"two","repos":3,"sort":"likes"}]})"),
+                                 src, warnings, err) &&
+              src.publishers.size() == 2 && src.publishers[1].repos == 3 && src.publishers[1].sort == "likes" &&
+              src.rules.repos_per_publisher == 8 && src.rules.sort == "downloads" &&
+              src.rules.min_bytes == (uint64_t) (1.5 * (1ull << 30)) && warnings.size() == 3,
+          "discover: a bad author, a duplicate, a count out of bounds and a sort that is not a field name are "
+          "dropped with warnings, the rest kept");
+
+    check(hf_author_url("https://huggingface.co", "ggml-org", "downloads", 8) ==
+              "https://huggingface.co/api/models?author=ggml-org&filter=gguf&sort=downloads&direction=-1&limit=8"
+              "&expand%5B%5D=downloads&expand%5B%5D=likes&expand%5B%5D=lastModified&expand%5B%5D=gated"
+              "&expand%5B%5D=sha&expand%5B%5D=pipeline_tag",
+          "discover: a publisher's listing URL asks for the commit and the task with the other fields");
+
+    // Which model of a repository the rules take.
+    DiscoverRules rules;
+    rules.quants = {"Q4_K_M", "UD-Q4_K_XL", "Q8_0"};
+    rules.min_bytes = 100;
+    rules.max_bytes = 10000;
+    const auto model = [](const std::string & name, uint64_t bytes, int count = 1, int have = 1) {
+        HfModel m;
+        m.name = name;
+        m.quant = quant_from_name(name);
+        m.count = count;
+        for (int i = 0; i < have; ++i)
+            m.files.push_back({name, bytes / (uint64_t) have, ""});
+        m.bytes = bytes;
+        m.role = file_role_name(file_role_hint(name));
+        return m;
+    };
+    HfModel picked;
+    check(pick_discovered({model("x-Q8_0.gguf", 500), model("x-UD-Q4_K_XL.gguf", 400), model("x-Q2_K.gguf", 200)},
+                          rules, picked) &&
+              picked.name == "x-UD-Q4_K_XL.gguf",
+          "discover: the first preferred quantization the repository has is taken");
+    check(
+        pick_discovered({model("x-Q4_K_M-00001-of-00002.gguf", 600, 2, 1), model("x-Q8_0.gguf", 500)}, rules, picked) &&
+            picked.name == "x-Q8_0.gguf",
+        "discover: a split set with shards missing is passed over");
+    check(pick_discovered({model("x-Q4_K_M.gguf", 50000), model("x-Q8_0.gguf", 5000)}, rules, picked) &&
+              picked.name == "x-Q8_0.gguf",
+          "discover: a model past the size bound is passed over");
+    check(!pick_discovered({model("mmproj-x-Q8_0.gguf", 500), model("x-Q2_K.gguf", 500)}, rules, picked),
+          "discover: a companion file or a quantization the rules do not take gives nothing");
+    rules.quants = {"q8_0"};
+    check(pick_discovered({model("x-Q8_0.gguf", 500)}, rules, picked), "discover: quantizations compare without case");
+
+    HfRepoHit hit;
+    hit.sha = "abc";
+    rules.pipeline_tags = {"text-generation"};
+    check(discover_hit_wanted(hit, rules), "discover: a repository that names no task is kept");
+    hit.pipeline_tag = "feature-extraction";
+    check(!discover_hit_wanted(hit, rules), "discover: a repository for another task is skipped");
+    hit.pipeline_tag = "text-generation";
+    hit.gated = true;
+    check(!discover_hit_wanted(hit, rules), "discover: a gated repository is skipped (no token here)");
+    hit.gated = false;
+    hit.sha.clear();
+    check(!discover_hit_wanted(hit, rules), "discover: a repository without a commit is skipped");
+
+    // A fake site: two publishers, one of whose repositories cannot be listed, and a third not there.
+    struct FakeHub : HttpFetch {
+        std::map<std::string, std::string> pages;
+        int gets = 0;
+        bool get(const std::string & url,
+                 uint64_t,
+                 uint64_t,
+                 const std::string &,
+                 std::string & body,
+                 std::string & error) override {
+            ++gets;
+            const auto it = pages.find(url);
+            if (it == pages.end()) {
+                error = "HTTP 404";
+                return false;
+            }
+            body = it->second;
+            return true;
+        }
+    };
+    const std::string ep = "https://hub.test";
+    const std::string sha_a = "1111111111111111111111111111111111111111";
+    const std::string sha_b = "2222222222222222222222222222222222222222";
+    const std::string sha_c = "3333333333333333333333333333333333333333";
+    FakeHub hub;
+    hub.pages[hf_author_url(ep, "alpha", "downloads", 4)] =
+        R"([{"id":"alpha/Big-MoE-GGUF","downloads":900,"likes":10,"lastModified":"2026-11-01T00:00:00.000Z","gated":false,"sha":")" +
+        sha_a + R"(","pipeline_tag":"text-generation"},
+            {"id":"alpha/Embed-GGUF","downloads":800,"gated":false,"sha":"aa","pipeline_tag":"feature-extraction"},
+            {"id":"alpha/Gated-GGUF","downloads":700,"gated":"manual","sha":"bb"},
+            {"id":"alpha/Broken-GGUF","downloads":600,"gated":false,"sha":")" +
+        sha_c + R"("}])";
+    hub.pages[ep + "/api/models/alpha/Big-MoE-GGUF/tree/" + sha_a + "?recursive=true"] = R"([
+        {"type":"file","path":"Big-MoE-Q8_0.gguf","size":4000},
+        {"type":"file","path":"Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf","size":1000,
+         "lfs":{"oid":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":1000}},
+        {"type":"file","path":"Q4_K_M/Big-MoE-Q4_K_M-00002-of-00002.gguf","size":1000}])";
+    hub.pages[hf_author_url(ep, "beta", "likes", 4)] =
+        R"([{"id":"beta/Small-GGUF","downloads":50,"gated":false,"sha":")" + sha_b + R"("}])";
+    hub.pages[ep + "/api/models/beta/Small-GGUF/tree/" + sha_b + "?recursive=true"] =
+        R"([{"type":"file","path":"Small-Q4_K_M.gguf","size":300},{"type":"file","path":"README.md","size":1}])";
+    DiscoverSources s2;
+    s2.rules.repos_per_publisher = 4;
+    s2.rules.quants = {"Q4_K_M", "Q8_0"};
+    s2.rules.pipeline_tags = {"text-generation"};
+    s2.publishers = {{"alpha", 0, ""}, {"beta", 0, "likes"}, {"gamma", 0, ""}};
+    std::atomic<bool> stop{false};
+    std::vector<std::string> errors;
+    std::vector<DiscoveredModel> found = discover_models(hub, ep, s2, stop, errors);
+    check(found.size() == 2 && found[0].repo == "alpha/Big-MoE-GGUF" && found[1].repo == "beta/Small-GGUF" &&
+              found[0].revision == sha_a && found[0].model.name == "Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf" &&
+              found[0].model.bytes == 2000 && found[0].downloads == 900 && found[0].publisher == "alpha",
+          "discover: each wanted repository gives the model the rules take, at the commit it was listed at");
+    check(errors.size() == 2 && hub.gets == 6,
+          "discover: a repository and a publisher that could not be read are named, the embedding and gated "
+          "repositories never listed");
+    const CatalogEntry de = discovered_entry(ep, found[0]);
+    check(de.id == "hf:alpha/Big-MoE-GGUF/Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf" && de.files.size() == 2 &&
+              de.files[0].url == ep + "/alpha/Big-MoE-GGUF/resolve/" + sha_a +
+                                     "/Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf?download=true" &&
+              de.files[0].sha256.size() == 64 && de.quant == "Q4_K_M",
+          "discover: the entry has the id /api/hf/add gives it, and its files are pinned to the commit");
+    const json dj = discovered_json(ep, found[0]);
+    check(dj["id"] == de.id && dj["bytes"] == 2000 && dj["revision"] == sha_a && dj["files"].size() == 2 &&
+              dj["publisher"] == "alpha",
+          "discover: the answer's object carries the entry and where it came from");
+    s2.rules.max_entries = 1;
+    found = discover_models(hub, ep, s2, stop, errors);
+    check(found.size() == 1 && found[0].publisher == "alpha", "discover: the list is capped at max_entries");
+
+    DiscoveredModel back;
+    check(discovered_from_record(discovered_record(found[0]), back) && back.model.name == found[0].model.name &&
+              back.model.bytes == 2000 && back.model.files.size() == 2 && back.revision == sha_a &&
+              back.model.quant == "Q4_K_M",
+          "discover: a kept record reads back as the model it was");
+    json bad = discovered_record(found[0]);
+    bad["files"][0]["path"] = "../../etc/x.gguf";
+    check(!discovered_from_record(bad, back), "discover: a kept record whose path climbs out is refused");
+
+    // The kept list: answered from memory, refreshed when stale, kept on disk across starts.
+    s2.rules.max_entries = 32;
+    const fs::path cache = fs::temp_directory_path() / ("bmoe-discover-test-" + std::to_string(std::rand()) + ".json");
+    std::time_t t = 1000000;
+    const auto clock = [&t] { return t; };
+    {
+        Discovery d(hub, ep, cache.u8string(), {}, clock);
+        check(!d.snapshot(false).configured, "discover: no sources, nothing is discovered");
+        d.configure(s2);
+        d.refresh_now();
+        const Discovery::Snapshot s = d.snapshot(false);
+        check(s.models.size() == 2 && !s.stale && !s.refreshing && s.fetched_at == t && s.error.empty(),
+              "discover: a refresh is the answer, fresh");
+        CatalogEntry e;
+        check(d.entry(de.id, e) && e.files.size() == 2 && !d.entry("hf:nope/x.gguf", e),
+              "discover: a discovered model's entry is found by its id, for the header check");
+    }
+    check(fs::exists(cache), "discover: the answer is kept in the data folder");
+    FakeHub offline;
+    {
+        Discovery d(offline, ep, cache.u8string(), {}, clock);
+        d.configure(s2);
+        Discovery::Snapshot s = d.snapshot(false);
+        check(s.models.size() == 2 && !s.stale && !s.refreshing && offline.gets == 0,
+              "discover: the kept answer is there at the next start, with nothing asked of the network");
+        t += kDiscoverTtlSeconds;
+        d.refresh_now();
+        s = d.snapshot(false);
+        check(s.models.size() == 2 && !s.error.empty(),
+              "discover: offline, a refresh keeps the last answer and says why it found nothing");
+        check(s.stale && !s.refreshing, "discover: stale, but a failure this recent is not retried at once");
+        t += kDiscoverRetrySeconds;
+        s = d.snapshot(false);
+        check(s.stale && s.refreshing, "discover: stale and past the retry wait, a refresh starts in the background");
+        d.cancel();
+        check(d.snapshot(false).models.size() == 2, "discover: the list stands while and after it refreshes");
+    }
+    {
+        DiscoverSources other = s2;
+        other.publishers.pop_back();
+        Discovery d(offline, ep, cache.u8string(), {}, clock);
+        d.configure(other);
+        const Discovery::Snapshot s = d.snapshot(false);
+        check(s.models.size() == 2 && s.stale, "discover: an answer kept for other sources is shown but stale");
+        d.cancel();
+    }
+    std::error_code ec;
+    fs::remove(cache, ec);
+}
+
 static void device_picture_tests() {
     std::ifstream f(BMOE_DEVICES_PATH);
     check(f.good(), "catalog/devices.json is readable");
@@ -3380,6 +3594,7 @@ int main() {
     decide_tests();
     model_files_tests();
     hf_tests();
+    discover_tests();
     device_picture_tests();
     plan_effect_tests();
     plan_view_tests();

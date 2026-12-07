@@ -282,6 +282,15 @@ std::string hf_search_url(const std::string & endpoint, const std::string & quer
     return url;
 }
 
+std::string
+hf_author_url(const std::string & endpoint, const std::string & author, const std::string & sort, int limit) {
+    std::string url = endpoint + "/api/models?author=" + percent_encode(author) +
+                      "&filter=gguf&sort=" + percent_encode(sort) + "&direction=-1&limit=" + std::to_string(limit);
+    for (const char * field : {"downloads", "likes", "lastModified", "gated", "sha", "pipeline_tag"})
+        url += "&" + percent_encode("expand[]") + "=" + field;
+    return url;
+}
+
 bool parse_hf_search(const json & hits, std::vector<HfRepoHit> & out, std::string & error) {
     out.clear();
     if (!hits.is_array()) {
@@ -303,6 +312,9 @@ bool parse_hf_search(const json & hits, std::vector<HfRepoHit> & out, std::strin
         // The site says "auto", "manual" or false; anything that is not false or absent gates.
         if (h.contains("gated"))
             r.gated = !(h["gated"].is_boolean() && !h["gated"].get<bool>()) && !h["gated"].is_null();
+        if (h.contains("sha") && h["sha"].is_string()) r.sha = h["sha"].get<std::string>();
+        if (h.contains("pipeline_tag") && h["pipeline_tag"].is_string())
+            r.pipeline_tag = h["pipeline_tag"].get<std::string>();
         out.push_back(std::move(r));
     }
     return true;

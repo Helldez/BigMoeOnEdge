@@ -74,6 +74,19 @@ Semantic Versioning.
   and CC BY-SA, strips the file's metadata, scales it, and writes the credit in `devices.json` and
   `THIRD_PARTY_LICENSES`; run again, it changes nothing
   ([server-api.md](docs/server-api.md#get-apiplan)).
+- **Models found with nobody editing a list: `GET /api/discover`**
+  ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
+  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community) and the rules
+  that pick from them as data: repositories per publisher and their order, a size window, the
+  quantizations taken in order of preference (Q4_K_M first), the tasks kept. The server asks
+  Hugging Face what they hold now, takes one model per repository with its files pinned to the
+  commit it was listed at, and keeps the answer in memory and in the data folder
+  (`discovered-models.json`): a request is answered at once from what is kept, a list older than
+  six hours is refreshed in the background (a `discover` event says when), and offline the last
+  answer stays. Every model found gets the same header check as a catalog entry, by its id through
+  `POST /api/models/inspect` (MoE or dense, whether it streams and fits, the speed here), and is
+  added with `POST /api/hf/add`. `--sources PATH` names another file; the web UI's client and
+  advisor store ask for the list and queue each model's check.
 
 ### Fixed
 

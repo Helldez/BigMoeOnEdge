@@ -61,6 +61,7 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
 - `ui/`: the web UI (Svelte + TypeScript). Settings are rendered from `GET /api/params`: never
   name an engine parameter in the UI. `design/`: the look (palettes, the mark, the faces) once;
   `scripts/design.py` writes every UI's files from it (`docs/design.md`): never hand-edit those. `catalog/models.json`: the model catalog, as data;
+  `catalog/sources.json`: the publishers and rules the server discovers more models by, as data;
   `catalog/clients.json`: the apps the server can connect, as data.
 - `third_party/llama.cpp` — the pinned submodule: upstream plus the commits on the fork branch hard
   rule 1 describes (`docs/seam.md`): the expert-ready hook `--overlap` needs, the Hexagon backend's
