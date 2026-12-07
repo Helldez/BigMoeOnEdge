@@ -55,7 +55,13 @@ data class ModelInfo(
     /** The model reads images: it was loaded with its projector file (docs/server-api.md, "Images"). */
     val vision: Boolean = false,
 ) {
+    /** The name a person reads over an answer: the file's, without `.gguf` or a shard's `-00001-of-00003`. */
+    val label: String
+        get() = name.removeSuffix(".gguf").replace(SHARD, "").ifEmpty { name }
+
     companion object {
+        private val SHARD = Regex("-\\d{5}-of-\\d{5}$")
+
         fun of(o: JSONObject?): ModelInfo? {
             if (o == null) return null
             return ModelInfo(
@@ -139,6 +145,8 @@ data class PlanDecision(
     val brief: String = "",
     /** [value] as a person reads it ("4.6 GiB", "pinned in memory"). */
     val valueText: String = "",
+    /** Who computes what this setting decides in this plan, in its choices' words ("Where it runs"). */
+    val nowText: String = "",
 ) {
 
     companion object {
@@ -148,6 +156,7 @@ data class PlanDecision(
                 PlanDecision(
                     d.optString("knob"), d.optString("value"), d.optString("source"), d.optString("reason"),
                     d.optString("label"), d.optString("group"), d.optString("brief"), d.optString("value_text"),
+                    d.optString("now_text"),
                 )
             }
         }.orEmpty()

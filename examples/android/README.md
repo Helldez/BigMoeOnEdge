@@ -123,7 +123,7 @@ live**, at the foot of the screen, names them. The server groups split sets, rea
 architecture, says whether this build streams it and whether the file is a model at all; the app
 reads no gguf itself. Nothing below needs a storage permission except the last option.
 
-1. **Built-in catalog** (both flavors): six models from 5 GB to 300 GB, a small dense one that runs
+1. **Built-in catalog** (both flavors): seven models from 5 GB to 300 GB, a small dense one that runs
    whole in memory up to MoE models whose experts stream, one tap each. The
    catalog is the project's one data file, `catalog/models.json`, shipped in the APK and read by
    the server; the app does the transfers itself (a phone has no `curl` for the server to run), in
@@ -223,8 +223,10 @@ are plain chat, with no tools, no workspaces and no tasks. The agent is the desk
 on a phone is not one. The drawer lists the conversations, newest first, with a mark on one that is
 being answered; a row's menu renames or deletes it.
 
-- **No strip over the chat.** The top bar holds the drawer, the system prompt and New chat, with no
-  title (the drawer names the conversation) and no line of what the engine is doing under it.
+- **No strip over the chat.** The top bar holds the drawer, the open conversation's title ("New
+  chat" before it has one), the system prompt and New chat. While the conversation is being
+  answered, the model writing it is named under the title in small words; no line of what the
+  engine is doing.
 - **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
   message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
   thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
@@ -335,16 +337,25 @@ An **Appearance** card follows **Serve on the network**, folded too:
 The engine cards come next, then a folded **This app** card with Stop and Start engine, and the
 **Metrics** entry, always there, which opens the Metrics screen; back returns to Settings.
 
-The prefill device (`prefill-device`) is a row like any other, and the planner chooses it: it
-measures every compute device the build carries (the GPU through Vulkan or OpenCL, a Snapdragon's
-NPU through Hexagon, all three in the release APK) on the prefill's wide matmul and arms the
-fastest, for the prefill only; decode stays on the cores. The Plan screen says which it chose and
-why. Nothing in the app names a device. See `../../docs/npu-prefill.md`.
+**Where it runs** is the first engine card: **Reading your message** (the prefill device) and
+**Writing the answer** (the devices beside the cores), each a list of this phone's own devices as
+the server reads them, **Processor** first, and **Automatic** above them all (on a machine with two
+or more cards, the answer's row ticks them instead, as the server's `multiple` says). Each device is
+named as it declares itself, with its backend; a card two backends drive gets a small picker for
+the backend, and a device the plan found unusable or wrong carries the plan's words beside it. Automatic is no value:
+choosing it removes yours, and the planner chooses, as before. It measures every compute device the
+build carries (the GPU through Vulkan or OpenCL, a Snapdragon's NPU through Hexagon, all three in
+the release APK) on the prefill's wide matmul and arms the fastest, for the prefill only; decode
+stays on the cores. Automatic says what it comes to now ("Automatic (now: ...)"), and the Plan
+screen says why. The app names no device: the list and its words are the server's. See
+`../../docs/npu-prefill.md`.
 
 ## Metrics
 
 The Metrics screen, opened from Settings, has the **Record** switch (off by default: one per-token
-CSV file per model loaded while it is on) and shows the live card for the current or last generation (the rate; while it writes, the share of
+CSV file per model loaded while it is on), a **Share** for the engine's log (every line the server
+wrote during this start and the one before, kept whether or not Record is on: what a report of a
+model that never loaded can carry) and shows the live card for the current or last generation (the rate; while it writes, the share of
 each token's time spent waiting for the disk and what it finds in memory; for the last answer, each
 token's time split into computing, waiting for the disk, managing the cache and what nothing claims,
 as whole shares that add up to 100%), then the CSV files: view one, share one, correlate its

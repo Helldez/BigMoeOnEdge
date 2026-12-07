@@ -62,6 +62,9 @@ struct ModelsView: View {
                     } else if yours.isEmpty, companions.isEmpty {
                         firstModel(suggested)
                     } else {
+                        // Finding a model is what a person comes here for once they have one: first, above the list.
+                        SectionTitle("Get another model")
+                        HuggingFaceSection(onAdded: follow)
                         SectionTitle("Your models", trailing: "\(yours.count)")
                         ForEach(yours) { r in row(r).id(r.id) }
                         if !companions.isEmpty { companionFold(companions) }
@@ -69,8 +72,6 @@ struct ModelsView: View {
                             SectionTitle("Suggested")
                             ForEach(suggested) { r in row(r).id(r.id) }
                         }
-                        SectionTitle("Get another model")
-                        HuggingFaceSection(onAdded: follow)
                         otherModel
                     }
                     whereModelsLive
@@ -480,7 +481,7 @@ struct HuggingFaceSection: View {
             HStack {
                 Text(l.repo).font(.code).foregroundStyle(Palette.text)
                 Spacer()
-                if hits != nil { Button("Back") { listing = nil; facts = nil; selected = "" }.buttonStyle(.appSecondary) }
+                if hits != nil { Button("Back to the results") { listing = nil; facts = nil; selected = "" }.buttonStyle(.appSecondary) }
             }
             if l.models.isEmpty { Text("This repository holds no gguf.").font(.ui(15)).foregroundStyle(Palette.muted) }
             // Files whose names suggest a projector or a draft head go after the models, folded: the

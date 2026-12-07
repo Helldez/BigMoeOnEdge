@@ -13,6 +13,13 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(JSON.double(2.0).display, "2")
     }
 
+    func testTheModelOverAnAnswerIsItsFileNameWithoutExtensionOrShard() throws {
+        func label(_ name: String) throws -> String? { ModelInfo(try JSON(parsing: #"{"name":"\#(name)"}"#))?.label }
+        XCTAssertEqual(try label("Qwen3-30B-A3B-Q4_K_M.gguf"), "Qwen3-30B-A3B-Q4_K_M")
+        XCTAssertEqual(try label("DeepSeek-V4.1-Q2_K-00001-of-00004.gguf"), "DeepSeek-V4.1-Q2_K")
+        XCTAssertEqual(try label(".gguf"), ".gguf")
+    }
+
     func testInfoReadsTheStateAndTheSession() throws {
         let info = ServerInfo(try JSON(parsing: #"""
             {"version":"0.31.0","planner_available":true,"host":{"ram_total_mib":7680,"ram_available_mib":3100,"cpu_threads":6},
@@ -105,6 +112,53 @@ final class ServerFactsTests: XCTestCase {
         let cards = SettingsForm.cards(specs, revealed: ["io-threads", "ctx"])
         XCTAssertEqual(cards.map(\.label), ["Streaming", "Sampling"])
         XCTAssertEqual(cards.map { $0.rows.map(\.key) }, [["io-threads", "temp"], ["seed", "ctx"]])
+    }
+
+    func testADeviceRowOffersAutomaticAndNamesWhatItComesTo() throws {
+        let row = ParamSpec(try JSON(parsing: #"""
+        {"key": "prefill-device", "type": "choice", "automatic": true, "automatic_label": "Automatic",
+         "choices": [{"value": "cpu", "label": "Processor"}, {"value": "NPU0", "label": "The NPU"}], "default": ""}
+        """#))
+        XCTAssertTrue(row.automatic)
+        XCTAssertEqual(row.automaticLabel, "Automatic")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("NPU0"), nil), "The NPU")
+        let planned = PlanDecision(knob: "prefill-device", value: "NPU0", source: "measured", reason: "")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string(""), planned), "The NPU")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .null, nil), "")
+        XCTAssertFalse(ParamSpec(.object(["key": "k"])).automatic)
+    }
+
+    func testCardsTickedTogetherReadAndStoreAsTheirNames() throws {
+        let row = ParamSpec(try JSON(parsing: #"""
+        {"key": "devices", "type": "choice", "automatic": true, "automatic_label": "Automatic", "multiple": true,
+         "empty_value": "cpu", "empty_label": "Processor only",
+         "choices": [{"value": "GPU0", "label": "Card (1)"}, {"value": "GPU1", "label": "Card (2)"}], "default": "auto"}
+        """#))
+        XCTAssertTrue(row.multiple)
+        XCTAssertEqual(SettingsForm.multiSelected(row, .string("all")), ["GPU0", "GPU1"])
+        XCTAssertEqual(SettingsForm.multiSelected(row, .string("GPU1")), ["GPU1"])
+        XCTAssertEqual(SettingsForm.multiSelected(row, .string("cpu")), [])
+        XCTAssertEqual(SettingsForm.multiValue(row, ["GPU1", "GPU0"]), "GPU0,GPU1")
+        XCTAssertEqual(SettingsForm.multiValue(row, []), "cpu")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("GPU0,GPU1"), nil), "Card (1), Card (2)")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("cpu"), nil), "Processor only")
+    }
+
+    func testACardTwoBackendsDriveIsOneChoiceAndThePlanSaysWhoRunsIt() throws {
+        let row = ParamSpec(try JSON(parsing: #"""
+        {"key": "devices", "type": "choice", "automatic": true, "multiple": true, "empty_value": "cpu",
+         "choices": [{"value": "A0", "label": "Card (1)", "backends": [{"value": "A0", "label": "One"}, {"value": "B0", "label": "Two"}]},
+                     {"value": "A1", "label": "Card (2)", "verdict": {"badge": "Wrong results", "why": "It did not match."}}],
+         "default": "auto"}
+        """#))
+        XCTAssertEqual(row.choices[0].backends.map(\.label), ["One", "Two"])
+        XCTAssertEqual(row.choices[1].verdict, "Wrong results")
+        XCTAssertEqual(row.choices[1].verdictWhy, "It did not match.")
+        XCTAssertEqual(SettingsForm.choiceOf(row, "B0")?.value, "A0")
+        XCTAssertEqual(SettingsForm.multiSelected(row, .string("B0,A1")), ["B0", "A1"])
+        XCTAssertEqual(SettingsForm.multiValue(row, SettingsForm.withBackend(["A0", "A1"], row.choices[0], "B0")), "B0,A1")
+        let planned = PlanDecision(knob: "devices", value: "auto", source: "derived", reason: "", nowText: "Card (1), Card (2)")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("cpu"), planned), "Card (1), Card (2)")
     }
 
     func testHelpSplitsAtTheFirstSentenceThatStandsAlone() throws {

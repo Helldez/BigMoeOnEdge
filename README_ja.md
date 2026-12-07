@@ -282,6 +282,10 @@ scripts/build-host.sh
 build/bin/bmoe-server --open
 ```
 
+Web UI は Vite 8 でビルドするため、下限は Node 22.12 です。Ubuntu 24.04 の 18.19 では `node:util` に
+`styleText` がなく、ビルドはそこで止まります。先に Node 22（nvm か NodeSource）を入れ、上の `ui` の行を
+実行してください。以前の `npm ci` が残した `node_modules` は削除が必要です（`rm -rf ui/node_modules`）。
+
 llama.cpp のバックエンドは CMake のフラグをそのまま渡すだけです：`scripts/build-host.sh -DGGML_VULKAN=ON`
 （または `-DGGML_CUDA=ON`）。テスト：`cd build && ctest --output-on-failure`（`gguf` を入れた `python3` が必要）。Android：
 `scripts/build-android.ps1` の後、[examples/android](examples/android) で APK をビルドします。詳しくは：

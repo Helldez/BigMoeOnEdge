@@ -149,6 +149,9 @@ core/
                 device_arena - one or two layer slots on a prefill device, held for the session or
                   only during a prefill, filled from flash, whole layers or only the routed experts
                   (npu-prefill.md)
+                weight_matmul - the matmul the probes and the arena build outside the model's
+                  graph, with a unit scale for a type that keeps its scale outside its blocks
+                  (FP8, NVFP4), which ggml refuses to multiply without one
                 decide_probe - experimental per-decision expert usage and layer-exit answers (decide.md)
     engine/     session — composition + the generation loop (open/generate/close); open() and
                   generate() are short sequences of named steps (see "The generation loop")

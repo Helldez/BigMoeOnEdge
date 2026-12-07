@@ -8,6 +8,11 @@ export type ParamValue = boolean | number | string;
 export interface ParamChoice {
   value: string;
   label: string;
+  /** One choice several values may stand for (a card two backends drive): each, by its own words. A
+   * form picks between them beside the choice; `value` is the one it starts on. */
+  backends?: { value: string; label: string }[];
+  /** A plan's finding against it, in the server's words: short, and the sentence. */
+  verdict?: { badge: string; why: string };
 }
 
 export interface ParamSwitch {
@@ -50,6 +55,15 @@ export interface ParamSpec {
   special?: ParamSpecial[];
   lossy?: boolean;
   accepts_auto?: boolean;
+  /** A choice that also offers "let the plan decide" (`automatic_label`), first: taking it removes the
+   * person's value rather than setting one. The machine's devices are such a choice. */
+  automatic?: boolean;
+  automatic_label?: string;
+  /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
+   * `empty_value` (named `empty_label`) with none ticked. */
+  multiple?: boolean;
+  empty_value?: string;
+  empty_label?: string;
 }
 
 export interface ParamSpecial {
@@ -106,6 +120,8 @@ export interface PlanDecision {
   brief?: string;
   /** `value` as a person reads it ("4.6 GiB", "pinned in memory"); `value` stays the raw one. */
   value_text?: string;
+  /** Who computes what this setting decides in this plan, in the words its choices use ("Where it runs"). */
+  now_text?: string;
   /** The knob's settings label, empty when the knob is not a parameter. */
   label?: string;
   /** A setting the plan decided, one it left (the person's, or unmeasured), or a note that is no setting. */

@@ -274,6 +274,31 @@ struct ParamRow: View {
         .onChange(of: focusRequest) { if $0 { focused = true } }
     }
 
+    /// Beside one device choice: the plan's finding against it, in the server's words, and, for a card
+    /// two backends drive, which of them, once the choice is the person's (`current`, the value in force).
+    @ViewBuilder
+    private func choiceExtras(_ c: ParamSpec.Choice, current: String?, onBackend: @escaping (String) -> Void) -> some View {
+        if !c.verdict.isEmpty {
+            Text(c.verdictWhy.isEmpty ? c.verdict : "\(c.verdict): \(c.verdictWhy)")
+                .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        if let current, c.backends.count > 1 {
+            Picker(c.label, selection: Binding(get: { c.values.contains(current) ? current : c.value }, set: onBackend)) {
+                ForEach(c.backends, id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    /// The tag of "Automatic": no value of any row, since taking it sets none.
+    private static let automatic = "\u{0}automatic"
+
+    private var automaticText: String {
+        let label = spec.automaticLabel.isEmpty ? "Automatic" : spec.automaticLabel
+        let now = SettingsForm.automaticNow(spec, value, decision)
+        return !userSet && !now.isEmpty ? "\(label) (now: \(now))" : label
+    }
+
     private var readOnlyText: String {
         let shown = spec.kind == .path ? (value.display as NSString).lastPathComponent : value.display
         return shown.isEmpty ? "none" : shown
@@ -310,6 +335,51 @@ struct ParamRow: View {
     @ViewBuilder
     private var control: some View {
         switch spec.kind {
+        case .choice where spec.automatic && spec.multiple:
+            // The cards the answer is written on, ticked together. Automatic ticked leaves them to the
+            // plan and shows what it holds; unticked, they are the person's, from what was in force.
+            let ticked = SettingsForm.multiSelected(spec, value)
+            VStack(alignment: .leading, spacing: Grid.s) {
+                Toggle(automaticText, isOn: Binding(get: { !userSet }, set: { on in
+                    on ? reset() : set(.string(SettingsForm.multiValue(spec, ticked)))
+                }))
+                ForEach(spec.choices, id: \.value) { c in
+                    let on = c.values.contains { ticked.contains($0) }
+                    Toggle(c.label, isOn: Binding(get: { on }, set: { tick in
+                        let next = tick ? ticked + [c.value] : ticked.filter { !c.values.contains($0) && $0 != c.value }
+                        set(.string(SettingsForm.multiValue(spec, next)))
+                    }))
+                    .disabled(!userSet)
+                    choiceExtras(c, current: on && userSet ? c.values.first { ticked.contains($0) } : nil) { to in
+                        set(.string(SettingsForm.multiValue(spec, SettingsForm.withBackend(ticked, c, to))))
+                    }
+                }
+                if userSet, ticked.isEmpty, !spec.emptyLabel.isEmpty {
+                    Text(spec.emptyLabel).font(.ui(12)).foregroundStyle(Palette.muted)
+                }
+            }
+            .font(.ui(15))
+            .tint(Palette.accent)
+        case .choice where spec.automatic:
+            // "Automatic" first, selected until the person sets a value; taking it removes theirs.
+            let chosen = userSet ? SettingsForm.choiceOf(spec, value.display) : nil
+            VStack(alignment: .leading, spacing: Grid.s) {
+                Picker(spec.label, selection: Binding(get: { userSet ? (chosen?.value ?? value.display) : Self.automatic },
+                                                      set: { $0 == Self.automatic ? reset() : set(.string($0)) })) {
+                    Text(automaticText).tag(Self.automatic)
+                    ForEach(spec.choices, id: \.value) { c in
+                        Text(c.verdict.isEmpty ? c.label : "\(c.label) (\(c.verdict))").tag(c.value)
+                    }
+                    if userSet, chosen == nil {
+                        Text(value.display).tag(value.display)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Palette.accent)
+                if let chosen {
+                    choiceExtras(chosen, current: value.display) { set(.string($0)) }
+                }
+            }
         case .choice:
             Picker(spec.label, selection: Binding(get: { value.display }, set: { set(.string($0)) })) {
                 ForEach(spec.choices, id: \.value) { Text($0.label).tag($0.value) }

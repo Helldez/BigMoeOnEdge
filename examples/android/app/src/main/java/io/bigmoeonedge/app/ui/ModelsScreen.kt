@@ -243,6 +243,10 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                     OutlinedButton(shape = Corner, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Or pick a gguf on the phone") }
                 }
                 else -> {
+                    // Finding a model is what a person comes here for once they have one: first, above the list.
+                    Section("Get another model")
+                    HuggingFaceSection(onAdded = added)
+                    HorizontalDivider()
                     Section("Your models")
                     yours.forEach { rowView(it) }
                     strays.forEach { (name, p) -> DownloadProgress(p, onCancel = { ModelDownloader.cancel(context, name) }) }
@@ -257,9 +261,6 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                         Section("Suggested")
                         suggested.forEach { rowView(it) }
                     }
-                    HorizontalDivider()
-                    Section("Get another model")
-                    HuggingFaceSection(onAdded = added)
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Any other model", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))

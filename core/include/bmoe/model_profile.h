@@ -169,6 +169,10 @@ struct ModelProfile {
     // figure above because llama.cpp loads it only when a draft asks, and then it is loaded whole,
     // experts and all, wherever its block is placed. 0 where the file has none.
     uint64_t mtp_block_bytes = 0;
+    // That block's count, in blocks. llama.cpp numbers them after the engine's layers and counts them
+    // among the slots `n_gpu_layers` fills, between the layers and the output, whether it loads them
+    // or not: a placement that leaves them out of a split places fewer slots than it asks for.
+    uint32_t n_mtp_layer = 0;
     // The multimodal projector's size, where the run names one (RunConfig::mmproj): what llama.cpp's
     // library holds beside the model to read images, whole, on a device the run uses or on the host.
     // Dense, so never streamed. 0 where there is no file or it cannot be read.
@@ -255,6 +259,14 @@ struct ModelProfile {
         uint32_t n_block = 0;       // its blocks (`<arch>.block_count`), each holding a KV of its own
         uint32_t target_layers = 0; // the model's layers whose input it reads (`<arch>.target_layers`)
     } drafter;
+    // An MTP head in a file of its own that the front-end paired with this model (an --mtp-head typed
+    // without --mtp, or one a server's settings name): a head the file itself lacks, or one the caller
+    // would rather draft with. The plan's draft rule weighs it as the model's head (draft_options) and,
+    // where it arms it, names this file as SpecConfig::mtp_head. Empty `path`: no head file paired.
+    struct PairedHead {
+        std::string path;
+        uint64_t bytes = 0; // the file's size: what placing it on a device costs
+    } mtp_head_file;
     // What a draft's context takes on a device beyond its weights, where the front-end that opens it
     // knows better than the plan's derivation (its KV, its compute, the model's layer input a drafter
     // reads): 0 to have the plan derive it (draft_device_bytes).

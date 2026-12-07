@@ -574,9 +574,11 @@ flowchart TD
     plan_facts_routing["<b>plan.facts.routing</b><br/>The model's own hit curve, when a routing record fits"]
     plan_facts_knobs["<b>plan.facts.knobs</b><br/>Verdicts measured on this machine, this engine version"]
     plan_facts_drafter["<b>plan.facts.drafter</b><br/>A draft model named without --drafter is a paired one"]
+    plan_facts_head_file["<b>plan.facts.head-file</b><br/>An MTP head's file named without --mtp is a paired one"]
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
+    plan_fit_host_only["<b>plan.fit.host-only</b><br/>A run on the cores is fitted on the cores"]
     plan_layout_narrow["<b>plan.layout.narrow</b><br/>Re-place at the narrower width the plan chose"]
     plan_layout_whole["<b>plan.layout.whole</b><br/>Narrow the graph until the whole model fits the device"]
     plan_layout_draft["<b>plan.layout.draft</b><br/>Place again with the draft the rules armed"]
@@ -603,6 +605,7 @@ flowchart TD
     plan_placement["<b>plan.placement</b><br/>Apply the fitter's placement"]
     plan_layers_home["<b>plan.layers-home</b><br/>Price bringing the split layers home to the host"]
     plan_staging["<b>plan.staging</b><br/>Copy the experts into the device's host buffer"]
+    plan_staging_drafting["<b>plan.staging.drafting</b><br/>A draft armed after the copy's rule times nothing for the copy"]
     plan_resident["<b>plan.resident</b><br/>The model is held resident: no streaming"]
     plan_shared["<b>plan.shared</b><br/>A shared-memory device computes the whole resident model"]
     plan_shared_sides["<b>plan.shared.sides</b><br/>Device or cores: lost, unmeasured, priced"]
@@ -636,6 +639,7 @@ flowchart TD
     plan_tier_measured -->|"cache wins"| plan_tier_arm
     plan_width -->|"not pinned"| plan_width_bound
     plan_width_bound -->|"bound or full"| plan_width_loads
+    plan_staging --> plan_staging_drafting
     plan_resident -->|"resident"| plan_shared
     plan_shared -->|"a candidate"| plan_shared_sides
     plan_prefill -->|"not pinned"| plan_prefill_survey
@@ -649,10 +653,12 @@ flowchart TD
     plan_facts_isolated -.-> plan_facts_routing
     plan_facts_routing -.-> plan_facts_knobs
     plan_facts_knobs -.-> plan_facts_drafter
-    plan_facts_drafter -.-> plan_facts_gate
+    plan_facts_drafter -.-> plan_facts_head_file
+    plan_facts_head_file -.-> plan_facts_gate
     plan_facts_gate -.-> plan_facts_storage
     plan_facts_storage -.-> plan_facts_backends
-    plan_facts_backends -.-> plan_layout_narrow
+    plan_facts_backends -.-> plan_fit_host_only
+    plan_fit_host_only -.-> plan_layout_narrow
     plan_layout_narrow -.-> plan_layout_whole
     plan_layout_whole -.-> plan_layout_draft
     plan_layout_draft -.-> plan_give_way
@@ -734,10 +740,18 @@ flowchart TD
 #### `plan.facts.drafter` — A draft model named without `--drafter` is a paired one
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `plan_on_facts`
-- condition: `if (!cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter()) {`
+- condition: `const bool paired_drafter = !cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter();`
 - A `drafter-file` with no `spec=drafter` (typed with `--auto`, or paired by the server) → the plan
   starts from a configuration without it, and `ModelProfile::drafter` (its size, blocks and
   `target_layers` from its header) makes it a side of `plan.spec`. The engine never looks for a file.
+
+#### `plan.facts.head-file` — An MTP head's file named without `--mtp` is a paired one
+- parent: —
+- code: `core/src/plan/auto_plan.cpp` · `plan_on_facts`
+- condition: `const bool paired_head = !cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp();`
+- An `mtp-head` with no `spec=mtp` (typed with `--auto`, or named by a server's settings) → the plan
+  starts from a configuration without it, and `ModelProfile::mtp_head_file` (its path and size) makes
+  it the head side of `plan.spec`, which names the file again only where it arms it.
 
 #### `plan.facts.gate` — Time the gate GEMV (route-ahead only)
 - parent: —
@@ -761,9 +775,21 @@ flowchart TD
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
 - condition: `const BackendChoice backends = req.is_pinned("device-list") || req.is_pinned("devices") ? BackendChoice{}`
-- pinned → the fitter sees what was pinned.
+- pinned → the fitter sees what was pinned: the list (`--device-list`, or devices named in `--devices`),
+  else llama.cpp's own.
 - otherwise → `choose_backends`: one backend per physical card, the one at least 10% faster than
   the first (`plan.backends`).
+
+#### `plan.fit.host-only` — A run on the cores is fitted on the cores
+- parent: —
+- code: `core/src/plan/placement_probe.cpp` · `probe_placement`
+- condition: `if (host_only) {`
+- `--devices cpu` pinned → the fitter is handed an empty device list, as the session's
+  `open.load.cpu-only`: it projects the host alone and asks no device anything.
+- otherwise → the backends of `plan.facts.backends`, or every device when that list is empty.
+- Either way, where a device the fitter may put a layer on cannot write the KV cache's rows in its
+  types (`SET_ROWS`, asked of the backend), the cache is fitted on the host (`offload_kqv` off), as
+  `open.ctx.kv-host` opens it, and the outcome says which device refused.
 
 ### The rules
 
@@ -773,9 +799,12 @@ flowchart TD
 - condition: `if (!req.is_pinned("ubatch") && placement.fitted && !placement.shared_memory_placement &&`
 - The first plan narrowed the graph below the width the fitter placed. The fitter is asked again at
   that width, since a narrower graph frees device memory.
-- fitted → `plan_run` again on that placement. The first plan's `ubatch` decision and its width
-  trial are carried over.
+- fitted → `plan_run` again on that placement. The first plan's `ubatch` decision is carried over,
+  and so is its width trial unless the second plan armed the device tier's, the shared-memory
+  device's or the draft's side; the experts' copy's side yields to it.
 - not fitted → the first plan stands.
+- Either way the plan handed to the load times one side (`one_trial_a_load`, in validate()'s order:
+  device tier, graph width, shared-memory device, draft, the experts' copy), its fallback too.
 
 #### `plan.layout.whole` — Narrow the graph until the whole model fits the device
 - parent: —
@@ -870,8 +899,9 @@ flowchart TD
   the faster price wins → every layer on it, the experts
   overridden to the host, the stream's cache becomes `device_cache_mb`, `device_cache_fill_lanes` =
   the storage's best lanes and `device_cache_read_ahead` = the model's top-k (each unless pinned),
-  `device_cache_lend` (unless pinned) with `n_ubatch` widened to the widest graph whose buffers fit in
-  the cache plus the small batches' buffers (unless `ubatch` is pinned), `trial.device_tier = 1`,
+  `device_cache_lend` (unless pinned) where the cache plus the small batches' device buffers fit in the
+  device's largest buffer (`buffer_max_bytes`; unread → off), with `n_ubatch` widened to the widest graph
+  whose buffers fit in the cache plus the small batches' buffers (unless `ubatch` is pinned), `trial.device_tier = 1`,
   `trial.answer_device` unless confirmed, `fallback` = the streaming plan.
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
 
@@ -1045,8 +1075,8 @@ flowchart TD
   10% when it compresses, 4% when it swaps, 20% when it kills, 15% otherwise, and never under
   256 MiB.
 - A whole-room pass (`plan.held-whole`) is Fits.
-- Fits, but reclaim is cheap (compress, refault) and the air left is under what the model holds →
-  demoted to ExpertsStream or DenseOversized.
+- Fits, but reclaim is cheap (compress, refault) and the air left is under a fifth of what the model
+  holds (`fits_air_ratio`) → demoted to ExpertsStream or DenseOversized.
 
 #### `plan.placement` — Apply the fitter's placement
 - parent: —
@@ -1077,9 +1107,19 @@ flowchart TD
 - Both sides timed by loads (`staging_tps`, `no_staging_tps`) → the faster serves, whatever the
   probe reads.
 - One side timed → this load serves the other, with `trial.staging_side` set, unless another side is
-  being timed or the load drafts (`spec.enabled()`), which then serves the timed side again.
+  being timed or the load drafts (`spec.enabled()`), which then serves the timed side again. A side
+  another stage arms later on the same load wins over it (`one_trial_a_load`): the copy's waits.
 - Nothing timed → the copy (`expert_host_buffer = <device>`), unless the mapping uploaded 10% faster;
   the load times its side, unless another side is being timed or it drafts.
+
+#### `plan.staging.drafting` — A draft armed after the copy's rule times nothing for the copy
+- parent: `plan.staging`
+- code: `core/src/plan/planner.cpp` · `plan_run`
+- condition: `if (p.config.spec.enabled()) p.config.trial.staging_side = -1;`
+- The draft is decided last (`plan.spec`), after the copy's rule armed its trial. A load that drafts
+  keeps no rate for the copy's side (`record_side_rate`) → the copy's trial is dropped, and the load
+  serves the side the copy's rule chose. Left armed, the trial came back on every load and never
+  closed.
 
 #### `plan.resident` — The model is held resident: no streaming
 - parent: —
@@ -1315,9 +1355,9 @@ flowchart TD
 - condition: `if (all.empty() || !req.measure_knobs) return;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
 - Asked by `plan_run` on the plan as it will serve. The model has a draft
-  (`draft_options`: its own MTP head, and a draft model the front-end paired with it,
-  `ModelProfile::drafter`), the front-end keeps records, `spec`, `mtp-head` and `trial-spec` are
-  not pinned, no draft is armed, and this load times no other side and checks no device's answers.
+  (`draft_options`: its own MTP head, inside the file or a paired file, `ModelProfile::mtp_head_file`,
+  and a draft model the front-end paired with it, `ModelProfile::drafter`), the front-end keeps
+  records, `spec` and `trial-spec` are not pinned, no draft is armed, and this load times no other side and checks no device's answers.
   Otherwise → nothing.
 - Each draft is armed as it would run, at each width it may run at (a typed `--draft`; the width its
   load was measured at; else `draft_tokens` 3 and `draft_tokens_wide` 5): a draft model names the
@@ -1404,6 +1444,9 @@ flowchart TD
     open_hook_decide_probe["<b>open.hook.decide-probe</b><br/>Decide's probe file"]
     open_ctx_callback["<b>open.ctx.callback</b><br/>Install the eval callback?"]
     open_ctx_op_offload["<b>open.ctx.op-offload</b><br/>llama.cpp's op offload"]
+    open_ctx_kv_host["<b>open.ctx.kv-host</b><br/>A device that cannot write the cache's rows keeps the KV on the host"]
+    open_ctx_host_refused["<b>open.ctx.host-refused</b><br/>The host refused the context: free host memory first"]
+    open_ctx_refused_by["<b>open.ctx.refused-by</b><br/>Which memory refused the context"]
     open_ctx_cache_shrink["<b>open.ctx.cache-shrink</b><br/>The context would not fit: shrink the device cache"]
     open_ctx_v_f16["<b>open.ctx.v-f16</b><br/>Still no context: V cache to F16"]
     open_ctx_ubatch_halve["<b>open.ctx.ubatch-halve</b><br/>Still no context: halve the graph width"]
@@ -1432,10 +1475,12 @@ flowchart TD
     open_stream_dense_rows["<b>open.stream.dense.rows</b><br/>Row tables that qualify"]
     open_stream_release["<b>open.stream.release</b><br/>Hand the model's mapping back"]
     open_stream_drop_page_cache["<b>open.stream.drop-page-cache</b><br/>Hand the page cache back"]
+    open_stream_hand_back_experts["<b>open.stream.hand-back-experts</b><br/>Hand the experts' mapped pages back"]
     open_stream_overlap_hook["<b>open.stream.overlap-hook</b><br/>Overlap needs the fork's hook"]
     open_unstreamed_record["<b>open.unstreamed-record</b><br/>Record the routing of a resident model"]
     open_host_buffer["<b>open.host-buffer</b><br/>Copy the experts into a device's host buffer"]
     open_host_buffer_room["<b>open.host-buffer.room</b><br/>The copy must fit"]
+    open_host_buffer_commit["<b>open.host-buffer.commit</b><br/>The copy must leave the commit limit room"]
     open_host_buffer_register["<b>open.host-buffer.register</b><br/>Register our own copy, or let the backend allocate"]
     open_device_cache["<b>open.device-cache</b><br/>llama.cpp's MoE cache on the device"]
     open_prefill_open["<b>open.prefill.open</b><br/>Open the prefill device"]
@@ -1443,6 +1488,7 @@ flowchart TD
     open_prefill_slots["<b>open.prefill.slots</b><br/>Expert slots: held for the session or taken per prefill"]
     open_prefill_confirm["<b>open.prefill.confirm</b><br/>Check the prefill device's answers"]
     open_prefill_record["<b>open.prefill-record</b><br/>What came of the prefill device, for this model's record"]
+    open_cache_fit["<b>open.cache-fit</b><br/>The cache is fitted to what is free once open"]
     open_trials["<b>open.trials</b><br/>Which knobs this load times"]
     open_entry -->|"no check ran"| open_unopened
     open_entry -->|"check ran"| open_verdict
@@ -1451,6 +1497,7 @@ flowchart TD
     open_load_prefill_device -->|"no prefill device"| open_load_device_list
     open_read_layout -->|"discovering"| open_read_layout_rule
     open_hook_gate_mirror -->|"route-ahead"| open_hook_gate_mirror_auto
+    open_ctx_host_refused --> open_ctx_refused_by
     open_ctx_cache_shrink -->|"still no context"| open_ctx_v_f16
     open_ctx_v_f16 -->|"still no context"| open_ctx_ubatch_halve
     open_answer_check -->|"checking"| open_answer_reference
@@ -1471,8 +1518,10 @@ flowchart TD
     open_stream_dense -->|"row streaming"| open_stream_dense_rows
     open_stream -->|"streaming"| open_stream_release
     open_stream -->|"streaming"| open_stream_drop_page_cache
+    open_stream -->|"streaming"| open_stream_hand_back_experts
     open_stream -->|"streaming"| open_stream_overlap_hook
     open_host_buffer -->|"a device buffer"| open_host_buffer_room
+    open_host_buffer_room -->|"a commit limit"| open_host_buffer_commit
     open_host_buffer_room -->|"fits"| open_host_buffer_register
     open_prefill_open -->|"opening"| open_prefill_layer_weights
     open_prefill_open -->|"opening"| open_prefill_slots
@@ -1490,7 +1539,9 @@ flowchart TD
     open_hook_gate_mirror -.-> open_hook_decide_probe
     open_hook_decide_probe -.-> open_ctx_callback
     open_ctx_callback -.-> open_ctx_op_offload
-    open_ctx_op_offload -.-> open_ctx_cache_shrink
+    open_ctx_op_offload -.-> open_ctx_kv_host
+    open_ctx_kv_host -.-> open_ctx_host_refused
+    open_ctx_host_refused -.-> open_ctx_cache_shrink
     open_ctx_cache_shrink -.-> open_ctx_mtp
     open_ctx_mtp -.-> open_answer_check
     open_answer_check -.-> open_cache_warm
@@ -1503,7 +1554,8 @@ flowchart TD
     open_host_buffer -.-> open_device_cache
     open_device_cache -.-> open_prefill_open
     open_prefill_open -.-> open_prefill_record
-    open_prefill_record -.-> open_trials
+    open_prefill_record -.-> open_cache_fit
+    open_cache_fit -.-> open_trials
 ```
 <!-- /dt:graph -->
 
@@ -1668,6 +1720,33 @@ flowchart TD
 - code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!offloads_wide_matmuls(cfg.moe, cfg.n_gpu_layers, prefill != nullptr)) cparams.op_offload = false;`
 - The rule is `cfg.wide-matmuls`.
+
+#### `open.ctx.kv-host` — A device that cannot write the cache's rows keeps the KV on the host
+- parent: —
+- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- condition: `if (!detail::kv_offload_writable(layer_devices, cparams.type_k, cparams.type_v, &kv_refused_by)) {`
+- The devices are those the load may put a layer on: none on the cores alone or with a prefill device,
+  else the list handed to llama.cpp, else its default (the discrete GPUs, or the integrated ones).
+- one cannot write `type_k` or `type_v` rows → `offload_kqv` off: the KV cache and the attention over
+  it run on the host, the layers stay where they were placed, and the log says which device refused.
+  Without it the scheduler aborts at the first reservation (#831).
+- all can → llama.cpp's default (the cache with its layer).
+
+#### `open.ctx.host-refused` — The host refused the context: free host memory first
+- parent: —
+- code: `core/src/engine/context_fallback.cpp` · `open_with_fallbacks`
+- condition: `if (host_refused()) {`
+- A smaller device cache frees nothing the host was short of. The experts' host copy is let go of
+  and the context asked for as planned; still the host → the graph halves with the cache as planned.
+  Still no context → the steps below, as for a device refusal (#759, #806).
+
+#### `open.ctx.refused-by` — Which memory refused the context
+- parent: `open.ctx.host-refused`
+- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- condition: `if (!device_cache_armed) return detail::ContextRefusal::Device;`
+- The host only where the system has a commit limit (`pio::mem_commit_left_bytes`) and the device had
+  free, before the ask, what the first context took there plus the cache, by a sixteenth more
+  (`Session::Impl::refusal_after`). Anywhere else the device: the order the retries had before.
 
 #### `open.ctx.cache-shrink` — The context would not fit: shrink the device cache
 - parent: —
@@ -1910,6 +1989,14 @@ flowchart TD
 - condition: `if (cfg.moe.dense_weights == DenseWeightsMode::Anonymous || cfg.moe.dense_weights == DenseWeightsMode::Pinned) {`
 - The dense copy is private now, so the read-ahead pages are dropped.
 
+#### `open.stream.hand-back-experts` — Hand the experts' mapped pages back
+- parent: `open.stream`
+- when: streaming
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::hand_back_mapped`
+- condition: `if (effective_direct_ && s.file_idx >= 0 && (size_t) s.file_idx < shard_paths.size())`
+- The bound experts' pages leave the mapping always (nothing reads them there once rebound); the
+  file's cached pages too where reads bypass the cache, kept where buffered reads are served from it (#837).
+
 #### `open.stream.overlap-hook` — Overlap needs the fork's hook
 - parent: `open.stream`
 - when: streaming
@@ -1935,6 +2022,16 @@ flowchart TD
 - code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (room > 0 && (uint64_t) total > room) {`
 - Larger than the memory available (or the cgroup's) → kept on the mapping.
+
+#### `open.host-buffer.commit` — The copy must leave the commit limit room
+- parent: `open.host-buffer.room`
+- when: a commit limit
+- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- condition: `if (const uint64_t commit_left = pio::mem_commit_left_bytes()) {`
+- condition: `if (need > commit_left) {`
+- Where the system refuses what it cannot commit, the copy, the device cache's share the limit pays
+  for (measured once, `Session::Impl::commit_charge_of`) and 1 GiB kept for the run must fit what
+  can still be committed → else kept on the mapping.
 
 #### `open.host-buffer.register` — Register our own copy, or let the backend allocate
 - parent: `open.host-buffer.room`
@@ -1996,6 +2093,12 @@ flowchart TD
   - `+1` → kept;
   - `-1` → refused by its check;
   - `0` → it would not open. That is one more load that did not keep it, not a verdict.
+
+#### `open.cache-fit` — The cache is fitted to what is free once open
+- parent: —
+- code: `core/src/engine/session.cpp` · `Session::Impl::fit_cache_to_free`
+- condition: `if (!moe.enabled || !moe.cache_brake || source.cache_budget() == 0) return;`
+- Whether or not the kernel may drop the cache's entries, the budget becomes what the cache holds plus what is free less the plan's minimum margin, never under the floor (`CacheBrake::fitted`), before the first prompt fills it (#817).
 
 #### `open.trials` — Which knobs this load times
 - parent: —

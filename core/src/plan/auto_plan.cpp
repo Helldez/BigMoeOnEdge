@@ -57,7 +57,8 @@ const Placement & fitted_at(
     if (at == facts.placement_at_width.end()) {
         at = facts.placement_at_width
                  .emplace(key, probe_placement(cfg.model_path.c_str(), model, facts.hw, (uint32_t) cfg.n_ctx, width,
-                                               cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec))
+                                               cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec,
+                                               facts.fit_host_only))
                  .first;
         detail::log_memory_snapshot(snapshot);
     }
@@ -98,13 +99,18 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
             plan = plan_run(narrow, hw, model, at_width, req);
             // Narrowed again on the new placement: that decision stands, it is the narrower one. So does
             // a width trial the first plan set, and the narrow width its requests are recorded against:
-            // the second sees its narrow width as the full one.
+            // the second sees its narrow width as the full one. Where the second armed a side of its own
+            // that is timed before the width's (the device tier's), or that it already settled against
+            // (a shared-memory device, a draft), the width's waits; the experts' copy yields to it
+            // (one_trial_a_load, which settles the plan this sequence hands over).
             if (plan.config.n_ubatch == (int) width) {
                 for (Decision & d : plan.decisions)
                     if (d.knob == "ubatch" && !kept.knob.empty()) d = kept;
-                if ((trial.width_side >= 0 || trial.width_narrow > 0) && plan.config.trial.device_tier < 0) {
-                    plan.config.trial.width_side = trial.width_side;
-                    plan.config.trial.width_narrow = trial.width_narrow;
+                KnobTrialConfig & now = plan.config.trial;
+                if ((trial.width_side >= 0 || trial.width_narrow > 0) && now.device_tier < 0 &&
+                    now.shared_device_side < 0 && now.spec_side < 0) {
+                    now.width_side = trial.width_side;
+                    now.width_narrow = trial.width_narrow;
                 }
             }
         }
@@ -277,8 +283,9 @@ Plan give_way(
         RunConfig shorter = base;
         shorter.n_ctx = (int) n_ctx;
         AutoPlan at = facts;
-        at.placement = probe_placement(cfg.model_path.c_str(), model, facts.hw, n_ctx, (uint32_t) shorter.graph_width(),
-                                       cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec);
+        at.placement =
+            probe_placement(cfg.model_path.c_str(), model, facts.hw, n_ctx, (uint32_t) shorter.graph_width(),
+                            cfg.cache_type_k, cfg.cache_type_v, facts.backends, &cfg.spec, facts.fit_host_only);
         detail::log_memory_snapshot("auto-probe-context");
         if (!at.placement.fitted && facts.placement.fitted) break;
         Plan q = plan_layout(at, shorter, req, model);
@@ -306,12 +313,23 @@ Plan plan_on_facts(const AutoPlan & facts, const RunConfig & cfg, const PlanRequ
     // (ModelProfile::drafter): a side of the draft decision, not a draft the run makes. The plan names
     // it again only where it arms it, so the configuration it starts from carries none.
     // dt:plan.facts.drafter
-    if (!cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter()) {
+    // An MTP head's file named without spec=mtp is paired the same way (ModelProfile::mtp_head_file).
+    // dt:plan.facts.head-file
+    const bool paired_drafter = !cfg.spec.drafter_file.empty() && !cfg.spec.is_drafter();
+    const bool paired_head = !cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp();
+    if (paired_drafter || paired_head) {
         RunConfig unpaired = cfg;
-        unpaired.spec.drafter_file.clear();
-        return give_way(facts, unpaired, req, model, plan_layout(facts, unpaired, req, model));
+        if (paired_drafter) unpaired.spec.drafter_file.clear();
+        if (paired_head) unpaired.spec.mtp_head.clear();
+        Plan p = give_way(facts, unpaired, req, model, plan_layout(facts, unpaired, req, model));
+        one_trial_a_load(p.config);
+        return p;
     }
-    return give_way(facts, cfg, req, model, plan_layout(facts, cfg, req, model));
+    // Planned more than once (a narrower graph or a draft placed again, a context given way), with sides
+    // carried from one plan into the next: what the load gets times one.
+    Plan p = give_way(facts, cfg, req, model, plan_layout(facts, cfg, req, model));
+    one_trial_a_load(p.config);
+    return p;
 }
 
 } // namespace
@@ -382,6 +400,12 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
             r.model.drafter.target_layers = (uint32_t) std::max(0, h.n_target_layers);
         }
     }
+    // An MTP head's file paired with the model: its size is what placing it costs, should the plan arm it.
+    if (!cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp()) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(cfg.spec.mtp_head, ec);
+        if (!ec) r.model.mtp_head_file = {cfg.spec.mtp_head, (uint64_t) size};
+    }
     // The projector the same: held whole for the run, so its size is what it costs where it goes.
     if (!cfg.mmproj.empty()) {
         std::error_code ec;
@@ -433,9 +457,13 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
     const BackendChoice backends = req.is_pinned("device-list") || req.is_pinned("devices")
                                        ? BackendChoice{}
                                        : choose_backends(r.hw, (double) PlannerPolicy::defaults().min_backend_win);
-    const std::vector<std::string> & fitter_devices = req.is_pinned("device-list") ? cfg.device_list : backends.keep;
+    // Devices named in "Writing the answer" are a list as much as the list's own row is.
+    const bool listed = req.is_pinned("device-list") ||
+                        (req.is_pinned("devices") && cfg.device_use == DeviceUse::All && !cfg.device_list.empty());
+    const std::vector<std::string> & fitter_devices = listed ? cfg.device_list : backends.keep;
+    r.fit_host_only = req.is_pinned("devices") && cfg.device_use == DeviceUse::CpuOnly;
     r.placement = probe_placement(path, r.model, r.hw, (uint32_t) cfg.n_ctx, (uint32_t) cfg.graph_width(),
-                                  cfg.cache_type_k, cfg.cache_type_v, fitter_devices, &cfg.spec);
+                                  cfg.cache_type_k, cfg.cache_type_v, fitter_devices, &cfg.spec, r.fit_host_only);
     r.backends = fitter_devices;
     detail::log_memory_snapshot("auto-probe-end");
     starting(); // rules

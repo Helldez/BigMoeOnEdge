@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [0.52.0] - 2026-12-03
+## [0.54.0] - 2026-12-07
 
 ### Changed
 
@@ -41,6 +41,274 @@ Semantic Versioning.
 
 - Hanken Grotesk, the pixel-chip logo, the Letterhead palette and the gold hairline under the
   welcome's mark (`docs/design.md` describes what replaced them).
+## [0.53.0] - 2026-12-06
+
+### Changed
+
+- **Settings say where the model runs, with the machine's own devices.** A new first card, **Where it
+  runs**, holds two rows: **Reading your message** (the prefill device, until now an experimental text
+  field that took a backend's name) and **Writing the answer** (until now "Compute devices",
+  `auto | all | CPU only`, which left the NPU on: choosing CPU only there did not turn the prompt's
+  device off). Each lists this machine's devices as the server's backends declare them, Processor
+  first, and **Automatic** above them, which is no value: choosing it removes yours and the plan
+  decides, and it says what it comes to now ("Automatic (now: ...)"). With two or more cards the answer's
+  row ticks any of them; a card two backends drive (CUDA and Vulkan on one board) is listed once, by
+  the first registered, and two cards of one model are numbered, "(1)", "(2)". Every device is named as it
+  declares itself: the processor by its own brand string ("Processor only: Apple M5"), each card with
+  its backend ("NVIDIA GeForce RTX 3060 (1) · CUDA"); a card two backends drive is one entry with a
+  picker for its backend, and a backend that declares no physical id (#421) stays an entry of its own.
+  Where the plan found a device unusable or giving wrong results, its words go beside that choice.
+  The prompt's "no device" reads "Same as writing the answer" (cards that hold layers read the prompt),
+  and Automatic says who reads it now, from the plan's lanes (`now_text`). Same on the desktop, Android
+  and iOS, built from `GET /api/params` (`automatic`, `automatic_label`, choices from the devices:
+  [server-api.md](docs/server-api.md#get-apiparams)). `--devices` also takes device names, which run
+  on those devices only, as `--device-list` does, and `--prefill-device cpu` is no prefill device and
+  keeps `--auto` from arming one ([settings.md](docs/settings.md#where-it-runs)).
+
+## [0.52.3] - 2026-12-06
+
+### Changed
+
+- **A device is kept when it picks the CPU's next token in 80% of the compared positions, down from 90%.**
+  One bar for every device, for the prefill device's confirmation and the answer check alike. A phone NPU
+  on llama.cpp's Hexagon 2.0 agrees on 87-94%, so a 90% bar kept or refused it at random from load to
+  load. On the test phone its prefill gave the same answers as the CPU's on long prompts, 3.4-4x faster.
+  A broken device stays far below the new bar (0 of 31 with the fusion bug above). A device that decodes
+  is still chosen only where it is faster.
+
+### Fixed
+
+- **A model with a multi-token-prediction head loads on two or more cards again.** llama.cpp counts the
+  head's block as a slot between the model's blocks and its output, whether it loads the head or not,
+  and its capacity fitter puts that slot on the output's card. Wherever `--auto` redraws the layers over
+  several cards (the device tier of the expert cache, bringing split layers home), the new split was
+  walked over the blocks and the output alone, so it placed one slot fewer than the layer count it was
+  loaded with and the load was refused ("Layers per device places 41 layers but Layers on a device is
+  42"). Seen with Qwen4-35B-A3B on two 12 GB cards on 0.52.0 and 0.52.2. The plan now counts the head's
+  slots, from the file, as llama.cpp does, and "every slot" on a model with a head includes them
+  ([hardware-planning.md](docs/hardware-planning.md)).
+- **The first message to a model drafting with its MTP head or a draft model no longer fails and
+  unloads it.** Since 0.51.0, `--auto` records the routing of a model it holds whole and has no routing
+  record for yet, which opens the session with a capture warm-up; with a draft armed that warm-up also
+  decodes position 0 in the draft context, and only the target's KV was discarded after it. The first
+  turn of a conversation then started its prefill at a position the draft context already held:
+  llama.cpp refused it, the request ended with "MTP draft context failed to process the prefill batch",
+  and the server closed the session. Seen on a 24 GB card with Qwen4-35B-A3B and Qwen3.6-35B-A3B on
+  0.51.2, 0.52.0 and 0.52.2, and not on 0.50.1. The warm-up now drops what it decoded from
+  both contexts itself, whichever step asked for it ([mtp.md](docs/mtp.md)).
+- **A phone's NPU computes the prefill again.** Since 0.52.0 the Hexagon backend (llama.cpp's Hexagon 2.0)
+  fuses an `rms_norm` into the matmul that reads it and drops the norm's output once no other node of the
+  graph it was handed reads it. The device prefill hands it a layer in parts (the engine stops at each
+  layer's routing), so the expert matmuls after the routing read a norm that was never written. The check
+  before every prefill caught it (the NPU matched the CPU on 0 of 31 positions) and the prompt ran on the
+  CPU instead. The fork's Hexagon backend now keeps an output that a later part of
+  the graph reads, by the use counts the whole graph already carries ([seam.md](docs/seam.md)).
+- **A phone no longer freezes when the plan moves the expert cache to its NPU.** The plan lent that cache
+  to a prompt's passes and widened them into its memory, but a cache can only be lent inside the device's
+  compute buffer, and a backend that allocates in pieces smaller than the cache (the NPU's are 512 MiB)
+  keeps it beside that buffer instead. On a 12 GB phone the 4096-token passes' 2.8 GiB buffer then sat
+  beside a 2.2 GiB cache with 2.7 GiB available, and the phone froze and rebooted (0.52.0; likely #830
+  too). The hardware probe now reads each device's largest buffer, and the plan lends the cache only where
+  it fits in one ([hardware-planning.md](docs/hardware-planning.md)).
+
+## [0.52.2] - 2026-12-06
+
+### Changed
+
+- **`--auto` holds a model resident with a fifth of it to spare, not the whole of it again.** Where the
+  system takes pages back cheaply (macOS, and Linux with zram), a model that fits was held resident only
+  with as much memory again left beside it (`fits_air_ratio` 1.0); otherwise its experts streamed from
+  storage. That bar grew with the model rather than with what the machine may take back, so any model
+  holding more than half of what the process may hold streamed: a 21 GB model on a 31 GB Linux laptop
+  ran from storage with an expert cache nearly as large as its experts
+  ([field-reports.md](docs/field-reports.md)). The bar is now a fifth of the model beyond the margin the
+  budget already keeps, which still streams a model that fits only just, the case the rule guards
+  ([hardware-planning.md](docs/hardware-planning.md)). The same bar weighs moving a model held whole onto
+  a device that shares the host's memory, so that move is asked of more models too; the load still times
+  both sides and keeps the faster.
+
+### Fixed
+
+- **A KV cache type a device cannot write no longer ends the engine at load.** On a phone with the
+  Snapdragon NPU, a `q4_0` KV cache aborted every load at the plan's placement step (exit 134), with
+  `--devices cpu` too: the capacity fitter, handed no device list on a run pinned to the cores, took
+  every registered device and put the cache on the NPU, whose backend writes F32, F16 and Q8_0 rows
+  only, and the scheduler aborted on the first `SET_ROWS`. A run pinned to the cores is now fitted on
+  the cores alone, and where a device the load may put a layer on cannot write the cache's rows in its
+  types (asked of the backend, as the expert matmuls are), the KV cache and the attention over it stay
+  on the host, in the plan's fit and in the session alike, and the log says which device refused. No
+  device or type is named in the rule. Since at least 0.50.1 ([field-reports.md](docs/field-reports.md)).
+  (#831, #829)
+
+- **The Android app keeps the engine's log, so a model that never loads can still be reported.** The app held
+  only the server's last lines in memory, to show when it exits, and the metrics CSV is written once a model
+  has loaded: a phone that rebooted while loading a model (#830) left nothing to attach. Every line the
+  server writes is now also kept in a file, with the previous start's beside it, and Metrics has a **Share**
+  for both.
+
+- **A load short of host memory no longer shrinks the device cache to nothing** (#806, from #759). On a
+  Windows laptop with a 12 GB card and 32 GB of RAM, a 128K context ended with ~500 MiB free after
+  ~40 retries that cut the device cache from 5870 MiB to 1 MiB, and the first request failed in the
+  CUDA backend. Three changes:
+  - Every rule of the plan sees a card once. Where one card shows up as two devices (CUDA and
+    Vulkan on NVIDIA, HIP and Vulkan on AMD) and the first registered drives it, the second stayed
+    in the plan's view though llama.cpp never runs it. It was named for the experts' host copy
+    (#759: a Vulkan view of the CUDA card). Two placement rules also skipped any machine like that,
+    because they ask for a single card with memory of its own. The plan now sets those backends
+    apart (`one_backend_per_card`, `bmoe/backend_choice.h`); only the prefill device, which
+    llama.cpp is handed by name, still weighs them.
+  - Where the system refuses allocations it cannot commit (Windows, Linux in strict overcommit), the
+    copy is made only if it leaves room for the device cache and 1 GiB for the run
+    (`pio::mem_commit_left_bytes`). The device cache counts too where the card's memory is measured
+    to count against the commit limit.
+  - When the host refuses a context, the session first lets go of the copy and then narrows the graph,
+    keeping the device cache as planned. A refusal counts as the host's only where there is a commit
+    limit and the card had the free room the context needed. Everywhere else the retries run in the
+    order they had before.
+  A load that times the copy's side and makes no copy no longer records the mapping's rate as the
+  copy's.
+
+- **On Linux, a streamed model no longer holds its experts twice.** Where the model files are smaller than
+  the RAM, llama.cpp still reads them ahead at load, and on Linux that maps every page into the process,
+  where no page-cache advice can drop them while the mapping lives (an MTP head, a table left mapped or a
+  card holding layers keeps it). The experts then sat in memory twice, in the mapping and in the cache, and
+  under pressure the kernel dropped the cache, the copy the run reads: on a 48 GB desktop with a 12 GB card,
+  Qwen4-35B-A3B UD-Q5_K_XL held 33.8 GB of mapping, kept 7 GB of a planned 19.5 GB cache and re-read ~24 GB
+  from the drive for every 200-token answer, at 4.0-4.5 tok/s. Once the streamer has taken the experts over,
+  their pages leave the mapping, and the file's cached copy of them goes too where reads bypass it
+  (`expert pages: N MiB of the model's mapping handed back` in the log). Nothing reads those pages there
+  after the rebind; a device cache uploads from the streamer's tensors
+  ([field-reports.md](docs/field-reports.md)). (#837)
+
+- **An uncapped `--auto` no longer fills the cache past free memory in its first prompt.** The plan sized the
+  expert cache from what was free before the model opened, which then took 1.5 to 2.1 GB more than it priced.
+  The first prompt filled the cache past free memory before the brake, which reads decoded tokens, could act:
+  on Windows, where the cache is ordinary memory the system cannot drop (the offer #528 added stays off
+  there), the run stopped with no token. Once the session is open, the cache is now fitted to what is free
+  less the plan's minimum margin (`cache fit` in the log), on every platform: a cache the kernel may drop
+  only gives memory back once the system is already under pressure, and how a system behaves on the way
+  there is not something to count on (a phone that rebooted while loading, #830, is being looked at). On an x86
+  laptop the fitted run decoded at the speed of the same cache set by hand (3.46 against 3.23 tok/s); the
+  CLI's `mode:` line reports the budget the run ended with
+  ([pressure.md](docs/pressure.md#the-cache-is-fitted-to-what-is-free-at-open)). (#817)
+
+- **The UI build says which Node it needs.** Vite 8's floor is Node 22.12, and CI pinned 22 all along, but the
+  only place that said so was the workflow file: a build on Ubuntu 24.04, whose 18.19 has no
+  `node:util.styleText`, stopped inside Vite's bundler with a `SyntaxError` that named no version
+  ([#815](https://github.com/Helldez/BigMoeOnEdge/issues/815)). `ui/package.json` now declares
+  `"engines": { "node": ">=22.12" }`, and every build guide (the README and its translations,
+  CONTRIBUTING, AGENTS.md, `ui/README.md`) names Node 22 up front. By @Kishlay-notabot (#834).
+
+## [0.52.1] - 2026-12-05
+
+### Fixed
+
+- **The catalog's Qwen4-35B-A3B download works again.** It failed at once with a 404: hours after 0.52.0
+  shipped, `ggml-org` renamed the repository the catalog named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and
+  published a new, split conversion under the old name, which does not hold the commit the catalog pins. The
+  catalog now names the same commit in the renamed repository: the same file, size and SHA-256
+  ([field-reports.md](docs/field-reports.md)). (#826)
+
+- **A model held whole on its devices keeps what `--auto` measured on it.** A load that measured the decode's
+  own cost (#540) wrote the layer count it ran at, which is -1, every layer, where the plan holds the model
+  whole on a card; the next load refused the whole record as out of range and planned as on a first load. So
+  on such a card every other load started the measurements over: on a rented 24 GB card Qwen4-35B-A3B
+  offered its MTP head alternated draft, no draft, draft for five loads, and the same refusal shows in the
+  logs of Qwen3.6-35B there. Every-layer counts are now read back. Since 0.41.0. (#821)
+
+- **`--auto` weighs an MTP head kept in a file of its own.** A model whose file ships without its MTP head
+  (Qwen4-35B-A3B's head is a separate GGUF) could be planned with its head only by pinning the draft
+  (`--auto --mtp --mtp-head FILE`): `--auto --mtp-head FILE` alone was refused at the config check
+  ("`--mtp-head` ... needs `--mtp`"), and the server, whose settings name the file the same way, did not load
+  the model at start. An `--mtp-head` without `--mtp` is now the head paired with the model
+  (`ModelProfile::mtp_head_file`): the plan weighs it beside no draft across loads, as it weighs a head inside
+  the model, places it where `plan.draft-home` would put a draft file, and names the file only where it arms
+  it. On a rented 24 GB card Qwen4 with its head pinned decoded 109 tok/s against 131 without (41% of the
+  drafts accepted): where a load measures it slower, the plan leaves it off
+  ([mtp.md](docs/mtp.md#a-head-in-a-file-of-its-own---mtp-head)). (#819)
+
+- **A model `--auto` planned on an earlier load's measurements opens again.** Each decision fixed across
+  loads (the device tier, the graph width, a shared-memory device, a draft, the experts' copy) times one
+  side a load, and `validate()` refuses two at once. Where the plan narrowed the graph, the `--auto`
+  sequence placed it again at that width and carried the first plan's width trial over the second plan,
+  which had armed the copy's: the load was refused at its config check (`--trial-expert-host-buffer and
+  ... one at a time`) before it timed anything, so it recorded nothing, and every later load was given the
+  same two. Since 0.51, on every front-end, from the second load of a model on a card too small for its
+  widest graph. What a plan hands a load is now settled once, its fallback too (`one_trial_a_load`): the
+  side armed first in `validate()`'s order is timed and every later one waits for a load that times
+  nothing before it. A test plans every state those decisions can be in, through the sequence that plans
+  again, and requires every load to open.
+
+- **A plan that drafts no longer keeps the experts' copy trial open forever.** The draft is decided after
+  the rule that times the experts' host copy against the mapping, and a load that drafts keeps no rate
+  for the copy's side, so a model whose loads had settled on drafting (its MTP head on a card with a
+  device expert cache) armed the copy's trial again on every load and never decided it. The load now
+  serves the side the copy's rule chose and times nothing for it. Found by planning recorded machines
+  as bmoe-server does, load after load (`bmoe-planlab`, #591): a rented 16 GB card with Qwen3.6-35B.
+
+- **The composer shrinks back after a message is sent.** The field's growth was measured in a
+  render effect, before Svelte wrote a bound value into the field: clearing the text on Send (or on
+  Choose) measured the message that was still there and kept its height, and a refused message coming
+  back collapsed the field to one line. The measurement now waits for the field to hold the new text,
+  so it shrinks to one line on Send and stays tall when a refused message is restored. A window
+  resize re-applies the cap in the same place. By @Kishlay-notabot (#832).
+
+- **Hugging Face search keeps its results, and sits at the top of Models.** Opening a repository from a
+  search threw the results away and put the repository's id in the field, so looking at another one meant
+  typing the search again. Now the results stay: "Back to the results" returns to the same list, the field
+  still holding the search, on the web UI and on Android, as the iPhone app already did. And once a model is
+  on the device, Get another model, the Hugging Face field, comes first on Models, above Your models, instead
+  of after the list and the suggestions; the direct link and the file import stay at the bottom. On every UI
+  ([screens.md](docs/screens.md)).
+
+## [0.52.0] - 2026-12-04
+
+### Added
+
+- **Qwen 4.** Qwen4-35B-A3B loads and streams, and the catalog offers its `ggml-org` Q4_K_M build (36.0 GB,
+  one file) on every UI. Its files are the `qwen4exp` architecture Qwen3.8-Flash-Next already ran on; what
+  0.51 lacked was llama.cpp's support for the new release itself (#33626): its tokenizer (`qwen4`), the
+  40-layer model, and a chat template whose thinking and tool turns are laid out differently, all of which
+  come with the bump below. The engine needed no row of its own: the experts are found in the file as for
+  every model ([which-models-stream.md](docs/which-models-stream.md)). (#816)
+
+- **The phone apps name the model writing an answer** (#803). On Android and iPhone, while the
+  open conversation is being answered, the bar shows the loaded model under the title: its file's
+  name without `.gguf` or a shard suffix (`ModelInfo.label` in both apps). Nothing is stored with
+  the conversation.
+
+### Changed
+
+- **llama.cpp moves to upstream `dd6b0fa` of 2026-12-04**, 219 commits past the previous base, on the fork
+  branch `bmoe/rc-0.52.0-qwen4`. The expert-ready hook and the prefetch skip (#777) moved over unchanged; the
+  Hexagon weight writes and the device expert cache were carried over upstream's Hexagon 2.0 and its FP8/NVFP4
+  quant scales, and the cache's in-place fills, warm and read-ahead now write the scale rows of the slots they
+  fill ([seam.md](docs/seam.md)). The base fixes upstream's MoE cache on a looped model (Inkling 2 Mini) across
+  two devices, which asserted, and makes Metal's routing deterministic where the fused top-k ran beside the
+  router's matmul; it adds MiniCPM5 MoE, Apertus v1.5, RAON-1-mini and Amazon Ergo, which load but have no
+  byte-identity gate yet. On an iPhone, Metal goes back to one command buffer per graph.
+
+### Fixed
+
+- **A greedy request that leaves out the penalties drafts again** (#762). Since 0.51.0 a request's
+  sampling turned speculation off when it could choose a token other than the model's argmax, and a
+  penalty the request did not send was read as set: an empty field compared with its neutral value
+  reads as unequal. So `temperature: 0` without `repeat_penalty`, `frequency_penalty` and
+  `presence_penalty`, which is what most OpenAI-compatible clients send, decoded the whole
+  conversation without the model's own head, a paired drafter or n-gram drafts. A field left out is
+  now off, as it is when the request is sampled.
+
+- **The open conversation's title is back in the bar over it, on every UI** (#803). Since 0.51.1
+  (#773) only the drawer or the sidebar named it, and on a phone the drawer is closed. The Android
+  app's top bar, the iPhone app's navigation bar, the web UI's top bar on a phone and the
+  conversation's head on a wide screen show it again, "New chat" before it has one, cut with an
+  ellipsis when long. The strip of what the engine is doing stays removed.
+
+- **`--auto` on an FP8 or NVFP4 model.** At this base ggml aborts on a matmul of such a weight built without
+  its scale, and the planner's probes and the device arena built theirs that way: the process would have died
+  before the model loaded. They now build it with a unit scale (`weight_matmul.h`), and
+  `bandwidth_probe_test` runs every such type. A file of these types made before upstream's scales, without
+  its `.scale` tensors, is now refused by llama.cpp at load: re-convert it.
 
 ## [0.51.2] - 2026-12-02
 
@@ -1158,7 +1426,7 @@ allows (hard rule 1), by decision for this release; each is a candidate to upstr
   peak of 37.4 GiB, the copy made in 8 s, decode 24.0 / 20.8 tok/s where 0.42.0 without the copy
   did 19.2 / 17.1. And a copy larger than the system can give is no longer handed to the backend to
   allocate as pinned memory: the cache uploads from the mapping instead, and the log says so
-  ([field-reports.md](docs/field-reports.md)).
+  ([field-reports.md](docs/field-reports.md)). (#826)
 - **A read of an expert that fails ends the run in every read mode** (the serial path, which is
   the default). Without `--overlap` a failed read (a storage error, a shard cut
   short, a drive removed) returned to a caller that dropped the result: the entry was already
@@ -1852,7 +2120,6 @@ Everything in 0.45.1, which stayed a pre-release, and the fix below.
   7-13% because an op of every decoded token went to the DSP, and with Gemma 4 26B-A4B the load never
   finished: the plan armed the NPU wherever there was room (a 4096 context, for one), and the DSP
   never returned from the first layer.
-
 
 ## [0.42.0] - 2026-11-12
 

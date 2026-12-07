@@ -7,6 +7,7 @@
 #include "../engine/llama_log.h"
 #include "memory_topology.h"
 #include "open_device.h"
+#include "../moe/weight_matmul.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -166,6 +167,8 @@ void probe_devices(HardwareProfile & h) {
 
             ComputeDevice d;
             d.name = props.name ? props.name : "";
+            const char * reg_name = ggml_backend_reg_name(reg);
+            d.backend = reg_name ? reg_name : "";
             d.description = props.description ? props.description : "";
             d.physical_id = props.device_id ? props.device_id : "";
             d.memory_free = props.memory_free;
@@ -429,8 +432,9 @@ void probe_device_memory(HardwareProfile & hw) {
         // is installed and what the system counts can hold all of them, and only in the whole
         // buffers the backend allocates, its largest of this device's type (detail::private_memory).
         ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
+        const uint64_t block = buft ? (uint64_t) ggml_backend_buft_get_max_size(buft) : 0;
+        d.buffer_max_bytes = block;
         if (d.reads_host_memory()) {
-            const uint64_t block = buft ? (uint64_t) ggml_backend_buft_get_max_size(buft) : 0;
             const detail::DeviceLocalMemory own =
                 detail::private_memory(native.local, hw.memory_installed, hw.memory_total, block);
             d.private_memory_total = own.total;
@@ -488,7 +492,7 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
         ggml_tensor * w = ggml_new_tensor_3d(ctx, type, n_embd, n_ff, (int64_t) model.n_expert);
         ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, 1, 1);
         ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, 1);
-        if (w && x && ids) ops.push_back(ggml_mul_mat_id(ctx, w, x, ids));
+        if (w && x && ids) ops.push_back(weight_mul_mat_id(ctx, w, x, ids));
     }
     if (!ops.empty() && ops.size() == types.size()) {
         for (ComputeDevice & d : hw.devices) {

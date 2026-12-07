@@ -173,8 +173,11 @@ buffers of its own, and the one rule that reads it is the move of a whole model 
 
 What the host holds of a placement is read off llama.cpp's own assignment, not a share of the dense
 set by layer count (`layer_slots`, `host_dense_of`): `n_gpu_layers` counts slots from the top, the
-output first and then the blocks downwards, and the input layer, which holds the embedding tables,
-never leaves the host. So the host figure is the blocks below the first device slot (each block's own
+output first, then a multi-token-prediction head's blocks, then the blocks downwards, and the input
+layer, which holds the embedding tables, never leaves the host. The head's blocks are slots whether
+the run loads the head or not, and llama.cpp's fitter puts them on the output's device, so a split
+the plan redraws over several cards hands them back to that card: one drawn over the blocks and the
+output alone placed one slot fewer than `n_gpu_layers` asked for, and the load was refused. So the host figure is the blocks below the first device slot (each block's own
 bytes), the tables whole, the output head where it was not moved, and the little outside the blocks
 (the final norm and the like). A share by layer count counted a table the host always holds at the
 fraction of blocks left there: with every slot on a card, none of a 27 GB per-layer table; split,
@@ -902,7 +905,9 @@ text's perplexity from 32.4 to 711 445 - no next token right in 1070.
 So the session confirms the device on the model before keeping it (`--prefill-verify`, on by
 default). After the load it prefills a fixed text on the host and on the device - 64 tokens, or the
 device's narrowest graph (`--prefill-min-tokens`) where that is wider - and keeps the device only
-if the top next token agrees in at least 90% of 31 positions spread across it. Not all of them: each
+if the top next token agrees in at least 80% of 31 positions spread across it (90% until 0.52.2:
+Hexagon 2.0's NPU, coherent and with the host's answers on long prompts, agreed on 87-94% and was
+refused at random from load to load; a broken device lands far below either). Not all of them: each
 compared position is a row of the output head, the model's largest matrix, and from 32 rows up
 ggml's BLAS backend unpacks it into float32 and keeps that copy - 1940 MiB on a 248k vocabulary, at
 load, which ended the run on a phone. Compared this way, a 16 GB Mac's peak footprint at load fell
@@ -1256,6 +1261,13 @@ the air being counted is real spare capacity rather than an accounting figure, a
 multiplier is still policy. The same measurement is what stops the budget being read as a floor
 on a compressing machine, which is why the two were one piece of work rather than two.
 
+The multiplier is a fifth. It was 1.0, "leave as much as you take", and a bar that grows with the
+model is the wrong shape for a risk that grows with what the rest of the machine may take back: a
+model that fits with almost nothing beside it is the case, and a fifth of it beyond the margin
+already separates that case, while 1.0 streamed any model holding more than half of what the process
+may hold: a 21 GB model on a 31 GB Linux laptop streamed with an expert cache nearly as large as its
+experts ([field-reports.md](field-reports.md)).
+
 ## What is not probed yet
 
 - **A machine with a device to try it on.** The bandwidth probe runs on every backend that
@@ -1502,7 +1514,13 @@ Q4_K_M at an 8192-token context, a 2959-token prompt: 215 tok/s in 1024-token pa
 experts filled, 7.5 s), 367 in one pass (25 thousand, 3.1 s), first token 21.4 -> 15.8 s, the decode
 unchanged (25.0 / 25.1 tok/s, hit rate 94.7%) and the text identical. Giving the wide pass its own
 buffers instead took the memory from the cache: the same prefill, the decode 10% slower. The plan arms
-lending on this side; the mechanism itself serves any device, the misses written in place where the host
+lending on this side only where the cache and the small batches' buffers fit in one buffer the device's
+backend allocates (`buffer_max_bytes`, its buffer type's largest size, read by the hardware probe): a
+backend that allocates its compute buffer in smaller pieces cannot bind the cache inside it, keeps the
+cache in memory of its own beside it, and a pass widened on the lend would then hold both. On a 12 GB
+phone, 0.52.0 widened the NPU's passes to 4096 tokens on a 2.2 GiB cache the backend could not hold in
+its 512 MiB buffers: a 2.8 GiB compute buffer beside the cache, with 2.7 GiB available, froze the
+phone. A size not read is not one the lend can be shown to fit, so it stays off there too; the mechanism itself serves any device, the misses written in place where the host
 writes the device's memory and uploaded on the backend's queue elsewhere (gate G25g runs it on a device
 of the second kind, G25h on one of the first where the build has one: misses filled in place, read ahead
 in the background, every background fill held back so that a lookup that reads a slot before its fill
@@ -1565,15 +1583,18 @@ reads the union of their experts:
 
 So the draft is a decision across loads (`choose_spec`), among the drafts the model has and none. It
 is asked on the plan as it will serve, after every other rule, and only where:
-- the model has a draft (`draft_options`): its own head, and a draft model the front-end paired with it
+- the model has a draft (`draft_options`): its own head, inside the file or in a file of its own the
+  front-end paired with it (`ModelProfile::mtp_head_file`: an `--mtp-head` typed with `--auto` and without
+  `--mtp`, `plan.facts.head-file`), and a draft model the front-end paired with it
   (`ModelProfile::drafter`). The server pairs the draft model of the model's folder from the headers
   (`drafter_for`); with the CLI, a `--drafter-file` typed with `--auto` and without `--drafter` is the
-  pairing (`plan.facts.drafter`). The engine never looks for a file;
+  pairing (`plan.facts.drafter`). A head's file is placed by the plan made again with it armed
+  (`place_draft_file`). The engine never looks for a file;
 - the side keeps a verify's reads in memory (`verify_reads_held`): the model held whole, or a device
   expert cache that holds `1 + draft` token cycles (`token_cycle_bytes`), the most a verify's union can
   read, on a device that shares the host's memory or on a card with memory of its own;
-- the front-end keeps records, the session decodes greedily (`temp` 0), and `spec`, `mtp-head` and
-  `trial-spec` are not pinned.
+- the front-end keeps records, the session decodes greedily (`temp` 0), and `spec` and `trial-spec` are
+  not pinned.
 
 **A draft's gain is the cache's.** A verify reads the union of its positions' experts, so what a draft
 buys depends on whether the cache holds that union. On a 16 GB laptop a draft model paid +56% on

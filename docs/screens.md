@@ -174,8 +174,11 @@ conversation with no folder.
   figures will land: the live `tg`. When the answer ends its line takes over in the same place. The
   full card is in Metrics.
 - **The head.** Over the conversation only what it adds: the folder, the mode, the system prompt
-  and the preview. No title (the sidebar names the conversation) and no line of what the engine is
-  doing (the model card says it); the phone apps' top bars carry no title either.
+  and the preview, after the conversation's title (cut with an ellipsis when long). No line of what
+  the engine is doing (the model card says it). On a phone the top bar names the conversation, since
+  the drawer is closed there; on the Android and iPhone apps, while the open conversation is being
+  answered, the loaded model's name (its file's, without `.gguf` or a shard suffix) sits under the
+  title in small muted words.
 - **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
   the logo breathing (still when the person asked for less motion) beside a few words on the stage,
   "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then
@@ -241,7 +244,9 @@ questions to try, each sent with one click.
 ## Models
 
 What it is: what is on this device, how to get a model onto it, and which one is loaded. One
-list, a guided way to add to it, and nothing else.
+list, a guided way to add to it, and nothing else. Once a model is on the device, the way to add
+one (Get another model, the Hugging Face field) comes first, above the list: finding a model is
+what a person opens this screen for.
 
 - **Your models: one list.** What the server lists (`GET /api/models`): the models on the device
   (`local`) and the catalog's entries, merged by file, so a model the catalog downloaded is one row,
@@ -280,6 +285,8 @@ list, a guided way to add to it, and nothing else.
   URL, in one field, and the steps shown as such, the current one marked (`docs/server-api.md`,
   "Models"). Find: a name searches the site and the repositories found are offered, the most
   downloaded first, a gated one marked, with the date it last changed; a repository is listed.
+  Opening a result keeps the search: "Back to the results" returns to the same list, with the
+  field still holding what was searched, so another repository is one tap away.
   Pick: every gguf it holds, split sets as one model, with quantisation, size and whether every
   shard is there, and the files whose names suggest a projector or a draft head folded apart after
   the models. Check: the model's header read through a range request before any download, and the
@@ -505,6 +512,10 @@ beside the files it writes). The phone's screen lists them,
   shows one with its configuration preamble and per-turn summaries, correlates columns of one
   file, compares one column of two files on one axis, and shares a file. A glossary names every
   column and every configuration key.
+- **Engine log (phone).** Under the switch, a **Share** for the engine's own log: every line the
+  server wrote during this start and the one before, kept in a file whether or not Record is on. A
+  model that never finished loading leaves no CSV, and a phone that went down while loading leaves no
+  in-memory tail; the start after is the one that comes next, so it keeps the earlier file beside its own.
 
 ## What is deliberately not a screen
 

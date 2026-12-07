@@ -45,6 +45,17 @@ Plan plan_run(const RunConfig & base,
               const Placement & placement,
               const PlanRequest & request);
 
+// One side timed a load. Every decision fixed across loads times one side per load, and validate()
+// refuses two at once: a load given two never opens, and since it records nothing the next plan gives
+// it the same two. Rules arm their sides at different stages, and the --auto sequence plans more than
+// once (a narrower graph placed again, a draft placed again) and carries sides from one plan into the
+// next, so this is settled once on what a plan hands a load, not left to each rule: the side armed in
+// validate()'s order (device tier, graph width, shared-memory device, draft, the experts' copy) is kept
+// and every later one waits for a load that times nothing before it. A fallback configuration the
+// plan carries is settled the same way.
+void one_trial_a_load(KnobTrialConfig & trial);
+void one_trial_a_load(RunConfig & config);
+
 // Margins the planner applies as POLICY rather than measurement — how much of the machine to leave
 // for everything that is not us. They are exposed here so they are visible and overridable instead
 // of buried, and so a test can state what it expects. They are not measured constants and must not
@@ -72,10 +83,13 @@ struct PlannerPolicy {
     // of what it would hold. Fitting and being left alone are different claims: on a machine whose
     // reclaim can take pages back, a model that fits just barely is reclaimed from underneath and
     // refaults its weights one page at a time, which is measured at 0.1 tok/s against 5.0 for the
-    // same model streamed. "Leave as much as you take" is the cheapest test that separates the two
-    // without a measurement; the headroom probe replaces it with one. It does not apply where
-    // nothing can take the memory back, nor where the limit is a hard cap the margin already sizes.
-    float fits_air_ratio = 1.0f;
+    // same model streamed. A fifth of what the model holds, on top of the margin the budget already
+    // keeps: the case it guards is a model with almost nothing beside it. It was 1.0, "leave as much
+    // as you take", and that bar grows with the model rather than with what the machine may take
+    // back: any model holding more than half of what the process may hold streamed from storage. It
+    // does not apply where nothing can take the memory back, nor where the limit is a hard cap the
+    // margin already sizes.
+    float fits_air_ratio = 0.20f;
 
     // How much of what the process may hold the compute buffers may take, as a fraction. They are
     // reserved for the widest graph a prompt is computed in, and a prompt is computed once where a
