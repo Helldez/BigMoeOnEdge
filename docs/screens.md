@@ -361,8 +361,9 @@ server beside a code a UI colours by.
   reads the prompt, which writes the tokens), and one plate per device: its picture, its name as the
   system gives it, its backend and rate in words, its badge and why. A picture is the server's
   (`picture`, from `catalog/devices.json`): a photograph of the family where one is listed (the
-  credit and licence under it, linked to the source), else a drawing of its kind. A device the run
-  does not use is drawn faded.
+  credit and licence under it, linked to the source), else a drawing of its kind; the storage and
+  the memory have photographs too. Photographs are added with `scripts/device-photo.py`
+  ([server-api.md](server-api.md#get-apiplan)). A device the run does not use is drawn faded.
 - **3. Every decision, yours to change.** The plan's decisions that are parameters, numbered, in the
   plan's order: those a settings form offers first, then the deeper ones folded. A step shows the
   setting's label, its value in words, where it came from (Measured here, Worked out, Rule, Your

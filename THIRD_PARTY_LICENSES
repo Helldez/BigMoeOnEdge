@@ -33,8 +33,9 @@ own license, reproduced here as those licenses require.
 - Pixelify Sans: docs/assets/fonts, with its licence file. SIL Open Font License, Version 1.1.
 - The device photographs of the web UI's Machine screen (ui/public/devices/photos), from Wikimedia
   Commons, each under its own licence, which allows redistribution. A photograph is shown with its
-  author, licence and a link to its source page (catalog/devices.json); the files are scaled down
-  and otherwise unchanged. CC BY and CC BY-SA licences: https://creativecommons.org/licenses/
+  author, licence and a link to its source page (catalog/devices.json); the files are scaled down,
+  their metadata stripped (scripts/device-photo.py), and otherwise unchanged. CC BY and CC BY-SA
+  licences: https://creativecommons.org/licenses/
   - nvidia-rtx-50.png: PantheraLeo1359531, CC BY 4.0, https://commons.wikimedia.org/wiki/File:Palit_GeForce_RTX_5090_Gamerock_20250530_HOF4166_RAW-Export.png
   - nvidia-rtx-40.jpg: Jacek Halicki, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:2023_Gigabyte_GeForce_RTX_4070_Aero_OC_12GB_(3).jpg
   - nvidia-rtx-30.jpg: Qurren, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Zotac_GeForce_RTX_3060_12GB_VRAM_LHR_video_card.jpg
@@ -48,6 +49,11 @@ own license, reproduced here as those licenses require.
   - samsung-exynos.jpg: Raimond Spekking, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Samsung_Galaxy_S_III_(GT-I9300)_-_board_-_Exynos_ARM-1305.jpg
   - intel-core.jpg: Pstrahl, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Intel_i9-14900KF_CPU.jpg
   - amd-ryzen.jpg: Phiarc, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:AMD_Ryzen_5_5600X.jpg
+  - memory-module.jpg: ITEagle Europe - Sebastiaan Broekhoven, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Kingston_FURY_Impact_DDR5_SO-DIMM_Laptop_Memory_32GB_Module_-_front_view.jpg
+  - storage-nvme.jpg: D-Kuru, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Samsung_980_PRO_PCIe_4.0_NVMe_SSD_1TB-top_PNr%C2%B00915.jpg
+  - mediatek.jpg: Raimond Spekking, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Redmi_Note_8_-_board_-_Mediatek_MT6769V-4935.jpg
+  - intel-core-ultra.jpg: FritzchensFritz, CC0, https://commons.wikimedia.org/wiki/File:Intel@TSMC_N3_N6@LunarLake@LNL(4P+4LPE)@CoreUltra200Series@DSC04598-DSC04598.jpg
+  - amd-ryzen-radeon.jpg: FritzchensFritz, CC0, https://commons.wikimedia.org/wiki/File:AMD@7nm@Zen3@Cezanne@Ryzen_5_5600G@100-000000252_EF_2127SUS_9JP9827S10002_DSCx1.jpg
 - The NVIDIA CUDA runtime and cuBLAS (libcudart, libcublas, libcublasLt; cudart64_12, cublas64_12
   and cublasLt64_12 on Windows), in the x86_64 Linux and Windows CUDA packs beside the CUDA
   backend module that links them. Redistributed as the NVIDIA CUDA Toolkit End User License

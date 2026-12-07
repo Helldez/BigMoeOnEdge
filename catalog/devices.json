@@ -1,5 +1,5 @@
 {
-  "about": "The pictures a plan's devices are shown with (GET /api/plan, each device's `picture`; docs/server-api.md). Data, not code: a picture for a new card is a row here and a file under ui/public/devices/. A row matches on what it names - `kind` (cpu, card, shared, and memory and storage for the machine's own parts), `description` (a case-insensitive pattern on the device's description or name) and `backend` (a pattern on the backend that drives it) - and every field it names must match. The first matching row wins, so specific rows come first and a row with a kind alone is that kind's fallback. A photo carries its `credit`, `source` and `license`; only licences that allow redistribution (CC0, public domain, CC BY, CC BY-SA) belong here.",
+  "about": "The pictures a plan's devices are shown with (GET /api/plan, each device's `picture`; docs/server-api.md). Data, not code: a picture for a new card is a row here and a file under ui/public/devices/. A row matches on what it names - `kind` (cpu, card, shared, and memory and storage for the machine's own parts), `description` (a case-insensitive pattern on the device's description or name) and `backend` (a pattern on the backend that drives it) - and every field it names must match. The first matching row wins, so specific rows come first and a row with a kind alone is that kind's fallback. A photo carries its `credit`, `source` and `license`; only licences that allow redistribution (CC0, public domain, CC BY, CC BY-SA) belong here. A photo comes from Wikimedia Commons through scripts/device-photo.py, which refuses any other licence, strips the file's metadata, scales it and writes its credit here and in THIRD_PARTY_LICENSES: naming the Commons file is the only hand work.",
   "pictures": [
     {
       "id": "npu",
@@ -128,6 +128,17 @@
       "source": "https://commons.wikimedia.org/wiki/File:Wileyfox_Swift_-_main_board_-_Qualcomm_MSM8916-0184.jpg"
     },
     {
+      "id": "mediatek",
+      "match": {
+        "description": "MediaTek|Dimensity|Helio|\\bMT\\d{4}"
+      },
+      "src": "devices/photos/mediatek.jpg",
+      "alt": "A MediaTek chip",
+      "credit": "Raimond Spekking",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Redmi_Note_8_-_board_-_Mediatek_MT6769V-4935.jpg"
+    },
+    {
       "id": "samsung-exynos",
       "match": {
         "description": "Exynos"
@@ -137,6 +148,28 @@
       "credit": "Raimond Spekking",
       "license": "CC BY-SA 4.0",
       "source": "https://commons.wikimedia.org/wiki/File:Samsung_Galaxy_S_III_(GT-I9300)_-_board_-_Exynos_ARM-1305.jpg"
+    },
+    {
+      "id": "intel-core-ultra",
+      "match": {
+        "description": "Core\\(TM\\) Ultra|\\bCore Ultra\\b|\\bIntel\\b.*\\bGraphics\\b|\\bIris\\b"
+      },
+      "src": "devices/photos/intel-core-ultra.jpg",
+      "alt": "An Intel laptop processor with its graphics built in",
+      "credit": "FritzchensFritz",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Intel@TSMC_N3_N6@LunarLake@LNL(4P+4LPE)@CoreUltra200Series@DSC04598-DSC04598.jpg"
+    },
+    {
+      "id": "amd-ryzen-radeon",
+      "match": {
+        "description": "Radeon"
+      },
+      "src": "devices/photos/amd-ryzen-radeon.jpg",
+      "alt": "An AMD Ryzen processor with Radeon graphics built in",
+      "credit": "FritzchensFritz",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:AMD@7nm@Zen3@Cezanne@Ryzen_5_5600G@100-000000252_EF_2127SUS_9JP9827S10002_DSCx1.jpg"
     },
     {
       "id": "intel-core",
@@ -187,12 +220,34 @@
       "alt": "Graphics built into the processor's chip"
     },
     {
+      "id": "memory-module",
+      "match": {
+        "kind": "memory"
+      },
+      "src": "devices/photos/memory-module.jpg",
+      "alt": "A memory module",
+      "credit": "ITEagle Europe - Sebastiaan Broekhoven",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Kingston_FURY_Impact_DDR5_SO-DIMM_Laptop_Memory_32GB_Module_-_front_view.jpg"
+    },
+    {
       "id": "memory",
       "match": {
         "kind": "memory"
       },
       "src": "devices/memory.svg",
       "alt": "The computer's memory"
+    },
+    {
+      "id": "storage-nvme",
+      "match": {
+        "kind": "storage"
+      },
+      "src": "devices/photos/storage-nvme.jpg",
+      "alt": "An NVMe drive",
+      "credit": "D-Kuru",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Samsung_980_PRO_PCIe_4.0_NVMe_SSD_1TB-top_PNr%C2%B00915.jpg"
     },
     {
       "id": "storage",

@@ -3302,7 +3302,21 @@ static void device_picture_tests() {
     check(id_of("cpu", "Apple M2") == "devices/photos/apple-silicon.jpg", "Apple silicon");
     check(id_of("shared", "Some integrated graphics") == "devices/shared.svg", "shared memory falls back");
     check(id_of("shared", "Hexagon", "HTP") == "devices/npu.svg", "an NPU by its backend");
-    check(id_of("storage", "") == "devices/storage.svg", "the machine's storage");
+    check(id_of("storage", "") == "devices/photos/storage-nvme.jpg", "the machine's storage");
+    check(id_of("memory", "") == "devices/photos/memory-module.jpg", "the machine's memory");
+    check(id_of("cpu", "Intel(R) Core(TM) Ultra 7 155H") == "devices/photos/intel-core-ultra.jpg",
+          "a Core Ultra is the laptop chip, not the desktop one");
+    check(id_of("shared", "Intel(R) Arc(TM) Graphics") == "devices/photos/intel-core-ultra.jpg",
+          "Intel graphics built into the chip");
+    check(id_of("shared", "Intel(R) Iris(R) Xe Graphics") == "devices/photos/intel-core-ultra.jpg", "Iris Xe");
+    check(id_of("card", "Intel(R) Arc(TM) B580 Graphics") == "devices/photos/intel-arc.jpg",
+          "an Arc card stays a card");
+    check(id_of("cpu", "AMD Ryzen 7 7840U w/ Radeon 780M Graphics") == "devices/photos/amd-ryzen-radeon.jpg",
+          "a Ryzen with Radeon graphics");
+    check(id_of("shared", "AMD Radeon 780M Graphics") == "devices/photos/amd-ryzen-radeon.jpg",
+          "Radeon graphics built into the chip");
+    check(id_of("card", "AMD Radeon RX 7900 XTX") == "devices/photos/amd-radeon-rx.jpg", "a Radeon card stays a card");
+    check(id_of("cpu", "MediaTek Dimensity 9200") == "devices/photos/mediatek.jpg", "a MediaTek phone chip");
 
     DevicePictures bad;
     const json rows = {

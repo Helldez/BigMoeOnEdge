@@ -362,12 +362,18 @@
   "storage_mibs": 6800.0,
   "text": "This computer has 32.0 GiB of memory; 19.0 GiB of it is free for a model now.",
   "memory_picture": {
-   "src": "devices/memory.svg",
-   "alt": "The computer's memory"
+   "src": "devices/photos/memory-module.jpg",
+   "alt": "A memory module",
+   "credit": "ITEagle Europe - Sebastiaan Broekhoven",
+   "license": "CC BY-SA 4.0",
+   "source": "https://commons.wikimedia.org/wiki/File:Kingston_FURY_Impact_DDR5_SO-DIMM_Laptop_Memory_32GB_Module_-_front_view.jpg"
   },
   "storage_picture": {
-   "src": "devices/storage.svg",
-   "alt": "The computer's storage"
+   "src": "devices/photos/storage-nvme.jpg",
+   "alt": "An NVMe drive",
+   "credit": "D-Kuru",
+   "license": "CC BY-SA 4.0",
+   "source": "https://commons.wikimedia.org/wiki/File:Samsung_980_PRO_PCIe_4.0_NVMe_SSD_1TB-top_PNr%C2%B00915.jpg"
   }
  },
  "predicted": {

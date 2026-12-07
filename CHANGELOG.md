@@ -65,6 +65,15 @@ Semantic Versioning.
   `POST /api/models/inspect` and `/api/hf/inspect` add the model's parameters (`size_text`) and,
   once the machine is measured, `estimate`. Device pictures are data, `catalog/devices.json`: a
   new card's picture is a row and a file.
+- **Photographs for the machine's memory and storage, laptop chips and MediaTek phones, and
+  `scripts/device-photo.py` to add more.** The memory (a DDR5 module), the storage (an M.2 NVMe
+  drive), an Intel Core Ultra or Intel graphics built into the chip, a Ryzen with Radeon graphics
+  (the processor and its built-in graphics) and a MediaTek chip now show a photograph instead of a
+  drawing. Every photograph comes from Wikimedia Commons through the script: given the file's name
+  it reads the author, licence and source page, refuses any licence but CC0, public domain, CC BY
+  and CC BY-SA, strips the file's metadata, scales it, and writes the credit in `devices.json` and
+  `THIRD_PARTY_LICENSES`; run again, it changes nothing
+  ([server-api.md](docs/server-api.md#get-apiplan)).
 
 ### Fixed
 
