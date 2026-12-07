@@ -417,10 +417,11 @@ def vector_drawable(logo, ground, small=False):
 
 
 def launcher_foreground(logo, colour):
-    # An adaptive icon is 108 dp, of which the middle 66 always shows: the mark takes the icon's
-    # share of that, in white on the icon's ground (or in the system's colour, for a themed icon).
+    # An adaptive icon is a 108 dp layer of which a launcher shows the middle 72 through its mask:
+    # the mark takes the icon's share of those 72, as on iOS's whole side, in white on the icon's
+    # ground (or in the system's colour, for a themed icon).
     bx, by, bw, bh = logo["box"]
-    side = 108 * logo["icon"]["scale"] * 0.8
+    side = 72 * logo["icon"]["scale"]
     scale = side / bw
     off = (108 - side) / 2
     body = "\n".join(vector_paths(logo, "dark", scale, -bx + off / scale, -by + off / scale, colour=colour))
