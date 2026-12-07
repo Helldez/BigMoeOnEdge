@@ -45,6 +45,7 @@ final class EngineServer {
         ]
         if launch.port > 0 { args += ["--port", String(launch.port)] }
         if let catalog = paths.catalog { args += ["--catalog", catalog.path] }
+        if let sources = paths.sources { args += ["--sources", sources.path] }
         running = true
         let argv = args.map { strdup($0) }
         defer { argv.forEach { free($0) } }

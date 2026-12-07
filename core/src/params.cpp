@@ -2060,7 +2060,7 @@ std::string cpu_model(const std::vector<ParamDevice> & devices) {
 // first registered - the one llama.cpp keeps when nothing says otherwise. A device that declares no
 // physical id (#421) is an entry of its own, which its backend's name tells apart. Entries a person
 // would read alike (one model of card, on the same backends) are numbered in that same order, "(1)",
-// "(2)"; each one-backend entry names its backend: "NVIDIA GeForce RTX 3060 (1) · CUDA".
+// "(2)"; each one-backend entry names its backend: "NVIDIA GeForce RTX 3060 (1), CUDA".
 struct Card {
     std::vector<const ParamDevice *> drivers; // registration order
     const ParamDevice * chosen = nullptr;
@@ -2116,7 +2116,7 @@ std::vector<ParamChoice> card_choices(const std::vector<ParamDevice> & devices) 
             for (const ParamDevice * d : c.drivers)
                 ch.backends.emplace_back(d->name, d->backend.empty() ? d->name : d->backend);
         } else if (!c.drivers.front()->backend.empty()) {
-            ch.label += " \xc2\xb7 " + c.drivers.front()->backend;
+            ch.label += ", " + c.drivers.front()->backend;
         }
         out.push_back(std::move(ch));
     }
@@ -2174,7 +2174,7 @@ std::vector<ParamChoice> device_labels(const std::vector<ParamDevice> & devices)
         }
         // A card two backends drive: whichever of them runs, named with it.
         for (const auto & b : c.backends)
-            out.push_back({b.first, c.label + " \xc2\xb7 " + b.second, {}});
+            out.push_back({b.first, c.label + ", " + b.second, {}});
     }
     return out;
 }

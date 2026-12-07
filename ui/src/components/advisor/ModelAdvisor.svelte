@@ -201,6 +201,11 @@
       top: var(--s4);
     }
   }
+  /* The table scrolls inside its own track rather than running under the panel beside it. */
+  .layout > :first-child {
+    min-width: 0;
+    overflow-x: auto;
+  }
   table {
     font-size: 0.9375rem;
   }
@@ -311,6 +316,8 @@
     gap: var(--s3);
   }
   .panel h2 {
+    overflow-wrap: break-word;
+    min-width: 0;
     margin: 0;
     font-size: 1.125rem;
   }

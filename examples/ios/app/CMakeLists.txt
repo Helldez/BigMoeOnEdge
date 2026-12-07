@@ -59,7 +59,8 @@ if(CMAKE_Swift_COMPILER_ID STREQUAL "Apple"
     set_property(TARGET MarkdownUI PROPERTY XCODE_ATTRIBUTE_SWIFT_OPTIMIZATION_LEVEL "-Onone")
 endif()
 
-# What the app carries beside its code: the catalog the server lists and the faces every word is
+# What the app carries beside its code: the catalog the server lists, the sources it discovers
+# models from (catalog/sources.json), and the faces every word is
 # set in (design/fonts.json names them; scripts/design.py puts the static instances of their
 # official releases here, with their SIL OFL licences beside them). Each from its one place in the
 # repository. The mark is code (Sources/Design/LogoMark.swift, generated from design/logo.json); the
@@ -69,6 +70,7 @@ file(GLOB _fonts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/
                                    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Mascot/*.png")
 set(_resources
     "${PROJECT_SOURCE_DIR}/catalog/models.json"
+    "${PROJECT_SOURCE_DIR}/catalog/sources.json"
     ${_fonts}
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Assets.xcassets"
 )

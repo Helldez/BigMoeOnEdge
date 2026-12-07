@@ -129,6 +129,10 @@
   // Where the person is on the path: the step follows the model's state, never a button.
   // A paused download is still the download step (with Resume), unless the person asked to pick again.
   let repick = $state(false);
+  // Picking another model goes back past the machine step: it has been seen.
+  $effect(() => {
+    if (repick) machineSeen = true;
+  });
   let paused = $derived(!!chosen?.partial && row?.state !== 'downloading');
   let modelStep = $derived<1 | 2 | 3>(
     loadingNow || row?.state === 'on_disk' || row?.state === 'loaded'
@@ -400,7 +404,7 @@
         <button type="button" class="primary" disabled={busy} onclick={download}>
           <Icon name="download" size={16} />{resumeLabel(chosen.received ?? 0, chosen.bytes)}
         </button>
-        <button type="button" onclick={() => { repick = true; machineSeen = true; }}>{t('setup.repick')}</button>
+        <button type="button" onclick={() => (repick = true)}>{t('setup.repick')}</button>
       </div>
     {:else if step === 2}
       <h1 class="title">{t('setup.downloading', { name: chosen.title })}</h1>
@@ -484,6 +488,8 @@
     gap: var(--s4);
   }
   .claim {
+    overflow-wrap: break-word;
+    min-width: 0;
     margin: 0;
     font-size: clamp(1.75rem, 1.2rem + 2.2vw, 2.5rem);
     font-weight: 700;
@@ -492,6 +498,8 @@
     max-width: 28em;
   }
   .title {
+    overflow-wrap: break-word;
+    min-width: 0;
     margin: 0;
     font-size: 1.5rem;
     letter-spacing: -0.02em;

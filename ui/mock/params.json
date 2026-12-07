@@ -319,7 +319,7 @@
    },
    {
     "value": "CUDA0",
-    "label": "NVIDIA GeForce RTX 4070 \u00b7 CUDA"
+    "label": "NVIDIA GeForce RTX 4070, CUDA"
    }
   ],
   "automatic": true,

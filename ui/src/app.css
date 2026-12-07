@@ -1,3 +1,9 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: brand · redesign: full
+ * paper: oklch(0.972 0.004 240) · accent: oklch(0.21 0.012 255) · display: Onest · body: Onest
+ * nav: the sidebar (rail on desktop, drawer and tabs on phones) · signature: the machine as a flow, storage to memory to compute to the speed · states: hover, focus, pressed, disabled, loading, empty, error
+ * axes: cool neutral/Onest/ink · posture: tool · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: E, the role colours carry meaning only, so the identity rests on the mark and the flow */
+/* Hallmark · dropped {href('tasks')} · not dropped: the Tasks entry joined the sidebar's NAV list, rendered as href(n.route) with the other screens */
 /* The visual language (docs/design.md): a cool neutral ground, ink for every action and the
    selection, and colour only where it carries meaning: the machine's three roles (storage,
    memory, compute: series-1..3) and the verdicts (ok, warn, err). One face, Onest. Every colour
@@ -76,6 +82,8 @@ a:hover {
 h1,
 h2,
 h3 {
+  overflow-wrap: break-word;
+  min-width: 0;
   font-family: var(--display);
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -133,6 +141,11 @@ a.button {
 button:hover:not(:disabled),
 a.button:hover {
   background: var(--hover);
+}
+/* Pressed: the control sinks a pixel, the one feedback a click gets before its result. */
+button:active:not(:disabled),
+a.button:active {
+  transform: translateY(1px);
 }
 button:disabled {
   opacity: 0.5;
@@ -456,7 +469,6 @@ progress::-webkit-progress-bar {
 progress::-webkit-progress-value {
   background: var(--accent);
   border-radius: var(--pill);
-  transition: width var(--slow) var(--ease);
 }
 progress::-moz-progress-bar {
   background: var(--accent);

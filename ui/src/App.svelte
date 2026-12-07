@@ -206,7 +206,6 @@
     flex: none;
     width: 17.5rem;
     height: 100%;
-    transition: width var(--slow) var(--ease);
   }
   .collapsed .sidebar {
     width: 3.75rem;
@@ -282,7 +281,7 @@
   .handle {
     flex: none;
     width: 6px;
-    margin: 0 -3px;
+    margin: 0 calc(-1 * var(--s1));
     z-index: 2;
     cursor: col-resize;
     background: transparent;
@@ -327,7 +326,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--s3);
-    width: min(24rem, calc(100vw - 2rem));
+    width: min(24rem, calc(100% - 2rem));
     padding: var(--s5);
     box-shadow: var(--shadow-lg);
   }

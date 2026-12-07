@@ -64,7 +64,7 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--s2);
     min-width: 0;
     flex: 1;
     max-width: 16rem;

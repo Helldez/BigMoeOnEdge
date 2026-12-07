@@ -52,7 +52,7 @@ quantization. Speeds by machine and release: [Performance](#performance).
   weights every token needs and the experts used most in memory, and reads the rest from flash. The
   output is the same as with the whole model in memory; the tests check it.
 - **Sets itself up.** `--auto` measures the machine and the model and picks the cache size, the
-  threads and which device does what. The Plan screen shows each choice and why.
+  threads and which device does what. The Machine screen shows each choice and why.
 - **Any MoE GGUF.** Whatever llama.cpp loads, in any quantization. No per-model code.
 - **Every backend.** CPU, Metal, CUDA, HIP, Vulkan, OpenCL and the Hexagon NPU. On a graphics card,
   the experts used most stay in its VRAM.

@@ -433,7 +433,7 @@ name, `label` its backend's), and whose `value` is the one the plan in force kee
 (its `device-list`), else the first registered - the one llama.cpp keeps when nothing says
 otherwise. A form shows a small picker beside such a choice, and stores the backend picked. A device
 that declares no physical id (#421) is a choice of its own, its backend's name in its label. A choice
-with one backend names it after its description ("... · CUDA"); cards a person would read alike are
+with one backend names it after its description ("..., CUDA"); cards a person would read alike are
 numbered in registration order ("... (1)", "... (2)"). Where the plan in force found a device
 `refused` or `unusable` (`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the
 plan's own words, for a form to show beside it. `prefill-device` offers `cpu`, "Same as writing the

@@ -72,7 +72,7 @@
   .meter {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: var(--s1);
     max-width: 18rem;
   }
   .meter span {

@@ -296,6 +296,8 @@
     gap: 2px;
   }
   .group-title {
+    overflow-wrap: break-word;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--s1);

@@ -30,6 +30,8 @@ Semantic Versioning.
   machine first, then models, skills, tasks, connected apps and settings; the conversations follow,
   and the engine card closes the column. An empty conversation reads from the left: who answers,
   the question, and things to try as rows.
+- **Device choices are named with a comma.** A device row of the parameter table reads
+  "NVIDIA GeForce RTX 3060 (1), CUDA" (`GET /api/params`), as every other list in the UIs does.
 
 ### Added
 
@@ -85,8 +87,9 @@ Semantic Versioning.
   six hours is refreshed in the background (a `discover` event says when), and offline the last
   answer stays. Every model found gets the same header check as a catalog entry, by its id through
   `POST /api/models/inspect` (MoE or dense, whether it streams and fits, the speed here), and is
-  added with `POST /api/hf/add`. `--sources PATH` names another file; the web UI's client and
-  advisor store ask for the list and queue each model's check.
+  added with `POST /api/hf/add`. `--sources PATH` names another file. The web UI's Models table
+  lists the models found after the catalog's, each with its fit and speed, and Get adds one and
+  downloads it; the Android and iOS apps ship the sources file beside the catalog.
 
 ### Fixed
 

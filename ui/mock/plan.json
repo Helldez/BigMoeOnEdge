@@ -65,7 +65,7 @@
    "source": "measured",
    "brief": "Prompts run on CUDA0, 9.6x faster than the CPU, same results.",
    "reason": "computes this model's matmul 512 tokens wide at 9.6x the host's rate with the same result; its 312 MiB, plus 996 MiB of expert slots that take turns with the cache, fit with two expert slots, so a layer is read while the one before it computes, and the expert cache gives up 312 MiB for it. Decode stays on the host, and so does the prefill if the device cannot be set up at load. A device's arithmetic is not the host's to the last bit, so the text can differ from a host prefill's: pass an empty --prefill-device to keep the prefill on the host",
-   "now_text": "NVIDIA GeForce RTX 4070 \u00b7 CUDA"
+   "now_text": "NVIDIA GeForce RTX 4070, CUDA"
   },
   {
    "knob": "dense-weights",

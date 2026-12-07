@@ -13,7 +13,8 @@
   import { router } from '../stores/router.svelte';
   import { href } from '../lib/route';
   import { roleLabel, splitByRole } from '../lib/roles';
-  import type { CatalogEntry, ModelsResponse } from '../lib/types';
+  import type { CatalogEntry, DiscoveredModel, ModelsResponse } from '../lib/types';
+  import { advisor } from '../stores/advisor.svelte';
   import { server } from '../stores/server.svelte';
 
   let data = $state<ModelsResponse | null>(null);
@@ -45,7 +46,33 @@
     }
   }
 
-  onMount(refresh);
+  // The catalog and, after it, what the server found at its sources (GET /api/discover): nobody
+  // edits a list for a new model to be offered. A found model is a row like the catalog's, with the
+  // same check; Get adds it at the commit it was found at, then downloads it.
+  onMount(() => {
+    refresh();
+    advisor.discover();
+    return server.subscribe((ev) => {
+      if (ev.event === 'discover') advisor.discover();
+    });
+  });
+  let found = $derived(
+    new Map((advisor.discovered?.models ?? []).filter((m) => !data?.catalog.some((c) => c.id === m.id)).map((m) => [m.id, m])),
+  );
+  let offered = $derived<CatalogEntry[]>([
+    ...(data?.catalog ?? []),
+    ...[...found.values()].map(
+      (m): CatalogEntry => ({ id: m.id, title: m.title, quant: m.quant, file: m.name, bytes: m.bytes, blurb: m.blurb, status: 'available', note: t('advisor.foundAt', { publisher: m.publisher }) }),
+    ),
+  ]);
+
+  function getFound(m: DiscoveredModel) {
+    focusId = m.id;
+    act(`dl:${m.id}`, async () => {
+      const a = await api.discoverAdd(m);
+      await added(a.id);
+    });
+  }
 
   // A download that ends (done, error or cancelled) changes the local list and the statuses.
   let seenFinished = server.downloadsFinished;
@@ -233,7 +260,7 @@
   <li class="row" class:loaded={r.state === 'loaded'} class:followed={!!e && e.id === focusId} use:follow={!!e && e.id === focusId}>
     <div class="what">
       <div class="title">
-        <strong class="name">{r.title}</strong>
+        <span class="name">{r.title}</span>
         {#if e?.quant}<span class="badge">{e.quant}</span>{/if}
         <span class="badge {stateClass[r.state]}">{t(`models.state.${r.state}`)}</span>
         {#if m}
@@ -324,19 +351,24 @@
     {@const got = dl?.received ?? e.received ?? 0}
     {@const of = dl?.total || e.bytes}
     <span class="muted state-word figure">{of > 0 ? `${Math.floor((100 * got) / of)}%` : t('advisor.downloading')}</span>
+  {:else if found.has(e.id)}
+    {@const m = found.get(e.id)!}
+    <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => getFound(m)} title={t('advisor.download', { size: formatBytes(e.bytes) })}>
+      {t('advisor.get')}<span class="visually-hidden"> {e.title}, {formatBytes(e.bytes)}</span>
+    </button>
   {:else}
-    <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => download(e)} title={t('advisor.download', { size: formatBytes(e.bytes) })}>
-      {e.partial ? resumeLabel(e.received ?? 0, e.bytes) : t('advisor.get')}<span class="visually-hidden"> {e.title}, {formatBytes(e.bytes)}</span>
+    <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => download(e)} title={e.partial ? resumeLabel(e.received ?? 0, e.bytes) : t('advisor.download', { size: formatBytes(e.bytes) })}>
+      {e.partial ? t('advisor.resume') : t('advisor.get')}<span class="visually-hidden"> {e.title}, {formatBytes(e.bytes)}</span>
     </button>
   {/if}
 {/snippet}
 
 {#if data}
-  {#if data.catalog.length}
+  {#if offered.length}
     <section class="block" aria-labelledby="advisor-title">
       <h2 id="advisor-title">{t('advisor.title')}</h2>
       <p class="muted lead">{t('advisor.lead')}</p>
-      <ModelAdvisor entries={data.catalog} selected={pickedId || loadedEntry} onPick={(id) => (pickedId = id)} action={advAction} />
+      <ModelAdvisor entries={offered} selected={pickedId || loadedEntry} onPick={(id) => (pickedId = id)} action={advAction} />
     </section>
   {/if}
   {#if empty}
@@ -505,13 +537,12 @@
     flex: 1 1 20rem;
     min-width: 0;
   }
+  /* A row's head is set one way: the file's name in one weight, its badges at their own. */
   .title {
     display: flex;
     align-items: center;
     gap: var(--s2);
     flex-wrap: wrap;
-  }
-  .title strong {
     font-weight: 650;
   }
   .meta,

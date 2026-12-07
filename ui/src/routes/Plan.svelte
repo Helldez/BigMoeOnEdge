@@ -217,22 +217,22 @@
       {/each}
     </div>
 
-    <section class="panel" role="tabpanel" id="mpanel-choices" aria-labelledby="mtab-choices" hidden={tab !== 'choices'}>
+    <div class="panel" role="tabpanel" tabindex="0" id="mpanel-choices" aria-labelledby="mtab-choices" hidden={tab !== 'choices'}>
       <DecisionWizard plan={avail} />
       <p class="muted foot">{t('plan.apply')}: {t('plan.apply.help')}</p>
       {#if server.config?.reload_required && server.ready}
         <p class="muted foot">{t('plan.applied.reload')} <a href="#/settings">{t('nav.settings')}</a>.</p>
       {/if}
-    </section>
-    <section class="panel" role="tabpanel" id="mpanel-runs" aria-labelledby="mtab-runs" hidden={tab !== 'runs'}>
+    </div>
+    <div class="panel" role="tabpanel" tabindex="0" id="mpanel-runs" aria-labelledby="mtab-runs" hidden={tab !== 'runs'}>
       <RecentRuns />
-    </section>
-    <section class="panel why" role="tabpanel" id="mpanel-why" aria-labelledby="mtab-why" hidden={tab !== 'why'}>
+    </div>
+    <div class="panel why" role="tabpanel" tabindex="0" id="mpanel-why" aria-labelledby="mtab-why" hidden={tab !== 'why'}>
       <MachineStory plan={avail} />
       {#if avail.host}
         <div class="card band"><MemoryBand plan={avail} /></div>
       {/if}
-    </section>
+    </div>
 
     <details class="dev">
       <summary>{t('machine.dev')}</summary>

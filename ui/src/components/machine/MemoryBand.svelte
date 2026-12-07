@@ -89,7 +89,6 @@
     height: 100%;
     border-radius: 3px;
     min-width: 2px;
-    transition: width var(--slow) var(--ease);
   }
   .part.other,
   .sw.other {

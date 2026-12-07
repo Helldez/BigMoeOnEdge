@@ -26,7 +26,7 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: 2px;
-    padding: 3px;
+    padding: var(--s1);
     border-radius: var(--pill);
     background: var(--surface-2);
   }

@@ -438,14 +438,32 @@ async function handle(req: Req, res: Res, next: () => void) {
     const e = [...MODELS.catalog, ...DISCOVER.models].find((c) => c.id === want);
     if (!e) return send(res, 404, { error: 'no such entry' });
     await wait(400);
+    // The server's shape (server/model_inspect.cpp): a 32 GiB machine with 19 GiB a model may hold.
+    const GIB = 1024 ** 3;
+    const budget = 19 * GIB;
     const n = (e.bytes * 8) / 4.8;
-    const fits = e.bytes < 40e9;
-    const tok = fits ? Math.max(1.5, 60 / Math.sqrt(n / 1e9)) : 0;
+    const room = e.bytes < 200 * GIB;
+    const whole = e.bytes <= budget;
+    const tok = room ? Math.max(1.5, (whole ? 70 : 45) / Math.sqrt(n / 1e9)) : 0;
     return send(res, 200, {
-      model: { arch: 'qwen3moe', n_params: n, n_params_active: n / 10, size_text: `${Math.round(n / 1e9)}B parameters, 4.8 bits each` },
-      machine: {},
-      verdict: { tone: fits ? 'ok' : 'err', fit: fits ? 'fits' : 'no', summary: fits ? 'Runs here.' : 'Not enough free storage here to download it.', headline: '', mode: '', downloadable: fits },
-      estimate: fits ? { regime: 'experts-stream', tok_s: tok, s_per_token: 1 / tok, text: `About ${tok.toFixed(1)} words a second here`, scope: 'machine' } : null,
+      id: e.id,
+      title: e.title,
+      quant: e.quant,
+      bytes: e.bytes,
+      files: 1,
+      model: { readable: true, arch: 'qwen3moe', is_moe: true, streamable: true, n_params: n, n_params_active: n / 10, size_text: `${Math.round(n / 1e9)}B parameters, 4.8 bits each` },
+      machine: { residency_budget: budget, budget_if_loaded: budget, memory_total: 32 * GIB, disk_free: 200 * GIB, present_bytes: 0 },
+      verdict: {
+        downloadable: room,
+        mode: whole ? 'plain mmap' : 'streams',
+        fit: room ? 'fits' : 'no_disk',
+        disk: room ? 'Fits on this disk.' : 'Not enough free storage here to download it.',
+        memory: whole ? 'Fits in memory whole.' : 'Streams its experts from storage.',
+        headline: '',
+        summary: room ? 'Runs here.' : 'Not enough free storage here to download it.',
+        tone: room ? 'ok' : 'err',
+      },
+      estimate: room ? { regime: whole ? 'resident' : 'experts-stream', tok_s: tok, s_per_token: 1 / tok, text: `About ${tok.toFixed(1)} words a second here`, scope: 'machine' } : null,
     });
   }
   if (p === '/api/agent' && m === 'GET')

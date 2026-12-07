@@ -32,20 +32,6 @@
   });
   const x = (tok: number) => M.l + ((lg(tok) - xr[0]) / (xr[1] - xr[0])) * (W - M.l - M.r);
   const y = (n: number) => H - M.b - ((lg(n) - yr[0]) / (yr[1] - yr[0])) * (H - M.t - M.b);
-  // Labels nudged apart: a label that would sit on one above it moves down a line, so close models
-  // stay legible. Placed from the top, in the order the points sit.
-  const labelY = $derived.by(() => {
-    const out = new Map<string, number>();
-    const placed: { x: number; y: number }[] = [];
-    for (const p of [...pts].sort((a, b) => y(a.params) - y(b.params))) {
-      let ly = y(p.params) + 4;
-      const px = x(p.tokS!);
-      while (placed.some((q) => Math.abs(q.y - ly) < 13 && Math.abs(q.x - px) < 90)) ly += 13;
-      placed.push({ x: px, y: ly });
-      out.set(p.id, ly);
-    }
-    return out;
-  });
   // Round ticks inside the range: 1, 2, 5 per decade.
   const ticks = (lo: number, hi: number) => {
     const out: number[] = [];
@@ -78,7 +64,9 @@
       <g class="pt {role(p)}" class:sel={p.id === selected} role="button" tabindex="0" aria-label={p.title}
         onclick={() => onPick?.(p.id)} onkeydown={(e) => e.key === 'Enter' && onPick?.(p.id)}>
         <circle cx={x(p.tokS!)} cy={y(p.params)} r={p.id === selected ? 8 : 6} />
-        <text x={x(p.tokS!) + 11} y={labelY.get(p.id)} text-anchor={x(p.tokS!) > W * 0.55 ? 'end' : 'start'} dx={x(p.tokS!) > W * 0.55 ? -20 : 0}>{p.title}</text>
+        <title>{p.title}</title>
+        <!-- No name on the chart: the picked point is drawn larger, named under it in the panel, and
+             every point is named on hover and to a screen reader. -->
       </g>
     {/each}
   </svg>
@@ -139,13 +127,6 @@
   }
   .pt.sel circle {
     stroke: var(--text);
-  }
-  .pt text {
-    fill: var(--text);
-    font-size: 11px;
-  }
-  .pt.sel text {
-    font-weight: 650;
   }
   .pt:focus-visible {
     outline: none;

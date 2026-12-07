@@ -36,3 +36,10 @@
     />
   </div>
 </section>
+
+<style>
+  h2 {
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+</style>
