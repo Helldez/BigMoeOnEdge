@@ -1,12 +1,14 @@
 {
-  "about": "The faces every UI bundles, copied from design/fonts by scripts/design.py. role: display (titles), text (every word), caps (labels, navigation, badges: set in capitals by the UI), mono (the wordmark, figures, code). Each platform's name for the file is given where it needs its own.",
+  "about": "The faces every UI bundles, copied from design/fonts by scripts/design.py. One family, Onest, carries every word: display (titles and the wordmark, its heaviest cut), text (every word), caps (labels, the navigation, badges: sentence case, never set in tracked capitals). Onest has no italic: a UI slants text for emphasis only where a reader expects it (a chat answer). mono is for code, a path, a key, a diff, never for figures or the wordmark. Each platform's name for the file is given where it needs its own.",
   "faces": [
-    { "file": "Inter-Bold.ttf", "role": "display", "family": "Inter", "weight": 700, "style": "normal", "android": "inter_bold.ttf", "licence": "OFL-Inter.txt" },
-    { "file": "Inter-Regular.ttf", "role": "text", "family": "Inter", "weight": 400, "style": "normal", "android": "inter_regular.ttf", "licence": "OFL-Inter.txt" },
-    { "file": "Inter-Italic.ttf", "role": "text", "family": "Inter", "weight": 400, "style": "italic", "android": "inter_italic.ttf", "licence": "OFL-Inter.txt" },
-    { "file": "Inter-SemiBold.ttf", "role": "text", "family": "Inter", "weight": 600, "style": "normal", "android": "inter_semibold.ttf", "licence": "OFL-Inter.txt" },
-    { "file": "Inter-Bold.ttf", "role": "text", "family": "Inter", "weight": 700, "style": "normal", "android": "inter_bold.ttf", "licence": "OFL-Inter.txt" },
-    { "file": "Inter-SemiBold.ttf", "role": "caps", "family": "Inter", "weight": 600, "style": "normal", "android": "inter_semibold.ttf", "licence": "OFL-Inter.txt" },
+    { "file": "Onest-Bold.ttf", "role": "display", "family": "Onest", "weight": 700, "style": "normal", "android": "onest_bold.ttf", "licence": "OFL-Onest.txt" },
+    { "file": "Onest-ExtraBold.ttf", "role": "display", "family": "Onest", "weight": 800, "style": "normal", "android": "onest_extrabold.ttf", "licence": "OFL-Onest.txt" },
+    { "file": "Onest-Regular.ttf", "role": "text", "family": "Onest", "weight": 400, "style": "normal", "android": "onest_regular.ttf", "licence": "OFL-Onest.txt" },
+    { "file": "Onest-Medium.ttf", "role": "text", "family": "Onest", "weight": 500, "style": "normal", "android": "onest_medium.ttf", "licence": "OFL-Onest.txt" },
+    { "file": "Onest-SemiBold.ttf", "role": "text", "family": "Onest", "weight": 600, "style": "normal", "android": "onest_semibold.ttf", "licence": "OFL-Onest.txt" },
+    { "file": "Onest-Bold.ttf", "role": "text", "family": "Onest", "weight": 700, "style": "normal", "android": "onest_bold.ttf", "licence": "OFL-Onest.txt" },
+    { "file": "Onest-Medium.ttf", "role": "caps", "family": "Onest", "weight": 500, "style": "normal", "android": "onest_medium.ttf", "licence": "OFL-Onest.txt" },
+    { "file": "Onest-SemiBold.ttf", "role": "caps", "family": "Onest", "weight": 600, "style": "normal", "android": "onest_semibold.ttf", "licence": "OFL-Onest.txt" },
     { "file": "JetBrainsMono-Regular.ttf", "role": "mono", "family": "JetBrains Mono", "weight": 400, "style": "normal", "android": "jetbrains_mono_regular.ttf", "licence": "OFL-JetBrainsMono.txt" },
     { "file": "JetBrainsMono-Bold.ttf", "role": "mono", "family": "JetBrains Mono", "weight": 700, "style": "normal", "android": "jetbrains_mono_bold.ttf", "licence": "OFL-JetBrainsMono.txt" }
   ]

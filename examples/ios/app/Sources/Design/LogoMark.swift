@@ -31,8 +31,8 @@ enum LogoMark {
         LogoShape(kind: .line, values: [12, 32, 5.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
         LogoShape(kind: .line, values: [52, 32, 58.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
         LogoShape(kind: .rect, values: [14.5, 14.5, 35, 35], radius: 9, filled: false, width: 5, round: false, holes: []),
-        LogoShape(kind: .circle, values: [27.2, 31.6, 5], radius: 0, filled: true, width: 0, round: false, holes: []),
-        LogoShape(kind: .circle, values: [38.4, 30.6, 3.7], radius: 0, filled: true, width: 0, round: false, holes: [])
+        LogoShape(kind: .circle, values: [27.2, 31, 5], radius: 0, filled: true, width: 0, round: false, holes: []),
+        LogoShape(kind: .circle, values: [38.4, 31, 3.7], radius: 0, filled: true, width: 0, round: false, holes: [])
     ]
 
     /// The face drawn below `smallBelow` points: the stamp, nothing too fine to show.
@@ -44,7 +44,7 @@ enum LogoMark {
         LogoShape(kind: .line, values: [39, 52, 39, 58.5], radius: 0, filled: false, width: 5, round: true, holes: []),
         LogoShape(kind: .line, values: [12, 32, 5.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
         LogoShape(kind: .line, values: [52, 32, 58.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .rect, values: [14.5, 14.5, 35, 35], radius: 9, filled: true, width: 5, round: false, holes: [[27.2, 31.6, 5], [38.4, 30.6, 3.7]])
+        LogoShape(kind: .rect, values: [14.5, 14.5, 35, 35], radius: 9, filled: true, width: 5, round: false, holes: [[27.2, 31, 5], [38.4, 31, 3.7]])
     ]
 
     /// The wordmark: the name, and the tag line under it (empty when there is none).

@@ -168,7 +168,7 @@
   let wsName = (id: string | null) => agent.workspaces.find((w) => w.id === id)?.name ?? '';
   let routes = $derived([
     { value: 'local', label: t('route.local') },
-    ...agent.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m}`, label: `${p.name} · ${m}` }))),
+    ...agent.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m}`, label: `${m} (${p.name})` }))),
   ]);
 </script>
 
@@ -192,9 +192,9 @@
       <button type="button" class="primary" onclick={() => start(null)}>{t('tasks.new')}</button>
     </div>
   {:else if tasks}
-    <ul class="list">
+    <ul class="list sheet">
       {#each tasks as task (task.id)}
-        <li class="card task" class:off={!task.enabled}>
+        <li class="task" class:off={!task.enabled}>
           <div class="what">
             <div class="row wrap">
               <strong>{task.title}</strong>
@@ -202,10 +202,10 @@
               <span class="badge {task.mode === 'full' ? 'warn' : ''}">{t(`mode.${task.mode}`)}</span>
             </div>
             <p class="sched">{describeSchedule(task.schedule, t, LOCALE)}</p>
-            <p class="muted small figure">
-              {#if task.enabled && task.next_run}{t('tasks.next', { when: relativeTime(task.next_run, now, LOCALE) })}{:else if !task.enabled}{t('tasks.paused')}{/if}
+            <p class="muted small figure when">
+              {#if task.enabled && task.next_run}<span>{t('tasks.next', { when: relativeTime(task.next_run, now, LOCALE) })}</span>{:else if !task.enabled}<span>{t('tasks.paused')}</span>{/if}
               {#if task.last_run?.at}
-                · {t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome ? ` (${task.last_run.outcome})` : ''}
+                <span>{t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome ? ` (${task.last_run.outcome})` : ''}</span>
                 {#if task.last_run.conversation}<a href="#/chat/{encodeURIComponent(task.last_run.conversation)}">{t('tasks.openRun')}</a>{/if}
               {/if}
             </p>
@@ -311,6 +311,13 @@
 </Dialog>
 
 <style>
+  /* When it runs next and when it last ran: apart by a gap, not joined by a character. */
+  .when {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--s3);
+  }
   .list {
     list-style: none;
     margin: 0;
@@ -318,6 +325,19 @@
     display: flex;
     flex-direction: column;
     gap: var(--s2);
+  }
+  /* One sheet, a hairline between its rows: a list reads as a table, not as a stack of cards. */
+  .list.sheet {
+    gap: 0;
+    background: var(--surface);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
+  }
+  .sheet > .task {
+    padding: var(--s4);
+  }
+  .sheet > .task + .task {
+    border-top: var(--edge) solid var(--line);
   }
   .row-skel {
     height: 5.5rem;
@@ -386,5 +406,14 @@
   }
   .empty-state :global(svg) {
     color: var(--accent);
+  }
+  /* A phone: the row's controls make one line under its words, the switch first. */
+  @media (max-width: 640px) {
+    .side {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      width: 100%;
+    }
   }
 </style>

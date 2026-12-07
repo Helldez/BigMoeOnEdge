@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
@@ -38,7 +39,11 @@ fun rememberConversationStatus(): ConversationStatus {
     )
 }
 
-/** The mascot as the status's face (design/mascot, one face per mood): breathing while it works. */
+/**
+ * Moe, the mark in the engine's mood (design/mascot: idle, busy, alert, sleep, told by the eyes),
+ * beside the words that say the state; breathing while it works. The faces are drawn in the light
+ * ground's ink, so on a dark palette they take the text colour.
+ */
 @Composable
 fun StatusLogo(mood: Mood, size: Dp, modifier: Modifier = Modifier) {
     val face = when (mood) {
@@ -47,7 +52,11 @@ fun StatusLogo(mood: Mood, size: Dp, modifier: Modifier = Modifier) {
         Mood.SLEEP -> R.drawable.mascot_sleep
         else -> R.drawable.mascot_idle
     }
-    Image(painterResource(face), contentDescription = null, modifier = modifier.size(size).alpha(logoAlpha(mood)))
+    Image(
+        painterResource(face), contentDescription = null,
+        colorFilter = if (LocalPalette.current.dark) ColorFilter.tint(tokens.text) else null,
+        modifier = modifier.size(size).alpha(logoAlpha(mood)),
+    )
 }
 
 /** The mark, breathing: what waits for the first word, as on the web and the iPhone. */
@@ -60,7 +69,7 @@ fun WaitingLogo(size: Dp, modifier: Modifier = Modifier) {
 @Composable
 fun statusColour(mood: Mood): Color = if (mood == Mood.ALERT) tokens.warn else tokens.muted
 
-/** Busy, the mascot breathes (1 to 0.45 over 1.4 s, there and back); otherwise it is still. */
+/** Busy, Moe breathes (1 to 0.55 over 1.6 s, there and back); otherwise, and under reduced motion, it is still. */
 @Composable
 fun logoAlpha(mood: Mood): Float {
     val context = LocalContext.current
@@ -69,8 +78,8 @@ fun logoAlpha(mood: Mood): Float {
     }
     if (mood != Mood.BUSY || reduced) return 1f
     val breath by rememberInfiniteTransition(label = "breath").animateFloat(
-        initialValue = 1f, targetValue = 0.45f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = EaseInOut), RepeatMode.Reverse),
+        initialValue = 1f, targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = EaseInOut), RepeatMode.Reverse),
         label = "breath",
     )
     return breath

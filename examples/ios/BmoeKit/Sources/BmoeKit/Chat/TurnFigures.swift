@@ -86,7 +86,7 @@ public enum TurnFigures {
         var parts = ["tg \(fixed(s.tokS, 1)) tok/s"]
         let pp = s.promptTokS
         if pp > 0 { parts.append("pp \(fixed(pp, 0)) tok/s") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     /// The same place while an answer streams: the rate the engine writes at now.
@@ -135,7 +135,7 @@ public enum TurnFigures {
         let shares = timeShares(s)
         if !shares.isEmpty {
             out.append(TurnFigure(id: .time, label: "Where each token's time went",
-                                  value: shares.map(\.text).joined(separator: " · "),
+                                  value: shares.map(\.text).joined(separator: ", "),
                                   hint: "The time it took to write each token, split into what it was spent on. The parts add "
                                       + "up to 100%."))
         }

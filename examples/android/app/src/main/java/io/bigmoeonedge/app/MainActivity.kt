@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,7 +51,7 @@ import io.bigmoeonedge.app.ui.SettingsScreen
 import io.bigmoeonedge.app.ui.rememberImeVisible
 
 /**
- * The app: four screens in the bar over the one engine (chat, models, plan, settings), plus metrics,
+ * The app: four screens in the bar over the one engine (chat, machine, models, settings), plus metrics,
  * opened from Settings once its recording is on; each a client of bmoe-server on loopback. The server starts
  * with the app (plain chat: `--chat-only`) and stays up in a foreground service; the model it
  * holds is loaded from Models.
@@ -81,8 +81,9 @@ class MainActivity : ComponentActivity() {
 /** A screen and the bar item that shows it as current: Metrics has no item of its own, it sits under Settings. */
 private enum class Screen(val label: String, val icon: ImageVector?) {
     CHAT("Chat", Icons.Filled.Email),
+    /** The plan, shown as the machine it runs on (docs/screens.md, "Machine"). */
+    PLAN("Machine", Icons.Filled.Build),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
-    PLAN("Plan", Icons.Filled.Info),
     SETTINGS("Settings", Icons.Filled.Settings),
     METRICS("Metrics", null),
     /** The first run: getting a first model onto the phone. Under Models, where it would otherwise be found. */

@@ -6,7 +6,8 @@ import SwiftUI
 @MainActor
 final class Navigator: ObservableObject {
     enum Screen: String, CaseIterable, Identifiable {
-        case chat = "Chat", models = "Models", plan = "Plan", settings = "Settings"
+        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Machine").
+        case chat = "Chat", plan = "Machine", models = "Models", settings = "Settings"
         var id: String { rawValue }
 
         var icon: String {

@@ -236,7 +236,7 @@ private fun FileList(
                     // match a shared file, and the stamp already carries the date.
                     val short = f.name.removePrefix("bmoe-").removeSuffix(".csv")
                     Text(
-                        "${stamp.format(Date(f.lastModified()))} · ${f.length() / 1024} KiB · $short",
+                        "${stamp.format(Date(f.lastModified()))}, ${f.length() / 1024} KiB, $short",
                         fontSize = 11.sp, maxLines = 1,
                     )
                 },
@@ -278,7 +278,7 @@ private fun CsvView(file: File, modifier: Modifier) {
                         Text(
                             PreambleFacts.all.filter { it.key != PreambleFacts.MODEL }
                                 .mapNotNull { f -> csv.info[f.key]?.let { "${f.label} ${glossary.value(f.key, it)}" } }
-                                .joinToString(" · "),
+                                .joinToString(", "),
                             fontSize = 11.sp,
                         )
                         // The lines above are a glance, not the record: they name a handful of
@@ -316,7 +316,7 @@ private fun CsvView(file: File, modifier: Modifier) {
         }
         item {
             Text(
-                "${csv.rows.size} tokens · ${csv.header.size} columns · scroll sideways for all of them",
+                "${csv.rows.size} tokens, ${csv.header.size} columns, scroll sideways for all of them",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
@@ -839,7 +839,7 @@ private fun LiveCard() {
                 if (t.cacheHitPct >= 0) {
                     Text(String.format(loc, "${Words.CACHE} %.0f%%", t.cacheHitPct), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Now, of the parts each token needs" + if (t.cacheBudgetMib > 0) String.format(loc, " · cache %.0f MiB", t.cacheBudgetMib) else "",
+                        "Now, of the parts each token needs" + if (t.cacheBudgetMib > 0) String.format(loc, ", cache %.0f MiB", t.cacheBudgetMib) else "",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -859,21 +859,21 @@ private fun LiveCard() {
             }
             if (b.cpuBusyPct >= 0.0) {
                 val diag = String.format(loc, "CPU %.0f%% busy", b.cpuBusyPct) +
-                    if (b.faultsPerToken >= 0.0) String.format(loc, "  ·  %.0f faults/tok", b.faultsPerToken) else ""
+                    if (b.faultsPerToken >= 0.0) String.format(loc, ", %.0f faults/tok", b.faultsPerToken) else ""
                 Text(diag, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             engine.cpuTempC?.let { Text(String.format(loc, "CPU %.1f°C", it), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (done) {
                 val prefill = if (t.prefillTps > 0) String.format(loc, "prefill %.1f tok/s", t.prefillTps) else ""
                 val ttft = if (t.ttftS >= 0) String.format(loc, "TTFT %.2fs", t.ttftS) else ""
-                if (prefill.isNotEmpty() || ttft.isNotEmpty()) Text(listOf(prefill, ttft).filter { it.isNotEmpty() }.joinToString("   ·   "), fontSize = 13.sp)
+                if (prefill.isNotEmpty() || ttft.isNotEmpty()) Text(listOf(prefill, ttft).filter { it.isNotEmpty() }.joinToString(", "), fontSize = 13.sp)
                 val read = if (streamed && t.readMib >= 0) String.format(loc, "streamed %.0f MB", t.readMib) else ""
                 val cache = if (streamed && t.cacheResidentMib >= 0) String.format(loc, "cache %.0f/%.0f MiB", t.cacheResidentMib, t.cacheBudgetMib) else ""
-                if (read.isNotEmpty() || cache.isNotEmpty()) Text(listOf(read, cache).filter { it.isNotEmpty() }.joinToString("   ·   "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (read.isNotEmpty() || cache.isNotEmpty()) Text(listOf(read, cache).filter { it.isNotEmpty() }.joinToString(", "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 // The cache's own account, which a field report could only read from the command line.
                 val again = if (streamed && t.cacheBudgetMib > 0 && t.cacheRereadsPerTok >= 0) String.format(loc, "read again %.1f parts per token", t.cacheRereadsPerTok) else ""
                 val wait = if (streamed && t.readMib > 0 && t.avgFlashWaitMs >= 0) String.format(loc, "waiting for disk %.0f ms per token", t.avgFlashWaitMs) else ""
-                if (again.isNotEmpty() || wait.isNotEmpty()) Text(listOf(again, wait).filter { it.isNotEmpty() }.joinToString("   ·   "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (again.isNotEmpty() || wait.isNotEmpty()) Text(listOf(again, wait).filter { it.isNotEmpty() }.joinToString(", "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (t.mtpDecodes > 0 && t.mtpDrafted > 0) {
                     Text(
                         String.format(loc, "guessing: %d/%d kept (%.0f%%), %.2f tok per pass, %.2f tok/s real",

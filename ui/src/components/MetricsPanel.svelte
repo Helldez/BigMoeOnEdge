@@ -170,14 +170,16 @@
     display: block;
     height: 100%;
   }
+  /* The machine's roles keep their colours: computing is compute's, waiting on the disk is
+     storage's; the cache's own bookkeeping and the unclaimed rest have no role. */
   .compute {
-    background: var(--accent);
+    background: var(--series-3);
   }
   .disk {
-    background: var(--warn);
+    background: var(--series-1);
   }
   .mgmt {
-    background: var(--ok);
+    background: var(--series-5);
   }
   .other {
     background: var(--line-strong);

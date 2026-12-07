@@ -223,7 +223,7 @@ private fun TurnFiguresView(figures: TurnSummary, expectedTokS: Double?, nav: Ch
 private fun ReasoningBlock(reasoning: String, openWhileStreaming: Boolean) {
     var expanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val open = expanded ?: openWhileStreaming
-    Surface(color = tokens.surface2, shape = Corner, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = tokens.surface2, shape = SmallCorner, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).animateContentSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -250,7 +250,7 @@ private fun NoticeRow(item: ChatItem) {
         "warn" -> tokens.warn to tokens.warnTint
         else -> tokens.muted to tokens.surface2
     }
-    Surface(color = bg, shape = Corner, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = bg, shape = SmallCorner, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             Icon(if (item.level == "info" || item.level.isEmpty()) Icons.Filled.Info else Icons.Filled.Warning, null, tint = fg, modifier = Modifier.size(16.dp).padding(top = 2.dp))
             Text(item.text, style = MaterialTheme.typography.bodySmall, color = tokens.text)

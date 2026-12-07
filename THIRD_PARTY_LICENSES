@@ -27,7 +27,7 @@ own license, reproduced here as those licenses require.
 - The web UI's JavaScript runtime, bundled into ui/ in the desktop archive: Svelte (MIT), clsx
   (MIT), marked (MIT; it carries Markdown's BSD-style notice) and DOMPurify, dual-licensed
   MPL-2.0 or Apache-2.0 and used here under the Apache License 2.0.
-- Gloock, Crimson Pro, Arsenal SC and JetBrains Mono: the fonts of the web UI (ui/public/fonts)
+- Onest and JetBrains Mono: the fonts of the web UI (ui/public/fonts)
   and of the Android and iOS apps, kept once in design/fonts and each with its licence file. SIL
   Open Font License, Version 1.1.
 - Pixelify Sans: docs/assets/fonts, with its licence file. SIL Open Font License, Version 1.1.

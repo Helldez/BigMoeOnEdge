@@ -36,14 +36,16 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import io.bigmoeonedge.app.R
 
 /*
- * "Secession" (docs/design.md): paper sheets framed by a hairline, square corners, one gold or ink
- * primary button per screen. Every colour comes from the palette the person chose (Palettes.kt,
- * generated from design/palettes.json); every face from Fonts.kt. No colour value is written here.
+ * The instrument look (docs/design.md): sheets framed by a hairline with soft corners, round-ended
+ * controls, ink as the accent and colour only where a role carries it. Every colour comes from the
+ * palette the person chose (Palettes.kt, generated from design/palettes.json); every face from
+ * Fonts.kt. No colour value is written here.
  */
 
 /** The palette drawn now; the first one until a [BmoeTheme] provides the chosen one. */
@@ -95,49 +97,52 @@ private fun scheme(t: PaletteTokens, dark: Boolean): ColorScheme {
 }
 
 /**
- * Words in Crimson Pro (body and titles), headlines in Gloock, labels (buttons, navigation, badges)
- * in Arsenal SC's small capitals. Crimson Pro's small x-height reads a step smaller than a grotesk
- * at the same size, so the body sizes go up one step.
+ * Onest for every word: titles bold with a tight tracking, body in the text face, labels (buttons,
+ * navigation, badges) the caps role in sentence case and never tracked. Sizes on a 16 sp base.
  */
 private val UiTypography = Typography().let { t ->
-    fun TextStyle.face(font: FontFamily) = copy(fontFamily = font, fontWeight = null)
+    fun TextStyle.face(font: FontFamily, weight: Int, size: Int, line: Int, track: Double = 0.0) =
+        copy(fontFamily = font, fontWeight = FontWeight(weight), fontSize = size.sp, lineHeight = line.sp, letterSpacing = track.em)
     t.copy(
-        displayLarge = t.displayLarge.face(DisplayFont),
-        displayMedium = t.displayMedium.face(DisplayFont),
-        displaySmall = t.displaySmall.face(DisplayFont),
-        headlineLarge = t.headlineLarge.face(DisplayFont),
-        headlineMedium = t.headlineMedium.face(DisplayFont),
-        headlineSmall = t.headlineSmall.face(DisplayFont),
-        titleLarge = t.titleLarge.face(TextFont),
-        titleMedium = t.titleMedium.face(TextFont).copy(fontSize = 17.sp),
-        titleSmall = t.titleSmall.face(TextFont).copy(fontSize = 15.sp),
-        bodyLarge = t.bodyLarge.face(TextFont).copy(fontSize = 17.sp, lineHeight = 24.sp),
-        bodyMedium = t.bodyMedium.face(TextFont).copy(fontSize = 15.sp, lineHeight = 21.sp),
-        bodySmall = t.bodySmall.face(TextFont).copy(fontSize = 13.sp, lineHeight = 17.sp),
-        labelLarge = t.labelLarge.face(CapsFont),
-        labelMedium = t.labelMedium.face(CapsFont),
-        labelSmall = t.labelSmall.face(CapsFont),
+        displayLarge = t.displayLarge.face(DisplayFont, 700, 40, 44, -0.03),
+        displayMedium = t.displayMedium.face(DisplayFont, 700, 36, 40, -0.03),
+        displaySmall = t.displaySmall.face(DisplayFont, 700, 32, 36, -0.03),
+        headlineLarge = t.headlineLarge.face(DisplayFont, 700, 28, 32, -0.02),
+        headlineMedium = t.headlineMedium.face(DisplayFont, 700, 24, 30, -0.02),
+        headlineSmall = t.headlineSmall.face(DisplayFont, 700, 22, 28, -0.02),
+        titleLarge = t.titleLarge.face(DisplayFont, 700, 22, 28, -0.02),
+        titleMedium = t.titleMedium.face(TextFont, 600, 18, 24, -0.01),
+        titleSmall = t.titleSmall.face(TextFont, 600, 15, 20),
+        bodyLarge = t.bodyLarge.face(TextFont, 400, 16, 24),
+        bodyMedium = t.bodyMedium.face(TextFont, 400, 15, 22),
+        bodySmall = t.bodySmall.face(TextFont, 400, 13, 18),
+        labelLarge = t.labelLarge.face(CapsFont, 600, 14, 20),
+        labelMedium = t.labelMedium.face(CapsFont, 500, 13, 16),
+        labelSmall = t.labelSmall.face(CapsFont, 500, 12, 16),
     )
 }
 
-/** The corner of every control: fields, buttons, the composer, a menu. Square, as the look is. */
-val Corner = RoundedCornerShape(2.dp)
+/** The corner of every control: buttons, chips, badges, fields. Round-ended, echoing the mark's pins. */
+val Corner = RoundedCornerShape(percent = 50)
 
-/** The corner of a sheet: an answer, a card, the figures of a turn. Framed by [sheetBorder]. */
-val SheetCorner = RoundedCornerShape(2.dp)
+/** The corner of a small part: a cell of a menu, a photo's frame, an inner box. */
+val SmallCorner = RoundedCornerShape(9.dp)
 
-/** The person's message: square like everything else, in the bubble colours. */
-val BubbleCorner = RoundedCornerShape(2.dp)
+/** The corner of a sheet: an answer, a card, the composer, a dialog. Framed by [sheetBorder]. */
+val SheetCorner = RoundedCornerShape(14.dp)
+
+/** The person's message: a sheet's corner, in the bubble colours. */
+val BubbleCorner = RoundedCornerShape(14.dp)
 
 /** The hairline that frames a sheet. */
 val sheetBorder: BorderStroke @Composable get() = BorderStroke(1.dp, tokens.line)
 
 private val UiShapes = Shapes(
-    extraSmall = RoundedCornerShape(2.dp),
-    small = Corner,
-    medium = Corner,
+    extraSmall = SmallCorner,
+    small = SmallCorner,
+    medium = SheetCorner,
     large = SheetCorner,
-    extraLarge = SheetCorner, // bottom sheets and dialogs too: no pills, no soft cards
+    extraLarge = SheetCorner, // bottom sheets and dialogs: a sheet's corner
 )
 
 /**
@@ -206,14 +211,14 @@ fun shellActionColors(): ButtonColors = ButtonDefaults.textButtonColors(contentC
 /** The mark drawn for the palette's ground: black on a light one, white on a dark one. */
 val logoRes: Int @Composable get() = if (LocalPalette.current.dark) R.drawable.ic_logo_ink else R.drawable.ic_logo
 
-/** The mark beside the wordmark (design/logo.json) in the mono face, in [colour] (the shell's words by default). */
+/** The mark beside the wordmark "bigmoe" (design/logo.json) in Onest 800, in [colour] (the shell's words by default). */
 @Composable
 fun BrandMark(wordmark: Boolean = true, colour: Color = tokens.onShell) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(logoRes), contentDescription = "BigMoeOnEdge", tint = Color.Unspecified, modifier = Modifier.size(28.dp))
+        Icon(painterResource(logoRes), contentDescription = "BigMoeOnEdge", tint = Color.Unspecified, modifier = Modifier.size(24.dp))
         if (wordmark) {
             Spacer(Modifier.width(8.dp))
-            Text(Wordmark.NAME, fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = (-0.3).sp, color = colour)
+            Text(Wordmark.NAME, fontFamily = DisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, letterSpacing = (-0.02).em, color = colour)
         }
     }
 }

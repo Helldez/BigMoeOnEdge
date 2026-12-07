@@ -66,10 +66,10 @@ fun toneColor(t: Tone): Color = when (t) {
 /** A small label on its colour's tint: a state, a source, a role. */
 @Composable
 fun Chip(text: String, colour: Color) {
-    Surface(color = tintFor(colour), shape = MaterialTheme.shapes.extraSmall) {
+    Surface(color = tintFor(colour), shape = Corner) {
         Text(
             text, fontSize = 12.sp, fontFamily = CapsFont, color = colour, maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }

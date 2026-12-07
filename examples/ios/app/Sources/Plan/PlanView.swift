@@ -1,10 +1,10 @@
 import BmoeKit
 import SwiftUI
 
-/// Plan (docs/screens.md): what the hardware planner measured on this device and what it decided
-/// for the chosen model, read top down as the web UI and the Android app read it: the verdict and
-/// its three figures, Apply and Measure again, where the memory goes, what each device does, the
-/// decisions grouped, the command. One layout for every machine and the same one on every
+/// Machine (docs/screens.md, the plan): what the hardware planner measured on this device and what
+/// it decided for the chosen model, read top down as the Android app reads it: the speed, large,
+/// and the verdict; the machine as the model moves through it (storage, memory, every device, each
+/// in its role's colour); Apply and Measure again; the choices grouped; the command. One layout for every machine and the same one on every
 /// front-end: each block is a list of whatever the plan holds, and every word in it is the
 /// server's; a code beside a word only picks a colour. The plan itself lives in the engine, which
 /// reads it again when a session opens and when a turn ends, so this screen only draws it.
@@ -134,23 +134,10 @@ struct PlanView: View {
     private func planBody(_ p: PlanResult) -> some View {
         if !p.warning.isEmpty { Banner(text: p.warning) }
         summary(p)
-        if !p.pools.isEmpty {
-            SectionTitle("Memory")
-            VStack(alignment: .leading, spacing: Grid.l) { ForEach(p.pools.indices, id: \.self) { PoolBar(pool: p.pools[$0]) } }
-                .card()
-        }
-        if !p.devices.isEmpty {
-            SectionTitle("Devices")
-            VStack(alignment: .leading, spacing: Grid.m) {
-                let scale = max(1, p.devices.map(\.promptRatio).max() ?? 1)
-                ForEach(p.devices.indices, id: \.self) { DeviceRow(device: p.devices[$0], scale: scale) }
-                if !p.devicesNoneText.isEmpty {
-                    Text(p.devicesNoneText).font(.ui(12)).foregroundStyle(Palette.muted)
-                }
-            }
-            .card()
-        }
-        SectionTitle("Decisions")
+        // The machine as the model moves through it, top to bottom: storage, memory, what computes.
+        MachineFlow(plan: p, model: target).card()
+        actions(p)
+        SectionTitle("Choices")
         PlanDecisions(decisions: p.decisions, openSetting: nav.openSetting)
         if !p.args.isEmpty { Fold(title: "Command") { CommandText(text: p.reproduceLine) } }
         // The planner's whole account is copied for a bug report, not shown: every line of it has
@@ -166,9 +153,10 @@ struct PlanView: View {
         Link("How the planner decides", destination: Self.planningDoc).font(.ui(12)).foregroundStyle(Palette.accentInk)
     }
 
+    /// The speed first and large, once: the figure the screen is about; then the verdict in a sentence.
     private func summary(_ p: PlanResult) -> some View {
         let f = p.figures
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: Grid.s) {
             if engine.loading {
                 // While a model loads, the plan the server holds is the previous session's.
                 Text("Loading the model; the plan of this load shows once the session opens. Below: the previous plan.")
@@ -179,27 +167,64 @@ struct PlanView: View {
             } else if p.cached {
                 Badge(text: "The last plan measured")
             }
+            speed(p, f)
             Text(p.sentence.isEmpty ? "Regime: \(p.regime)" : p.sentence)
-                .font(.display(22)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
-            if !p.machine.isEmpty { Text(p.machine).font(.ui(12)).foregroundStyle(Palette.muted) }
+                .font(.ui(17)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            if !p.machine.isEmpty { Text(p.machine).font(.ui(13)).foregroundStyle(Palette.muted) }
             if p.streamingDeclined, !p.declineReason.isEmpty {
                 Text(p.declineReason).font(.ui(12)).foregroundStyle(Palette.warn)
-            }
-            if !p.lanes.isEmpty {
-                // Which device computes the prompt and which the tokens, in one line.
-                lanesText(p.lanes).font(.ui(15)).fixedSize(horizontal: false, vertical: true)
             }
             if !p.notApplicable.isEmpty {
                 Text("Decided, but not a setting this app can hold: " + p.notApplicable.joined(separator: "; "))
                     .font(.ui(12)).foregroundStyle(Palette.warn)
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Grid.s, alignment: .top), GridItem(.flexible(), alignment: .top)],
-                      alignment: .leading, spacing: Grid.s)
-            {
-                speedTile(p, f)
-                if let shown = f.measuredHitPct ?? f.creditedHitPct { hitsTile(f, shown) }
-                if let held = f.heldBytes, let cap = f.capBytes { memoryTile(held, cap) }
+        }
+    }
+
+    @ViewBuilder
+    private func speed(_ p: PlanResult, _ f: PlanResult.Figures) -> some View {
+        if let rate = f.measuredTokS ?? f.expectedTokS {
+            HStack(alignment: .lastTextBaseline, spacing: 10) {
+                Text(Self.number(rate)).font(.display(56)).monospacedDigit().foregroundStyle(Palette.text).lineLimit(1)
+                Text(f.measuredTokS != nil ? "words a second, measured" : "words a second, expected")
+                    .font(.ui(15)).foregroundStyle(Palette.muted)
             }
+            if f.measuredTokS != nil, let c = f.speedCheck {
+                // The server's words: a percentage while close, a ratio once far apart.
+                HStack(spacing: 6) {
+                    Badge(text: c.badge, color: c.ok ? Palette.ok : Palette.warn)
+                    Text(c.against).font(.ui(13)).foregroundStyle(Palette.muted)
+                }
+            } else if f.measuredTokS != nil, let e = f.expectedTokS {
+                Text("\(Self.number(e)) words a second expected under this plan").font(.ui(13)).foregroundStyle(Palette.muted)
+            } else {
+                Text(p.fromLastLoad ? "Measured after the first answer" : "Measured after a load")
+                    .font(.ui(13)).foregroundStyle(Palette.muted)
+            }
+        } else {
+            Text("No speed yet: it shows here once the model answers.").font(.ui(13)).foregroundStyle(Palette.muted)
+        }
+        if let shown = f.measuredHitPct ?? f.creditedHitPct {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Cache hits").font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text)
+                    Spacer()
+                    Text(String(format: "%.0f%%", shown) + (f.measuredHitPct != nil ? " measured" : " credited"))
+                        .font(.figure(14)).foregroundStyle(Palette.text)
+                }
+                Meter(fraction: shown / 100, color: Palette.memory, mark: f.measuredHitPct != nil ? f.creditedHitPct.map { $0 / 100 } : nil)
+                if f.measuredHitPct != nil, let credited = f.creditedHitPct {
+                    Text(String(format: "The mark is the %.0f%% the plan credited", credited))
+                        .font(.ui(12)).foregroundStyle(Palette.muted)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    /// Apply and Measure again, side by side, and what Apply changed.
+    private func actions(_ p: PlanResult) -> some View {
+        VStack(alignment: .leading, spacing: Grid.s) {
             HStack(spacing: Grid.s) {
                 Button(applying ? "Applying…" : "Apply plan") { Task { await apply() } }
                     .buttonStyle(.appPrimary).disabled(applying || measuring)
@@ -214,16 +239,6 @@ struct PlanView: View {
                 }
             }
         }
-        .card()
-    }
-
-    private func lanesText(_ lanes: [PlanResult.Lane]) -> Text {
-        var t = Text("")
-        for (i, l) in lanes.enumerated() {
-            if i > 0 { t = t + Text("   ") }
-            t = t + Text(l.label + " ").foregroundColor(Palette.muted) + Text(l.on.joined(separator: " + ")).foregroundColor(Palette.accentInk)
-        }
-        return t
     }
 
     /// What Apply changed, each row a way to its setting.
@@ -251,51 +266,6 @@ struct PlanView: View {
         }
     }
 
-    private func speedTile(_ p: PlanResult, _ f: PlanResult.Figures) -> some View {
-        Tile {
-            Text("Tokens").font(.ui(12)).foregroundStyle(Palette.muted)
-            if let m = f.measuredTokS {
-                Figure(value: Self.number(m), label: "tok/s measured")
-                if let c = f.speedCheck {
-                    // The server's words: a percentage while close, a ratio once far apart.
-                    HStack(spacing: 4) {
-                        Badge(text: c.badge, color: c.ok ? Palette.ok : Palette.warn)
-                        Text(c.against).font(.ui(12)).foregroundStyle(Palette.muted)
-                    }
-                } else if let e = f.expectedTokS {
-                    Text("\(Self.number(e)) tok/s expected under this plan").font(.ui(12)).foregroundStyle(Palette.muted)
-                }
-            } else if let e = f.expectedTokS {
-                Figure(value: Self.number(e), label: "tok/s expected")
-                Text(p.fromLastLoad ? "Measured after the first answer" : "Measured after a load")
-                    .font(.ui(12)).foregroundStyle(Palette.muted)
-            } else {
-                Text("No prediction").font(.ui(12)).foregroundStyle(Palette.muted)
-            }
-        }
-    }
-
-    private func hitsTile(_ f: PlanResult.Figures, _ shown: Double) -> some View {
-        Tile {
-            Text("Cache hits").font(.ui(12)).foregroundStyle(Palette.muted)
-            Figure(value: String(format: "%.0f%%", shown), label: f.measuredHitPct != nil ? "measured" : "credited")
-            Meter(fraction: shown / 100, height: 10, mark: f.measuredHitPct != nil ? f.creditedHitPct.map { $0 / 100 } : nil)
-            if f.measuredHitPct != nil, let credited = f.creditedHitPct {
-                Text(String(format: "The mark is the %.0f%% the plan credited", credited))
-                    .font(.ui(12)).foregroundStyle(Palette.muted)
-            }
-        }
-    }
-
-    private func memoryTile(_ held: Int64, _ cap: Int64) -> some View {
-        Tile {
-            Text("Memory").font(.ui(12)).foregroundStyle(Palette.muted)
-            Figure(value: Bytes.label(held), label: "held")
-            Meter(fraction: Double(held) / Double(cap), height: 10)
-            Text("Of the \(Bytes.label(cap)) it may hold").font(.ui(12)).foregroundStyle(Palette.muted)
-        }
-    }
-
     private func measure() async {
         failure = nil
         applied = nil
@@ -318,19 +288,6 @@ struct PlanView: View {
     static func number(_ v: Double) -> String { String(format: "%.1f", v) }
 }
 
-/// A tile inside a card: the page colour, the edge, a figure and its words.
-private struct Tile<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) { content }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.bg))
-            .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).strokeBorder(Palette.line, lineWidth: Grid.line))
-    }
-}
-
 /// The command line that reproduces the plan, copyable, for a bug report.
 private struct CommandText: View {
     let text: String
@@ -348,54 +305,146 @@ private struct CommandText: View {
     }
 }
 
-/// One memory pool as one bar: every row held for the run, then what is free, against the larger of
-/// what the process may hold and the sum. A row held in turn with the cache is a sentence, not a
-/// segment; a segment's colour is its position.
+/// Storage, then memory, then every device, joined by a connector in the colour of the part it
+/// leaves. Each part keeps its role's colour (docs/design.md): storage, memory, compute.
+private struct MachineFlow: View {
+    let plan: PlanResult
+    let model: String?
+
+    var body: some View {
+        let p = plan
+        let hostAt = p.pools.firstIndex { $0.name == "host" } ?? (p.pools.isEmpty ? nil : 0)
+        let host = hostAt.map { p.pools[$0] }
+        VStack(alignment: .leading, spacing: 0) {
+            FlowNode(colour: Palette.storage, title: "Storage", line: model.map { "Holds \($0)" } ?? "Holds the model") {}
+            Connector(colour: Palette.storage,
+                      caption: p.streamingDeclined ? "The model is read from here once, as it loads."
+                          : "The parts of the model not in memory are read from here while it writes.")
+            FlowNode(colour: Palette.memory,
+                     title: host.map { $0.capBytes > 0 ? "Memory, \(Bytes.label($0.capBytes))" : $0.label } ?? "Memory",
+                     line: host?.estimated == true ? "An even share of the devices' sum" : "",
+                     figure: p.figures.heldBytes.map { Bytes.label($0) }, unit: "held")
+            {
+                if let host { PoolBar(pool: host, titled: false) }
+                ForEach(p.pools.indices.filter { $0 != hostAt }, id: \.self) {
+                    PoolBar(pool: p.pools[$0], titled: true)
+                }
+            }
+            if !p.devices.isEmpty || !p.devicesNoneText.isEmpty {
+                Connector(colour: Palette.memory,
+                          caption: p.lanes.map { "\($0.label) on \($0.on.joined(separator: " and "))" }.joined(separator: ", "))
+                let scale = max(1, p.devices.map(\.promptRatio).max() ?? 1)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(p.devices.indices, id: \.self) { DeviceNode(device: p.devices[$0], scale: scale) }
+                }
+                if !p.devicesNoneText.isEmpty {
+                    Text(p.devicesNoneText).font(.ui(12)).foregroundStyle(Palette.muted).padding(.leading, 22).padding(.top, 6)
+                }
+            }
+        }
+    }
+}
+
+/// One part of the machine: its role's square, its name and a line, a figure at the end, and what
+/// it holds under it. A device the run does not use is faded and its square takes the strong line.
+private struct FlowNode<Content: View>: View {
+    let colour: Color
+    let title: String
+    var line = ""
+    var figure: String?
+    var unit = ""
+    var faded = false
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                RoundedRectangle(cornerRadius: 3).fill(faded ? Palette.lineStrong : colour).frame(width: 12, height: 12)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text)
+                    if !line.isEmpty { Text(line).font(.ui(12)).foregroundStyle(Palette.muted) }
+                }
+                Spacer(minLength: Grid.s)
+                if let figure {
+                    HStack(alignment: .lastTextBaseline, spacing: 4) {
+                        Text(figure).font(.display(20)).monospacedDigit().foregroundStyle(Palette.text)
+                        if !unit.isEmpty { Text(unit).font(.ui(12)).foregroundStyle(Palette.muted) }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) { content }.padding(.leading, 22)
+        }
+        .opacity(faded ? 0.55 : 1)
+    }
+}
+
+/// The line from one part down to the next, in the colour of the part it leaves, with what moves along it.
+private struct Connector: View {
+    let colour: Color
+    var caption = ""
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Capsule().fill(colour).frame(width: 3).padding(.vertical, 3).frame(width: 12)
+            if !caption.isEmpty {
+                Text(caption).font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 28)
+    }
+}
+
+/// One memory pool as one bar: every row held for the run a run in memory's colour, parted by a
+/// gap, then what is free, against the larger of what the process may hold and the sum. Memory
+/// keeps one colour: the parts are told apart by their gaps and their rows, not by hue. A row held
+/// in turn with the cache is a sentence, not a segment.
 private struct PoolBar: View {
     let pool: PlanResult.Pool
-    static func colour(_ i: Int) -> Color { Palette.series[i % Palette.series.count] }
+    var titled = true
 
     var body: some View {
         let held = pool.rows.filter { !$0.inTurn }
         let sum = held.reduce(Int64(0)) { $0 + $1.bytes }
         let whole = max(1, max(pool.capBytes, sum))
         let free = whole - sum
-        VStack(alignment: .leading, spacing: Grid.s) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(pool.label + (pool.estimated ? " (an even share of the devices' sum)" : ""))
-                    .font(.ui(15)).foregroundStyle(Palette.text)
-                Spacer()
-                if pool.capBytes > 0 {
-                    Text("of " + Bytes.label(pool.capBytes)).font(.ui(13)).foregroundStyle(Palette.muted)
+        VStack(alignment: .leading, spacing: 6) {
+            if titled {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(pool.label + (pool.estimated ? " (an even share of the devices' sum)" : ""))
+                        .font(.ui(14)).foregroundStyle(Palette.text)
+                    Spacer()
+                    if pool.capBytes > 0 {
+                        Text("of " + Bytes.label(pool.capBytes)).font(.ui(13)).foregroundStyle(Palette.muted)
+                    }
                 }
             }
             GeometryReader { g in
-                HStack(spacing: 0) {
+                let gaps = CGFloat(max(0, held.count - (free > 0 ? 0 : 1))) * 2
+                let room = max(0, g.size.width - gaps)
+                HStack(spacing: 2) {
                     ForEach(held.indices, id: \.self) { i in
-                        Rectangle().fill(Self.colour(i))
-                            .frame(width: g.size.width * Double(held[i].bytes) / Double(whole))
+                        RoundedRectangle(cornerRadius: 1).fill(Palette.memory)
+                            .frame(width: room * Double(held[i].bytes) / Double(whole))
                     }
-                    Spacer(minLength: 0)
+                    if free > 0 { RoundedRectangle(cornerRadius: 1).fill(Palette.surface2) }
                 }
             }
-            .frame(height: 24)
-            .background(Palette.surface2)
-            .clipShape(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous))
+            .frame(height: 12)
             ForEach(held.indices, id: \.self) { i in
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: Grid.radius).fill(Self.colour(i)).frame(width: 12, height: 12)
-                    Text(held[i].label).font(.ui(15)).foregroundStyle(Palette.text)
+                HStack(spacing: Grid.s) {
+                    Text(held[i].label).font(.ui(13)).foregroundStyle(Palette.text)
                     Spacer()
                     if held[i].locked { Badge(text: "locked") }
-                    Text(Bytes.label(held[i].bytes)).font(.ui(14)).foregroundStyle(Palette.text)
+                    Text(Bytes.label(held[i].bytes)).font(.figure(13)).foregroundStyle(Palette.text)
                 }
             }
             if free > 0 {
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: Grid.radius).strokeBorder(Palette.line, lineWidth: Grid.line).frame(width: 12, height: 12)
-                    Text("Free").font(.ui(15)).foregroundStyle(Palette.text)
+                HStack(spacing: Grid.s) {
+                    Text("Free").font(.ui(13)).foregroundStyle(Palette.muted)
                     Spacer()
-                    Text(Bytes.label(free)).font(.ui(14)).foregroundStyle(Palette.text)
+                    Text(Bytes.label(free)).font(.figure(13)).foregroundStyle(Palette.muted)
                 }
             }
             ForEach(pool.rows.filter(\.inTurn).indices, id: \.self) { i in
@@ -407,27 +456,24 @@ private struct PoolBar: View {
     }
 }
 
-/// A device the plan saw: its prompt rate as a bar scaled to the fastest, its badge in the server's
-/// words coloured by its role alone, and why.
-private struct DeviceRow: View {
+/// A device as a compute part of the flow: its prompt rate as a bar scaled to the fastest, its
+/// badge in the server's words coloured by its state alone, and why.
+private struct DeviceNode: View {
     let device: PlanResult.Device
     let scale: Double
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: Grid.s) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name).font(.ui(16, bold: true)).foregroundStyle(Palette.text)
-                    if !device.description.isEmpty, device.description != device.name {
-                        Text(device.description).font(.ui(12)).foregroundStyle(Palette.muted)
-                    }
-                }
-                Spacer()
+        let used = device.status == "used"
+        FlowNode(colour: Palette.compute, title: device.name,
+                 line: !device.description.isEmpty && device.description != device.name ? device.description : "",
+                 faded: !used)
+        {
+            HStack(spacing: Grid.s) {
+                Meter(fraction: device.promptRatio > 0 ? max(0.02, device.promptRatio / scale) : 0,
+                      color: used ? Palette.compute : Palette.lineStrong)
                 Badge(text: device.badge, color: colour)
             }
-            Meter(fraction: device.promptRatio > 0 ? max(0.02, device.promptRatio / scale) : 0,
-                  color: device.status == "used" ? Palette.accent : Palette.muted, height: 10)
-            if !device.rateText.isEmpty { Text(device.rateText).font(.ui(13)).foregroundStyle(Palette.text) }
+            if !device.rateText.isEmpty { Text(device.rateText).font(.ui(12)).foregroundStyle(Palette.text) }
             if !device.why.isEmpty { Text(device.why).font(.ui(12)).foregroundStyle(Palette.muted) }
         }
     }
@@ -451,15 +497,15 @@ struct PlanDecisions: View {
     var body: some View {
         let g = PlanDecision.grouped(decisions)
         if !g.set.isEmpty {
-            Fold(title: "Set by the plan · \(g.set.count)", open: true) { rows(g.set) }
+            Fold(title: "Set by the plan", count: g.set.count, open: true) { rows(g.set) }
         }
         if !g.kept.isEmpty {
-            Fold(title: "Left as is · \(g.kept.count)", hint: "Settings the plan looked at and left as they were.") {
+            Fold(title: "Left as is", count: g.kept.count, hint: "Settings the plan looked at and left as they were.") {
                 rows(g.kept)
             }
         }
         if !g.notes.isEmpty {
-            Fold(title: "Notes · \(g.notes.count)", hint: "What the plan measured and weighed. None of these is a setting.") {
+            Fold(title: "Notes", count: g.notes.count, hint: "What the plan measured and weighed. None of these is a setting.") {
                 rows(g.notes)
             }
         }
@@ -485,16 +531,20 @@ private struct DecisionRow: View {
         let d = decision
         VStack(alignment: .leading, spacing: 6) {
             Button { open.toggle() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2.bold())
-                        .foregroundStyle(Palette.muted).frame(width: 12)
-                    Text(d.title).font(.ui(15)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                HStack(alignment: .center, spacing: Grid.s) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(d.title).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                        Text(Self.sourceWords(d.source)).font(.ui(12))
+                            .foregroundStyle(d.source == "unprobed" ? Palette.warn : Palette.muted)
+                    }
                     Spacer(minLength: Grid.s)
                     if !d.shownValue.isEmpty {
-                        Text(d.shownValue).font(.ui(15, bold: true)).foregroundStyle(Palette.accentInk)
+                        Text(d.shownValue).font(.figure(15, weight: .semibold)).foregroundStyle(Palette.text)
                             .multilineTextAlignment(.trailing)
                     }
-                    Badge(text: d.source, color: Self.sourceColor(d.source))
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                        .foregroundStyle(Palette.muted)
                 }
                 .contentShape(Rectangle())
             }
@@ -505,7 +555,11 @@ private struct DecisionRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if !d.brief.isEmpty, d.brief != d.reason, !d.reason.isEmpty {
                         Button { why.toggle() } label: {
-                            Text(why ? "Why  ▾" : "Why  ▸").font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk)
+                            HStack(spacing: 4) {
+                                Text("Why").font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk)
+                                Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(Palette.accentInk)
+                                    .rotationEffect(.degrees(why ? 180 : 0))
+                            }
                         }
                         .buttonStyle(.plain)
                         if why {
@@ -518,18 +572,20 @@ private struct DecisionRow: View {
                         Button("Open \(d.title) in Settings") { openSetting(d.knob) }.buttonStyle(.appSecondary)
                     }
                 }
-                .padding(.leading, 20)
             }
         }
         .padding(.vertical, Grid.s)
     }
 
-    static func sourceColor(_ s: String) -> Color {
+    /// Where a value came from, in words (the web UI's Machine words).
+    static func sourceWords(_ s: String) -> String {
         switch s {
-        case "measured": return Palette.ok
-        case "operator": return Palette.warn
-        case "unprobed": return Palette.err
-        default: return Palette.muted
+        case "measured": return "Measured here"
+        case "derived": return "Worked out"
+        case "policy": return "Rule"
+        case "operator": return "Your setting"
+        case "unprobed": return "Not measured yet"
+        default: return s
         }
     }
 }

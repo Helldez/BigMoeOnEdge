@@ -400,10 +400,10 @@
     flex-direction: column;
     gap: var(--s1);
   }
-  /* The composer: a white sheet, a fine ink edge, lifted like the answers. */
+  /* The composer: a white sheet, a fine ink edge, its corners the app's large radius. */
   .box {
     border: var(--edge) solid var(--line-strong);
-    border-radius: var(--radius);
+    border-radius: calc(var(--radius) + 4px);
     background: var(--surface);
     padding: var(--s2) var(--s2) var(--s2) var(--s2);
     display: flex;
@@ -435,8 +435,12 @@
     gap: var(--s1);
     flex-wrap: wrap;
   }
+  /* Send is round, the one filled control of the bar. */
   .send {
-    border-radius: var(--radius-sm);
+    width: 2.5rem;
+    min-height: 2.5rem;
+    padding: 0;
+    border-radius: 50%;
   }
   @media (pointer: coarse), (max-width: 640px) {
     .send,
@@ -482,7 +486,7 @@
     }
   }
   .stop {
-    border-radius: var(--radius-sm);
+    border-radius: var(--pill);
   }
   .full-warning {
     display: flex;

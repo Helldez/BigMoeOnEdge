@@ -8,13 +8,13 @@ import androidx.compose.ui.text.font.FontWeight
 import io.bigmoeonedge.app.R
 
 /** Titles and the wordmark. */
-val DisplayFont = FontFamily(Font(R.font.inter_bold, FontWeight(700), FontStyle.Normal))
+val DisplayFont = FontFamily(Font(R.font.onest_bold, FontWeight(700), FontStyle.Normal), Font(R.font.onest_extrabold, FontWeight(800), FontStyle.Normal))
 
 /** Every word the app shows. */
-val TextFont = FontFamily(Font(R.font.inter_regular, FontWeight(400), FontStyle.Normal), Font(R.font.inter_italic, FontWeight(400), FontStyle.Italic), Font(R.font.inter_semibold, FontWeight(600), FontStyle.Normal), Font(R.font.inter_bold, FontWeight(700), FontStyle.Normal))
+val TextFont = FontFamily(Font(R.font.onest_regular, FontWeight(400), FontStyle.Normal), Font(R.font.onest_medium, FontWeight(500), FontStyle.Normal), Font(R.font.onest_semibold, FontWeight(600), FontStyle.Normal), Font(R.font.onest_bold, FontWeight(700), FontStyle.Normal))
 
 /** Labels, the navigation, badges. */
-val CapsFont = FontFamily(Font(R.font.inter_semibold, FontWeight(600), FontStyle.Normal))
+val CapsFont = FontFamily(Font(R.font.onest_medium, FontWeight(500), FontStyle.Normal), Font(R.font.onest_semibold, FontWeight(600), FontStyle.Normal))
 
 /** Code, a path, a key, a diff. */
 val MonoFont = FontFamily(Font(R.font.jetbrains_mono_regular, FontWeight(400), FontStyle.Normal), Font(R.font.jetbrains_mono_bold, FontWeight(700), FontStyle.Normal))

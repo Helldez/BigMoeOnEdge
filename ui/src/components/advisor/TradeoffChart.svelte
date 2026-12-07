@@ -2,15 +2,24 @@
   // Speed against size for the models that have both: across, the words a second the plan prices
   // each at here; up, its parameters (more usually answer better). Both on log scales, since a
   // catalog spans 4B to 400B and 0.5 to 100 words a second. The reading pace is marked: right of it
-  // a model answers as fast as a person reads. The colour is the server's fit verdict.
+  // a model answers as fast as a person reads. The colour is the machine's role that carries it:
+  // memory where the model is held whole, storage where it is read as it answers; a refusal in err.
   import { READING_TOK_S, paramsShort, type AdvisorRow } from '../../lib/machine';
+  import { fitShare } from '../../lib/modelCheck';
   import { t } from '../../lib/text';
 
   let { rows, selected = '', onPick }: { rows: AdvisorRow[]; selected?: string; onPick?: (id: string) => void } = $props();
 
-  const W = 640;
-  const H = 260;
-  const M = { l: 52, r: 16, t: 14, b: 38 };
+  // Drawn for the panel beside the table: a narrow, tall field.
+  const W = 256;
+  const H = 220;
+  const M = { l: 44, r: 6, t: 12, b: 34 };
+  const role = (p: AdvisorRow) => {
+    if (p.tone === 'err') return 'err';
+    if (!p.check) return '';
+    const k = fitShare(p.check).kind;
+    return k === 'whole' ? 'held' : k === 'streams' || k === 'reads' ? 'streamed' : '';
+  };
   const pts = $derived(rows.filter((r) => r.tokS && r.tokS > 0 && r.params > 0));
   const lg = Math.log10;
   const xr = $derived.by(() => {
@@ -31,7 +40,7 @@
     for (const p of [...pts].sort((a, b) => y(a.params) - y(b.params))) {
       let ly = y(p.params) + 4;
       const px = x(p.tokS!);
-      while (placed.some((q) => Math.abs(q.y - ly) < 13 && Math.abs(q.x - px) < 150)) ly += 13;
+      while (placed.some((q) => Math.abs(q.y - ly) < 13 && Math.abs(q.x - px) < 90)) ly += 13;
       placed.push({ x: px, y: ly });
       out.set(p.id, ly);
     }
@@ -64,12 +73,12 @@
     {/each}
     <line x1={M.l} x2={W - M.r} y1={H - M.b} y2={H - M.b} class="axis" />
     <text x={(M.l + W - M.r) / 2} y={H - 6} text-anchor="middle" class="axis-label">{t('advisor.chart.x')}</text>
-    <text x={14} y={(M.t + H - M.b) / 2} text-anchor="middle" transform="rotate(-90 14 {(M.t + H - M.b) / 2})" class="axis-label">{t('advisor.chart.y')}</text>
+    <text x={10} y={(M.t + H - M.b) / 2} text-anchor="middle" transform="rotate(-90 10 {(M.t + H - M.b) / 2})" class="axis-label">{t('advisor.chart.y')}</text>
     {#each pts as p (p.id)}
-      <g class="pt {p.tone}" class:sel={p.id === selected} role="button" tabindex="0" aria-label={p.title}
+      <g class="pt {role(p)}" class:sel={p.id === selected} role="button" tabindex="0" aria-label={p.title}
         onclick={() => onPick?.(p.id)} onkeydown={(e) => e.key === 'Enter' && onPick?.(p.id)}>
         <circle cx={x(p.tokS!)} cy={y(p.params)} r={p.id === selected ? 8 : 6} />
-        <text x={x(p.tokS!) + 11} y={labelY.get(p.id)} text-anchor={x(p.tokS!) > W * 0.72 ? 'end' : 'start'} dx={x(p.tokS!) > W * 0.72 ? -22 : 0}>{p.title}</text>
+        <text x={x(p.tokS!) + 11} y={labelY.get(p.id)} text-anchor={x(p.tokS!) > W * 0.55 ? 'end' : 'start'} dx={x(p.tokS!) > W * 0.55 ? -20 : 0}>{p.title}</text>
       </g>
     {/each}
   </svg>
@@ -78,20 +87,21 @@
 <style>
   .chart {
     width: 100%;
+    max-width: 22rem;
     height: auto;
     display: block;
     font-size: 11px;
+    font-family: var(--ui);
   }
   .zone {
-    fill: var(--ok-tint);
-    opacity: 0.6;
+    fill: var(--surface-2);
   }
   .pace {
-    stroke: var(--ok);
+    stroke: var(--line-strong);
     stroke-dasharray: 4 3;
   }
   .pace-label {
-    fill: var(--ok);
+    fill: var(--muted);
     font-size: 10px;
   }
   .axis {
@@ -102,7 +112,7 @@
   }
   .tick {
     fill: var(--muted);
-    font-family: var(--font-mono, monospace);
+    font-variant-numeric: tabular-nums;
     font-size: 10px;
   }
   .axis-label {
@@ -116,12 +126,13 @@
     fill: var(--line-strong);
     stroke: var(--surface);
     stroke-width: 2;
+    transition: r var(--fast) var(--ease);
   }
-  .pt.ok circle {
-    fill: var(--accent);
+  .pt.held circle {
+    fill: var(--series-2);
   }
-  .pt.warn circle {
-    fill: var(--warn);
+  .pt.streamed circle {
+    fill: var(--series-1);
   }
   .pt.err circle {
     fill: var(--err);
@@ -132,6 +143,12 @@
   .pt text {
     fill: var(--text);
     font-size: 11px;
+  }
+  .pt.sel text {
+    font-weight: 650;
+  }
+  .pt:focus-visible {
+    outline: none;
   }
   .pt:focus-visible circle {
     stroke: var(--focus);

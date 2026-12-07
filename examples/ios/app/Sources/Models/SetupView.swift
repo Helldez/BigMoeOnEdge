@@ -62,7 +62,7 @@ struct SetupView: View {
 
     private var head: some View {
         VStack(spacing: Grid.s) {
-            SealedLogo(size: 96).padding(.bottom, Grid.s)
+            SealedLogo(mood: StatusWords.say(.of(engine: engine)).mood).padding(.bottom, Grid.s)
             Text("A private AI on this phone").font(.display(24)).foregroundStyle(Palette.text)
                 .accessibilityAddTraits(.isHeader)
             Text("Big models run here, and nothing you write leaves this phone. Setting up is one download.")
@@ -157,8 +157,8 @@ struct SetupView: View {
             .multilineTextAlignment(.leading)
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).fill(selected ? Palette.accentTint : Palette.surface))
-            .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(selected ? Palette.accentTint : Palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous)
                 .strokeBorder(selected ? Palette.accent : Palette.line, lineWidth: selected ? 2 : Grid.line))
             .contentShape(Rectangle())
         }
@@ -211,7 +211,7 @@ struct SetupView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).strokeBorder(Palette.line, lineWidth: Grid.line))
+        .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).strokeBorder(Palette.line, lineWidth: Grid.line))
     }
 
     @ViewBuilder
@@ -228,7 +228,7 @@ struct SetupView: View {
                 .font(.figure(14)).foregroundStyle(Palette.text)
             if let left = ETA.secondsLeft(samples, total: total) {
                 (Text("\(ETA.human(left)) left").font(.ui(15, bold: true)).foregroundColor(Palette.text)
-                    + Text(ETA.rate(samples).map { " · \(ByteText.gb(Int64($0)))/s" } ?? "").font(.ui(15)).foregroundColor(Palette.muted))
+                    + Text(ETA.rate(samples).map { ", \(ByteText.gb(Int64($0)))/s" } ?? "").font(.ui(15)).foregroundColor(Palette.muted))
             } else {
                 Text("Measuring the speed…").font(.ui(15)).foregroundStyle(Palette.muted)
             }
@@ -388,7 +388,7 @@ struct Skeleton: View {
     var body: some View {
         TimelineView(.animation(paused: still)) { tl in
             let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            RoundedRectangle(cornerRadius: Grid.radius).fill(Palette.surface2)
+            RoundedRectangle(cornerRadius: Grid.small).fill(Palette.surface2)
                 .opacity(still ? 1 : 0.55 + 0.45 * (0.5 + 0.5 * cos(2 * .pi * phase)))
         }
         .frame(height: 10)

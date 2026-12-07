@@ -178,7 +178,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                 val planning = engine.info?.state == "planning"
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text((if (planning) "Measuring this phone, then loading" else "Loading the model") + " · $elapsed s", fontSize = 13.sp)
+                    Text((if (planning) "Measuring this phone, then loading" else "Loading the model") + ", $elapsed s", fontSize = 13.sp)
                 }
                 if (planning) PlanProgressCard(engine.planProgress)
             }
@@ -307,7 +307,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isLoaded) Text("This model is loaded. Unload it first.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                    t.files.forEach { f -> Text("${f.name}  ·  ${gbLabel(f.length())}", fontSize = 12.sp) }
+                    t.files.forEach { f -> Text("${f.name}, ${gbLabel(f.length())}", fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -395,7 +395,7 @@ private fun ModelRow(
     LaunchedEffect(followed, r.state) { if (followed) runCatching { bring.bringIntoView() } }
     val edge = if (followed || r.state == RowState.LOADED) tokens.accent else tokens.line
     Column(
-        Modifier.fillMaxWidth().bringIntoViewRequester(bring).background(tokens.surface, Corner).border(1.dp, edge, Corner).padding(12.dp),
+        Modifier.fillMaxWidth().bringIntoViewRequester(bring).background(tokens.surface, SheetCorner).border(1.dp, edge, SheetCorner).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -416,7 +416,7 @@ private fun ModelRow(
                 m?.folder?.ifEmpty { null }?.let { "in $it" },
                 m?.dir?.takeIf { it.isNotEmpty() && it != modelsDir }?.let { "in $it" },
                 e?.added?.takeIf { it }?.let { "added" },
-            ).joinToString(" · "),
+            ).joinToString(", "),
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (m == null && e != null && e.blurb.isNotEmpty()) Text(e.blurb, fontSize = 12.sp)
@@ -459,7 +459,7 @@ private fun CompanionRow(m: LocalModel, onDelete: (() -> Unit)?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Hint(listOfNotNull(FileRole.label(m.role), gbLabel(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(" · "))
+            Hint(listOfNotNull(FileRole.label(m.role), gbLabel(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(", "))
         }
         if (onDelete != null) TextButton(shape = Corner, onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
     }

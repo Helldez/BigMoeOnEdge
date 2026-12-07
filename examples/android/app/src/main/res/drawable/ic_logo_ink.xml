@@ -12,6 +12,6 @@
     <path android:pathData="M12,32L5.5,32" android:strokeColor="#F2F2F4" android:strokeWidth="5" android:strokeLineCap="round" />
     <path android:pathData="M52,32L58.5,32" android:strokeColor="#F2F2F4" android:strokeWidth="5" android:strokeLineCap="round" />
     <path android:pathData="M23.5,14.5h17a9,9 0 0,1 9,9v17a9,9 0 0,1 -9,9h-17a9,9 0 0,1 -9,-9v-17a9,9 0 0,1 9,-9z" android:strokeColor="#F2F2F4" android:strokeWidth="5" />
-    <path android:pathData="M22.2,31.6a5,5 0 1,0 10,0a5,5 0 1,0 -10,0z" android:fillColor="#F2F2F4" />
-    <path android:pathData="M34.7,30.6a3.7,3.7 0 1,0 7.4,0a3.7,3.7 0 1,0 -7.4,0z" android:fillColor="#F2F2F4" />
+    <path android:pathData="M22.2,31a5,5 0 1,0 10,0a5,5 0 1,0 -10,0z" android:fillColor="#F2F2F4" />
+    <path android:pathData="M34.7,31a3.7,3.7 0 1,0 7.4,0a3.7,3.7 0 1,0 -7.4,0z" android:fillColor="#F2F2F4" />
 </vector>

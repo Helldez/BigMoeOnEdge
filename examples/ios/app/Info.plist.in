@@ -38,10 +38,11 @@
     <!-- The faces every word is set in (docs/design.md), bundled from Resources/Fonts. -->
     <key>UIAppFonts</key>
     <array>
-        <string>Inter-Bold.ttf</string>
-        <string>Inter-Regular.ttf</string>
-        <string>Inter-Italic.ttf</string>
-        <string>Inter-SemiBold.ttf</string>
+        <string>Onest-Bold.ttf</string>
+        <string>Onest-ExtraBold.ttf</string>
+        <string>Onest-Regular.ttf</string>
+        <string>Onest-Medium.ttf</string>
+        <string>Onest-SemiBold.ttf</string>
         <string>JetBrainsMono-Regular.ttf</string>
         <string>JetBrainsMono-Bold.ttf</string>
     </array>

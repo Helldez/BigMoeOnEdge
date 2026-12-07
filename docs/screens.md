@@ -26,14 +26,15 @@ dictionary lacks fails its tests.
 ## Layout
 
 - **The sidebar** (on a phone, a drawer behind a menu button in the top bar): the mark and the name;
-  New conversation; a search over conversation titles; the conversations the server holds, each
+  New conversation, the column's one filled button; a search over conversation titles; the way to
+  every other screen, one column, the machine first: Machine, Models, Skills, Tasks, Connect apps,
+  Settings; the conversations the server holds, each
   workspace's together under its folder name, then the plain chats by date (today, yesterday, the
   previous 7 and 30 days, older), each row with its title, when it was last updated, and its state
   (working, needs you, stopped with an error) instead of the time while it is not idle; rename and
-  delete on each row, delete asked twice; an entry for Tasks, over the conversations it starts. At
-  its foot, a card with the loaded model and the engine's state in words (it leads to Models), and
-  the way to Models, Plan, Skills, Settings and Connect apps (Tasks joins them on the folded rail,
-  which has no list). On the desktop it folds to a rail of icons, remembered.
+  delete on each row, delete asked twice. At its foot, the engine card: Moe in the engine's mood
+  ([design.md](design.md), "The mascot"), the loaded model and the engine's state in words (it leads
+  to Models). On the desktop it folds to a rail of icons, remembered.
 - **The screen**, in the middle: the open conversation, or the screen picked in the sidebar, in a
   readable column.
 - **The preview pane**, on the right beside a conversation, for a file the agent produced or
@@ -52,7 +53,7 @@ dictionary lacks fails its tests.
 ## The status line
 
 Present on every screen: what the engine is doing, from `GET /api/info` and the `state` events. On
-the desktop it is the model card at the foot of the sidebar (a dot and the state in words, the
+the desktop it is the engine card at the foot of the sidebar (Moe in the engine's mood and the state in words, the
 model's name, a running download; ready, "private, on this computer"; no figure), with a banner over the screen for what asks for attention: an unreachable server,
 a load under way (with its seconds, the only place a load is announced) or failed, the context
 warning below. On a phone app it is one line over the screen only while there is something to
@@ -185,10 +186,11 @@ conversation with no folder.
   "Thinking…", and while the prompt is read a thin bar in the `seal` colour that fills with the
   engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
   under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
-- **An empty conversation** opens on the mascot, its face the engine's mood, the
-  engine's state in words (with a model ready: "Private: everything stays on this computer."), "What
-  shall we do?", what the conversation can do (a folder, or none), and, once a model can answer,
-  three questions to try, each sent with one click. While a model loads, the line under the
+- **An empty conversation** reads from the left: who answers (Moe in the engine's mood, the
+  model's name and the engine's state in words; with a model ready: "Private: everything stays on
+  this computer."), "What shall we do?" set large, what the conversation can do (a folder, or
+  none), and, once a model can answer, three questions to try as rows of a list, each sent with one
+  click. While a model loads, the line under the
   composer says so.
 - **Earlier conversations.** A UI that kept conversations on the device before the server held them
   sends them to the server once (`POST /api/conversations` with their messages), says how many

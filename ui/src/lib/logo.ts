@@ -103,7 +103,7 @@ export const LOGO = {
     {
       "circle": [
         27.2,
-        31.6,
+        31.0,
         5
       ],
       "fill": "line"
@@ -111,7 +111,7 @@ export const LOGO = {
     {
       "circle": [
         38.4,
-        30.6,
+        31.0,
         3.7
       ],
       "fill": "line"
@@ -200,12 +200,12 @@ export const LOGO = {
         "holes": [
           [
             27.2,
-            31.6,
+            31.0,
             5
           ],
           [
             38.4,
-            30.6,
+            31.0,
             3.7
           ]
         ]

@@ -207,7 +207,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, target: String = "", onLanded:
                     // they set is out of sight, each has its way back, and a reset returns it to its group.
                     if (mine.isNotEmpty()) {
                         val open = openCards[MINE_SECTION] == true
-                        FoldCard("Set by you · ${mine.size}", "", open, onToggle = { openCards = openCards + (MINE_SECTION to !open) }) {
+                        FoldCard("Set by you, ${mine.size}", "", open, onToggle = { openCards = openCards + (MINE_SECTION to !open) }) {
                             mine.forEach { spec ->
                                 ParamRow(
                                     spec, cfg, decisions[spec.key], readOnly = false, landing = landedMine && spec.key == landedOn,
@@ -230,7 +230,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, target: String = "", onLanded:
                     if (advanced.isNotEmpty()) {
                         val advOpen = openCards[ADVANCED_SECTION] == true
                         FoldCard(
-                            "Advanced settings · ${advanced.sumOf { it.params.size }}",
+                            "Advanced settings, ${advanced.sumOf { it.params.size }}",
                             "Everything else the engine lets you set, which the plan usually decides: the devices that run " +
                                 "the prompt and the answer, the cache, the reads, and the experimental and debug options.",
                             advOpen, onToggle = { openCards = openCards + (ADVANCED_SECTION to !advOpen) },
@@ -324,9 +324,9 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
         status = {
             val (text, colour) = when {
                 !share -> "Off" to MaterialTheme.colorScheme.onSurfaceVariant
-                first == null -> "On · not on a network" to warnColor()
-                port == null -> "On · starting" to MaterialTheme.colorScheme.onSurfaceVariant
-                else -> "On · ${LanAddress.address(first, port)}" to MaterialTheme.colorScheme.onSurfaceVariant
+                first == null -> "On, not on a network" to warnColor()
+                port == null -> "On, starting" to MaterialTheme.colorScheme.onSurfaceVariant
+                else -> "On, ${LanAddress.address(first, port)}" to MaterialTheme.colorScheme.onSurfaceVariant
             }
             Text(text, fontSize = 12.sp, color = colour, maxLines = 1)
         },
@@ -555,7 +555,7 @@ private fun ParamRow(
         if (!readOnly && spec.type != "bool" && spec.type != "choice") runCatching { focus.requestFocus() }
     }
     var mod = Modifier.fillMaxWidth().bringIntoViewRequester(bring)
-    if (landing) mod = mod.border(1.dp, tokens.accent, Corner).padding(6.dp)
+    if (landing) mod = mod.border(1.dp, tokens.accent, SmallCorner).padding(6.dp)
     Column(mod, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         when {
             readOnly -> {
@@ -676,7 +676,7 @@ private fun NumberOrTextField(spec: ParamSpec, value: Any?, focus: FocusRequeste
         onSet(v)
     }
     // Below the field: the problem, else what the value means (= off) and what is usual.
-    val hint = error ?: listOfNotNull(spec.specialLabel(value)?.let { "= $it" }, spec.typicalText()).joinToString(" · ").ifEmpty { null }
+    val hint = error ?: listOfNotNull(spec.specialLabel(value)?.let { "= $it" }, spec.typicalText()).joinToString(", ").ifEmpty { null }
     OutlinedTextField(
         value = text,
         onValueChange = { text = it; error = null },

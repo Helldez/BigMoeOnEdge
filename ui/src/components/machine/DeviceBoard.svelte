@@ -1,11 +1,16 @@
 <script lang="ts">
-  // The machine as the plan uses it, drawn left to right the way the bytes travel: the storage that
-  // holds the model's file, the memory the plan fills, and every device that computes, each with
-  // its picture and what it does in this plan. As long as the machine makes it: one plate per
-  // device the plan saw, with no list of devices of its own.
+  // The machine as the plan uses it, drawn the way the bytes travel: the storage that holds the
+  // model's file, a flow in the storage's colour for what it reads (thick while the model streams,
+  // a thin dashed one when it loads once), the memory the plan fills, a flow in the memory's colour
+  // to every device that computes, and from each of them a flow in the compute colour to the one
+  // result: the speed of the last answer. As long as the machine makes it: one part per device the
+  // plan saw, none for a storage or a memory the plan did not report, no result figure before a
+  // measurement. The flows are drawn between the parts' plates wherever the layout put them, so a
+  // narrow window stacks the same parts and the same flows top to bottom.
   import DevicePlate from './DevicePlate.svelte';
   import { formatBytes } from '../../lib/format';
-  import { deviceTone } from '../../lib/plan';
+  import { modelSpan } from '../../lib/machine';
+  import { deviceTone, rateText, speedCheck } from '../../lib/plan';
   import type { PlanAvailable } from '../../lib/types';
   import { t } from '../../lib/text';
 
@@ -14,6 +19,9 @@
   const host = $derived(plan.host);
   const streamed = $derived(plan.regime === 'experts-stream' && !plan.streaming_declined);
   const gbs = $derived(host && host.storage_mibs > 0 ? (host.storage_mibs * 1048576) / 1e9 : 0);
+  const span = $derived(modelSpan(plan));
+  const rows = $derived((plan.memory?.pools?.find((p) => p.name === 'host') ?? plan.memory?.pools?.[0])?.rows.filter((r) => !r.in_turn && r.bytes > 0) ?? []);
+  const held = $derived(rows.reduce((a, r) => a + r.bytes, 0));
   const devices = $derived(
     [...(plan.devices ?? [])].sort((a, b) => Number(b.status === 'used') - Number(a.status === 'used')),
   );
@@ -23,175 +31,349 @@
     return d?.description && d.description !== id ? d.description : id;
   };
   const lanes = $derived(plan.summary?.lanes ?? []);
+  const check = $derived(speedCheck(plan.predicted, plan.measured));
+
+  /** A figure as formatBytes words it, split so the number is set large and the unit small. */
+  const split = (s: string) => {
+    const i = s.lastIndexOf(' ');
+    return i > 0 ? { n: s.slice(0, i), u: s.slice(i + 1) } : { n: s, u: '' };
+  };
+  const heldFig = $derived(split(formatBytes(held)));
+
+  // ── the flows ────────────────────────────────────────────────────────────────────────────────
+  let stage = $state<HTMLElement>();
+  let storageEl = $state<HTMLElement>();
+  let memoryEl = $state<HTMLElement>();
+  let resultEl = $state<HTMLElement>();
+  let deviceEls = $state<(HTMLElement | undefined)[]>([]);
+
+  type Role = 'storage' | 'memory' | 'compute';
+  interface Edge {
+    from: HTMLElement;
+    to: HTMLElement;
+    role: Role;
+    heavy?: boolean;
+    dashed?: boolean;
+    /** A small side step when two flows share a path in the stacked layout. */
+    shift?: number;
+  }
+  interface Drawn {
+    d: string;
+    role: Role;
+    heavy?: boolean;
+    dashed?: boolean;
+  }
+  const edges = $derived.by(() => {
+    const out: Edge[] = [];
+    if (storageEl && memoryEl) out.push({ from: storageEl, to: memoryEl, role: 'storage', heavy: streamed, dashed: !streamed });
+    const used = devices.map((d, i) => ({ d, el: deviceEls[i] })).filter((x) => x.d.status === 'used' && x.el);
+    const source = memoryEl;
+    if (source) for (const u of used) out.push({ from: source, to: u.el!, role: 'memory', shift: -4 });
+    if (resultEl) {
+      for (const u of used) out.push({ from: u.el!, to: resultEl, role: 'compute', shift: 4 });
+      if (!used.length && source) out.push({ from: source, to: resultEl, role: 'memory' });
+    }
+    return out;
+  });
+
+  let drawn = $state<Drawn[]>([]);
+  let label = $state<{ x: number; y: number; stacked: boolean } | null>(null);
+  let box = $state({ w: 0, h: 0 });
+
+  function draw() {
+    if (!stage) return;
+    const s = stage.getBoundingClientRect();
+    box = { w: s.width, h: s.height };
+    const out: Drawn[] = [];
+    label = null;
+    for (const e of edges) {
+      const a = e.from.getBoundingClientRect();
+      const b = e.to.getBoundingClientRect();
+      const side = b.left >= a.right - 1;
+      let d: string;
+      let mid: { x: number; y: number };
+      if (side) {
+        // Side by side: out of the right edge, into the left one, an S between.
+        const x1 = a.right - s.left;
+        const y1 = a.top + a.height / 2 - s.top;
+        const x2 = b.left - s.left;
+        const y2 = b.top + b.height / 2 - s.top;
+        const mx = (x1 + x2) / 2;
+        d = `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`;
+        mid = { x: mx, y: (y1 + y2) / 2 };
+      } else {
+        // Stacked: out of the bottom, into the top.
+        const k = e.shift ?? 0;
+        const x1 = a.left + a.width / 2 - s.left + k;
+        const y1 = a.bottom - s.top;
+        const x2 = b.left + b.width / 2 - s.left + k;
+        const y2 = b.top - s.top;
+        const my = (y1 + y2) / 2;
+        d = `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;
+        mid = { x: Math.max(x1, x2), y: my };
+      }
+      if (e.role === 'storage') label = { ...mid, stacked: !side };
+      out.push({ d, role: e.role, heavy: e.heavy, dashed: e.dashed });
+    }
+    drawn = out;
+  }
+
+  $effect(() => {
+    const els = edges.flatMap((e) => [e.from, e.to]);
+    if (!stage) return;
+    const ro = new ResizeObserver(() => draw());
+    ro.observe(stage);
+    for (const el of new Set(els)) ro.observe(el);
+    draw();
+    return () => ro.disconnect();
+  });
+
+  const flowText = $derived(
+    streamed && span && span.onStorage > 0 ? t('machine.flow.streams', { size: formatBytes(span.onStorage) }) : streamed ? t('machine.flow.stream') : t('machine.flow.load'),
+  );
 </script>
 
-<div class="board">
+<div class="wrap">
+<div class="stage" class:hosted={!!host} bind:this={stage} role="group" aria-label={t('machine.stage')}>
+  <svg class="flows" width={box.w} height={box.h} viewBox="0 0 {box.w || 1} {box.h || 1}" aria-hidden="true">
+    {#each drawn as f, i (i)}
+      <path d={f.d} class="flow {f.role}" class:heavy={f.heavy} class:dashed={f.dashed} />
+    {/each}
+  </svg>
+  {#if host && label && !label.stacked}
+    <span class="flow-label figure" style:left="{label.x}px" style:top="{label.y}px">{flowText}</span>
+  {/if}
+
   {#if host}
-    <div class="stage">
+    <div class="part storage-part">
       <DevicePlate
+        role="storage"
         picture={host.storage_picture}
         name={t('machine.storage')}
-        sub={gbs > 0 ? t('machine.storage.rate', { rate: gbs.toFixed(1) }) : ''}
-        roles={[{ text: t('machine.storage.holds', { size: formatBytes(plan.model_facts?.file_bytes ?? 0) }) }]}
+        figure={gbs > 0 ? gbs.toFixed(1) : ''}
+        unit={gbs > 0 ? t('machine.storage.unit') : ''}
+        sub={t('machine.storage.holds', { size: formatBytes(plan.model_facts?.file_bytes ?? 0) })}
         why={streamed ? t('machine.storage.streams') : t('machine.storage.once')}
-        tone={streamed ? 'ok' : ''}
+        bind:anchor={storageEl}
       />
+      <!-- Stacked, the flow runs down beside the storage's own words: its label follows them. -->
+      {#if label?.stacked}<p class="flow-note figure">{flowText}</p>{/if}
     </div>
-    <div class="flow" aria-hidden="true">
-      <span class="arrow"></span>
-      <span class="flow-text figure">{streamed ? t('machine.flow.stream') : t('machine.flow.load')}</span>
-    </div>
-    <div class="stage">
+    <div class="part memory-part">
       <DevicePlate
+        role="memory"
         picture={host.memory_picture}
         name={t('machine.memory.name', { size: formatBytes(host.memory_total) })}
+        figure={held > 0 ? heldFig.n : ''}
+        unit={held > 0 ? `${heldFig.u} ${t('machine.memory.held')}` : ''}
         sub={t('machine.memory.free', { size: formatBytes(host.holdable) })}
-        roles={(plan.memory?.pools?.[0]?.rows ?? []).filter((r) => !r.in_turn && r.bytes > 0).map((r) => ({ text: `${r.label ?? r.name} ${formatBytes(r.bytes)}` }))}
-        tone="ok"
+        why={rows.map((r) => `${r.label ?? r.name} ${formatBytes(r.bytes)}`).join(', ')}
+        bind:anchor={memoryEl}
       />
     </div>
-    <div class="flow" aria-hidden="true">
-      <span class="arrow"></span>
-      <span class="flow-text figure">{t('machine.flow.compute')}</span>
-    </div>
   {/if}
-  <div class="stage compute" class:many={devices.length > 1}>
-    {#each devices as d (d.name)}
+
+  <div class="part compute-part" class:many={devices.length > 1}>
+    {#each devices as d, i (d.name)}
       <DevicePlate
+        role="compute"
         picture={d.picture}
         name={d.description || d.name}
-        sub={[d.backend && d.backend !== d.description ? d.backend : '', d.own_memory && d.memory_total > 0 ? t('machine.device.own', { size: formatBytes(d.memory_total) }) : '', d.rate_text ?? ''].filter(Boolean).join(' · ')}
+        sub={[d.backend && d.backend !== d.description ? d.backend : '', d.own_memory && d.memory_total > 0 ? t('machine.device.own', { size: formatBytes(d.memory_total) }) : '', d.rate_text ?? ''].filter(Boolean).join(', ')}
         roles={d.badge ? [{ text: d.badge, tone: deviceTone(d) }] : []}
         why={d.why}
         dim={d.status !== 'used'}
-        tone={d.status === 'used' ? 'ok' : ''}
+        bind:anchor={deviceEls[i]}
       />
     {/each}
+    {#if plan.devices_none_text}<p class="muted none">{plan.devices_none_text}</p>{/if}
   </div>
+
+  <div class="part result-part">
+    <span class="end" bind:this={resultEl} aria-hidden="true"></span>
+    <div class="result" aria-live="polite">
+      {#if check.measuredTokS !== null}
+        <p class="big figure">{rateText(check.measuredTokS)}</p>
+        <p class="said">{t('machine.result.measured')}</p>
+        {#if plan.speed_check}
+          <p class="said"><span class="badge {plan.speed_check.tone === 'ok' ? 'ok' : 'warn'}">{plan.speed_check.badge}</span> {plan.speed_check.against}</p>
+        {/if}
+      {:else if check.predictedTokS !== null}
+        <p class="said">{t('machine.result.expected', { rate: rateText(check.predictedTokS) })}</p>
+      {:else}
+        <p class="said">{t('machine.result.none')}</p>
+      {/if}
+    </div>
+  </div>
+</div>
 </div>
 {#if lanes.length}
   <p class="lanes">
     {#each lanes as l (l.phase)}<span><strong>{l.label ?? l.phase}</strong> {l.on.map(named).join(' + ')}</span>{/each}
   </p>
 {/if}
-{#if plan.devices_none_text}<p class="muted none">{plan.devices_none_text}</p>{/if}
 
 <style>
+  .wrap {
+    container-type: inline-size;
+  }
+  .stage {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    grid-template-areas: 'compute result';
+    column-gap: clamp(3rem, 7cqi, 5.5rem);
+    row-gap: var(--s5);
+    align-items: center;
+  }
+  .stage.hosted {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'storage memory compute result';
+  }
+  .flows {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .flow {
+    fill: none;
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+  .flow.storage {
+    stroke: var(--series-1);
+  }
+  .flow.memory {
+    stroke: var(--series-2);
+  }
+  .flow.compute {
+    stroke: var(--series-3);
+  }
+  .flow.heavy {
+    stroke-width: 7;
+  }
+  .flow.dashed {
+    stroke-width: 2;
+    stroke-dasharray: 2 7;
+  }
+  .flow-label {
+    position: absolute;
+    z-index: 2;
+    transform: translate(-50%, -50%);
+    max-width: 7.5rem;
+    padding: 0.125rem var(--s2);
+    border-radius: var(--pill);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.8125rem;
+    font-weight: 550;
+    line-height: 1.3;
+    text-align: center;
+  }
+  .flow-note {
+    margin: var(--s3) 0 0 calc(6.5rem + var(--s4));
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .part {
+    min-width: 0;
+  }
+  .storage-part {
+    grid-area: storage;
+    align-self: start;
+  }
+  .memory-part {
+    grid-area: memory;
+  }
+  .compute-part {
+    grid-area: compute;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s5);
+  }
+  .result-part {
+    grid-area: result;
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+  }
+  /* Where the compute flows meet: a point the size of a line's end. */
+  .end {
+    flex: none;
+    width: 1px;
+    height: 1px;
+    align-self: center;
+  }
+  .result {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s1);
+  }
+  .big {
+    margin: 0;
+    font-size: clamp(3rem, 8cqi, 5rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .said {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    max-width: 22ch;
+    text-wrap: pretty;
+  }
+  .none {
+    margin: 0;
+    font-size: 0.875rem;
+  }
   .lanes {
     display: flex;
     flex-wrap: wrap;
     gap: var(--s2) var(--s5);
-    margin: var(--s3) 0 0;
-    font-size: 0.9rem;
+    margin: var(--s5) 0 0;
+    font-size: 0.875rem;
+    color: var(--muted);
   }
   .lanes strong {
     font-weight: 600;
+    color: var(--text);
     margin-right: 0.35rem;
   }
-  .board {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 4.5rem minmax(0, 1fr) 4.5rem minmax(0, 1.6fr);
-    align-items: stretch;
-    gap: 0;
-  }
-  .stage {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .compute {
-    display: grid;
-    gap: var(--s3);
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .compute.many {
-    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
-  }
-  .flow {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--s2);
-    padding: 0 var(--s1);
-    min-width: 0;
-  }
-  .arrow {
-    position: relative;
-    width: 100%;
-    height: 2px;
-    background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 10px);
-    background-size: 20px 2px;
-    animation: flow 1.2s linear infinite;
-  }
-  .arrow::after {
-    content: '';
-    position: absolute;
-    right: -1px;
-    top: -4px;
-    border: 5px solid transparent;
-    border-left: 7px solid var(--accent);
-    border-right: 0;
-  }
-  @keyframes flow {
-    to {
-      background-position: 20px 0;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .arrow {
-      animation: none;
-    }
-  }
-  .flow-text {
-    font-size: 0.68rem;
-    color: var(--muted);
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    overflow-wrap: anywhere;
-  }
-  .none {
-    margin: var(--s3) 0 0;
-    font-size: 0.9rem;
-  }
-  @media (max-width: 1100px) {
-    .board {
+
+  /* A narrow stage stacks the parts: picture left, words right, the flows down the pictures' edge. */
+  @container (max-width: 46rem) {
+    .stage,
+    .stage.hosted {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'storage' 'memory' 'compute' 'result';
+      row-gap: var(--s6);
     }
-    .flow {
-      flex-direction: row;
-      padding: var(--s2) 0;
-      justify-content: flex-start;
+    .compute-part {
+      gap: var(--s6);
     }
-    .arrow {
-      width: 2px;
-      height: 2rem;
-      flex: none;
-      margin-left: 2rem;
-      background: repeating-linear-gradient(180deg, var(--accent) 0 6px, transparent 6px 10px);
-      background-size: 2px 20px;
+    .part :global(.node) {
+      display: grid;
+      grid-template-columns: 6.5rem minmax(0, 1fr);
+      align-items: start;
+      gap: var(--s4);
     }
-    .arrow::after {
-      right: auto;
-      left: -4px;
-      top: auto;
-      bottom: -2px;
-      border: 5px solid transparent;
-      border-top: 7px solid var(--accent);
-      border-bottom: 0;
+    .result-part {
+      display: grid;
+      grid-template-columns: 6.5rem minmax(0, 1fr);
+      gap: var(--s4);
+      align-items: start;
     }
-    @keyframes flow {
-      to {
-        background-position: 0 20px;
-      }
+    .end {
+      justify-self: center;
+      align-self: start;
     }
-    .flow-text {
-      text-align: left;
-    }
-    .stage:not(.compute) {
-      max-width: 22rem;
+    .said {
+      max-width: none;
     }
   }
 </style>

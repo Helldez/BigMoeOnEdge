@@ -57,7 +57,7 @@ public enum Decide {
         if reused > 0 { metrics += ", \(reused) reused" }
         metrics += ")"
         let kept = o["prefix_state_mib"].double(or: 0)
-        if kept > 0 { metrics += String(format: " · context kept %.0f MiB", kept) }
+        if kept > 0 { metrics += String(format: ", context kept %.0f MiB", kept) }
         return Result(scores: scores, best: o["best"].int(or: -1), metrics: metrics, cancelled: o["cancelled"].bool(or: false))
     }
 }

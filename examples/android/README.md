@@ -258,19 +258,19 @@ them keeps nothing and the phone keeps its copy).
 
 ## The look
 
-One look every UI shares (`docs/design.md`): black and white, with one violet accent for links,
-focus, meters and your own messages; white or dark sheets framed by a hairline, soft corners
-(10 dp, 7 dp on small parts), the top bar and the drawer in the palette's shell, and one primary
-button per screen (Send, Load, Apply plan), in ink. Two palettes, Mist (light) and Ink (dark),
+One look every UI shares (`docs/design.md`): a cool neutral ground with ink as the accent, and
+colour only where it carries meaning, above all the machine's three roles (storage amber, memory
+teal, compute blue); sheets framed by a hairline, 14 dp corners (9 dp on small parts),
+round-ended buttons, and one primary button per screen (Send, Load, Apply plan), in ink. Two palettes, Mist (light) and Ink (dark),
 chosen in Settings, or System, the default, which follows the phone. The colours, the mark, the
 mascot and the fonts come from one source, `design/` at the repository root, through
 `scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in
 `res/font`, their licences in `app/licenses/`, the mark's drawables (`ic_logo` in black for a light
 palette, `ic_logo_ink` in white for a dark one; `ic_launcher_foreground` and the themed icon's
-`ic_launcher_monochrome` on the blue-to-violet gradient of `ic_launcher_background`) and the mascot's faces
+`ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's four moods
 (`drawable-nodpi/mascot_*.png`); edit there, never the generated files. `ui/Theme.kt` maps the
-palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels
-and titles are set in Inter, code, figures and the wordmark in JetBrains Mono, both bundled under
+palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels,
+titles, figures and the wordmark are set in Onest, code and paths in JetBrains Mono, both bundled under
 the SIL Open Font License; the APK carries each font's licence from `app/licenses/`, beside
 `LICENSE` and `THIRD_PARTY_LICENSES`.
 

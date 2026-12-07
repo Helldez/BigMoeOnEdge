@@ -1,9 +1,10 @@
 <script lang="ts">
-  // The plan, read top down: what it decided in one sentence and how that turned out, where the
-  // memory goes, what each device does, then the decisions grouped and the command. One layout for
-  // every machine and the same one on every front-end (docs/screens.md): each block is a list of
-  // whatever the plan holds. The plan itself lives in the server store, which reads it again when
-  // a session opens and when a turn ends, so this page only draws it.
+  // The machine as the plan uses it: the verdict in one sentence beside Measure again and Apply plan,
+  // then the stage (storage, memory, every device, the speed of the last answer, joined by flows
+  // in their role colours), then the plan in detail as tabs: the choices to change, the last runs,
+  // and why the plan is what it is. One layout for every machine (docs/screens.md): each block is a
+  // list of whatever the plan holds. The plan itself lives in the server store, which reads it
+  // again when a session opens and when a turn ends, so this page only draws it.
   import { onMount } from 'svelte';
   import { copyText } from '../lib/clipboard';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
@@ -93,20 +94,79 @@
     }
     setTimeout(() => (diag = diag === 'ok' ? 'idle' : diag), 2000);
   }
+  // The plan in detail, one view at a time: the choices to change, the runs it made, its reasons.
+  const TABS = ['choices', 'runs', 'why'] as const;
+  let tab = $state<(typeof TABS)[number]>('choices');
+  function tabKey(e: KeyboardEvent) {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    tab = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
+    document.getElementById(`mtab-${tab}`)?.focus();
+  }
   const PLANNING_DOC = 'https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/hardware-planning.md';
   import { t, tp } from '../lib/text';
 </script>
 
 <div class="page-col wide">
-<div class="page-head">
-  <h1>{t('machine.title')}</h1>
-  <p>{t('machine.lead')}</p>
-  {#if modelName}
-    <p class="for">{t('plan.for')} <strong title={modelPath}>{modelName}</strong> · <a href={href('models')}>{t('plan.change')}</a></p>
-  {:else}
-    <p class="for muted">{t('plan.noModel')}</p>
+<header class="head">
+  <div class="title">
+    <h1>{t('machine.title')}</h1>
+    <p class="verdict">{avail?.summary?.sentence || t('machine.lead')}</p>
+    {#if modelName}
+      <p class="for">
+        <span>{t('plan.for')} <strong title={modelPath}>{modelName}</strong></span>
+        <a href={href('models')}>{t('plan.change')}</a>
+        {#if avail}
+          {#if loading}
+            <span class="badge">{t('plan.badge.before')}</span>
+          {:else if avail.from_last_load}
+            <span class="badge ok">{t('plan.badge.runs')}</span>
+          {:else if avail.cached}
+            <span class="badge">{t('plan.badge.last')}</span>
+          {/if}
+        {/if}
+      </p>
+    {:else}
+      <p class="for muted">{t('plan.noModel')}</p>
+    {/if}
+  </div>
+  {#if avail}
+    <div class="actions">
+      <button type="button" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measureAgain')}</button>
+      <button type="button" class="primary" onclick={apply} disabled={applying || measuring} title={t('plan.apply.help')}>{t('plan.apply')}</button>
+    </div>
   {/if}
-</div>
+</header>
+
+{#if plan?.available}
+  <label class="auto">
+    <input
+      type="checkbox"
+      class="switch"
+      role="switch"
+      checked={server.config?.auto_plan ?? false}
+      disabled={savingAuto}
+      onchange={(e) => setAuto((e.currentTarget as HTMLInputElement).checked)}
+    />
+    <span><strong>{t('plan.auto')}</strong>{t('plan.auto.help')}</span>
+  </label>
+{/if}
+
+{#if applied}
+  <div class="banner ok applied" role="status">
+    {#if applied.length === 0}
+      <p>{t('plan.applied.none')}</p>
+    {:else}
+      <p>{tp('plan.applied', applied.length)}</p>
+      <ul>
+        {#each applied as c (c.key)}
+          <li><a href={settingHref(c.key)}>{c.label}</a> <span class="muted figure">{c.from}</span> → <span class="figure">{c.to}</span></li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/if}
 
 {#if shownError}
   <div class="banner error" role="alert">
@@ -128,18 +188,6 @@
     <p>{t('plan.unavailable.help')} <a href="#/settings">{t('nav.settings')}</a>.</p>
   </div>
 {:else}
-  <label class="auto">
-    <input
-      type="checkbox"
-      class="switch"
-      role="switch"
-      checked={server.config?.auto_plan ?? false}
-      disabled={savingAuto}
-      onchange={(e) => setAuto((e.currentTarget as HTMLInputElement).checked)}
-    />
-    <span><strong>{t('plan.auto')}</strong>{t('plan.auto.help')}</span>
-  </label>
-
   {#if plan.none}
     <section class="card summary">
       <p class="sentence">{t('plan.notMeasured')}</p>
@@ -152,57 +200,39 @@
     {#if avail.warning}<p class="banner warn" role="status">{avail.warning}</p>{/if}
     {#if loading}<p class="muted" role="status">{t('plan.loading')}</p>{/if}
 
-    <div class="state">
-      {#if loading}
-        <span class="badge">{t('plan.badge.before')}</span>
-      {:else if avail.from_last_load}
-        <span class="badge ok">{t('plan.badge.runs')}</span>
-      {:else if avail.cached}
-        <span class="badge">{t('plan.badge.last')}</span>
-      {/if}
-      <button type="button" class="small-btn" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measureAgain')}</button>
-    </div>
-
-    <h2 class="sec"><span class="num">1</span>{t('machine.sec.why')}</h2>
-    <MachineStory plan={avail} />
-
-    {#if avail.host}
-      <section class="card"><MemoryBand plan={avail} /></section>
-    {/if}
-
-    <h2 class="sec"><span class="num">2</span>{t('machine.sec.hardware')}</h2>
-    <p class="muted sec-lead">{t('machine.sec.hardware.lead')}</p>
     <DeviceBoard plan={avail} />
 
-    <h2 class="sec"><span class="num">3</span>{t('machine.sec.tune')}</h2>
-    <p class="muted sec-lead">{t('machine.sec.tune.lead')}</p>
-    <section class="card">
+    <div class="tabs" role="tablist" aria-label={t('machine.tabs')}>
+      {#each TABS as k (k)}
+        <button
+          type="button"
+          role="tab"
+          id="mtab-{k}"
+          aria-selected={tab === k}
+          aria-controls="mpanel-{k}"
+          tabindex={tab === k ? 0 : -1}
+          onclick={() => (tab = k)}
+          onkeydown={tabKey}>{t(`machine.tab.${k}`)}</button
+        >
+      {/each}
+    </div>
+
+    <section class="panel" role="tabpanel" id="mpanel-choices" aria-labelledby="mtab-choices" hidden={tab !== 'choices'}>
       <DecisionWizard plan={avail} />
-      <div class="apply">
-        <button type="button" onclick={apply} disabled={applying || measuring}>{t('plan.apply')}</button>
-        <span class="muted">{t('plan.apply.help')}</span>
-      </div>
-      {#if applied}
-        <div class="applied" role="status">
-          {#if applied.length === 0}
-            <p class="ok-text">{t('plan.applied.none')}</p>
-          {:else}
-            <p class="ok-text">{tp('plan.applied', applied.length)}</p>
-            <ul>
-              {#each applied as c (c.key)}
-                <li><a href={settingHref(c.key)}>{c.label}</a> <span class="muted figure">{c.from}</span> → <span class="figure">{c.to}</span></li>
-              {/each}
-            </ul>
-          {/if}
-        </div>
-      {/if}
+      <p class="muted foot">{t('plan.apply')}: {t('plan.apply.help')}</p>
       {#if server.config?.reload_required && server.ready}
-        <p class="muted">{t('plan.applied.reload')} <a href="#/settings">{t('nav.settings')}</a>.</p>
+        <p class="muted foot">{t('plan.applied.reload')} <a href="#/settings">{t('nav.settings')}</a>.</p>
       {/if}
     </section>
-
-    <h2 class="sec"><span class="num">4</span>{t('machine.sec.runs')}</h2>
-    <section class="card"><RecentRuns /></section>
+    <section class="panel" role="tabpanel" id="mpanel-runs" aria-labelledby="mtab-runs" hidden={tab !== 'runs'}>
+      <RecentRuns />
+    </section>
+    <section class="panel why" role="tabpanel" id="mpanel-why" aria-labelledby="mtab-why" hidden={tab !== 'why'}>
+      <MachineStory plan={avail} />
+      {#if avail.host}
+        <div class="card band"><MemoryBand plan={avail} /></div>
+      {/if}
+    </section>
 
     <details class="dev">
       <summary>{t('machine.dev')}</summary>
@@ -241,36 +271,105 @@
   .wide {
     max-width: 78rem;
   }
-  .state {
+  .head {
     display: flex;
-    align-items: center;
-    gap: var(--s3);
-    margin-bottom: var(--s2);
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--s3) var(--s5);
+    flex-wrap: wrap;
+    margin-bottom: var(--s4);
   }
-  .small-btn {
-    font-size: 0.85rem;
-    margin-left: auto;
+  .title {
+    flex: 1 1 28rem;
+    min-width: 0;
   }
-  .sec {
-    display: flex;
-    align-items: center;
-    gap: var(--s3);
-    margin: var(--s6) 0 var(--s3);
+  .title h1 {
+    margin: 0;
   }
-  .sec .num {
-    display: inline-grid;
-    place-items: center;
-    width: 1.6rem;
-    height: 1.6rem;
-    border-radius: 50%;
-    background: var(--accent);
-    color: #fff;
-    font-size: 0.85rem;
-    font-family: var(--font-mono, monospace);
-  }
-  .sec-lead {
-    margin: calc(-1 * var(--s2)) 0 var(--s4);
+  .verdict {
+    margin: var(--s1) 0 0;
+    font-size: 1.0625rem;
+    color: var(--muted);
     max-width: 60ch;
+    text-wrap: pretty;
+  }
+  .for {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s1) var(--s3);
+    margin: var(--s2) 0 0;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+  .actions {
+    display: flex;
+    gap: var(--s2);
+    flex-wrap: wrap;
+  }
+  .auto {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-start;
+    margin: 0 0 var(--s5);
+    font-size: 0.9375rem;
+  }
+  .auto input {
+    margin-top: 0.125rem;
+  }
+  .applied {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .applied p {
+    margin: 0;
+  }
+  .applied ul {
+    margin: 0.3rem 0 0;
+    padding-left: 1.2rem;
+  }
+  .tabs {
+    display: flex;
+    gap: var(--s1);
+    margin: var(--s6) 0 0;
+    border-bottom: var(--edge) solid var(--line);
+    overflow-x: auto;
+  }
+  .tabs button {
+    border: none;
+    border-radius: 0;
+    background: none;
+    min-height: 2.75rem;
+    padding: 0 var(--s3);
+    color: var(--muted);
+    font-weight: 550;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  .tabs button:hover:not(:disabled) {
+    background: none;
+    color: var(--text);
+  }
+  .tabs button[aria-selected='true'] {
+    color: var(--text);
+    border-bottom-color: var(--text);
+  }
+  .panel {
+    padding-top: var(--s2);
+  }
+  .panel.why {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s4);
+    padding-top: var(--s4);
+  }
+  /* A panel not shown stays mounted (an open change keeps its draft) but takes no room. */
+  .panel[hidden] {
+    display: none;
+  }
+  .foot {
+    margin: var(--s3) 0 0;
+    font-size: 0.875rem;
   }
   .dev {
     margin-top: var(--s6);
@@ -278,22 +377,6 @@
   .dev summary {
     cursor: pointer;
     color: var(--muted);
-  }
-  :global(.page-col.wide) section.card {
-    margin-top: var(--s3);
-  }
-  .for {
-    margin: var(--s2) 0 0;
-    overflow-wrap: anywhere;
-  }
-  .auto {
-    display: flex;
-    gap: 0.6rem;
-    align-items: flex-start;
-    margin-bottom: 1rem;
-  }
-  .auto input {
-    margin-top: 0.125rem;
   }
   .skel {
     display: flex;
@@ -322,13 +405,6 @@
   .doc {
     font-size: 0.9rem;
   }
-  .applied ul {
-    margin: 0.3rem 0 0;
-    padding-left: 1.2rem;
-  }
-  .applied p {
-    margin: 0;
-  }
   .diag {
     margin-top: 0.75rem;
   }
@@ -354,5 +430,14 @@
   .ok-text {
     color: var(--ok);
     margin: 0;
+  }
+  @media (max-width: 640px) {
+    .actions {
+      width: 100%;
+    }
+    .actions button {
+      flex: 1;
+      min-height: 2.75rem;
+    }
   }
 </style>

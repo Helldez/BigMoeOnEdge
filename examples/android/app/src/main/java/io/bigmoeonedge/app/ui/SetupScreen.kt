@@ -255,7 +255,7 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
                             if (left != null) {
                                 Row {
                                     Text("${Eta.humanDuration(left)} left", fontWeight = FontWeight.Bold)
-                                    speed?.takeIf { it > 0 }?.let { Text(" · ${rateLabel(it)}/s", color = tokens.muted) }
+                                    speed?.takeIf { it > 0 }?.let { Text(", ${rateLabel(it)}/s", color = tokens.muted) }
                                 }
                             } else {
                                 Text("Measuring the speed…", color = tokens.muted)
@@ -302,18 +302,11 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
     }
 }
 
-/** The mark over the seal's gold hairline, the promise, and the facts the engine knows about the phone. */
+/** Moe in the engine's mood, the promise, and the facts the engine knows about the phone. */
 @Composable
 private fun Head(ramMib: Long, threads: Int, gpus: List<String>) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // No sheet around the mark: its frame is its own. The hairline is as wide as the mark.
-        Column(Modifier.width(IntrinsicSize.Min), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                painterResource(logoRes), contentDescription = null, tint = Color.Unspecified,
-                modifier = Modifier.padding(bottom = 12.dp).size(64.dp),
-            )
-            Box(Modifier.fillMaxWidth().height(1.dp).background(tokens.seal))
-        }
+        StatusLogo(rememberConversationStatus().mood, 40.dp)
         Spacer(Modifier.height(4.dp))
         Text("A private AI on this phone", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(
@@ -325,7 +318,7 @@ private fun Head(ramMib: Long, threads: Int, gpus: List<String>) {
             if (threads > 0) add("$threads processor threads")
             addAll(gpus)
         }
-        if (facts.isNotEmpty()) Text(facts.joinToString(" · "), fontSize = 13.sp, color = tokens.muted, textAlign = TextAlign.Center)
+        if (facts.isNotEmpty()) Text(facts.joinToString(", "), fontSize = 13.sp, color = tokens.muted, textAlign = TextAlign.Center)
     }
 }
 
@@ -367,9 +360,9 @@ private fun SheetHeading(text: String) {
 private fun ChoiceCard(title: String, size: String, checked: CheckState.Done?, selected: Boolean, onClick: () -> Unit) {
     Surface(
         color = if (selected) tokens.accentTint else tokens.surface,
-        shape = Corner,
+        shape = SheetCorner,
         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) tokens.accent else tokens.line),
-        modifier = Modifier.fillMaxWidth().clip(Corner)
+        modifier = Modifier.fillMaxWidth().clip(SheetCorner)
             .semantics { this.selected = selected }
             .clickable(role = Role.RadioButton, onClick = onClick),
     ) {
@@ -385,7 +378,7 @@ private fun ChoiceCard(title: String, size: String, checked: CheckState.Done?, s
 @Composable
 private fun CheckPanel(title: String, check: CheckState?) {
     var how by remember(title) { mutableStateOf(false) }
-    Surface(color = tokens.surface, shape = Corner, border = BorderStroke(1.dp, tokens.line), modifier = Modifier.fillMaxWidth()) {
+    Surface(color = tokens.surface, shape = SheetCorner, border = BorderStroke(1.dp, tokens.line), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             when (check) {
                 null, CheckState.Pending -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -104,6 +104,16 @@
         : `The server's default: ${displayValue(spec.default)}`,
   );
 
+  // A small set of short choices reads as a segmented control; a longer or wordier one is a menu.
+  let fewChoices = $derived(
+    spec.type === 'choice' && !!spec.choices && spec.choices.length <= 3 && spec.choices.every((c) => c.label.length <= 14),
+  );
+  // The row is a sentence with its control at the end; a control that needs the width (a list of
+  // devices to tick, a path) goes under the words instead. A switch or a choice stays at the end
+  // even on a phone.
+  let blockControl = $derived((automatic && !!spec.multiple) || (!readOnly && (spec.type === 'path' || spec.type === 'text')));
+  let inlineControl = $derived(!readOnly && (spec.type === 'bool' || fewChoices));
+
   function commit(raw: string | boolean) {
     const r = coerceInput(spec, raw);
     if (!r.ok) {
@@ -136,140 +146,149 @@
   {/if}
 {/snippet}
 
-<div class="field" class:modified>
-  <div class="head">
-    {#if readOnly}
-      <span class="label">{spec.label}</span>
-    {:else if spec.type === 'bool'}
-      <label class="toggle">
-        <input
-          id={id}
-          type="checkbox"
-          class="switch"
-          role="switch"
-          checked={value === true}
-          onchange={(e) => commit(e.currentTarget.checked)}
-        />
+<div class="field" class:modified class:block={blockControl} class:inline={inlineControl}>
+  <div class="what">
+    <div class="head">
+      {#if readOnly}
         <span class="label">{spec.label}</span>
-      </label>
-    {:else}
-      <label class="label" for={id}>{spec.label}</label>
+      {:else}
+        <label class="label" for={id}>{spec.label}</label>
+      {/if}
+      {#if (showLevel && (spec.level === 'experimental' || spec.level === 'debug')) || spec.lossy || spec.scope === 'request' || needsReload || !readOnly}
+        <span class="badges">
+          {#if showLevel && (spec.level === 'experimental' || spec.level === 'debug')}
+            <span class="badge warn" title={t(`param.level.${spec.level}.title`)}>{t(`param.level.${spec.level}`)}</span>
+          {/if}
+          {#if spec.lossy}<span class="badge warn" title={t('param.lossy.title')}>{t('param.lossy')}</span>{/if}
+          {#if spec.scope === 'request'}<span class="badge info" title={t('param.request.title')}>{t('param.request')}</span>{/if}
+          {#if needsReload}<span class="badge warn" title={t('param.reload.title')}>{t('param.reload')}</span>{/if}
+          {#if !readOnly}
+            <span class="badge source {source}" title={sourceTitle}>{t(`param.source.${source === 'you' || source === 'plan' ? source : 'default'}`)}</span>
+          {/if}
+        </span>
+      {/if}
+    </div>
+    {#if help.lead}
+      <p class="lead muted">{help.lead}</p>
     {/if}
-    <span class="badges">
-      {#if showLevel && (spec.level === 'experimental' || spec.level === 'debug')}
-        <span class="badge warn" title={t(`param.level.${spec.level}.title`)}>{t(`param.level.${spec.level}`)}</span>
-      {/if}
-      {#if spec.lossy}<span class="badge warn" title={t('param.lossy.title')}>{t('param.lossy')}</span>{/if}
-      {#if spec.scope === 'request'}<span class="badge info" title={t('param.request.title')}>{t('param.request')}</span>{/if}
-      {#if needsReload}<span class="badge warn" title={t('param.reload.title')}>{t('param.reload')}</span>{/if}
-      {#if !readOnly}
-        <span class="badge source {source}" title={sourceTitle}>{t(`param.source.${source === 'you' || source === 'plan' ? source : 'default'}`)}</span>
-      {/if}
-    </span>
+    {#if !readOnly && (named || usually || userSet)}
+      <p class="meta">
+        {#if named}<span class="named">= {named}</span>{/if}
+        {#if usually}<span class="muted">{usually}</span>{/if}
+        {@render undo()}
+      </p>
+    {/if}
+    {#if localError || rejected}
+      <p class="err" role="alert">{localError || rejected}</p>
+    {/if}
   </div>
 
-  {#if readOnly}
-    <div class="control">
+  <div class="control">
+    {#if readOnly}
       <output id={id} class="readonly figure" tabindex="-1">{displayValue(value) || t('param.none')}</output>
-    </div>
-  {:else if spec.type !== 'bool'}
-    <div class="control">
-      {#if automatic && spec.multiple && spec.choices}
-        <fieldset class="ticks" id={id}>
-          <legend class="visually-hidden">{spec.label}</legend>
-          <label class="tick">
-            <input type="checkbox" checked={!userSet} onchange={(e) => tickAutomatic(e.currentTarget.checked)} />
-            {automaticText}
-          </label>
-          {#each spec.choices as c (c.value)}
-            {@const on = choiceValues(c).some((v) => ticked.includes(v))}
-            <div class="tickrow">
-              <label class="tick" class:off={!userSet}>
-                <input type="checkbox" checked={on} disabled={!userSet} onchange={(e) => tick(c, e.currentTarget.checked)} />
-                {c.label}
-              </label>
-              {#if c.verdict?.badge}<span class="badge warn" title={c.verdict.why}>{c.verdict.badge}</span>{/if}
-              {#if c.backends && c.backends.length > 1 && on && userSet}
-                <Segmented
-                  options={c.backends}
-                  value={backendOf(c, ticked)}
-                  label={c.label}
-                  onchange={(v) => settings.set(spec.key, multiValue(spec, withBackend(spec, ticked, c, v)))}
-                />
-              {/if}
-            </div>
-            {#if c.verdict?.why}<p class="muted verdict">{c.verdict.why}</p>{/if}
-          {/each}
-          {#if userSet && ticked.length === 0 && spec.empty_label}<span class="muted">{spec.empty_label}</span>{/if}
-        </fieldset>
-      {:else if automatic && spec.choices}
-        <select id={id} value={userSet ? (chosen?.value ?? String(value)) : automaticSelection(false, value)} onchange={(e) => choose(e.currentTarget.value)}>
-          <option value={AUTOMATIC}>{automaticText}</option>
-          {#if userSet && value !== undefined && !chosen}
-            <option value={String(value)}>{displayValue(value)}</option>
-          {/if}
-          {#each spec.choices as c (c.value)}
-            <option value={c.value}>{optionText(c)}</option>
-          {/each}
-        </select>
-        {#if userSet && chosen?.backends && chosen.backends.length > 1}
-          <Segmented
-            options={chosen.backends}
-            value={backendOf(chosen, [String(value)])}
-            label={chosen.label}
-            onchange={(v) => settings.set(spec.key, v)}
-          />
+    {:else if spec.type === 'bool'}
+      <input
+        id={id}
+        type="checkbox"
+        class="switch"
+        role="switch"
+        checked={value === true}
+        onchange={(e) => commit(e.currentTarget.checked)}
+      />
+    {:else if automatic && spec.multiple && spec.choices}
+      <fieldset class="ticks" id={id}>
+        <legend class="visually-hidden">{spec.label}</legend>
+        <label class="tick">
+          <input type="checkbox" checked={!userSet} onchange={(e) => tickAutomatic(e.currentTarget.checked)} />
+          {automaticText}
+        </label>
+        {#each spec.choices as c (c.value)}
+          {@const on = choiceValues(c).some((v) => ticked.includes(v))}
+          <div class="tickrow">
+            <label class="tick" class:off={!userSet}>
+              <input type="checkbox" checked={on} disabled={!userSet} onchange={(e) => tick(c, e.currentTarget.checked)} />
+              {c.label}
+            </label>
+            {#if c.verdict?.badge}<span class="badge warn" title={c.verdict.why}>{c.verdict.badge}</span>{/if}
+            {#if c.backends && c.backends.length > 1 && on && userSet}
+              <Segmented
+                options={c.backends}
+                value={backendOf(c, ticked)}
+                label={c.label}
+                onchange={(v) => settings.set(spec.key, multiValue(spec, withBackend(spec, ticked, c, v)))}
+              />
+            {/if}
+          </div>
+          {#if c.verdict?.why}<p class="muted verdict">{c.verdict.why}</p>{/if}
+        {/each}
+        {#if userSet && ticked.length === 0 && spec.empty_label}<span class="muted">{spec.empty_label}</span>{/if}
+      </fieldset>
+    {:else if automatic && spec.choices}
+      <select id={id} value={userSet ? (chosen?.value ?? String(value)) : automaticSelection(false, value)} onchange={(e) => choose(e.currentTarget.value)}>
+        <option value={AUTOMATIC}>{automaticText}</option>
+        {#if userSet && value !== undefined && !chosen}
+          <option value={String(value)}>{displayValue(value)}</option>
         {/if}
-        {#if userSet && chosen?.verdict?.why}<p class="muted verdict">{chosen.verdict.why}</p>{/if}
-      {:else if spec.type === 'choice' && spec.choices}
-        <select id={id} value={displayValue(value)} onchange={(e) => commit(e.currentTarget.value)}>
-          {#each spec.choices as c (c.value)}
-            <option value={c.value}>{c.label}</option>
-          {/each}
-        </select>
-      {:else if numeric && !spec.accepts_auto}
-        <input
-          id={id}
-          type="number"
-          min={spec.min}
-          max={spec.max}
-          step={spec.type === 'int' ? 1 : 'any'}
-          value={draft}
-          oninput={onText}
-          onfocus={() => (focused = true)}
-          onblur={onBlur}
+        {#each spec.choices as c (c.value)}
+          <option value={c.value}>{optionText(c)}</option>
+        {/each}
+      </select>
+      {#if userSet && chosen?.backends && chosen.backends.length > 1}
+        <Segmented
+          options={chosen.backends}
+          value={backendOf(chosen, [String(value)])}
+          label={chosen.label}
+          onchange={(v) => settings.set(spec.key, v)}
         />
-      {:else}
-        <input
-          id={id}
-          type="text"
-          inputmode={numeric ? 'decimal' : undefined}
-          placeholder={numeric ? t('param.numberOrAuto') : ''}
-          value={draft}
-          oninput={onText}
-          onfocus={() => (focused = true)}
-          onblur={onBlur}
-          class:wide={spec.type === 'path' || spec.type === 'text'}
-        />
-        {#if numeric && spec.accepts_auto && draft.trim().toLowerCase() !== 'auto'}
-          <button type="button" onclick={() => { draft = 'auto'; commit('auto'); settings.flush(); }}>{t('param.auto')}</button>
-        {/if}
       {/if}
-      {#if spec.unit && numeric}<span class="muted unit">{spec.unit}</span>{/if}
-      {#if named}<span class="named">= {named}</span>{/if}
-      {#if usually}<span class="muted range">{usually}</span>{/if}
-      {@render undo()}
-    </div>
-  {:else if userSet}
-    <div class="control">{@render undo()}</div>
-  {/if}
+      {#if userSet && chosen?.verdict?.why}<p class="muted verdict">{chosen.verdict.why}</p>{/if}
+    {:else if spec.type === 'choice' && spec.choices && fewChoices}
+      <Segmented
+        {id}
+        options={spec.choices.map((c) => ({ value: c.value, label: c.label }))}
+        value={displayValue(value)}
+        label={spec.label}
+        onchange={(v) => commit(v)}
+      />
+    {:else if spec.type === 'choice' && spec.choices}
+      <select id={id} value={displayValue(value)} onchange={(e) => commit(e.currentTarget.value)}>
+        {#each spec.choices as c (c.value)}
+          <option value={c.value}>{c.label}</option>
+        {/each}
+      </select>
+    {:else if numeric && !spec.accepts_auto}
+      <input
+        id={id}
+        type="number"
+        class="figure"
+        min={spec.min}
+        max={spec.max}
+        step={spec.type === 'int' ? 1 : 'any'}
+        value={draft}
+        oninput={onText}
+        onfocus={() => (focused = true)}
+        onblur={onBlur}
+      />
+    {:else}
+      <input
+        id={id}
+        type="text"
+        inputmode={numeric ? 'decimal' : undefined}
+        placeholder={numeric ? t('param.numberOrAuto') : ''}
+        value={draft}
+        oninput={onText}
+        onfocus={() => (focused = true)}
+        onblur={onBlur}
+        class:figure={numeric}
+        class:wide={spec.type === 'path' || spec.type === 'text'}
+      />
+      {#if numeric && spec.accepts_auto && draft.trim().toLowerCase() !== 'auto'}
+        <button type="button" onclick={() => { draft = 'auto'; commit('auto'); settings.flush(); }}>{t('param.auto')}</button>
+      {/if}
+    {/if}
+    {#if !readOnly && spec.unit && numeric}<span class="muted unit">{spec.unit}</span>{/if}
+  </div>
 
-  {#if localError || rejected}
-    <p class="err" role="alert">{localError || rejected}</p>
-  {/if}
-  {#if help.lead}
-    <p class="lead muted">{help.lead}</p>
-  {/if}
   <details class="help">
     <summary>{t('param.more')} <span class="visually-hidden">{t('param.more.about', { label: spec.label })}</span></summary>
     {#if help.rest}<p>{help.rest}</p>{/if}
@@ -282,46 +301,110 @@
 </div>
 
 <style>
+  /* A setting is a sentence: its name and one line of help on the left, its control at the end. */
   .field {
-    padding: 0.65rem 0;
-    border-bottom: 1px solid var(--line);
-    border-left: 2px solid transparent;
-    padding-left: var(--s3);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--s2) var(--s5);
+    padding: var(--s4) 0;
+    border-bottom: var(--edge) solid var(--line);
   }
-  .field.modified {
-    border-left-color: var(--accent);
+  .field:last-child {
+    border-bottom: none;
+  }
+  .what {
+    min-width: 0;
   }
   .head {
     display: flex;
     align-items: center;
-    gap: 0.5rem 0.75rem;
+    gap: var(--s1) var(--s2);
     flex-wrap: wrap;
   }
   .label {
     font-weight: 600;
+    font-size: 0.9375rem;
+    cursor: default;
   }
-  .toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
+  label.label {
     cursor: pointer;
   }
   .badges {
     display: inline-flex;
-    gap: 0.3rem;
+    gap: var(--s1);
     flex-wrap: wrap;
+  }
+  .lead {
+    margin: 2px 0 0;
+    font-size: 0.8125rem;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--s1) var(--s3);
+    margin: var(--s1) 0 0;
+    font-size: 0.8125rem;
+  }
+  .named {
+    font-weight: 600;
+  }
+  .err {
+    color: var(--err);
+    font-size: 0.8125rem;
+    margin: var(--s1) 0 0;
+  }
+  /* The rest of the help comes after the control, so on a phone the field sits under its words. */
+  .help {
+    grid-column: 1;
+    margin-top: calc(-1 * var(--s1));
+    font-size: 0.8125rem;
+  }
+  .help summary {
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .help p {
+    margin: var(--s1) 0;
+    white-space: pre-line;
+  }
+  .flag {
+    font-size: 0.8125rem;
   }
   .control {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    justify-content: flex-end;
+    gap: var(--s2);
     flex-wrap: wrap;
-    margin-top: 0.35rem;
+    max-width: 24rem;
+    min-height: 2.25rem;
+  }
+  .control select {
+    max-width: 20rem;
+  }
+  .control input[type='number'],
+  .control input[type='text'] {
+    width: 9rem;
+  }
+  .control input.wide {
+    width: 100%;
+    max-width: 40rem;
+  }
+  .unit {
+    font-size: 0.8125rem;
+  }
+  /* A control that needs the width sits under the words, from the left. */
+  .field.block .control {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    max-width: none;
   }
   .ticks {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: var(--s1);
     border: 0;
     margin: 0;
     padding: 0;
@@ -329,62 +412,22 @@
   .tick {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: var(--s2);
     cursor: pointer;
   }
   .tickrow {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--s2);
     flex-wrap: wrap;
   }
   .verdict {
-    margin: 0 0 0.2rem 1.6rem;
-    font-size: 0.8rem;
+    margin: 0 0 var(--s1) 1.6rem;
+    font-size: 0.8125rem;
   }
   .tick.off {
     opacity: 0.6;
     cursor: default;
-  }
-  .control input[type='number'],
-  .control input[type='text'] {
-    width: 12rem;
-  }
-  .control input.wide {
-    width: 100%;
-    max-width: 40rem;
-  }
-  .range,
-  .unit {
-    font-size: 0.8rem;
-  }
-  .named {
-    font-size: 0.85rem;
-    font-weight: 600;
-  }
-  .lead {
-    margin: 0.3rem 0 0;
-    font-size: 0.85rem;
-  }
-  .err {
-    color: var(--err);
-    font-size: 0.85rem;
-    margin: 0.3rem 0 0;
-  }
-  .help {
-    margin-top: 0.3rem;
-    font-size: 0.85rem;
-  }
-  .help summary {
-    cursor: pointer;
-    color: var(--muted);
-  }
-  .help p {
-    margin: 0.3rem 0;
-    white-space: pre-line;
-  }
-  .flag {
-    font-size: 0.8rem;
   }
   .badge.source.you,
   .badge.source.plan {
@@ -394,5 +437,18 @@
   }
   .readonly {
     overflow-wrap: anywhere;
+    text-align: right;
+  }
+  /* A phone: a field, a menu or a number goes under the words; a switch or a short choice keeps the
+     end of the row. */
+  @media (max-width: 640px) {
+    .field:not(.inline) .control {
+      grid-column: 1 / -1;
+      justify-content: flex-start;
+      max-width: none;
+    }
+    .control select {
+      max-width: 100%;
+    }
   }
 </style>

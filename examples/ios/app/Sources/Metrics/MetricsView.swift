@@ -99,7 +99,7 @@ struct LiveCard: View {
                         if !t.finished {
                             Figure(value: t.cacheHitPct < 0 ? "no cache" : "\(Int(t.cacheHitPct.rounded()))%",
                                    label: "Found in memory. Now, of the parts each token needs"
-                                       + (t.cacheBudgetMiB > 0 ? " · cache \(ByteText.mib(t.cacheBudgetMiB))" : ""))
+                                       + (t.cacheBudgetMiB > 0 ? ", cache \(ByteText.mib(t.cacheBudgetMiB))" : ""))
                         }
                         Figure(value: b.cpuBusyPct >= 0 ? String(format: "%.0f%%", b.cpuBusyPct) : "–", label: "CPU busy")
                         Figure(value: b.faultsPerToken >= 0 ? String(format: "%.1f", b.faultsPerToken) : "–", label: "faults / token")
@@ -183,12 +183,12 @@ struct TimeSplit: View {
             }
             .frame(height: 12)
             .background(Palette.surface2)
-            .clipShape(RoundedRectangle(cornerRadius: Grid.radius))
+            .clipShape(RoundedRectangle(cornerRadius: 2))
             .accessibilityElement()
             .accessibilityLabel(shares.map { "\(Self.name($0.key)) \($0.pct)%" }.joined(separator: ", "))
             ForEach(shares, id: \.key) { s in
                 HStack(spacing: Grid.s) {
-                    RoundedRectangle(cornerRadius: Grid.radius).fill(Self.colour(s.key)).frame(width: 12, height: 12)
+                    RoundedRectangle(cornerRadius: 3).fill(Self.colour(s.key)).frame(width: 12, height: 12)
                     Text(Self.name(s.key)).font(.ui(14)).foregroundStyle(Palette.text)
                     Text("\(s.pct)%").font(.figure(14)).foregroundStyle(Palette.muted)
                 }
@@ -304,7 +304,7 @@ struct RecordView: View {
             ForEach(Array(f.summaries.enumerated()), id: \.offset) { i, s in
                 Text(["turn \(s["turn"] ?? "\(i + 1)")", s["tok/s"].map { "\($0) tok/s" }, s["tokens"].map { "\($0) tok" },
                       s["prefill_s"].map { "prefill \($0) s" }, s["cache_hit_pct"].map { "cache \($0)%" },
-                      s["cancelled"] != nil ? "stopped" : nil].compactMap { $0 }.joined(separator: " · "))
+                      s["cancelled"] != nil ? "stopped" : nil].compactMap { $0 }.joined(separator: ", "))
                     .font(.ui(13)).foregroundStyle(Palette.text)
             }
         }

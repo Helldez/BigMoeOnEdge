@@ -140,7 +140,7 @@ private struct CodeBlockView: View {
                     .padding(12)
             }
         }
-        .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.codeBg))
-        .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).stroke(Palette.line, lineWidth: Grid.line))
+        .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(Palette.codeBg))
+        .overlay(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).stroke(Palette.line, lineWidth: Grid.line))
     }
 }

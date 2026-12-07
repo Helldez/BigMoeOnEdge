@@ -55,6 +55,6 @@ export function decideMetrics(r: DecideResult): string {
   let s = `prefill ${r.prefill_s.toFixed(1)}s (${r.n_prefilled} tok`;
   if (r.n_reused > 0) s += `, ${r.n_reused} reused`;
   s += ')';
-  if (r.prefix_state_mib > 0) s += ` · context kept ${Math.round(r.prefix_state_mib)} MiB`;
+  if (r.prefix_state_mib > 0) s += `, context kept ${Math.round(r.prefix_state_mib)} MiB`;
   return s;
 }

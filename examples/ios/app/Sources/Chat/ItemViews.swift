@@ -42,7 +42,7 @@ struct UserMessageView: View {
                         .tint(Palette.onBubble)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: Grid.control).fill(Palette.bubble))
+                        .background(RoundedRectangle(cornerRadius: Grid.radius).fill(Palette.bubble))
                 }
             }
             .contextMenu {
@@ -223,6 +223,6 @@ struct NoticeRow: View {
         .foregroundStyle(color)
         .padding(.horizontal, 12).padding(.vertical, Grid.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.tint(color)))
+        .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(Palette.tint(color)))
     }
 }

@@ -14,12 +14,14 @@ struct Face {
 
 enum Faces {
     static let all: [Face] = [
-        Face(role: .display, name: "Inter-Bold", weight: 700, italic: false),
-        Face(role: .text, name: "Inter-Regular", weight: 400, italic: false),
-        Face(role: .text, name: "Inter-Italic", weight: 400, italic: true),
-        Face(role: .text, name: "Inter-SemiBold", weight: 600, italic: false),
-        Face(role: .text, name: "Inter-Bold", weight: 700, italic: false),
-        Face(role: .caps, name: "Inter-SemiBold", weight: 600, italic: false),
+        Face(role: .display, name: "Onest-Bold", weight: 700, italic: false),
+        Face(role: .display, name: "Onest-ExtraBold", weight: 800, italic: false),
+        Face(role: .text, name: "Onest-Regular", weight: 400, italic: false),
+        Face(role: .text, name: "Onest-Medium", weight: 500, italic: false),
+        Face(role: .text, name: "Onest-SemiBold", weight: 600, italic: false),
+        Face(role: .text, name: "Onest-Bold", weight: 700, italic: false),
+        Face(role: .caps, name: "Onest-Medium", weight: 500, italic: false),
+        Face(role: .caps, name: "Onest-SemiBold", weight: 600, italic: false),
         Face(role: .mono, name: "JetBrainsMono-Regular", weight: 400, italic: false),
         Face(role: .mono, name: "JetBrainsMono-Bold", weight: 700, italic: false)
     ]

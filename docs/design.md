@@ -1,12 +1,18 @@
 # The visual language
 
 One look for every UI of this project, native in each toolkit. [screens.md](screens.md) says what
-each UI shows; this page says how it looks. It is quiet on purpose: black and white, one violet
-accent, white or dark sheets with hairline edges and soft corners, Inter for words. Two things
-carry the character: the mark, a chip drawn in one stroke with two uneven eyes
-(`docs/assets/logo/icon.svg`), and the mascot, the same chip as a hand-drawn sticker, which greets
-a person on an empty conversation. It is written for ordinary people: the engine's figures are
-one tap away, never the default view.
+each UI shows; this page says how it looks. It is the look of an instrument for a machine: a cool
+neutral ground, ink for every action, and colour only where it carries meaning. The machine has
+three parts that do the work (storage, memory, compute), and each keeps one colour on every
+screen and every platform: **storage amber, memory teal, compute blue**. One face, Onest, sets
+every word. The character is the mark, a chip drawn in one stroke with two uneven eyes
+(`docs/assets/logo/icon.svg`), which is also **Moe**, the engine's state: its eyes say whether it
+is ready, working, in trouble or asleep. It is written for ordinary people: the engine's figures
+are one tap away, never the default view.
+
+The rules no screen breaks: no violet, no gradient, no label in tracked capitals, no strings joined
+with a middle dot, no card inside a card, no numbered circles over sections. A table comes before
+a grid of cards; a figure that matters is set large once, not repeated in a badge.
 
 ## One source: `design/`
 
@@ -29,10 +35,10 @@ No code names a palette, a colour or a family.
 
 Two, each a full set of tokens: **Mist** (light) and **Ink** (dark). A person picks one in Settings
 (Appearance), or **System**, the default, which follows the device: Mist by day, Ink by night. A
-choice stored by an older UI as "light" or "dark" becomes Mist or Ink. Both are neutral greys with
-one accent, the violet `#5E17EB` (lifted to `#A586FF` on Ink, so it reads on the dark ground); the
-primary button is ink, not violet, so the accent stays for what it marks. The values are in
-`design/palettes.json`; the tokens, and what each is for:
+choice stored by an older UI as "light" or "dark" becomes Mist or Ink. Both are cool neutrals
+(OKLCH hue 240 to 255, chroma under 0.015) with **ink as the accent**: the primary button, the
+selection and links are the text colour, so nothing competes with the role colours. The values are
+in `design/palettes.json`, written from OKLCH; the tokens, and what each is for:
 
 | Token | What it is for |
 |---|---|
@@ -56,7 +62,7 @@ primary button is ink, not violet, so the accent stays for what it marks. The va
 | `seal` | the accent where the shell needs one of its own: the focus ring in the sidebar, the bar that fills while a prompt is read |
 | `ok` / `warn` / `err` and their `-tint` | ready or measured; waiting or a lever that changes the reply; an error or a destructive action; the tints behind their words |
 | `code-bg` | code blocks, inline code, a diff |
-| `series` (six) | the parts of one whole, told apart by hue: part *i* takes `series-(i mod 6 + 1)`; each one 3:1 on `surface` |
+| `series` (six) | the parts of one whole, told apart by hue; each one 3:1 on `surface`. The first three are the machine's roles and mean the same everywhere: `series-1` **storage** (what streams, amber), `series-2` **memory** (what is held, teal), `series-3` **compute** (what works, blue). `series-4..6` (red, grey, yellow) are for parts with no role |
 | `shadow` | the colour of shadows and of a dialog's backdrop, at the strengths the script sets for a light or a dark palette |
 
 The web UI also gets `--logo-line`, the mark's ink on that palette's ground (light or dark), from
@@ -76,14 +82,17 @@ something alone: a state has its words (and a dot or an icon beside them), a dif
 
 Two families, both SIL OFL 1.1 and bundled with their licences (`design/fonts/`):
 
-- **Inter** (display 700; text 400, 400 italic, 600, 700; caps 600): every word a person reads,
-  titles in bold with a slightly tight tracking, labels and badges in semibold.
-- **JetBrains Mono** (mono): anything a person may paste or a machine wrote: code, a command, a
-  path, a key, a diff; the engine's figures; and the wordmark "bigmoe", in bold, the name as a
-  machine would write it.
+- **Onest** (display 700 and 800; text 400, 500, 600, 700; caps 500 and 600): every word a person
+  reads, the figures and the wordmark "bigmoe" (800). Titles are bold with a tight tracking
+  (-0.02 to -0.03 em); a figure that is the point of a screen is set large in 700. Labels, table
+  heads and badges are the text face a step smaller, in sentence case and never tracked. Onest
+  has no italic: emphasis is weight.
+- **JetBrains Mono** (mono): only what a person may paste or a machine wrote: code, a command, a
+  path, a key, a diff.
 
-Sizes on a 16 px base: 24 (page title), 18 (section), 16 (body), 13
-(help, captions, small buttons), 12 (badges). Line height 1.5 for reading, 1.25 for titles.
+Sizes on a 16 px base: 32 to 40 (a screen's question or its one figure), 24 (page title), 18
+(section), 16 (body), 13 (help, captions, small buttons, table heads). Line height 1.5 for
+reading, 1.1 to 1.25 for titles.
 **Tabular digits** for every figure the engine reports, so a value that changes does not shift the
 words around it. The person can set the text size (Settings, Appearance: 90 to 125%); every size
 is relative to it.
@@ -91,15 +100,15 @@ is relative to it.
 ## Geometry
 
 - A **4/8 px grid**: spacing is 4, 8, 12, 16, 24, 32.
-- **Soft corners**: 10 px on sheets, controls and the person's message, 7 px on small parts
-  (badges, chips, a cell of a menu). Fully round only what slides or fills: a switch, a progress
-  track.
+- **Soft corners**: 14 px on sheets and the person's message, 9 px on small parts (a cell of a
+  menu, a photo's frame). **Buttons, chips, badges and fields are round-ended**, echoing the mark's
+  round pins; Send is a circle. A switch and a progress track are round too.
 - **Flat**: a sheet is `surface` on `bg` with a 1 px `line` edge and no shadow;
   only what floats over the page (a menu, a dialog, the preview over a narrow window) casts one.
   A field's edge is `line-strong`; the chosen segment of a choice is edged in `line-strong` too; the focused control has a 2 px `focus` ring 2 px outside it,
   always visible from the keyboard.
 - **Controls**: 36 px tall (28 px small); a phone layout keeps every touch target at 44 px or more.
-- Progress bars are 8 px tracks: `surface-2` track, `accent` fill. A share the engine measures on
+- Progress bars are 8 px tracks: `surface-2` track, `accent` fill, or the role colour of what fills. A share the engine measures on
   the Plan is a cell meter: see below.
 - Icons are 16 or 20 px line drawings with a 1.5 px stroke, drawn for this UI (the web UI's are
   inline SVG in `ui/src/components/Icon.svelte`); a toolkit's own icons stand in on a platform that
@@ -108,49 +117,44 @@ is relative to it.
 ## The logo
 
 The mark is the chip in one stroke (5 units on its 64 grid): a rounded square, two pins above, two
-below and one each side with round ends, and two dot eyes, the left one larger and lower, like the
-mascot's. It is drawn **only in the ground's ink**: `#111014` on a light ground, `#F2F2F4` on a dark
+below and one each side with round ends, and two dot eyes, the left one larger, **their centres
+level**. It is drawn **only in the ground's ink**: `#111014` on a light ground, `#F2F2F4` on a dark
 one. It is never set in colour, recoloured, stretched or put on a busy background. Below 24 px it
 is the **stamp**: the chip filled, its eyes cut out so the ground shows through (the tab icon is
-the stamp). It is the sign in the shell, 28 px beside the wordmark "bigmoe" in JetBrains Mono bold;
+the stamp). It is the sign in the shell, 24 to 28 px beside the wordmark "bigmoe" in Onest 800;
 the horizontal logo (`docs/assets/logo/horizontal*.svg`) sets the word beside it as outlines, so it
 needs no font. Where an answer is awaited, the mark breathes (full to 45% over 1.4 s).
 
 ## The app icon
 
-The mark in white, at 62% of the side, on a gradient from night blue `#1E3A8A` at the bottom left
-to the violet `#5E17EB` at the top right (`docs/assets/logo/app-icon.svg`); each system rounds the
-square its own way. Android draws it as an adaptive icon (the gradient is
-`drawable/ic_launcher_background.xml`), with a monochrome layer for themed icons; iOS renders its
-one PNG with `examples/ios/app/Resources/make-icon.swift` from the same `design/logo.json`. The
-same mark on near-black `#111014` (`app-icon-dark.svg`) is kept for places where colour does not
-fit; that near-black is also the Android window's ground before the app draws.
+The mark in white, at 62% of the side, on flat ink `#1A1C22` (`docs/assets/logo/app-icon.svg`); each
+system rounds the square its own way. Android draws it as an adaptive icon
+(`drawable/ic_launcher_background.xml`), with a monochrome layer for themed icons; iOS renders its
+one PNG with `examples/ios/app/Resources/make-icon.swift` from the same `design/logo.json`. That ink
+is also the Android window's ground before the app draws.
 
 ## The mascot
 
-The same chip, drawn by hand like a 90s cartoon: a violet body (`#5E17EB` face, `#8149F2` rim),
-yellow pins (`#FFC53D`), a doubled, scratchy ink line, cream eyes and no mouth, on a white die-cut
-sticker edge that frames it on either ground. It has four faces, one per mood of the engine
-(`design/mascot/`):
+There is no separate mascot: **Moe is the mark**, and it has four moods, one per state of the
+engine, told by the eyes alone (`design/mascot/`, generated from the mark's own geometry):
 
-| Mood | When | Face |
+| Mood | When | Eyes |
 |---|---|---|
-| `idle` | a model is ready | drowsy, half-closed eyes |
-| `busy` | waking, measuring, loading | glancing aside; it fades between full and 45% over 1.4 s |
-| `alert` | an error | one brow up |
-| `sleep` | no server, or no model loaded | lost, eyes apart |
+| `idle` | a model is ready | as in the mark |
+| `busy` | waking, measuring, loading, writing | glancing right; the mark fades between full and 55% over 1.6 s |
+| `alert` | an error | both wide and equal, in `err` |
+| `sleep` | no server, or no model loaded | closed: two short lines |
 
-It appears in one place: **the welcome**, on an empty conversation (and on the first run), at 96
-to 112 px over the engine's state in a few plain words ("Private: everything stays on this
-computer." with a model ready). Web: `ui/src/components/ChipBuddy.svelte`; Android:
-`StatusLogo.kt`; iOS: `SealedLogo` in `Design/Logo.swift`. It never talks, never sits in a
-conversation that has begun, and is never redrawn in code: its faces are the files in
-`design/mascot/`.
+Moe stands where a person looks for the engine's state, always beside the words that say it: the
+engine card at the foot of the sidebar (30 px), the phone's top bar (20 px), the welcome of an
+empty conversation and the first run (40 px). It is never decoration and never talks. Web:
+`ui/src/components/Moe.svelte` (the SVG as a mask, so it takes the ink of the words around it);
+Android: `StatusLogo.kt`; iOS: `SealedLogo` in `Design/Logo.swift` (the PNGs).
 
 ## The engine's figures
 
-One quiet line under each finished answer, after its actions: `tg 12.4 tok/s · pp 140 tok/s`
-(the writing speed and the prompt-reading speed), in `muted`, tabular digits. It opens, as a
+One quiet line under each finished answer, after its actions: the writing speed and the
+prompt-reading speed in words, in `muted`, tabular digits. It opens, as a
 disclosure, to every figure of that answer with a line saying what it measures, the speed against
 what the plan expected, and the way to the Plan and to Metrics. While the answer streams the same
 place shows the live `tg`. Nothing else in a conversation shows a figure.
@@ -181,7 +185,7 @@ the whole window without margin or shadow.
 ## Motion
 
 Short and functional: 120 ms for a hover or a toggle, 200 ms for a pane that opens or a bar that
-fills, eased out. Nothing moves on its own except what reports progress (the mascot and the mark while
+fills, eased out. Nothing moves on its own except what reports progress (Moe while
 the engine works, a skeleton's shimmer, a running tool's indicator). With the system's **reduced motion**
 setting every transition and animation is cut to nothing.
 
@@ -199,7 +203,6 @@ setting every transition and animation is cut to nothing.
   bundle, the mark drawn from `LogoMark.swift`, the mascot from its PNGs. The system's bars and sheets stay, tinted with the
   shell.
 
-What is not in the language: gradients (but a skeleton's shimmer and the alternative icon ground),
-blur, glows, decorative animation, a mascot that talks, and any colour that is not a token or the
-mascot's own. A screen that needs
-another colour has a layout problem.
+What is not in the language: gradients (but a skeleton's shimmer), blur, glows, decorative
+animation, a mascot that talks, a role colour used for anything but its role, and any colour that
+is not a token. A screen that needs another colour has a layout problem.

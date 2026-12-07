@@ -101,15 +101,15 @@ struct ChatView: View {
 
     private static let bottom = "bottom"
 
-    /// The welcome: the mascot over the name, the promise that nothing
+    /// The welcome: Moe over the name, the promise that nothing
     /// leaves, and the question. A phone has no folders to give a job, so the line asks only for a
     /// question; with no model loaded the way to Models is under it (the composer says to load one).
     private var empty: some View {
         VStack(spacing: 12) {
             // The state while there is one to say ("No model loaded", "Loading the model…"); the
-            // promise that nothing leaves once a model can answer. The mascot wears its mood.
+            // promise that nothing leaves once a model can answer. Moe wears its mood.
             let said = StatusWords.say(.of(engine: engine))
-            SealedLogo(size: 96, mood: said.mood).padding(.bottom, 4)
+            SealedLogo(mood: said.mood).padding(.bottom, 4)
             Text(said.text)
                 .font(.ui(15, weight: .medium)).foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted)
             Text("What shall we do?")
@@ -126,7 +126,7 @@ struct ChatView: View {
                             Text(q).font(.ui(15)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 14).padding(.vertical, 12)
-                                .box(edge: Palette.line, radius: Grid.control)
+                                .box(edge: Palette.line, radius: Grid.radius)
                         }
                         .buttonStyle(.plain)
                     }
@@ -219,7 +219,7 @@ struct Composer: View {
         }
         // A sheet of its own: the field's strong edge, a soft shadow, a control's corner.
         .padding(12)
-        .box(edge: Palette.lineStrong, radius: Grid.control)
+        .box(edge: Palette.lineStrong, radius: Grid.radius)
         .padding(.horizontal, Grid.m)
         .padding(.top, Grid.s)
         .padding(.bottom, 12)
@@ -491,7 +491,7 @@ struct SystemPromptSheet: View {
                             .font(.ui(15))
                             .frame(minHeight: 140)
                             .padding(Grid.s / 2)
-                            .overlay(RoundedRectangle(cornerRadius: Grid.radius).stroke(Palette.muted.opacity(0.4)))
+                            .overlay(RoundedRectangle(cornerRadius: Grid.small).stroke(Palette.muted.opacity(0.4)))
                             .disabled(saving)
                             .accessibilityLabel("System prompt")
                         if !error.isEmpty { Text(error).font(.ui(13)).foregroundStyle(Palette.warn) }

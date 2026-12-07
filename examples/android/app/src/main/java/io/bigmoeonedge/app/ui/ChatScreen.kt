@@ -394,8 +394,8 @@ private fun EmptyChat(unsupported: Boolean) {
             return@Column
         }
         val status = rememberConversationStatus()
-        // The mascot is a sticker: its white edge is its frame on either ground.
-        StatusLogo(status.mood, 104.dp)
+        // Moe beside the words that say the engine's state.
+        StatusLogo(status.mood, 40.dp)
         Spacer(Modifier.height(16.dp))
         Text(
             status.text, style = MaterialTheme.typography.bodyLarge, color = statusColour(status.mood),
@@ -411,8 +411,8 @@ private fun EmptyChat(unsupported: Boolean) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Words.TRIES.forEach { q ->
                     Surface(
-                        color = tokens.surface, shape = Corner, border = BorderStroke(1.dp, tokens.line),
-                        modifier = Modifier.fillMaxWidth().clip(Corner).clickable { Chat.send(q) },
+                        color = tokens.surface, shape = SheetCorner, border = BorderStroke(1.dp, tokens.line),
+                        modifier = Modifier.fillMaxWidth().clip(SheetCorner).clickable { Chat.send(q) },
                     ) {
                         Text(q, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
                     }
@@ -566,7 +566,7 @@ private fun Composer() {
 
     // A sheet with a field's edge: where the next message is written.
     Surface(
-        color = tokens.surface, shape = Corner, border = BorderStroke(1.dp, tokens.lineStrong),
+        color = tokens.surface, shape = SheetCorner, border = BorderStroke(1.dp, tokens.lineStrong),
         modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 10.dp),
     ) {
         Column(Modifier.fillMaxWidth()) {

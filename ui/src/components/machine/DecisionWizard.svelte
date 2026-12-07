@@ -20,17 +20,24 @@
 {#if message}
   <p class="banner ok" role="status">{message} {server.ready ? t('machine.nextLoad') : ''}</p>
 {/if}
+{#if steps.main.length || steps.more.length}
+  <div class="head" aria-hidden="true">
+    <span>{t('machine.col.decision')}</span><span>{t('machine.col.value')}</span><span>{t('machine.col.source')}</span><span></span>
+  </div>
+{:else}
+  <p class="muted">{t('plan.decisions.none')}</p>
+{/if}
 <ol class="steps">
-  {#each steps.main as s, i (s.spec.key)}
-    <DecisionStep step={s} index={i + 1} onKept={(m) => (message = m)} />
+  {#each steps.main as s (s.spec.key)}
+    <DecisionStep step={s} onKept={(m) => (message = m)} />
   {/each}
 </ol>
 {#if steps.more.length}
   <details class="more">
     <summary>{t('machine.moreSteps', { n: steps.more.length })}</summary>
     <ol class="steps">
-      {#each steps.more as s, i (s.spec.key)}
-        <DecisionStep step={s} index={steps.main.length + i + 1} onKept={(m) => (message = m)} />
+      {#each steps.more as s (s.spec.key)}
+        <DecisionStep step={s} onKept={(m) => (message = m)} />
       {/each}
     </ol>
   </details>
@@ -40,7 +47,7 @@
     <summary>{t('machine.notes', { n: notes.length })}</summary>
     <dl class="notes">
       {#each notes as n (n.knob)}
-        <dt>{n.label ?? n.knob}{#if n.value_text}<span class="figure muted"> · {n.value_text}</span>{/if}</dt>
+        <dt>{n.label ?? n.knob}{#if n.value_text}<span class="figure nv">{n.value_text}</span>{/if}</dt>
         <dd>{n.brief}</dd>
       {/each}
     </dl>
@@ -48,6 +55,26 @@
 {/if}
 
 <style>
+  .head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(7rem, 13rem) 8.5rem 6rem;
+    gap: var(--s4);
+    padding-bottom: var(--s2);
+    border-bottom: var(--edge) solid var(--line);
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .nv {
+    margin-left: var(--s2);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  @media (max-width: 720px) {
+    .head {
+      display: none;
+    }
+  }
   .steps {
     list-style: none;
     margin: 0;
@@ -59,7 +86,8 @@
   .more summary {
     cursor: pointer;
     color: var(--accent-ink);
-    font-size: 0.92rem;
+    font-size: 0.9375rem;
+    font-weight: 550;
   }
   .notes {
     margin: var(--s3) 0 0;

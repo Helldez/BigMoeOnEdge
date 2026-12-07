@@ -6,7 +6,7 @@
   import { t } from '../../lib/text';
 </script>
 
-<section class="card section" aria-labelledby="appearance-title">
+<section class="section" aria-labelledby="appearance-title">
   <h2 id="appearance-title">{t('settings.appearance')}</h2>
   <div class="setting">
     <div class="what">

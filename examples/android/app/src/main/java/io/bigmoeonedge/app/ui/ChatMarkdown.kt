@@ -127,7 +127,7 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
             copied = false
         }
     }
-    val shape = Corner
+    val shape = SmallCorner
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape).background(t.surface2).border(1.dp, t.line, shape)) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -161,7 +161,7 @@ private val TABLE_COLUMN_WIDTH = 140.dp
 @Composable
 private fun BorderedTable(content: String, node: ASTNode, style: TextStyle) {
     val line = tokens.line
-    val shape = Corner
+    val shape = SmallCorner
     Box(Modifier.padding(vertical = 4.dp).clip(shape).border(1.dp, line, shape)) {
         MarkdownTable(
             content = content,

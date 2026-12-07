@@ -1,9 +1,11 @@
 <script lang="ts">
   // The loaded model and what the engine is doing, at the foot of the sidebar (docs/screens.md,
-  // "The status line"): a dot and the state in words, the model's name, a running download.
+  // "The status line"): Moe in the engine's mood, the state in words, the model's name, a running
+  // download.
   // It leads to Models, where every one of these is acted on. Ready, it says whether the experts
   // stream from disk and the last answer's speed: the engine's own state, one glance from any
   // screen. `inline` is the phone's form, in the top bar: the dot and the state in one word.
+  import Moe, { type Mood } from './Moe.svelte';
   import { downloadSummary } from '../lib/library';
   import { href } from '../lib/route';
   import { server } from '../stores/server.svelte';
@@ -13,9 +15,6 @@
 
   let info = $derived(server.info);
   let downloads = $derived(downloadSummary(server.downloads));
-  let tone = $derived(
-    !server.connected ? 'err' : !info ? '' : info.state === 'ready' ? (info.generating ? 'info' : 'ok') : info.state === 'error' ? 'err' : info.state === 'empty' ? '' : 'warn',
-  );
   let stateText = $derived(
     !server.connected
       ? t('status.unreachable')
@@ -26,6 +25,9 @@
             ? t('status.generating')
             : t('status.ready')
           : t(`status.${info.state}`),
+  );
+  let mood: Mood = $derived(
+    !server.connected || !info || info.state === 'empty' ? 'sleep' : info.state === 'error' ? 'alert' : info.state === 'ready' && !info.generating ? 'idle' : 'busy',
   );
   let title = $derived(info?.model?.name ?? (info?.state === 'empty' ? t('status.noModel') : ''));
   // Ready and idle: how the model runs and how fast it last wrote, in place of a bare "Ready".
@@ -39,22 +41,21 @@
 
 {#if inline}
   <a class="inline" href={href('models')} onclick={onNavigate} aria-label="{stateText}{title ? `, ${title}` : ''}">
-    <span class="dot {tone}"></span><span class="word">{stateText}</span>
+    <Moe {mood} size={20} /><span class="word">{stateText}</span>
   </a>
 {:else}
-<a class="card-link" class:compact href={href('models')} onclick={onNavigate} title={compact ? `${stateText}${title ? ` · ${title}` : ''}` : t('model.card.hint')}>
-  <span class="dot {tone}"></span>
+<a class="card-link" class:compact href={href('models')} onclick={onNavigate} title={compact ? `${stateText}${title ? `, ${title}` : ''}` : t('model.card.hint')}>
+  <Moe {mood} size={compact ? 22 : 30} />
   {#if compact}
     <span class="visually-hidden">{stateText} {title}</span>
   {:else}
     <span class="text">
       <span class="name">{title || stateText}</span>
-      <span class="state muted">
-        {[title && title !== stateText ? stateText : '', detail].filter(Boolean).join(' · ')}
-        {#if downloads}
-          {(title && title !== stateText) || detail ? ' · ' : ''}<span class="figure">{t('model.card.downloading', { pct: downloads.fraction !== null ? Math.round(downloads.fraction * 100) : 0 })}</span>
-        {/if}
-      </span>
+      {#if title && title !== stateText}<span class="state">{stateText}</span>{/if}
+      {#if detail}<span class="state muted">{detail}</span>{/if}
+      {#if downloads}
+        <span class="state muted figure">{t('model.card.downloading', { pct: downloads.fraction !== null ? Math.round(downloads.fraction * 100) : 0 })}</span>
+      {/if}
     </span>
   {/if}
 </a>
@@ -71,7 +72,7 @@
     background: var(--bg);
     color: var(--text);
     text-decoration: none;
-    min-height: 3rem;
+    min-height: 3.5rem;
   }
   .card-link:hover {
     background: var(--hover);
@@ -101,7 +102,7 @@
     min-width: 0;
   }
   .name {
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;

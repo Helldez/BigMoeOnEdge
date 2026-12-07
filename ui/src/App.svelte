@@ -237,11 +237,12 @@
     overflow-y: auto;
     display: block;
   }
-  /* On a phone the shell is the top bar: the same ink, its words in the shell's colours. */
+  /* On a phone the shell is the top bar: the rail's sheet, its words in the shell's colours. */
   .topbar {
     --text: var(--on-shell);
     --muted: var(--on-shell-muted);
-    --hover: rgb(255 255 255 / 0.1);
+    --hover: var(--shell-hi);
+    border-bottom: var(--edge) solid var(--line);
     display: flex;
     align-items: center;
     gap: var(--s2);

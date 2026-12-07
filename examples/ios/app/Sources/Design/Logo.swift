@@ -45,24 +45,27 @@ struct Logo: View {
     }
 }
 
-/// The mascot (design/mascot), its face the engine's mood, over the wordmark in the mono face: the
-/// head of the welcome and of the first run. Its sticker edge is its frame on either ground.
+/// Moe, the mark in the engine's mood (design/mascot), over the wordmark in Onest 800: the head of
+/// the welcome and of the first run, beside the words that say the state.
 struct SealedLogo: View {
-    var size: CGFloat = 96
+    var size: CGFloat = 40
     var mood: StatusWords.Mood = .idle
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             Mascot(mood: mood).frame(width: size, height: size)
-            Text(LogoMark.name).font(.mono(20, bold: true)).foregroundStyle(Palette.text)
+            Text(LogoMark.name).font(.display(20, weight: 800)).foregroundStyle(Palette.text)
                 .accessibilityHidden(true)
         }
     }
 }
 
-/// One face of the mascot, read from the PNG the app carries (Resources/Mascot).
+/// One face of Moe, read from the PNG the app carries (Resources/Mascot): a line drawing in the
+/// light ground's ink, drawn as a template in the text colour so it reads on either palette. Busy,
+/// it breathes (1 to 0.55 over 1.6 s, there and back); under reduced motion it is still.
 struct Mascot: View {
     var mood: StatusWords.Mood
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let name: String = switch mood {
@@ -71,12 +74,17 @@ struct Mascot: View {
         case .sleep: "mascot-sleep"
         default: "mascot-idle"
         }
-        Group {
-            if let url = Bundle.main.url(forResource: name, withExtension: "png"), let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
-            } else {
-                Logo(size: 64)
+        TimelineView(.animation(paused: reduceMotion || mood != .busy)) { tl in
+            let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 3.2
+            Group {
+                if let url = Bundle.main.url(forResource: name, withExtension: "png"), let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
+                        .foregroundStyle(Palette.text)
+                } else {
+                    Logo(size: 64)
+                }
             }
+            .opacity(mood == .busy && !reduceMotion ? 1 - 0.45 * (0.5 - 0.5 * cos(2 * .pi * phase)) : 1)
         }
         .accessibilityHidden(true)
     }

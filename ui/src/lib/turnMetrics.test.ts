@@ -43,7 +43,7 @@ describe('turnFigures', () => {
   it('says the time split once, adding up to 100, and what was in memory as a count', () => {
     const f = turnFigures(s, 16384, 13.9);
     expect(f[0].value).toBe('10.0 tok/s, plan expected 13.9');
-    expect(f.find((x) => x.id === 'time')?.value).toBe('computing 70% · waiting for the disk 15% · managing the cache 2% · other 13%');
+    expect(f.find((x) => x.id === 'time')?.value).toBe('computing 70%, waiting for the disk 15%, managing the cache 2%, other 13%');
     expect(f.find((x) => x.id === 'cache')?.value).toBe('81 of every 100 parts');
     expect(f.find((x) => x.id === 'context')?.value).toBe('900 of 16,384 tokens');
     expect(f.find((x) => x.id === 'prompt')?.value).toBe('13.6 tok/s, 17 tokens in 1.3 s');

@@ -181,7 +181,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                                 "${h.downloads} downloads", "${h.likes} likes",
                                 FileRole.isoDate(h.modified).takeIf { it.isNotEmpty() }?.let { "updated $it" },
                                 if (h.gated) "gated: needs a token" else null,
-                            ).joinToString(" · "),
+                            ).joinToString(", "),
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -219,7 +219,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                                     "~${gbLabel(m.bytes)}",
                                     if (m.count > 1) "${m.count} shards" else null,
                                     if (!m.complete) "incomplete" else null,
-                                ).joinToString(" · "),
+                                ).joinToString(", "),
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -230,7 +230,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                     TextButton(shape = Corner, onClick = { companionsOpen = !companionsOpen }, contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Text(
                             "${companions.size} companion ${if (companions.size == 1) "file" else "files"} (projectors, draft heads, going by their names; Check reads the header)" +
-                                if (companionsOpen) "" else " · show",
+                                if (companionsOpen) "" else ", show",
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

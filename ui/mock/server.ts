@@ -395,7 +395,7 @@ async function handle(req: Req, res: Res, next: () => void) {
   if (p === '/api/runs') return send(res, 200, { runs: RUNS });
   // The header check of a catalog entry, with the plan's price for this machine.
   if (p === '/api/models/inspect' && m === 'POST') {
-    const { entry } = (await body(req)) as { entry?: string };
+    const { id: entry } = (await body(req)) as { id?: string };
     const e = MODELS.catalog.find((c) => c.id === entry);
     if (!e) return send(res, 404, { error: 'no such entry' });
     await wait(400);

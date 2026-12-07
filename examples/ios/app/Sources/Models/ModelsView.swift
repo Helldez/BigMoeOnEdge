@@ -230,7 +230,7 @@ struct ModelsView: View {
         } else if let e = r.entry {
             parts = [ByteText.gb(e.bytes), e.note, e.file]
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -302,7 +302,7 @@ struct ModelsView: View {
                         Badge(text: FileRole.label(m.role))
                     }
                     Text([ByteText.gb(m.bytes), m.arch, m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
-                        .joined(separator: " · "))
+                        .joined(separator: ", "))
                         .font(.ui(13)).foregroundStyle(Palette.muted)
                     if let name = Library.deleteName(m, modelsDir: engine.models.modelsDir) {
                         Button("Delete…") { confirmDelete = PendingDelete(name: name, title: m.name, files: m.files.count, bytes: m.bytes) }
@@ -467,7 +467,7 @@ struct HuggingFaceSection: View {
                         Spacer()
                         if r.gated { Badge(text: "gated", color: Palette.warn) }
                         let updated = FileRole.isoDate(r.modified)
-                        Text(updated.isEmpty ? "\(r.downloads)↓" : "\(r.downloads)↓ · \(updated)").font(.ui(13)).foregroundStyle(Palette.muted)
+                        Text(updated.isEmpty ? "\(r.downloads)↓" : "\(r.downloads)↓, \(updated)").font(.ui(13)).foregroundStyle(Palette.muted)
                     }
                     .padding(10)
                     .box()
@@ -529,7 +529,7 @@ struct HuggingFaceSection: View {
                         .multilineTextAlignment(.leading)
                     HStack(spacing: 6) {
                         Text([m.quant, ByteText.gb(m.bytes), m.count > 1 ? "\(m.count) shards" : ""].filter { !$0.isEmpty }
-                            .joined(separator: " · "))
+                            .joined(separator: ", "))
                             .font(.ui(13)).foregroundStyle(Palette.muted)
                         if !m.complete { Badge(text: "incomplete", color: Palette.err) }
                     }
@@ -537,8 +537,8 @@ struct HuggingFaceSection: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(picked ? Palette.accentTint : .clear))
-            .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).strokeBorder(picked ? Palette.accent : Palette.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(picked ? Palette.accentTint : .clear))
+            .overlay(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).strokeBorder(picked ? Palette.accent : Palette.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -11,7 +11,7 @@
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
 
-  let { step, index, onKept }: { step: Step; index: number; onKept: (msg: string) => void } = $props();
+  let { step, onKept }: { step: Step; onKept: (msg: string) => void } = $props();
 
   let open = $state(false);
   let draft = $state('');
@@ -76,110 +76,85 @@
 </script>
 
 <li class="step" class:open>
-  <span class="n figure">{index}</span>
-  <div class="main">
-    <div class="head">
-      <h3>{step.spec.label}</h3>
-      <span class="value figure">{d.now_text || d.value_text || d.value}</span>
-      <span class="src {source}">{t(`machine.source.${source}`)}</span>
-      {#if !open}<button type="button" class="change" onclick={start}>{t('machine.change')}</button>{/if}
-    </div>
+  <div class="what">
+    <h3>{step.spec.label}</h3>
     <p class="brief">{d.brief}</p>
-    {#if open}
-      <div class="editor {tone}">
-        {#if step.spec.help}<p class="help">{step.spec.help}</p>{/if}
-        <TryValue spec={step.spec} bind:value={draft} />
-        {#if busy && !tried}<p class="muted"><span class="spinner" aria-hidden="true"></span>{t('machine.asking')}</p>{/if}
-        {#if error}<p class="err-text" role="alert">{error}</p>{/if}
-        {#if tried}
-          <div class="answer" aria-live="polite">
-            <p class="lead">{t('machine.wouldBe')} <strong>{tried.summary?.sentence}</strong></p>
-            <EffectList effects={tried.effects} />
-          </div>
-        {/if}
-        <div class="actions">
-          <button type="button" class="primary" disabled={busy || !tried || draft === d.value} onclick={keep}>{t('machine.keep')}</button>
-          {#if step.yours}<button type="button" disabled={busy} onclick={backToAuto}>{t('machine.backToAuto')}</button>{/if}
-          <button type="button" class="quiet" onclick={() => (open = false)}>{t('machine.cancel')}</button>
-          {#if step.spec.lossy}<span class="warn-text">{t('machine.lossy')}</span>{/if}
-        </div>
-      </div>
-    {/if}
   </div>
+  <span class="value figure">{d.now_text || d.value_text || d.value}</span>
+  <span class="src {source}">{t(`machine.source.${source}`)}</span>
+  <span class="act">
+    {#if !open}<button type="button" class="small change" onclick={start}>{t('machine.change')}</button>{/if}
+  </span>
+  {#if open}
+    <div class="editor {tone}">
+      {#if step.spec.help}<p class="help">{step.spec.help}</p>{/if}
+      <TryValue spec={step.spec} bind:value={draft} />
+      {#if busy && !tried}<p class="muted"><span class="spinner" aria-hidden="true"></span>{t('machine.asking')}</p>{/if}
+      {#if error}<p class="err-text" role="alert">{error}</p>{/if}
+      {#if tried}
+        <div class="answer" aria-live="polite">
+          <p class="lead">{t('machine.wouldBe')} <strong>{tried.summary?.sentence}</strong></p>
+          <EffectList effects={tried.effects} />
+        </div>
+      {/if}
+      <div class="actions">
+        <button type="button" class="primary" disabled={busy || !tried || draft === d.value} onclick={keep}>{t('machine.keep')}</button>
+        {#if step.yours}<button type="button" disabled={busy} onclick={backToAuto}>{t('machine.backToAuto')}</button>{/if}
+        <button type="button" class="ghost" onclick={() => (open = false)}>{t('machine.cancel')}</button>
+        {#if step.spec.lossy}<span class="warn-text">{t('machine.lossy')}</span>{/if}
+      </div>
+    </div>
+  {/if}
 </li>
 
 <style>
+  /* One row of the choices table: the decision and its one-line reason, its value, where it came
+     from, and Change. Opened, the row grows the setting's own control and the plan's price for it. */
   .step {
     display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr);
-    gap: var(--s3);
-    padding: var(--s4) 0;
+    grid-template-columns: minmax(0, 1fr) minmax(7rem, 13rem) 8.5rem 6rem;
+    gap: var(--s1) var(--s4);
+    align-items: center;
+    padding: var(--s3) 0;
     border-bottom: var(--edge) solid var(--line);
   }
-  .n {
-    width: 1.75rem;
-    height: 1.75rem;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    font-size: 0.8rem;
-    border: var(--edge) solid var(--line-strong);
-    color: var(--muted);
-  }
-  .open .n {
-    background: var(--accent-fill);
-    color: var(--on-accent);
-    border-color: var(--accent-fill);
-  }
-  .main {
+  .what {
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--s1);
-  }
-  .head {
-    display: flex;
-    align-items: baseline;
-    gap: var(--s2) var(--s3);
-    flex-wrap: wrap;
   }
   h3 {
     margin: 0;
     font-size: 1rem;
     font-weight: 600;
   }
+  .brief {
+    margin: 0.125rem 0 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
   .value {
-    font-weight: 600;
-    color: var(--accent-ink);
+    font-weight: 650;
+    overflow-wrap: anywhere;
   }
   .src {
-    font-size: 0.72rem;
-    padding: 0.1rem 0.5rem;
-    border-radius: var(--pill);
-    background: var(--surface-2);
+    font-size: 0.875rem;
     color: var(--muted);
   }
   .src.measured {
-    background: var(--ok-tint);
     color: var(--ok);
   }
   .src.operator {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
+    color: var(--text);
+    font-weight: 600;
   }
-  .change {
-    margin-left: auto;
-    font-size: 0.85rem;
-  }
-  .brief {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.9rem;
+  .act {
+    justify-self: end;
   }
   .editor {
-    margin-top: var(--s3);
+    grid-column: 1 / -1;
+    margin-top: var(--s2);
     padding: var(--s4);
-    border-radius: var(--radius);
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
     border-left: 3px solid var(--line-strong);
     display: flex;
@@ -197,7 +172,7 @@
   }
   .help {
     margin: 0;
-    font-size: 0.88rem;
+    font-size: 0.875rem;
   }
   .answer {
     display: flex;
@@ -214,10 +189,6 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .quiet {
-    background: none;
-    border-color: transparent;
-  }
   .warn-text {
     color: var(--warn);
     font-size: 0.85rem;
@@ -225,5 +196,26 @@
   .err-text {
     color: var(--err);
     margin: 0;
+  }
+  @media (max-width: 720px) {
+    .step {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: 'what what' 'value act' 'src act';
+    }
+    .what {
+      grid-area: what;
+    }
+    .value {
+      grid-area: value;
+    }
+    .src {
+      grid-area: src;
+    }
+    .act {
+      grid-area: act;
+    }
+    .change {
+      min-height: 2.75rem;
+    }
   }
 </style>

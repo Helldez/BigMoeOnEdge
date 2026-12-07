@@ -1,12 +1,14 @@
 <script lang="ts">
-  // The models of the catalog set against this machine, for a person choosing one: does it fit
-  // (the server's verdict, in its words), how fast would it answer here (the plan's price, once this
-  // machine has been measured), and how large is it (its parameters and the bits each takes). Ordered
-  // three ways: a balance of the two, the best answers that run, the fastest. Nothing here decides
-  // what fits: the server does; this only orders what it said.
+  // The models of the catalog set against this machine, for a person choosing one, as a table: does
+  // it fit (the server's verdict, drawn as the file against the memory it used: the part held in
+  // memory, the part read from storage), how fast would it answer here (the plan's price, once this
+  // machine has been measured), and how large is it (its parameters). Ordered three ways: a balance
+  // of the two, the best answers that run, the fastest. Beside the table, the picked row: the
+  // trade-off chart and the server's sentence for it. Nothing here decides what fits: the server
+  // does; this only orders and draws what it said.
   import TradeoffChart from './TradeoffChart.svelte';
-  import { advisorRow, sortAdvisor, type AdvisorSort } from '../../lib/machine';
-  import { checkSentence } from '../../lib/modelCheck';
+  import { advisorRow, paramsShort, sortAdvisor, type AdvisorSort } from '../../lib/machine';
+  import { checkSentence, fitShare } from '../../lib/modelCheck';
   import { formatBytes } from '../../lib/format';
   import { rateText } from '../../lib/plan';
   import type { CatalogEntry } from '../../lib/types';
@@ -18,12 +20,15 @@
     selected = '',
     onPick,
     action,
+    compact = false,
   }: {
     entries: CatalogEntry[];
     selected?: string;
     onPick?: (id: string) => void;
     /** What a row offers beside it (Download, Load), drawn by the screen that owns the action. */
     action?: import('svelte').Snippet<[CatalogEntry]>;
+    /** The table alone, without the panel beside it (the first run's pick, which says the verdict itself). */
+    compact?: boolean;
   } = $props();
 
   let sort = $state<AdvisorSort>('balanced');
@@ -40,9 +45,12 @@
   const byId = $derived(new Map(entries.map((e) => [e.id, e])));
   const priced = $derived(rows.some((r) => r.tokS));
   const pending = $derived(entries.some((e) => !advisor.checks[e.id] || advisor.checks[e.id].state === 'pending'));
+  // The row the panel speaks of: the one picked, else the first of the order.
+  const focus = $derived(rows.find((r) => r.id === selected) ?? (compact ? undefined : rows[0]));
+  const focusCheck = $derived(focus ? advisor.checks[focus.id] : undefined);
 </script>
 
-<div class="advisor">
+<div class="advisor" class:compact>
   <div class="bar">
     <div class="seg" role="radiogroup" aria-label={t('advisor.sort')}>
       {#each ['balanced', 'quality', 'speed'] as const as s (s)}
@@ -52,40 +60,98 @@
     {#if pending}<span class="muted small"><span class="spinner" aria-hidden="true"></span>{t('advisor.checking')}</span>{/if}
   </div>
 
-  {#if priced}
-    <div class="chart-card"><TradeoffChart {rows} {selected} {onPick} /></div>
-  {:else if !pending}
-    <p class="muted small">{t('advisor.noSpeed')}</p>
-  {/if}
+  <div class="layout">
+    <div class="table-box">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{t('advisor.col.model')}</th>
+            <th scope="col">{t('advisor.col.fit')}</th>
+            <th scope="col" class="num">{t('advisor.col.speed')}</th>
+            <th scope="col" class="num">{t('advisor.col.size')}</th>
+            {#if action}<th scope="col"><span class="visually-hidden">{t('advisor.col.action')}</span></th>{/if}
+          </tr>
+        </thead>
+        <tbody>
+          {#each rows as r (r.id)}
+            {@const e = byId.get(r.id)!}
+            {@const c = advisor.checks[r.id]}
+            {@const fit = c?.state === 'done' ? fitShare(c.check) : null}
+            <tr class:sel={r.id === focus?.id}>
+              <td class="model">
+                <button type="button" class="pick" onclick={() => onPick?.(r.id)} aria-pressed={r.id === focus?.id}>
+                  <strong>{r.title}</strong>
+                  <span class="sub figure">{r.quant ? `${r.quant}, ` : ''}{formatBytes(r.bytes)}</span>
+                </button>
+              </td>
+              <td class="fit">
+                {#if fit}
+                  <span class="fit-cell" title={c?.state === 'done' ? checkSentence(c.check) : undefined}>
+                    {#if fit.held !== null}
+                      <span class="track" role="img" aria-label={t('advisor.fit.bar', { held: formatBytes(fit.heldBytes), streamed: formatBytes(fit.streamedBytes) })}>
+                        <span class="held" style:flex-grow={fit.held}></span><span class="streamed" style:flex-grow={1 - fit.held}></span>
+                      </span>
+                    {/if}
+                    <span class="word" class:bad={r.tone === 'err'}>{t(`advisor.fit.${fit.kind}`)}</span>
+                  </span>
+                {:else if c?.state === 'failed'}
+                  <span class="muted small" title={c.why}>{t('advisor.notChecked')}</span>
+                {:else}
+                  <span class="skeleton sk-fit" aria-hidden="true"></span>
+                {/if}
+              </td>
+              <td class="num speed figure">
+                {#if r.tokS}
+                  <strong>{rateText(r.tokS)}</strong> <span class="muted">{t('machine.wordsPerSecond')}</span>
+                {:else if c?.state === 'done'}
+                  <span class="muted small">{t('advisor.speed.unmeasured')}</span>
+                {:else if !c || c.state === 'pending'}
+                  <span class="skeleton sk-num" aria-hidden="true"></span>
+                {/if}
+              </td>
+              <td class="num size figure">
+                {#if r.params > 0}{paramsShort(r.params)}{:else if !c || c.state === 'pending'}<span class="skeleton sk-num" aria-hidden="true"></span>{/if}
+              </td>
+              {#if action}<td class="act">{@render action(e)}</td>{/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
 
-  <ol class="list">
-    {#each rows as r, i (r.id)}
-      {@const e = byId.get(r.id)!}
-      {@const c = advisor.checks[r.id]}
-      <li class:sel={r.id === selected}>
-        <button type="button" class="pick" onclick={() => onPick?.(r.id)} aria-pressed={r.id === selected}>
-          <span class="rank figure">{i + 1}</span>
-          <span class="what">
-            <strong>{r.title}</strong> <span class="muted figure">{r.quant} · {formatBytes(r.bytes)}</span>
-            {#if r.check?.model?.size_text}<span class="size">{r.check.model.size_text}</span>{/if}
-          </span>
-          <span class="speed figure">
-            {#if r.tokS}<span class="big">{rateText(r.tokS)}</span> <span class="muted">{t('machine.wordsPerSecond')}</span>{:else if c?.state === 'pending'}<span class="skeleton sk"></span>{/if}
-          </span>
-        </button>
-        <div class="verdict">
-          {#if c?.state === 'done'}
-            <span class="dot {r.tone}"></span><span class={r.tone === 'err' ? 'err-text' : ''}>{checkSentence(c.check)}</span>
-            {#if c.check.estimate?.scope_text}<span class="muted small"> {c.check.estimate.scope_text}</span>{/if}
-          {:else if c?.state === 'failed'}
-            <span class="muted small">{t('advisor.failed')}</span>
-          {/if}
-        </div>
-        {#if action}<div class="act">{@render action(e)}</div>{/if}
-      </li>
-    {/each}
-  </ol>
-  <p class="muted small">{t('advisor.note')}</p>
+    {#if !compact}
+      <aside class="panel" aria-label={t('advisor.panel.title')}>
+        <h2>{t('advisor.panel.title')}</h2>
+        {#if priced}
+          <TradeoffChart {rows} selected={focus?.id ?? ''} {onPick} />
+          <p class="legend small">
+            <span><i class="key held"></i>{t('advisor.fit.whole')}</span>
+            <span><i class="key streamed"></i>{t('advisor.fit.streams')}</span>
+          </p>
+        {:else if !pending}
+          <p class="muted small">{t('advisor.noSpeed')}</p>
+        {:else}
+          <span class="skeleton sk-chart" aria-hidden="true"></span>
+        {/if}
+        {#if focus}
+          <div class="focus" aria-live="polite">
+            <strong>{focus.title}</strong>
+            {#if focusCheck?.state === 'done'}
+              <p class:bad={focus.tone === 'err'}>{checkSentence(focusCheck.check)}</p>
+              {#if focusCheck.check.model?.size_text}<p class="muted small">{focusCheck.check.model.size_text}</p>{/if}
+              {#if focusCheck.check.estimate?.scope_text}<p class="muted small">{focusCheck.check.estimate.scope_text}</p>{/if}
+            {:else if focusCheck?.state === 'failed'}
+              <p class="muted small">{t('advisor.failed')}</p>
+            {/if}
+            {#if byId.get(focus.id)?.blurb}<p class="muted small">{byId.get(focus.id)?.blurb}</p>{/if}
+          </div>
+        {:else}
+          <p class="muted small">{t('advisor.panel.pick')}</p>
+        {/if}
+        <p class="muted small note">{t('advisor.note')}</p>
+      </aside>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -93,6 +159,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--s3);
+    container-type: inline-size;
   }
   .bar {
     display: flex;
@@ -105,119 +172,260 @@
     border: var(--edge) solid var(--line);
     border-radius: var(--pill);
     padding: 2px;
+    background: var(--surface);
   }
   .seg button {
     border: 0;
     background: transparent;
     border-radius: var(--pill);
-    padding: 0.3rem 0.9rem;
-    font-size: 0.88rem;
+    min-height: 1.75rem;
+    padding: 0 var(--s3);
+    font-size: 0.8125rem;
   }
   .seg button.on {
     background: var(--accent-fill);
     color: var(--on-accent);
   }
-  .chart-card {
-    background: var(--surface);
-    border: var(--edge) solid var(--line);
-    border-radius: var(--radius);
-    padding: var(--s3);
-  }
-  .list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--s2);
-  }
-  li {
+  .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--s1) var(--s3);
-    padding: var(--s3) var(--s4);
-    background: var(--surface);
-    border: var(--edge) solid var(--line);
-    border-radius: var(--radius);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s5);
+    align-items: start;
   }
-  li.sel {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+  @container (min-width: 60rem) {
+    .advisor:not(.compact) .layout {
+      grid-template-columns: minmax(0, 1fr) 18rem;
+    }
+    .panel {
+      position: sticky;
+      top: var(--s4);
+    }
+  }
+  table {
+    font-size: 0.9375rem;
+  }
+  th {
+    padding: var(--s2) var(--s3);
+    white-space: nowrap;
+  }
+  td {
+    padding: var(--s3);
+    vertical-align: middle;
+  }
+  .num {
+    text-align: right;
+  }
+  /* The picked row: the selection tint, no bar down its side. */
+  tr.sel td {
+    background: var(--accent-tint);
   }
   .pick {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: 1.5rem minmax(0, 1fr) auto;
-    gap: var(--s3);
-    align-items: center;
-    background: none;
-    border: 0;
-    padding: 0;
-    text-align: left;
-    color: inherit;
-    cursor: pointer;
-  }
-  .rank {
-    color: var(--muted);
-  }
-  .what {
     display: flex;
     flex-direction: column;
-    gap: 0.1rem;
-    min-width: 0;
+    align-items: flex-start;
+    gap: 2px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    white-space: normal;
+    font-weight: inherit;
+    border-radius: var(--radius-sm);
   }
-  .size {
-    font-size: 0.85rem;
+  .pick:hover:not(:disabled) {
+    background: none;
+  }
+  .pick:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .pick strong {
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .sub {
     color: var(--muted);
+    font-size: 0.8125rem;
   }
-  .speed {
+  .fit-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s3);
+  }
+  .track {
+    display: flex;
+    width: 7rem;
+    height: 8px;
+    border-radius: var(--pill);
+    overflow: hidden;
+    background: var(--surface-2);
+    flex: none;
+  }
+  .held {
+    background: var(--series-2);
+    flex-basis: 0;
+  }
+  .streamed {
+    background: var(--series-1);
+    flex-basis: 0;
+  }
+  .word {
+    white-space: nowrap;
+  }
+  .bad {
+    color: var(--err);
+  }
+  .speed strong {
+    font-size: 1.0625rem;
+    font-weight: 700;
+  }
+  .speed,
+  .size {
+    white-space: nowrap;
+  }
+  .act {
     text-align: right;
     white-space: nowrap;
   }
-  .big {
-    font-size: 1.3rem;
-    font-weight: 600;
+  .sk-fit {
+    width: 9rem;
+    height: 0.75rem;
   }
-  .sk {
+  .sk-num {
     display: inline-block;
-    width: 4rem;
-    height: 1.2rem;
+    width: 3.5rem;
+    height: 0.9rem;
+    vertical-align: middle;
   }
-  .verdict {
-    grid-column: 1;
-    padding-left: calc(1.5rem + var(--s3));
-    font-size: 0.88rem;
+  .sk-chart {
+    height: 10rem;
+  }
+  .panel {
+    background: var(--surface);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
+    padding: var(--s4);
     display: flex;
-    align-items: baseline;
-    gap: 0.4rem;
-    flex-wrap: wrap;
+    flex-direction: column;
+    gap: var(--s3);
   }
-  .act {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
+  .panel h2 {
+    margin: 0;
+    font-size: 1.125rem;
   }
-  .dot {
-    width: 0.55rem;
-    height: 0.55rem;
-    border-radius: 50%;
-    background: var(--line-strong);
+  .focus {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s1);
+    border-top: var(--edge) solid var(--line);
+    padding-top: var(--s3);
+  }
+  .legend {
+    display: flex;
+    gap: var(--s4);
+    margin: calc(-1 * var(--s2)) 0 0;
+    color: var(--muted);
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+  }
+  .key {
+    display: inline-block;
     flex: none;
-    align-self: center;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 50%;
   }
-  .dot.ok {
-    background: var(--ok);
+  .key.held {
+    background: var(--series-2);
   }
-  .dot.warn {
-    background: var(--warn);
+  .key.streamed {
+    background: var(--series-1);
   }
-  .dot.err {
-    background: var(--err);
-  }
-  .err-text {
-    color: var(--err);
+  .focus p,
+  .note {
+    margin: 0;
   }
   .small {
-    font-size: 0.82rem;
+    font-size: 0.8125rem;
+  }
+  .spinner {
+    display: inline-block;
+    width: 0.9em;
+    height: 0.9em;
+    margin-right: 0.5em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    vertical-align: -0.1em;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
+  }
+  /* A narrow column: each model is a block, its fit under its name, the figures beside. */
+  @container (max-width: 36rem) {
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+    table,
+    tbody {
+      display: block;
+    }
+    tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: var(--s2) var(--s3);
+      padding: var(--s3) var(--s2);
+      border-bottom: var(--edge) solid var(--line);
+    }
+    td {
+      padding: 0;
+      border: 0;
+    }
+    .model {
+      grid-column: 1 / -1;
+    }
+    .pick strong {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .fit {
+      grid-column: 1 / -1;
+    }
+    .speed {
+      grid-column: 1;
+      text-align: left;
+    }
+    .size {
+      grid-column: 2;
+    }
+    .act {
+      grid-column: 3;
+    }
+    .track {
+      width: 6rem;
+    }
+    tr.sel td {
+      background: none;
+    }
+    tr.sel {
+      background: var(--accent-tint);
+    }
   }
 </style>

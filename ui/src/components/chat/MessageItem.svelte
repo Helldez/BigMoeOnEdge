@@ -134,12 +134,13 @@
     border-radius: var(--radius);
     border: 1px solid var(--line);
   }
-  /* The person's words on the bubble's colour, the model's on the sheet: who said what at a glance. */
+  /* The person's words on the bubble's colour, the model's on the ground itself: who said what at a
+     glance, with no box around an answer. */
   .bubble {
     background: var(--bubble);
     color: var(--on-bubble);
     border-radius: var(--radius);
-    padding: var(--s2) var(--s3);
+    padding: var(--s3) var(--s4);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -174,10 +175,6 @@
   .assistant {
     max-width: 100%;
     min-width: 0;
-    background: var(--surface);
-    border-radius: var(--radius-sm);
-    border: var(--edge) solid var(--line);
-    padding: var(--s4) var(--s5) var(--s2);
   }
   .thinking {
     margin-bottom: var(--s3);
@@ -212,16 +209,18 @@
     height: 0.5rem;
     min-height: 0.5rem;
   }
+  /* The answer's actions and figures: one quiet line of small words under it, nothing boxed. */
   .foot {
     display: flex;
     align-items: center;
-    gap: var(--s1);
+    gap: 0 var(--s1);
     flex-wrap: wrap;
-    margin-top: var(--s2);
+    margin: var(--s1) 0 0 calc(-1 * var(--s2));
   }
   .foot button {
     color: var(--muted);
     font-weight: 500;
+    font-size: 0.8125rem;
   }
   .notice {
     display: flex;

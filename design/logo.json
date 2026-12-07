@@ -1,40 +1,215 @@
 {
-  "about": "The mark (docs/design.md, 'The logo'): the chip, drawn in one stroke, with two uneven eyes, the left one larger and lower, like the mascot's. It is drawn only in the ground's ink: black on a light ground, white on a dark one, never in colour. On a 64 grid; scripts/design.py draws it for every UI from this file. 'small' is the stamp drawn below 'below' px: the chip filled, its eyes cut out. 'icon' is the app icon: the mark in white, its share of the side, on the gradient (night blue at the bottom left to violet at the top right); its ground is the near-black of the other icon offered and of the window before the app draws.",
-  "box": [0, 0, 64, 64],
+  "about": "The mark (docs/design.md, 'The logo'): the chip, drawn in one even stroke, pins on a grid symmetric about its middle, and two uneven eyes, the left one larger, their centres level. It is drawn only in the ground's ink: black on a light ground, white on a dark one, never in colour. On a 64 grid; scripts/design.py draws it for every UI from this file. 'small' is the stamp drawn below 'below' px: the chip filled, its eyes cut out. 'icon' is the app icon: the mark in white, its share of the side, on the ink ground (the two gradient stops are the same ink: the icon is flat). The wordmark is the name in the UI's own face at its heaviest cut.",
+  "box": [
+    0,
+    0,
+    64,
+    64
+  ],
   "colours": {
     "line-light": "#111014",
     "line-dark": "#F2F2F4"
   },
   "shapes": [
-    { "line": [ 25, 12, 25, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
-    { "line": [ 25, 52, 25, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
-    { "line": [ 39, 12, 39, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
-    { "line": [ 39, 52, 39, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
-    { "line": [ 12, 32, 5.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
-    { "line": [ 52, 32, 58.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
-    { "rect": [ 14.5, 14.5, 35, 35 ], "radius": 9, "stroke": "line", "width": 5 },
-    { "circle": [ 27.2, 31.6, 5 ], "fill": "line" },
-    { "circle": [ 38.4, 30.6, 3.7 ], "fill": "line" }
+    {
+      "line": [
+        25,
+        12,
+        25,
+        5.5
+      ],
+      "stroke": "line",
+      "width": 5,
+      "cap": "round"
+    },
+    {
+      "line": [
+        25,
+        52,
+        25,
+        58.5
+      ],
+      "stroke": "line",
+      "width": 5,
+      "cap": "round"
+    },
+    {
+      "line": [
+        39,
+        12,
+        39,
+        5.5
+      ],
+      "stroke": "line",
+      "width": 5,
+      "cap": "round"
+    },
+    {
+      "line": [
+        39,
+        52,
+        39,
+        58.5
+      ],
+      "stroke": "line",
+      "width": 5,
+      "cap": "round"
+    },
+    {
+      "line": [
+        12,
+        32,
+        5.5,
+        32
+      ],
+      "stroke": "line",
+      "width": 5,
+      "cap": "round"
+    },
+    {
+      "line": [
+        52,
+        32,
+        58.5,
+        32
+      ],
+      "stroke": "line",
+      "width": 5,
+      "cap": "round"
+    },
+    {
+      "rect": [
+        14.5,
+        14.5,
+        35,
+        35
+      ],
+      "radius": 9,
+      "stroke": "line",
+      "width": 5
+    },
+    {
+      "circle": [
+        27.2,
+        31.0,
+        5
+      ],
+      "fill": "line"
+    },
+    {
+      "circle": [
+        38.4,
+        31.0,
+        3.7
+      ],
+      "fill": "line"
+    }
   ],
   "small": {
     "below": 24,
     "shapes": [
-      { "line": [ 25, 12, 25, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
-      { "line": [ 25, 52, 25, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
-      { "line": [ 39, 12, 39, 5.5 ], "stroke": "line", "width": 5, "cap": "round" },
-      { "line": [ 39, 52, 39, 58.5 ], "stroke": "line", "width": 5, "cap": "round" },
-      { "line": [ 12, 32, 5.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
-      { "line": [ 52, 32, 58.5, 32 ], "stroke": "line", "width": 5, "cap": "round" },
-      { "rect": [ 14.5, 14.5, 35, 35 ], "radius": 9, "fill": "line", "stroke": "line", "width": 5, "holes": [ [ 27.2, 31.6, 5 ], [ 38.4, 30.6, 3.7 ] ] }
+      {
+        "line": [
+          25,
+          12,
+          25,
+          5.5
+        ],
+        "stroke": "line",
+        "width": 5,
+        "cap": "round"
+      },
+      {
+        "line": [
+          25,
+          52,
+          25,
+          58.5
+        ],
+        "stroke": "line",
+        "width": 5,
+        "cap": "round"
+      },
+      {
+        "line": [
+          39,
+          12,
+          39,
+          5.5
+        ],
+        "stroke": "line",
+        "width": 5,
+        "cap": "round"
+      },
+      {
+        "line": [
+          39,
+          52,
+          39,
+          58.5
+        ],
+        "stroke": "line",
+        "width": 5,
+        "cap": "round"
+      },
+      {
+        "line": [
+          12,
+          32,
+          5.5,
+          32
+        ],
+        "stroke": "line",
+        "width": 5,
+        "cap": "round"
+      },
+      {
+        "line": [
+          52,
+          32,
+          58.5,
+          32
+        ],
+        "stroke": "line",
+        "width": 5,
+        "cap": "round"
+      },
+      {
+        "rect": [
+          14.5,
+          14.5,
+          35,
+          35
+        ],
+        "radius": 9,
+        "fill": "line",
+        "stroke": "line",
+        "width": 5,
+        "holes": [
+          [
+            27.2,
+            31.0,
+            5
+          ],
+          [
+            38.4,
+            31.0,
+            3.7
+          ]
+        ]
+      }
     ]
   },
   "icon": {
-    "ground": "#111014",
+    "ground": "#1A1C22",
     "scale": 0.62,
-    "gradient": ["#1E3A8A", "#5E17EB"]
+    "gradient": [
+      "#1A1C22",
+      "#1A1C22"
+    ]
   },
   "wordmark": {
     "name": "bigmoe",
-    "name_font": "JetBrainsMono-Bold.ttf"
+    "name_font": "Onest-ExtraBold.ttf"
   }
 }

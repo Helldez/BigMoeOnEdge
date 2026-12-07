@@ -56,7 +56,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     gap: var(--s3);
-    counter-reset: step;
   }
   li {
     position: relative;
@@ -67,7 +66,6 @@
     background: var(--surface);
     border: var(--edge) solid var(--line);
     border-radius: var(--radius);
-    counter-increment: step;
     min-width: 0;
   }
   /* The chain reads as one argument: each step hands on to the next. */
@@ -78,26 +76,22 @@
     top: 50%;
     transform: translateY(-50%);
     font-size: 0.9rem;
-    color: var(--accent);
+    color: var(--muted);
     background: var(--bg);
     width: 0.9rem;
     text-align: center;
     z-index: 1;
   }
   .k {
-    font-size: 0.72rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 0.8125rem;
+    font-weight: 600;
     color: var(--muted);
   }
-  .k::before {
-    content: counter(step) ' · ';
-    color: var(--accent);
-  }
   .fig {
-    font-size: 1.6rem;
+    font-size: 1.75rem;
     line-height: 1.15;
-    font-weight: 600;
+    font-weight: 700;
+    letter-spacing: -0.02em;
   }
   .fig.sentence {
     font-size: 1.05rem;
@@ -105,8 +99,7 @@
     line-height: 1.3;
   }
   .so {
-    background: var(--accent-tint);
-    border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+    border-color: var(--line-strong);
   }
   .of {
     font-size: 0.85rem;

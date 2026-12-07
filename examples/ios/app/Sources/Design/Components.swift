@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A box of the language. A sheet (a card, an answer) and an inner box (a field, a row) alike are a
-/// fill with a square 2-point corner and a hairline edge, flat like a print: only what floats over
+/// A box of the language. A sheet (a card, an answer) is a fill with a soft 14-point corner and a
+/// hairline edge, an inner box the same at 9 points; flat: only what floats over
 /// the page (a menu, a dialog) casts a shadow, and the system draws those.
 struct Box: ViewModifier {
     var fill = Palette.surface
@@ -72,7 +72,7 @@ extension ButtonStyle where Self == AppButtonStyle {
     static var appDestructive: AppButtonStyle { AppButtonStyle(kind: .destructive) }
 }
 
-/// A short label in the small capitals on a square tint: a state, a source, a level.
+/// A short label on its colour's tint, round-ended, in sentence case: a state, a source, a level.
 struct Badge: View {
     let text: String
     var color: Color = Palette.muted
@@ -80,7 +80,6 @@ struct Badge: View {
     var body: some View {
         Text(text)
             .font(.caps(12))
-            .tracking(0.6)
             // The accent is too light for words on its tint in the light scheme: its ink says them.
             .foregroundStyle(color == Palette.accent ? Palette.accentInk : color)
             .padding(.horizontal, 8)
@@ -146,7 +145,7 @@ struct Banner<Actions: View>: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.tint(color)))
+        .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(Palette.tint(color)))
         .overlay(alignment: .leading) {
             Rectangle().fill(color).frame(width: 3).padding(.vertical, 8)
         }
@@ -169,7 +168,8 @@ struct AppField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Grid.control, style: .continuous)
+        // A one-line field is round-ended; one that grows is a small part's corner.
+        let shape = RoundedRectangle(cornerRadius: axis == .vertical ? Grid.small : Grid.control, style: .continuous)
         TextField(placeholder, text: $text, axis: axis)
             .font(mono ? .code : .ui(17))
             .foregroundStyle(Palette.text)
@@ -190,7 +190,7 @@ struct Figure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(.figure(20, bold: true)).foregroundStyle(Palette.text)
-            Text(label).font(.caps(12)).foregroundStyle(Palette.muted)
+            Text(label).font(.ui(12)).foregroundStyle(Palette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -200,6 +200,8 @@ struct Figure: View {
 /// own, or by `isOpen` where a link has to open it.
 struct Fold<Content: View>: View {
     let title: String
+    /// How many rows it holds, said beside the title in the muted figure face.
+    var count: Int?
     var hint = ""
     var open = false
     var isOpen: Binding<Bool>?
@@ -215,12 +217,14 @@ struct Fold<Content: View>: View {
                     if let isOpen { isOpen.wrappedValue = !opened } else { shown = !opened }
                 }
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.right").font(.caption.bold())
-                        .rotationEffect(.degrees(opened ? 90 : 0))
-                        .foregroundStyle(Palette.muted).frame(width: 14)
+                // The chevron after the words, turning when it opens (docs/design.md, "Disclosures").
+                HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
                     Text(title).font(.display(17)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                    if let count { Text("\(count)").font(.figure(14)).foregroundStyle(Palette.muted) }
                     Spacer()
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                        .rotationEffect(.degrees(opened ? 180 : 0))
+                        .foregroundStyle(Palette.muted)
                 }
                 .contentShape(Rectangle())
             }

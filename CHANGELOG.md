@@ -8,24 +8,28 @@ Semantic Versioning.
 
 ### Changed
 
-- **A new look on every UI: black and white with one violet.** The web UI, the desktop app and the
-  Android and iOS apps take one neutral look: a near-white or near-black ground, white or dark
-  sheets, soft corners (10 px, 7 px for small parts), Inter for words and titles, JetBrains Mono
-  for the wordmark, figures and code. The violet (`#5E17EB`, lifted to `#A586FF` on a dark ground)
-  is the one accent: links, the focus ring, a meter's fill, the person's own message. The primary
-  button is ink. Settings, Appearance offers **Mist** (light), **Ink** (dark) or **System**, the
-  default, which follows the device; a choice stored as "light" or "dark" becomes Mist or Ink.
-  Every pair of words and ground meets WCAG AA, checked by the web UI's contrast test.
-- **A new mark.** The chip in one stroke: a rounded square, six pins with round ends and two
-  uneven eyes, the left one larger and lower. It is drawn only in the ground's ink (black on a
-  light ground, white on a dark one), never in colour; below 24 px it is a stamp, the chip filled
-  with its eyes cut out. The wordmark is "bigmoe" in JetBrains Mono bold. The app icon is the mark
-  in white on a night-blue-to-violet gradient (Android 13's themed icons get a monochrome layer); the tab icon and the
-  README's logo are redrawn from it.
-- **A mascot on the welcome.** An empty conversation, and the first run, show the chip as a
-  hand-drawn sticker in violet and yellow, its face the engine's mood: drowsy-eyed when ready,
-  glancing aside while it works, one brow up on an error, lost when there is no model. While the
-  engine works it fades in and out; the breathing mark stays where an answer is awaited.
+- **A new look on every UI: an instrument for the machine.** The web UI, the desktop app and the
+  Android and iOS apps take one look: a cool neutral ground, ink for every action and the
+  selection, and colour only where it means something. The machine's three parts keep one colour
+  on every screen: storage amber, memory teal, compute blue. One face, Onest (OFL), sets every word
+  and figure; JetBrains Mono is kept for code, paths and keys. Buttons, chips and fields are
+  round-ended, Send is a circle, sheets have 14 px corners. No label is set in tracked capitals and
+  no line is joined with middle dots. Settings, Appearance offers **Mist** (light), **Ink** (dark)
+  or **System**, the default; a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
+  of words and ground meets WCAG AA, checked by the web UI's contrast test.
+- **The mark, redrawn.** The chip in one stroke: a rounded square, six pins with round ends and two
+  uneven eyes, the left one larger, their centres level. It is drawn only in the ground's ink,
+  never in colour; below 24 px it is a stamp, the chip filled with its eyes cut out. The wordmark
+  is "bigmoe" in Onest ExtraBold. The app icon is the mark in white on flat ink (Android 13's
+  themed icons get a monochrome layer); the tab icon and the README's logo are redrawn from it.
+- **Moe, the engine's state.** The mark is also the mascot: its eyes say whether the engine is
+  ready, working (glancing aside, breathing), in trouble or asleep. It stands beside the words
+  that say the state: the engine card at the foot of the sidebar, the phone's top bar, the welcome
+  of an empty conversation and the first run. It replaces the hand-drawn sticker.
+- **The sidebar leads to the machine.** The screens are one column under New conversation, the
+  machine first, then models, skills, tasks, connected apps and settings; the conversations follow,
+  and the engine card closes the column. An empty conversation reads from the left: who answers,
+  the question, and things to try as rows.
 
 ### Added
 

@@ -15,7 +15,8 @@
   // The model bar may run past the memory bar's end; the frame is the longer of the two.
   const frame = $derived(span ? Math.max(1, span.file / span.scale) : 1);
   const pct = (bytes: number, scale: number) => `${(100 * bytes) / scale / frame}%`;
-  const shade = (i: number) => `color-mix(in srgb, var(--accent) ${Math.max(28, 100 - i * 22)}%, var(--surface))`;
+  // What the plan holds is memory's: its rows are steps of the memory colour, the first the strongest.
+  const shade = (i: number) => `color-mix(in srgb, var(--series-2) ${Math.max(28, 100 - i * 18)}%, var(--surface))`;
 </script>
 
 {#if parts.length}
@@ -92,7 +93,7 @@
   }
   .part.other,
   .sw.other {
-    background: repeating-linear-gradient(135deg, var(--line) 0 5px, var(--surface-2) 5px 10px);
+    background: var(--line);
   }
   .part.free,
   .sw.free {
@@ -100,12 +101,13 @@
     box-shadow: inset 0 0 0 1px var(--line);
   }
   .part.inmem {
-    background: var(--accent);
+    background: var(--series-2);
   }
   .part.onstorage,
   .sw.onstorage {
-    background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent) 0 3px, transparent 3px 7px);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+    /* Left on storage, read as it writes: the storage colour, open. */
+    background: color-mix(in srgb, var(--series-1) 22%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--series-1);
   }
   /* Where this computer's memory ends, carried down onto the model's bar. */
   .edge {

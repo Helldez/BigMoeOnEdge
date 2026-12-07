@@ -150,7 +150,7 @@
         {#each hits as h (h.id)}
           <li>
             <button type="button" class="link" onclick={() => pick(h)}>{h.id}</button>
-            <span class="muted">{t('hf.hit.stats', { downloads: formatNum(h.downloads, 0), likes: formatNum(h.likes, 0) })}{#if isoDate(h.modified)} · {t('hf.hit.updated', { date: isoDate(h.modified) })}{/if}</span>
+            <span class="muted">{t('hf.hit.stats', { downloads: formatNum(h.downloads, 0), likes: formatNum(h.likes, 0) })}{#if isoDate(h.modified)}, {t('hf.hit.updated', { date: isoDate(h.modified) })}{/if}</span>
             {#if h.gated}<span class="badge warn" title={t('hf.gated.title')}>{t('hf.gated')}</span>{/if}
           </li>
         {/each}
@@ -246,7 +246,7 @@
 
 <style>
   .hf h3 {
-    margin: 0 0 0.3rem;
+    margin: 0 0 var(--s2);
     font-size: 1rem;
   }
   .steps {
@@ -258,18 +258,16 @@
     margin: 0 0 0.5rem;
     font-size: 0.85rem;
   }
+  /* Where the search is: plain words along the top, the current one in ink. */
   .steps li {
-    padding: 0.1rem 0.5rem;
-    border: 1px solid var(--line);
     color: var(--muted);
   }
-  .steps li.done {
-    color: var(--text);
+  .steps li + li {
+    margin-left: var(--s3);
   }
   .steps li.current {
     color: var(--text);
-    font-weight: 600;
-    border-color: var(--accent);
+    font-weight: 650;
   }
   .opened {
     display: flex;

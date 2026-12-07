@@ -236,37 +236,43 @@
     flex: 1;
     min-width: 12rem;
   }
+  /* The welcome reads from the left like the answers that will follow it: who answers, the
+     question, then things to try as rows of a list, not a centred stack of buttons. */
   .welcome {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    text-align: center;
     gap: var(--s2);
-    margin: 12vh auto 0;
-    max-width: 30rem;
+    margin: 10vh 0 0;
+  }
+  .welcome h2 {
+    margin: var(--s5) 0 0;
+    font-size: clamp(1.75rem, 1.2rem + 2vw, 2.5rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    overflow-wrap: break-word;
+    min-width: 0;
   }
   .tries {
     display: flex;
     flex-direction: column;
-    gap: var(--s2);
-    margin-top: var(--s3);
-    width: 100%;
+    margin-top: var(--s4);
+    border-top: var(--edge) solid var(--line);
   }
   .try {
     justify-content: flex-start;
     text-align: left;
     white-space: normal;
     font-weight: 500;
-    background: var(--surface);
-    border-color: var(--line);
+    min-height: 3rem;
+    padding: var(--s2) var(--s1);
+    background: transparent;
+    border: none;
+    border-bottom: var(--edge) solid var(--line);
+    border-radius: 0;
   }
   .try:hover:not(:disabled) {
-    border-color: var(--line-strong);
-  }
-  .welcome h2 {
-    margin: var(--s2) 0 0;
-    font-size: 1.375rem;
-    overflow-wrap: anywhere;
+    background: var(--hover);
   }
   .skel {
     display: flex;

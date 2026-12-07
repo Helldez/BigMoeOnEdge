@@ -62,7 +62,7 @@ public struct MetricsFile: Equatable, Sendable {
     public var title: String {
         let rates = summaries.compactMap { $0["tok/s"].flatMap(Double.init) }.map { String(format: "%.2f", $0) }
         let parts = [info["model"] ?? "", rates.isEmpty ? "" : rates.joined(separator: " → ") + " tok/s"]
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 

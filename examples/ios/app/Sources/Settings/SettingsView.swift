@@ -116,7 +116,7 @@ struct SettingsView: View {
     /// cache, the reads) finds them all here.
     private func advancedSection(_ cards: [SettingsForm.Card]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            CardHeader(title: "Advanced settings · \(cards.reduce(0) { $0 + $1.rows.count })",
+            CardHeader(title: "Advanced settings, \(cards.reduce(0) { $0 + $1.rows.count })",
                        detail: "Everything else the engine lets you set, which the plan usually decides: the devices that "
                            + "run the prompt and the answer, the cache, the reads, and the experimental and debug options.",
                        open: $advancedOpen)
@@ -153,7 +153,7 @@ struct SettingsView: View {
     /// Every value the person set, wherever its row sits in the table: one place to see and undo them.
     private func setByYouCard(_ specs: [ParamSpec]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            CardHeader(title: "Set by you · \(specs.count)", open: $mineOpen)
+            CardHeader(title: "Set by you, \(specs.count)", open: $mineOpen)
             if mineOpen { rows(specs, readOnly: false) }
         }
         .card(padding: 12)
@@ -254,7 +254,7 @@ struct ParamRow: View {
             }
             if let rejected {
                 // The limits appear only here, beside a value the server refused.
-                Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: ", "))
                     .font(.ui(12)).foregroundStyle(Palette.err)
             }
             help
@@ -537,7 +537,7 @@ struct PortField: View {
                 .onChange(of: focused) { f in if !f { commit() } }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous)
+                .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous)
                     .strokeBorder(error != nil ? Palette.warn : focused ? Palette.focus : Palette.line, lineWidth: Grid.line))
             if let hint = error ?? hint {
                 Text(hint).font(.ui(12)).foregroundStyle(error != nil ? Palette.warn : Palette.muted)
@@ -590,7 +590,7 @@ struct ShareSection: View {
         let starting = on && engine.port == nil && !NetworkAddress.all().isEmpty
         VStack(alignment: .leading, spacing: Grid.m) {
             CardHeader(title: "Serve on the network",
-                       detail: !on ? "Off" : starting ? "On · starting" : urls.first.map { "On · \($0)" } ?? "On · not on a network",
+                       detail: !on ? "Off" : starting ? "On, starting" : urls.first.map { "On, \($0)" } ?? "On, not on a network",
                        detailColor: on && urls.isEmpty && !starting ? Palette.warn : Palette.muted,
                        open: $open)
             if open {
@@ -703,7 +703,7 @@ struct AppearanceSection: View {
                     VStack(spacing: 0) {
                         ForEach(ThemeChoices.app.choices, id: \.self) { c in row(c) }
                     }
-                    .overlay(RoundedRectangle(cornerRadius: Grid.control).strokeBorder(Palette.line, lineWidth: Grid.line))
+                    .overlay(RoundedRectangle(cornerRadius: Grid.small).strokeBorder(Palette.line, lineWidth: Grid.line))
                 }
             }
         }

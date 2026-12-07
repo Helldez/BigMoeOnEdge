@@ -1,20 +1,22 @@
-/* The visual language (docs/design.md): black and white, one violet accent, the mark in the
-   ground's ink and the mascot where the app greets a person. Every colour comes from design/palettes.json through scripts/design.py (palettes.css), every face from
+/* The visual language (docs/design.md): a cool neutral ground, ink for every action and the
+   selection, and colour only where it carries meaning: the machine's three roles (storage,
+   memory, compute: series-1..3) and the verdicts (ok, warn, err). One face, Onest. Every colour
+   comes from design/palettes.json through scripts/design.py (palettes.css), every face from
    design/fonts.json (fonts.css): this file names tokens and roles, never a colour or a family. */
 @import './palettes.css';
 @import './fonts.css';
 
 :root {
-  /* Geometry: a 4/8 px grid, soft corners (10 px, 7 px for small parts), hairlines; pills only
-     where a control slides (a switch, a progress track). */
+  /* Geometry: a 4/8 px grid, soft corners (14 px, 9 px for small parts), hairlines; round ends on
+     every button and on what slides (a switch, a track), echoing the mark's round pins. */
   --s1: 0.25rem;
   --s2: 0.5rem;
   --s3: 0.75rem;
   --s4: 1rem;
   --s5: 1.5rem;
   --s6: 2rem;
-  --radius: 10px;
-  --radius-sm: 7px;
+  --radius: 14px;
+  --radius-sm: 9px;
   --pill: 999px;
   --edge: 1px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -53,6 +55,7 @@ html,
 body {
   margin: 0;
   height: 100%;
+  overflow-x: clip;
 }
 body {
   background: var(--bg);
@@ -111,9 +114,9 @@ a.button {
   justify-content: center;
   gap: var(--s2);
   min-height: 2.25rem;
-  padding: 0 var(--s3);
+  padding: 0 var(--s4);
   border: var(--edge) solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--pill);
   background: var(--surface);
   color: var(--text);
   font-size: 0.9375rem;
@@ -135,7 +138,7 @@ button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-/* The one primary action: deep ink, as a signature on the sheet. */
+/* The one primary action: ink on the sheet, the one filled button a view has. */
 button.primary,
 a.button.primary {
   background: var(--accent-fill);
@@ -369,12 +372,12 @@ kbd {
   align-items: center;
   gap: var(--s1);
   font-family: var(--caps);
-  font-size: 0.75rem;
-  letter-spacing: 0.06em;
+  font-size: 0.8125rem;
+  font-weight: 500;
   line-height: 1.5;
   padding: 0 var(--s2);
   border: var(--edge) solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--pill);
   background: var(--surface-2);
   color: var(--muted);
   white-space: nowrap;
