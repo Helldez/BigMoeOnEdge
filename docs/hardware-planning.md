@@ -296,6 +296,14 @@ only be executed is an oracle and an oracle cannot be falsified — everything t
 about performance was learned by A/B-ing one lever at a time. Any flag typed by hand is a pin the
 planner may not touch.
 
+A pin is also priced. A `--cache-mb` typed by hand is the cache the run gets, so the plan's
+`predicted` is the allocation at that budget (its rate, its credited hits, its worst case), not the
+one the planner would have chosen; and `--moe-stream` pinned off is the mapping reading the whole
+file, priced as such, with the plan declining streaming because the caller turned it off. That is
+what lets a front-end try a value before keeping it (`POST /api/plan/try`, docs/server-api.md): the
+rules run again on the facts already measured with the value pinned, and the price they give is the
+price the run would have.
+
 At the end of a run the plan's prediction is compared against what happened, with the credited cache
 hit rate beside the measured one (`plan: predicted P s/token, measured M (E%); cache hits credited
 C% from this model's routing, measured D% in decode (A% with the prompt)`; without a curve the

@@ -31,6 +31,8 @@
 #include "listen_port.h"
 #include "model_inspect.h"
 #include "model_library.h"
+#include "device_pictures.h"
+#include "run_log.h"
 #include "plan_view.h"
 #include "planner_adapter.h"
 #include "platform.h"
@@ -493,6 +495,63 @@ struct App {
     // measurement and must not replace it.
     PlanOutcome load_plan;
     std::atomic<uint64_t> plan_seq{0};
+    // The pictures a plan's devices are shown with (catalog/devices.json), and the runs this server
+    // made, for a person to set a plan beside (GET /api/runs).
+    DevicePictures pictures;
+    RunLog runs;
+
+    // The plan a change is tried against (POST /api/plan/try): the one the loaded model runs, else the
+    // last one measured, as long as it is for the model the settings name. Not ok when there is none.
+    PlanOutcome plan_to_change() {
+        const std::string model = store.config().model_path;
+        std::lock_guard<std::mutex> lk(plan_m);
+        const bool runs_load = load_plan.ok && (last_plan.seq == 0 || last_plan.seq == load_plan.seq);
+        const PlanOutcome & p = runs_load ? load_plan : last_plan;
+        if (p.ok && p.basis && p.body.value("model", "") == model) return p;
+        if (last_plan.ok && last_plan.basis && last_plan.body.value("model", "") == model) return last_plan;
+        return {};
+    }
+
+    // What the rules would make of a model on this machine, priced on the rates the last plan
+    // measured here (any model's: a machine's byte rates are its own). Empty before any measurement.
+    ModelEstimate model_estimate() {
+        std::shared_ptr<const PlanBasis> basis;
+        {
+            std::lock_guard<std::mutex> lk(plan_m);
+            basis = last_plan.basis ? last_plan.basis : load_plan.basis;
+        }
+        if (!basis) return {};
+        return [basis](const ModelProfile & m) { return estimate_model(m, basis->facts.hw); };
+    }
+
+    // A run begins: what it is and how it was set up, kept for GET /api/runs.
+    void log_run_start(const RunConfig & requested) {
+        json changed = json::array();
+        for (const std::string & k : store.operator_keys()) {
+            const ParamDesc * d = find_param(k);
+            if (!d || k == "model") continue;
+            Decision dec;
+            dec.knob = k;
+            dec.value = d->get(requested);
+            changed.push_back({{"key", k}, {"label", d->label}, {"value_text", value_text(dec)}});
+        }
+        json e = {{"model", fs::u8path(requested.model_path).filename().u8string()},
+                  {"path", requested.model_path},
+                  {"started", (long long) std::time(nullptr)},
+                  {"auto", auto_plan()},
+                  {"changed", changed}};
+        {
+            std::lock_guard<std::mutex> lk(plan_m);
+            if (load_plan.ok && load_plan.body.value("model", "") == requested.model_path) {
+                const json summary = load_plan.body.value("summary", json::object());
+                if (summary.is_object()) e["sentence"] = summary.value("sentence", "");
+                const json predicted = load_plan.body.value("predicted", json::object());
+                const double s = predicted.is_object() ? predicted.value("s_per_token", 0.0) : 0.0;
+                e["predicted_tok_s"] = s > 0 ? 1.0 / s : 0.0;
+            }
+        }
+        runs.begin(std::move(e));
+    }
 
     // The network, for reading a repository (http_fetch.h), and where its bytes in flight go.
     std::unique_ptr<HttpFetch> net;
@@ -729,6 +788,8 @@ struct App {
     // The caller holds load_m.
     std::string load_current_locked() {
         if (store.config().model_path.empty()) return "no model selected";
+        // What the run being replaced measured last, before its session goes.
+        runs.measured(host.model_path(), host.last_turn());
         // The planning flag is cleared after the load has been asked for, so the state goes from
         // planning straight to loading (or to the error) with no empty in between; made with the flag,
         // so whatever ends this early clears it too and no turn waits on it for ever.
@@ -788,6 +849,7 @@ struct App {
                     effective_config(store.config_with_plan(load_plan.fallback_values)));
         }
         mark_prefill_unconfirmed(effective);
+        log_run_start(requested);
         // dt:srv.load.with-other
         if (!other.ok) return host.load(effective, requested);
         return host.load(effective, requested, fallback_for(named, other));
@@ -1667,8 +1729,8 @@ void register_routes(httplib::Server & svr, App & app) {
             return send_error(res, 404, "no catalog entry has this id", "not_found");
         json facts;
         std::string err;
-        if (!inspect_catalog_entry(*app.net, e, app.scratch_dir, app.lib.models_dir(), app.loaded_session(), facts,
-                                   err))
+        if (!inspect_catalog_entry(*app.net, e, app.scratch_dir, app.lib.models_dir(), app.loaded_session(), facts, err,
+                                   app.model_estimate()))
             return send_error(res, 502, "could not read the header of " + e.title + ": " + err, "upstream");
         send_json(res, facts);
     });
@@ -1780,7 +1842,7 @@ void register_routes(httplib::Server & svr, App & app) {
         json facts;
         std::string err;
         if (!inspect_remote_model(*app.net, app.opt.hf_endpoint, r.ref, m, r.token, app.scratch_dir,
-                                  app.lib.models_dir(), app.loaded_session(), facts, err))
+                                  app.lib.models_dir(), app.loaded_session(), facts, err, app.model_estimate()))
             return send_error(res, 502, "could not read the header of " + m.name + ": " + err, "upstream");
         send_json(res, facts);
     });
@@ -1850,6 +1912,7 @@ void register_routes(httplib::Server & svr, App & app) {
                         if (!c.is_null()) body["speed_check"] = c;
                     }
                 }
+                app.pictures.decorate(body);
                 return send_json(res, body);
             }
         }
@@ -1864,6 +1927,7 @@ void register_routes(httplib::Server & svr, App & app) {
             if (!last.ok) return send_json(res, json{{"available", true}, {"none", true}});
             json body = last.body;
             body["cached"] = true;
+            app.pictures.decorate(body);
             return send_json(res, body);
         }
         if (app.host.generating())
@@ -1883,7 +1947,40 @@ void register_routes(httplib::Server & svr, App & app) {
             std::lock_guard<std::mutex> lk(app.plan_m);
             app.last_plan = std::move(p);
         }
+        app.pictures.decorate(body);
         send_json(res, body);
+    });
+
+    // A change to the plan, tried before it is kept: the rules run again on the facts the plan was made
+    // from, with the person's values pinned, and the answer says what the change does against it.
+    svr.Post("/api/plan/try", [&](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        const json values = body.value("values", json::object());
+        if (!values.is_object() || values.empty())
+            return send_error(res, 400, "values must name at least one parameter", "invalid_request");
+        const PlanOutcome base = app.plan_to_change();
+        if (!base.ok) return send_error(res, 409, "measure a plan for this model first (GET /api/plan)", "no_plan");
+        std::unique_lock<std::mutex> measuring(app.measure_m, std::try_to_lock);
+        if (!measuring) return send_error(res, 409, "busy: a plan is being measured");
+        std::string err;
+        const PlanOutcome tried = plan_with(base, values, err);
+        measuring.unlock();
+        if (!tried.ok) return send_error(res, 400, err, "invalid_value");
+        std::vector<std::string> keys;
+        for (auto it = values.begin(); it != values.end(); ++it)
+            if (!it->is_null()) keys.push_back(it.key());
+        json out = tried.body;
+        out["effects"] = plan_effects(base.body, tried.body, keys);
+        out["tried"] = values;
+        app.pictures.decorate(out);
+        send_json(res, out);
+    });
+
+    // The runs this server made, newest first (run_log.h), the running one with its last turn.
+    svr.Get("/api/runs", [&](const httplib::Request &, httplib::Response & res) {
+        app.runs.measured(app.host.model_path(), app.host.last_turn());
+        send_json(res, json{{"runs", app.runs.list()}});
     });
 
     svr.Post("/api/plan/apply", [&](const httplib::Request &, httplib::Response & res) {
@@ -2175,6 +2272,19 @@ int run(int argc, char ** argv, const Embedding & embedding) {
                 app.agent_routes.clients = json::parse(in);
             } catch (const std::exception & e) {
                 std::fprintf(stderr, "warning: %s does not parse: %s\n", clients.u8string().c_str(), e.what());
+            }
+        }
+    }
+    {
+        // The pictures a plan's devices are shown with, beside the model catalog (device_pictures.h).
+        const fs::path pictures = fs::u8path(catalog).parent_path() / "devices.json";
+        std::ifstream in(pictures, std::ios::binary);
+        if (in) {
+            try {
+                for (const std::string & w : app.pictures.load(json::parse(in)))
+                    std::fprintf(stderr, "warning: %s\n", w.c_str());
+            } catch (const std::exception & e) {
+                std::fprintf(stderr, "warning: %s does not parse: %s\n", pictures.u8string().c_str(), e.what());
             }
         }
     }

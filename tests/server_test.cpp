@@ -30,6 +30,7 @@
 #include "client_watch.h"
 #include "cpu_thermal.h"
 #include "decide_protocol.h"
+#include "device_pictures.h"
 #include "download_policy.h"
 #include "event_bus.h"
 #include "hf_repo.h"
@@ -3277,6 +3278,73 @@ static void client_watch_tests() {
     }
 }
 
+// The device pictures are data: the shipped table loads whole, a specific row wins over the fallback,
+// and a row that would leave the UI's folder is refused.
+static void device_picture_tests() {
+    std::ifstream f(BMOE_DEVICES_PATH);
+    check(f.good(), "catalog/devices.json is readable");
+    const json catalog = json::parse(f, nullptr, false);
+    DevicePictures pics;
+    const std::vector<std::string> warnings = pics.load(catalog);
+    check(warnings.empty(), "every shipped picture row loads");
+    const auto id_of = [&](const char * kind, const char * desc, const char * backend = "") {
+        const json p = pics.find(kind, desc, "", backend);
+        return p.is_object() ? p.value("src", std::string()) : std::string();
+    };
+    check(id_of("card", "NVIDIA GeForce RTX 4070") == "devices/photos/nvidia-rtx-40.jpg", "an RTX 40 card");
+    check(id_of("card", "NVIDIA GeForce RTX 3060") == "devices/photos/nvidia-rtx-30.jpg", "an RTX 30 card");
+    check(id_of("card", "Intel(R) Arc(TM) A770 Graphics") == "devices/photos/intel-arc.jpg",
+          "an Arc A770 is not a data-centre A-series card");
+    check(id_of("card", "NVIDIA H100 80GB HBM3") == "devices/photos/nvidia-datacenter-alt.jpg", "an H100");
+    check(id_of("card", "Some card nobody listed") == "devices/card.svg", "an unknown card falls back");
+    check(id_of("cpu", "AMD Ryzen 7 7700X 8-Core Processor") == "devices/photos/amd-ryzen.jpg", "a Ryzen");
+    check(id_of("cpu", "13th Gen Intel(R) Core(TM) i7-13700K") == "devices/photos/intel-core.jpg", "an Intel Core");
+    check(id_of("cpu", "Apple M2") == "devices/photos/apple-silicon.jpg", "Apple silicon");
+    check(id_of("shared", "Some integrated graphics") == "devices/shared.svg", "shared memory falls back");
+    check(id_of("shared", "Hexagon", "HTP") == "devices/npu.svg", "an NPU by its backend");
+    check(id_of("storage", "") == "devices/storage.svg", "the machine's storage");
+
+    DevicePictures bad;
+    const json rows = {
+        {"pictures", json::array({{{"id", "up"}, {"src", "../etc/passwd"}},
+                                  {{"id", "abs"}, {"src", "/abs.png"}},
+                                  {{"id", "re"}, {"src", "x.png"}, {"match", {{"description", "("}}}}})}};
+    check(bad.load(rows).size() == 3 && bad.size() == 0, "unsafe or broken rows are refused, each said");
+
+    json body = {{"devices", json::array({{{"name", "CUDA0"}, {"kind", "card"}, {"description", "RTX 5090"}}})},
+                 {"host", json::object()}};
+    pics.decorate(body);
+    check(body["devices"][0]["picture"].value("src", "") == "devices/photos/nvidia-rtx-50.png",
+          "decorate names the device's picture");
+    check(body["host"].contains("memory_picture") && body["host"].contains("storage_picture"),
+          "and the machine's parts");
+}
+
+// A tried change, said in a person's words: the speed from the plan's own price, the memory against
+// what is free, and the settings the rules moved around it.
+static void plan_effect_tests() {
+    const auto body = [](double s, uint64_t held, const char * cache) {
+        return json{
+            {"predicted", {{"s_per_token", s}}},
+            {"memory", {{"pools", json::array({{{"name", "host"}, {"held_bytes", held}, {"cap_bytes", 8ull << 30}}})}}},
+            {"decisions", json::array({{{"knob", "cache-mb"}, {"group", "set"}, {"value", cache}},
+                                       {{"knob", "ubatch"}, {"group", "set"}, {"value", "512"}}})}};
+    };
+    const json base = body(0.05, 6ull << 30, "5000");
+    json e = plan_effects(base, body(0.1, 3ull << 30, "1500"), {"cache-mb"});
+    check(e.size() == 2 && e[0]["code"] == "speed" && e[0]["tone"] == "warn" &&
+              e[0]["text"].get<std::string>().find("50% slower") != std::string::npos,
+          "half the rate is 50% slower");
+    check(e[1]["code"] == "memory" && e[1]["tone"] == "ok", "fits");
+    e = plan_effects(base, body(0.05, 9ull << 30, "12000"), {"cache-mb"});
+    check(e[0]["tone"] == "ok" && e[1]["tone"] == "err", "same speed, over the memory");
+    json moved = body(0.05, 6ull << 30, "5000");
+    moved["decisions"][1]["value"] = "256";
+    e = plan_effects(base, moved, {"threads"});
+    check(e.back()["code"] == "moved" && e.back()["moved"][0]["knob"] == "ubatch",
+          "a setting the rules moved is named");
+}
+
 int main() {
     thermal_tests();
     service_tests();
@@ -3298,6 +3366,8 @@ int main() {
     decide_tests();
     model_files_tests();
     hf_tests();
+    device_picture_tests();
+    plan_effect_tests();
     plan_view_tests();
     catalog_tests();
     download_tests();

@@ -1161,7 +1161,14 @@ through a range request), so a client never takes a URL apart to ask it.
              "tone": "ok", "disk": "...", "memory": "..."}}
 ```
 
-`model`, `machine` and `verdict` are those of `/api/hf/inspect`, field for field. The first run of
+`model`, `machine` and `verdict` are those of `/api/hf/inspect`, field for field. `model` also
+carries `n_params` and `n_params_active` (as in `/api/plan`'s `model_facts`) and `size_text`, the
+two and the bits each weight takes in words ("35B parameters, 3.5B of them used for each word, 4.9
+bits each"). Once this machine has been measured, `estimate` is what the plan's rules make of the
+model here before a byte is downloaded: `regime`, `s_per_token`, `tok_s`, `text` ("About 17 words a
+second here") and `scope`: `machine` when the price is the whole machine's, `host` when it is the
+processor's alone because a device with memory of its own could change it (`scope_text` says so).
+`/api/hf/inspect` carries the same. The first run of
 every front-end asks this when a model is picked, the suggested one included, and shows
 `verdict.summary` in the colour of `verdict.tone`, with Download held while the answer is on its way
 and where `downloadable` is false. No token goes with the request, whatever the entry: an entry
@@ -1448,6 +1455,28 @@ so a stage or a role the server adds reaches every UI with no UI change:
   in words. A remote backend (RPC) and a library the host calls into (BLAS) are not counted as
   backends that could offer a device, so a build that carries only those reads `build`.
 
+- `host` is the machine itself, for a screen that starts from it: `memory_total` (what the system
+  reports usable), `memory_installed`, `holdable` (what a model may hold now: the host pool's ceiling),
+  `cores`, `storage_mibs` (the storage's measured read rate, 0 unmeasured) and `text`, the start of
+  the plan's reasoning in a sentence ("This computer has 16.0 GiB of memory; 8.6 GiB of it is free
+  for a model now."). `memory_picture` and `storage_picture` are the pictures of the machine's
+  own parts (below).
+- `model_facts` is the model the plan is for, read from its header: `file_bytes`, `dense_bytes`,
+  `expert_bytes`, `token_cycle_bytes`, `is_moe`, `n_expert`, `n_expert_used`, `n_params` (tensor
+  elements, an MTP block left out) and `n_params_active` (those one token computes with: everything
+  outside the routed experts and the embedding tables, plus the routed share of the experts).
+- Each device also carries `backend` (the backend that drives it, as the engine names it) and `kind`,
+  a code for a UI to draw it by: `cpu` (the host), `card` (memory of its own) or `shared` (it computes
+  from the host's memory). `picture` is the picture it is shown with: `{"src", "alt", "credit",
+  "source", "license"}`, `src` a path under the web UI's folder, credit and licence present for a
+  photograph. The pictures are data, `catalog/devices.json` beside `models.json`: a row matches a
+  device on its `kind`, a case-insensitive pattern on its description or name and a pattern on its
+  backend, the first row that matches wins, and a row naming a kind alone is that kind's fallback.
+  A picture for a new card is a row and a file, never a code change; a missing or broken table only
+  leaves `picture` out.
+- A memory row with `weights` holds the model's weights (the dense weights, the expert cache, a
+  device's layers), so a UI can set what the run keeps in memory against the model's file.
+
 `values` are the parameters the plan changes, read
 through the parameter table; `args` are the arguments that reproduce the plan, one per element
 and unquoted, and empty when the plan declines streaming; `not_applicable` names anything the plan
@@ -1484,6 +1513,32 @@ comparing them to this plan's prediction). `GET /api/plan?measure=1` measures ag
 plan computed while a model is loaded carries a `warning`, because that model's memory reads as
 taken and the plan is sized for a smaller machine. Auto mode avoids this by planning with nothing
 loaded.
+
+### `POST /api/plan/try`
+
+Body `{"values": {"<key>": <value>, ...}}`: one or more parameters as a person would set them, `null`
+to give a key back to the plan. The planner's rules run again on the facts the last plan measured,
+with those keys pinned, and the answer is the plan they make: the body of `GET /api/plan`, plus
+`tried` (the values asked) and `effects`, what changes against the plan they were tried on, in
+words. Nothing is measured, nothing is stored and the settings are not touched: a UI keeps a value
+with `PUT /api/config`. Every effect is `{"code", "tone", "text"}`; `code` is `speed` (with
+`before` and `after`, words a second as each plan prices them), `memory` (what the tried plan holds
+against what is free, and any device it overfills), `quality` (a setting that changes the answers,
+the parameter table's `lossy`) or `moved` (with `moved`: `[{"knob", "label", "before", "after"}]`,
+the settings the rules took again to fit the change). `tone` (`ok`, `warn`, `err`) only picks a
+colour. The plan it is tried against is the one the loaded model runs, else the last one measured
+for the model the settings name: `409` (`code: "no_plan"`) when there is none, `409` while a plan
+is measured, `400` (`code: "invalid_value"`) for a key the table does not have or a value it
+refuses.
+
+### `GET /api/runs`
+
+The runs this server started, newest first, the last 12, kept while it runs: `{"runs": [{"model",
+"started", "auto", "sentence", "predicted_tok_s", "measured_tok_s", "tokens", "changed"}]}`.
+`model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
+`sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `measured_tok_s` and
+`tokens` the last complete answer's decode (0 until one), and `changed` the person's own settings
+for that load (`[{"key", "label", "value_text"}]`).
 
 ### `POST /api/plan/apply`
 

@@ -278,7 +278,7 @@ if(BMOE_HAVE_LLAMA AND NOT IOS AND (TARGET bmoe-cli OR TARGET bmoe-server))
                 PATTERN "ui" EXCLUDE PATTERN "catalog" EXCLUDE PATTERN "skills" EXCLUDE)
     endif()
     if(TARGET bmoe-server)
-        install(FILES catalog/models.json catalog/clients.json DESTINATION ${CMAKE_INSTALL_BINDIR}/catalog COMPONENT bmoe)
+        install(FILES catalog/models.json catalog/clients.json catalog/devices.json DESTINATION ${CMAKE_INSTALL_BINDIR}/catalog COMPONENT bmoe)
         # The agent's bundled skills (docs/agent.md), found beside the server like the catalog.
         install(DIRECTORY skills/ DESTINATION ${CMAKE_INSTALL_BINDIR}/skills COMPONENT bmoe)
         # The web UI is built outside CMake (cd ui && npm ci && npm run build); installed when built.

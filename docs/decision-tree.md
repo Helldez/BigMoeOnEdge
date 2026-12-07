@@ -1257,8 +1257,10 @@ flowchart TD
 - parent: —
 - code: `core/src/plan/planner.cpp` · `size_cache`
 - condition: `if (cycle == 0) {`
+- condition: `if (s.req.is_pinned("moe-stream") && !p.config.moe.enabled) {`
 - condition: `} else if (budget < cycle) {`
 - No token cycle → decline (nothing to stream).
+- Streaming pinned off by the caller → decline, priced as the mapped file.
 - Budget under one cycle:
   - unpriced storage → decline;
   - otherwise → stream with no cache (`cache_mb = 0`).

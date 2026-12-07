@@ -1,0 +1,206 @@
+{
+  "about": "The pictures a plan's devices are shown with (GET /api/plan, each device's `picture`; docs/server-api.md). Data, not code: a picture for a new card is a row here and a file under ui/public/devices/. A row matches on what it names - `kind` (cpu, card, shared, and memory and storage for the machine's own parts), `description` (a case-insensitive pattern on the device's description or name) and `backend` (a pattern on the backend that drives it) - and every field it names must match. The first matching row wins, so specific rows come first and a row with a kind alone is that kind's fallback. A photo carries its `credit`, `source` and `license`; only licences that allow redistribution (CC0, public domain, CC BY, CC BY-SA) belong here.",
+  "pictures": [
+    {
+      "id": "npu",
+      "match": {
+        "backend": "hexagon|htp|qnn|npu|openvino"
+      },
+      "src": "devices/npu.svg",
+      "alt": "A neural processing unit"
+    },
+    {
+      "id": "nvidia-rtx-50",
+      "match": {
+        "kind": "card",
+        "description": "RTX 50\\d\\d"
+      },
+      "src": "devices/photos/nvidia-rtx-50.png",
+      "alt": "An NVIDIA GeForce RTX 50 series card",
+      "credit": "PantheraLeo1359531",
+      "license": "CC BY 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Palit_GeForce_RTX_5090_Gamerock_20250530_HOF4166_RAW-Export.png"
+    },
+    {
+      "id": "nvidia-rtx-40",
+      "match": {
+        "kind": "card",
+        "description": "RTX 40\\d\\d"
+      },
+      "src": "devices/photos/nvidia-rtx-40.jpg",
+      "alt": "An NVIDIA GeForce RTX 40 series card",
+      "credit": "Jacek Halicki",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:2023_Gigabyte_GeForce_RTX_4070_Aero_OC_12GB_(3).jpg"
+    },
+    {
+      "id": "nvidia-rtx-30",
+      "match": {
+        "kind": "card",
+        "description": "RTX 30\\d\\d|RTX A\\d{4}"
+      },
+      "src": "devices/photos/nvidia-rtx-30.jpg",
+      "alt": "An NVIDIA GeForce RTX 30 series card",
+      "credit": "Qurren",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Zotac_GeForce_RTX_3060_12GB_VRAM_LHR_video_card.jpg"
+    },
+    {
+      "id": "nvidia-rtx-20",
+      "match": {
+        "kind": "card",
+        "description": "RTX 20\\d\\d|TITAN RTX|Quadro RTX"
+      },
+      "src": "devices/photos/nvidia-rtx-20.jpg",
+      "alt": "An NVIDIA GeForce RTX 20 series card",
+      "credit": "Jacek Halicki",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:2023_MSI_GeForce_RTX_2080_Gaming_X_Trio_(1).jpg"
+    },
+    {
+      "id": "nvidia-gtx",
+      "match": {
+        "kind": "card",
+        "description": "GTX ?1[0-6]\\d\\d"
+      },
+      "src": "devices/photos/nvidia-gtx-16.jpg",
+      "alt": "An NVIDIA GeForce GTX card",
+      "credit": "Chi Ho Chan",
+      "license": "CC BY 2.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Gigabyte_GTX_1660_Ti_graphics_card_(51993493927).jpg"
+    },
+    {
+      "id": "amd-radeon",
+      "match": {
+        "kind": "card",
+        "description": "Radeon|\\bRX ?\\d{3,4}"
+      },
+      "src": "devices/photos/amd-radeon-rx.jpg",
+      "alt": "An AMD Radeon card",
+      "credit": "Geni",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Sapphire_AMD_Radeon_RX_7900_XTX.jpg"
+    },
+    {
+      "id": "intel-arc",
+      "match": {
+        "kind": "card",
+        "description": "\\bArc\\b"
+      },
+      "src": "devices/photos/intel-arc.jpg",
+      "alt": "An Intel Arc card",
+      "credit": "Telaneo",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Intel_Arc_A770_front.jpg"
+    },
+    {
+      "id": "nvidia-datacenter",
+      "match": {
+        "kind": "card",
+        "description": "Tesla|\\b[ABHLV]\\d{2,3}\\b|GB?\\d{3}\\b"
+      },
+      "src": "devices/photos/nvidia-datacenter-alt.jpg",
+      "alt": "An NVIDIA data-centre card",
+      "credit": "Mahogny",
+      "license": "Public domain",
+      "source": "https://commons.wikimedia.org/wiki/File:NvidiaTesla.jpg"
+    },
+    {
+      "id": "apple-silicon",
+      "match": {
+        "description": "\\bApple\\b|\\bM[1-9]( Pro| Max| Ultra)?\\b"
+      },
+      "src": "devices/photos/apple-silicon.jpg",
+      "alt": "An Apple silicon chip",
+      "credit": "Sonic8400",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Mac_Mini_M1_chip.jpg"
+    },
+    {
+      "id": "qualcomm",
+      "match": {
+        "description": "Snapdragon|Qualcomm|Adreno"
+      },
+      "src": "devices/photos/qualcomm-snapdragon.jpg",
+      "alt": "A Qualcomm Snapdragon chip",
+      "credit": "Raimond Spekking",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Wileyfox_Swift_-_main_board_-_Qualcomm_MSM8916-0184.jpg"
+    },
+    {
+      "id": "samsung-exynos",
+      "match": {
+        "description": "Exynos"
+      },
+      "src": "devices/photos/samsung-exynos.jpg",
+      "alt": "A Samsung Exynos chip",
+      "credit": "Raimond Spekking",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Samsung_Galaxy_S_III_(GT-I9300)_-_board_-_Exynos_ARM-1305.jpg"
+    },
+    {
+      "id": "intel-core",
+      "match": {
+        "kind": "cpu",
+        "description": "Intel|Xeon|Core\\(TM\\)|\\bCore (i[3579]|Ultra)\\b"
+      },
+      "src": "devices/photos/intel-core.jpg",
+      "alt": "An Intel processor",
+      "credit": "Pstrahl",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Intel_i9-14900KF_CPU.jpg"
+    },
+    {
+      "id": "amd-ryzen",
+      "match": {
+        "kind": "cpu",
+        "description": "AMD|Ryzen|EPYC|Threadripper"
+      },
+      "src": "devices/photos/amd-ryzen.jpg",
+      "alt": "An AMD processor",
+      "credit": "Phiarc",
+      "license": "CC BY-SA 4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:AMD_Ryzen_5_5600X.jpg"
+    },
+    {
+      "id": "cpu",
+      "match": {
+        "kind": "cpu"
+      },
+      "src": "devices/cpu.svg",
+      "alt": "The processor"
+    },
+    {
+      "id": "card",
+      "match": {
+        "kind": "card"
+      },
+      "src": "devices/card.svg",
+      "alt": "A graphics card"
+    },
+    {
+      "id": "shared",
+      "match": {
+        "kind": "shared"
+      },
+      "src": "devices/shared.svg",
+      "alt": "Graphics built into the processor's chip"
+    },
+    {
+      "id": "memory",
+      "match": {
+        "kind": "memory"
+      },
+      "src": "devices/memory.svg",
+      "alt": "The computer's memory"
+    },
+    {
+      "id": "storage",
+      "match": {
+        "kind": "storage"
+      },
+      "src": "devices/storage.svg",
+      "alt": "The computer's storage"
+    }
+  ]
+}

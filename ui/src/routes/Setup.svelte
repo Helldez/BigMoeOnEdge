@@ -8,6 +8,8 @@
   import { onMount, untrack } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
+  import ModelAdvisor from '../components/advisor/ModelAdvisor.svelte';
+  import { advisor } from '../stores/advisor.svelte';
   import { api } from '../lib/api';
   import type { Backends } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
@@ -17,7 +19,7 @@
   import { addSample, humanDuration, rate, secondsLeft, type Sample } from '../lib/eta';
   import { formatBytes, resumeLabel } from '../lib/format';
   import { libraryRows, recommendedEntry, setupChoices } from '../lib/library';
-  import { checkSentence, checkTone, mayDownload, type CheckState } from '../lib/modelCheck';
+  import { checkSentence, checkTone, mayDownload } from '../lib/modelCheck';
   import { href } from '../lib/route';
   import type { CatalogEntry, ModelsResponse } from '../lib/types';
   import { agent } from '../stores/agent.svelte';
@@ -115,20 +117,11 @@
   // What the picked model is on this computer, by the server's check of its header (the one the
   // Models screen runs before a Hugging Face download): asked when a model becomes the pick, the
   // suggested one included, and kept for the visit, so going back to a card costs nothing.
-  let checks = $state<Record<string, CheckState>>({});
-  function runCheck(id: string) {
-    if (checks[id]) return;
-    checks[id] = { state: 'pending' };
-    api.inspectEntry(id).then(
-      (check) => (checks[id] = { state: 'done', check }),
-      (e) => (checks[id] = { state: 'failed', why: e instanceof Error ? e.message : String(e) }),
-    );
-  }
   $effect(() => {
     const id = step === 1 ? chosen?.id : undefined;
-    if (id) untrack(() => runCheck(id));
+    if (id) untrack(() => advisor.want([], id));
   });
-  let check = $derived(chosen ? checks[chosen.id] : undefined);
+  let check = $derived(chosen ? advisor.checks[chosen.id] : undefined);
 
   let loadingNow = $derived(server.info?.state === 'loading' || server.info?.state === 'planning');
   // Where the person is on the path: the step follows the model's state, never a button.
@@ -285,15 +278,7 @@
       </div>
       <h3>{t('setup.pick.suggested')}</h3>
       {#if choices.length}
-        <div class="choices" role="radiogroup" aria-label={t('setup.pick.title')}>
-          {#each choices as e (e.id)}
-            <button type="button" role="radio" aria-checked={chosen.id === e.id} class="choice" onclick={() => (pick = e.id)}>
-              <strong>{e.title}</strong>
-              <span class="muted small">{formatBytes(e.bytes)}</span>
-              {#if checks[e.id]?.state === 'done'}<span class="badge {checkTone(checks[e.id])}">{t('setup.check.done')}</span>{/if}
-            </button>
-          {/each}
-        </div>
+        <ModelAdvisor entries={choices} selected={chosen.id} onPick={(id) => (pick = id)} />
       {:else}
         <div class="single">
           <strong>{chosen.title}</strong>
@@ -456,32 +441,6 @@
   .sheet h2 {
     margin: 0;
     font-size: 1.125rem;
-  }
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: var(--s3);
-  }
-  .choice {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
-    gap: var(--s1);
-    padding: var(--s3);
-    text-align: left;
-    white-space: normal;
-    font-weight: 400;
-    line-height: 1.4;
-    box-shadow: none;
-  }
-  .choice[aria-checked='true'] {
-    border-color: var(--accent);
-    box-shadow: inset 0 0 0 1px var(--accent);
-    background: var(--accent-tint);
-  }
-  .choice strong {
-    overflow-wrap: anywhere;
   }
   .note {
     margin: 0;

@@ -214,16 +214,17 @@ graphics the plan saw).
    AMD card the engine could not see. The phone apps carry their backends inside and skip it.
 1. **Pick a model**: first that any gguf model runs here, with two buttons, one for gguf files the
    person already has and one to find a model on Hugging Face; then, under "Suggested for a first
-   run", every model the catalog ships, the smallest first, by name and size; the largest whose
-   file is no larger than the memory is picked, or the smallest where none is. With one model in
-   the catalog, that one alone. The model picked is checked by the server at once
+   run", every model the catalog ships in the model advisor (below, under Models): each checked
+   against this machine, two at a time, and ordered by fit and the balance of size and speed; the
+   largest whose file is no larger than the memory is picked, or the smallest where none is. With
+   one model in the catalog, that one alone. The model picked is checked by the server first
    (`POST /api/models/inspect`: its header against this machine, the check the Models screen runs
    before a Hugging Face download), and the answer stands under the list in the server's words and
    colour: "Checking <model>…", then one plain sentence (`verdict.summary`, coloured by
    `verdict.tone`), the disk it needs, and "How it was checked" opening the engine's own line and
    memory sentence. A card whose model was checked keeps a mark in that colour. No size is turned
-   into a claim on the screen, and no speed is promised: nothing is measured before a model is on
-   disk. Download waits for the answer and stays off where the server says the model cannot be
+   into a claim on the screen; a speed appears only where the machine has been measured (the
+   check's `estimate`), and on a first run it has not. Download waits for the answer and stays off where the server says the model cannot be
    downloaded; a check that could not be made (no connection) says so and holds nothing back. The graphics backend pack shows here only where one
    applies (`GET /api/backends`). One primary button: Download, with the size (Resume, for a
    partial file).
@@ -248,6 +249,17 @@ list, a guided way to add to it, and nothing else. Once a model is on the device
 one (Get another model, the Hugging Face field) comes first, above the list: finding a model is
 what a person opens this screen for.
 
+- **For this computer: the model advisor** (web UI and desktop app), first. Every catalog entry
+  checked against this machine before any download (`POST /api/models/inspect`, two at a time,
+  answers kept for the visit and shared with the first run): one row each with its size in words
+  (`model.size_text`), the server's verdict in its colour, and, once this machine has been measured,
+  the words a second the plan's rules price it at here (`estimate`). Three orders: Balanced (what
+  runs here first; among those, the ones at reading pace or faster, the largest first; then the rest
+  by speed), Best answers (the largest first: more parameters, then more bits each, a rule of thumb
+  the screen says is not a score) and Fastest. Over the list, where speeds are priced, a chart of the
+  same rows: across, words a second here; up, parameters; both on log scales, with the reading pace
+  marked; a point in its verdict's colour, a tap selects the row. Each row carries its action
+  (Download, the size; On this computer; Downloading).
 - **Your models: one list.** What the server lists (`GET /api/models`): the models on the device
   (`local`) and the catalog's entries, merged by file, so a model the catalog downloaded is one row,
   not a file row and a catalog card. A row has one state and one primary action for it:
@@ -311,7 +323,62 @@ what a person opens this screen for.
   previous model, measures the machine, applies the plan, then loads; the status line follows.
   A model this build does not stream loads with streaming off, and says so.
 
-## Plan
+## Machine (the plan)
+
+What it is: the machine, the model and every decision the hardware planner took between them, told
+as a chain a person can follow and change. The navigation calls it Machine; the route is still
+`#/plan`. Under the title, "For <model file>" names the model (the plan's own `model` while one is
+shown, else the one a load would open, else the loaded one), with Change leading to Models.
+
+The web UI and the desktop app show it as below. The Android and iOS apps still show the earlier
+layout (the summary, the memory cells, the device rows and the grouped decisions, kept further down
+this section) until their screens follow.
+
+One layout for every machine. A phone with an NPU, a laptop with shared graphics, a desktop with a
+card and a server with only cores show the same blocks in the same order; what changes is what the
+lists hold. No block has a case for a device, a system or a vendor, and every word comes from the
+server beside a code a UI colours by.
+
+- **Opening it measures nothing**, as before: the plan lives in the engine state, read with
+  `GET /api/plan?cached=1`; Measure is always the person's tap. One banner for what went wrong, the
+  stages of a running measurement, the Auto switch, and a badge saying which plan this is (the one
+  the model runs, the last one measured) beside Measure again.
+- **1. Why it runs like this.** Four cards in a chain, each leading to the next: the free memory
+  (`host.text`: what the machine has and what a model may hold now), the model (`model_facts`: its
+  size, its parameters and those each word uses, the bits each takes), the plan's verdict
+  (`summary.sentence`, with the decline reason or the regime's reason under it) and the speed
+  (expected from `predicted`, measured from `measured` with `speed_check` once the model has
+  answered). Under them, two bars on one ruler: the machine's whole memory (what the system and
+  other apps hold, each ledger row of the host pool, what stays free) and the model's file (the
+  part the run keeps in memory, the rows marked `weights` on every pool, and the part read from
+  storage as it writes), with a mark where the memory ends, so a model larger than the memory reads
+  as longer than it.
+- **2. What does the work.** The machine as plates, left to right: the storage (its measured rate,
+  that it holds the model, and whether the model streams from it or loads once), an arrow saying
+  which, the memory (its size, what is free, each row the plan holds there), the lanes (which device
+  reads the prompt, which writes the tokens), and one plate per device: its picture, its name as the
+  system gives it, its backend and rate in words, its badge and why. A picture is the server's
+  (`picture`, from `catalog/devices.json`): a photograph of the family where one is listed (the
+  credit and licence under it, linked to the source), else a drawing of its kind. A device the run
+  does not use is drawn faded.
+- **3. Every decision, yours to change.** The plan's decisions that are parameters, numbered, in the
+  plan's order: those a settings form offers first, then the deeper ones folded. A step shows the
+  setting's label, its value in words, where it came from (Measured here, Worked out, Rule, Your
+  setting, Not measured yet) and the brief. Change opens the setting's own control, drawn from the
+  parameter table (a switch, choices, a slider with the number beside it, the table's special
+  values), and every change is priced as it is made (`POST /api/plan/try`): the plan it would make,
+  in a sentence, and its effects, speed against the automatic plan with two bars, memory against
+  what is free, a warning for a setting that changes the answers and the settings the rules moved
+  around it. The panel's edge takes the worst tone. Keep this stores the value as the person's
+  (`PUT /api/config`), Back to automatic gives it back to the plan; both apply at the next load.
+  Under the steps, folded, the notes that are no setting, and Apply plan.
+- **4. Recent runs.** The runs this server made (`GET /api/runs`): the model, automatic or by hand
+  with the settings the person changed, the speed expected and the speed measured.
+- **For developers**, folded: anything the table cannot hold, the command line, Copy diagnostic and
+  the link to how the planner decides.
+
+### The earlier layout (the phone apps)
+
 
 What it is: what the hardware planner measured on this machine and what it decided for the
 chosen model, with the fact behind each knob. Under the title, "For <model file>" names that model

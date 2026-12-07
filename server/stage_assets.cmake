@@ -5,6 +5,7 @@
 file(MAKE_DIRECTORY "${DEST}/catalog")
 file(COPY "${SRC}/catalog/models.json" DESTINATION "${DEST}/catalog")
 file(COPY "${SRC}/catalog/clients.json" DESTINATION "${DEST}/catalog")
+file(COPY "${SRC}/catalog/devices.json" DESTINATION "${DEST}/catalog")
 
 # The skills the release ships (docs/agent.md). Replaced whole, like the UI: a skill removed from the
 # source must not linger beside the binary.

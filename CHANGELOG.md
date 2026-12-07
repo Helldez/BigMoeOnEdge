@@ -36,6 +36,38 @@ Semantic Versioning.
   and drawables, the iOS app's `Palettes.swift`, `Fonts.swift`, `LogoMark.swift` and font list, and
   `docs/assets/logo/`; `design/mascot/` holds the mascot's faces, copied to each UI. No UI writes a colour, a family or the mark by hand; a palette added to the
   JSON is offered everywhere. CI runs `scripts/design.py --check`.
+- **Machine: the plan, shown as the machine it runs on, every decision yours to change** (web UI
+  and desktop app; [screens.md](docs/screens.md#machine-the-plan)). The Plan screen becomes
+  **Machine**, read top to bottom as a chain: the free memory, the model (its size, its parameters
+  and those each word uses), the plan's verdict and the speed, then two bars on one ruler, the
+  machine's memory as the plan fills it and the model's file split into what stays in memory and
+  what is read from storage. Under it, the machine as plates: the storage with its measured rate,
+  the memory with what the plan holds there, and every device with a picture (a photograph of the
+  family where one is listed, credited, else a drawing of its kind), what it does and why. Then the
+  plan's decisions as numbered steps, a wizard: Change opens the setting's own control and the
+  planner prices each value as it is set, before anything is kept: speed against the automatic
+  plan, memory against what is free, a warning for a setting that changes the answers, and the
+  settings it moves around it. Keep this makes it yours, Back to automatic gives it back. Then the
+  recent runs, expected against measured.
+- **A model advisor on Models and on the first run.** Each catalog model checked against this
+  machine before any download: whether it fits (the server's verdict), its size in words, and, once
+  the machine has been measured, the words a second the plan prices it at here. Ordered for a
+  balance of the two, for the best answers or for speed, with a chart of speed against size.
+- **`POST /api/plan/try`, `GET /api/runs`, and a plan that says what it stands on**
+  ([server-api.md](docs/server-api.md#post-apiplantry)). A change is priced by the planner's own
+  rules on the facts already measured, with its effects in words. `GET /api/plan` adds `host` (the
+  machine's memory and storage), `model_facts` (the model's size and parameter counts), each
+  device's `kind`, `backend` and `picture`, and `weights` on the memory rows that hold the model;
+  `POST /api/models/inspect` and `/api/hf/inspect` add the model's parameters (`size_text`) and,
+  once the machine is measured, `estimate`. Device pictures are data, `catalog/devices.json`: a
+  new card's picture is a row and a file.
+
+### Fixed
+
+- **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
+  its value but the plan priced the cache it would have chosen; it now prices the budget the run
+  gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says
+  why it declined streaming ([hardware-planning.md](docs/hardware-planning.md#the-plan-is-a-value)).
 
 ### Removed
 

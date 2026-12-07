@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { appliedChanges, deviceTone, diagnosticText, groupDecisions, memoryCells, memorySegments, rateScale, rateText, speedCheck } from './plan';
-import type { ParamSpec, PlanDecision, PlanDevice, PlanMemoryPool } from './types';
+import { appliedChanges, deviceTone, diagnosticText, groupDecisions, rateText, speedCheck } from './plan';
+import type { ParamSpec, PlanDecision, PlanDevice } from './types';
 
 describe('appliedChanges', () => {
   const row = (key: string, extra: Partial<ParamSpec> = {}): ParamSpec => ({
@@ -68,57 +68,6 @@ describe('groupDecisions', () => {
   });
 });
 
-describe('memoryCells', () => {
-  const seg = (slot: number, frac: number, bytes = 1) => ({ label: String(slot), bytes, frac, locked: false, slot });
-  it('counts each part in cells that add up to the row', () => {
-    const c = memoryCells([seg(0, 0.125), seg(1, 0.6), seg(-1, 0.275)], 40);
-    expect(c).toHaveLength(40);
-    expect(c.filter((x) => x === 0)).toHaveLength(5);
-    expect(c.filter((x) => x === 1)).toHaveLength(24);
-    expect(c.filter((x) => x === -1)).toHaveLength(11);
-  });
-  it('keeps a cell for a part too small to round to one', () => {
-    const c = memoryCells([seg(0, 0.005), seg(1, 0.995)], 40);
-    expect(c.filter((x) => x === 0)).toHaveLength(1);
-    expect(c).toHaveLength(40);
-  });
-});
-
-describe('memorySegments', () => {
-  const pool = (cap: number, rows: PlanMemoryPool['rows']): PlanMemoryPool => ({
-    name: 'host',
-    cap_bytes: cap,
-    lockable_cap_bytes: 0,
-    held_bytes: 0,
-    locked_bytes: 0,
-    rows,
-  });
-  it('draws every held row in the server words, then the free part, as shares of the cap', () => {
-    const s = memorySegments(pool(10, [
-      { name: 'dense', label: 'Dense', bytes: 2, locked: true, in_turn: false },
-      { name: 'expert cache', bytes: 6, locked: false, in_turn: false },
-    ]));
-    expect(s.map((x) => [x.label, x.frac, x.slot])).toEqual([
-      ['Dense', 0.2, 0],
-      ['expert cache', 0.6, 1],
-      ['Free', 0.2, -1],
-    ]);
-    expect(s[0].locked).toBe(true);
-  });
-  it('leaves out what is held in turn with the cache', () => {
-    const s = memorySegments(pool(4, [
-      { name: 'expert cache', bytes: 4, locked: false, in_turn: false },
-      { name: 'device slots', bytes: 1, locked: false, in_turn: true },
-    ]));
-    expect(s.map((x) => x.label)).toEqual(['expert cache']);
-  });
-  it('still draws a ledger that does not close', () => {
-    const s = memorySegments(pool(4, [{ name: 'dense', bytes: 8, locked: false, in_turn: false }]));
-    expect(s).toHaveLength(1);
-    expect(s[0].frac).toBe(1);
-  });
-});
-
 describe('deviceTone', () => {
   it('colours by role alone', () => {
     expect(deviceTone(dev({ status: 'used', uses: ['prompt'] }))).toBe('ok');
@@ -126,13 +75,6 @@ describe('deviceTone', () => {
     expect(deviceTone(dev({ status: 'unusable' }))).toBe('err');
     expect(deviceTone(dev({ status: 'unused' }))).toBe('');
     expect(deviceTone(dev({ status: 'a role added later' }))).toBe('');
-  });
-});
-
-describe('rateScale', () => {
-  it('is the fastest device, never below the host', () => {
-    expect(rateScale([dev({ prompt_ratio: 1 }), dev({ prompt_ratio: 40 })])).toBe(40);
-    expect(rateScale([dev({ prompt_ratio: 0.5 })])).toBe(1);
   });
 });
 

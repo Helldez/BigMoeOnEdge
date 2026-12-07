@@ -137,6 +137,8 @@ export interface PlanMemoryRow {
   locked: boolean;
   /** Held in turn with the expert cache (during a prompt), not beside it. */
   in_turn: boolean;
+  /** The row holds the model's own weights (the dense set, the expert cache, a card's layers). */
+  weights?: boolean;
 }
 
 /** One memory pool: the host's, or a device's that is its own. */
@@ -175,6 +177,86 @@ export interface PlanDevice {
   /** What the device does, or why it does nothing, in words. */
   badge?: string;
   why: string;
+  /** The backend that drives it, by its own name ("CUDA", "Metal"): shown, never branched on. */
+  backend?: string;
+  /** A code for a picture and a colour: the processor, a card with memory of its own, or a device
+   *  computing in the host's memory. */
+  kind?: 'cpu' | 'card' | 'shared' | (string & {});
+  /** Its picture, chosen by the server from catalog/devices.json. */
+  picture?: DevicePicture;
+}
+
+/** A device's picture: `src` under the UI's folder, with its credit where it is a photo. */
+export interface DevicePicture {
+  src: string;
+  alt?: string;
+  credit?: string;
+  source?: string;
+  license?: string;
+}
+
+/** The machine before any decision (`GET /api/plan`, `host`). */
+export interface PlanHost {
+  memory_total: number;
+  memory_installed: number;
+  /** What a model may hold now. */
+  holdable: number;
+  cores: number;
+  /** The storage's read rate, MiB/s; 0 when unmeasured. */
+  storage_mibs: number;
+  /** The machine in a sentence: the first line of the plan's account. */
+  text: string;
+  memory_picture?: DevicePicture;
+  storage_picture?: DevicePicture;
+}
+
+/** The model a plan was made for, as a person compares models. */
+export interface ModelFacts {
+  file_bytes: number;
+  dense_bytes: number;
+  expert_bytes: number;
+  token_cycle_bytes: number;
+  is_moe: boolean;
+  n_expert: number;
+  n_expert_used: number;
+  n_params: number;
+  n_params_active: number;
+  /** "35B parameters, 3.0B of them used for each word, 4.9 bits each". */
+  size_text: string;
+}
+
+/** One thing a tried change does (`POST /api/plan/try`, `effects`). */
+export interface PlanEffect {
+  code: 'speed' | 'memory' | 'quality' | 'moved' | (string & {});
+  tone: 'ok' | 'warn' | 'err' | '' | (string & {});
+  text: string;
+  before?: number;
+  after?: number;
+  moved?: { knob: string; label: string; before: string; after: string }[];
+}
+
+/** One run this server made (`GET /api/runs`). */
+export interface RunEntry {
+  model: string;
+  started: number;
+  auto: boolean;
+  sentence?: string;
+  predicted_tok_s?: number;
+  measured_tok_s: number;
+  tokens: number;
+  changed: { key: string; label: string; value_text: string }[];
+}
+
+/** What the rules would make of a model here, before it is downloaded. */
+export interface ModelEstimate {
+  regime: string;
+  sentence?: string;
+  s_per_token?: number;
+  tok_s?: number;
+  text: string;
+  /** `host`: priced on the processor alone, on a machine with cards. */
+  scope: 'host' | 'machine' | (string & {});
+  scope_text?: string;
 }
 
 export interface PlanLane {
@@ -260,6 +342,8 @@ export interface PlanAvailable {
   speed_check?: { badge: string; against: string; tone: 'ok' | 'warn' | (string & {}) };
   memory?: { pools: PlanMemoryPool[] };
   devices?: PlanDevice[];
+  host?: PlanHost;
+  model_facts?: ModelFacts;
   /** Why there is no device beyond the host: '' when there is one. */
   devices_none?: 'build' | 'machine' | 'not_probed' | '' | (string & {});
   /** The same, in words; empty when there is a device. */
@@ -269,6 +353,9 @@ export interface PlanAvailable {
 }
 
 export type Plan = PlanUnavailable | PlanAvailable;
+
+/** A plan with a change tried on it, and what the change does. */
+export type PlanTry = PlanAvailable & { effects: PlanEffect[]; tried: Record<string, ParamValue | null> };
 
 export interface LocalModel {
   name: string;
@@ -365,7 +452,12 @@ export interface HfFacts {
     has_mtp: boolean;
     streamable: boolean;
     refusal: string;
+    n_params?: number;
+    n_params_active?: number;
+    size_text?: string;
   };
+  /** Its speed here, priced on this machine's measured rates; absent before any measurement. */
+  estimate?: ModelEstimate;
   machine: {
     residency_budget: number;
     /** The budget the verdict used: what is free now plus what the loaded model gives back. */
@@ -394,7 +486,7 @@ export interface HfFacts {
 
 /** A catalog entry against this machine, before its download (`POST /api/models/inspect`): the
  *  check `HfFacts` carries, asked by the entry's id. */
-export interface CatalogCheck extends Pick<HfFacts, 'model' | 'machine' | 'verdict'> {
+export interface CatalogCheck extends Pick<HfFacts, 'model' | 'machine' | 'verdict' | 'estimate'> {
   id: string;
   title: string;
   quant: string;

@@ -161,9 +161,11 @@ On the Plan and in Metrics a share the engine measures is counted in square cell
 for the rest; a cell for a device the run does not use fills in `line-strong`. A reference value
 (what the plan credited) outlines its cell, 2 px in `text`. The figure is always written beside the
 cells. The plan's memory pools are cells too, 40 to a row, each part a run of cells in its series
-colour and the free part in `surface-2`; every part held keeps at least one cell. Web:
-`ui/src/components/CellMeter.svelte` (`role="meter"`, classes only) and `memoryCells` in
-`ui/src/lib/plan.ts`.
+colour and the free part in `surface-2`; every part held keeps at least one cell. The Android and
+iOS apps draw these. The web UI's Machine screen draws the memory instead as one continuous bar of
+the machine's whole memory with the model's file on the same ruler beside it
+(`ui/src/components/machine/MemoryBand.svelte`, `memoryBand` and `modelSpan` in
+`ui/src/lib/machine.ts`), since the point there is the model against the memory, not a share.
 
 ## Disclosures
 

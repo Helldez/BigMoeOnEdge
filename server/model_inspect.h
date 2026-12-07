@@ -8,6 +8,9 @@
 #include "json_util.h"
 #include "model_library.h"
 
+#include "bmoe/model_profile.h"
+
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -23,6 +26,10 @@ struct LoadedSession {
 
 // One file of a model as the check needs it: the name it has once downloaded, where its bytes are
 // now, and how many they are (0 when not known).
+// What the rules would make of a model on this machine (planner_adapter.h, estimate_model), for an
+// inspection to carry as `estimate`; empty where there is no measured machine to price it on.
+using ModelEstimate = std::function<json(const ModelProfile &)>;
+
 struct RemoteFile {
     std::string name;
     std::string url;
@@ -42,7 +49,8 @@ bool inspect_remote_files(HttpFetch & net,
                           const std::string & models_dir,
                           const LoadedSession & loaded,
                           json & out,
-                          std::string & error);
+                          std::string & error,
+                          const ModelEstimate & estimate = {});
 
 // The /api/models/inspect object for a catalog entry (model_library.h), shipped or added: its id,
 // title, quant, size and file count, with the check's three objects. The entry's own URLs are the
@@ -55,7 +63,8 @@ bool inspect_catalog_entry(HttpFetch & net,
                            const std::string & models_dir,
                            const LoadedSession & loaded,
                            json & out,
-                           std::string & error);
+                           std::string & error,
+                           const ModelEstimate & estimate = {});
 
 // The /api/hf/inspect object for `model` of `ref`: the model's facts (architecture, experts,
 // bytes by group, whether it streams, what the file is for), the machine's (what this process may
@@ -70,6 +79,7 @@ bool inspect_remote_model(HttpFetch & net,
                           const std::string & models_dir,
                           const LoadedSession & loaded,
                           json & out,
-                          std::string & error);
+                          std::string & error,
+                          const ModelEstimate & estimate = {});
 
 } // namespace bmoe::server

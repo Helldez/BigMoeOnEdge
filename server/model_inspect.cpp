@@ -1,6 +1,7 @@
 #include "model_inspect.h"
 
 #include "model_files.h"
+#include "plan_view.h"
 
 #include "bmoe/probe.h"
 
@@ -63,7 +64,8 @@ bool inspect_remote_files(HttpFetch & net,
                           const std::string & models_dir,
                           const LoadedSession & loaded,
                           json & out,
-                          std::string & error) {
+                          std::string & error,
+                          const ModelEstimate & estimate) {
     if (files.empty()) {
         error = "the model has no files";
         return false;
@@ -151,6 +153,9 @@ bool inspect_remote_files(HttpFetch & net,
                         {"token_cycle_bytes", m.token_cycle_bytes},
                         {"largest_dense_tensor", m.largest_dense_tensor},
                         {"has_mtp", m.has_mtp},
+                        {"n_params", m.n_params},
+                        {"n_params_active", m.n_params_active},
+                        {"size_text", params_text(m.n_params, m.n_params_active, m.file_bytes)},
                         {"streamable", in.streamable},
                         {"refusal", in.refusal}};
     out["machine"] = json{{"residency_budget", hw.residency_budget},
@@ -169,6 +174,11 @@ bool inspect_remote_files(HttpFetch & net,
                           {"headline", v.headline},
                           {"summary", v.summary},
                           {"tone", v.tone}};
+    // Its speed here, priced by the rules on this machine's measured rates, where there are some.
+    if (estimate && m.ok && in.readable && v.fit != "not_a_model") {
+        const json e = estimate(m);
+        if (!e.is_null()) out["estimate"] = e;
+    }
     return true;
 }
 
@@ -178,7 +188,8 @@ bool inspect_catalog_entry(HttpFetch & net,
                            const std::string & models_dir,
                            const LoadedSession & loaded,
                            json & out,
-                           std::string & error) {
+                           std::string & error,
+                           const ModelEstimate & estimate) {
     std::vector<RemoteFile> files;
     uint64_t bytes = 0;
     for (const CatalogFile & f : entry.files) {
@@ -187,7 +198,7 @@ bool inspect_catalog_entry(HttpFetch & net,
     }
     out = json{
         {"id", entry.id}, {"title", entry.title}, {"quant", entry.quant}, {"bytes", bytes}, {"files", files.size()}};
-    return inspect_remote_files(net, files, "", scratch_dir, models_dir, loaded, out, error);
+    return inspect_remote_files(net, files, "", scratch_dir, models_dir, loaded, out, error, estimate);
 }
 
 bool inspect_remote_model(HttpFetch & net,
@@ -199,14 +210,15 @@ bool inspect_remote_model(HttpFetch & net,
                           const std::string & models_dir,
                           const LoadedSession & loaded,
                           json & out,
-                          std::string & error) {
+                          std::string & error,
+                          const ModelEstimate & estimate) {
     std::vector<RemoteFile> files;
     for (const HfFile & f : model.files)
         files.push_back({base_name(f.path), hf_resolve_url(endpoint, ref, f.path), f.bytes});
     out = json{
         {"repo", ref.repo},     {"revision", ref.revision},    {"name", model.name},          {"quant", model.quant},
         {"bytes", model.bytes}, {"files", model.files.size()}, {"complete", model.complete()}};
-    return inspect_remote_files(net, files, token, scratch_dir, models_dir, loaded, out, error);
+    return inspect_remote_files(net, files, token, scratch_dir, models_dir, loaded, out, error, estimate);
 }
 
 } // namespace bmoe::server

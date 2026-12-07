@@ -31,6 +31,23 @@ own license, reproduced here as those licenses require.
   and of the Android and iOS apps, kept once in design/fonts and each with its licence file. SIL
   Open Font License, Version 1.1.
 - Pixelify Sans: docs/assets/fonts, with its licence file. SIL Open Font License, Version 1.1.
+- The device photographs of the web UI's Machine screen (ui/public/devices/photos), from Wikimedia
+  Commons, each under its own licence, which allows redistribution. A photograph is shown with its
+  author, licence and a link to its source page (catalog/devices.json); the files are scaled down
+  and otherwise unchanged. CC BY and CC BY-SA licences: https://creativecommons.org/licenses/
+  - nvidia-rtx-50.png: PantheraLeo1359531, CC BY 4.0, https://commons.wikimedia.org/wiki/File:Palit_GeForce_RTX_5090_Gamerock_20250530_HOF4166_RAW-Export.png
+  - nvidia-rtx-40.jpg: Jacek Halicki, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:2023_Gigabyte_GeForce_RTX_4070_Aero_OC_12GB_(3).jpg
+  - nvidia-rtx-30.jpg: Qurren, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Zotac_GeForce_RTX_3060_12GB_VRAM_LHR_video_card.jpg
+  - nvidia-rtx-20.jpg: Jacek Halicki, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:2023_MSI_GeForce_RTX_2080_Gaming_X_Trio_(1).jpg
+  - nvidia-gtx-16.jpg: Chi Ho Chan, CC BY 2.0, https://commons.wikimedia.org/wiki/File:Gigabyte_GTX_1660_Ti_graphics_card_(51993493927).jpg
+  - amd-radeon-rx.jpg: Geni, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Sapphire_AMD_Radeon_RX_7900_XTX.jpg
+  - intel-arc.jpg: Telaneo, CC0, https://commons.wikimedia.org/wiki/File:Intel_Arc_A770_front.jpg
+  - nvidia-datacenter-alt.jpg: Mahogny, Public domain, https://commons.wikimedia.org/wiki/File:NvidiaTesla.jpg
+  - apple-silicon.jpg: Sonic8400, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Mac_Mini_M1_chip.jpg
+  - qualcomm-snapdragon.jpg: Raimond Spekking, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Wileyfox_Swift_-_main_board_-_Qualcomm_MSM8916-0184.jpg
+  - samsung-exynos.jpg: Raimond Spekking, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Samsung_Galaxy_S_III_(GT-I9300)_-_board_-_Exynos_ARM-1305.jpg
+  - intel-core.jpg: Pstrahl, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Intel_i9-14900KF_CPU.jpg
+  - amd-ryzen.jpg: Phiarc, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:AMD_Ryzen_5_5600X.jpg
 - The NVIDIA CUDA runtime and cuBLAS (libcudart, libcublas, libcublasLt; cudart64_12, cublas64_12
   and cublasLt64_12 on Windows), in the x86_64 Linux and Windows CUDA packs beside the CUDA
   backend module that links them. Redistributed as the NVIDIA CUDA Toolkit End User License

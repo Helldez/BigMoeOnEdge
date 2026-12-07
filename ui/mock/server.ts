@@ -4,6 +4,8 @@
 // in memory, and plays a short agent run (reasoning, tool calls, an approval, an answer) on every
 // message. Nothing here is the server's behaviour: it is a fixture.
 import type { Plugin, ViteDevServer, PreviewServer } from 'vite';
+import PLAN_FIXTURE from './plan.json';
+import PLAN_PARAMS from './params.json';
 
 type Json = Record<string, unknown>;
 // The response object the dev server hands a middleware, as far as this uses it.
@@ -199,48 +201,10 @@ const MODELS = {
   ],
 };
 
-const PLAN = {
-  available: true,
-  regime: 'stream',
-  streaming_declined: false,
-  decline_reason: '',
-  decisions: [
-    { knob: 'cache-mib', value: '7300', value_text: '7.1 GiB', source: 'derived', label: 'Expert cache size', group: 'set', brief: 'As large as the free memory allows, leaving room for the system.', reason: 'Free memory 9.8 GiB after the dense weights; 2.7 GiB kept for the system and the context, the rest holds experts.' },
-    { knob: 'prefill-device', value: 'GPU0', value_text: 'Integrated graphics', source: 'measured', label: 'Prompt device', group: 'set', brief: 'The graphics read the prompt 6.5x faster than the processor.', reason: 'Measured at a 512-token prompt: GPU0 6.5x the CPU; tokens stay on the CPU, where the cache lives.' },
-    { knob: 'ctx-size', value: '16384', value_text: '16384 tokens', source: 'operator', label: 'Context size', group: 'kept', brief: 'Your value: kept.', reason: 'Set by you; the plan never changes a value you set.' },
-    { knob: 'storage', value: '-', value_text: '3.1 GB/s', source: 'measured', group: 'notes', brief: 'Disk read speed, measured.', reason: 'Random 4 MiB reads over the model file: 3.1 GB/s.' },
-  ],
-  values: {},
-  args: ['--cache-mib', '7300', '--prefill-device', 'GPU0'],
-  explain: '',
-  machine: '10 cores, 16 GiB, one integrated GPU',
-  from_last_load: true,
-  summary: { sentence: 'Experts stream from disk, with a 7.1 GiB cache', lanes: [{ phase: 'prompt', label: 'Prompt', on: ['GPU'] }, { phase: 'tokens', label: 'Tokens', on: ['CPU'] }] },
-  predicted: { s_per_token: 0.072, cache_hit_pct: 71 },
-  measured: { s_per_token: 0.066, cache_hit_pct: 74, tokens: 212 },
-  speed_check: { badge: '+9%', against: 'against the 13.9 expected', tone: 'ok' },
-  devices: [
-    { name: 'CPU', description: 'The processor', cpu: true, own_memory: false, memory_total: 0, prompt_ratio: 1, token_ratio: 1, rate_text: 'the reference', uses: ['tokens'], status: 'used', badge: 'Tokens', why: 'Computes the tokens.' },
-    { name: 'GPU0', description: 'Integrated graphics', cpu: false, own_memory: false, memory_total: 0, prompt_ratio: 6.5, token_ratio: 0.8, rate_text: '6.5x the processor on a prompt', uses: ['prompt'], status: 'used', badge: 'Prompt', why: 'Reads the prompt 6.5x faster.' },
-  ],
-  memory: {
-    pools: [
-      {
-        name: 'host',
-        label: 'This computer',
-        cap_bytes: 12_884_901_888,
-        lockable_cap_bytes: 0,
-        held_bytes: 10_200_547_328,
-        locked_bytes: 0,
-        rows: [
-          { name: 'dense', label: 'Shared weights', bytes: 1_610_612_736, locked: false, in_turn: false },
-          { name: 'cache', label: 'Expert cache', bytes: 7_654_604_800, locked: false, in_turn: false },
-          { name: 'kv', label: 'Context', bytes: 935_329_792, locked: false, in_turn: false },
-        ],
-      },
-    ],
-  },
-};
+const RUNS = [
+  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 3600, auto: true, sentence: 'Experts stream from storage, with a 5.0 GiB cache', predicted_tok_s: 28, measured_tok_s: 29.4, tokens: 412, changed: [] },
+  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 7200, auto: false, sentence: 'Experts stream from storage, with a 1.5 GiB cache', predicted_tok_s: 17, measured_tok_s: 15.8, tokens: 230, changed: [{ key: 'cache-mb', label: 'Expert cache', value_text: '1.5 GiB' }] },
+];
 
 const BACKENDS = {
   registered: ['CPU', 'Metal'],
@@ -355,7 +319,8 @@ async function handle(req: Req, res: Res, next: () => void) {
     return;
   }
   if (p === '/api/info') return send(res, 200, info());
-  if (p === '/api/params') return send(res, 200, PARAMS);
+  // The settings' own rows, then the planner's: the Machine screen's steps are drawn from these.
+  if (p === '/api/params') return send(res, 200, [...PARAMS, ...PLAN_PARAMS.filter((q) => !PARAMS.some((r) => r.key === q.key))]);
   if (p === '/api/config') return send(res, 200, CONFIG);
   if (p === '/api/models') return send(res, 200, MODELS);
   // A first run: no model on this computer, no model loaded.
@@ -408,7 +373,42 @@ async function handle(req: Req, res: Res, next: () => void) {
     }, 5000);
     return send(res, 200, {});
   }
-  if (p === '/api/plan') return send(res, 200, PLAN);
+  if (p === '/api/plan') return send(res, 200, PLAN_FIXTURE);
+  // A tried change, priced: a smaller cache is slower, a larger one does not fit; anything else moves nothing.
+  if (p === '/api/plan/try' && m === 'POST') {
+    const { values = {} } = (await body(req)) as { values?: Record<string, unknown> };
+    const cache = Number(values['cache-mb'] ?? values['cache-mib']);
+    const base = 1 / PLAN_FIXTURE.predicted.s_per_token;
+    const effects: unknown[] = [];
+    let rate = base;
+    if (cache > 0 && cache < 5000) {
+      rate = base * (0.4 + (0.6 * cache) / 5000);
+      effects.push({ code: 'speed', tone: 'warn', text: `Answers about ${Math.round((1 - rate / base) * 100)}% slower than the automatic plan.`, before: base, after: rate });
+    } else if (cache > 12000) {
+      effects.push({ code: 'memory', tone: 'err', text: 'Needs more memory than is free for it: the system may slow everything down, or close the model.' });
+    } else {
+      effects.push({ code: 'speed', tone: 'ok', text: 'About as fast as the automatic plan.', before: base, after: rate });
+    }
+    const tried = { ...PLAN_FIXTURE, predicted: { ...PLAN_FIXTURE.predicted, s_per_token: 1 / rate } };
+    return send(res, 200, { ...tried, effects, tried: values });
+  }
+  if (p === '/api/runs') return send(res, 200, { runs: RUNS });
+  // The header check of a catalog entry, with the plan's price for this machine.
+  if (p === '/api/models/inspect' && m === 'POST') {
+    const { entry } = (await body(req)) as { entry?: string };
+    const e = MODELS.catalog.find((c) => c.id === entry);
+    if (!e) return send(res, 404, { error: 'no such entry' });
+    await wait(400);
+    const n = (e.bytes * 8) / 4.8;
+    const fits = e.bytes < 40e9;
+    const tok = fits ? Math.max(1.5, 60 / Math.sqrt(n / 1e9)) : 0;
+    return send(res, 200, {
+      model: { arch: 'qwen3moe', n_params: n, n_params_active: n / 10, size_text: `${Math.round(n / 1e9)}B parameters, 4.8 bits each` },
+      machine: {},
+      verdict: { tone: fits ? 'ok' : 'err', fit: fits ? 'fits' : 'no', summary: fits ? 'Runs here.' : 'Not enough free storage here to download it.', headline: '', mode: '', downloadable: fits },
+      estimate: fits ? { regime: 'experts-stream', tok_s: tok, s_per_token: 1 / tok, text: `About ${tok.toFixed(1)} words a second here`, scope: 'machine' } : null,
+    });
+  }
   if (p === '/api/agent' && m === 'GET')
     return send(res, 200, {
       tools: true,

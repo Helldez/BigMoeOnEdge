@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import HuggingFace from '../components/models/HuggingFace.svelte';
+  import ModelAdvisor from '../components/advisor/ModelAdvisor.svelte';
   import ModelFolders from '../components/models/ModelFolders.svelte';
   import UrlImport from '../components/models/UrlImport.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
@@ -295,7 +296,24 @@
   </li>
 {/snippet}
 
+{#snippet advAction(e: CatalogEntry)}
+  {#if e.status === 'on_disk'}
+    <span class="badge ok">{t('advisor.onDisk')}</span>
+  {:else if e.status === 'downloading'}
+    <span class="badge">{t('advisor.downloading')}</span>
+  {:else}
+    <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => download(e)}>
+      {e.partial ? resumeLabel(e.received ?? 0, e.bytes) : t('advisor.download', { size: formatBytes(e.bytes) })}
+    </button>
+  {/if}
+{/snippet}
+
 {#if data}
+  {#if data.catalog.length}
+    <h2>{t('advisor.title')}</h2>
+    <p class="muted advisor-lead">{t('advisor.lead')}</p>
+    <ModelAdvisor entries={data.catalog} action={advAction} />
+  {/if}
   {#if empty}
     <section class="card first">
       <h2>{t('models.first')}</h2>
@@ -386,6 +404,9 @@
 </div>
 
 <style>
+  .advisor-lead {
+    margin: calc(-1 * var(--s2)) 0 var(--s3);
+  }
   .name {
     overflow-wrap: anywhere;
   }

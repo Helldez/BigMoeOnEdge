@@ -26,8 +26,10 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 server_seams (what a test puts in place of the engine and the planner),
                 settings_store, event_bus, json_util,
                 model_files (which gguf names make one model, the one-level folder scan, and what a
-                file is for by its header: model, projector, draft), plan_view (the plan as the Plan
-                screen draws it, every word included), download_policy (which download failures
+                file is for by its header: model, projector, draft), plan_view (the plan as the Machine
+                screen draws it, every word included, and a tried change's effects in words),
+                device_pictures (which picture shows a device: rules read from catalog/devices.json),
+                run_log (the last runs, expected against measured), download_policy (which download failures
                 are retried and when, what a resume needs on disk, where a .part may be deleted,
                 what a catalog file's name, URL and digest may be, the protocols curl may use),
                 sha256 (the digest a finished download is checked against),
@@ -50,7 +52,8 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 may keep a worker team per calling thread, as ggml's OpenMP CPU backend does);
                 engine_host: the one Session, loads, the turn line, over the HostedSession seam
                 (hosted_session.h) its test drives with a scripted session; model_library: files, catalog,
-                downloads; planner_adapter: /api/plan;
+                downloads; planner_adapter: /api/plan, a change tried against it (/api/plan/try), a
+                model priced before download;
                 hf_repo (a Hugging Face repository as a source of models, pure rules),
                 model_inspect (a model's gguf header read before download, against this machine),
                 request_sampling (the sampling fields every protocol may carry, read once),

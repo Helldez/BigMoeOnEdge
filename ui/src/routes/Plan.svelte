@@ -6,14 +6,16 @@
   // a session opens and when a turn ends, so this page only draws it.
   import { onMount } from 'svelte';
   import { copyText } from '../lib/clipboard';
-  import CellMeter from '../components/CellMeter.svelte';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
-  import PlanDevices from '../components/plan/PlanDevices.svelte';
-  import PlanMemory from '../components/plan/PlanMemory.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
+  import MachineStory from '../components/machine/MachineStory.svelte';
+  import MemoryBand from '../components/machine/MemoryBand.svelte';
+  import DeviceBoard from '../components/machine/DeviceBoard.svelte';
+  import DecisionWizard from '../components/machine/DecisionWizard.svelte';
+  import RecentRuns from '../components/machine/RecentRuns.svelte';
   import { api } from '../lib/api';
-  import { commandLine, formatBytes, formatNum } from '../lib/format';
-  import { appliedChanges, diagnosticText, planDecisions, rateText, speedCheck, type AppliedChange } from '../lib/plan';
+  import { commandLine } from '../lib/format';
+  import { appliedChanges, diagnosticText, planDecisions, type AppliedChange } from '../lib/plan';
   import { href, settingHref } from '../lib/route';
   import { server } from '../stores/server.svelte';
 
@@ -72,9 +74,7 @@
   const modelName = $derived(modelPath.split(/[\\/]/).pop() ?? '');
   const measuring = $derived(server.measuring);
   const avail = $derived(plan?.available && !plan.error ? plan : null);
-  const check = $derived(avail ? speedCheck(avail.predicted, avail.measured) : null);
   const showProgress = $derived(measuring || server.planProgress !== null);
-  const host = $derived(avail?.memory?.pools?.[0]);
   // One banner for whatever went wrong: the request, Apply, or a plan the server could not make.
   const shownError = $derived(error || server.planError || (plan?.available ? (plan.error ?? '') : ''));
   // With nothing to show, what the settings carry from the last applied plan: never an empty page.
@@ -93,20 +93,14 @@
     }
     setTimeout(() => (diag = diag === 'ok' ? 'idle' : diag), 2000);
   }
-  // A lane names devices by their engine id (MTL0, CUDA0); the plan's device list knows what the
-  // system calls them, which is what a person reads.
-  const deviceName = (id: string) => {
-    const d = avail?.devices?.find((x) => x.name === id);
-    return d?.description && d.description !== id ? d.description : id;
-  };
   const PLANNING_DOC = 'https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/hardware-planning.md';
   import { t, tp } from '../lib/text';
 </script>
 
-<div class="page-col">
+<div class="page-col wide">
 <div class="page-head">
-  <h1>{t('nav.plan')}</h1>
-  <p>{t('plan.lead')}</p>
+  <h1>{t('machine.title')}</h1>
+  <p>{t('machine.lead')}</p>
   {#if modelName}
     <p class="for">{t('plan.for')} <strong title={modelPath}>{modelName}</strong> · <a href={href('models')}>{t('plan.change')}</a></p>
   {:else}
@@ -149,20 +143,16 @@
   {#if plan.none}
     <section class="card summary">
       <p class="sentence">{t('plan.notMeasured')}</p>
-      <p class="muted machine">{t('plan.measureFor', { name: modelName || t('plan.theModel') })}</p>
+      <p class="muted">{t('plan.measureFor', { name: modelName || t('plan.theModel') })}</p>
       <div class="apply">
         <button type="button" class="primary" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measure')}</button>
       </div>
     </section>
-  {:else if avail && check}
-    {#if avail.warning}
-      <p class="banner warn" role="status">{avail.warning}</p>
-    {/if}
+  {:else if avail}
+    {#if avail.warning}<p class="banner warn" role="status">{avail.warning}</p>{/if}
+    {#if loading}<p class="muted" role="status">{t('plan.loading')}</p>{/if}
 
-    {#if loading}
-      <p class="muted" role="status">{t('plan.loading')}</p>
-    {/if}
-    <section class="card summary">
+    <div class="state">
       {#if loading}
         <span class="badge">{t('plan.badge.before')}</span>
       {:else if avail.from_last_load}
@@ -170,69 +160,26 @@
       {:else if avail.cached}
         <span class="badge">{t('plan.badge.last')}</span>
       {/if}
-      <p class="sentence">{avail.summary?.sentence ?? t('plan.regime', { regime: avail.regime })}</p>
-      {#if avail.machine}<p class="muted machine">{avail.machine}</p>{/if}
-      {#if avail.summary?.lanes?.length}
-        <p class="lanes">
-          {#each avail.summary.lanes as lane (lane.phase)}
-            <span><span class="muted">{lane.label ?? lane.phase}</span> <span class="figure">{lane.on.map(deviceName).join(' + ')}</span></span>
-          {/each}
-        </p>
-      {/if}
-      {#if avail.not_applicable?.length}
-        <p class="warn-text">{t('plan.notApplicable')} {avail.not_applicable.join(', ')}</p>
-      {/if}
+      <button type="button" class="small-btn" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measureAgain')}</button>
+    </div>
 
-      <div class="tiles">
-        <div class="tile">
-          <span class="muted k">{t('plan.tile.tokens')}</span>
-          {#if check.measuredTokS !== null}
-            <span><span class="figure big">{rateText(check.measuredTokS)}</span> <span class="figure muted">{t('plan.tokMeasured')}</span></span>
-            {#if avail.speed_check}
-              <span class="muted k"><span class="badge {avail.speed_check.tone === 'ok' ? 'ok' : 'warn'}">{avail.speed_check.badge}</span> {avail.speed_check.against}</span>
-            {:else if check.predictedTokS !== null}
-              <span class="muted k">{t('plan.tokExpectedUnder', { rate: rateText(check.predictedTokS) })}</span>
-            {/if}
-          {:else if check.predictedTokS !== null}
-            <span><span class="figure big">{rateText(check.predictedTokS)}</span> <span class="figure muted">{t('plan.tokExpected')}</span></span>
-            <span class="muted k">{avail.from_last_load ? t('plan.afterAnswer') : t('plan.afterLoad')}</span>
-          {:else}
-            <span class="muted">{t('plan.noPrediction')}</span>
-          {/if}
-        </div>
-        {#if check.predictedHitPct !== null || check.measuredHitPct !== null}
-          <div class="tile">
-            <span class="muted k">{t('plan.tile.hits')}</span>
-            <span>
-              <span class="figure big">{formatNum(check.measuredHitPct ?? check.predictedHitPct, 0)}%</span>
-              <span class="figure muted">{check.measuredHitPct !== null ? t('plan.hits.measured') : t('plan.hits.credited')}</span>
-            </span>
-            <CellMeter
-              value={check.measuredHitPct ?? check.predictedHitPct ?? 0}
-              mark={check.measuredHitPct !== null ? check.predictedHitPct : null}
-              label={t('plan.tile.hits')}
-              valueText="{formatNum(check.measuredHitPct ?? check.predictedHitPct, 0)}%"
-            />
-            {#if check.measuredHitPct !== null && check.predictedHitPct !== null}
-              <span class="muted k">{t('plan.hits.mark', { pct: check.predictedHitPct.toFixed(0) })}</span>
-            {/if}
-          </div>
-        {/if}
-        {#if host && host.cap_bytes > 0}
-          <div class="tile">
-            <span class="muted k">{t('plan.tile.memory')}</span>
-            <span><span class="figure big">{formatBytes(host.held_bytes)}</span> <span class="figure muted">{t('plan.memory.held')}</span></span>
-            <CellMeter value={(100 * host.held_bytes) / host.cap_bytes} label={t('plan.tile.memory')} valueText={formatBytes(host.held_bytes)} />
-            <span class="muted k">{t('plan.memory.ofCap', { size: formatBytes(host.cap_bytes) })}</span>
-          </div>
-        {/if}
-      </div>
+    <h2 class="sec"><span class="num">1</span>{t('machine.sec.why')}</h2>
+    <MachineStory plan={avail} />
 
+    {#if avail.host}
+      <section class="card"><MemoryBand plan={avail} /></section>
+    {/if}
+
+    <h2 class="sec"><span class="num">2</span>{t('machine.sec.hardware')}</h2>
+    <p class="muted sec-lead">{t('machine.sec.hardware.lead')}</p>
+    <DeviceBoard plan={avail} />
+
+    <h2 class="sec"><span class="num">3</span>{t('machine.sec.tune')}</h2>
+    <p class="muted sec-lead">{t('machine.sec.tune.lead')}</p>
+    <section class="card">
+      <DecisionWizard plan={avail} />
       <div class="apply">
-        <button type="button" class="primary" onclick={apply} disabled={applying || measuring}>{t('plan.apply')}</button>
-        <button type="button" onclick={measure} disabled={measuring}>
-          {measuring ? t('plan.measuring') : t('plan.measureAgain')}
-        </button>
+        <button type="button" onclick={apply} disabled={applying || measuring}>{t('plan.apply')}</button>
         <span class="muted">{t('plan.apply.help')}</span>
       </div>
       {#if applied}
@@ -254,39 +201,31 @@
       {/if}
     </section>
 
-    {#if avail.memory?.pools?.length}
-      <h2>{t('plan.section.memory')}</h2>
-      <section class="card"><PlanMemory pools={avail.memory.pools} /></section>
-    {/if}
+    <h2 class="sec"><span class="num">4</span>{t('machine.sec.runs')}</h2>
+    <section class="card"><RecentRuns /></section>
 
-    {#if avail.devices?.length}
-      <h2>{t('plan.section.devices')}</h2>
-      <section class="card"><PlanDevices devices={avail.devices} none={avail.devices_none_text ?? ''} /></section>
-    {/if}
-
-    <h2>{t('plan.section.decisions')}</h2>
-    {#if avail.decisions?.length}
-      <PlanDecisions decisions={avail.decisions} />
-    {:else}
-      <p class="muted">{t('plan.decisions.none')}</p>
-    {/if}
-
-    {#if avail.args?.length}
-      <h2>{t('plan.section.command')}</h2>
-      <pre>{commandLine(avail.args)}</pre>
-    {/if}
-    <div class="apply diag">
-      <button type="button" onclick={copyDiagnostic}>{t('plan.diagnostic')}</button>
-      <span class="muted">{t('plan.diagnostic.help')}</span>
-      {#if diag === 'ok'}<span class="ok-text" role="status">{t('plan.diagnostic.copied')}</span>{/if}
-      <a class="doc" href={PLANNING_DOC} target="_blank" rel="noopener noreferrer">{t('plan.howItDecides')}</a>
-    </div>
-    {#if diag === 'failed'}
-      <div class="banner warn">
-        <span>{t('plan.clipboard')}</span>
-        <pre class="cmd">{diagnosticText(avail.args ?? [], avail.explain ?? '')}</pre>
+    <details class="dev">
+      <summary>{t('machine.dev')}</summary>
+      {#if avail.not_applicable?.length}
+        <p class="warn-text">{t('plan.notApplicable')} {avail.not_applicable.join(', ')}</p>
+      {/if}
+      {#if avail.args?.length}
+        <h3>{t('plan.section.command')}</h3>
+        <pre>{commandLine(avail.args)}</pre>
+      {/if}
+      <div class="apply diag">
+        <button type="button" onclick={copyDiagnostic}>{t('plan.diagnostic')}</button>
+        <span class="muted">{t('plan.diagnostic.help')}</span>
+        {#if diag === 'ok'}<span class="ok-text" role="status">{t('plan.diagnostic.copied')}</span>{/if}
+        <a class="doc" href={PLANNING_DOC} target="_blank" rel="noopener noreferrer">{t('plan.howItDecides')}</a>
       </div>
-    {/if}
+      {#if diag === 'failed'}
+        <div class="banner warn">
+          <span>{t('plan.clipboard')}</span>
+          <pre class="cmd">{diagnosticText(avail.args ?? [], avail.explain ?? '')}</pre>
+        </div>
+      {/if}
+    </details>
   {/if}
 {/if}
 
@@ -299,6 +238,50 @@
 </div>
 
 <style>
+  .wide {
+    max-width: 78rem;
+  }
+  .state {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    margin-bottom: var(--s2);
+  }
+  .small-btn {
+    font-size: 0.85rem;
+    margin-left: auto;
+  }
+  .sec {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    margin: var(--s6) 0 var(--s3);
+  }
+  .sec .num {
+    display: inline-grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.85rem;
+    font-family: var(--font-mono, monospace);
+  }
+  .sec-lead {
+    margin: calc(-1 * var(--s2)) 0 var(--s4);
+    max-width: 60ch;
+  }
+  .dev {
+    margin-top: var(--s6);
+  }
+  .dev summary {
+    cursor: pointer;
+    color: var(--muted);
+  }
+  :global(.page-col.wide) section.card {
+    margin-top: var(--s3);
+  }
   .for {
     margin: var(--s2) 0 0;
     overflow-wrap: anywhere;
@@ -335,44 +318,6 @@
     line-height: 1.25;
     max-width: 34ch;
     text-wrap: balance;
-  }
-  .machine {
-    margin: 0;
-  }
-  /* Figures side by side in the summary card, parted by a rule: no box inside the box. */
-  .tiles {
-    align-self: stretch;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: var(--s4) var(--s5);
-    border-top: var(--edge) solid var(--line);
-    padding-top: var(--s4);
-  }
-  .tile {
-    padding: 0 var(--s3) 0 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    min-width: 0;
-  }
-  .k {
-    font-size: 0.85rem;
-  }
-  .big {
-    font-size: 1.9rem;
-    line-height: 1.1;
-  }
-  .lanes {
-    margin: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem 1.25rem;
-  }
-  /* Facts, not links: the words' colour, weighted, so only links wear the link colour. */
-  .lanes .figure {
-    color: var(--text);
-    font-weight: 600;
-    overflow-wrap: anywhere;
   }
   .doc {
     font-size: 0.9rem;

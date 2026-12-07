@@ -99,6 +99,7 @@ add_library(bmoe_server_core STATIC
     model_delete.cpp
     settings_store.cpp
     plan_view.cpp
+    device_pictures.cpp
     agent_tools.cpp
     agent_skills.cpp
     agent_schedule.cpp

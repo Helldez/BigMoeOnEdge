@@ -92,6 +92,8 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     std::set<int> blocks;                                // every block index the file carries, MTP excluded
     std::set<int> mtp_layers;                            // blocks that carry a multi-token-prediction head
     uint64_t block_bytes[(int) WeightGroup::count] = {}; // each group's bytes that sit in a block
+    uint64_t expert_params = 0;                          // the routed experts' share of n_params
+    uint64_t table_params = 0;                           // the embedding tables', which a token reads a row of
 
     bool saw_output_weight = false;
     bool saw_token_embd = false;
@@ -129,6 +131,9 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
         if (in_block) blocks.insert(layer);
 
         m.file_bytes += size;
+        const auto el = meta.offsets.elems_by_name.find(name);
+        const uint64_t elems = el != meta.offsets.elems_by_name.end() ? el->second : 0;
+        m.n_params += elems;
 
         if (tensor_names::is_output_head(name)) saw_output_weight = true;
         if (tensor_names::is_token_table(name)) saw_token_embd = true;
@@ -149,6 +154,7 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
         } else if (!in_block && tensor_names::is_embedding_table(name.c_str())) {
             g = WeightGroup::Embedding;
             m.embedding_tensors.push_back(name);
+            table_params += elems;
             // A table whose row count the file does not state cannot be turned into a per-token
             // demand, and guessing one is how a plan claims a saving it cannot collect.
             const auto r = meta.offsets.rows_by_name.find(name);
@@ -171,6 +177,7 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
             if (f != meta.offsets.file_by_name.end()) per_file_expert_bytes[f->second] += size;
             const uint64_t one = size / m.n_expert;
             per_layer_expert_bytes[elayer] += size;
+            expert_params += elems;
             per_layer_one_expert[elayer] += one;
             projections_per_layer[elayer]++;
             const auto t = meta.offsets.type_by_name.find(name);
@@ -237,6 +244,10 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
 
     m.dense_bytes = m.file_bytes > m.expert_bytes ? m.file_bytes - m.expert_bytes : 0;
     m.is_moe = m.expert_bytes > 0 && m.n_expert > 0 && m.n_expert_used > 0;
+    // A token computes with every parameter outside the experts and the embedding tables (it reads one
+    // row of those), and with its routed share of the experts.
+    m.n_params_active = m.n_params - expert_params - std::min(table_params, m.n_params - expert_params);
+    if (m.is_moe) m.n_params_active += expert_params / m.n_expert * std::min(m.n_expert_used, m.n_expert);
     m.n_moe_layer = (uint32_t) per_layer_one_expert.size(); // the ones that stream
     for (const auto & kv : per_layer_one_expert)
         m.moe_layers.push_back((uint32_t) kv.first);

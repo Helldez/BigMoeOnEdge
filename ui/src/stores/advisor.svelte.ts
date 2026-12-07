@@ -1,0 +1,44 @@
+// What each catalog entry is on this machine, asked of the server once per visit and shared by every
+// screen that shows it (the first run's pick, the Models screen's advisor): the header check, the
+// fit and, once this machine has been measured, the speed the plan would price it at. Asked a few at
+// a time, so a catalog of twenty does not open twenty range requests at once.
+import { api } from '../lib/api';
+import type { CheckState } from '../lib/modelCheck';
+
+const PARALLEL = 2;
+
+class AdvisorStore {
+  checks = $state<Record<string, CheckState>>({});
+  private queue: string[] = [];
+  private running = 0;
+
+  /** Ask for `ids` not asked yet; `first` goes ahead of the queue (the entry a person just picked). */
+  want(ids: readonly string[], first?: string): void {
+    if (first && !this.checks[first]) this.queue.unshift(first);
+    for (const id of ids) if (!this.checks[id] && !this.queue.includes(id)) this.queue.push(id);
+    this.pump();
+  }
+
+  /** Forget the answers: the machine was measured again, so speeds may now be priced. */
+  invalidate(): void {
+    this.checks = {};
+  }
+
+  private pump(): void {
+    while (this.running < PARALLEL && this.queue.length) {
+      const id = this.queue.shift()!;
+      if (this.checks[id]) continue;
+      this.checks[id] = { state: 'pending' };
+      this.running++;
+      api.inspectEntry(id).then(
+        (check) => (this.checks[id] = { state: 'done', check }),
+        (e) => (this.checks[id] = { state: 'failed', why: e instanceof Error ? e.message : String(e) }),
+      ).finally(() => {
+        this.running--;
+        this.pump();
+      });
+    }
+  }
+}
+
+export const advisor = new AdvisorStore();
