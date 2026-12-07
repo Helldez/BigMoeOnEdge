@@ -218,7 +218,9 @@ def load_logo():
     icon = logo.get("icon", {})
     if not (HEX.match(icon.get("ground", "")) and 0 < icon.get("scale", 0) <= 1
             and all(HEX.match(c) for c in icon.get("gradient", []))):
-        fail("logo.json: icon is its ground (#rrggbb), the mark's share of its side, and the gradient of the other ground")
+        fail("logo.json: icon is its gradient (two #rrggbb), the mark's share of its side, and a plain ground (#rrggbb)")
+    if len(icon["gradient"]) != 2:
+        fail("logo.json: the icon's gradient is two colours, bottom left to top right")
     small = logo.get("small")
     if small is not None and not (isinstance(small.get("below"), int) and small.get("shapes")):
         fail("logo.json: small is a size below which it is drawn (px) and its shapes")
@@ -466,8 +468,9 @@ def swift_logo(logo):
             f"    static let tag = \"{logo['wordmark'].get('tag', '')}\"\n}}\n")
 
 
-def app_icon_svg(logo, gradient=False):
-    """The app icon: the mark in white on the icon's ground (a square; each system rounds it)."""
+def app_icon_svg(logo, gradient=True):
+    """The app icon: the mark in white on the icon's gradient, or on its plain ground (a square; each
+    system rounds it)."""
     icon = logo["icon"]
     bx, by, bw, bh = logo["box"]
     k = icon["scale"] * 64 / bw
@@ -488,8 +491,25 @@ def app_icon_svg(logo, gradient=False):
 def launcher_background(logo):
     return ('<?xml version="1.0" encoding="utf-8"?>\n'
             f'<!-- {HEADER} -->\n<resources>\n'
-            "    <!-- The launcher icon's ground, and the window's before Compose draws: design/logo.json's icon. -->\n"
+            "    <!-- The window's ground before Compose draws: design/logo.json's icon ground. -->\n"
             f'    <color name="ic_launcher_background">{logo["icon"]["ground"]}</color>\n</resources>\n')
+
+
+def launcher_gradient(logo):
+    # From the bottom left to the top right of the middle 72 dp a launcher shows, so the icon has the
+    # same gradient as the SVG's and iOS's whole side.
+    a, b = logo["icon"]["gradient"]
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            f'<!-- {HEADER} -->\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+            '    xmlns:aapt="http://schemas.android.com/aapt"\n'
+            '    android:width="108dp"\n    android:height="108dp"\n'
+            '    android:viewportWidth="108"\n    android:viewportHeight="108">\n'
+            '    <path android:pathData="M0,0h108v108h-108z">\n'
+            '        <aapt:attr name="android:fillColor">\n'
+            '            <gradient android:type="linear" android:startX="18" android:startY="90"\n'
+            f'                android:endX="90" android:endY="18" android:startColor="{a}" android:endColor="{b}" />\n'
+            '        </aapt:attr>\n    </path>\n</vector>\n')
 
 
 def kotlin_wordmark(logo):
@@ -611,6 +631,7 @@ def outputs():
         ANDROID_RES / "drawable" / "ic_launcher_foreground.xml": launcher_foreground(logo, "#FFFFFF"),
         ANDROID_RES / "drawable" / "ic_launcher_monochrome.xml": launcher_foreground(logo, "#000000"),
         ANDROID_RES / "values" / "colors.xml": launcher_background(logo),
+        ANDROID_RES / "drawable" / "ic_launcher_background.xml": launcher_gradient(logo),
         IOS_DESIGN / "Palettes.swift": swift_palettes(pal),
         IOS_DESIGN / "Fonts.swift": swift_fonts(faces),
         IOS_DESIGN / "LogoMark.swift": swift_logo(logo),
@@ -619,7 +640,7 @@ def outputs():
         LOGO_DIR / "icon-ink.svg": logo_svg(logo, "dark"),
         LOGO_DIR / "icon-small.svg": logo_svg(logo, "light", small=True),
         LOGO_DIR / "app-icon.svg": app_icon_svg(logo),
-        LOGO_DIR / "app-icon-gradient.svg": app_icon_svg(logo, gradient=True),
+        LOGO_DIR / "app-icon-dark.svg": app_icon_svg(logo, gradient=False),
     }
     try:
         text[LOGO_DIR / "horizontal.svg"] = horizontal_svg(logo, "light")

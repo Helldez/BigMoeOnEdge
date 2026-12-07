@@ -20,7 +20,7 @@ Semantic Versioning.
   uneven eyes, the left one larger and lower. It is drawn only in the ground's ink (black on a
   light ground, white on a dark one), never in colour; below 24 px it is a stamp, the chip filled
   with its eyes cut out. The wordmark is "bigmoe" in JetBrains Mono bold. The app icon is the mark
-  in white on near-black (Android 13's themed icons get a monochrome layer); the tab icon and the
+  in white on a night-blue-to-violet gradient (Android 13's themed icons get a monochrome layer); the tab icon and the
   README's logo are redrawn from it.
 - **A mascot on the welcome.** An empty conversation, and the first run, show the chip as a
   hand-drawn sticker in violet and yellow, its face the engine's mood: drowsy-eyed when ready,

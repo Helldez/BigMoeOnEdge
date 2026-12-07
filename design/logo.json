@@ -1,5 +1,5 @@
 {
-  "about": "The mark (docs/design.md, 'The logo'): the chip, drawn in one stroke, with two uneven eyes, the left one larger and lower, like the mascot's. It is drawn only in the ground's ink: black on a light ground, white on a dark one, never in colour. On a 64 grid; scripts/design.py draws it for every UI from this file. 'small' is the stamp drawn below 'below' px: the chip filled, its eyes cut out. 'icon' is the app icon: the mark in white, its share of the side, on a near-black ground; the gradient is the other ground offered.",
+  "about": "The mark (docs/design.md, 'The logo'): the chip, drawn in one stroke, with two uneven eyes, the left one larger and lower, like the mascot's. It is drawn only in the ground's ink: black on a light ground, white on a dark one, never in colour. On a 64 grid; scripts/design.py draws it for every UI from this file. 'small' is the stamp drawn below 'below' px: the chip filled, its eyes cut out. 'icon' is the app icon: the mark in white, its share of the side, on the gradient (night blue at the bottom left to violet at the top right); its ground is the near-black of the other icon offered and of the window before the app draws.",
   "box": [0, 0, 64, 64],
   "colours": {
     "line-light": "#111014",

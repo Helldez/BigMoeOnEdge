@@ -1,5 +1,5 @@
 // Renders the app icon from the mark: the lines, circles and rects of docs/assets/logo/icon-ink.svg
-// (the mark for a dark ground, generated from design/logo.json) in white on the icon's ground, at
+// (the mark for a dark ground, generated from design/logo.json) in white on the icon's gradient, at
 // the icon's share of the side, both read from design/logo.json's `icon` (docs/design.md, "The
 // app icon"), at the one size the asset catalog needs.
 //
@@ -28,13 +28,18 @@ func attribute(_ name: String, _ tag: Substring) -> String? {
 
 func color(_ hex: String) -> CGColor? {
     guard hex.hasPrefix("#"), let v = UInt32(hex.dropFirst(), radix: 16) else { return nil }
-    return CGColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    // In sRGB, the space the hex values are written in: CGColor(red:green:blue:) is generic RGB and
+    // would shift them on the way into the sRGB bitmap.
+    let c = [CGFloat((v >> 16) & 0xFF) / 255, CGFloat((v >> 8) & 0xFF) / 255, CGFloat(v & 0xFF) / 255, 1]
+    return CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: c)
 }
 
 let ctx = CGContext(data: nil, width: Int(side), height: Int(side), bitsPerComponent: 8, bytesPerRow: 0,
                     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-ctx.setFillColor(color(icon["ground"] as! String)!)
-ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+// The gradient from the bottom left to the top right (CoreGraphics' y grows up here).
+let stops = (icon["gradient"] as! [String]).compactMap(color)
+let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: stops as CFArray, locations: [0, 1])!
+ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 0), end: CGPoint(x: side, y: side), options: [])
 
 // The SVG's viewBox onto the middle of the icon, its y growing down as the SVG's does.
 let box = (attribute("viewBox", svg[...]) ?? "0 0 100 100").split(separator: " ").compactMap { Double($0) }.map { CGFloat($0) }

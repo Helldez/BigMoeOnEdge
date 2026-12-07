@@ -118,12 +118,13 @@ needs no font. Where an answer is awaited, the mark breathes (full to 45% over 1
 
 ## The app icon
 
-The mark in white, at 62% of the side, on near-black `#111014` (`docs/assets/logo/app-icon.svg`);
-each system rounds the square its own way. Android draws it as an adaptive icon, with a monochrome
-layer for themed icons; iOS renders its one PNG with `examples/ios/app/Resources/make-icon.swift`
-from the same `design/logo.json`. A second ground, a blue-to-violet gradient
-(`app-icon-gradient.svg`), is kept for places that want colour (a store banner); the apps use the
-near-black.
+The mark in white, at 62% of the side, on a gradient from night blue `#1E3A8A` at the bottom left
+to the violet `#5E17EB` at the top right (`docs/assets/logo/app-icon.svg`); each system rounds the
+square its own way. Android draws it as an adaptive icon (the gradient is
+`drawable/ic_launcher_background.xml`), with a monochrome layer for themed icons; iOS renders its
+one PNG with `examples/ios/app/Resources/make-icon.swift` from the same `design/logo.json`. The
+same mark on near-black `#111014` (`app-icon-dark.svg`) is kept for places where colour does not
+fit; that near-black is also the Android window's ground before the app draws.
 
 ## The mascot
 
