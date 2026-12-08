@@ -1,8 +1,30 @@
 #include "model_pick.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace bmoe::server {
+
+double weight_bits(const ModelProfile & m) {
+    if (!m.ok || m.n_params == 0) return 0.0;
+    if (m.is_moe && m.expert_bytes > 0 && m.expert_params > 0)
+        return 8.0 * (double) m.expert_bytes / (double) m.expert_params;
+    return 8.0 * (double) m.file_bytes / (double) m.n_params;
+}
+
+Offer offer_here(double bits, bool floor, bool dense, uint64_t bytes, uint64_t budget) {
+    Offer o;
+    char buf[160];
+    if (floor && bits > 0 && bits < kMinBitsPerWeight) {
+        std::snprintf(buf, sizeof buf, "%.1f bits a weight: fewer than the %.0f a list offers", bits,
+                      kMinBitsPerWeight);
+        o = {false, buf};
+    } else if (dense && budget > 0 && bytes > budget) {
+        o = {false, "a dense model larger than the memory it may hold here: every token would read it whole from "
+                    "storage"};
+    }
+    return o;
+}
 
 bool good_here(const VariantCheck & v) {
     return v.runs && v.priced && v.tok_s >= kReadingTokS;

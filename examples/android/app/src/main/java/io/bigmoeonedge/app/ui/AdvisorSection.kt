@@ -42,7 +42,9 @@ fun AdvisorSection(
     action: @Composable (id: String, check: ModelCheck?) -> Unit,
 ) {
     val rows = remember(entries, checks) {
-        sortBalanced(hideDominated(entries.map { advisorRow(it, (checks[it.id] as? CheckState.Done)?.check) }))
+        // A model the server does not offer here is out of the list, not behind "Show more".
+        val all = entries.map { advisorRow(it, (checks[it.id] as? CheckState.Done)?.check) }
+        sortBalanced(hideDominated(all.filter { it.check?.offered != false }))
     }
     var showAll by rememberSaveable { mutableStateOf(false) }
     val shown = if (showAll) rows else suitsHere(rows)

@@ -212,10 +212,10 @@ public enum Advisor {
         return rows.filter { r in r.check == nil || (priced ? r.good : r.runs) }
     }
 
-    /// The list a person sees: duplicates and dominated rows out, in the balanced order (`all`), and
-    /// the ones shown before "Show more" (`good`).
+    /// The list a person sees: models the server does not offer here, duplicates and dominated rows
+    /// out, in the balanced order (`all`), and the ones shown before "Show more" (`good`).
     public static func list(_ rows: [Row]) -> (all: [Row], good: [Row]) {
-        let all = sorted(hideDominated(rows))
+        let all = sorted(hideDominated(rows.filter { $0.check?.offered != false }))
         return (all, suits(all))
     }
 }

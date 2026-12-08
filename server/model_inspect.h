@@ -87,7 +87,8 @@ void judge_remote_files(const RemoteHeader & h,
                         const LoadedSession & loaded,
                         const MachineNow & machine,
                         json & out,
-                        const ModelEstimate & estimate = {});
+                        const ModelEstimate & estimate = {},
+                        bool bits_floor = true);
 
 // The check itself, of a model given as its files in shard order, wherever they are kept: `model`
 // (what the header says it is), `machine` (what this process may hold, free disk in `models_dir`,

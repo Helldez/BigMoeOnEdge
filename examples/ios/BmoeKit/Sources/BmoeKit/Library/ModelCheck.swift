@@ -21,6 +21,9 @@ public struct ModelCheck: Equatable, Sendable {
     public let runsHere: Bool
     /// It runs here at a reader's pace or faster, by the server's estimate (false before a measurement).
     public let goodHere: Bool
+    /// A list offers it here (`verdict.offered`): false for too few bits a weight, or a dense model
+    /// past memory (docs/server-api.md). True from an older server.
+    public let offered: Bool
     /// The verdict's code: `fits`, `no_streaming`, `will_not_fit`, `no_disk`, `not_a_model`, ...
     public let fit: String
     /// The tokens a second the plan's rules price it at here (`estimate.tok_s`), set right by this
@@ -59,6 +62,7 @@ public struct ModelCheck: Equatable, Sendable {
         let v = j["verdict"]
         runsHere = v["runs_here"].bool(or: false)
         goodHere = v["good_here"].bool(or: false)
+        offered = v["offered"].bool(or: true)
         fit = v["fit"].string(or: "")
         let est = j["estimate"]
         tokS = est["tok_s"].double.flatMap { $0 > 0 ? $0 : nil }

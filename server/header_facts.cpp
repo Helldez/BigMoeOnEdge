@@ -54,6 +54,7 @@ json header_facts_json(const RemoteHeader & r) {
           {"n_params", m.n_params},
           {"n_params_active", m.n_params_active},
           {"expert_bytes", m.expert_bytes},
+          {"expert_params", m.expert_params},
           {"dense_bytes", m.dense_bytes},
           {"largest_dense_tensor", m.largest_dense_tensor},
           {"draft_file_bytes", m.draft_file_bytes},
@@ -116,6 +117,7 @@ bool header_facts_from(const json & j, RemoteHeader & out) {
         p.n_params = m.at("n_params").get<uint64_t>();
         p.n_params_active = m.at("n_params_active").get<uint64_t>();
         p.expert_bytes = m.at("expert_bytes").get<uint64_t>();
+        p.expert_params = m.at("expert_params").get<uint64_t>();
         p.dense_bytes = m.at("dense_bytes").get<uint64_t>();
         p.largest_dense_tensor = m.at("largest_dense_tensor").get<uint64_t>();
         p.draft_file_bytes = m.at("draft_file_bytes").get<uint64_t>();

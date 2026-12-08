@@ -195,7 +195,8 @@ void judge_remote_files(const RemoteHeader & h,
                         const LoadedSession & loaded,
                         const MachineNow & machine,
                         json & out,
-                        const ModelEstimate & estimate) {
+                        const ModelEstimate & estimate,
+                        bool bits_floor) {
     const GgufHeaderFacts & header = h.header;
     const ModelProfile & m = h.model;
     const HardwareProfile & hw = machine.hw;
@@ -262,6 +263,10 @@ void judge_remote_files(const RemoteHeader & h,
     VariantCheck pick;
     pick.bytes = bytes;
     pick.runs = v.downloadable && (v.fit == "fits" || v.fit == "no_streaming");
+    // A model a list does not offer here (model_pick.h: too few bits a weight, or dense past memory)
+    // neither runs nor is good here for the lists, whatever its fit says.
+    const Offer offer = offer_here(weight_bits(m), bits_floor, header.ok && header.n_expert <= 1, bytes, v.budget);
+    if (!offer.ok) pick.runs = false;
     if (estimate && m.ok && in.readable && v.fit != "not_a_model") {
         json e = estimate(m);
         if (!e.is_null()) {
@@ -284,7 +289,9 @@ void judge_remote_files(const RemoteHeader & h,
                           {"summary", v.summary},
                           {"tone", v.tone},
                           {"runs_here", pick.runs},
-                          {"good_here", good_here(pick)}};
+                          {"good_here", good_here(pick)},
+                          {"offered", offer.ok},
+                          {"offered_why", offer.why}};
 }
 
 bool inspect_remote_files(HttpFetch & net,
@@ -404,13 +411,23 @@ bool inspect_family(HttpFetch & net,
 
     std::vector<json> judged(variants.size());
     std::vector<VariantCheck> checks;
+    const uint64_t ref_bytes = variants[mid].bytes;
+    const auto profile_of = [&](size_t i) {
+        return ref_h.ok && ref_bytes > 0 && i != mid
+                   ? scaled_profile(ref_h.model, (double) variants[i].bytes / (double) ref_bytes)
+                   : ref_h.model;
+    };
+    // The bits floor holds where the family offers the model at the floor or more: a model that
+    // exists only below it was made that way (model_pick.h: offer_here).
+    bool floor = false;
+    for (size_t i = 0; i < variants.size() && !floor; ++i)
+        floor = weight_bits(profile_of(i)) >= kMinBitsPerWeight;
     for (size_t i = 0; i < variants.size(); ++i) {
         RemoteHeader h = ref_h;
-        const uint64_t ref_bytes = variants[mid].bytes;
-        if (ref_h.ok && ref_bytes > 0 && i != mid)
-            h.model = scaled_profile(ref_h.model, (double) variants[i].bytes / (double) ref_bytes);
+        h.model = profile_of(i);
         json j;
-        judge_remote_files(h, remote_files(endpoint, ref, variants[i]), models_dir, loaded, machine, j, estimate);
+        judge_remote_files(h, remote_files(endpoint, ref, variants[i]), models_dir, loaded, machine, j, estimate,
+                           floor);
         checks.push_back(variant_check(j, variants[i].bytes));
         judged[i] = std::move(j);
     }
@@ -425,7 +442,7 @@ bool inspect_family(HttpFetch & net,
         if (!cached_header(net, files, scratch_dir, cache, h, confirm_error)) return false;
         ++headers_read;
         json j;
-        judge_remote_files(h, files, models_dir, loaded, machine, j, estimate);
+        judge_remote_files(h, files, models_dir, loaded, machine, j, estimate, floor);
         c = variant_check(j, variants[i].bytes);
         judged[i] = std::move(j);
         real[i] = true;

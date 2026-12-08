@@ -50,7 +50,9 @@
       const c = advisor.checks[e.id];
       return advisorRow(e, c?.state === 'done' ? c.check : null);
     });
-    return sortAdvisor(dominated === 'hide' ? hideDominated(all) : all, sort);
+    // A list to choose from leaves out what the server does not offer here, not behind "Show more".
+    const offered = all.filter((r) => r.check?.verdict?.offered !== false);
+    return sortAdvisor(dominated === 'hide' ? hideDominated(offered) : all, sort);
   });
   // A list of models to get shows the ones good here (fit, and at a reader's pace once the machine
   // is priced; only the fit before): the rest wait behind one button. A row not checked yet stays,

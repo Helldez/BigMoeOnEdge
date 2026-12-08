@@ -491,6 +491,10 @@ export interface HfFacts {
      *  faster. The server's judgement, one pace for every machine; absent from an older server. */
     runs_here?: boolean;
     good_here?: boolean;
+    /** A list offers it here: false for too few bits a weight, or a dense model past memory, with
+     *  the reason in `offered_why`. Absent from an older server. */
+    offered?: boolean;
+    offered_why?: string;
     disk: string;
     memory: string;
   };

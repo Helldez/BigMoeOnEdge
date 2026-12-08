@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "bmoe/model_profile.h"
@@ -18,6 +19,27 @@ namespace bmoe::server {
 // and one that keeps them waiting. It is a property of the reader, the same on every machine, never of a
 // device or a model; a model priced at it or faster is good here, wherever here is.
 constexpr double kReadingTokS = 8.0;
+
+// The fewest bits a weight a list offers: below two, a quantization keeps too little of a model for its
+// answers to be worth the speed, so a larger model squeezed there is not offered over a smaller one
+// kept whole. A property of quantization, the same on every machine and for every model.
+constexpr double kMinBitsPerWeight = 2.0;
+
+// The bits a weight of the weights that make a model's size: a MoE's routed experts (the bytes of their
+// tensors over their parameters), else the whole file over every parameter. A quantization that
+// keeps the shared layers wide and squeezes the experts is judged by the experts. 0 when unknown.
+double weight_bits(const ModelProfile & m);
+
+// Whether a list offers this model here at all, and why not, in a sentence. Two rules: no fewer bits a
+// weight than kMinBitsPerWeight (`bits` 0 when unknown passes), where `floor` says the same model is
+// offered at that or more (a model that exists only at fewer bits was made that way, not squeezed); and
+// a dense model (`dense`, no routed experts to stream) only where its whole file fits in what this
+// process may hold (`budget`, 0 when unknown passes): past that, every token reads it whole from storage.
+struct Offer {
+    bool ok = true;
+    std::string why;
+};
+Offer offer_here(double bits, bool floor, bool dense, uint64_t bytes, uint64_t budget);
 
 // What the check said of one variant: its size, whether it runs here (it can be downloaded and the
 // verdict is that it fits or runs whole from its file), and its speed where the machine is measured.

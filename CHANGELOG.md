@@ -96,6 +96,13 @@ Semantic Versioning.
   is written its end ticks in the compute yellow; its figures (speed, the time split by role, the
   prompt's reading) sit behind a closed "How it ran". The Models table measures every model's size
   on one ruler and keeps each row's action in view.
+- **A list offers no model squeezed below 2 bits a weight, and no dense model past memory.** The bits
+  are the routed experts' for a MoE (the profile now carries their parameters, `expert_params`), so a
+  quantization that keeps the shared layers wide and the experts at 1.5 bits is judged by the
+  experts; the floor holds where the same model is offered at 2 bits or more, so a model made at 1
+  bit stays. A dense model is offered only where its whole file fits in what the process may hold
+  (`verdict.offered`, `offered_why`; [server-api.md](docs/server-api.md#post-apimodelsinspect)). The
+  web, Android and iOS lists leave such a model out, not behind "Show more".
 - **Models found with nobody editing a list: `GET /api/discover`**
   ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
   publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community), that only a model

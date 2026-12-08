@@ -3326,6 +3326,7 @@ void header_facts_tests() {
     m.n_params = 21;
     m.n_params_active = 22;
     m.expert_bytes = 23;
+    m.expert_params = 39;
     m.dense_bytes = 24;
     m.largest_dense_tensor = 25;
     m.draft_file_bytes = 26;
@@ -3676,6 +3677,27 @@ static void model_pick_tests() {
         return c;
     };
     check(kReadingTokS == 8.0, "pick: the reader's pace is one constant");
+    {
+        ModelProfile w;
+        w.ok = w.is_moe = true;
+        w.n_params = 100;
+        w.expert_params = 100;
+        w.expert_bytes = 20; // 100 expert parameters in 20 bytes
+        w.file_bytes = 60;
+        check(std::fabs(weight_bits(w) - 1.6) < 1e-9, "offer: a MoE's bits are its experts', not the file's");
+        w.is_moe = false;
+        check(std::fabs(weight_bits(w) - 4.8) < 1e-9, "offer: a dense model's are the whole file's");
+    }
+    check(offer_here(4.5, true, false, 20ull << 30, 8ull << 30).ok, "offer: a MoE past memory is offered (it streams)");
+    check(!offer_here(1.6, true, false, 10ull << 30, 64ull << 30).ok &&
+              offer_here(1.6, true, false, 10ull << 30, 64ull << 30).why.find("1.6 bits") != std::string::npos,
+          "offer: fewer than two bits a weight is not, and says so");
+    check(offer_here(2.0, true, false, 1, 0).ok && offer_here(0, true, false, 1, 0).ok &&
+              offer_here(1.1, false, false, 1, 0).ok,
+          "offer: two bits is, bits unknown pass, and a model made below two bits (no floor) passes");
+    check(!offer_here(4.5, true, true, 9ull << 30, 8ull << 30).ok &&
+              offer_here(4.5, true, true, 7ull << 30, 8ull << 30).ok && offer_here(4.5, true, true, 9ull << 30, 0).ok,
+          "offer: a dense model only where it fits what the process may hold; a budget unknown passes");
     check(pick_variant({vc(1, true, true, 30), vc(2, true, true, 12), vc(3, true, true, 6), vc(4, false)}) == 1,
           "pick: the largest variant at a reader's pace is taken");
     check(pick_variant({vc(1, true, true, 5), vc(2, true, true, 3), vc(3, false)}) == 0,

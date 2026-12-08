@@ -1179,6 +1179,17 @@ the model can be downloaded and its verdict is that it fits or runs whole from i
 `verdict.good_here` when, on top, the estimate is at that pace or faster (false before any
 measurement). A client orders and filters by these and keeps no threshold of its own.
 
+Two rules decide whether a list offers a model here at all (`verdict.offered`, with the reason in
+`verdict.offered_why`; `server/model_pick.h`, `offer_here`), and a model not offered neither runs
+nor is good here for the lists, whatever its fit says. The bits a weight it is kept at - a MoE's
+routed experts' (their tensors' bytes over their parameters), a dense model's whole file's - are no
+fewer than 2 (`kMinBitsPerWeight`), wherever the same model is offered at 2 or more: a family's
+1-bit variants go when the family has 2-bit or wider ones, and a model that exists only below 2 bits,
+made that way, stays. And a dense model is offered only where its whole file fits in what this
+process may hold (`machine.budget_if_loaded`): past that every token would read it whole from
+storage, where a MoE streams only the experts a token routes to. Every UI's list of models to get
+leaves a model not offered out entirely, not behind its "Show more".
+
 The rules' price is set right by what this machine measured: each run records what the list priced
 its model at (`priced_tok_s` in `GET /api/runs`), and once an answer of 32 tokens or more was timed,
 every estimate is multiplied by the median of measured over priced across the runs (those of the

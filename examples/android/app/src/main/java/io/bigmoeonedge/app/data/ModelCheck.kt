@@ -25,6 +25,9 @@ data class ModelCheck(
      *  downloaded and fits or runs whole from its file; on top, it answers at a reader's pace or faster. */
     val runsHere: Boolean = false,
     val goodHere: Boolean = false,
+    /** A list offers it here (`verdict.offered`): false for too few bits a weight, or a dense model
+     *  past memory (docs/server-api.md). True from an older server. */
+    val offered: Boolean = true,
     /** The fit as a code (`verdict.fit`): only to pick the word, never re-decided here. */
     val fit: String = "",
     /** The entry's title and quantization as checked: a discovered family's are the picked variant's. */
@@ -68,6 +71,7 @@ data class ModelCheck(
                 mode = v.optString("mode", ""),
                 runsHere = v.optBoolean("runs_here", false),
                 goodHere = v.optBoolean("good_here", false),
+                offered = v.optBoolean("offered", true),
                 fit = v.optString("fit", ""),
                 title = o.optString("title", ""),
                 quant = o.optString("quant", ""),

@@ -248,6 +248,7 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     // row of those), and with its routed share of the experts.
     m.n_params_active = m.n_params - expert_params - std::min(table_params, m.n_params - expert_params);
     if (m.is_moe) m.n_params_active += expert_params / m.n_expert * std::min(m.n_expert_used, m.n_expert);
+    m.expert_params = expert_params;
     m.n_moe_layer = (uint32_t) per_layer_one_expert.size(); // the ones that stream
     for (const auto & kv : per_layer_one_expert)
         m.moe_layers.push_back((uint32_t) kv.first);
