@@ -132,6 +132,17 @@ Semantic Versioning.
 
 ### Fixed
 
+- **Cancel and unload reach model loading and planning, not only generation (#746).** A load
+  borrows a stop flag through llama.cpp's public progress callback, including native placement
+  fallbacks and a separate MTP head. Opening also checks between its stages. Planning checks
+  between measurement stages; an in-flight probe or driver call must finish before that boundary.
+  A stopped load drops even a session that finished opening and leaves `state: empty`, without
+  a model error to clear. A cancelled auto-plan is not applied and cannot start a delayed load.
+  Each admitted measurement/load keeps its own stop state through the handoff, so a cancellation
+  after `loading` is announced cannot be reset, and the next measurement or load starts clean.
+  A cancelled fallback cannot commit its settings or device-failure record. Cancellation and
+  result acceptance are ordered: results already accepted before cancel are not rolled back.
+  By @comeback01 (#752).
 - **Measured on the real server, not the mock: what the redesign had left broken.** The drawings of
   the machine's parts loaded from `assets/devices/` and were not found, so every plate was empty:
   a drawing is now addressed from the page. Apply plan saved the plan and left the open model as it

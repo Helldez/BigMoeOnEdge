@@ -28,6 +28,7 @@
 #include "context_checkpoints.h"
 #include "context_fallback.h"
 #include "draft_driver.h"
+#include "opening_stop.h"
 #include "kv_cache_type.h"
 #include "media_input.h"
 #include "prompt_stream.h"
@@ -1061,6 +1062,8 @@ void Session::cancel() {
     impl_->cancel_requested.store(true, std::memory_order_relaxed);
 }
 
+using detail::opening_stopped;
+
 // What open()'s steps hand one another: the request, the facts settled so far, and the caller's
 // error out-parameter. A step that fails sets the error through fail() and returns false, and
 // open() stops there, so a step never runs after one that failed — the same early returns the
@@ -1096,6 +1099,7 @@ struct Session::Impl::Opening {
         error = std::move(msg);
         return false;
     }
+    bool stopped() { return opening_stopped(cfg, error); }
 };
 
 // Load with the layout the streamer requires: file-backed mmap, no repack (a repacked
@@ -1123,6 +1127,8 @@ struct Session::Impl::Opening {
 // by the same rules as the model it stands beside.
 bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     const SessionConfig & cfg = o.cfg;
+    // dt:open.load.admit
+    if (o.stopped()) return false;
     llama_model_params mparams = llama_model_default_params();
     // A device we are not using should not be in the room. Left registered, the scheduler hands it
     // every node it can execute - the weightless ones especially - purely because it is there, and
@@ -1271,14 +1277,23 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     // like one that hangs (#775). A line where the copy starts and where it ends, and one at each tenth
     // reached a second or more after the last, with the time taken, says which of the two it is and how
     // fast the weights reach their memory; a copy that takes no time (a model left mapped) says two
-    // lines. Never stops the load.
+    // lines.
+    //
+    // It is also where a load a person stopped ends: llama.cpp asks progress_callback as it reads the
+    // file in, and a false answer ends the open there instead of reading gigabytes nobody wants any
+    // more. The flag is the caller's (EngineHost raises it on cancel and unload), borrowed for the
+    // call. A lambda with no capture is a function pointer, so the boundary stays llama.cpp's public one.
     struct LoadProgress {
+        const std::atomic<bool> * stop = nullptr;
         clock_t_::time_point t0 = clock_t_::now();
         clock_t_::time_point last = t0;
         int next = 0; // the next tenth to report
     } progress;
-    mparams.progress_callback = [](float done, void * ud) {
+    progress.stop = cfg.stop;
+    // dt:open.load.stop
+    mparams.progress_callback = [](float done, void * ud) -> bool {
         auto * p = static_cast<LoadProgress *>(ud);
+        if (p->stop && p->stop->load(std::memory_order_relaxed)) return false;
         const int tenth = (int) (done * 10.0f);
         if (tenth < p->next) return true;
         const auto now = clock_t_::now();
@@ -1302,7 +1317,16 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         }
     }
     llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
-    if (!m) return o.fail("could not load the model: " + cfg.model_path);
+    // dt:open.load.failed
+    if (!m) {
+        if (o.stopped()) return false;
+        return o.fail("could not load the model: " + cfg.model_path);
+    }
+    // dt:open.load.completed
+    if (o.stopped()) {
+        llama_model_free(m);
+        return false;
+    }
     if (reference) {
         *reference = m;
         return true;
@@ -1324,12 +1348,17 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
             !ggml_backend_dev_by_name(cfg.spec.draft_device.c_str()))
             return o.fail("{draft-device} names no device this build has: " + cfg.spec.draft_device);
         std::vector<ggml_backend_dev_t> draft_devices;
-        const llama_model_params hp =
-            detail::draft_file_model_params(draft_kind, cfg.spec, mparams.devices, draft_devices);
+        llama_model_params hp = detail::draft_file_model_params(draft_kind, cfg.spec, mparams.devices, draft_devices);
+        // The same stop as the model's own load (dt:open.load.stop); its log lines were said already.
+        hp.progress_callback = mparams.progress_callback;
+        hp.progress_callback_user_data = mparams.progress_callback_user_data;
         llama_model * h = llama_model_load_from_file(file.c_str(), hp);
-        if (!h)
+        // dt:open.load.mtp-head.failed
+        if (!h) {
+            if (o.stopped()) return false;
             return o.fail(std::string("could not load ") + (cfg.spec.is_mtp() ? "{mtp-head}" : "{drafter-file}") +
                           ": " + file);
+        }
         model_dft.reset(h);
         if (!draft_kind.is_head() && !common_speculative_are_compatible(m, h))
             return o.fail("{drafter-file} was not made for this model: its vocabulary differs from the model's "
@@ -1342,7 +1371,7 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
                                                                    : "on " + cfg.spec.draft_device;
         log_printf(LogLevel::Info, "draft file: %s (%s), %s", file.c_str(), draft_kind.name().c_str(), home.c_str());
     }
-    return true;
+    return !o.stopped();
 }
 
 // The model's answers on the devices its layers were opened on, against the side that would serve it
@@ -3365,7 +3394,16 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     const std::string & device = cfg.trial.answer_device;
     const auto t0 = clock_t_::now();
     AnswerCheck check;
-    std::unique_ptr<Session> self = open_placed(cfg, error, route_trace, compute_trace, io_trace, &check);
+    // Every placement attempt borrows the outer call's stop flag, even an explicit fallback that
+    // was constructed before the caller supplied it. The lambda owns no stop state beyond open().
+    const auto place = [&](const SessionConfig & attempt, AnswerCheck * answer) {
+        return detail::open_attempt(cfg, attempt, error, [&](const SessionConfig & c) {
+            return open_placed(c, error, route_trace, compute_trace, io_trace, answer);
+        });
+    };
+    std::unique_ptr<Session> self = place(cfg, &check);
+    // dt:open.entry.stopped
+    if (opening_stopped(cfg, error)) return nullptr;
     // dt:open.entry
     if (!check.ran) {
         // A plan that moved the model onto a device gives the configuration its other part
@@ -3386,7 +3424,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
                    placed_on.c_str(), error.c_str(), (unsigned long long) free_mib);
         const double first_s = secs(t0, clock_t_::now());
         const std::string first_error = error;
-        self = open_placed(*cfg.fallback, error, route_trace, compute_trace, io_trace, nullptr);
+        self = place(*cfg.fallback, nullptr);
+        // dt:open.unopened.stopped
+        if (opening_stopped(cfg, error)) return nullptr;
         if (!self) {
             error = "the model could not be opened on " + placed_on + " (" + first_error +
                     "), nor as the plan's other configuration: " + error;
@@ -3415,8 +3455,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     // The plan's own other part where it has one (SessionConfig::fallback), else this same
     // configuration on the cores.
     // dt:open.reopen
-    self = open_placed(cfg.fallback ? *cfg.fallback : detail::on_cores(cfg), error, route_trace, compute_trace,
-                       io_trace, nullptr);
+    self = place(cfg.fallback ? *cfg.fallback : detail::on_cores(cfg), nullptr);
+    // dt:open.reopen.stopped
+    if (opening_stopped(cfg, error)) return nullptr;
     if (!self) {
         error = "the model was not kept on " + device +
                 (check.cores_faster                         ? ", which the CPU decodes it faster than"
@@ -3454,6 +3495,8 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
                                               IComputeTraceSink * compute_trace,
                                               IIoTraceSink * io_trace,
                                               AnswerCheck * check) {
+    // dt:open.placed.admit
+    if (opening_stopped(cfg, error)) return nullptr;
     // Create the session first so its Impl destructor owns backend teardown from this point
     // on: any failure below returns nullptr, destroying `self`, which frees the backend once.
     std::unique_ptr<Session> self(new Session());
@@ -3472,17 +3515,20 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     Impl::Opening o{cfg, error, route_trace, compute_trace, io_trace};
 
     // The order is load-bearing; each step's comment says what it needs from the ones before.
-    if (!im.load_model(o)) return nullptr;
+    // dt:open.steps
+    if (o.stopped() || !im.load_model(o)) return nullptr;
     detail::log_memory_snapshot("model-loaded");
-    if (!im.read_model(o)) return nullptr;
-    if (!im.build_hook(o)) return nullptr;
-    if (!im.create_contexts(o)) return nullptr;
+    if (o.stopped() || !im.read_model(o)) return nullptr;
+    if (o.stopped() || !im.build_hook(o)) return nullptr;
+    if (o.stopped() || !im.create_contexts(o)) return nullptr;
+    if (o.stopped()) return nullptr;
     // With a device expert cache the answers are compared once it is armed (below), so what is checked
     // is the device computing the experts from it, not the context before it.
     const bool check_after_cache = cfg.moe.device_cache_mb > 0;
     const auto run_answer_check = [&]() -> bool {
         check->ran = true;
         check->result = im.compare_device_answer(o);
+        if (o.stopped()) return false;
         if (check->result.verdict != detail::DeviceAnswer::Verdict::Confirmed) {
             error = "the device's answers for this model were not confirmed";
             return false;
@@ -3499,14 +3545,16 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     if (check && !cfg.trial.answer_device.empty() && !check_after_cache && !run_answer_check()) return nullptr;
     im.build_sampler(cfg);
     im.install_abort_callback();
-    if (!im.init_speculation(o)) return nullptr;
+    // dt:open.steps.spec
+    if (o.stopped() || !im.init_speculation(o)) return nullptr;
     // dt:open.stream
-    if (cfg.moe.enabled && !im.bind_streaming(o)) return nullptr;
+    if (cfg.moe.enabled && (o.stopped() || !im.bind_streaming(o))) return nullptr;
     // dt:open.unstreamed-record
-    if (records_unstreamed(cfg) && !im.arm_unstreamed_record(o)) return nullptr;
+    if (records_unstreamed(cfg) && (o.stopped() || !im.arm_unstreamed_record(o))) return nullptr;
     // dt:open.host-buffer
-    if (!cfg.moe.expert_host_buffer.empty() && !im.stage_experts_in_host_buffer(o)) return nullptr;
-    if (cfg.moe.device_cache_mb > 0 && !im.arm_device_cache(o)) return nullptr;
+    if (!cfg.moe.expert_host_buffer.empty() && (o.stopped() || !im.stage_experts_in_host_buffer(o))) return nullptr;
+    // dt:open.steps.device-cache
+    if (cfg.moe.device_cache_mb > 0 && (o.stopped() || !im.arm_device_cache(o))) return nullptr;
     // The cache starts filled with what this model decoded most often, from its own routing record
     // (MoeStreamConfig::device_cache_warm): the experts a short session would otherwise upload on their
     // first touch. Nothing is evicted, so the slots past the record's experts stay free. What it cost
@@ -3528,14 +3576,18 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     }
     // dt:open.answer-check-cache
     if (check && !cfg.trial.answer_device.empty() && check_after_cache) {
-        if (!run_answer_check()) return nullptr;
+        if (o.stopped() || !run_answer_check()) return nullptr;
         // Here no context is made again after the check: its sequence leaves the KV and the recurrent
         // state as it decoded them. The data is cleared too, not only the cells: a recurrent state left
         // in its buffer changed the first request's text.
         llama_memory_clear(llama_get_memory(im.ctx.get()), /*data=*/true);
     }
-    if (im.prefill && !im.open_prefill_device(o)) return nullptr;
-    if (im.prefill && cfg.prefill.verify && !im.confirm_prefill_device(o)) return nullptr;
+    // dt:open.steps.prefill
+    if (im.prefill && (o.stopped() || !im.open_prefill_device(o))) return nullptr;
+    // dt:open.steps.prefill-check
+    if (im.prefill && cfg.prefill.verify && (o.stopped() || !im.confirm_prefill_device(o))) return nullptr;
+    // dt:open.steps.ready
+    if (o.stopped()) return nullptr;
     im.arm_decode_traces(o);
     im.arm_trials();
     // What came of the prefill device asked for, for the record of this model (MeasuredKnobs::prefill):
