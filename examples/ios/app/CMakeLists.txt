@@ -60,7 +60,9 @@ if(CMAKE_Swift_COMPILER_ID STREQUAL "Apple"
 endif()
 
 # What the app carries beside its code: the catalog the server lists, the sources it discovers
-# models from (catalog/sources.json), and the faces every word is
+# models from (catalog/sources.json), the pictures a plan's parts are shown with
+# (catalog/devices.json, read beside the catalog; the drawings themselves are code,
+# Sources/Design/DevicePictures.swift, generated from ui/public/devices), and the faces every word is
 # set in (design/fonts.json names them; scripts/design.py puts the static instances of their
 # official releases here, with their SIL OFL licences beside them). Each from its one place in the
 # repository. The mark and the mascot's faces are code (Sources/Design/LogoMark.swift, generated
@@ -70,6 +72,7 @@ file(GLOB _fonts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/
 set(_resources
     "${PROJECT_SOURCE_DIR}/catalog/models.json"
     "${PROJECT_SOURCE_DIR}/catalog/sources.json"
+    "${PROJECT_SOURCE_DIR}/catalog/devices.json"
     ${_fonts}
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Assets.xcassets"
 )

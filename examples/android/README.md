@@ -200,15 +200,17 @@ hold and lock, each compute device in a process of its own) and chooses the stre
 that model, then loads. The Machine tab (the bar reads Chat, Machine, Models, Settings) first says
 which model the plan is for ("For <file name>": the planned model, else the one a load would open,
 with **Change** to Models), then reads top down (`docs/screens.md`, "Machine (the plan)"): the
-answer speed as the one large figure, measured after the first answer, else expected, with the
-difference from the plan; the plan in one sentence and the machine in a line; the machine as a
-vertical flow on one sheet, storage, memory (each pool as a bar of what the plan holds and what is
-free) and every compute device with its rate, badge and why, each in its role's colour and joined
-by connectors that say what moves between them (which device takes the prompt and which the
-tokens); the cache hit rate, measured against the one the plan credited. The app reads the plan
-when a session opens and when an answer ends, whichever screen is open, so the figures are there
-when you look. Apply plan and Measure again sit under them (an error at the top has its own Measure
-again); Apply lists the settings it changed, each a link to its row in Settings. Then the
+plan in one sentence and the machine in a line, then Measure again and Apply plan (an error at the
+top has its own Measure again; Apply lists the settings it changed, each a link to its row in
+Settings). Under them the machine as the web UI draws it, on the cutting mat, top to bottom: the
+storage with its read rate, the memory with what the plan holds and its bar (its rows open on a
+tap), the devices the run uses, each on its picture's plate (the server's pictures, drawn from
+the app's own vectors) in its role's colour and joined by connectors that say what moves between
+them (which device takes the prompt and which the tokens), and at the foot the answer speed in the
+dot-matrix face, measured after the first answer, else expected, with the difference from the
+plan. The devices the run leaves out fold under the mat, each with its badge; then the cache hit
+rate, measured against the one the plan credited. The app reads the plan when a session opens and
+when an answer ends, whichever screen is open, so the figures are there when you look. Then the
 **Choices**: the settings the plan set, as rows on one sheet, and the ones it left and its notes,
 folded; a row opens to the fact behind it and a link to its setting. Copy diagnostic puts the
 command and the planner's whole account on the clipboard for a bug report. The screen shows which
@@ -283,7 +285,9 @@ mascot and the fonts come from one source, `design/` at the repository root, thr
 `res/font`, their licences in `app/licenses/`, the mark's drawables (`ic_logo` in black for a light
 palette, `ic_logo_ink` for a dark one; `ic_launcher_foreground` and the themed icon's
 `ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's four moods
-(`drawable/mascot_*.xml`, each with its `_ink` twin for a dark palette); edit there, never the generated files. `ui/Theme.kt` maps the
+(`drawable/mascot_*.xml`, each with its `_ink` twin for a dark palette), and the drawings of the
+machine's parts from the web UI's `ui/public/devices` (`drawable/device_*.xml`, named in
+`ui/DevicePictures.kt`); edit there, never the generated files. `ui/Theme.kt` maps the
 palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels,
 titles, figures and the wordmark are set in Onest, code and paths in JetBrains Mono, both bundled under
 the SIL Open Font License; the APK carries each font's licence from `app/licenses/`, beside

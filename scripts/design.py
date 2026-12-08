@@ -7,6 +7,7 @@
 design/palettes.json  the palettes: each one's id, light or dark, and its tokens
 design/logo.json      the mark on its grid, its inks (named palette colours), the mascot's moods, the app icon
 design/fonts.json     the faces every UI bundles (the files are in design/fonts), by role
+ui/public/devices     the drawings of the machine's parts, which the apps carry as their own vectors
 
 Out: the web UI's stylesheets and data (ui/src), its logo and fonts (ui/public), the Android
 app's Kotlin, drawables and fonts, the iOS app's Swift, fonts and Info.plist font list, and the
@@ -581,6 +582,251 @@ def kotlin_wordmark(logo):
             f"object Wordmark {{\n    const val NAME = \"{wm['name']}\"\n    const val TAG = \"{wm.get('tag', '')}\"\n}}\n")
 
 
+# ------------------------------------------------------------------------------------ device pictures
+
+# The drawings of the machine's parts the server names in GET /api/plan (`picture.src`, from
+# catalog/devices.json): the web UI shows the SVG files themselves; the apps carry the same lines as
+# their own vectors, generated here, so a new drawing is a file under ui/public/devices and a run of
+# this script. Every drawing is one ink: each shape is stroked, and the ones the file fills are filled
+# too. The apps tint them with the text ink, so they hold in every palette.
+DEVICES = UI / "public" / "devices"
+SVG_NS = "{http://www.w3.org/2000/svg}"
+KAPPA = 0.5522847498  # a quarter circle as one cubic
+
+
+def path_segments(d):
+    """An SVG path's data as absolute segments: ("M", x, y), ("L", x, y), ("Q", x1, y1, x, y),
+    ("C", x1, y1, x2, y2, x, y) and ("Z",); arcs become cubics."""
+    tokens = re.findall(r"[MmLlHhVvQqCcAaZz]|-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d)
+    out, i, cmd = [], 0, None
+    x = y = sx = sy = 0.0
+    arity = {"M": 2, "L": 2, "H": 1, "V": 1, "Q": 4, "C": 6, "A": 7, "Z": 0}
+
+    def take(n):
+        nonlocal i
+        v = [float(t) for t in tokens[i:i + n]]
+        i += n
+        return v
+
+    while i < len(tokens):
+        if re.match(r"[A-Za-z]", tokens[i]):
+            cmd = tokens[i]
+            i += 1
+            if cmd in "Zz":
+                out.append(("Z",))
+                x, y = sx, sy
+                continue
+        elif cmd is None:
+            fail(f"devices: path {d!r} starts without a command")
+        up, rel = cmd.upper(), cmd.islower()
+        v = take(arity[up])
+        ox, oy = (x, y) if rel else (0.0, 0.0)
+        if up == "M":
+            x, y = v[0] + ox, v[1] + oy
+            sx, sy = x, y
+            out.append(("M", x, y))
+            cmd = "l" if rel else "L"  # coordinates after a move are lines
+        elif up == "L":
+            x, y = v[0] + ox, v[1] + oy
+            out.append(("L", x, y))
+        elif up == "H":
+            x = v[0] + (x if rel else 0.0)
+            out.append(("L", x, y))
+        elif up == "V":
+            y = v[0] + (y if rel else 0.0)
+            out.append(("L", x, y))
+        elif up == "Q":
+            out.append(("Q", v[0] + ox, v[1] + oy, v[2] + ox, v[3] + oy))
+            x, y = v[2] + ox, v[3] + oy
+        elif up == "C":
+            out.append(("C", v[0] + ox, v[1] + oy, v[2] + ox, v[3] + oy, v[4] + ox, v[5] + oy))
+            x, y = v[4] + ox, v[5] + oy
+        else:
+            ex, ey = v[5] + ox, v[6] + oy
+            out += arc_cubics(x, y, v[0], v[1], v[2], v[3] != 0, v[4] != 0, ex, ey)
+            x, y = ex, ey
+    return out
+
+
+def arc_cubics(x1, y1, rx, ry, phi, large, sweep, x2, y2):
+    """An SVG elliptical arc as cubics (the SVG spec's endpoint-to-centre conversion), a quarter turn at most each."""
+    if (x1, y1) == (x2, y2):
+        return []
+    if rx == 0 or ry == 0:
+        return [("L", x2, y2)]
+    rx, ry = abs(rx), abs(ry)
+    c, s = math.cos(math.radians(phi)), math.sin(math.radians(phi))
+    dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
+    px, py = c * dx + s * dy, -s * dx + c * dy
+    lam = px * px / (rx * rx) + py * py / (ry * ry)
+    if lam > 1:
+        rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
+    num_ = rx * rx * ry * ry - rx * rx * py * py - ry * ry * px * px
+    co = math.sqrt(max(0.0, num_ / (rx * rx * py * py + ry * ry * px * px)))
+    if large == sweep:
+        co = -co
+    cxp, cyp = co * rx * py / ry, -co * ry * px / rx
+    cx, cy = c * cxp - s * cyp + (x1 + x2) / 2, s * cxp + c * cyp + (y1 + y2) / 2
+
+    def angle(ux, uy, vx, vy):
+        return math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+
+    t1 = angle(1, 0, (px - cxp) / rx, (py - cyp) / ry)
+    dt = angle((px - cxp) / rx, (py - cyp) / ry, (-px - cxp) / rx, (-py - cyp) / ry)
+    if not sweep and dt > 0:
+        dt -= 2 * math.pi
+    elif sweep and dt < 0:
+        dt += 2 * math.pi
+    n = max(1, math.ceil(abs(dt) / (math.pi / 2) - 1e-9))
+    step = dt / n
+    k = 4 / 3 * math.tan(step / 4)
+    out = []
+
+    def point(t):
+        ex, ey = rx * math.cos(t), ry * math.sin(t)
+        return cx + c * ex - s * ey, cy + s * ex + c * ey
+
+    def deriv(t):
+        ex, ey = -rx * math.sin(t), ry * math.cos(t)
+        return c * ex - s * ey, s * ex + c * ey
+
+    for j in range(n):
+        a, b = t1 + j * step, t1 + (j + 1) * step
+        (ax, ay), (bx, by) = point(a), point(b)
+        (dax, day), (dbx, dby) = deriv(a), deriv(b)
+        out.append(("C", ax + k * dax, ay + k * day, bx - k * dbx, by - k * dby, bx, by))
+    out[-1] = out[-1][:5] + (x2, y2)
+    return out
+
+
+def rect_segments(x, y, w, h, r):
+    if not r:
+        return [("M", x, y), ("L", x + w, y), ("L", x + w, y + h), ("L", x, y + h), ("Z",)]
+    k = r * (1 - KAPPA)
+    return [("M", x + r, y), ("L", x + w - r, y), ("C", x + w - k, y, x + w, y + k, x + w, y + r),
+            ("L", x + w, y + h - r), ("C", x + w, y + h - k, x + w - k, y + h, x + w - r, y + h),
+            ("L", x + r, y + h), ("C", x + k, y + h, x, y + h - k, x, y + h - r),
+            ("L", x, y + r), ("C", x, y + k, x + k, y, x + r, y), ("Z",)]
+
+
+def circle_segments(cx, cy, r):
+    k = r * KAPPA
+    return [("M", cx + r, cy), ("C", cx + r, cy + k, cx + k, cy + r, cx, cy + r),
+            ("C", cx - k, cy + r, cx - r, cy + k, cx - r, cy), ("C", cx - r, cy - k, cx - k, cy - r, cx, cy - r),
+            ("C", cx + k, cy - r, cx + r, cy - k, cx + r, cy), ("Z",)]
+
+
+def load_devices():
+    """Each drawing under ui/public/devices: its name (the file's), its box, its line and its shapes,
+    each shape's segments and whether the file fills it."""
+    import xml.etree.ElementTree as ET
+    out = []
+    for f in sorted(DEVICES.glob("*.svg")):
+        root = ET.parse(f).getroot()
+        box = [float(v) for v in root.get("viewBox", "").split()]
+        if len(box) != 4:
+            fail(f"devices/{f.name}: a drawing needs a viewBox")
+        if root.get("stroke-linecap", "butt") not in ("butt", "round", "square"):
+            fail(f"devices/{f.name}: unknown stroke-linecap")
+        shapes = []
+        for el in root.iter():
+            tag = el.tag.replace(SVG_NS, "")
+            a = {k: el.get(k) for k in el.keys()}
+            g = lambda k: float(a.get(k, 0) or 0)  # noqa: E731
+            if tag == "rect":
+                segs = rect_segments(g("x"), g("y"), g("width"), g("height"), g("rx"))
+            elif tag == "circle":
+                segs = circle_segments(g("cx"), g("cy"), g("r"))
+            elif tag == "path":
+                segs = path_segments(a.get("d", ""))
+            elif tag in ("svg", "g", "title", "desc"):
+                continue
+            else:
+                fail(f"devices/{f.name}: <{tag}> is not drawn by the apps (rect, circle and path are)")
+            shapes.append({"segments": segs, "filled": a.get("fill", "none") not in ("none", "")})
+        out.append({"name": f.stem, "box": box, "width": float(root.get("stroke-width", "1")),
+                    "cap": root.get("stroke-linecap", "butt"), "shapes": shapes})
+    return out
+
+
+def seg_d(segs):
+    def p(v):
+        return f"{v:.2f}".rstrip("0").rstrip(".")
+    return "".join(s[0] + ",".join(p(v) for v in s[1:]) for s in segs)
+
+
+def resource_name(name):
+    return "device_" + re.sub(r"[^a-z0-9_]", "_", name.lower())
+
+
+def device_drawable(dev):
+    bx, by, bw, bh = dev["box"]
+    lines = []
+    for s in dev["shapes"]:
+        segs = [(t[0],) + tuple(v - (bx if i % 2 == 0 else by) for i, v in enumerate(t[1:])) for t in s["segments"]]
+        fill = ' android:fillColor="#FF000000"' if s["filled"] else ""
+        lines.append(f'    <path android:pathData="{seg_d(segs)}"{fill} android:strokeColor="#FF000000" '
+                     f'android:strokeWidth="{num(dev["width"])}" android:strokeLineCap="{dev["cap"]}" '
+                     'android:strokeLineJoin="miter" />')
+    body = "\n".join(lines)
+    # Drawn in black and tinted by the app with the text ink.
+    return (f'<?xml version="1.0" encoding="utf-8"?>\n<!-- {HEADER} From ui/public/devices/{dev["name"]}.svg. -->\n'
+            '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+            f'    android:width="{num(bw / 2)}dp"\n    android:height="{num(bh / 2)}dp"\n'
+            f'    android:viewportWidth="{num(bw)}"\n    android:viewportHeight="{num(bh)}">\n{body}\n</vector>\n')
+
+
+def kotlin_devices(devs):
+    rows = ",\n".join(f'    "{d["name"]}" to R.drawable.{resource_name(d["name"])}' for d in devs)
+    return (f"// {HEADER}\npackage io.bigmoeonedge.app.ui\n\nimport io.bigmoeonedge.app.R\n\n"
+            "/**\n * The drawings of the machine's parts (ui/public/devices), by the name a plan's `picture.src` gives\n"
+            " * them (its file name without the extension): vectors in one ink, tinted with the text's.\n */\n"
+            f"val DevicePictures: Map<String, Int> = mapOf(\n{rows},\n)\n")
+
+
+def swift_devices(devs):
+    def p(v):
+        return f"{v:.2f}".rstrip("0").rstrip(".")
+
+    def calls(shapes):
+        out = []
+        for s in shapes:
+            for t in s["segments"]:
+                if t[0] == "M":
+                    out.append(f"p.move(to: CGPoint(x: {p(t[1])}, y: {p(t[2])}))")
+                elif t[0] == "L":
+                    out.append(f"p.addLine(to: CGPoint(x: {p(t[1])}, y: {p(t[2])}))")
+                elif t[0] == "Q":
+                    out.append(f"p.addQuadCurve(to: CGPoint(x: {p(t[3])}, y: {p(t[4])}), "
+                               f"control: CGPoint(x: {p(t[1])}, y: {p(t[2])}))")
+                elif t[0] == "C":
+                    out.append(f"p.addCurve(to: CGPoint(x: {p(t[5])}, y: {p(t[6])}), "
+                               f"control1: CGPoint(x: {p(t[1])}, y: {p(t[2])}), control2: CGPoint(x: {p(t[3])}, y: {p(t[4])}))")
+                else:
+                    out.append("p.closeSubpath()")
+        return "\n".join("        " + c for c in out)
+
+    funcs, rows = [], []
+    for d in devs:
+        ident = camel(re.sub(r"[^a-z0-9]+", "-", d["name"].lower()).strip("-"))
+        bx, by, bw, bh = d["box"]
+        for part, shapes in (("Stroke", d["shapes"]), ("Fill", [s for s in d["shapes"] if s["filled"]])):
+            body = calls(shapes)
+            funcs.append(f"    private static func {ident}{part}() -> Path {{\n"
+                         + (f"        var p = Path()\n{body}\n        return p\n" if body else "        Path()\n") + "    }\n")
+        cap = {"butt": ".butt", "round": ".round", "square": ".square"}[d["cap"]]
+        rows.append(f'        "{d["name"]}": DeviceDrawing(box: CGRect(x: {num(bx)}, y: {num(by)}, width: {num(bw)}, height: {num(bh)}), '
+                    f'lineWidth: {num(d["width"])}, lineCap: {cap}, stroke: {ident}Stroke(), fill: {ident}Fill()),')
+    return (f"// {HEADER}\n\nimport SwiftUI\n\n"
+            "/// One drawing of a machine's part (ui/public/devices): its box, its line, what is stroked and\n"
+            "/// what is filled, all in one ink.\n"
+            "struct DeviceDrawing {\n    let box: CGRect\n    let lineWidth: CGFloat\n    let lineCap: CGLineCap\n"
+            "    let stroke: Path\n    let fill: Path\n}\n\n"
+            "/// The drawings by the name a plan's `picture.src` gives them (its file name without the extension).\n"
+            "enum DevicePictures {\n    static let all: [String: DeviceDrawing] = [\n" + "\n".join(rows) + "\n    ]\n\n"
+            + "\n".join(funcs) + "}\n")
+
+
 # ------------------------------------------------------------------------------------ fonts
 
 ROLES = ("display", "text", "caps", "mono", "readout")
@@ -719,6 +965,12 @@ def outputs():
         text[ANDROID_RES / "drawable" / f"mascot_{m}.xml"] = vector_drawable(logo, "light", mood=m)
         text[ANDROID_RES / "drawable" / f"mascot_{m}_ink.xml"] = vector_drawable(logo, "dark", mood=m)
         text[LOGO_DIR / f"mascot-{m}.svg"] = logo_svg(logo, "light", mood=m)
+    # The machine's parts, drawn in each app from the web UI's drawings.
+    devices = load_devices()
+    for d in devices:
+        text[ANDROID_RES / "drawable" / f"{resource_name(d['name'])}.xml"] = device_drawable(d)
+    text[ANDROID_UI / "DevicePictures.kt"] = kotlin_devices(devices)
+    text[IOS_DESIGN / "DevicePictures.swift"] = swift_devices(devices)
     copies = {}
     for f in faces:
         src = DESIGN / "fonts" / f["file"]

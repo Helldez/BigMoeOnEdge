@@ -81,6 +81,15 @@ Semantic Versioning.
   still name a photograph, shown with its credit: `scripts/device-photo.py` fetches one from
   Wikimedia Commons, refuses any licence but CC0, public domain, CC BY and CC BY-SA, strips its
   metadata, scales it and writes its credit ([server-api.md](docs/server-api.md#get-apiplan)).
+- **Machine on the phone, drawn as on the desktop** (Android and iOS apps;
+  [screens.md](docs/screens.md#on-a-phone-the-android-and-ios-apps)). The machine lies on the same
+  cutting mat, top to bottom: the storage with its read rate, the memory with what the plan holds
+  and its bar (its rows open on a tap), the devices the run uses, each on its picture's plate in its
+  role's colour, joined by connectors in the colour of the part they leave, and the speed at the
+  foot in the dot-matrix face. The devices the run leaves out fold under the mat with their badges.
+  The drawings are the web UI's, generated as each app's own vectors by `scripts/design.py`
+  (Android VectorDrawables, iOS SwiftUI paths); the apps hand the server `catalog/devices.json`
+  beside the catalog, so a plan names the pictures there too.
 - **The welcome is the machine, and an answer carries no figure under it** (web UI). An empty
   conversation opens on a strip of the machine's parts, wired as on the Machine screen, with the
   last answer's speed; the model is named without its file's quant and shard tags. While an answer

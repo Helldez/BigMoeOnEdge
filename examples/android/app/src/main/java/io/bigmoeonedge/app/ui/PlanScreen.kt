@@ -41,7 +41,21 @@ import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.PlanDevice
 import io.bigmoeonedge.app.engine.PlanPool
 import io.bigmoeonedge.app.engine.PlanProgress
+import io.bigmoeonedge.app.engine.PlanPicture
 import io.bigmoeonedge.app.engine.PlanResult
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -51,8 +65,9 @@ import java.util.Locale
 
 /**
  * The plan: what the hardware planner measured on this phone and what it decided for the chosen
- * model, read top down as the web UI reads it (docs/screens.md): one sentence and how it turned
- * out, where the memory goes, what each device does, the decisions grouped, the command. One
+ * model, read top down as the web UI reads it (docs/screens.md): one sentence, Measure again and
+ * Apply, the machine on the cutting mat (storage, memory, the devices in use, each on its picture's
+ * plate, and the speed), the devices left out folded, the decisions grouped, the command. One
  * layout for every machine and the same one on every front-end: each block is a list of whatever
  * the plan holds. The plan itself lives in the engine state, which reads it again when a session
  * opens and when a turn ends, so this screen only draws it.
@@ -150,7 +165,6 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                 }
                 else -> PlanBody(
                     p,
-                    modelName = modelName,
                     canApply = !busy,
                     onApply = {
                         val before = engine.config?.values.orEmpty()
@@ -210,7 +224,6 @@ private fun RetryLine(error: String, canMeasure: Boolean, onMeasure: () -> Unit)
 @Composable
 private fun PlanBody(
     p: PlanResult,
-    modelName: String,
     canApply: Boolean,
     onApply: () -> Unit,
     applied: List<AppliedChange>?,
@@ -224,33 +237,22 @@ private fun PlanBody(
 ) {
     if (p.warning.isNotEmpty()) Text(p.warning, fontSize = 13.sp, color = MaterialTheme.colorScheme.tertiary)
     val f = planFigures(p)
-    // The speed first and large, once: the figure the whole screen is about.
+    // The verdict in a sentence, then the way to act on it; the speed is the mat's last part.
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
             loading -> StatusBadge("From before this load", MaterialTheme.colorScheme.onSurfaceVariant)
             p.fromLastLoad -> StatusBadge("The loaded model runs this plan", okColor())
             p.cached -> StatusBadge("The last plan measured", MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        SpeedFigure(f, p.fromLastLoad)
         Text(p.sentence.ifEmpty { "Regime: ${p.regime}" }, style = MaterialTheme.typography.bodyLarge)
         if (p.machine.isNotEmpty()) Text(p.machine, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-
-    // The machine as the model moves through it, top to bottom: storage, memory, what computes.
-    Tile {
-        MachineFlow(p, f, modelName)
-    }
-
-    HitsLine(f)
-    if (p.notApplicable.isNotEmpty()) {
-        Text("Decided, but not a setting this app can hold: ${p.notApplicable.joinToString("; ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
-    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Apply plan") }
             OutlinedButton(shape = Corner, onClick = onMeasure, enabled = canMeasure, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(if (measuring) "Measuring..." else "Measure again")
             }
+            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Apply plan") }
         }
         Text("Values you set yourself are never changed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         applied?.let { changes ->
@@ -267,6 +269,16 @@ private fun PlanBody(
             }
             if (reloadNeeded) Text("Some applied values need a model reload: Settings has the Reload.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+
+    // The machine as the model moves through it, top to bottom, on the mat: storage, memory, the
+    // devices that compute, the speed. The devices the run leaves out fold below it.
+    MachineMat(p, f)
+    OtherDevices(p.devices.filter { it.status != "used" })
+
+    HitsLine(f)
+    if (p.notApplicable.isNotEmpty()) {
+        Text("Decided, but not a setting this app can hold: ${p.notApplicable.joinToString("; ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
     }
 
     Text("Choices", style = MaterialTheme.typography.titleMedium)
@@ -295,107 +307,295 @@ private enum class Role { STORAGE, MEMORY, COMPUTE }
 @Composable
 private fun roleColour(r: Role): Color = tokens.series[r.ordinal]
 
-/** The figure the screen is about: tokens a second, measured once the model answered, else expected. */
-@Composable
-private fun SpeedFigure(f: PlanFigures, fromLastLoad: Boolean) {
-    val rate = f.measuredTokS ?: f.predictedTokS
-    if (rate == null) {
-        Text("No speed yet: it shows here once the model answers.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
+/** A part's picture plate on the mat: its width, and where the connectors run (down its middle). */
+private val PlateWidth = 96.dp
+private val PlateHeight = 64.dp
+private val MatCorner = RoundedCornerShape(6.dp)
+private val PlateCorner = RoundedCornerShape(3.dp)
+
+/**
+ * The cutting mat the machine's parts lie on, as the web UI draws it (ui/src/app.css, `.mat`): a
+ * hairline every 16 dp, a firmer one every 80 dp, ruler ticks along the top and the left, all in
+ * the line colour, so the mat holds in every palette.
+ */
+private fun Modifier.matGrid(line: Color): Modifier = drawBehind {
+    val minor = 16.dp.toPx()
+    val major = 80.dp.toPx()
+    val fine = line.copy(alpha = line.alpha * 0.55f)
+    val hair = 0.5.dp.toPx()
+    val firm = 1.dp.toPx()
+    var x = 0f
+    while (x <= size.width) {
+        val onMajor = (x / major).let { kotlin.math.abs(it - kotlin.math.round(it)) < 0.01f }
+        drawLine(if (onMajor) line else fine, Offset(x, 0f), Offset(x, size.height), if (onMajor) firm else hair)
+        drawLine(line, Offset(x, 0f), Offset(x, (if (onMajor) 10.dp else 5.dp).toPx()), firm)
+        x += minor
     }
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            rateText(rate), style = MaterialTheme.typography.displayLarge.copy(fontSize = 56.sp, lineHeight = 60.sp, fontFeatureSettings = "tnum"),
-            maxLines = 1,
-        )
-        Text(
-            if (f.measuredTokS != null) "tokens a second, measured" else "tokens a second, expected",
-            fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp),
-        )
-    }
-    when {
-        f.measuredTokS != null && f.speedCheck != null ->
-            Text("${f.speedCheck.badge} ${f.speedCheck.against}", fontSize = 13.sp, color = if (f.speedCheck.ok) okColor() else warnColor())
-        f.measuredTokS != null && f.predictedTokS != null ->
-            Text("${rateText(f.predictedTokS)} tokens a second expected under this plan", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else -> Text(if (fromLastLoad) "Measured after the first answer" else "Measured after a load", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var y = 0f
+    while (y <= size.height) {
+        val onMajor = (y / major).let { kotlin.math.abs(it - kotlin.math.round(it)) < 0.01f }
+        drawLine(if (onMajor) line else fine, Offset(0f, y), Offset(size.width, y), if (onMajor) firm else hair)
+        drawLine(line, Offset(0f, y), Offset((if (onMajor) 10.dp else 5.dp).toPx(), y), firm)
+        y += minor
     }
 }
 
-/** Storage, then memory, then every device, joined by a connector in the colour of what flows down it. */
+/** Storage, then memory, then every device the run uses, then the speed, joined by connectors in the colour of the part they leave. */
 @Composable
-private fun MachineFlow(p: PlanResult, f: PlanFigures, modelName: String) {
-    Column {
-        FlowNode(
-            Role.STORAGE, "Storage",
-            if (modelName.isNotEmpty()) "Holds $modelName" else "Holds the model",
-        ) {}
-        Connector(
+private fun MachineMat(p: PlanResult, f: PlanFigures) {
+    Column(
+        Modifier.fillMaxWidth().clip(MatCorner).background(tokens.bg).matGrid(tokens.line)
+            .border(1.dp, tokens.lineStrong, MatCorner).padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 12.dp),
+    ) {
+        MatPart(
+            Role.STORAGE, p.host?.storagePicture, "Storage",
+            figure = f.storageGbs?.let { String.format(Locale.US, "%.1f", it) }, unit = "GB/s",
+            sub = if (p.modelFileBytes > 0) "Holds the model, ${bytesLabel(p.modelFileBytes)}" else "Holds the model",
+        )
+        MatConnector(
             Role.STORAGE,
             if (p.declined) "The model is read from here once, as it loads."
             else "The parts of the model not in memory are read from here while it writes.",
         )
         val host = p.pools.firstOrNull { it.name == "host" } ?: p.pools.firstOrNull()
-        FlowNode(
-            Role.MEMORY,
+        var memoryOpen by remember { mutableStateOf(false) }
+        val held = f.heldBytes?.let { bytesLabel(it) }
+        MatPart(
+            Role.MEMORY, p.host?.memoryPicture,
             host?.let { if (it.capBytes > 0) "Memory, ${bytesLabel(it.capBytes)}" else it.label } ?: "Memory",
-            host?.takeIf { it.estimated }?.let { "An even share of the devices' sum" }.orEmpty(),
-            figure = f.heldBytes?.let { bytesLabel(it) }, figureUnit = "held",
+            figure = held?.substringBefore(' '), unit = held?.let { "${it.substringAfter(' ')} held" }.orEmpty(),
+            sub = host?.takeIf { it.estimated }?.let { "An even share of the devices' sum" }.orEmpty(),
+            open = if (p.pools.isNotEmpty()) memoryOpen else null,
+            onClick = { memoryOpen = !memoryOpen },
         ) {
-            if (host != null) MemoryPool(host, showTitle = false)
-            p.pools.filter { it !== host }.forEach { MemoryPool(it, showTitle = true) }
+            if (host != null) MemoryBar(host)
         }
-        if (p.devices.isNotEmpty() || p.devicesNoneText.isNotEmpty()) {
-            Connector(Role.MEMORY, if (p.lanes.isNotEmpty()) p.lanes.joinToString(", ") { "${it.label} on ${it.on.joinToString(" and ")}" } else "")
-            val scale = p.devices.maxOfOrNull { it.promptRatio }?.coerceAtLeast(1.0) ?: 1.0
-            p.devices.forEachIndexed { i, d ->
-                if (i > 0) Spacer(Modifier.height(12.dp))
-                DeviceNode(d, scale)
-            }
-            if (p.devicesNoneText.isNotEmpty()) Text(p.devicesNoneText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 26.dp, top = 6.dp))
-        }
-    }
-}
-
-/** One part of the machine: its role's square, its name and line, a figure at the end; what it holds under it. */
-@Composable
-private fun FlowNode(
-    role: Role,
-    title: String,
-    line: String,
-    figure: String? = null,
-    figureUnit: String = "",
-    faded: Boolean = false,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val alpha = if (faded) 0.55f else 1f
-    Column(Modifier.fillMaxWidth().alpha(alpha), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(if (faded) tokens.lineStrong else roleColour(role)))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                if (line.isNotEmpty()) Text(line, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (figure != null) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(figure, style = FigureStyle.copy(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 20.sp))
-                    if (figureUnit.isNotEmpty()) Text(figureUnit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 2.dp))
+        // What the memory holds, row by row, on a tap: closed, the bar says enough.
+        if (memoryOpen && p.pools.isNotEmpty()) {
+            Column(
+                Modifier.padding(top = 8.dp).fillMaxWidth().clip(PlateCorner).background(tokens.surface.copy(alpha = 0.92f)).padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (host != null) MemoryRows(host)
+                p.pools.filter { it !== host }.forEach { pool ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(pool.label + if (pool.estimated) " (an even share of the devices' sum)" else "", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            if (pool.capBytes > 0) Text("of " + bytesLabel(pool.capBytes), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        MemoryBar(pool)
+                        MemoryRows(pool)
+                    }
                 }
             }
         }
-        Column(Modifier.padding(start = 22.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        val used = p.devices.filter { it.status == "used" }
+        if (used.isNotEmpty()) {
+            MatConnector(Role.MEMORY, p.lanes.joinToString(", ") { "${it.label} on ${it.on.joinToString(" and ")}" })
+            used.forEachIndexed { i, d ->
+                if (i > 0) MatConnector(Role.MEMORY, "")
+                MatPart(
+                    Role.COMPUTE, d.picture, d.description.ifEmpty { d.name },
+                    note = d.name.takeIf { d.description.isNotEmpty() && it != d.description }.orEmpty(),
+                ) {
+                    if (d.badge.isNotEmpty()) JobBadge(d.badge)
+                    if (d.rateText.isNotEmpty()) MatText(d.rateText, MaterialTheme.colorScheme.onSurface)
+                    if (d.why.isNotEmpty()) MatText(d.why)
+                }
+            }
+            MatConnector(Role.COMPUTE, "")
+        } else {
+            if (p.devicesNoneText.isNotEmpty()) MatText(p.devicesNoneText, modifier = Modifier.padding(top = 8.dp))
+            MatConnector(Role.MEMORY, "")
+        }
+        MatSpeed(f, p.fromLastLoad)
     }
 }
 
-/** The line from one part down to the next, in the colour of the part it leaves, with what moves along it. */
+/** Words on the mat: on a wash of the ground, so the grid does not run through them. */
 @Composable
-private fun Connector(from: Role, caption: String) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(12.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(3.dp).fillMaxHeight().padding(vertical = 3.dp).clip(CircleShape).background(roleColour(from)))
+private fun MatText(text: String, colour: Color = MaterialTheme.colorScheme.onSurfaceVariant, size: Int = 12, modifier: Modifier = Modifier) {
+    Text(text, fontSize = size.sp, lineHeight = (size + 4).sp, color = colour, modifier = modifier.background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp))
+}
+
+/** A part's picture on its plate: the drawing in the text's ink, or an empty plate for a picture this app does not carry. */
+@Composable
+private fun Plate(picture: PlanPicture?, width: Dp, height: Dp, faded: Boolean = false) {
+    Box(
+        Modifier.size(width, height).clip(PlateCorner).background(tokens.surface).border(1.dp, tokens.lineStrong, PlateCorner),
+        contentAlignment = Alignment.Center,
+    ) {
+        val drawing = picture?.let { DevicePictures[it.name] }
+        if (drawing != null) {
+            Image(
+                painterResource(drawing), contentDescription = picture.alt.ifEmpty { null },
+                colorFilter = ColorFilter.tint(tokens.text), contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(0.88f).alpha(if (faded) 0.6f else 1f),
+            )
         }
-        Spacer(Modifier.width(10.dp))
-        if (caption.isNotEmpty()) Text(caption, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+    }
+}
+
+/** A role's key: its colour with an edge, so a light one still holds its square on the paper. */
+@Composable
+private fun RoleKey(role: Role) {
+    Box(Modifier.size(10.dp).clip(RoundedCornerShape(1.dp)).background(roleColour(role)).border(1.dp, tokens.shadow.copy(alpha = 0.3f), RoundedCornerShape(1.dp)))
+}
+
+/**
+ * One part of the machine on the mat: its picture on a plate, then its role's key and name, the one
+ * figure it is known by set large with its unit small, a line, and what it holds. With [open] it
+ * opens on a tap (a chevron says so).
+ */
+@Composable
+private fun MatPart(
+    role: Role,
+    picture: PlanPicture?,
+    title: String,
+    note: String = "",
+    figure: String? = null,
+    unit: String = "",
+    sub: String = "",
+    open: Boolean? = null,
+    onClick: () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit = {},
+) {
+    val tap = if (open != null) Modifier.clickable(onClick = onClick) else Modifier
+    Row(Modifier.fillMaxWidth().then(tap), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Plate(picture, PlateWidth, PlateHeight)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoleKey(role)
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(title) }
+                        if (note.isNotEmpty()) withStyle(SpanStyle(color = tokens.muted, fontWeight = FontWeight.Normal, fontSize = 13.sp)) { append("  $note") }
+                    },
+                    fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false).background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp),
+                )
+                if (open != null) Chevron(open)
+            }
+            if (figure != null) {
+                Row(Modifier.background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp), verticalAlignment = Alignment.Bottom) {
+                    Text(figure, fontFamily = DisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, lineHeight = 28.sp, modifier = Modifier.alignByBaseline())
+                    if (unit.isNotEmpty()) Text(" $unit", fontSize = 13.sp, color = tokens.muted, modifier = Modifier.alignByBaseline())
+                }
+            }
+            if (sub.isNotEmpty()) MatText(sub)
+            content()
+        }
+    }
+}
+
+/** The line from one part down to the next, under the plates' middle, in the colour of the part it leaves, with what moves along it. */
+@Composable
+private fun MatConnector(from: Role, caption: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(PlateWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(roleColour(from)))
+        }
+        if (caption.isNotEmpty()) {
+            Text(
+                caption, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp).background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp),
+            )
+        }
+    }
+}
+
+/** A job the device does in this run: the compute key and its words in ink, not a state's colour (the web UI's `job` badge). */
+@Composable
+private fun JobBadge(text: String) {
+    Row(
+        Modifier.clip(RoundedCornerShape(4.dp)).background(tokens.surface2).padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(RoundedCornerShape(1.dp)).background(roleColour(Role.COMPUTE)))
+        Text(text, fontSize = 12.sp, color = tokens.text)
+    }
+}
+
+/** The figure the screen is about, at the mat's foot: tokens a second, measured once the model answered, else expected. */
+@Composable
+private fun MatSpeed(f: PlanFigures, fromLastLoad: Boolean) {
+    val rate = f.measuredTokS ?: f.predictedTokS
+    if (rate == null) {
+        MatText("No speed yet: it shows here once the model answers.", size = 13)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Readout(rateText(rate), 60.sp)
+            MatText(
+                if (f.measuredTokS != null) "tokens a second\non the last answer" else "tokens a second,\nexpected",
+                size = 13, modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        when {
+            f.measuredTokS != null && f.speedCheck != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusBadge(f.speedCheck.badge, if (f.speedCheck.ok) okColor() else warnColor())
+                MatText(f.speedCheck.against, size = 13)
+            }
+            f.measuredTokS != null && f.predictedTokS != null ->
+                MatText("${rateText(f.predictedTokS)} tokens a second expected under this plan", size = 13)
+            else -> MatText(if (fromLastLoad) "Measured after the first answer" else "Measured after a load", size = 13)
+        }
+    }
+}
+
+/**
+ * The one measured figure in the dot-matrix face (docs/design.md, "Type"). The face draws a point as
+ * a five-dot cross that reads as a plus, so the point is one cell of the matrix on the digits' bottom
+ * row, as the web UI's Readout draws it.
+ */
+@Composable
+private fun Readout(value: String, size: TextUnit) {
+    val style = TextStyle(fontFamily = ReadoutFont, fontWeight = FontWeight(800), fontSize = size, lineHeight = size * 0.9f, fontFeatureSettings = "tnum", color = tokens.text)
+    val cell = with(LocalDensity.current) { (size * 0.085f).toDp() }
+    val gap = with(LocalDensity.current) { (size * 0.06f).toDp() }
+    Row(Modifier.clearAndSetSemantics { contentDescription = value }) {
+        value.split('.').forEachIndexed { i, part ->
+            if (i > 0) Box(Modifier.alignBy { it.measuredHeight }.padding(horizontal = gap).size(cell).background(tokens.text))
+            Text(part, style = style, maxLines = 1, modifier = Modifier.alignByBaseline())
+        }
+    }
+}
+
+/** The devices the run leaves out, folded under the mat: each its plate, faded, its words and its badge; why on a tap. */
+@Composable
+private fun OtherDevices(devices: List<PlanDevice>) {
+    if (devices.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Surface(color = tokens.surface, shape = MatCorner, border = BorderStroke(1.dp, tokens.lineStrong), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Other devices", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${devices.size} not used", fontSize = 13.sp, color = tokens.muted)
+                Spacer(Modifier.width(4.dp))
+                Chevron(open)
+            }
+            if (open) devices.forEach { d ->
+                HorizontalDivider(color = tokens.line)
+                OtherDeviceRow(d)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtherDeviceRow(d: PlanDevice) {
+    var why by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable(enabled = d.why.isNotEmpty()) { why = !why }.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.alpha(0.75f)) { Plate(d.picture, 56.dp, 38.dp, faded = true) }
+            Column(Modifier.weight(1f)) {
+                Text(d.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                val line = listOf(d.description.takeIf { it != d.name }.orEmpty(), d.rateText).filter { it.isNotEmpty() }.joinToString(", ")
+                if (line.isNotEmpty()) Text(line, fontSize = 12.sp, color = tokens.muted)
+            }
+            if (d.badge.isNotEmpty()) StatusBadge(d.badge, deviceColour(d))
+        }
+        if (why) Text(d.why, fontSize = 12.sp, color = tokens.muted)
     }
 }
 
@@ -423,66 +623,49 @@ private fun HitsLine(f: PlanFigures) {
 /**
  * One pool as one bar: every held row a run in memory's colour, parted by a gap, then what is free,
  * against the larger of the cap and the sum. The parts are told apart by their gaps and their rows
- * below, not by hue: memory keeps one colour.
+ * (on a tap), not by hue: memory keeps one colour.
  */
 @Composable
-private fun MemoryPool(pool: PlanPool, showTitle: Boolean) {
+private fun MemoryBar(pool: PlanPool) {
     val held = pool.rows.filter { !it.inTurn }
     val sum = held.sumOf { it.bytes }
     val whole = maxOf(pool.capBytes, sum).coerceAtLeast(1)
     val free = whole - sum
     val memory = roleColour(Role.MEMORY)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (showTitle) {
-            Row(Modifier.fillMaxWidth()) {
-                Text(pool.label + if (pool.estimated) " (an even share of the devices' sum)" else "", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                if (pool.capBytes > 0) Text("of " + bytesLabel(pool.capBytes), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            held.forEach { r ->
-                val w = r.bytes.toFloat() / whole
-                if (w > 0f) Box(Modifier.fillMaxHeight().weight(w).clip(RoundedCornerShape(1.dp)).background(memory))
-            }
-            if (free > 0) Box(Modifier.fillMaxHeight().weight(free.toFloat() / whole).clip(RoundedCornerShape(1.dp)).background(tokens.surface2))
-        }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp).height(10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         held.forEach { r ->
+            val w = r.bytes.toFloat() / whole
+            if (w > 0f) Box(Modifier.fillMaxHeight().weight(w).clip(RoundedCornerShape(1.dp)).background(memory))
+        }
+        if (free > 0) Box(Modifier.fillMaxHeight().weight(free.toFloat() / whole).clip(RoundedCornerShape(1.dp)).background(tokens.surface2))
+    }
+}
+
+/** A pool's rows: what each holds, locked or not, what stays free, and what a prompt borrows. */
+@Composable
+private fun MemoryRows(pool: PlanPool) {
+    val held = pool.rows.filter { !it.inTurn }
+    val free = maxOf(pool.capBytes, held.sumOf { it.bytes }) - held.sumOf { it.bytes }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        held.forEachIndexed { i, r ->
+            if (i > 0) HorizontalDivider(color = tokens.line)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(r.label, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text(r.label, fontSize = 13.sp)
                 if (r.locked) StatusBadge("locked", MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(bytesLabel(r.bytes), style = FigureStyle, fontSize = 13.sp)
+                Spacer(Modifier.weight(1f))
+                Text(bytesLabel(r.bytes), fontFamily = MonoFont, fontSize = 13.sp)
             }
         }
         if (free > 0) {
+            if (held.isNotEmpty()) HorizontalDivider(color = tokens.line)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Free", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Text(bytesLabel(free), style = FigureStyle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(bytesLabel(free), fontFamily = MonoFont, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         pool.rows.filter { it.inTurn }.forEach {
             Text("${it.label}: ${bytesLabel(it.bytes)} borrowed from the expert cache while a prompt runs, given back after.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    }
-}
-
-/** A device as a compute part of the flow: faded when the run does not use it, its rate as a meter, its badge and why. */
-@Composable
-private fun DeviceNode(d: PlanDevice, scale: Double) {
-    val used = d.status == "used"
-    FlowNode(
-        Role.COMPUTE, d.name,
-        d.description.takeIf { it.isNotEmpty() && it != d.name }.orEmpty(),
-        faded = !used,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                Meter(if (d.promptRatio > 0) maxOf(0.02f, (d.promptRatio / scale).toFloat()) else 0f, if (used) roleColour(Role.COMPUTE) else tokens.lineStrong)
-            }
-            Spacer(Modifier.width(8.dp))
-            StatusBadge(d.badge, deviceColour(d))
-        }
-        if (d.rateText.isNotEmpty()) Text(d.rateText, fontSize = 12.sp)
-        Text(d.why, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

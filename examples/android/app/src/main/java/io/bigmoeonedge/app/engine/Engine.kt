@@ -293,6 +293,10 @@ data class PlanResult(
     val none: Boolean = false,
     /** The last plan held, read without measuring. */
     val cached: Boolean = false,
+    /** The machine itself (`host`): its storage's read rate and the pictures of its own parts. */
+    val host: PlanHost? = null,
+    /** The model file's size (`model_facts.file_bytes`), 0 when the plan does not say. */
+    val modelFileBytes: Long = 0,
 ) {
     companion object {
         private fun strings(a: JSONArray?): List<String> = a?.let { (0 until it.length()).map { i -> it.getString(i) } }.orEmpty()
@@ -334,11 +338,23 @@ data class PlanResult(
                     status = it.optString("status"),
                     badge = it.optString("badge").ifEmpty { it.optString("status") },
                     why = it.optString("why"),
+                    kind = it.optString("kind"),
+                    backend = it.optString("backend"),
+                    picture = PlanPicture.of(it.optJSONObject("picture")),
                 )
             },
             devicesNoneText = o.optString("devices_none_text"),
             none = o.optBoolean("none", false),
             cached = o.optBoolean("cached", false),
+            host = o.optJSONObject("host")?.let {
+                PlanHost(
+                    memoryTotal = it.optLong("memory_total"),
+                    storageMibs = it.optDouble("storage_mibs", 0.0),
+                    memoryPicture = PlanPicture.of(it.optJSONObject("memory_picture")),
+                    storagePicture = PlanPicture.of(it.optJSONObject("storage_picture")),
+                )
+            },
+            modelFileBytes = o.optJSONObject("model_facts")?.optLong("file_bytes") ?: 0,
         )
 
         private fun base(o: JSONObject): PlanResult = PlanResult(
@@ -396,6 +412,33 @@ data class PlanDevice(
     val status: String,
     val badge: String,
     val why: String,
+    /** `cpu`, `card` or `shared`: what the device is, for a UI to draw it by. */
+    val kind: String = "",
+    val backend: String = "",
+    val picture: PlanPicture? = null,
+)
+
+/**
+ * The picture a part of the machine is shown with (`picture`, from catalog/devices.json): `src` a
+ * path under the web UI's folder. The apps draw it from their own copy of the drawing that file is
+ * ([name]); a picture they do not carry leaves the plate empty.
+ */
+data class PlanPicture(val src: String, val alt: String) {
+    /** The drawing's name: the file's, without its folder or extension. */
+    val name: String get() = src.substringAfterLast('/').substringBeforeLast('.')
+
+    companion object {
+        fun of(o: JSONObject?): PlanPicture? =
+            o?.optString("src")?.takeIf { it.isNotEmpty() }?.let { PlanPicture(it, o.optString("alt")) }
+    }
+}
+
+/** The machine as a person reads it (`host`): its memory, its storage's read rate (MiB/s, 0 unmeasured), its parts' pictures. */
+data class PlanHost(
+    val memoryTotal: Long,
+    val storageMibs: Double,
+    val memoryPicture: PlanPicture?,
+    val storagePicture: PlanPicture?,
 )
 
 /** A `plan_progress` event: a stage of the measurement starting, with its words. */

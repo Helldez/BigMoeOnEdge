@@ -170,6 +170,41 @@ public struct PlanResult: Equatable, Sendable {
         public let status: String
         public let badge: String
         public let why: String
+        /// `cpu`, `card` or `shared`: what the device is, for a screen to draw it by.
+        public let kind: String
+        public let backend: String
+        public let picture: Picture?
+    }
+
+    /// The picture a part of the machine is shown with (`picture`, from catalog/devices.json): `src`
+    /// a path under the web UI's folder. The app draws it from its own copy of the drawing that file
+    /// is (`name`); a picture it does not carry leaves the plate empty.
+    public struct Picture: Equatable, Sendable {
+        public let src: String
+        public let alt: String
+
+        /// The drawing's name: the file's, without its folder or extension.
+        public var name: String {
+            let file = src.split(separator: "/").last.map(String.init) ?? src
+            guard let dot = file.lastIndex(of: ".") else { return file }
+            return String(file[..<dot])
+        }
+
+        init?(_ j: JSON) {
+            let src = j["src"].string(or: "")
+            guard !src.isEmpty else { return nil }
+            self.src = src
+            alt = j["alt"].string(or: "")
+        }
+    }
+
+    /// The machine as a person reads it (`host`): its memory, its storage's measured read rate
+    /// (MiB/s, 0 unmeasured) and the pictures of its own parts.
+    public struct Host: Equatable, Sendable {
+        public let memoryTotal: Int64
+        public let storageMibs: Double
+        public let memoryPicture: Picture?
+        public let storagePicture: Picture?
     }
 
     public let available: Bool
@@ -202,6 +237,10 @@ public struct PlanResult: Equatable, Sendable {
     public let devices: [Device]
     /// Why there is no device beyond the host, in words; empty when there is one.
     public let devicesNoneText: String
+    /// The machine itself; nil from a server that does not say.
+    public let host: Host?
+    /// The model file's size (`model_facts.file_bytes`), 0 when the plan does not say.
+    public let modelFileBytes: Int64
 
     public init(_ j: JSON) {
         available = j["available"].bool(or: false)
@@ -245,9 +284,15 @@ public struct PlanResult: Equatable, Sendable {
                           cpu: d["cpu"].bool(or: false), promptRatio: d["prompt_ratio"].double(or: 0),
                           tokenRatio: d["token_ratio"].double(or: 0), rateText: d["rate_text"].string(or: ""),
                           uses: d["uses"].strings, status: status, badge: d["badge"].string(or: status),
-                          why: d["why"].string(or: ""))
+                          why: d["why"].string(or: ""), kind: d["kind"].string(or: ""),
+                          backend: d["backend"].string(or: ""), picture: Picture(d["picture"]))
         }
         devicesNoneText = j["devices_none_text"].string(or: "")
+        let h = j["host"]
+        host = h.object == nil ? nil
+            : Host(memoryTotal: h["memory_total"].int64(or: 0), storageMibs: h["storage_mibs"].double(or: 0),
+                   memoryPicture: Picture(h["memory_picture"]), storagePicture: Picture(h["storage_picture"]))
+        modelFileBytes = j["model_facts"]["file_bytes"].int64(or: 0)
     }
 
     /// The command line that reproduces the plan, for a bug report.
@@ -275,6 +320,8 @@ public struct PlanResult: Equatable, Sendable {
         /// What the host pool holds for the run, against what the process may hold.
         public let heldBytes: Int64?
         public let capBytes: Int64?
+        /// The storage's measured read rate in GB/s (decimal, as a drive's rate is sold); nil unmeasured.
+        public let storageGbs: Double?
     }
 
     public var figures: Figures {
@@ -285,7 +332,8 @@ public struct PlanResult: Equatable, Sendable {
             creditedHitPct: predicted.map(\.cacheHitPct).flatMap { $0 >= 0 ? $0 : nil },
             measuredHitPct: measured.map(\.cacheHitPct).flatMap { $0 >= 0 ? $0 : nil },
             heldBytes: host.flatMap { $0.capBytes > 0 ? $0.heldBytes : nil },
-            capBytes: host.flatMap { $0.capBytes > 0 ? $0.capBytes : nil })
+            capBytes: host.flatMap { $0.capBytes > 0 ? $0.capBytes : nil },
+            storageGbs: self.host.flatMap { $0.storageMibs > 0 ? $0.storageMibs * 1_048_576 / 1e9 : nil })
     }
 
     /// What "Copy diagnostic" puts on the clipboard, for a bug report: the command that reproduces

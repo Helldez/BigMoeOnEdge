@@ -186,6 +186,9 @@ extension Font {
         face(Faces.face(.mono, weight: bold ? 700 : 400), size)
     }
 
+    /// The readout face (dot-matrix): the one large measured figure a view shows, figures only.
+    static func readout(_ size: CGFloat) -> Font { face(Faces.face(.readout, weight: 800), size) }
+
     /// Anything a person may paste: a command line, a path, a key.
     static let code = Font.mono(14)
 

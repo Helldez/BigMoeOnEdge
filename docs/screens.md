@@ -390,7 +390,7 @@ as the hardware it runs on and told as choices a person can follow and change. T
 it Machine; the route is still `#/plan`.
 
 The web UI and the desktop app show it as below; the Android and iOS apps show the same plan in one
-column ([below](#the-earlier-layout-the-phone-apps)).
+column ([below](#on-a-phone-the-android-and-ios-apps)).
 
 One layout for every machine. A phone with an NPU, a laptop with shared graphics, a desktop with a
 card and a server with only cores show the same blocks in the same order; what changes is what the
@@ -471,39 +471,51 @@ server beside a code a UI colours by.
 - **With nothing loaded** and no plan to show, the decisions the configuration carries from the
   last applied plan, so the screen is never empty after a plan has been made.
 
-### The earlier layout (the phone apps)
+### On a phone (the Android and iOS apps)
 
 The Android and iOS apps reach this screen from the tab bar (Chat, Machine, Models, Settings) and
-show the same plan in one column, read top down. Every word is still the server's, beside a code
-the app reads for a colour.
+show the same plan as the web UI, stacked in one column for a phone. Every word is still the
+server's, beside a code the app reads for a colour.
 
 - **The head.** "For <model file>" with Change (to Models), or, with no model chosen, that a plan
   is for one model and Models is where to choose it. Then a banner for what went wrong with Measure
   again beside it, the stages of a running measurement, a line while a model loads (the plan of this
   load shows once the session opens; the one below is the previous), and the "Plan before every
-  load" switch. With nothing measured, "Not measured yet." and Measure.
-- **The speed, large.** Which plan this is (the one the loaded model runs, the last one measured,
-  or from before this load), then the speed as the screen's one large figure: tokens a second,
-  measured once the model has answered, else expected; under it the server's comparison
-  (`speed_check`) or the expected rate. Then the plan's sentence and the machine in one line.
-- **The machine as a vertical flow**, on one sheet: Storage (holds the model), a connector in
-  storage's colour saying whether the parts not in memory are read from it while the model writes or
-  it is read once; Memory, with what the plan holds set at its end and one bar per pool (every row
-  held in memory's colour, parted by a gap, then what is free, each row named and sized and marked
-  when locked; a row held in turn with the cache is a sentence, not a segment); a connector in
-  memory's colour carrying the lanes (which device reads the prompt, which writes the tokens); then
-  each device in compute's colour, faded when unused: its rate on a prompt as a bar scaled to the
-  fastest, its badge, its rate in words and why.
+  load" switch. With nothing measured, "Not measured yet." and Measure. Which plan this is (the one
+  the loaded model runs, the last one measured, or from before this load), the plan's sentence and
+  the machine in one line; then Measure again and Apply plan side by side, with "Values you set
+  yourself are never changed." and, after Apply, the settings it changed, each a link to its row
+  in Settings.
+- **The machine on the mat**, top to bottom as the bytes travel: storage, memory, the devices in
+  use, the speed, on the same cutting mat as the web UI (a hairline grid with ruler ticks, in the
+  line colour). Each part is its picture on a plate (the server's `picture`, `host.storage_picture`
+  and `host.memory_picture`, drawn in the text's ink from the app's own copy of the drawing; a
+  picture the app does not carry leaves the plate empty) and beside it its role's key, its name and
+  one figure set large with its unit small: Storage, its measured read rate in GB/s
+  (`host.storage_mibs`) and that it holds the model and its size; Memory, its size, what the plan
+  holds there and one bar (every row held in memory's colour, parted by a gap, then what is free);
+  each device the run uses, its name as the system gives it, its badge in compute's colour, its rate
+  in words and why. Between the parts, connectors in the colour of the part they leave: storage's
+  says whether the parts not in memory are read from it while the model writes or it is read once,
+  memory's carries the lanes (which device reads the prompt, which writes the tokens). At the mat's
+  foot the speed in the dot-matrix readout face: tokens a second on the last answer, else expected,
+  with the server's comparison (`speed_check`) or the expected rate under it. A tap on Memory opens
+  its rows (each named and sized, marked when locked, what stays free, a row held in turn with the
+  cache as a sentence) and the pools of devices with memory of their own; it opens closed.
+- **Other devices**, folded under the mat with how many the run does not use: each a faded plate,
+  its name, its description and rate, and its badge in its state's colour (red for one whose
+  results did not match); a tap says why.
 - **Cache hits**: the rate measured, with a mark at the one the plan credited, or the credited one
   alone.
-- **Apply plan and Measure again**, side by side, with "Values you set yourself are never changed."
-  and, after Apply, the settings it changed, each a link to its row in Settings.
 - **Choices**: the decisions as rows, "Set by the plan" open on a sheet with hairlines between the
   rows, "Left as is" and "Notes" folded with their counts. A row shows the setting's label, where
   its value came from, and the value; a tap opens the brief, the full reason behind Why, and the way
   to the setting in Settings. The phone apps have no priced editor: a change is made in Settings.
 - **The command**, folded, Copy diagnostic and the link to how the planner decides. With nothing
   loaded and no plan to show, the decisions the configuration carries from the last applied plan.
+
+The drawings are generated from the web UI's (`ui/public/devices/*.svg`) by `scripts/design.py`:
+VectorDrawables on Android, SwiftUI paths on iOS, so a new drawing is a file and a run of the script.
 
 ## Skills
 

@@ -168,8 +168,9 @@ class ServerProcess(private val ctx: Context) {
          */
         fun stageCatalog(ctx: Context): File {
             val dir = File(dataDir(ctx), "catalog").apply { mkdirs() }
-            // sources.json beside it: the publishers the server discovers models from.
-            for (name in listOf("models.json", "sources.json")) {
+            // sources.json beside it: the publishers the server discovers models from; devices.json:
+            // the pictures a plan's parts are shown with.
+            for (name in listOf("models.json", "sources.json", "devices.json")) {
                 val out = File(dir, name)
                 runCatching {
                     ctx.assets.open(name).use { src -> out.outputStream().use { dst -> src.copyTo(dst) } }
