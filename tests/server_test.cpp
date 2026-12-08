@@ -3505,32 +3505,30 @@ static void device_picture_tests() {
         const json p = pics.find(kind, desc, "", backend);
         return p.is_object() ? p.value("src", std::string()) : std::string();
     };
-    check(id_of("card", "NVIDIA GeForce RTX 4070") == "devices/photos/nvidia-rtx-40.jpg", "an RTX 40 card");
-    check(id_of("card", "NVIDIA GeForce RTX 3060") == "devices/photos/nvidia-rtx-30.jpg", "an RTX 30 card");
-    check(id_of("card", "Intel(R) Arc(TM) A770 Graphics") == "devices/photos/intel-arc.jpg",
-          "an Arc A770 is not a data-centre A-series card");
-    check(id_of("card", "NVIDIA H100 80GB HBM3") == "devices/photos/nvidia-datacenter-alt.jpg", "an H100");
-    check(id_of("card", "Some card nobody listed") == "devices/card.svg", "an unknown card falls back");
-    check(id_of("cpu", "AMD Ryzen 7 7700X 8-Core Processor") == "devices/photos/amd-ryzen.jpg", "a Ryzen");
-    check(id_of("cpu", "13th Gen Intel(R) Core(TM) i7-13700K") == "devices/photos/intel-core.jpg", "an Intel Core");
-    check(id_of("cpu", "Apple M2") == "devices/photos/apple-silicon.jpg", "Apple silicon");
-    check(id_of("shared", "Some integrated graphics") == "devices/shared.svg", "shared memory falls back");
+    // Every shipped picture is a drawing of the kind of part; the NPU is told by its backend.
+    check(id_of("card", "NVIDIA GeForce RTX 4070") == "devices/card.svg", "a card");
+    check(id_of("cpu", "AMD Ryzen 7 7700X 8-Core Processor") == "devices/cpu.svg", "a processor");
+    check(id_of("shared", "Apple M2") == "devices/shared.svg", "a chip that shares its memory");
     check(id_of("shared", "Hexagon", "HTP") == "devices/npu.svg", "an NPU by its backend");
-    check(id_of("storage", "") == "devices/photos/storage-nvme.jpg", "the machine's storage");
-    check(id_of("memory", "") == "devices/photos/memory-module.jpg", "the machine's memory");
-    check(id_of("cpu", "Intel(R) Core(TM) Ultra 7 155H") == "devices/photos/intel-core-ultra.jpg",
-          "a Core Ultra is the laptop chip, not the desktop one");
-    check(id_of("shared", "Intel(R) Arc(TM) Graphics") == "devices/photos/intel-core-ultra.jpg",
-          "Intel graphics built into the chip");
-    check(id_of("shared", "Intel(R) Iris(R) Xe Graphics") == "devices/photos/intel-core-ultra.jpg", "Iris Xe");
-    check(id_of("card", "Intel(R) Arc(TM) B580 Graphics") == "devices/photos/intel-arc.jpg",
-          "an Arc card stays a card");
-    check(id_of("cpu", "AMD Ryzen 7 7840U w/ Radeon 780M Graphics") == "devices/photos/amd-ryzen-radeon.jpg",
-          "a Ryzen with Radeon graphics");
-    check(id_of("shared", "AMD Radeon 780M Graphics") == "devices/photos/amd-ryzen-radeon.jpg",
-          "Radeon graphics built into the chip");
-    check(id_of("card", "AMD Radeon RX 7900 XTX") == "devices/photos/amd-radeon-rx.jpg", "a Radeon card stays a card");
-    check(id_of("cpu", "MediaTek Dimensity 9200") == "devices/photos/mediatek.jpg", "a MediaTek phone chip");
+    check(id_of("storage", "") == "devices/storage.svg", "the machine's storage");
+    check(id_of("memory", "") == "devices/memory.svg", "the machine's memory");
+
+    // A row's pattern, and the first match winning, on a table of its own: the specific row before
+    // its kind's fallback, a photograph with its credit.
+    DevicePictures rules;
+    const json table = {
+        {"pictures", json::array({{{"id", "rtx"},
+                                   {"match", {{"kind", "card"}, {"description", "RTX 40\\d\\d"}}},
+                                   {"src", "devices/rtx.jpg"},
+                                   {"credit", "Someone"}},
+                                  {{"id", "card"}, {"match", {{"kind", "card"}}}, {"src", "devices/card.svg"}}})}};
+    check(rules.load(table).empty() && rules.size() == 2, "a table of two rows loads");
+    const json rtx = rules.find("card", "NVIDIA GeForce RTX 4070");
+    check(rtx.value("src", std::string()) == "devices/rtx.jpg" && rtx.value("credit", std::string()) == "Someone",
+          "the specific row wins, with its credit");
+    check(rules.find("card", "Some card nobody listed").value("src", std::string()) == "devices/card.svg",
+          "an unknown card falls back");
+    check(rules.find("cpu", "AMD Ryzen").is_null(), "no row for a kind, no picture");
 
     DevicePictures bad;
     const json rows = {
@@ -3542,8 +3540,7 @@ static void device_picture_tests() {
     json body = {{"devices", json::array({{{"name", "CUDA0"}, {"kind", "card"}, {"description", "RTX 5090"}}})},
                  {"host", json::object()}};
     pics.decorate(body);
-    check(body["devices"][0]["picture"].value("src", "") == "devices/photos/nvidia-rtx-50.png",
-          "decorate names the device's picture");
+    check(body["devices"][0]["picture"].value("src", "") == "devices/card.svg", "decorate names the device's picture");
     check(body["host"].contains("memory_picture") && body["host"].contains("storage_picture"),
           "and the machine's parts");
 }

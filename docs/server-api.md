@@ -1517,8 +1517,10 @@ so a stage or a role the server adds reaches every UI with no UI change:
   device on its `kind`, a case-insensitive pattern on its description or name and a pattern on its
   backend, the first row that matches wins, and a row naming a kind alone is that kind's fallback.
   A picture for a new card is a row and a file, never a code change; a missing or broken table only
-  leaves `picture` out. A photograph comes from Wikimedia Commons, and naming the file is the only
-  hand work: `python3 scripts/device-photo.py "File:<name>" <out>.jpg --id <id> --alt "<text>"
+  leaves `picture` out. The shipped rows are drawings, one per kind (`cpu`, `card`, `shared`, the
+  NPU by its backend, `memory`, `storage`), with no credit. A row may still name a photograph,
+  which a UI then shows with its credit; one comes from Wikimedia Commons, and naming the file is
+  the only hand work: `python3 scripts/device-photo.py "File:<name>" <out>.jpg --id <id> --alt "<text>"
   --kind <kind> --description '<pattern>' --before <row>` reads its author, licence and source page,
   refuses any licence but CC0, public domain, CC BY and CC BY-SA, strips the file's metadata, scales
   it to the photographs' width, and writes the row's credit and the line in `THIRD_PARTY_LICENSES`.

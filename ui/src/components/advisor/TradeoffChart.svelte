@@ -42,6 +42,8 @@
       }
     return out;
   };
+  // Half a point's side: the picked one larger.
+  const half = (id: string) => (id === selected ? 7 : 5);
 </script>
 
 {#if pts.length >= 1}
@@ -63,7 +65,7 @@
     {#each pts as p (p.id)}
       <g class="pt {role(p)}" class:sel={p.id === selected} role="button" tabindex="0" aria-label={p.title}
         onclick={() => onPick?.(p.id)} onkeydown={(e) => e.key === 'Enter' && onPick?.(p.id)}>
-        <circle cx={x(p.tokS!)} cy={y(p.params)} r={p.id === selected ? 8 : 6} />
+        <rect x={x(p.tokS!) - half(p.id)} y={y(p.params) - half(p.id)} width={2 * half(p.id)} height={2 * half(p.id)} />
         <title>{p.title}</title>
         <!-- No name on the chart: the picked point is drawn larger, named under it in the panel, and
              every point is named on hover and to a screen reader. -->
@@ -110,28 +112,28 @@
   .pt {
     cursor: pointer;
   }
-  .pt circle {
+  /* A point is a role's key, square with an ink edge, as in every legend. */
+  .pt rect {
     fill: var(--line-strong);
-    stroke: var(--surface);
-    stroke-width: 2;
-    transition: r var(--fast) var(--ease);
+    stroke: var(--shadow);
+    stroke-width: 1;
   }
-  .pt.held circle {
+  .pt.held rect {
     fill: var(--series-2);
   }
-  .pt.streamed circle {
+  .pt.streamed rect {
     fill: var(--series-1);
   }
-  .pt.err circle {
+  .pt.err rect {
     fill: var(--err);
   }
-  .pt.sel circle {
-    stroke: var(--text);
+  .pt.sel rect {
+    stroke-width: 2;
   }
   .pt:focus-visible {
     outline: none;
   }
-  .pt:focus-visible circle {
+  .pt:focus-visible rect {
     stroke: var(--focus);
     stroke-width: 3;
   }

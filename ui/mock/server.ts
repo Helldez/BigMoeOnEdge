@@ -44,7 +44,7 @@ const MODEL = {
 
 // The engine's state, which a download and a load move: a first run can be walked through end to
 // end. Open the mock with `?first` (before the hash) to start with no model on the computer.
-const engine: { state: string; model: typeof MODEL | null } = { state: 'ready', model: MODEL };
+const engine: { state: string; model: typeof MODEL | null; generating: boolean } = { state: 'ready', model: MODEL, generating: false };
 const info = () => ({
   version: '0.39.0',
   overlap_available: true,
@@ -53,7 +53,7 @@ const info = () => ({
   state: engine.state,
   error: '',
   model: engine.model,
-  generating: false,
+  generating: engine.generating,
 });
 
 const workspaces = [{ id: 'w1', name: 'website', path: '/home/me/projects/website' }];
@@ -286,6 +286,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // One scripted run: reasoning, two reads, an edit, an answer, streamed as the server would.
 async function play(c: Conv) {
   touch(c, 'running');
+  engine.generating = true;
+  emit('state', info());
   const a: Item = { id: id('a'), kind: 'assistant', text: '', reasoning: '', streaming: true };
   upsert(c, a);
   for (const r of ['Looking at ', 'what is asked. ', 'I will read the files first.']) {
@@ -301,7 +303,7 @@ async function play(c: Conv) {
       upsert(c, { ...tl, state: 'done', result: FILES[p][1].slice(0, 200) });
     }
   }
-  const words = 'Done. Here is what I found: the page is small and clean, with one stylesheet. Nothing needed changing.'.split(' ');
+  const words = (c.workspace ? 'Done. Here is what I found: the page is small and clean, with one stylesheet. Nothing needed changing.' : 'Day one: Alfama and the castle on foot, lunch at a tasca. Day two: tram 28 to Estrela, then Bairro Alto. Day three: Belém by train for under two euros.').split(' ');
   for (const w of words) {
     await wait(70);
     const piece = (a.text ? ' ' : '') + w;
@@ -311,6 +313,8 @@ async function play(c: Conv) {
   }
   upsert(c, { ...a, streaming: false });
   emit('done', { cancelled: false, tokens: words.length * 2, tok_s: 12.4, load_s: 6.2, prefill_s: 0.9, prefill_tps: 140, prefill_read_mib: 300, prefill_dev_tokens: 0, n_prompt: 126, n_past: 900, cache_hit_pct: 72, read_mib: 900, io_s_tok: 0.01, compute_s_tok: 0.055, stall_s_tok: 0.008, flash_wait_s_tok: 0.012, mgmt_s_tok: 0.002, majflt_tok: 0, cpu_s_tok: 0.4, loop_overhead_s_tok: 0.001, cache_resident_mib: 7000, cache_budget_mib: 7300, cache_evictions: 10, cache_rereads: 2, token_demand_mib: 40, mtp_drafted: 0, mtp_accepted: 0, mtp_decodes: 0, drafted_steps: 0, mtp_draft_s_tok: 0, ttft_s: 1.1 });
+  engine.generating = false;
+  emit('state', info());
   touch(c, 'idle');
 }
 
@@ -521,7 +525,7 @@ async function handle(req: Req, res: Res, next: () => void) {
       const b = await body(req);
       const u: Item = { id: id('u'), kind: 'user', text: String(b.text ?? '') };
       c.items.push(u);
-      if (!c.title) c.title = String(u.text).slice(0, 48);
+      if (!c.title) c.title = String(u.text).slice(0, 80);
       setTimeout(() => void play(c), 50);
       return send(res, 202, { item: u });
     }

@@ -81,7 +81,7 @@ design/         the look, once: palettes.json, logo.json, fonts.json and the fon
                 design.py writes every UI's palettes, mark and faces from it (docs/design.md)
 catalog/        models.json: the curated model catalog, as data; clients.json: the apps the server can
                 serve and their settings (GET /api/connect); devices.json: the pictures a device is
-                shown with, each photograph from Wikimedia Commons through scripts/device-photo.py
+                shown with, a drawing of its kind (ui/public/devices/)
 skills/         the agent's bundled skills (SKILL.md each), staged beside bmoe-server
 packaging/      the installers release-host builds from the staged app folder: macos/
                 BigMoeOnEdge.app (bmoe-desktop its main executable) and its .dmg, windows/ the Inno

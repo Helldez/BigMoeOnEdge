@@ -12,6 +12,12 @@ export interface BandPart {
   frac: number;
 }
 
+/** What the run holds in the host's memory: the ledger's rows outside a turn, the Machine screen's figure. */
+export function heldBytes(plan: PlanAvailable): number {
+  const pool = plan.memory?.pools?.find((p) => p.name === 'host') ?? plan.memory?.pools?.[0];
+  return (pool?.rows ?? []).filter((r) => !r.in_turn && r.bytes > 0).reduce((a, r) => a + r.bytes, 0);
+}
+
 /**
  * The machine's whole memory as one bar: what the system and other apps hold (all of it less what a
  * model may hold now), every row the plan holds for the run, then what stays free. Empty without the
@@ -178,6 +184,6 @@ export function paramsShort(n: number): string {
   if (!(n > 0)) return '';
   const g = n / 1e9;
   if (g >= 10) return `${Math.round(g)}B`;
-  if (g >= 1) return `${g.toFixed(1)}B`;
+  if (g >= 1) return `${Number(g.toFixed(1))}B`;
   return `${Math.round(n / 1e6)}M`;
 }

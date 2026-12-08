@@ -1,13 +1,15 @@
 <script lang="ts">
-  // How a local answer ran (docs/screens.md, "The figures of an answer"): one quiet line under the
-  // answer, tg (the writing speed) and pp (the prompt-reading speed), which opens to every figure in
-  // plain words with what it measures, the speed against what the plan expected, and the way to the
-  // plan and to Metrics. A disclosure rather than tooltips, so a finger and a keyboard reach it.
+  // How a local answer ran (docs/screens.md, "The figures of an answer"): closed, only "How it ran"
+  // under the answer, no figure; open, the writing speed with where its time went in the roles'
+  // colours and how fast the message was read, then every figure in plain words with what it
+  // measures, the speed against what the plan expected, and the way to the plan and to Metrics. A
+  // disclosure rather than tooltips, so a finger and a keyboard reach it.
+  import RoleSplit from './RoleSplit.svelte';
   import { formatNum } from '../../lib/format';
   import { speedCheck } from '../../lib/plan';
   import { href } from '../../lib/route';
   import { t } from '../../lib/text';
-  import { turnFigures } from '../../lib/turnMetrics';
+  import { timeShares, turnFigures } from '../../lib/turnMetrics';
   import type { DoneSummary } from '../../lib/types';
   import { server } from '../../stores/server.svelte';
 
@@ -19,15 +21,18 @@
     return speedCheck(p.predicted, p.measured).predictedTokS;
   });
   const figures = $derived(turnFigures(summary, nCtx, expected));
+  const shares = $derived(timeShares(summary));
   const pp = $derived(summary.prefill_tps > 0 ? summary.prefill_tps : summary.n_prompt > 0 && summary.prefill_s > 0 ? summary.n_prompt / summary.prefill_s : 0);
 </script>
 
 <details class="turn">
-  <summary class="figure">
-    <span title={t('figure.speed')}>{t('figure.tg', { rate: formatNum(summary.tok_s, 1) })}</span>
-    {#if pp > 0}<span title={t('figure.prompt')}>{t('figure.pp', { rate: formatNum(pp, 0) })}</span>{/if}
-    <span class="visually-hidden">{t('figure.open')}</span>
-  </summary>
+  <!-- Closed, the answer carries no figure: only the way in. Open, the receipt leads the figures. -->
+  <summary><span class="open">{t('figure.open')}</span></summary>
+  <div class="receipt figure">
+    <span class="rate" title={t('figure.speed')}>{t('figure.tg', { rate: formatNum(summary.tok_s, 1) })}</span>
+    <RoleSplit {shares} legend />
+    {#if pp > 0}<span class="pp" title={t('figure.prompt')}>{t('figure.pp', { rate: formatNum(pp, 0) })}</span>{/if}
+  </div>
   <dl>
     {#each figures as f (f.id)}
       <div>
@@ -51,12 +56,39 @@
     flex-basis: 100%;
   }
   summary {
-    display: inline-flex;
-    gap: var(--s3);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s1) var(--s3);
     color: var(--muted);
     font-weight: 550;
-    padding: var(--s1) var(--s2);
+    padding: var(--s1) 0;
+    list-style: none;
+    cursor: pointer;
     min-height: 28px;
+  }
+  .rate {
+    color: var(--text);
+    font-weight: 600;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  /* The second line: how fast the message was read, and the way into every figure. */
+  .receipt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s1) var(--s3);
+    margin-top: var(--s2);
+    color: var(--muted);
+  }
+  .pp {
+    flex-basis: 100%;
+  }
+  .open {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   summary:hover {
     color: var(--text);

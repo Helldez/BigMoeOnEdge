@@ -102,7 +102,9 @@ def css_block(p, selector, logo):
     t = p["tokens"]
     s = rgb(t["shadow"])
     dark = p["scheme"] == "dark"
-    lines = [f"  --{k}: {t[k].lower()};" for k in TOKENS if k != "shadow"]
+    # Every token, the shadow's colour too: it is also the scheme's darkest ink, the edge a light
+    # mark is drawn with (a role's key, the casing under a wire).
+    lines = [f"  --{k}: {t[k].lower()};" for k in TOKENS]
     lines += [f"  --series-{i + 1}: {v.lower()};" for i, v in enumerate(t["series"])]
     # The shadows and the dialog's scrim are the palette's shadow colour at the scheme's strengths.
     a = (0.4, 0.35, 0.45, 0.5, 0.6) if dark else (0.08, 0.08, 0.1, 0.18, 0.45)
@@ -521,9 +523,10 @@ def kotlin_wordmark(logo):
 
 # ------------------------------------------------------------------------------------ fonts
 
-ROLES = ("display", "text", "caps", "mono")
+ROLES = ("display", "text", "caps", "mono", "readout")
 SANS = "-apple-system, 'Segoe UI', Roboto, sans-serif"
-FALLBACK = {"display": SANS, "text": SANS, "caps": SANS, "mono": "ui-monospace, SFMono-Regular, Consolas, monospace"}
+FALLBACK = {"display": SANS, "text": SANS, "caps": SANS, "mono": "ui-monospace, SFMono-Regular, Consolas, monospace",
+            "readout": "ui-monospace, SFMono-Regular, Consolas, monospace"}
 
 
 def files(faces):
@@ -571,7 +574,8 @@ def kotlin_fonts(faces):
            "import androidx.compose.ui.text.font.FontStyle\nimport androidx.compose.ui.text.font.FontWeight",
            "import io.bigmoeonedge.app.R\n"]
     doc = {"display": "Titles and the wordmark.", "text": "Every word the app shows.",
-           "caps": "Labels, the navigation, badges.", "mono": "Code, a path, a key, a diff."}
+           "caps": "Labels, the navigation, badges.", "mono": "Code, a path, a key, a diff.",
+           "readout": "The one measured figure a view shows large (the speed): figures only, never words."}
     for r in ROLES:
         fonts = ", ".join(
             f"Font(R.font.{f['android'][:-4]}, FontWeight({f['weight']}), "
@@ -587,8 +591,9 @@ def swift_fonts(faces):
         for f in faces)
     return (f"// {HEADER}\n\n"
             "/// The bundled faces (Resources/Fonts, registered in Info.plist) and the role each takes:\n"
-            "/// display for titles, text for every word, caps for labels, mono for the wordmark and code.\n"
-            "enum FontRole { case display, text, caps, mono }\n\n"
+            "/// display for titles, text for every word, caps for labels, mono for code, readout for the one\n"
+            "/// large measured figure a view shows.\n"
+            "enum FontRole { case display, text, caps, mono, readout }\n\n"
             "struct Face {\n    let role: FontRole\n    /// The PostScript name, which is also the file's name.\n"
             "    let name: String\n    let weight: Int\n    let italic: Bool\n}\n\n"
             "enum Faces {\n"

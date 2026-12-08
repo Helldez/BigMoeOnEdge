@@ -5,6 +5,7 @@
   // first, attach an image, pick from options) sits behind one "+" menu, so the bar stays three
   // choices and Send. Enter sends, Shift+Enter starts a new line. The composer names one engine
   // parameter, `think`, which the chat itself needs (docs/screens.md).
+  import { modelTitle } from '../../lib/modelName';
   import { tick } from 'svelte';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
@@ -157,7 +158,7 @@
     MODES.map((m) => ({ value: m, label: t(`mode.${m}`), description: t(`mode.${m}.desc`), tone: m === 'full' ? ('warn' as const) : ('' as const) })),
   );
   let routeItems = $derived<MenuItem[]>([
-    { value: 'local', label: model ? model.name : t('route.local'), description: model ? t('route.local.desc') : t('route.local.none') },
+    { value: 'local', label: model ? modelTitle(model.name) : t('route.local'), description: model ? t('route.local.desc') : t('route.local.none') },
     ...agent.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m}`, label: m, description: t('route.provider.desc', { name: p.name }) }))),
   ]);
   // The chip says the model's name without the file's extension: the part a person tells models by.
@@ -257,9 +258,8 @@
         ? t('composer.placeholder.noModel')
         : choose
           ? t('choose.question.placeholder')
-          : coarse
-            ? t('composer.label')
-            : t('composer.placeholder')}
+          : t('composer.placeholder')}
+      title={coarse || blocked || choose ? undefined : t('composer.keys')}
       bind:value={text}
       onkeydown={onKey}
       onpaste={onPaste}
@@ -442,12 +442,18 @@
     gap: var(--s1);
     flex-wrap: wrap;
   }
-  /* Send is round, the one filled control of the bar. */
+  /* Send is the bar's ink key: filled when there is something to send, outlined in ink when there
+     is not, never a faded grey. */
   .send {
     width: 2.5rem;
     min-height: 2.5rem;
     padding: 0;
-    border-radius: 50%;
+  }
+  .send:disabled {
+    opacity: 1;
+    background: transparent;
+    color: var(--text);
+    border-color: var(--text);
   }
   @media (pointer: coarse), (max-width: 640px) {
     .send,

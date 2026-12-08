@@ -1,5 +1,5 @@
 {
-  "about": "The faces every UI bundles, copied from design/fonts by scripts/design.py. One family, Onest, carries every word: display (titles and the wordmark, its heaviest cut), text (every word), caps (labels, the navigation, badges: sentence case, never set in tracked capitals). Onest has no italic: a UI slants text for emphasis only where a reader expects it (a chat answer). mono is for code, a path, a key, a diff, never for figures or the wordmark. Each platform's name for the file is given where it needs its own.",
+  "about": "The faces every UI bundles, copied from design/fonts by scripts/design.py. One family, Onest, carries every word: display (titles and the wordmark, its heaviest cut), text (every word), caps (labels, the navigation, badges: sentence case, never set in tracked capitals). Onest has no italic: a UI slants text for emphasis only where a reader expects it (a chat answer). mono is for code, a path, a key, a diff, never for figures or the wordmark. readout, Doto (a dot-matrix face), is for the one large measured figure a view shows (the speed), at reading size only (2.5rem and up) and figures only: every other figure is the text face, tabular. Each platform's name for the file is given where it needs its own.",
   "faces": [
     { "file": "Onest-Bold.ttf", "role": "display", "family": "Onest", "weight": 700, "style": "normal", "android": "onest_bold.ttf", "licence": "OFL-Onest.txt" },
     { "file": "Onest-ExtraBold.ttf", "role": "display", "family": "Onest", "weight": 800, "style": "normal", "android": "onest_extrabold.ttf", "licence": "OFL-Onest.txt" },
@@ -10,6 +10,7 @@
     { "file": "Onest-Medium.ttf", "role": "caps", "family": "Onest", "weight": 500, "style": "normal", "android": "onest_medium.ttf", "licence": "OFL-Onest.txt" },
     { "file": "Onest-SemiBold.ttf", "role": "caps", "family": "Onest", "weight": 600, "style": "normal", "android": "onest_semibold.ttf", "licence": "OFL-Onest.txt" },
     { "file": "JetBrainsMono-Regular.ttf", "role": "mono", "family": "JetBrains Mono", "weight": 400, "style": "normal", "android": "jetbrains_mono_regular.ttf", "licence": "OFL-JetBrainsMono.txt" },
-    { "file": "JetBrainsMono-Bold.ttf", "role": "mono", "family": "JetBrains Mono", "weight": 700, "style": "normal", "android": "jetbrains_mono_bold.ttf", "licence": "OFL-JetBrainsMono.txt" }
+    { "file": "JetBrainsMono-Bold.ttf", "role": "mono", "family": "JetBrains Mono", "weight": 700, "style": "normal", "android": "jetbrains_mono_bold.ttf", "licence": "OFL-JetBrainsMono.txt" },
+    { "file": "Doto-ExtraBold.ttf", "role": "readout", "family": "Doto", "weight": 800, "style": "normal", "android": "doto_extrabold.ttf", "licence": "OFL-Doto.txt" }
   ]
 }

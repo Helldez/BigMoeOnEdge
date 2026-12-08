@@ -121,7 +121,7 @@
           {#if loading}
             <span class="badge">{t('plan.badge.before')}</span>
           {:else if avail.from_last_load}
-            <span class="badge ok">{t('plan.badge.runs')}</span>
+            <span class="badge">{t('plan.badge.runs')}</span>
           {:else if avail.cached}
             <span class="badge">{t('plan.badge.last')}</span>
           {/if}

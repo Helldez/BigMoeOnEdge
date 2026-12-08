@@ -1,11 +1,13 @@
 # The visual language
 
 One look for every UI of this project, native in each toolkit. [screens.md](screens.md) says what
-each UI shows; this page says how it looks. It is the look of an instrument for a machine: a cool
-neutral ground, ink for every action, and colour only where it carries meaning. The machine has
-three parts that do the work (storage, memory, compute), and each keeps one colour on every
-screen and every platform: **storage amber, memory teal, compute blue**. One face, Onest, sets
-every word. The character is the mark, a chip drawn in one stroke with two uneven eyes
+each UI shows; this page says how it looks. It is the bench: an instrument for a machine, laid
+on a workbench. Aluminium-grey paper and black ink (near-black by night), a black bezel around
+it, keys cut square, the machine's parts drawn in one line on a cutting mat, ink for every
+action, and colour only where it carries meaning. The machine has three parts that do the work
+(storage, memory, compute), and each keeps one colour on every screen and every platform:
+**storage blue, memory cyan, compute yellow**. One face, Onest, sets every word; a dot-matrix
+face, Doto, sets the one measured figure a view shows large. The character is the mark, a chip drawn in one stroke with two uneven eyes
 (`docs/assets/logo/icon.svg`), which is also **Moe**, the engine's state: its eyes say whether it
 is ready, working, in trouble or asleep. It is written for ordinary people: the engine's figures
 are one tap away, never the default view.
@@ -35,9 +37,10 @@ No code names a palette, a colour or a family.
 
 Two, each a full set of tokens: **Mist** (light) and **Ink** (dark). A person picks one in Settings
 (Appearance), or **System**, the default, which follows the device: Mist by day, Ink by night. A
-choice stored by an older UI as "light" or "dark" becomes Mist or Ink. Both are cool neutrals
-(OKLCH hue 240 to 255, chroma under 0.015) with **ink as the accent**: the primary button, the
-selection and links are the text colour, so nothing competes with the role colours. The values are
+choice stored by an older UI as "light" or "dark" becomes Mist or Ink. Mist is aluminium-grey
+paper (`#E9E9E5`) with sheets a step lighter and black ink; Ink is near-black (`#0C0C0C`) with
+light ink; both sit inside the same black bezel, the shell. **Ink is the accent**: the primary
+button, the selection and links are the text colour, so nothing competes with the role colours. The values are
 in `design/palettes.json`, written from OKLCH; the tokens, and what each is for:
 
 | Token | What it is for |
@@ -59,11 +62,11 @@ in `design/palettes.json`, written from OKLCH; the tokens, and what each is for:
 | `shell` / `shell-2` / `shell-hi` | the sidebar (on a phone, the top bar and the drawer), its inner fills, the open conversation |
 | `on-shell` / `on-shell-muted` | words on the shell |
 | `bubble` / `on-bubble` | the person's own message |
-| `seal` | the accent where the shell needs one of its own: the focus ring in the sidebar, the bar that fills while a prompt is read |
+| `seal` | the compute yellow where the shell needs a colour of its own |
 | `ok` / `warn` / `err` and their `-tint` | ready or measured; waiting or a lever that changes the reply; an error or a destructive action; the tints behind their words |
 | `code-bg` | code blocks, inline code, a diff |
-| `series` (six) | the parts of one whole, told apart by hue; each one 3:1 on `surface`. The first three are the machine's roles and mean the same everywhere: `series-1` **storage** (what streams, amber), `series-2` **memory** (what is held, teal), `series-3` **compute** (what works, blue). `series-4..6` (red, grey, yellow) are for parts with no role |
-| `shadow` | the colour of shadows and of a dialog's backdrop, at the strengths the script sets for a light or a dark palette |
+| `series` (six) | the parts of one whole. The first three are the machine's roles and mean the same everywhere: `series-1` **storage** (what streams, blue), `series-2` **memory** (what is held, cyan), `series-3` **compute** (what works, yellow). `series-4..6` (greys) are for parts with no role. Each is 3:1 on `surface` except the compute yellow on Mist, which is a mark never left bare on paper: a key with an ink edge, a wire over an ink casing, a cell edged in ink, each in `shadow` |
+| `shadow` | the scheme's darkest ink: the edge a light mark is drawn with (a role's key, the casing under a wire), and the colour of shadows and of a dialog's backdrop, at the strengths the script sets for a light or a dark palette |
 
 The web UI also gets `--logo-line`, the mark's ink on that palette's ground (light or dark), from
 `design/logo.json`.
@@ -80,7 +83,7 @@ something alone: a state has its words (and a dot or an icon beside them), a dif
 
 ## Type
 
-Two families, both SIL OFL 1.1 and bundled with their licences (`design/fonts/`):
+Three families, all SIL OFL 1.1 and bundled with their licences (`design/fonts/`):
 
 - **Onest** (display 700 and 800; text 400, 500, 600, 700; caps 500 and 600): every word a person
   reads, the figures and the wordmark "bigmoe" (800). Titles are bold with a tight tracking
@@ -89,6 +92,12 @@ Two families, both SIL OFL 1.1 and bundled with their licences (`design/fonts/`)
   has no italic: emphasis is weight.
 - **JetBrains Mono** (mono): only what a person may paste or a machine wrote: code, a command, a
   path, a key, a diff.
+- **Doto** (readout, 800; a static cut of the variable face, Basic Latin only): a dot matrix, the
+  look of an instrument's display, for **one figure per view**, the one measured speed (the
+  welcome's strip, the Machine screen), at reading size only (40 px and up; `.readout`). Its own
+  point is a five-dot cross that reads as a plus, so the point is drawn as one cell of the matrix
+  (`ui/src/components/Readout.svelte`). Every other figure is Onest, tabular: dot-matrix figures
+  everywhere would be wallpaper, and would be another product's look.
 
 Sizes on a 16 px base: 32 to 40 (a screen's question or its one figure), 24 (page title), 18
 (section), 16 (body), 13 (help, captions, small buttons, table heads). Line height 1.5 for
@@ -100,9 +109,22 @@ is relative to it.
 ## Geometry
 
 - A **4/8 px grid**: spacing is 4, 8, 12, 16, 24, 32.
-- **Soft corners**: 14 px on sheets and the person's message, 9 px on small parts (a cell of a
-  menu, a photo's frame). **Buttons, chips, badges and fields are round-ended**, echoing the mark's
-  round pins; Send is a circle. A switch and a progress track are round too.
+- **One corner, a key's 4 px**, on everything: a sheet, the person's message, a button, a chip,
+  a badge, a field, a switch and its knob. Send is a square ink key: filled when there is
+  something to send, outlined in ink when there is not, never a faded grey.
+- **One filled key per region**: in the sidebar the place you are (New conversation is outlined),
+  in a view its one primary action.
+- **The cutting mat**: a hairline grid in `line` (a fine line every 16 px, a firmer one every 80
+  px, ruler ticks along the top and the left; `.mat` in `ui/src/app.css`, drawn through masks in
+  `ui/public/mat/`, so it is a token's colour and never a gradient). The machine's parts lie on it,
+  framed in `line-strong` (the welcome's strip, the Machine screen's stage); behind a conversation
+  only its fine lines show (`.mat.quiet`), never anything more. Words never sit on the firm lines.
+- **The parts are drawn**, not photographed: a storage drive, a memory module, a card, a
+  processor, a chip that shares its memory, an NPU (`ui/public/devices/*.svg`, chosen by
+  `catalog/devices.json`), one 2 px line with square ends and no maker's mark, shown in the
+  scheme's ink on a `surface` plate.
+- **Meters are cells**: a sidebar meter is a row of 4 px cells, the track and its fill cut by one
+  mask, like an instrument's level.
 - **Flat**: a sheet is `surface` on `bg` with a 1 px `line` edge and no shadow;
   only what floats over the page (a menu, a dialog, the preview over a narrow window) casts one.
   A field's edge is `line-strong`; the chosen segment of a choice is edged in `line-strong` too; the focused control has a 2 px `focus` ring 2 px outside it,

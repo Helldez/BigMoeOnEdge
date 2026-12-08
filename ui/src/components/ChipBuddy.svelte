@@ -3,6 +3,7 @@
   // engine's mood, the model's name and a few plain words on what the engine is doing, so a person never needs a figure to know whether it is ready,
   // loading or stuck, and the promise that nothing leaves once a model can answer. The same rules as
   // the phone apps' welcome; the figures stay behind "How it ran".
+  import { modelTitle } from '../lib/modelName';
   import { server } from '../stores/server.svelte';
   import { t } from '../lib/text';
   import Moe, { type Mood } from './Moe.svelte';
@@ -17,7 +18,7 @@
     if (info.state === 'empty') return { text: t('buddy.noModel'), mood: 'sleep' };
     return { text: t('buddy.hello'), mood: 'idle' };
   });
-  let name = $derived(server.info?.state === 'ready' ? (server.info.model?.name ?? '') : '');
+  let name = $derived(server.info?.state === 'ready' ? (server.info.model?.name ? modelTitle(server.info.model.name) : '') : '');
 </script>
 
 <div class="buddy {said.mood}" role="status" aria-live="polite">

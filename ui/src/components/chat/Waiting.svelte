@@ -85,7 +85,7 @@
   .fill {
     display: block;
     height: 100%;
-    background: var(--seal);
+    background: var(--series-3);
     transform-origin: left;
     transition: transform 0.6s ease-out;
   }

@@ -8,12 +8,17 @@ Semantic Versioning.
 
 ### Changed
 
-- **A new look on every UI: an instrument for the machine.** The web UI, the desktop app and the
-  Android and iOS apps take one look: a cool neutral ground, ink for every action and the
-  selection, and colour only where it means something. The machine's three parts keep one colour
-  on every screen: storage amber, memory teal, compute blue. One face, Onest (OFL), sets every word
-  and figure; JetBrains Mono is kept for code, paths and keys. Buttons, chips and fields are
-  round-ended, Send is a circle, sheets have 14 px corners. No label is set in tracked capitals and
+- **A new look on every UI: the bench, an instrument for the machine.** The web UI, the desktop
+  app and the Android and iOS apps take one look: aluminium-grey paper and black ink (near-black by
+  night) inside a black bezel, ink for every action and the selection, and colour only where it
+  means something. The machine's three parts keep one colour on every screen: storage blue, memory
+  cyan, compute yellow; the light yellow is drawn with an ink edge, never bare on paper. One face,
+  Onest (OFL), sets every word and figure; JetBrains Mono is kept for code, paths and keys; Doto
+  (OFL), a dot-matrix face, sets the one measured speed a view shows large, its point drawn as one
+  cell of the matrix. On the web UI every corner is a key's 4 px, Send is a square ink key
+  (outlined when there is nothing to send), a region has one filled key, the machine's parts lie on
+  a cutting mat (a hairline grid with ruler ticks; behind a conversation only its fine lines show),
+  a sidebar meter is a row of cells and a chart point a square key. No label is set in tracked capitals and
   no line is joined with middle dots. Settings, Appearance offers **Mist** (light), **Ink** (dark)
   or **System**, the default; a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
   of words and ground meets WCAG AA, checked by the web UI's contrast test.
@@ -48,8 +53,8 @@ Semantic Versioning.
   and those each word uses), the plan's verdict and the speed, then two bars on one ruler, the
   machine's memory as the plan fills it and the model's file split into what stays in memory and
   what is read from storage. Under it, the machine as plates: the storage with its measured rate,
-  the memory with what the plan holds there, and every device with a picture (a photograph of the
-  family where one is listed, credited, else a drawing of its kind), what it does and why. Then the
+  the memory with what the plan holds there, and every device with a drawing of its kind, what it
+  does and why. Then the
   plan's decisions as numbered steps, a wizard: Change opens the setting's own control and the
   planner prices each value as it is set, before anything is kept: speed against the automatic
   plan, memory against what is free, a warning for a setting that changes the answers, and the
@@ -67,16 +72,18 @@ Semantic Versioning.
   `POST /api/models/inspect` and `/api/hf/inspect` add the model's parameters (`size_text`) and,
   once the machine is measured, `estimate`. Device pictures are data, `catalog/devices.json`: a
   new card's picture is a row and a file.
-- **Photographs for the machine's memory and storage, laptop chips and MediaTek phones, and
-  `scripts/device-photo.py` to add more.** The memory (a DDR5 module), the storage (an M.2 NVMe
-  drive), an Intel Core Ultra or Intel graphics built into the chip, a Ryzen with Radeon graphics
-  (the processor and its built-in graphics) and a MediaTek chip now show a photograph instead of a
-  drawing. Every photograph comes from Wikimedia Commons through the script: given the file's name
-  it reads the author, licence and source page, refuses any licence but CC0, public domain, CC BY
-  and CC BY-SA, strips the file's metadata, scales it, and writes the credit in `devices.json` and
-  `THIRD_PARTY_LICENSES`; run again, it changes nothing. `--crop` keeps the part of a photo the
-  device fills, kept in its row for the next run. A plate shows the whole photograph at any shape
-  instead of cutting a square one ([server-api.md](docs/server-api.md#get-apiplan)).
+- **The machine's parts drawn in one line.** A storage drive, a memory module, a card, a processor,
+  a chip that shares its memory and an NPU, each a drawing with one 2 px line and no maker's mark,
+  shown in the scheme's ink (`ui/public/devices/`, chosen by `catalog/devices.json`). A row may
+  still name a photograph, shown with its credit: `scripts/device-photo.py` fetches one from
+  Wikimedia Commons, refuses any licence but CC0, public domain, CC BY and CC BY-SA, strips its
+  metadata, scales it and writes its credit ([server-api.md](docs/server-api.md#get-apiplan)).
+- **The welcome is the machine, and an answer carries no figure under it** (web UI). An empty
+  conversation opens on a strip of the machine's parts, wired as on the Machine screen, with the
+  last answer's speed; the model is named without its file's quant and shard tags. While an answer
+  is written its end ticks in the compute yellow; its figures (speed, the time split by role, the
+  prompt's reading) sit behind a closed "How it ran". The Models table measures every model's size
+  on one ruler and keeps each row's action in view.
 - **Models found with nobody editing a list: `GET /api/discover`**
   ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
   publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community) and the rules

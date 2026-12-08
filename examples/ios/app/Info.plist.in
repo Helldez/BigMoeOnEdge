@@ -45,6 +45,7 @@
         <string>Onest-SemiBold.ttf</string>
         <string>JetBrainsMono-Regular.ttf</string>
         <string>JetBrainsMono-Bold.ttf</string>
+        <string>Doto-ExtraBold.ttf</string>
     </array>
     <!-- The engine serves the network only when the person turns it on in Settings; the system
          asks them once before an app reaches the local network. -->

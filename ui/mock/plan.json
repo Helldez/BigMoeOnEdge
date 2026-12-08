@@ -1,6 +1,6 @@
 {
  "available": true,
- "model": "/home/me/models/Example-MoE-35B-A3B-Q4_K_M.gguf",
+ "model": "/home/me/models/Example-MoE-30B-A3B-Q4_K_M.gguf",
  "machine": "16 cores, 32 GiB, one graphics card",
  "regime": "experts-stream",
  "streaming_declined": false,
@@ -361,20 +361,8 @@
   "cores": 16,
   "storage_mibs": 6800.0,
   "text": "This computer has 32.0 GiB of memory; 19.0 GiB of it is free for a model now.",
-  "memory_picture": {
-   "src": "devices/photos/memory-module.jpg",
-   "alt": "A memory module",
-   "credit": "ITEagle Europe - Sebastiaan Broekhoven",
-   "license": "CC BY-SA 4.0",
-   "source": "https://commons.wikimedia.org/wiki/File:Kingston_FURY_Impact_DDR5_SO-DIMM_Laptop_Memory_32GB_Module_-_front_view.jpg"
-  },
-  "storage_picture": {
-   "src": "devices/photos/storage-nvme.jpg",
-   "alt": "An NVMe drive",
-   "credit": "D-Kuru",
-   "license": "CC BY-SA 4.0",
-   "source": "https://commons.wikimedia.org/wiki/File:Samsung_980_PRO_PCIe_4.0_NVMe_SSD_1TB-top_PNr%C2%B00915.jpg"
-  }
+  "memory_picture": {"src": "devices/memory.svg", "alt": "A memory module"},
+  "storage_picture": {"src": "devices/storage.svg", "alt": "An M.2 drive"}
  },
  "predicted": {
   "s_per_token": 0.0357,
@@ -500,13 +488,7 @@
    "status": "used",
    "badge": "Layers, prompt and tokens",
    "why": "Holds 14 layers in its own memory and reads every prompt.",
-   "picture": {
-    "src": "devices/photos/nvidia-rtx-40.jpg",
-    "alt": "An NVIDIA GeForce RTX 40 series card",
-    "credit": "Jacek Halicki",
-    "license": "CC BY-SA 4.0",
-    "source": "https://commons.wikimedia.org/wiki/File:2023_Gigabyte_GeForce_RTX_4070_Aero_OC_12GB_(3).jpg"
-   }
+   "picture": {"src": "devices/card.svg", "alt": "A graphics card"}
   },
   {
    "name": "CPU",
@@ -525,13 +507,7 @@
    "status": "used",
    "badge": "Tokens",
    "why": "Computes the layers the card does not hold, with the expert cache.",
-   "picture": {
-    "src": "devices/photos/amd-ryzen.jpg",
-    "alt": "An AMD processor",
-    "credit": "Phiarc",
-    "license": "CC BY-SA 4.0",
-    "source": "https://commons.wikimedia.org/wiki/File:AMD_Ryzen_5_5600X.jpg"
-   }
+   "picture": {"src": "devices/cpu.svg", "alt": "A processor"}
   }
  ],
  "devices_none": "",

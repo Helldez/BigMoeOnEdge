@@ -8,8 +8,9 @@
   // measurement. The flows are drawn between the parts' plates wherever the layout put them, so a
   // narrow window stacks the same parts and the same flows top to bottom.
   import DevicePlate from './DevicePlate.svelte';
+  import Readout from '../Readout.svelte';
   import { formatBytes } from '../../lib/format';
-  import { modelSpan } from '../../lib/machine';
+  import { heldBytes, modelSpan } from '../../lib/machine';
   import { deviceTone, rateText, speedCheck } from '../../lib/plan';
   import type { PlanAvailable } from '../../lib/types';
   import { t } from '../../lib/text';
@@ -21,7 +22,7 @@
   const gbs = $derived(host && host.storage_mibs > 0 ? (host.storage_mibs * 1048576) / 1e9 : 0);
   const span = $derived(modelSpan(plan));
   const rows = $derived((plan.memory?.pools?.find((p) => p.name === 'host') ?? plan.memory?.pools?.[0])?.rows.filter((r) => !r.in_turn && r.bytes > 0) ?? []);
-  const held = $derived(rows.reduce((a, r) => a + r.bytes, 0));
+  const held = $derived(heldBytes(plan));
   const devices = $derived(
     [...(plan.devices ?? [])].sort((a, b) => Number(b.status === 'used') - Number(a.status === 'used')),
   );
@@ -134,9 +135,10 @@
 </script>
 
 <div class="wrap">
-<div class="stage" class:hosted={!!host} bind:this={stage} role="group" aria-label={t('machine.stage')}>
+<div class="stage mat" class:hosted={!!host} bind:this={stage} role="group" aria-label={t('machine.stage')}>
   <svg class="flows" width={box.w} height={box.h} viewBox="0 0 {box.w || 1} {box.h || 1}" aria-hidden="true">
     {#each drawn as f, i (i)}
+      {#if f.role === 'compute'}<path d={f.d} class="flow casing" class:heavy={f.heavy} class:dashed={f.dashed} />{/if}
       <path d={f.d} class="flow {f.role}" class:heavy={f.heavy} class:dashed={f.dashed} />
     {/each}
   </svg>
@@ -179,9 +181,9 @@
         role="compute"
         picture={d.picture}
         name={d.description || d.name}
-        sub={[d.backend && d.backend !== d.description ? d.backend : '', d.own_memory && d.memory_total > 0 ? t('machine.device.own', { size: formatBytes(d.memory_total) }) : '', d.rate_text ?? ''].filter(Boolean).join(', ')}
+        sub={[d.backend && d.backend !== d.description ? d.backend : '', d.own_memory && d.memory_total > 0 ? t('machine.device.own', { size: formatBytes(d.memory_total) }) : ''].filter(Boolean).join(', ')}
         roles={d.badge ? [{ text: d.badge, tone: deviceTone(d) }] : []}
-        why={d.why}
+        why={[d.rate_text, d.why].filter(Boolean).join('. ')}
         dim={d.status !== 'used'}
         bind:anchor={deviceEls[i]}
       />
@@ -193,7 +195,7 @@
     <span class="end" bind:this={resultEl} aria-hidden="true"></span>
     <div class="result" aria-live="polite">
       {#if check.measuredTokS !== null}
-        <p class="big figure">{rateText(check.measuredTokS)}</p>
+        <p class="big"><Readout value={rateText(check.measuredTokS)} size="clamp(3rem, 8cqi, 5rem)" /></p>
         <p class="said">{t('machine.result.measured')}</p>
         {#if plan.speed_check}
           <p class="said"><span class="badge {plan.speed_check.tone === 'ok' ? 'ok' : 'warn'}">{plan.speed_check.badge}</span> {plan.speed_check.against}</p>
@@ -225,6 +227,10 @@
     column-gap: clamp(3rem, 7cqi, 5.5rem);
     row-gap: var(--s5);
     align-items: center;
+    /* The parts lie on the cutting mat, framed like the bench they are on. */
+    padding: var(--s6) var(--s5) var(--s5) var(--s6);
+    border: var(--edge) solid var(--line-strong);
+    border-radius: var(--radius);
   }
   .stage.hosted {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
@@ -239,7 +245,7 @@
   .flow {
     fill: none;
     stroke-width: 3;
-    stroke-linecap: round;
+    stroke-linecap: square;
   }
   .flow.storage {
     stroke: var(--series-1);
@@ -250,6 +256,18 @@
   .flow.compute {
     stroke: var(--series-3);
   }
+  /* The yellow runs over an ink casing a pixel wider on each side, so a light yellow wire still
+     holds on paper. */
+  .flow.casing {
+    stroke: var(--shadow);
+    stroke-width: 5;
+  }
+  .flow.casing.heavy {
+    stroke-width: 9;
+  }
+  .flow.casing.dashed {
+    stroke-width: 4;
+  }
   .flow.heavy {
     stroke-width: 7;
   }
@@ -257,10 +275,13 @@
     stroke-width: 2;
     stroke-dasharray: 2 7;
   }
+  /* The flow's words sit in the free corner beside its middle (the S runs from upper left to lower
+     right), so the wire never runs through them. */
   .flow-label {
     position: absolute;
     z-index: 2;
-    transform: translate(-50%, -50%);
+    transform: translate(6px, calc(-100% - 2px));
+    text-align: left;
     max-width: 7.5rem;
     padding: 0.125rem var(--s2);
     border-radius: var(--pill);
@@ -269,7 +290,6 @@
     font-size: 0.8125rem;
     font-weight: 550;
     line-height: 1.3;
-    text-align: center;
   }
   .flow-note {
     margin: var(--s3) 0 0 calc(6.5rem + var(--s4));
@@ -313,11 +333,7 @@
     gap: var(--s1);
   }
   .big {
-    margin: 0;
-    font-size: clamp(3rem, 8cqi, 5rem);
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    line-height: 1;
+    margin: 0 0 var(--s1);
   }
   .said {
     margin: 0;

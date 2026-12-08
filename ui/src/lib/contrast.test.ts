@@ -40,7 +40,12 @@ const UI: [string, string][] = [
   // The primary button's edge against the sheet and the ground.
   ['accent-edge', 'surface'],
   ['accent-edge', 'bg'],
-  ...[1, 2, 3, 4, 5, 6].map((i): [string, string] => [`series-${i}`, 'surface']),
+  ...[1, 2, 4, 5, 6].map((i): [string, string] => [`series-${i}`, 'surface']),
+  // The compute yellow is a mark never left bare on the sheet: a key with an ink edge, a wire over
+  // an ink casing (both the shadow token, the scheme's darkest ink; docs/design.md, "Colour"). So it
+  // is held against that ink, and against the shell where the meters draw it alone.
+  ['series-3', 'shadow'],
+  ['series-3', 'shell'],
 ];
 
 describe('palette contrast (WCAG AA)', () => {

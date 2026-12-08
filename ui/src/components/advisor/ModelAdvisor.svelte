@@ -9,6 +9,7 @@
   import TradeoffChart from './TradeoffChart.svelte';
   import { advisorRow, paramsShort, sortAdvisor, type AdvisorSort } from '../../lib/machine';
   import { checkSentence, fitShare } from '../../lib/modelCheck';
+  import { modelTitle } from '../../lib/modelName';
   import { formatBytes } from '../../lib/format';
   import { rateText } from '../../lib/plan';
   import type { CatalogEntry } from '../../lib/types';
@@ -42,6 +43,9 @@
       sort,
     ),
   );
+  // One ruler for every row's bar: the largest model listed. A bar's length is the model's size on
+  // it, cyan for what this computer holds in memory, blue for what it would read from storage.
+  const ruler = $derived(Math.max(1, ...rows.map((r) => r.bytes || 0)));
   const byId = $derived(new Map(entries.map((e) => [e.id, e])));
   const priced = $derived(rows.some((r) => r.tokS));
   const pending = $derived(entries.some((e) => !advisor.checks[e.id] || advisor.checks[e.id].state === 'pending'));
@@ -66,7 +70,11 @@
         <thead>
           <tr>
             <th scope="col">{t('advisor.col.model')}</th>
-            <th scope="col">{t('advisor.col.fit')}</th>
+            <th scope="col">
+              {t('advisor.col.fit')}
+              <!-- The bars' ruler, once: from nothing to the largest model listed. -->
+              <span class="scale figure" aria-hidden="true"><span>0</span><span>{formatBytes(ruler)}</span></span>
+            </th>
             <th scope="col" class="num">{t('advisor.col.speed')}</th>
             <th scope="col" class="num">{t('advisor.col.size')}</th>
             {#if action}<th scope="col"><span class="visually-hidden">{t('advisor.col.action')}</span></th>{/if}
@@ -80,8 +88,8 @@
             <tr class:sel={r.id === focus?.id}>
               <td class="model">
                 <button type="button" class="pick" onclick={() => onPick?.(r.id)} aria-pressed={r.id === focus?.id}>
-                  <strong>{r.title}</strong>
-                  <span class="sub figure">{r.quant ? `${r.quant}, ` : ''}{formatBytes(r.bytes)}</span>
+                  <strong>{modelTitle(r.title)}</strong>
+                  <span class="sub figure"><span class="file">{r.title}</span> <span class="nw">{formatBytes(r.bytes)}</span></span>
                 </button>
               </td>
               <td class="fit">
@@ -89,7 +97,7 @@
                   <span class="fit-cell" title={c?.state === 'done' ? checkSentence(c.check) : undefined}>
                     {#if fit.held !== null}
                       <span class="track" role="img" aria-label={t('advisor.fit.bar', { held: formatBytes(fit.heldBytes), streamed: formatBytes(fit.streamedBytes) })}>
-                        <span class="held" style:flex-grow={fit.held}></span><span class="streamed" style:flex-grow={1 - fit.held}></span>
+                        <span class="span" style:width="{Math.max(4, (100 * r.bytes) / ruler)}%"><span class="held" style:flex-grow={fit.held}></span>{#if fit.held < 1}<span class="streamed" style:flex-grow={1 - fit.held}></span>{/if}</span>
                       </span>
                     {/if}
                     <span class="word" class:bad={r.tone === 'err'}>{t(`advisor.fit.${fit.kind}`)}</span>
@@ -135,7 +143,7 @@
         {/if}
         {#if focus}
           <div class="focus" aria-live="polite">
-            <strong>{focus.title}</strong>
+            <strong>{modelTitle(focus.title)}</strong>
             {#if focusCheck?.state === 'done'}
               <p class:bad={focus.tone === 'err'}>{checkSentence(focusCheck.check)}</p>
               {#if focusCheck.check.model?.size_text}<p class="muted small">{focusCheck.check.model.size_text}</p>{/if}
@@ -249,36 +257,75 @@
   }
   .pick strong {
     font-weight: 650;
-    white-space: nowrap;
   }
   .sub {
     color: var(--muted);
     font-size: 0.8125rem;
   }
+  /* The word under its bar, so the column stays as narrow as the bar and the row's action keeps
+     its place beside the table instead of scrolling out of it. */
   .fit-cell {
     display: inline-flex;
-    align-items: center;
-    gap: var(--s3);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s1);
   }
   .track {
     display: flex;
-    width: 7rem;
+    width: 6rem;
     height: 8px;
     border-radius: var(--pill);
     overflow: hidden;
     background: var(--surface-2);
     flex: none;
   }
+  .span {
+    display: flex;
+    height: 100%;
+    gap: 1px;
+  }
+  /* A part as small as a byte still shows: the blue of a model that only just spills is drawn. */
   .held {
     background: var(--series-2);
     flex-basis: 0;
+    min-width: 2px;
   }
   .streamed {
     background: var(--series-1);
     flex-basis: 0;
+    min-width: 3px;
+  }
+  .scale {
+    display: flex;
+    justify-content: space-between;
+    width: 6rem;
+    margin-top: 2px;
+    padding-top: 2px;
+    border-top: var(--edge) solid var(--line-strong);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  /* One second line in every row: the file name gives way (ellipsis), the size never does. */
+  .sub {
+    display: flex;
+    gap: var(--s1);
+    max-width: 16rem;
+    min-width: 0;
+  }
+  .file {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nw {
+    flex: none;
+    white-space: nowrap;
   }
   .word {
     white-space: nowrap;
+    font-size: 0.875rem;
   }
   .bad {
     color: var(--err);
@@ -346,7 +393,8 @@
     flex: none;
     width: 0.625rem;
     height: 0.625rem;
-    border-radius: 50%;
+    border-radius: 1px;
+    box-shadow: 0 0 0 1px var(--shadow);
   }
   .key.held {
     background: var(--series-2);

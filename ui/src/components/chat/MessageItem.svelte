@@ -5,7 +5,6 @@
   import Icon from '../Icon.svelte';
   import { copyText } from '../../lib/clipboard';
   import Markdown from './Markdown.svelte';
-  import LiveLine from './LiveLine.svelte';
   import TurnFigures from './TurnFigures.svelte';
   import type { AssistantItem, NoticeItem, UserItem } from '../../lib/agent';
   import { agent } from '../../stores/agent.svelte';
@@ -86,19 +85,19 @@
       </details>
     {/if}
     {#if item.text}
-      <Markdown text={item.text} />
+      <div class="answer" class:writing={item.streaming}><Markdown text={item.text} /></div>
     {:else if item.streaming && !item.reasoning}
       <p class="muted waiting"><span class="skeleton bar"></span>{t('message.reading')}</p>
     {/if}
-    {#if item.streaming && last && agent.route === 'local'}<LiveLine />{/if}
+    {#if !item.streaming && item.text && agent.metrics[item.id]}
+      <!-- How it ran: closed, only the way in; the figures are behind it, never under the answer. -->
+      <TurnFigures summary={agent.metrics[item.id].summary} nCtx={agent.metrics[item.id].nCtx} />
+    {/if}
     {#if !item.streaming && item.text}
       <div class="foot">
         <button type="button" class="ghost small" onclick={() => copy(item.text)}><Icon name={copied ? 'check' : 'copy'} size={15} />{copied ? t('action.copied') : t('action.copy')}</button>
         {#if last}
           <button type="button" class="ghost small" disabled={agent.running} onclick={() => agent.regenerate()}><Icon name="refresh" size={15} />{t('message.regenerate')}</button>
-        {/if}
-        {#if agent.metrics[item.id]}
-          <TurnFigures summary={agent.metrics[item.id].summary} nCtx={agent.metrics[item.id].nCtx} />
         {/if}
       </div>
     {/if}
@@ -176,10 +175,34 @@
     max-width: 100%;
     min-width: 0;
   }
+  /* While the answer is written, its end carries the compute colour: the words are being made
+     here, now, by the part the sidebar's Compute meter shows busy. Gone once the answer is done. */
+  .writing :global(.md > :last-child)::after {
+    content: '';
+    display: inline-block;
+    width: 0.5em;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -0.125em;
+    border-radius: 1px;
+    background: var(--series-3);
+    box-shadow: 0 0 0 1px var(--shadow);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .writing :global(.md > :last-child)::after {
+      animation: tick 1s steps(2, jump-none) infinite;
+    }
+    @keyframes tick {
+      from {
+        opacity: 1;
+      }
+      to {
+        opacity: 0.25;
+      }
+    }
+  }
   .thinking {
     margin-bottom: var(--s3);
-    border-left: 2px solid var(--line);
-    padding-left: var(--s3);
   }
   .thinking summary {
     display: inline-flex;

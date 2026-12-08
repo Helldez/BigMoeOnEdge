@@ -155,7 +155,7 @@
                 <a class="entry" href="#/chat/{encodeURIComponent(c.id)}" onclick={onNavigate} aria-current={isOpen(c.id) ? 'page' : undefined}>
                   <span class="title">{c.title || t('conversation.untitled')}</span>
                   {#if c.state === 'running'}
-                    <span class="dot info" title={t('state.running')}></span><span class="visually-hidden">{t('state.running')}</span>
+                    <span class="writing" title={t('state.running')}></span><span class="visually-hidden">{t('state.running')}</span>
                   {:else if c.state === 'waiting'}
                     <span class="badge warn">{t('state.waiting')}</span>
                   {:else if c.state === 'error'}
@@ -190,7 +190,8 @@
 
 <style>
   /* The shell (docs/design.md, "The shell"). Everything inside reads its colours from the shell,
-     so the shared tokens are redefined for it here. */
+     so the shared tokens are redefined for it here: the shell is night in both schemes, so its
+     one filled action is the shell's own light ink, and the logo and the focus ring are too. */
   .side {
     --text: var(--on-shell);
     --muted: var(--on-shell-muted);
@@ -199,7 +200,11 @@
     --surface: var(--shell);
     --accent-tint: var(--shell-hi);
     --accent-ink: var(--on-shell);
-    --focus: var(--seal);
+    --accent-fill: var(--on-shell);
+    --accent-fill-hover: var(--on-shell-muted);
+    --on-accent: var(--shell);
+    --logo-line: var(--on-shell);
+    --focus: var(--on-shell);
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -247,14 +252,15 @@
     align-items: center;
   }
   /* New conversation is the rail's one filled action. */
+  /* One filled key in the panel, the place you are (below): New conversation is an outlined key. */
   .new {
     justify-content: flex-start;
-    background: var(--accent-fill);
-    border-color: var(--accent-edge);
-    color: var(--on-accent);
+    background: transparent;
+    border-color: var(--on-shell-muted);
+    color: var(--on-shell);
   }
   .new:hover:not(:disabled) {
-    background: var(--accent-fill-hover);
+    background: var(--shell-hi);
   }
   .search {
     display: flex;
@@ -343,6 +349,27 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* A conversation being written carries the mark the answer's end does: the compute colour. */
+  .writing {
+    flex: none;
+    width: 0.4375rem;
+    height: 0.875rem;
+    border-radius: 1px;
+    background: var(--series-3);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .writing {
+      animation: tick 1s steps(2, jump-none) infinite;
+    }
+    @keyframes tick {
+      from {
+        opacity: 1;
+      }
+      to {
+        opacity: 0.25;
+      }
+    }
+  }
   .when {
     font-size: 0.75rem;
   }
@@ -422,8 +449,8 @@
     color: var(--text);
   }
   .nav a[aria-current='page'] {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
+    background: var(--on-shell);
+    color: var(--shell);
     font-weight: 600;
   }
   @media (pointer: coarse) {

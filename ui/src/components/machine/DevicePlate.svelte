@@ -53,7 +53,9 @@
     {#if sub}<p class="sub figure">{sub}</p>{/if}
     {#if roles.length}
       <p class="roles">
-        {#each roles as r (r.text)}<span class="badge {r.tone ?? ''}">{r.text}</span>{/each}
+        <!-- A job the device does is the plate's role, not a success: the role's square and ink words;
+             only a refusal takes a state's colour. -->
+        {#each roles as r (r.text)}<span class="badge {r.tone === 'ok' ? 'job' : (r.tone ?? '')}">{r.text}</span>{/each}
       </p>
     {/if}
     {#if why}<p class="why">{why}</p>{/if}
@@ -92,7 +94,8 @@
     position: relative;
     z-index: 1;
     aspect-ratio: 16 / 10;
-    background: var(--surface-2);
+    background: var(--surface);
+    border: var(--edge) solid var(--line-strong);
     border-radius: var(--radius);
     display: grid;
     place-items: center;
@@ -111,9 +114,9 @@
     border-radius: var(--radius);
   }
   .drawn {
-    width: 72%;
-    height: 72%;
-    background: var(--muted);
+    width: 80%;
+    height: 80%;
+    background: var(--text);
     -webkit-mask: var(--pic) center / contain no-repeat;
     mask: var(--pic) center / contain no-repeat;
   }
@@ -140,8 +143,9 @@
     flex: none;
     width: 0.625rem;
     height: 0.625rem;
-    border-radius: 3px;
+    border-radius: 1px;
     background: var(--role);
+    box-shadow: 0 0 0 1px var(--shadow);
     transform: translateY(-1px);
   }
   .fig {
@@ -170,6 +174,19 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--s1);
+  }
+  .badge.job {
+    background: var(--surface-2);
+    color: var(--text);
+    border-color: transparent;
+  }
+  .badge.job::before {
+    content: '';
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 1px;
+    background: var(--role);
+    box-shadow: 0 0 0 1px var(--shadow);
   }
   .credit {
     margin: var(--s1) 0 0;

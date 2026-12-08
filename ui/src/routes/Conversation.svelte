@@ -3,12 +3,14 @@
   // and notices, the composer under them. The run belongs to the server: this screen shows it as
   // it goes and sends what the person says or decides.
   import ChipBuddy from '../components/ChipBuddy.svelte';
+  import MachineStrip from '../components/machine/MachineStrip.svelte';
   import Icon from '../components/Icon.svelte';
   import Composer from '../components/chat/Composer.svelte';
   import MessageItem from '../components/chat/MessageItem.svelte';
   import RunGroup from '../components/chat/RunGroup.svelte';
   import SystemPrompt from '../components/chat/SystemPrompt.svelte';
   import Waiting from '../components/chat/Waiting.svelte';
+  import { modelTitle } from '../lib/modelName';
   import { contextAdvice } from '../lib/context';
   import { blocks, latestFile } from '../lib/items';
   import { agent } from '../stores/agent.svelte';
@@ -38,6 +40,12 @@
   // Questions to try on an empty conversation, once a model can answer them.
   const TRIES = ['conversation.try.1', 'conversation.try.2', 'conversation.try.3'] as const;
   let canTry = $derived(!ws && !agent.sending && (agent.route !== 'local' || server.ready));
+  // Ready, with a plan that saw the machine: the welcome is this computer, wired as the Machine
+  // screen draws it, instead of a greeting any app could make.
+  let machinePlan = $derived.by(() => {
+    const p = server.plan;
+    return !ws && agent.route === 'local' && server.ready && p?.available && !p.error && p.host ? p : null;
+  });
   let title = $derived(agent.current?.title || (agent.currentId ? t('conversation.untitled') : t('conversation.new')));
 
   // Keep the newest words in view while they stream, unless the person scrolled up to read.
@@ -68,7 +76,8 @@
 
 <SystemPrompt bind:open={showSystem} />
 
-<div class="conversation">
+<!-- The conversation lies on the bench too: the mat's fine lines only, quiet behind the words. -->
+<div class="conversation mat quiet">
   <header class="head">
     <h1 title={title}>{title}</h1>
     {#if ws}<span class="badge" title={ws.path}><Icon name="folder" size={13} />{ws.name}</span>{/if}
@@ -99,10 +108,16 @@
           <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span>
         </div>
       {:else if agent.items.length === 0 && agent.decisions.length === 0}
-        <div class="welcome">
-          <ChipBuddy />
-          <h2>{t('conversation.welcome')}</h2>
-          <p class="muted">{ws ? t('conversation.welcome.folder', { name: ws.name }) : t('conversation.welcome.plain')}</p>
+        <div class="welcome" class:machine={!!machinePlan}>
+          {#if machinePlan}
+            <MachineStrip plan={machinePlan} />
+            <h2>{t('conversation.welcome.here')}</h2>
+            <p class="muted">{t('conversation.welcome.loaded', { name: modelTitle(server.info?.model?.name ?? '') })}</p>
+          {:else}
+            <ChipBuddy />
+            <h2>{t('conversation.welcome')}</h2>
+            <p class="muted">{ws ? t('conversation.welcome.folder', { name: ws.name }) : t('conversation.welcome.plain')}</p>
+          {/if}
           {#if canTry}
             <!-- The first success is one click away: a question that shows what the model does,
                  sent as it is, editable afterwards like any message. -->
@@ -244,6 +259,10 @@
     gap: var(--s2);
     margin: 10vh 0 0;
   }
+  /* With the machine drawn, the strip is the welcome's top: it starts close under the head. */
+  .welcome.machine {
+    margin-top: clamp(var(--s3), 4vh, var(--s6));
+  }
   .welcome h2 {
     margin: var(--s5) 0 0;
     font-size: clamp(1.75rem, 1.2rem + 2vw, 2.5rem);
@@ -265,7 +284,7 @@
     white-space: normal;
     font-weight: 500;
     min-height: 3rem;
-    padding: var(--s2) var(--s1);
+    padding: var(--s2) 0;
     background: transparent;
     border: none;
     border-bottom: var(--edge) solid var(--line);

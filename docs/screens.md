@@ -105,9 +105,10 @@ conversation with no folder.
   Markdown (no scripts, forms or styles from the model), code blocks highlighted with a Copy button;
   its reasoning folded above it ("Reasoning", open while it streams). Under a finished answer: Copy,
   Answer again on the last one (the last question sent again), and, on the local model, **the
-  answer's figures** from the turn's own summary as one quiet line after those actions:
-  `tg 12.4 tok/s · pp 140 tok/s` (the writing speed and the prompt-reading speed). It opens to every
-  figure in plain words with a line saying what it measures: Answer speed (against the rate the plan
+  answer's figures** from the turn's own summary. On the web UI they sit behind one closed
+  disclosure, "How it ran", with no figure showing until it is opened: then the writing speed, the
+  time split by role (storage, compute, the rest) as a row of cells, the prompt-reading speed, and
+  every figure in plain words with a line saying what it measures: Answer speed (against the rate the plan
   expected, when it predicts one), Found in memory, Waiting for disk, Reading the message, Context
   used `900 of 16,384 tokens`, Guesses kept under speculation, Stopped; then links to the plan (See the plan, on Machine) and
   to Metrics. A disclosure, never a tooltip: a finger and a keyboard reach it. The answer itself sits on
@@ -171,9 +172,9 @@ conversation with no folder.
   (`context_full`: New conversation, and the setting that raises the context from `ctx_advice`),
   something only the computer that runs the engine may do (`local_only`), a path that is not a
   folder (`not_a_folder`). The text of a message that was refused stays in the composer.
-- **The live line.** While an answer streams on the local model, under that answer, where its
-  figures will land: the live `tg`. When the answer ends its line takes over in the same place. The
-  full card is in Metrics.
+- **While an answer is written.** No figure under it on the web UI: its end carries a ticking
+  block in the compute yellow (still for a person who asked for less motion), and the sidebar's
+  meters show the machine at work. The full card is in Metrics.
 - **The head.** Over the conversation only what it adds: the folder, the mode, the system prompt
   and the preview, after the conversation's title (cut with an ellipsis when long). No line of what
   the engine is doing (the model card says it). On a phone the top bar names the conversation, since
@@ -186,7 +187,12 @@ conversation with no folder.
   "Thinking…", and while the prompt is read a thin bar in the `seal` colour that fills with the
   engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
   under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
-- **An empty conversation** reads from the left: who answers (Moe in the engine's mood, the
+- **An empty conversation** on the web UI, once a local model is ready and the plan has seen the
+  machine, opens on the machine itself: a strip of its parts on the cutting mat, drawn and wired as
+  on the Machine screen (storage, memory, every device that computes, the speed of the last answer
+  as the view's one readout; the whole strip leads to Machine), then "Everything runs on this
+  computer.", the loaded model by name and what the conversation can do, and three questions to
+  try. Otherwise, and on the phones, it reads from the left: who answers (Moe in the engine's mood, the
   model's name and the engine's state in words; with a model ready: "Private: everything stays on
   this computer."), "What shall we do?" set large, what the conversation can do (a folder, or
   none), and, once a model can answer, three questions to try as rows of a list, each sent with one
@@ -210,8 +216,8 @@ left it (a running download, then one paused, before a new pick).
    the memory (`host.text`), that a larger mixture-of-experts model streams the experts it needs
    from storage while it writes, and what the app is ("Big models run here, and nothing you write
    leaves this computer. Setting up is one download."). Then the machine's parts as tiles, each with
-   the server's picture (a photograph with its credit where one is listed, else a drawing of its
-   kind): every device the plan saw, its name as the system gives it and its memory or backend; the
+   the server's picture (a drawing of its kind, or a photograph with its credit where a row names
+   one): every device the plan saw, its name as the system gives it and its memory or backend; the
    memory, its size and what is free; the storage, its measured read rate. With no plan, one muted
    line instead (memory, processor threads, the graphics). Under the tiles, what the graphics are:
    ready, with the cards in use and nothing to install; a pack installed (restart where the app
@@ -408,10 +414,12 @@ server beside a code a UI colours by.
   (`speed_check`), or, before a measurement, the speed the plan expects in a sentence, or that none
   is known yet. Under the stage, the lanes: which device reads the prompt and which writes the
   tokens. A narrow window stacks the same parts and flows top to bottom. Each plate carries the
-  server's picture (`picture`, from `catalog/devices.json`): a photograph of the family where one
-  is listed (the credit and licence under it, linked to the source), else a drawing of its kind; the
-  storage and the memory have photographs too. Photographs are added with
-  `scripts/device-photo.py` ([server-api.md](server-api.md#get-apiplan)).
+  server's picture (`picture`, from `catalog/devices.json`): a drawing of its kind in the scheme's
+  ink, the storage and the memory too; a row may name a photograph instead, shown with its credit
+  and licence linked to the source (`scripts/device-photo.py`,
+  [server-api.md](server-api.md#get-apiplan)). The parts and their flows lie on the cutting mat
+  ([design.md](design.md#geometry)), the compute flows yellow over an ink casing, and the speed is
+  the view's one readout.
 - **The plan in detail**, three tabs under the stage:
   - **Choices.** The plan's decisions that are parameters, as table rows in the plan's order (those
     a settings form offers first, the deeper ones folded with their count), under the columns

@@ -241,6 +241,8 @@
     --text: var(--on-shell);
     --muted: var(--on-shell-muted);
     --hover: var(--shell-hi);
+    --logo-line: var(--on-shell);
+    --focus: var(--on-shell);
     border-bottom: var(--edge) solid var(--line);
     display: flex;
     align-items: center;

@@ -15,17 +15,17 @@
 @import './fonts.css';
 
 :root {
-  /* Geometry: a 4/8 px grid, soft corners (14 px, 9 px for small parts), hairlines; round ends on
-     every button and on what slides (a switch, a track), echoing the mark's round pins. */
+  /* Geometry: a 4/8 px grid, hairlines, and one corner for everything, a key's 4 px: a button, a
+     field, a box, a switch and its knob are cut the same, like the keys of an instrument. */
   --s1: 0.25rem;
   --s2: 0.5rem;
   --s3: 0.75rem;
   --s4: 1rem;
   --s5: 1.5rem;
   --s6: 2rem;
-  --radius: 14px;
-  --radius-sm: 9px;
-  --pill: 999px;
+  --radius: 4px;
+  --radius-sm: 4px;
+  --pill: 4px;
   --edge: 1px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
@@ -268,9 +268,8 @@ input[type='checkbox'].switch::after {
   left: 2px;
   width: calc(1.25rem - 4px);
   height: calc(1.25rem - 4px);
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
   transition: transform var(--fast) var(--ease);
 }
 input[type='checkbox'].switch:checked {
@@ -398,14 +397,14 @@ kbd {
   white-space: nowrap;
 }
 .badge.ok {
-  background: var(--ok-tint);
+  background: transparent;
   color: var(--ok);
-  border-color: transparent;
+  border-color: var(--line);
 }
 .badge.warn {
-  background: var(--warn-tint);
-  color: var(--warn);
-  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  border-color: var(--text);
 }
 .badge.err {
   background: var(--err-tint);
@@ -434,6 +433,32 @@ kbd {
 }
 .dot.err {
   background: var(--err);
+}
+/* Waiting and failing sit close in hue for a red-green eye: each state keeps a shape of its own,
+   a round dot for ready, a triangle for waiting, a diamond for an error, on a dot and before a
+   badge's words alike. */
+.dot.warn,
+.badge.warn::before {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.dot.err,
+.badge.err::before {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.badge.warn::before,
+.badge.err::before {
+  content: '';
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  background: currentColor;
+}
+/* Waiting on someone is an ink key with the warning's triangle: the amber stays off the face, so
+   it never reads as the compute yellow beside it. */
+.badge.warn::before {
+  background: var(--warn);
 }
 .dot.info {
   background: var(--accent);
@@ -537,17 +562,17 @@ th {
 .skeleton {
   display: block;
   border-radius: var(--radius-sm);
-  background: linear-gradient(90deg, var(--surface-2) 0%, var(--hover) 50%, var(--surface-2) 100%);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
+  /* One solid ground that breathes: no gradient anywhere in the app (docs/design.md, "Colour"). */
+  background: var(--surface-2);
+  animation: pulse 1.4s ease-in-out infinite alternate;
   min-height: 1rem;
 }
-@keyframes shimmer {
+@keyframes pulse {
   from {
-    background-position: 200% 0;
+    opacity: 1;
   }
   to {
-    background-position: -200% 0;
+    opacity: 0.45;
   }
 }
 
@@ -627,7 +652,7 @@ th {
 }
 textarea,
 input {
-  caret-color: var(--accent);
+  caret-color: var(--text);
 }
 /* No word left alone on a paragraph's last line; headings balanced over their lines. */
 p,
@@ -708,4 +733,75 @@ h3 {
 }
 .err-text {
   color: var(--err);
+}
+
+/* The cutting mat: a hairline grid (a fine line every 16 px, a firmer one every 80 px, with ruler
+   ticks along the top and the left) drawn in the line colour through masks, so the colour stays a
+   token and nothing is a gradient. Under the machine's parts it is the bench they lie on (`.mat`);
+   behind a conversation only the fine lines show, quieter (`.mat.quiet`). The element is the
+   positioned box the mat fills; what it holds sits above it. */
+.mat {
+  position: relative;
+  isolation: isolate;
+}
+.mat::before,
+.mat::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--line);
+}
+.mat::before {
+  opacity: 0.55;
+  -webkit-mask: url('/mat/minor.svg') 0 0 / 16px 16px repeat;
+  mask: url('/mat/minor.svg') 0 0 / 16px 16px repeat;
+}
+.mat::after {
+  -webkit-mask:
+    url('/mat/major.svg') 0 0 / 80px 80px repeat,
+    url('/mat/ticks-x.svg') 0 0 / 80px 10px repeat-x,
+    url('/mat/ticks-y.svg') 0 0 / 10px 80px repeat-y;
+  mask:
+    url('/mat/major.svg') 0 0 / 80px 80px repeat,
+    url('/mat/ticks-x.svg') 0 0 / 80px 10px repeat-x,
+    url('/mat/ticks-y.svg') 0 0 / 10px 80px repeat-y;
+}
+.mat.quiet::before {
+  opacity: 0.45;
+}
+.mat.quiet::after {
+  display: none;
+}
+
+/* The readout: the one measured figure a view shows large (the speed), in the dot-matrix face, at
+   reading size only. Its point is one cell of the matrix on the digits' bottom row (Readout.svelte),
+   since the face draws a point as a five-dot cross that reads as a plus. */
+.readout {
+  font-family: var(--readout);
+  font-weight: 800;
+  font-size: max(2.5rem, var(--readout-size, 4.5rem));
+  line-height: 0.9;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.readout .dp {
+  display: inline-block;
+  width: 0.085em;
+  height: 0.085em;
+  margin: 0 0.06em;
+  background: currentColor;
+}
+/* A role's key: its colour with an ink edge, so a light yellow still holds its square on paper. */
+.role-key {
+  display: inline-block;
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 1px;
+  background: var(--role, var(--line-strong));
+  box-shadow: 0 0 0 1px var(--shadow);
 }

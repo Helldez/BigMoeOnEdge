@@ -18,3 +18,6 @@ val CapsFont = FontFamily(Font(R.font.onest_medium, FontWeight(500), FontStyle.N
 
 /** Code, a path, a key, a diff. */
 val MonoFont = FontFamily(Font(R.font.jetbrains_mono_regular, FontWeight(400), FontStyle.Normal), Font(R.font.jetbrains_mono_bold, FontWeight(700), FontStyle.Normal))
+
+/** The one measured figure a view shows large (the speed): figures only, never words. */
+val ReadoutFont = FontFamily(Font(R.font.doto_extrabold, FontWeight(800), FontStyle.Normal))
