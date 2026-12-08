@@ -295,7 +295,7 @@ private enum class Role { STORAGE, MEMORY, COMPUTE }
 @Composable
 private fun roleColour(r: Role): Color = tokens.series[r.ordinal]
 
-/** The figure the screen is about: words a second, measured once the model answered, else expected. */
+/** The figure the screen is about: tokens a second, measured once the model answered, else expected. */
 @Composable
 private fun SpeedFigure(f: PlanFigures, fromLastLoad: Boolean) {
     val rate = f.measuredTokS ?: f.predictedTokS
@@ -309,7 +309,7 @@ private fun SpeedFigure(f: PlanFigures, fromLastLoad: Boolean) {
             maxLines = 1,
         )
         Text(
-            if (f.measuredTokS != null) "words a second, measured" else "words a second, expected",
+            if (f.measuredTokS != null) "tokens a second, measured" else "tokens a second, expected",
             fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp),
         )
     }
@@ -317,7 +317,7 @@ private fun SpeedFigure(f: PlanFigures, fromLastLoad: Boolean) {
         f.measuredTokS != null && f.speedCheck != null ->
             Text("${f.speedCheck.badge} ${f.speedCheck.against}", fontSize = 13.sp, color = if (f.speedCheck.ok) okColor() else warnColor())
         f.measuredTokS != null && f.predictedTokS != null ->
-            Text("${rateText(f.predictedTokS)} words a second expected under this plan", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${rateText(f.predictedTokS)} tokens a second expected under this plan", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else -> Text(if (fromLastLoad) "Measured after the first answer" else "Measured after a load", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -105,7 +105,8 @@
               <td class="model">
                 <button type="button" class="pick" onclick={() => onPick?.(r.id)} aria-pressed={r.id === focus?.id}>
                   <strong>{modelTitle(r.title)}</strong>
-                  <span class="sub figure"><span class="file">{r.title}</span> {#if r.check?.picked}<span class="nw">{r.quant}</span> {/if}<span class="nw">{formatBytes(r.bytes)}</span></span>
+                  <!-- The quantization, what it comes to a weight, and the size: the file's own name only on hover. -->
+                  <span class="sub figure" title={r.title}>{#if r.quant}<span class="nw q">{r.quant}</span>{/if}{#if r.params > 0}<span class="nw">{t('advisor.bits', { n: ((8 * r.bytes) / r.params).toFixed(1) })}</span>{/if}<span class="nw">{formatBytes(r.bytes)}</span></span>
                 </button>
               </td>
               <td class="fit">
@@ -126,7 +127,7 @@
               </td>
               <td class="num speed figure">
                 {#if r.tokS}
-                  <strong>{rateText(r.tokS)}</strong> <span class="muted">{t('machine.wordsPerSecond')}</span>
+                  <strong>{rateText(r.tokS)}</strong> <span class="muted">{t('machine.tokensPerSecond')}</span>
                 {:else if c?.state === 'done'}
                   <span class="muted small">{t('advisor.speed.unmeasured')}</span>
                 {:else if !c || c.state === 'pending'}
@@ -328,18 +329,11 @@
     font-weight: 500;
     color: var(--muted);
   }
-  /* One second line in every row: the file name gives way (ellipsis), the size never does. */
+  /* One second line in every row: quantization, bits a weight, size, each kept whole. */
   .sub {
     display: flex;
-    gap: var(--s1);
-    max-width: 16rem;
+    flex-wrap: wrap;
     min-width: 0;
-  }
-  .file {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .nw {
     flex: none;
@@ -359,6 +353,14 @@
   .speed,
   .size {
     white-space: nowrap;
+  }
+  .sub .nw + .nw::before {
+    content: '·';
+    padding: 0 0.35em;
+  }
+  .sub .q {
+    color: var(--text);
+    font-weight: 600;
   }
   .act {
     text-align: right;

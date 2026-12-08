@@ -129,7 +129,7 @@ export interface AdvisorRow {
   quant: string;
   bytes: number;
   check: CatalogCheck | null;
-  /** Words a second here, priced by the server; null before a measurement or when not priced. */
+  /** Tokens a second here, priced by the server; null before a measurement or when not priced. */
   tokS: number | null;
   params: number;
   /** ok/warn/err from the server's verdict, '' while unknown. */
@@ -180,7 +180,7 @@ export function advisorRow(entry: { id: string; title: string; quant: string; by
   return {
     id: entry.id,
     title: picked ? check.title : entry.title,
-    quant: picked ? picked.quant : entry.quant,
+    quant: picked ? picked.quant : entry.quant || check?.quant || '',
     bytes: picked ? picked.bytes : entry.bytes,
     check,
     tokS: check?.estimate?.tok_s ?? null,

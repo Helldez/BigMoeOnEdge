@@ -186,7 +186,7 @@ struct PlanView: View {
         if let rate = f.measuredTokS ?? f.expectedTokS {
             HStack(alignment: .lastTextBaseline, spacing: 10) {
                 Text(Self.number(rate)).font(.display(56)).monospacedDigit().foregroundStyle(Palette.text).lineLimit(1)
-                Text(f.measuredTokS != nil ? "words a second, measured" : "words a second, expected")
+                Text(f.measuredTokS != nil ? "tokens a second, measured" : "tokens a second, expected")
                     .font(.ui(15)).foregroundStyle(Palette.muted)
             }
             if f.measuredTokS != nil, let c = f.speedCheck {
@@ -196,7 +196,7 @@ struct PlanView: View {
                     Text(c.against).font(.ui(13)).foregroundStyle(Palette.muted)
                 }
             } else if f.measuredTokS != nil, let e = f.expectedTokS {
-                Text("\(Self.number(e)) words a second expected under this plan").font(.ui(13)).foregroundStyle(Palette.muted)
+                Text("\(Self.number(e)) tokens a second expected under this plan").font(.ui(13)).foregroundStyle(Palette.muted)
             } else {
                 Text(p.fromLastLoad ? "Measured after the first answer" : "Measured after a load")
                     .font(.ui(13)).foregroundStyle(Palette.muted)

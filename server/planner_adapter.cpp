@@ -80,7 +80,7 @@ json estimate_model(const ModelProfile & model, const HardwareProfile & hw) {
     if (s > 0) {
         o["s_per_token"] = s;
         o["tok_s"] = 1.0 / s;
-        o["text"] = "About " + decode_rate_text(1.0 / s) + " words a second here";
+        o["text"] = "About " + decode_rate_text(1.0 / s) + " tokens a second here";
     } else {
         o["text"] = "";
     }

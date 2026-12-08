@@ -275,9 +275,9 @@ your models, getting another, and where models live.
 
   | Column | What it shows |
   |---|---|
-  | Model | its name, then its quantisation and size; a discovered model is one row per repository, shown as the variant the server picked for this machine (its file, quantisation and size); a tap picks the row |
+  | Model | its name, then its quantisation, the bits each weight comes to (size over parameters) and its size, the file's name on hover; a discovered model is one row per repository, shown as the variant the server picked for this machine (its file, quantisation and size); a tap picks the row |
   | On this machine | a bar of the file against the memory it may use, the part held in memory in memory's colour and the part read from storage in storage's colour, and the server's verdict as a word: Fits whole, Streams, Reads from storage, Too large, No room on disk, Memory unknown, Not a model (Not checked where the check failed); the server's sentence on hover |
-  | Speed | the words a second the plan's rules price it at here (`estimate`), set large, once this machine has been measured; "After a first load" before (loading a model measures the machine, and the list is checked again then) |
+  | Speed | the tokens a second the plan's rules price it at here (`estimate`), set large, once this machine has been measured; "After a first load" before (loading a model measures the machine, and the list is checked again then) |
   | Parameters | its parameter count, as people say it ("35B") |
   | (action) | the row's one action: Loaded; Load; On this computer; the share downloaded while it downloads; Get, or Resume for a partial file. Get on a discovered model adds the picked variant with `POST /api/hf/add` at the commit it was found at, then downloads it |
 
@@ -296,7 +296,7 @@ your models, getting another, and where models live.
   never the UI's.
 - **Size against speed.** A panel beside the table from a laptop's width (the content 50rem wide;
   under it in a narrower window). Once speeds are
-  priced, a chart of the same rows: across, words a second here; up, parameters; both on log
+  priced, a chart of the same rows: across, tokens a second here; up, parameters; both on log
   scales, with the server's reading pace marked; a point in the colour of the part of the machine that
   carries the model (memory where it is held whole, storage where it streams, the error colour where
   it will not run), the picked one marked; a tap on a point picks its row. Before any measurement it
@@ -476,7 +476,7 @@ the app reads for a colour.
   load shows once the session opens; the one below is the previous), and the "Plan before every
   load" switch. With nothing measured, "Not measured yet." and Measure.
 - **The speed, large.** Which plan this is (the one the loaded model runs, the last one measured,
-  or from before this load), then the speed as the screen's one large figure: words a second,
+  or from before this load), then the speed as the screen's one large figure: tokens a second,
   measured once the model has answered, else expected; under it the server's comparison
   (`speed_check`) or the expected rate. Then the plan's sentence and the machine in one line.
 - **The machine as a vertical flow**, on one sheet: Storage (holds the model), a connector in

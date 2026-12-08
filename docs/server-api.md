@@ -1165,14 +1165,14 @@ through a range request), so a client never takes a URL apart to ask it.
 
 `model`, `machine` and `verdict` are those of `/api/hf/inspect`, field for field. `model` also
 carries `n_params` and `n_params_active` (as in `/api/plan`'s `model_facts`) and `size_text`, the
-two and the bits each weight takes in words ("35B parameters, 3.5B of them used for each word, 4.9
+two and the bits each weight takes in words ("35B parameters, 3.5B of them used for each token, 4.9
 bits each"). Once this machine has been measured, `estimate` is what the plan's rules make of the
 model here before a byte is downloaded: `regime`, `s_per_token`, `tok_s`, `text` ("About 17 words a
 second here") and `scope`: `machine` when the price is the whole machine's, `host` when it is the
 processor's alone because a device with memory of its own could change it (`scope_text` says so).
 A model with no routed experts (`regime` `not-moe`) has no allocation to price: its token is every
 group's per-token bytes at the host's measured rate on dense weights, the same measured facts.
-`estimate.reading_tok_s` is the reader's pace the server judges by: 8 words a second, one constant
+`estimate.reading_tok_s` is the reader's pace the server judges by: 8 tokens a second, one constant
 (`kReadingTokS`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
 property of the person reading and not of the hardware or the model. `verdict.runs_here` is true when
 the model can be downloaded and its verdict is that it fits or runs whole from its file;
@@ -1610,7 +1610,7 @@ with those keys pinned, and the answer is the plan they make: the body of `GET /
 `tried` (the values asked) and `effects`, what changes against the plan they were tried on, in
 words. Nothing is measured, nothing is stored and the settings are not touched: a UI keeps a value
 with `PUT /api/config`. Every effect is `{"code", "tone", "text"}`; `code` is `speed` (with
-`before` and `after`, words a second as each plan prices them), `memory` (what the tried plan holds
+`before` and `after`, tokens a second as each plan prices them), `memory` (what the tried plan holds
 against what is free, and any device it overfills), `quality` (a setting that changes the answers,
 the parameter table's `lossy`) or `moved` (with `moved`: `[{"knob", "label", "before", "after"}]`,
 the settings the rules took again to fit the change). `tone` (`ok`, `warn`, `err`) only picks a

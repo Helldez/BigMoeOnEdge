@@ -367,7 +367,7 @@ double bits_per_weight(uint64_t n_params, uint64_t file_bytes) {
 std::string params_text(uint64_t n_params, uint64_t n_active, uint64_t file_bytes) {
     if (n_params == 0) return "";
     std::string s = params_count_text(n_params) + " parameters";
-    if (n_active > 0 && n_active < n_params) s += ", " + params_count_text(n_active) + " of them used for each word";
+    if (n_active > 0 && n_active < n_params) s += ", " + params_count_text(n_active) + " of them used for each token";
     const double bpw = bits_per_weight(n_params, file_bytes);
     if (bpw > 0) {
         char b[48];
@@ -410,11 +410,11 @@ json plan_effects(const json & base, const json & tried, const std::vector<std::
         } else if (gain > 0) {
             e["tone"] = "ok";
             e["text"] = std::string("Answers about ") + pct + " faster than the automatic plan (" +
-                        decode_rate_text(1.0 / b) + " against " + decode_rate_text(1.0 / a) + " words a second).";
+                        decode_rate_text(1.0 / b) + " against " + decode_rate_text(1.0 / a) + " tokens a second).";
         } else {
             e["tone"] = "warn";
             e["text"] = std::string("Answers about ") + pct + " slower than the automatic plan (" +
-                        decode_rate_text(1.0 / b) + " against " + decode_rate_text(1.0 / a) + " words a second).";
+                        decode_rate_text(1.0 / b) + " against " + decode_rate_text(1.0 / a) + " tokens a second).";
         }
         out.push_back(e);
     } else if (a > 0) {

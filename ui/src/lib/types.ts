@@ -221,7 +221,7 @@ export interface ModelFacts {
   n_expert_used: number;
   n_params: number;
   n_params_active: number;
-  /** "35B parameters, 3.0B of them used for each word, 4.9 bits each". */
+  /** "35B parameters, 3.0B of them used for each token, 4.9 bits each". */
   size_text: string;
 }
 

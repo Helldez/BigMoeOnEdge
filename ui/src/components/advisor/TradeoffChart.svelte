@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Speed against size for the models that have both: across, the words a second the plan prices
+  // Speed against size for the models that have both: across, the tokens a second the plan prices
   // each at here; up, its parameters (more usually answer better). Both on log scales, since a
-  // catalog spans 4B to 400B and 0.5 to 100 words a second. The reading pace is marked: right of it
+  // catalog spans 4B to 400B and 0.5 to 100 tokens a second. The reading pace is marked: right of it
   // a model answers as fast as a person reads. The colour is the machine's role that carries it:
   // memory where the model is held whole, storage where it is read as it answers; a refusal in err.
   import { paramsShort, readingPace, type AdvisorRow } from '../../lib/machine';

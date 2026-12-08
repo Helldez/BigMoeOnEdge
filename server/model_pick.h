@@ -14,7 +14,7 @@
 
 namespace bmoe::server {
 
-// A reader's pace, in words a second: the line between a model that answers as fast as a person reads
+// A reader's pace, in tokens a second: the line between a model that answers as fast as a person reads
 // and one that keeps them waiting. It is a property of the reader, the same on every machine, never of a
 // device or a model; a model priced at it or faster is good here, wherever here is.
 constexpr double kReadingTokS = 8.0;

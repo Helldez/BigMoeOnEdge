@@ -126,7 +126,9 @@ Semantic Versioning.
   machine (it showed every row as slow). The Machine screen no longer offers Measure, Measure again
   or Apply with no model chosen (measuring needs one): it sends to Models. Another screen opens at
   its top, the size-against-speed chart stands beside the table on a laptop's window, and no empty
-  grey chart is drawn while the checks run.
+  grey chart is drawn while the checks run. Each row names its quantization and the bits a weight it
+  comes to beside its size. Speeds read in tokens a second everywhere (tok/s), the unit the engine
+  measures and the plan prices, never "words".
 - **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
   its value but the plan priced the cache it would have chosen; it now prices the budget the run
   gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says

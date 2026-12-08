@@ -522,7 +522,7 @@
   "n_expert_used": 8,
   "n_params": 34660610688,
   "n_params_active": 3454988928,
-  "size_text": "35B parameters, 3.5B of them used for each word, 4.9 bits each"
+  "size_text": "35B parameters, 3.5B of them used for each token, 4.9 bits each"
  },
  "from_last_load": true,
  "measured": {
