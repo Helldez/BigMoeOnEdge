@@ -269,7 +269,7 @@ your models, getting another, and where models live.
   first. A table fed by the catalog the server ships and, after it, the models the server
   discovered at the publishers `catalog/sources.json` names (`GET /api/discover`: fresh within six
   hours, refreshed in the background, the last answer kept offline, with no list edited by hand). Every row is checked by the server against this
-  machine before any download (`POST /api/models/inspect`, two at a time, answers kept for the
+  machine before any download (`POST /api/models/inspect`, four at a time, answers kept for the
   visit and shared with the first run); while checks run the screen says so and a row's cells wait
   as placeholders. One row per model:
 
@@ -287,7 +287,11 @@ your models, getting another, and where models live.
   model the server says will not run here sorts last in every order. A row another row that runs
   here beats at once on speed, parameters and bits each (as good on all three, better on one) is
   left out of this table, never out of Your models; rows without a priced speed or a parameter count
-  are never left out. The reading pace is the server's (`estimate.reading_tok_s`), never the UI's.
+  are never left out, and the same file offered by two publishers is one row. Of the rest, the table
+  shows the ones good here (`verdict.good_here`; before the machine is priced, the ones that run
+  here) and the rows still being checked; the others wait behind one button, "Show N more that
+  would be slow or not fit here". The reading pace is the server's (`estimate.reading_tok_s`),
+  never the UI's.
 - **Size against speed.** A panel beside the table (under it in a narrow window). Once speeds are
   priced, a chart of the same rows: across, words a second here; up, parameters; both on log
   scales, with the server's reading pace marked; a point in the colour of the part of the machine that

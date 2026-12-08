@@ -364,7 +364,7 @@
     {@const fc = advisor.checks[e.id]}
     {@const size = fc?.state === 'done' && fc.check.picked ? fc.check.picked.bytes : e.bytes}
     <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => getFound(m)} title={t('advisor.download', { size: formatBytes(size) })}>
-      {t('advisor.get')}<span class="visually-hidden"> {e.title}, {formatBytes(size)}</span>
+      {t('advisor.get')}<span class="visually-hidden"> {fc?.state === 'done' && fc.check.picked ? fc.check.picked.name : e.title}, {formatBytes(size)}</span>
     </button>
   {:else}
     <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => download(e)} title={e.partial ? resumeLabel(e.received ?? 0, e.bytes) : t('advisor.download', { size: formatBytes(e.bytes) })}>

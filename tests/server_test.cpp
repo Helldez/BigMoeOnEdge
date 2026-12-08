@@ -3342,6 +3342,18 @@ static void discover_tests() {
               "discover: a family keeps every complete model by size, no companion and no split set with shards "
               "missing");
     }
+    {
+        const std::vector<HfModel> fam =
+            family_variants({model("gpt-oss-20b-MXFP4.gguf", 500), model("eagle3-gpt-oss-20b-BF16.gguf", 50),
+                             model("gpt-oss-20b-F16.gguf", 900)},
+                            "acme/gpt-oss-20b-GGUF");
+        check(fam.size() == 2 && fam[0].name == "gpt-oss-20b-MXFP4.gguf" && fam[1].name == "gpt-oss-20b-F16.gguf",
+              "discover: a family is the files named as its repository; another model beside them is not a variant");
+        check(family_variants({model("ggml-model-f16.gguf", 500)}, "acme/models-moved").empty(),
+              "discover: a repository none of whose files bear its name offers no family");
+        check(family_variants({model("Qwen4-35B-A3B-UD-Q4_K_XL.gguf", 500)}, "acme/Qwen4-35B-A3B-GGUF").size() == 1,
+              "discover: the repository's name matches its files whatever the case and the -GGUF it carries");
+    }
 
     HfRepoHit hit;
     hit.sha = "abc";

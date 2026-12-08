@@ -45,6 +45,14 @@
     });
     return sortAdvisor(dominated === 'hide' ? hideDominated(all) : all, sort);
   });
+  // A list of models to get shows the ones good here (fit, and at a reader's pace once the machine
+  // is priced; only the fit before): the rest wait behind one button. A row not checked yet stays,
+  // so the list fills in as answers come instead of starting empty.
+  const machinePriced = $derived(rows.some((r) => r.tokS));
+  const suits = (r: (typeof rows)[number]) => !r.check || (machinePriced ? r.good : r.check.verdict?.runs_here === true);
+  let showAll = $state(false);
+  const shown = $derived(dominated === 'hide' && !showAll ? rows.filter(suits) : rows);
+  const hiddenCount = $derived(rows.length - shown.length);
   // One ruler for every row's bar: the largest model listed. A bar's length is the model's size on
   // it, cyan for what this computer holds in memory, blue for what it would read from storage.
   const ruler = $derived(Math.max(1, ...rows.map((r) => r.bytes || 0)));
@@ -83,7 +91,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each rows as r (r.id)}
+          {#each shown as r (r.id)}
             {@const e = byId.get(r.id)!}
             {@const c = advisor.checks[r.id]}
             {@const fit = c?.state === 'done' ? fitShare(c.check) : null}
@@ -127,6 +135,11 @@
           {/each}
         </tbody>
       </table>
+      {#if dominated === 'hide' && (hiddenCount > 0 || showAll)}
+        <button type="button" class="link more-rows" onclick={() => (showAll = !showAll)}>
+          {showAll ? t('advisor.showGood') : t('advisor.showAll', { n: hiddenCount })}
+        </button>
+      {/if}
     </div>
 
     {#if !compact}
@@ -486,5 +499,8 @@
     tr.sel {
       background: var(--accent-tint);
     }
+  }
+  .more-rows {
+    margin-top: var(--s2);
   }
 </style>

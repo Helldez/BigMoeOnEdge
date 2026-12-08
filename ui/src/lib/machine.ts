@@ -191,9 +191,17 @@ export function advisorRow(entry: { id: string; title: string; quant: string; by
  * The rows another row beats on every count, left out of a list of models to choose from: `r` goes
  * when a row `s` that runs here is as fast, as large and as many bits a weight, and more on one of
  * them. Only rows whose speed and size are both known are compared, so nothing is hidden before the
- * machine is measured.
+ * machine is measured. A row repeating another's file (its name, quantization and size) goes too.
  */
 export function hideDominated(rows: readonly AdvisorRow[]): AdvisorRow[] {
+  // The same file offered by two publishers is one choice: the first of them stays.
+  const seen = new Set<string>();
+  rows = rows.filter((r) => {
+    const k = `${r.title}\u0000${r.quant}\u0000${r.bytes}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   const bpw = (r: AdvisorRow) => (8 * r.bytes) / r.params;
   const known = (r: AdvisorRow) => r.tokS !== null && r.tokS > 0 && r.params > 0;
   const runs = (r: AdvisorRow) => r.check?.verdict?.runs_here === true;

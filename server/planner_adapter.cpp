@@ -67,7 +67,16 @@ json estimate_model(const ModelProfile & model, const HardwareProfile & hw) {
     for (const ComputeDevice & d : hw.devices)
         if (!d.is_cpu && d.shares_host_memory == Tri::No && d.usable != Tri::No) devices = true;
     json o = {{"regime", regime_name(p.regime)}, {"sentence", p.streaming_declined ? p.decline_reason : ""}};
-    const double s = p.allocation.seconds_per_token;
+    double s = p.allocation.seconds_per_token;
+    // A model with no routed experts has no allocation to price: the engine runs it whole, so a token
+    // reads every group's per-token demand at the host's measured rate on dense weights. The same
+    // measured facts the allocation prices with, so a dense model and a MoE are set side by side.
+    if (s <= 0 && p.regime == Regime::NotMoe && hw.host_dense_rate() > 0) {
+        uint64_t per_token = 0;
+        for (const GroupDemand & g : model.groups)
+            per_token += g.bytes_per_token;
+        if (per_token > 0) s = (double) per_token / (1024.0 * 1024.0 * 1024.0) / hw.host_dense_rate();
+    }
     if (s > 0) {
         o["s_per_token"] = s;
         o["tok_s"] = 1.0 / s;

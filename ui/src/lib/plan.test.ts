@@ -31,7 +31,7 @@ describe('appliedChanges', () => {
   });
 
   it('keeps a key the table does not have under its own name', () => {
-    expect(appliedChanges({}, { other: 2 }, table)).toEqual([{ key: 'other', label: 'other', from: '', to: '2' }]);
+    expect(appliedChanges({}, { other: 2 }, table)).toEqual([{ key: 'other', label: 'other', from: 'not set', to: '2' }]);
   });
 });
 

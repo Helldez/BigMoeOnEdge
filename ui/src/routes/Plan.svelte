@@ -39,6 +39,9 @@
       const cfg = await api.applyPlan();
       server.setConfig(cfg);
       applied = appliedChanges(before, cfg.values, server.params ?? []);
+      // Applying is using: a value the open model only takes at load reloads it now, instead of
+      // waiting on a banner in another screen.
+      if (cfg.reload_required && server.info?.model) await api.load();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -220,9 +223,6 @@
     <div class="panel" role="tabpanel" tabindex="0" id="mpanel-choices" aria-labelledby="mtab-choices" hidden={tab !== 'choices'}>
       <DecisionWizard plan={avail} />
       <p class="muted foot">{t('plan.apply')}: {t('plan.apply.help')}</p>
-      {#if server.config?.reload_required && server.ready}
-        <p class="muted foot">{t('plan.applied.reload')} <a href="#/settings">{t('nav.settings')}</a>.</p>
-      {/if}
     </div>
     <div class="panel" role="tabpanel" tabindex="0" id="mpanel-runs" aria-labelledby="mtab-runs" hidden={tab !== 'runs'}>
       <RecentRuns />

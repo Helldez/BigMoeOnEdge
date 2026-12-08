@@ -1170,6 +1170,8 @@ bits each"). Once this machine has been measured, `estimate` is what the plan's 
 model here before a byte is downloaded: `regime`, `s_per_token`, `tok_s`, `text` ("About 17 words a
 second here") and `scope`: `machine` when the price is the whole machine's, `host` when it is the
 processor's alone because a device with memory of its own could change it (`scope_text` says so).
+A model with no routed experts (`regime` `not-moe`) has no allocation to price: its token is every
+group's per-token bytes at the host's measured rate on dense weights, the same measured facts.
 `estimate.reading_tok_s` is the reader's pace the server judges by: 8 words a second, one constant
 (`kReadingTokS`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
 property of the person reading and not of the hardware or the model. `verdict.runs_here` is true when
@@ -1277,8 +1279,10 @@ embedding model say, is left out; one naming none is kept), and per publisher an
 may carry `quants`, `min_gib` and `max_gib`: they are ignored. For each publisher the server lists
 its gguf repositories (`/api/models?author=…&filter=gguf&sort=…`, with each repository's commit
 `sha`), skips gated ones, lists each repository's files at that commit, and keeps the repository as
-one family: every model of it that is complete and a model by its name (no projector), smallest
-first. Publishers are merged round-robin up to `max_entries` families. Which variant a machine is
+one family: every model of it that is complete, a model by its name (no projector) and named as the
+repository is once its quantization and the publisher's "-GGUF" are set aside (a draft head or
+another model kept beside them is not a variant; a repository none of whose files bear its name is
+skipped), smallest first. Publishers are merged round-robin up to `max_entries` families. Which variant a machine is
 offered is the family's check's to say ([`POST /api/models/inspect`](#post-apimodelsinspect)).
 
 ```json

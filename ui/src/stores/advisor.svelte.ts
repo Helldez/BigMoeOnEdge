@@ -6,7 +6,9 @@ import { api } from '../lib/api';
 import type { CheckState } from '../lib/modelCheck';
 import type { DiscoverResponse } from '../lib/types';
 
-const PARALLEL = 2;
+// Each check is a few range requests of a header: four at a time keeps a long list moving without
+// opening a request per model at once.
+const PARALLEL = 4;
 
 class AdvisorStore {
   checks = $state<Record<string, CheckState>>({});

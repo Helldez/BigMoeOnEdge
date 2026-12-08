@@ -89,7 +89,9 @@ Semantic Versioning.
   publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community) and how much of the
   site to ask, as data: repositories per publisher and their order, the list's length, the tasks
   kept; it names no quantization and no size. The server asks Hugging Face what they hold now, keeps
-  each repository as one family (every complete model in it, files pinned to the commit it was
+  each repository as one family (every complete model in it named as the repository is, its
+  quantization aside, so a draft head or another model kept beside them is not a variant and a
+  repository none of whose files bear its name offers none; files pinned to the commit it was
   listed at), and keeps the answer in memory and in the data folder
   (`discovered-models.json`): a request is answered at once from what is kept, a list older than
   six hours is refreshed in the background (a `discover` event says when), and offline the last
@@ -106,6 +108,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- **Measured on the real server, not the mock: what the redesign had left broken.** The drawings of
+  the machine's parts loaded from `assets/devices/` and were not found, so every plate was empty:
+  a drawing is now addressed from the page. Apply plan saved the plan and left the open model as it
+  was; a value the model only takes at load now reloads it, and a setting the plan clears reads
+  "not set" instead of a blank. A model with no routed experts had no speed ("Measure first" on a
+  measured machine), so it was never good here: it is now priced from the host's measured dense
+  rate. For this computer shows the models good here, with the rest behind one button, one row for
+  a file two publishers offer, and checks four at a time.
 - **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
   its value but the plan priced the cache it would have chosen; it now prices the budget the run
   gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says

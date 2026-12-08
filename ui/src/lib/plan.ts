@@ -5,6 +5,7 @@
 import { displayValue } from './coerce';
 import { commandLine } from './format';
 import { sameValue, specialLabel } from './schema';
+import { t } from './text';
 import type { Config, ParamSpec, ParamValue, PlanDecision, PlanDevice, PlanMeasured } from './types';
 
 /**
@@ -86,7 +87,8 @@ export interface AppliedChange {
 }
 
 function shown(spec: ParamSpec | undefined, v: ParamValue | undefined): string {
-  if (v === undefined) return '';
+  // An empty value is the setting cleared to its default: said in words, not as a blank.
+  if (v === undefined || v === '') return t('plan.applied.unset');
   const named = spec ? specialLabel(spec, v) : undefined;
   const choice = spec?.choices?.find((c) => c.value === String(v))?.label;
   const text = named ?? choice ?? displayValue(v);

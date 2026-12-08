@@ -113,6 +113,11 @@ describe('advisor', () => {
     ];
     expect(hideDominated(d).map((r) => r.id)).toEqual(['best', 'faster', 'tie', 'unpriced', 'refused']);
   });
+  it('keeps one row of a file two publishers offer', () => {
+    const a = { ...row('a', 'ok', 20, 1e9, true, 1e9), title: 'm-Q8_0.gguf', quant: 'Q8_0' };
+    const b = { ...a, id: 'b' };
+    expect(hideDominated([a, b]).map((r) => r.id)).toEqual(['a']);
+  });
   it('says parameter counts as people do', () => {
     expect([paramsShort(35e9), paramsShort(4.5e9), paramsShort(6e8), paramsShort(0)]).toEqual(['35B', '4.5B', '600M', '']);
   });

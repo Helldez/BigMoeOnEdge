@@ -8,7 +8,7 @@
   import { formatBytes } from '../../lib/format';
   import { heldBytes } from '../../lib/machine';
   import { rateText, speedCheck } from '../../lib/plan';
-  import { href } from '../../lib/route';
+  import { fileUrl, href } from '../../lib/route';
   import type { DevicePicture, PlanAvailable } from '../../lib/types';
   import { t } from '../../lib/text';
   import Readout from '../Readout.svelte';
@@ -60,7 +60,7 @@
 {#snippet plate(p: Part)}
   <span class="part {p.role}">
     <span class="pic"
-      >{#if p.picture?.credit}<img src={p.picture.src} alt="" loading="lazy" />{:else if p.picture}<span class="drawn" style:--pic="url('{p.picture.src}')"></span>{/if}</span
+      >{#if p.picture?.credit}<img src={p.picture.src} alt="" loading="lazy" />{:else if p.picture}<span class="drawn" style:--pic="url('{fileUrl(p.picture.src)}')"></span>{/if}</span
     >
     <span class="words">
       <span class="name"><span class="role-key" aria-hidden="true"></span><span class="nm">{p.name}</span></span>

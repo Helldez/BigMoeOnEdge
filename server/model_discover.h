@@ -62,8 +62,10 @@ bool parse_discover_sources(const json & doc,
                             std::string & error);
 
 // The family of one repository: every model of its listing that is a model by its name and complete,
-// ascending by size. Empty when it offers none.
-std::vector<HfModel> family_variants(const std::vector<HfModel> & models);
+// ascending by size. With `repo` ("account/Name-GGUF"), only the files named as the repository is,
+// quantization aside: another model kept beside them is not one of its variants. Empty when it
+// offers none.
+std::vector<HfModel> family_variants(const std::vector<HfModel> & models, const std::string & repo = "");
 
 // Whether a repository found is one to list: readable without a token, at a commit, of a task taken.
 bool discover_hit_wanted(const HfRepoHit & hit, const DiscoverRules & rules);

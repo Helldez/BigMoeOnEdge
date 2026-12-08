@@ -4,6 +4,7 @@
   // word are the server's; `role` (storage, memory, compute) only picks the colour, and `tone` the
   // badge's. A photograph keeps its credit under it; a drawing takes the ink of the words around it.
   import type { DevicePicture } from '../../lib/types';
+  import { fileUrl } from '../../lib/route';
   import { t } from '../../lib/text';
 
   let {
@@ -43,7 +44,7 @@
         <img src={picture.src} alt={picture.alt ?? name} loading="lazy" onerror={() => (broken = true)} />
       {:else}
         <!-- A drawing is an outline: drawn as a mask, so it takes the ink of the page, never its own. -->
-        <span class="drawn" role="img" aria-label={picture.alt ?? name} style:--pic="url('{picture.src}')"></span>
+        <span class="drawn" role="img" aria-label={picture.alt ?? name} style:--pic="url('{fileUrl(picture.src)}')"></span>
       {/if}
     {/if}
   </div>

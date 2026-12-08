@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -15,7 +16,7 @@ namespace bmoe::server {
 namespace {
 
 constexpr int kSourcesVersion = 1;
-constexpr int kCacheVersion = 2; // 2: a family of variants per repository
+constexpr int kCacheVersion = 3; // 2: a family of variants per repository; 3: only the files named as it
 
 bool account_name(const std::string & s) {
     return !s.empty() && s[0] != '.' && std::all_of(s.begin(), s.end(), [](char c) {
@@ -121,10 +122,55 @@ bool parse_discover_sources(const json & doc,
     return true;
 }
 
-std::vector<HfModel> family_variants(const std::vector<HfModel> & models) {
+namespace {
+
+std::string lower(std::string s) {
+    for (char & c : s)
+        c = (char) std::tolower((unsigned char) c);
+    return s;
+}
+
+// What a variant is called with its quantization, shard number, extension and folder taken off,
+// lowercased: the name every quantization of one model shares ("qwen4-35b-a3b").
+std::string variant_stem(const HfModel & m) {
+    std::string n = m.name.substr(m.name.find_last_of('/') == std::string::npos ? 0 : m.name.find_last_of('/') + 1);
+    if (!m.quant.empty()) {
+        const size_t at = n.rfind(m.quant);
+        if (at != std::string::npos) n = n.substr(0, at);
+    } else if (n.size() > 5 && lower(n.substr(n.size() - 5)) == ".gguf") {
+        n = n.substr(0, n.size() - 5);
+    }
+    while (!n.empty() && (n.back() == '-' || n.back() == '_' || n.back() == '.'))
+        n.pop_back();
+    return lower(n);
+}
+
+// A repository's own name as its files would spell the model: the part after the account, without
+// the "-GGUF" its publisher adds to say what the repository holds.
+std::string repo_stem(const std::string & repo) {
+    std::string n = lower(repo.substr(repo.find('/') == std::string::npos ? 0 : repo.find('/') + 1));
+    for (const char * tail : {"-gguf", "_gguf", ".gguf"})
+        if (n.size() > std::strlen(tail) && n.compare(n.size() - std::strlen(tail), std::string::npos, tail) == 0)
+            n.resize(n.size() - std::strlen(tail));
+    return n;
+}
+
+} // namespace
+
+std::vector<HfModel> family_variants(const std::vector<HfModel> & models, const std::string & repo) {
     std::vector<HfModel> out;
     for (const HfModel & m : models)
         if (m.role == "model" && m.complete() && m.bytes > 0) out.push_back(m);
+    // One family is one model in its quantizations: the files named as the repository is. A file
+    // named otherwise is another model kept beside it (a draft head, a converted original), and a
+    // repository none of whose files bear its name is not one model's quantizations at all.
+    if (!repo.empty()) {
+        const std::string want = repo_stem(repo);
+        std::vector<HfModel> same;
+        for (const HfModel & m : out)
+            if (variant_stem(m) == want) same.push_back(m);
+        out = std::move(same);
+    }
     std::stable_sort(out.begin(), out.end(), [](const HfModel & a, const HfModel & b) { return a.bytes < b.bytes; });
     return out;
 }
@@ -275,7 +321,7 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
                 continue;
             }
             DiscoveredModel d;
-            d.variants = family_variants(models);
+            d.variants = family_variants(models, ref.repo);
             if (d.variants.empty()) continue;
             d.publisher = p.author;
             d.repo = ref.repo;
