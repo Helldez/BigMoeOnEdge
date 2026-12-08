@@ -38,10 +38,11 @@
   } = $props();
 
   let sort = $state<AdvisorSort>('balanced');
-  // Speeds are priced from the machine's measurement: a new one (the first load measures) asks again.
+  // Speeds are priced from the machine's measurement and set right by the answers it timed: a new
+  // measurement (the first load measures) or a finished answer asks again, once this list is shown.
   $effect(() => {
     const p = server.plan;
-    advisor.measuredAs(p?.available && !p.none ? `${p.model ?? ''}` : '');
+    advisor.measuredAs(p?.available && !p.none ? `${p.model ?? ''}|${server.turnsDone}` : '');
   });
   $effect(() => advisor.want(entries.map((e) => e.id), selected || undefined));
   const rows = $derived.by(() => {
@@ -169,6 +170,11 @@
               <p class:bad={focus.tone === 'err'}>{checkSentence(focusCheck.check)}</p>
               {#if focusCheck.check.model?.size_text}<p class="muted small">{focusCheck.check.model.size_text}</p>{/if}
               {#if focusCheck.check.estimate?.scope_text}<p class="muted small">{focusCheck.check.estimate.scope_text}</p>{/if}
+              {@const est = focusCheck.check.estimate}
+              {#if est?.calibration && est.planned_tok_s}
+                <p class="muted small">{t('advisor.calibrated', { share: Math.round(100 * est.calibration), planned: rateText(est.planned_tok_s) })}</p>
+              {/if}
+              {#if est?.kept}<p class="muted small">{t('advisor.kept')}</p>{/if}
             {:else if focusCheck?.state === 'failed'}
               <p class="muted small">{t('advisor.failed')}</p>
             {/if}

@@ -207,12 +207,6 @@
     addNow++;
     queueMicrotask(() => whereEl?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   }
-  // The Hugging Face search, reached from the head of the page.
-  let hfEl: HTMLElement | undefined = $state();
-  function toSearch() {
-    hfEl?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    queueMicrotask(() => hfEl?.querySelector<HTMLInputElement>('input[type="text"]')?.focus({ preventScroll: true }));
-  }
   // The catalog row the panel beside the table speaks of: the one picked, else the loaded one.
   let pickedId = $state('');
   let rowByEntry = $derived(new Map(rows.filter((r) => r.entry).map((r) => [r.entry!.id, r])));
@@ -232,7 +226,6 @@
   <h1>{t('nav.models')}</h1>
   <div class="head-actions">
     <button type="button" onclick={addFolder}>{t('models.addFolder')}</button>
-    <button type="button" onclick={toSearch}>{t('models.searchHf')}</button>
   </div>
   <p>{t('models.lead')}</p>
 </div>
@@ -374,6 +367,18 @@
 {/snippet}
 
 {#if data}
+  {#if !empty}
+    <!-- Any model on the site, first on the page: the list below is what this computer is offered,
+         never all there is. -->
+    <section class="block search" aria-labelledby="another-title">
+      <h2 id="another-title">{t('models.another')}</h2>
+      <HuggingFace onAdded={added} />
+      <details class="more">
+        <summary>{t('models.anyLink')}</summary>
+        <UrlImport onAdded={added} />
+      </details>
+    </section>
+  {/if}
   {#if offered.length}
     <section class="block" aria-labelledby="advisor-title">
       <h2 id="advisor-title">{t('advisor.title')}</h2>
@@ -390,7 +395,7 @@
         <li><strong>{t('hf.check')}</strong>{t('models.first.check.how')}</li>
         <li><strong>{t('models.first.download')}</strong>{t('models.first.download.how')}</li>
       </ol>
-      <div class="hf-anchor" bind:this={hfEl}><HuggingFace onAdded={added} /></div>
+      <HuggingFace onAdded={added} />
       {#if suggested.length}
         <h3>{t('models.fromSuggestion')}</h3>
         <div class="suggestions">
@@ -418,8 +423,7 @@
       </details>
     </section>
   {:else}
-    <!-- The files on this computer, then finding another: the search sits below the table, reached
-         from the head of the page. -->
+    <!-- The files on this computer. -->
     <section class="block" aria-labelledby="yours-title">
     <h2 id="yours-title">{t('models.yours')}</h2>
     <ul class="rows" aria-label={t('models.yours')}>
@@ -454,14 +458,6 @@
     {/if}
     </section>
 
-    <section class="block" aria-labelledby="another-title" bind:this={hfEl}>
-      <h2 id="another-title">{t('models.another')}</h2>
-      <HuggingFace onAdded={added} />
-      <details class="more">
-        <summary>{t('models.anyLink')}</summary>
-        <UrlImport onAdded={added} />
-      </details>
-    </section>
   {/if}
 
   <details class="where" bind:open={whereOpen} bind:this={whereEl}>

@@ -259,6 +259,12 @@ export interface ModelEstimate {
   /** `host`: priced on the processor alone, on a machine with cards. */
   scope: 'host' | 'machine' | (string & {});
   scope_text?: string;
+  /** The rules' own price, before `calibration` set it right; absent when nothing was measured. */
+  planned_tok_s?: number;
+  /** Measured over predicted on this machine's runs (`tok_s` = `planned_tok_s` x this). */
+  calibration?: number;
+  /** Served from the last priced check, kept across a restart, before anything was measured again. */
+  kept?: boolean;
 }
 
 export interface PlanLane {

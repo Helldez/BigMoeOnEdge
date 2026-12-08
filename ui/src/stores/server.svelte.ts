@@ -34,6 +34,8 @@ class ServerStore {
   everConnected = $state(false);
   metrics = $state<LiveMetrics>(emptyMetrics());
   lastDone = $state<DoneSummary | null>(null);
+  /** Turns finished since this page opened: each is a measurement the model checks are priced by. */
+  turnsDone = $state(0);
   /** The stage a measurement is in, null when none runs (a `done` stage clears it). */
   planProgress = $state<PlanProgress | null>(null);
   /** The load under way: the seconds the server reported and when; a screen counts on from them. */
@@ -198,6 +200,7 @@ class ServerStore {
       case 'done':
         this.onJson<DoneSummary>(ev, isDoneSummary, (d) => {
           this.lastDone = d;
+          this.turnsDone++;
           // A finished turn is a new measurement beside the plan the model runs with.
           if (this.info?.model) this.refreshPlan();
         });
