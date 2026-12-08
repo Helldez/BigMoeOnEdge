@@ -45,6 +45,7 @@ GgufHeaderFacts probe_gguf_header(const char * model_path) {
     h.n_vocab = info.n_vocab;
     h.vocab_hash = info.vocab_hash;
     h.name = info.name;
+    h.header_bytes = info.data_offset;
     return h;
 }
 

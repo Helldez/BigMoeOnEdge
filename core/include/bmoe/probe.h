@@ -70,6 +70,7 @@ struct GgufHeaderFacts {
     int n_vocab = 0;           // the tokenizer's token count, 0 without one
     uint64_t vocab_hash = 0;   // its model and every token's text, hashed (gguf_offsets.h)
     std::string name;          // `general.name`: the base model, shared by the files of one conversion
+    uint64_t header_bytes = 0; // where the tensor data begins: the file's first bytes that are all header
     bool ok = false;
 };
 GgufHeaderFacts probe_gguf_header(const char * model_path);

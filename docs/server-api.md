@@ -1188,7 +1188,9 @@ reprice every model). Such an estimate carries `planned_tok_s` (the rules' own p
 variant a family offers is picked on it too. The factor is this machine's own, from its runs, never
 a constant. Each priced check is kept in the data folder (`model-checks.json`): after a restart,
 before anything is measured again, a model's last priced check is the answer, with `estimate.kept`
-true; a check priced again replaces it.
+true; a check priced again replaces it. Each model's header, once read, is kept in the data folder
+too (`headers/`, named by its files' URLs and sizes, only the bytes before the tensor data), so a
+model checked again, after a restart as well, is read from there and not from the network.
 `/api/hf/inspect` carries the same.
 
 For a family id the answer is the check of the variant this machine should take, with `picked`

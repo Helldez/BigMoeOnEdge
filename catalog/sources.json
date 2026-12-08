@@ -7,7 +7,7 @@
     "max_entries": 32,
     "pipeline_tags": ["text-generation", "image-text-to-text"],
     "originals_only": true,
-    "max_age_days": 365
+    "max_age_days": 182
   },
   "publishers": [
     {"author": "ggml-org"},

@@ -10,7 +10,9 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <cstdio>
 #include <fstream>
+#include <mutex>
 
 namespace fs = std::filesystem;
 
@@ -58,7 +60,82 @@ bool fetch_head(HttpFetch & net,
 
 std::atomic<unsigned> g_seq{0};
 
+std::mutex g_heads_m;
+std::string g_heads_dir;
+
+std::string heads_dir() {
+    std::lock_guard<std::mutex> lk(g_heads_m);
+    return g_heads_dir;
+}
+
+// A model's files as one name: FNV-1a over each URL and size, as 16 hex digits.
+std::string heads_key(const std::vector<RemoteFile> & files) {
+    uint64_t h = 1469598103934665603ull;
+    for (const RemoteFile & f : files)
+        for (const std::string & part : {f.url, std::to_string(f.bytes), std::string("|")})
+            for (unsigned char c : part) {
+                h ^= c;
+                h *= 1099511628211ull;
+            }
+    char buf[17];
+    std::snprintf(buf, sizeof buf, "%016llx", (unsigned long long) h);
+    return buf;
+}
+
+// The header read from files already on disk, as read_remote_header answers it.
+void parse_heads(const fs::path & first, RemoteHeader & out) {
+    const GgufHeaderFacts header = probe_gguf_header(first.u8string().c_str());
+    out.ok = header.ok;
+    out.header = header;
+    out.model = header.ok ? probe_model(first.u8string().c_str()) : ModelProfile{};
+}
+
+// Keep the fetched heads of `files` (in `dir`) under `key`: each cut where its tensor data begins, so
+// what stays is header only. Best effort: a folder that cannot be written keeps nothing.
+void keep_heads(const std::string & root,
+                const std::string & key,
+                const fs::path & dir,
+                const std::vector<RemoteFile> & files) {
+    std::error_code ec;
+    const fs::path tmp = fs::u8path(root) / (key + ".part");
+    const fs::path dst = fs::u8path(root) / key;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp, ec);
+    if (ec) return;
+    for (const RemoteFile & f : files) {
+        const fs::path src = dir / fs::u8path(f.name);
+        const uint64_t head = probe_gguf_header(src.u8string().c_str()).header_bytes;
+        const uint64_t have = file_size_or_zero(src);
+        if (head == 0 || head > have) {
+            fs::remove_all(tmp, ec);
+            return;
+        }
+        std::ifstream in(src, std::ios::binary);
+        std::ofstream out(tmp / fs::u8path(f.name), std::ios::binary | std::ios::trunc);
+        std::vector<char> buf(1 << 20);
+        for (uint64_t left = head; left > 0 && in && out;) {
+            const std::streamsize n = (std::streamsize) std::min<uint64_t>(left, buf.size());
+            in.read(buf.data(), n);
+            out.write(buf.data(), in.gcount());
+            left -= (uint64_t) in.gcount();
+            if (in.gcount() == 0) break;
+        }
+        if (!out) {
+            fs::remove_all(tmp, ec);
+            return;
+        }
+    }
+    fs::remove_all(dst, ec);
+    fs::rename(tmp, dst, ec);
+    if (ec) fs::remove_all(tmp, ec);
+}
+
 } // namespace
+
+void keep_headers_in(const std::string & dir) {
+    std::lock_guard<std::mutex> lk(g_heads_m);
+    g_heads_dir = dir;
+}
 
 bool HeaderCache::find(const std::string & key, RemoteHeader & out) const {
     std::lock_guard<std::mutex> lk(m_);
@@ -93,6 +170,19 @@ bool read_remote_header(HttpFetch & net,
         return false;
     }
     std::error_code ec;
+    // A header read before (at any start) is read again from the data folder, never the network.
+    const std::string root = heads_dir();
+    const std::string key = root.empty() ? std::string() : heads_key(files);
+    if (!key.empty()) {
+        const fs::path kept = fs::u8path(root) / key;
+        bool all = true;
+        for (const RemoteFile & f : files)
+            all = all && fs::exists(kept / fs::u8path(f.name), ec);
+        if (all) {
+            parse_heads(kept / fs::u8path(files.front().name), out);
+            if (out.ok) return true;
+        }
+    }
     const fs::path dir = fs::u8path(scratch_dir) / ("inspect-" + std::to_string(g_seq.fetch_add(1)));
     fs::create_directories(dir, ec);
     if (ec) {
@@ -126,6 +216,7 @@ bool read_remote_header(HttpFetch & net,
     out.ok = header.ok;
     out.header = header;
     out.model = header.ok ? probe_model(first.u8string().c_str()) : ModelProfile{};
+    if (header.ok && !key.empty()) keep_heads(root, key, dir, files);
     return true;
 }
 

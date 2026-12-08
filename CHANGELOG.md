@@ -93,7 +93,7 @@ Semantic Versioning.
   released by the account that made it is offered (`originals_only`: read from the base_model tags,
   the quantized repository's and its base model's own, so a fine-tune, an uncensored re-release or
   someone else's re-upload is never offered, and a new maker needs no list), how recent (`max_age_days`,
-  365: a model whose original was released longer ago is left out, read from its page's creation
+  182, half a year: a model whose original was released longer ago is left out, read from its page's creation
   date) and how much of the site to ask, as data: repositories
   per publisher and their order, the list's length, the tasks kept; it names no quantization and no
   size. One model quantized by several publishers is offered once. The server asks Hugging Face what they hold now, keeps
@@ -138,7 +138,9 @@ Semantic Versioning.
   median of measured over priced on this machine's runs (`estimate.calibration`, the same regime's
   where there are any), so the variant a family offers and what is good here follow what the machine
   does. Each priced check is kept in the data folder, so after a restart the list still has its
-  speeds before anything is measured again (`estimate.kept`)
+  speeds before anything is measured again (`estimate.kept`), and each model's header is kept there
+  once read (only the bytes before its tensor data, about 12 MB a model), so checking the list again
+  after a restart reads nothing from the network (21.8 s for six models on a Mac, then 0.4 s)
   ([server-api.md](docs/server-api.md#post-apimodelsinspect)).
 - **The Android and iOS apps choose a model the same way: "For this phone".** The Models screen
   opens on the Hugging Face search, then the list the web shows, with only what a phone needs:

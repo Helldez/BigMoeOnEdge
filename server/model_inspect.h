@@ -67,6 +67,12 @@ struct MachineNow {
 };
 MachineNow machine_now(const std::string & models_dir);
 
+// Where read_remote_header keeps each model's header once read (the data folder's `headers`): only the
+// bytes before the tensor data, a few megabytes, written once per file, so a model checked again after
+// a restart is read from here instead of the network. Files are named by their URL and size, which a
+// pinned commit keeps the same. Empty (the default) keeps nothing.
+void keep_headers_in(const std::string & dir);
+
 // The header of a model given as its files in shard order, fetched into `scratch_dir` (removed before
 // this returns) and parsed by the planner's own probes. False with the reason when a file could not be
 // fetched at all; a header that fetched and did not parse is `ok` false, not an error.

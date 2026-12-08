@@ -73,6 +73,7 @@ void fill_offsets(const gguf_context * gctx, int file_idx, GgufOffsets & out) {
 }
 
 void fill_model_info(const gguf_context * gctx, GgufModelInfo & out) {
+    out.data_offset = (uint64_t) gguf_get_data_offset(gctx);
     const int64_t arch_id = gguf_find_key(gctx, "general.architecture");
     if (arch_id >= 0 && gguf_get_kv_type(gctx, arch_id) == GGUF_TYPE_STRING) {
         out.arch = gguf_get_val_str(gctx, arch_id);
