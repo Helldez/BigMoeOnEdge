@@ -1,0 +1,650 @@
+{
+ "files": {
+  "phone|qwen36": [
+   "Q4_K_M",
+   21
+  ],
+  "phone|flashnext": [
+   null,
+   80
+  ],
+  "mac|qwen36": [
+   "Q4_K_M",
+   21
+  ],
+  "mac|flashnext": [
+   "Q2_0",
+   62
+  ],
+  "laptop|qwen36": [
+   "Q4_K_M",
+   21
+  ],
+  "laptop|flashnext": [
+   "Q2_0",
+   66
+  ],
+  "desktop|qwen36": [
+   "Q4_K_M",
+   21
+  ],
+  "desktop|flashnext": [
+   "Q2_0",
+   66
+  ],
+  "desktop|deepseek": [
+   "UD-IQ2_M",
+   91
+  ],
+  "twocards|flashnext": [
+   "Q2_0",
+   66
+  ],
+  "twocards|deepseek": [
+   "UD-IQ2_M",
+   91
+  ]
+ },
+ "rough": {
+  "k": 1.25,
+  "eg": 0.5,
+  "ec": 0.25,
+  "ed": 1.2,
+  "o": 0
+ },
+ "disks": [
+  {
+   "id": "sata",
+   "label": "SATA SSD",
+   "gbps": 0.5
+  },
+  {
+   "id": "ufs4",
+   "label": "Phone flash",
+   "gbps": 4.0
+  },
+  {
+   "id": "nvme3",
+   "label": "NVMe Gen3",
+   "gbps": 3.5
+  },
+  {
+   "id": "nvme4",
+   "label": "NVMe Gen4",
+   "gbps": 7
+  },
+  {
+   "id": "nvme5",
+   "label": "NVMe Gen5",
+   "gbps": 12
+  }
+ ],
+ "catalog": [
+  {
+   "id": "gemma-e4b",
+   "title": "Gemma-4-E4B",
+   "quant": "Q4_0",
+   "gb": 4.6,
+   "dense": 2.28,
+   "exp": 0.0,
+   "K": 0,
+   "E": 1,
+   "params": 7.5
+  },
+  {
+   "id": "gemma-26b",
+   "title": "Gemma-4-26B-A4B",
+   "quant": "Q4_0",
+   "gb": 14.6,
+   "dense": 0.97,
+   "exp": 12.85,
+   "K": 8,
+   "E": 128,
+   "params": 25.2
+  },
+  {
+   "id": "qwen36",
+   "title": "Qwen3.6-35B-A3B",
+   "quant": "Q4_K_M",
+   "gb": 20.4,
+   "dense": 1.49,
+   "exp": 18.66,
+   "K": 8,
+   "E": 256,
+   "params": 35.5
+  },
+  {
+   "id": "ornith",
+   "title": "Ornith-1.5-35B-A3B",
+   "quant": "Q4_K_M",
+   "gb": 21.7,
+   "dense": 1.59,
+   "exp": 19.84,
+   "K": 8,
+   "E": 256,
+   "params": 35.5
+  },
+  {
+   "id": "qwen4",
+   "title": "Qwen4-35B-A3B",
+   "quant": "Q4_K_M",
+   "gb": 36.0,
+   "dense": 2.13,
+   "exp": 19.51,
+   "K": 8,
+   "E": 256,
+   "params": 55.5
+  },
+  {
+   "id": "flashnext",
+   "title": "Qwen3.8-Flash-Next",
+   "quant": "Q2_K",
+   "gb": 83.1,
+   "dense": 4.22,
+   "exp": 42.56,
+   "K": 10,
+   "E": 512,
+   "params": 176.9
+  },
+  {
+   "id": "deepseek41",
+   "title": "DeepSeek-V4.1-Flash",
+   "quant": "Q2_K_S",
+   "gb": 298.0,
+   "dense": 7.65,
+   "exp": 155.56,
+   "K": 3,
+   "E": 128,
+   "params": 748.5
+  }
+ ],
+ "reading": 8,
+ "machines": [
+  {
+   "id": "phone",
+   "label": "Phone, 12 GB",
+   "parts": [
+    {
+     "id": "flash",
+     "kind": "storage",
+     "label": "Flash"
+    },
+    {
+     "id": "ram",
+     "kind": "memory",
+     "label": "Memory, 12 GB"
+    },
+    {
+     "id": "npu",
+     "kind": "npu",
+     "label": "NPU",
+     "short": "NPU"
+    },
+    {
+     "id": "gpu",
+     "kind": "gpu",
+     "label": "GPU",
+     "short": "GPU"
+    },
+    {
+     "id": "cpu",
+     "kind": "cpu",
+     "label": "Processor",
+     "short": "CPU"
+    }
+   ],
+   "hw": {
+    "ram": 12,
+    "bw": 77,
+    "vram": 0,
+    "vbw": 0,
+    "disk": "ufs4",
+    "shared": true,
+    "gpuTokens": false
+   }
+  },
+  {
+   "id": "mac",
+   "label": "Mac laptop, 16 GB",
+   "parts": [
+    {
+     "id": "ssd",
+     "kind": "storage",
+     "label": "Flash"
+    },
+    {
+     "id": "ram",
+     "kind": "memory",
+     "label": "Memory, 16 GB"
+    },
+    {
+     "id": "gpu",
+     "kind": "igpu",
+     "label": "GPU",
+     "short": "GPU"
+    },
+    {
+     "id": "cpu",
+     "kind": "cpu",
+     "label": "Processor",
+     "short": "CPU"
+    }
+   ],
+   "hw": {
+    "ram": 16,
+    "bw": 153,
+    "vram": 0,
+    "vbw": 0,
+    "disk": "nvme4",
+    "shared": true,
+    "gpuTokens": true
+   }
+  },
+  {
+   "id": "laptop",
+   "label": "Laptop, 8 GB card",
+   "parts": [
+    {
+     "id": "ssd",
+     "kind": "storage",
+     "label": "Flash"
+    },
+    {
+     "id": "ram",
+     "kind": "memory",
+     "label": "Memory, 31 GB"
+    },
+    {
+     "id": "gpu",
+     "kind": "gpu",
+     "label": "8 GB card",
+     "short": "Card"
+    },
+    {
+     "id": "cpu",
+     "kind": "cpu",
+     "label": "Processor",
+     "short": "CPU"
+    }
+   ],
+   "hw": {
+    "ram": 31,
+    "bw": 76.8,
+    "vram": 8,
+    "vbw": 448,
+    "disk": "nvme3",
+    "shared": false
+   }
+  },
+  {
+   "id": "desktop",
+   "label": "Desktop, 24 GB card",
+   "parts": [
+    {
+     "id": "ssd",
+     "kind": "storage",
+     "label": "Flash"
+    },
+    {
+     "id": "ram",
+     "kind": "memory",
+     "label": "Memory, 96 GB"
+    },
+    {
+     "id": "gpu",
+     "kind": "gpu",
+     "label": "24 GB card",
+     "short": "Card"
+    },
+    {
+     "id": "cpu",
+     "kind": "cpu",
+     "label": "Processor",
+     "short": "CPU"
+    }
+   ],
+   "hw": {
+    "ram": 96,
+    "bw": 96,
+    "vram": 24,
+    "vbw": 1008,
+    "disk": "nvme3",
+    "shared": false
+   }
+  },
+  {
+   "id": "twocards",
+   "label": "Two 16 GB cards",
+   "parts": [
+    {
+     "id": "ssd",
+     "kind": "storage",
+     "label": "Flash"
+    },
+    {
+     "id": "ram",
+     "kind": "memory",
+     "label": "Memory, 60 GB"
+    },
+    {
+     "id": "gpu1",
+     "kind": "gpu",
+     "label": "16 GB card",
+     "short": "Card 1"
+    },
+    {
+     "id": "gpu2",
+     "kind": "gpu",
+     "label": "16 GB card",
+     "short": "Card 2"
+    },
+    {
+     "id": "cpu",
+     "kind": "cpu",
+     "label": "Processor",
+     "short": "CPU"
+    }
+   ],
+   "hw": {
+    "ram": 60,
+    "bw": 89.6,
+    "vram": 32,
+    "vbw": 448,
+    "disk": "nvme3",
+    "shared": false
+   }
+  }
+ ],
+ "labels": {
+  "gpu1+gpu2": "Both cards"
+ },
+ "models": [
+  {
+   "id": "qwen36",
+   "label": "Qwen3.6-35B-A3B",
+   "shape": {
+    "gb": 21.1,
+    "dense": 1.54,
+    "exp": 19.29,
+    "K": 8,
+    "E": 256,
+    "params": 35.5
+   }
+  },
+  {
+   "id": "flashnext",
+   "label": "Qwen3.8-Flash-Next 125B",
+   "shape": {
+    "gb": 66.4,
+    "dense": 3.37,
+    "exp": 34.0,
+    "K": 10,
+    "E": 512,
+    "params": 176.9
+   }
+  },
+  {
+   "id": "deepseek",
+   "label": "DeepSeek V4 Flash 284B",
+   "shape": {
+    "gb": 90.9,
+    "dense": 6.69,
+    "exp": 83.83,
+    "K": 6,
+    "E": 256,
+    "params": 284.3
+   }
+  }
+ ],
+ "auto": {
+  "phone|qwen36": {
+   "prompt": "npu",
+   "tokens": "cpu"
+  },
+  "phone|flashnext": {
+   "prompt": "cpu",
+   "tokens": "cpu"
+  },
+  "mac|qwen36": {
+   "prompt": "gpu",
+   "tokens": "cpu"
+  },
+  "mac|flashnext": {
+   "prompt": "gpu",
+   "tokens": "gpu"
+  },
+  "laptop|qwen36": {
+   "prompt": "gpu",
+   "tokens": "gpu"
+  },
+  "laptop|flashnext": {
+   "prompt": "gpu",
+   "tokens": "gpu"
+  },
+  "desktop|qwen36": {
+   "prompt": "gpu",
+   "tokens": "gpu"
+  },
+  "desktop|flashnext": {
+   "prompt": "gpu",
+   "tokens": "gpu"
+  },
+  "desktop|deepseek": {
+   "prompt": "gpu",
+   "tokens": "gpu"
+  },
+  "twocards|flashnext": {
+   "prompt": "gpu1+gpu2",
+   "tokens": "gpu1+gpu2"
+  },
+  "twocards|deepseek": {
+   "prompt": "gpu1+gpu2",
+   "tokens": "gpu1+gpu2"
+  }
+ },
+ "cells": {
+  "phone|qwen36|npu|cpu": {
+   "kind": "measured",
+   "decode": [
+    5,
+    6
+   ],
+   "prefill": 141
+  },
+  "phone|qwen36|cpu|cpu": {
+   "kind": "measured",
+   "decode": [
+    5,
+    6
+   ],
+   "prefill": 17.6
+  },
+  "phone|flashnext|cpu|cpu": {
+   "kind": "measured",
+   "decode": [
+    2,
+    4
+   ]
+  },
+  "mac|qwen36|gpu|cpu": {
+   "kind": "measured",
+   "decode": [
+    18,
+    24
+   ],
+   "prefill": 341
+  },
+  "mac|qwen36|cpu|cpu": {
+   "kind": "measured",
+   "decode": [
+    18,
+    24
+   ],
+   "prefill": [
+    57,
+    58
+   ]
+  },
+  "mac|qwen36|gpu|gpu": {
+   "kind": "none"
+  },
+  "mac|flashnext|gpu|gpu": {
+   "kind": "measured",
+   "decode": 14
+  },
+  "mac|flashnext|gpu|cpu": {
+   "kind": "none"
+  },
+  "mac|flashnext|cpu|cpu": {
+   "kind": "none"
+  },
+  "laptop|qwen36|gpu|gpu": {
+   "kind": "measured",
+   "decode": [
+    37,
+    44
+   ],
+   "prefill": 873
+  },
+  "laptop|flashnext|gpu|gpu": {
+   "kind": "measured",
+   "decode": 16
+  },
+  "laptop|qwen36|cpu|cpu": {
+   "kind": "estimate",
+   "decode": 20,
+   "band": [
+    9,
+    31
+   ]
+  },
+  "laptop|qwen36|gpu|cpu": {
+   "kind": "estimate",
+   "decode": 20,
+   "band": [
+    9,
+    31
+   ]
+  },
+  "laptop|flashnext|cpu|cpu": {
+   "kind": "estimate",
+   "decode": 10,
+   "band": [
+    5,
+    16
+   ]
+  },
+  "laptop|flashnext|gpu|cpu": {
+   "kind": "estimate",
+   "decode": 10,
+   "band": [
+    5,
+    16
+   ]
+  },
+  "desktop|qwen36|gpu|gpu": {
+   "kind": "measured",
+   "decode": 217
+  },
+  "desktop|flashnext|gpu|gpu": {
+   "kind": "measured",
+   "decode": 70
+  },
+  "desktop|deepseek|gpu|gpu": {
+   "kind": "measured",
+   "decode": 9.3
+  },
+  "desktop|qwen36|cpu|cpu": {
+   "kind": "estimate",
+   "decode": 25,
+   "band": [
+    11,
+    39
+   ]
+  },
+  "desktop|qwen36|gpu|cpu": {
+   "kind": "estimate",
+   "decode": 25,
+   "band": [
+    11,
+    39
+   ]
+  },
+  "desktop|flashnext|cpu|cpu": {
+   "kind": "estimate",
+   "decode": 17,
+   "band": [
+    8,
+    26
+   ]
+  },
+  "desktop|flashnext|gpu|cpu": {
+   "kind": "estimate",
+   "decode": 17,
+   "band": [
+    8,
+    26
+   ]
+  },
+  "desktop|deepseek|cpu|cpu": {
+   "kind": "estimate",
+   "decode": 5,
+   "band": [
+    2,
+    8
+   ]
+  },
+  "desktop|deepseek|gpu|cpu": {
+   "kind": "estimate",
+   "decode": 5,
+   "band": [
+    2,
+    8
+   ]
+  },
+  "twocards|flashnext|gpu1+gpu2|gpu1+gpu2": {
+   "kind": "measured",
+   "decode": [
+    41,
+    48
+   ],
+   "prefill": 811
+  },
+  "twocards|deepseek|gpu1+gpu2|gpu1+gpu2": {
+   "kind": "measured",
+   "decode": 5
+  },
+  "twocards|flashnext|cpu|cpu": {
+   "kind": "estimate",
+   "decode": 16,
+   "band": [
+    7,
+    24
+   ]
+  },
+  "twocards|flashnext|gpu1|cpu": {
+   "kind": "estimate",
+   "decode": 16,
+   "band": [
+    7,
+    24
+   ]
+  },
+  "twocards|deepseek|cpu|cpu": {
+   "kind": "estimate",
+   "decode": 5,
+   "band": [
+    2,
+    7
+   ]
+  },
+  "twocards|deepseek|gpu1|cpu": {
+   "kind": "estimate",
+   "decode": 5,
+   "band": [
+    2,
+    7
+   ]
+  }
+ }
+}
