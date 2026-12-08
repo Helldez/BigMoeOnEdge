@@ -140,7 +140,9 @@ Semantic Versioning.
   does. Each priced check is kept in the data folder, so after a restart the list still has its
   speeds before anything is measured again (`estimate.kept`), and each model's header is kept there
   once read (only the bytes before its tensor data, about 12 MB a model), so checking the list again
-  after a restart reads nothing from the network (21.8 s for six models on a Mac, then 0.4 s)
+  after a restart reads nothing from the network (21.8 s for six models on a Mac, then 0.4 s). A load or an answer that reprices the list asks every model again but keeps
+  showing its last answer meanwhile, instead of turning the whole list back to "checking"; and the
+  Android bar draws the mark in the bar's own ink, so the light theme no longer shows it black on black
   ([server-api.md](docs/server-api.md#post-apimodelsinspect)).
 - **The Android and iOS apps choose a model the same way: "For this phone".** The Models screen
   opens on the Hugging Face search, then the list the web shows, with only what a phone needs:

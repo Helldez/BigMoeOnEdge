@@ -60,34 +60,43 @@ object Advisor {
         if (key == measured || key.isEmpty()) return
         val had = measured.isNotEmpty() || _checks.value.isNotEmpty()
         measured = key
-        if (had) {
-            generation++
-            queue.clear()
-            running = 0
-            _checks.value = emptyMap()
-        }
+        if (!had) return
+        // Every model is asked again, but the answers already there stay on screen meanwhile: a load
+        // or an answer reprices the list, it does not blank it.
+        generation++
+        stale.addAll(_checks.value.keys)
+        val rest = queue.filter { it !in stale }
+        queue.clear()
+        queue.addAll(stale)
+        queue.addAll(rest)
+        pump()
     }
+
+    // Answers priced before the latest measurement: asked again, shown until the new one lands.
+    private val stale = LinkedHashSet<String>()
 
     @Synchronized
     private fun pump() {
         while (running < PARALLEL && queue.isNotEmpty()) {
             val id = queue.removeFirst()
-            if (id in _checks.value) continue
-            _checks.update { it + (id to CheckState.Pending) }
+            if (id in _checks.value && id !in stale) continue
+            val again = stale.remove(id) && _checks.value[id] is CheckState.Done
+            if (!again) _checks.update { it + (id to CheckState.Pending) }
             running++
             val gen = generation
             scope.launch {
                 val answer = Engine.inspectEntry(id).fold({ CheckState.Done(it) }, { CheckState.Failed(it.message ?: "") })
-                finished(gen, id, answer)
+                // A recheck that failed keeps the answer it had; a first check says it failed.
+                finished(gen, id, if (again && answer is CheckState.Failed) null else answer)
             }
         }
     }
 
     @Synchronized
-    private fun finished(gen: Int, id: String, answer: CheckState) {
-        if (gen != generation) return
-        _checks.update { it + (id to answer) }
+    private fun finished(gen: Int, id: String, answer: CheckState?) {
         running--
+        // An answer priced before a newer measurement is dropped once the newer one asks again.
+        if (answer != null && (gen == generation || id !in stale)) _checks.update { it + (id to answer) }
         pump()
     }
 }

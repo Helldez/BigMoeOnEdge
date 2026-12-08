@@ -38,26 +38,43 @@ class AdvisorStore {
 
   private measured = '';
 
-  /** The machine's measurement the answers were priced with (empty before any): a new one forgets
-   *  them, so a list checked before the first load is asked again with its speeds. */
+  // Answers priced before the latest measurement: asked again, but shown until the new one lands.
+  private stale = new Set<string>();
+  private generation = 0;
+
+  /** The machine's measurement the answers were priced with (empty before any): a new one asks every
+   *  model again, so a list checked before the first load gets its speeds. The answers already
+   *  there stay on screen meanwhile: a load or an answer reprices the list, it does not blank it. */
   measuredAs(key: string): void {
-    // A plan missing for a moment (refreshed, a load that failed) is no new measurement: only another
-    // measurement forgets the answers, or every refresh would ask every model again, without end.
+    // A plan missing for a moment (refreshed, a load that failed) is no new measurement.
     if (key === this.measured || key === '') return;
     const had = this.measured !== '' || Object.keys(this.checks).length > 0;
     this.measured = key;
-    if (had) this.checks = {};
+    if (!had) return;
+    this.generation++;
+    for (const id of Object.keys(this.checks)) this.stale.add(id);
+    this.queue = [...this.stale, ...this.queue.filter((id) => !this.stale.has(id))];
+    this.pump();
   }
 
   private pump(): void {
     while (this.running < PARALLEL && this.queue.length) {
       const id = this.queue.shift()!;
-      if (this.checks[id]) continue;
-      this.checks[id] = { state: 'pending' };
+      if (this.checks[id] && !this.stale.has(id)) continue;
+      const again = this.stale.delete(id) && this.checks[id]?.state === 'done';
+      if (!again) this.checks[id] = { state: 'pending' };
       this.running++;
+      const asked = this.generation;
+      // An answer priced before a newer measurement is dropped if the newer one already asked again.
+      const land = (s: CheckState) => {
+        if (asked === this.generation || !this.stale.has(id)) this.checks[id] = s;
+      };
       api.inspectEntry(id).then(
-        (check) => (this.checks[id] = { state: 'done', check }),
-        (e) => (this.checks[id] = { state: 'failed', why: e instanceof Error ? e.message : String(e) }),
+        (check) => land({ state: 'done', check }),
+        (e) => {
+          // A recheck that failed keeps the answer it had; a first check says it failed.
+          if (!again) land({ state: 'failed', why: e instanceof Error ? e.message : String(e) });
+        },
       ).finally(() => {
         this.running--;
         this.pump();

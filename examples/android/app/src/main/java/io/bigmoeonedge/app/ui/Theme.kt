@@ -29,6 +29,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -215,7 +216,11 @@ val logoRes: Int @Composable get() = if (LocalPalette.current.dark) R.drawable.i
 @Composable
 fun BrandMark(wordmark: Boolean = true, colour: Color = tokens.onShell) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(logoRes), contentDescription = "BigMoeOnEdge", tint = Color.Unspecified, modifier = Modifier.size(24.dp))
+        // The mark sits on the shell, which is dark in the light theme too: its ink follows the shell's
+        // own lightness, not the theme's, or the light theme draws a black mark on a black bar.
+        val onDark = tokens.shell.luminance() < 0.5f
+        val mark = if (onDark) R.drawable.ic_logo_ink else R.drawable.ic_logo
+        Icon(painterResource(mark), contentDescription = "BigMoeOnEdge", tint = Color.Unspecified, modifier = Modifier.size(24.dp))
         if (wordmark) {
             Spacer(Modifier.width(8.dp))
             Text(Wordmark.NAME, fontFamily = DisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, letterSpacing = (-0.02).em, color = colour)
