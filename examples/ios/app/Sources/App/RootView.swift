@@ -14,7 +14,7 @@ final class Navigator: ObservableObject {
             switch self {
             case .chat: return "bubble.left.and.bubble.right"
             case .models: return "shippingbox"
-            case .plan: return "cpu"
+            case .plan: return "speedometer" // the gauge the web sidebar shows for Machine
             case .settings: return "slider.horizontal.3"
             }
         }

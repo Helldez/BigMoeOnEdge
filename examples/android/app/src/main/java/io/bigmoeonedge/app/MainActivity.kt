@@ -1,5 +1,11 @@
 package io.bigmoeonedge.app
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.SolidColor
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -78,11 +83,24 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Machine's mark: the gauge the web UI's sidebar shows for it (ui/src/components/Icon.svelte, `gauge`),
+ * drawn from the same paths with a stroke weighted to sit beside the bar's filled icons.
+ */
+private val MachineIcon: ImageVector = ImageVector.Builder("machine", 24.dp, 24.dp, 24f, 24f).apply {
+    listOf("M4 16a8 8 0 1 1 16 0", "M12 16l3.5-5", "M4 16h2", "M18 16h2").forEach {
+        addPath(
+            addPathNodes(it), fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+        )
+    }
+}.build()
+
 /** A screen and the bar item that shows it as current: Metrics has no item of its own, it sits under Settings. */
 private enum class Screen(val label: String, val icon: ImageVector?) {
     CHAT("Chat", Icons.Filled.Email),
     /** The plan, shown as the machine it runs on (docs/screens.md, "Machine"). */
-    PLAN("Machine", Icons.Filled.Build),
+    PLAN("Machine", MachineIcon),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
     SETTINGS("Settings", Icons.Filled.Settings),
     METRICS("Metrics", null),
