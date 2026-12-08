@@ -253,6 +253,8 @@ export interface ModelEstimate {
   sentence?: string;
   s_per_token?: number;
   tok_s?: number;
+  /** The reader's pace the server judges `good_here` by, the same on every machine. */
+  reading_tok_s?: number;
   text: string;
   /** `host`: priced on the processor alone, on a machine with cards. */
   scope: 'host' | 'machine' | (string & {});
@@ -479,6 +481,10 @@ export interface HfFacts {
      *  "err", or ""): what a first run shows. Absent from an older server. */
     summary?: string;
     tone?: string;
+    /** It can be downloaded and runs here; and, on top, the plan prices it at a reader's pace or
+     *  faster. The server's judgement, one pace for every machine; absent from an older server. */
+    runs_here?: boolean;
+    good_here?: boolean;
     disk: string;
     memory: string;
   };
@@ -492,6 +498,10 @@ export interface CatalogCheck extends Pick<HfFacts, 'model' | 'machine' | 'verdi
   quant: string;
   bytes: number;
   files: number;
+  /** A discovered family's check is its picked variant's: the one this machine should take, which
+   *  its download adds by `name`. `weighed` variants were priced to pick it. */
+  picked?: { id: string; name: string; quant: string; bytes: number };
+  weighed?: number;
 }
 
 /** One repository a search found (`POST /api/hf/search`). */
@@ -538,8 +548,11 @@ export interface DiscoveredModel {
   publisher: string;
   repo: string;
   revision: string;
-  /** The first file's path in the repository: the `name` `/api/hf/add` takes. */
+  /** The shown variant's first file in the repository: the `name` `/api/hf/add` takes, until the
+   *  family's check names the variant picked for this machine. */
   name: string;
+  /** Every complete model of the repository, smallest first. */
+  variants?: { id: string; name: string; quant: string; bytes: number }[];
   downloads: number;
   likes: number;
   modified: string;

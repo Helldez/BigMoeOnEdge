@@ -41,6 +41,8 @@
 #include "text_completion.h"
 #include "model_delete.h"
 #include "model_discover.h"
+#include "model_inspect.h"
+#include "model_pick.h"
 #include "model_files.h"
 #include "openai_chat.h"
 #include "openai_responses.h"
@@ -3293,25 +3295,24 @@ static void discover_tests() {
         std::ifstream in(BMOE_SOURCES_PATH, std::ios::binary);
         check(in.good(), "discover: catalog/sources.json is readable");
         check(parse_discover_sources(json::parse(in), src, warnings, err) && !src.publishers.empty() &&
-                  !src.rules.quants.empty() && warnings.empty() && src.rules.max_bytes > src.rules.min_bytes,
+                  warnings.empty(),
               "discover: the shipped sources parse cleanly: " + err);
     }
     check(!parse_discover_sources(json{{"version", 2}}, src, warnings, err), "discover: another version is refused");
-    check(!parse_discover_sources(json::parse(R"({"version":1,"rules":{"quants":["Q4_K_M"]},"publishers":[]})"), src,
-                                  warnings, err),
+    check(!parse_discover_sources(json::parse(R"({"version":1,"rules":{},"publishers":[]})"), src, warnings, err),
           "discover: no publisher is refused");
-    check(!parse_discover_sources(json::parse(R"({"version":1,"publishers":[{"author":"a"}]})"), src, warnings, err),
-          "discover: no quantization to take is refused");
     warnings.clear();
+    check(parse_discover_sources(json::parse(R"({"version":1,"publishers":[{"author":"a"}]})"), src, warnings, err) &&
+              warnings.empty(),
+          "discover: sources need no choice of model, only publishers");
     check(parse_discover_sources(json::parse(R"({"version":1,
             "rules":{"quants":["q4_k_m"],"repos_per_publisher":999,"sort":"down&loads","min_gib":1.5},
             "publishers":[{"author":"good"},{"author":"../bad"},{"author":"good"},{"author":"two","repos":3,"sort":"likes"}]})"),
                                  src, warnings, err) &&
               src.publishers.size() == 2 && src.publishers[1].repos == 3 && src.publishers[1].sort == "likes" &&
-              src.rules.repos_per_publisher == 8 && src.rules.sort == "downloads" &&
-              src.rules.min_bytes == (uint64_t) (1.5 * (1ull << 30)) && warnings.size() == 3,
+              src.rules.repos_per_publisher == 8 && src.rules.sort == "downloads" && warnings.size() == 3,
           "discover: a bad author, a duplicate, a count out of bounds and a sort that is not a field name are "
-          "dropped with warnings, the rest kept");
+          "dropped with warnings, the rest kept, and the old choices of quantization and size ignored");
 
     check(hf_author_url("https://huggingface.co", "ggml-org", "downloads", 8) ==
               "https://huggingface.co/api/models?author=ggml-org&filter=gguf&sort=downloads&direction=-1&limit=8"
@@ -3319,11 +3320,8 @@ static void discover_tests() {
               "&expand%5B%5D=sha&expand%5B%5D=pipeline_tag",
           "discover: a publisher's listing URL asks for the commit and the task with the other fields");
 
-    // Which model of a repository the rules take.
+    // A repository is one family: every complete model of it, ascending by size.
     DiscoverRules rules;
-    rules.quants = {"Q4_K_M", "UD-Q4_K_XL", "Q8_0"};
-    rules.min_bytes = 100;
-    rules.max_bytes = 10000;
     const auto model = [](const std::string & name, uint64_t bytes, int count = 1, int have = 1) {
         HfModel m;
         m.name = name;
@@ -3335,22 +3333,15 @@ static void discover_tests() {
         m.role = file_role_name(file_role_hint(name));
         return m;
     };
-    HfModel picked;
-    check(pick_discovered({model("x-Q8_0.gguf", 500), model("x-UD-Q4_K_XL.gguf", 400), model("x-Q2_K.gguf", 200)},
-                          rules, picked) &&
-              picked.name == "x-UD-Q4_K_XL.gguf",
-          "discover: the first preferred quantization the repository has is taken");
-    check(
-        pick_discovered({model("x-Q4_K_M-00001-of-00002.gguf", 600, 2, 1), model("x-Q8_0.gguf", 500)}, rules, picked) &&
-            picked.name == "x-Q8_0.gguf",
-        "discover: a split set with shards missing is passed over");
-    check(pick_discovered({model("x-Q4_K_M.gguf", 50000), model("x-Q8_0.gguf", 5000)}, rules, picked) &&
-              picked.name == "x-Q8_0.gguf",
-          "discover: a model past the size bound is passed over");
-    check(!pick_discovered({model("mmproj-x-Q8_0.gguf", 500), model("x-Q2_K.gguf", 500)}, rules, picked),
-          "discover: a companion file or a quantization the rules do not take gives nothing");
-    rules.quants = {"q8_0"};
-    check(pick_discovered({model("x-Q8_0.gguf", 500)}, rules, picked), "discover: quantizations compare without case");
+    {
+        const std::vector<HfModel> fam =
+            family_variants({model("x-Q8_0.gguf", 500), model("mmproj-x-F16.gguf", 50), model("x-Q2_K.gguf", 200),
+                             model("x-Q4_K_M-00001-of-00002.gguf", 600, 2, 1), model("x-IQ4_XS.gguf", 300)});
+        check(fam.size() == 3 && fam[0].name == "x-Q2_K.gguf" && fam[1].name == "x-IQ4_XS.gguf" &&
+                  fam[2].name == "x-Q8_0.gguf",
+              "discover: a family keeps every complete model by size, no companion and no split set with shards "
+              "missing");
+    }
 
     HfRepoHit hit;
     hit.sha = "abc";
@@ -3408,40 +3399,43 @@ static void discover_tests() {
         R"([{"type":"file","path":"Small-Q4_K_M.gguf","size":300},{"type":"file","path":"README.md","size":1}])";
     DiscoverSources s2;
     s2.rules.repos_per_publisher = 4;
-    s2.rules.quants = {"Q4_K_M", "Q8_0"};
     s2.rules.pipeline_tags = {"text-generation"};
     s2.publishers = {{"alpha", 0, ""}, {"beta", 0, "likes"}, {"gamma", 0, ""}};
     std::atomic<bool> stop{false};
     std::vector<std::string> errors;
     std::vector<DiscoveredModel> found = discover_models(hub, ep, s2, stop, errors);
     check(found.size() == 2 && found[0].repo == "alpha/Big-MoE-GGUF" && found[1].repo == "beta/Small-GGUF" &&
-              found[0].revision == sha_a && found[0].model.name == "Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf" &&
-              found[0].model.bytes == 2000 && found[0].downloads == 900 && found[0].publisher == "alpha",
-          "discover: each wanted repository gives the model the rules take, at the commit it was listed at");
+              found[0].revision == sha_a && found[0].variants.size() == 2 &&
+              found[0].variants[0].name == "Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf" &&
+              found[0].variants[0].bytes == 2000 && found[0].variants[1].name == "Big-MoE-Q8_0.gguf" &&
+              found[0].downloads == 900 && found[0].publisher == "alpha",
+          "discover: each wanted repository gives its family, every variant, at the commit it was listed at");
     check(errors.size() == 2 && hub.gets == 6,
           "discover: a repository and a publisher that could not be read are named, the embedding and gated "
           "repositories never listed");
-    const CatalogEntry de = discovered_entry(ep, found[0]);
+    const CatalogEntry de = discovered_entry(ep, found[0], found[0].variants[0]);
     check(de.id == "hf:alpha/Big-MoE-GGUF/Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf" && de.files.size() == 2 &&
               de.files[0].url == ep + "/alpha/Big-MoE-GGUF/resolve/" + sha_a +
                                      "/Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf?download=true" &&
               de.files[0].sha256.size() == 64 && de.quant == "Q4_K_M",
           "discover: the entry has the id /api/hf/add gives it, and its files are pinned to the commit");
     const json dj = discovered_json(ep, found[0]);
-    check(dj["id"] == de.id && dj["bytes"] == 2000 && dj["revision"] == sha_a && dj["files"].size() == 2 &&
-              dj["publisher"] == "alpha",
-          "discover: the answer's object carries the entry and where it came from");
+    check(dj["id"] == "hf:alpha/Big-MoE-GGUF" && dj["bytes"] == 2000 && dj["revision"] == sha_a &&
+              dj["files"].size() == 2 && dj["publisher"] == "alpha" && dj["variants"].size() == 2 &&
+              dj["variants"][0]["id"] == de.id && dj["variants"][1]["quant"] == "Q8_0",
+          "discover: the answer's object is the family, its shown variant's entry, every variant and where it "
+          "came from");
     s2.rules.max_entries = 1;
     found = discover_models(hub, ep, s2, stop, errors);
     check(found.size() == 1 && found[0].publisher == "alpha", "discover: the list is capped at max_entries");
 
     DiscoveredModel back;
-    check(discovered_from_record(discovered_record(found[0]), back) && back.model.name == found[0].model.name &&
-              back.model.bytes == 2000 && back.model.files.size() == 2 && back.revision == sha_a &&
-              back.model.quant == "Q4_K_M",
-          "discover: a kept record reads back as the model it was");
+    check(discovered_from_record(discovered_record(found[0]), back) && back.variants.size() == 2 &&
+              back.variants[0].name == found[0].variants[0].name && back.variants[0].bytes == 2000 &&
+              back.variants[0].files.size() == 2 && back.revision == sha_a && back.variants[0].quant == "Q4_K_M",
+          "discover: a kept record reads back as the family it was");
     json bad = discovered_record(found[0]);
-    bad["files"][0]["path"] = "../../etc/x.gguf";
+    bad["variants"][0]["files"][0]["path"] = "../../etc/x.gguf";
     check(!discovered_from_record(bad, back), "discover: a kept record whose path climbs out is refused");
 
     // The kept list: answered from memory, refreshed when stale, kept on disk across starts.
@@ -3459,7 +3453,10 @@ static void discover_tests() {
               "discover: a refresh is the answer, fresh");
         CatalogEntry e;
         check(d.entry(de.id, e) && e.files.size() == 2 && !d.entry("hf:nope/x.gguf", e),
-              "discover: a discovered model's entry is found by its id, for the header check");
+              "discover: a discovered variant's entry is found by its id, for the header check");
+        DiscoveredModel f;
+        check(d.family("hf:alpha/Big-MoE-GGUF", f) && f.variants.size() == 2 && !d.family(de.id, f),
+              "discover: a family is found by its own id, which is no variant's");
     }
     check(fs::exists(cache), "discover: the answer is kept in the data folder");
     FakeHub offline;
@@ -3492,6 +3489,83 @@ static void discover_tests() {
     }
     std::error_code ec;
     fs::remove(cache, ec);
+}
+
+// Which variant of a family is offered here (model_pick.h): the rule over the checks alone, and the
+// profile a variant is priced on before its own header is read.
+static void model_pick_tests() {
+    const auto vc = [](uint64_t bytes, bool runs, bool priced = false, double tok_s = 0) {
+        VariantCheck c;
+        c.bytes = bytes;
+        c.runs = runs;
+        c.priced = priced;
+        c.tok_s = tok_s;
+        return c;
+    };
+    check(kReadingTokS == 8.0, "pick: the reader's pace is one constant");
+    check(pick_variant({vc(1, true, true, 30), vc(2, true, true, 12), vc(3, true, true, 6), vc(4, false)}) == 1,
+          "pick: the largest variant at a reader's pace is taken");
+    check(pick_variant({vc(1, true, true, 5), vc(2, true, true, 3), vc(3, false)}) == 0,
+          "pick: none at a reader's pace, the fastest that runs is taken");
+    check(pick_variant({vc(1, true), vc(2, true), vc(3, false)}) == 1,
+          "pick: a machine not measured yet takes the largest that runs and fits the disk");
+    check(pick_variant({vc(1, false), vc(2, false)}) == -1, "pick: nothing that runs, nothing is picked");
+    check(pick_variant({}) == -1, "pick: an empty family picks nothing");
+
+    // The estimates say the largest is good; its own header says it is not: the pick steps down, and the
+    // next is confirmed in turn.
+    std::vector<VariantCheck> est = {vc(1, true, true, 20), vc(2, true, true, 10), vc(3, true, true, 9)};
+    std::vector<size_t> asked;
+    int confirmed = 0;
+    bool failed = false;
+    int i = pick_confirmed(
+        est,
+        [&](size_t k, VariantCheck & c) {
+            asked.push_back(k);
+            if (k == 2) c.tok_s = 7;
+            if (k == 1) c.runs = false;
+            return true;
+        },
+        confirmed, failed);
+    check(i == 0 && !failed && confirmed == 3 && asked == std::vector<size_t>{2, 1, 0},
+          "pick: a confirmation that fails the rule steps to the next smaller and confirms it");
+    asked.clear();
+    i = pick_confirmed(
+        est,
+        [&](size_t k, VariantCheck &) {
+            asked.push_back(k);
+            return true;
+        },
+        confirmed, failed);
+    check(i == 2 && confirmed == 1 && asked.size() == 1, "pick: a confirmed pick ends with one header read");
+    i = pick_confirmed(est, [](size_t, VariantCheck &) { return false; }, confirmed, failed);
+    check(i == -1 && failed, "pick: a header that cannot be read is an error, not a pick");
+    int calls = 0;
+    i = pick_confirmed(
+        {vc(1, true, true, 9), vc(2, true, true, 9), vc(3, true, true, 9), vc(4, true, true, 9)},
+        [&](size_t, VariantCheck & c) {
+            ++calls;
+            c.runs = false;
+            return true;
+        },
+        confirmed, failed);
+    check(i == -1 && calls == 4, "pick: the confirmations are bounded by the family's size");
+
+    ModelProfile m;
+    m.ok = true;
+    m.file_bytes = 1000;
+    m.dense_bytes = 200;
+    m.expert_bytes = 800;
+    m.token_cycle_bytes = 100;
+    m.n_params = 42;
+    m.layer_dense_bytes = {10, 20};
+    m.groups[0].bytes = 400;
+    m.groups[0].bytes_per_token = 40;
+    const ModelProfile h = scaled_profile(m, 0.5);
+    check(h.file_bytes == 500 && h.dense_bytes == 100 && h.expert_bytes == 400 && h.token_cycle_bytes == 50 &&
+              h.layer_dense_bytes[1] == 10 && h.groups[0].bytes == 200 && h.groups[0].bytes_per_token == 20 &&
+              h.n_params == 42,
+          "pick: a variant's profile is the header's bytes scaled to its size, its parameters kept");
 }
 
 static void device_picture_tests() {
@@ -3592,6 +3666,7 @@ int main() {
     model_files_tests();
     hf_tests();
     discover_tests();
+    model_pick_tests();
     device_picture_tests();
     plan_effect_tests();
     plan_view_tests();

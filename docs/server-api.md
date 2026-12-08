@@ -1148,8 +1148,8 @@ it names a folder the server writes to.
 
 ### `POST /api/models/inspect`
 
-Body `{"id": "<catalog id>"}`, or the id of a model [`GET /api/discover`](#get-apidiscover) found
-(the id it will have once added). What a catalog entry is on this machine before a byte of it is
+Body `{"id": "<catalog id>"}`, the id of a family [`GET /api/discover`](#get-apidiscover) found
+(`hf:<repo>`), or of one of its `variants` (the id it will have once added). What a catalog entry is on this machine before a byte of it is
 downloaded: the check [`POST /api/hf/inspect`](#post-apihfinspect) makes of a repository's model,
 asked by the entry's id and read from the entry's own files (the first tens of megabytes of each,
 through a range request), so a client never takes a URL apart to ask it.
@@ -1160,7 +1160,7 @@ through a range request), so a client never takes a URL apart to ask it.
  "verdict": {"downloadable": true, "mode": "streams", "fit": "fits",
              "headline": "Fits here: the experts stream from flash",
              "summary": "Runs here. It is larger than the memory free now, so it reads the parts it needs from storage as it answers.",
-             "tone": "ok", "disk": "...", "memory": "..."}}
+             "tone": "ok", "runs_here": true, "good_here": true, "disk": "...", "memory": "..."}}
 ```
 
 `model`, `machine` and `verdict` are those of `/api/hf/inspect`, field for field. `model` also
@@ -1170,7 +1170,25 @@ bits each"). Once this machine has been measured, `estimate` is what the plan's 
 model here before a byte is downloaded: `regime`, `s_per_token`, `tok_s`, `text` ("About 17 words a
 second here") and `scope`: `machine` when the price is the whole machine's, `host` when it is the
 processor's alone because a device with memory of its own could change it (`scope_text` says so).
-`/api/hf/inspect` carries the same. The first run of
+`estimate.reading_tok_s` is the reader's pace the server judges by: 8 words a second, one constant
+(`kReadingTokS`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
+property of the person reading and not of the hardware or the model. `verdict.runs_here` is true when
+the model can be downloaded and its verdict is that it fits or runs whole from its file;
+`verdict.good_here` when, on top, the estimate is at that pace or faster (false before any
+measurement). A client orders and filters by these and keeps no threshold of its own.
+`/api/hf/inspect` carries the same.
+
+For a family id the answer is the check of the variant this machine should take, with `picked`
+(`id`, `name`, `quant`, `bytes`: the entry to add and download), `weighed` (the variants priced) and
+`headers_read`. The pick reads one header, the median-size variant's, scales its byte figures to each
+variant's size (its parameter count kept: a quantization changes the bytes, not the weights) and
+runs the same verdict and estimate on each. It takes the largest variant that is good here; where
+none is, the fastest that runs; where nothing is priced yet (no measured machine), the largest that
+runs and fits the disk. The picked variant is then confirmed on its own header; if that check moves
+it out of the pick, the rule answers again on what is now known, and the next is confirmed in turn,
+at most once per variant. No quantization, vendor, architecture or device is named in the rule.
+Headers are kept in memory per file at its commit, so a family is read once per run of the server.
+Where nothing runs here, the answer is the smallest variant's own check, which says why. The first run of
 every front-end asks this when a model is picked, the suggested one included, and shows
 `verdict.summary` in the colour of `verdict.tone`, with Download held while the answer is on its way
 and where `downloadable` is false. No token goes with the request, whatever the entry: an entry
@@ -1252,25 +1270,30 @@ words it).
 
 Models offered beyond the shipped catalog, with nobody editing a list. `catalog/sources.json`
 (beside `models.json`, or `--sources PATH`) names the publishers trusted for gguf and the rules
-that pick from them, as data: `rules.sort` (a field the site sorts by), `repos_per_publisher`,
-`max_entries`, `min_gib` / `max_gib`, `quants` (taken in that order of preference) and
-`pipeline_tags` (a repository naming another task, an embedding model say, is left out; one naming
-none is kept), and per publisher an optional `repos` and `sort`. For each publisher the server lists
+how much of the site to ask, as data: `rules.sort` (a field the site sorts by),
+`repos_per_publisher`, `max_entries` and `pipeline_tags` (a repository naming another task, an
+embedding model say, is left out; one naming none is kept), and per publisher an optional `repos` and
+`sort`. These bound the requests and the list; none of them chooses a model. A file of an older form
+may carry `quants`, `min_gib` and `max_gib`: they are ignored. For each publisher the server lists
 its gguf repositories (`/api/models?author=…&filter=gguf&sort=…`, with each repository's commit
-`sha`), skips gated ones, lists each repository's files at that commit, and takes the first
-quantization of `quants` it has as a complete model within the size window; publishers are merged
-round-robin up to `max_entries`.
+`sha`), skips gated ones, lists each repository's files at that commit, and keeps the repository as
+one family: every model of it that is complete and a model by its name (no projector), smallest
+first. Publishers are merged round-robin up to `max_entries` families. Which variant a machine is
+offered is the family's check's to say ([`POST /api/models/inspect`](#post-apimodelsinspect)).
 
 ```json
 {"configured": true, "fetched_at": 1796680372, "stale": false, "refreshing": false, "error": "",
  "ttl_s": 21600,
- "models": [{"id": "hf:ggml-org/gpt-oss-20b-GGUF/gpt-oss-20b-MXFP4.gguf", "title": "gpt-oss-20b-MXFP4",
+ "models": [{"id": "hf:ggml-org/gpt-oss-20b-GGUF", "title": "gpt-oss-20b-MXFP4",
              "quant": "MXFP4", "bytes": 12109566624, "blurb": "Found on Hugging Face: ggml-org/gpt-oss-20b-GGUF",
              "files": [{"name": "gpt-oss-20b-MXFP4.gguf",
                         "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/<sha>/gpt-oss-20b-MXFP4.gguf?download=true",
                         "bytes": 12109566624, "sha256": "…"}],
              "publisher": "ggml-org", "repo": "ggml-org/gpt-oss-20b-GGUF", "revision": "<sha>",
-             "name": "gpt-oss-20b-MXFP4.gguf", "downloads": 0, "likes": 0,
+             "name": "gpt-oss-20b-MXFP4.gguf",
+             "variants": [{"id": "hf:ggml-org/gpt-oss-20b-GGUF/gpt-oss-20b-MXFP4.gguf", "name": "gpt-oss-20b-MXFP4.gguf",
+                           "quant": "MXFP4", "bytes": 12109566624}],
+             "downloads": 0, "likes": 0,
              "modified": "…", "pipeline_tag": "text-generation"}]}
 ```
 
@@ -1281,14 +1304,17 @@ so; when it ends a `discover` event goes out on [`/api/events`](#get-apievents) 
 has the new list. A refresh that finds nothing (no network) keeps the last answer, says why in
 `error`, and is not tried again for ten minutes. An answer kept for other sources is shown as
 `stale` and refreshed at once. `configured` is false when no sources file was read: nothing is
-discovered, and `models` is empty. A model the catalog already lists (by id, or by its first file's
-name) is left out.
+discovered, and `models` is empty. A family the catalog already lists a variant of (by id, or by its
+first file's name) is left out. The cached record has its own version (2: variants per repository);
+a record of another version is dropped and the list asked again.
 
-What a model is (MoE or dense, whether it streams, whether it fits here, its speed) is not read from
-its name: ask [`POST /api/models/inspect`](#post-apimodelsinspect) with its `id`, the same header
-check a catalog entry gets (the web UI's advisor store asks two at a time). To add one, `POST
-/api/hf/add` with `{"repo": "<repo>/tree/<revision>", "name": "<name>"}`: the entry is pinned to the
-commit the model was found at, and the download is then the catalog's, by id.
+`title`, `quant`, `bytes`, `name` and `files` are the shown variant's, the median one, until the
+family is checked. What a model is (MoE or dense, whether it streams, whether it fits here, its
+speed) and which variant suits this machine are not read from names: ask
+[`POST /api/models/inspect`](#post-apimodelsinspect) with the family's `id` (the web UI's advisor
+store asks two at a time). To add the picked variant, `POST /api/hf/add` with
+`{"repo": "<repo>/tree/<revision>", "name": "<picked.name>"}`: the entry is pinned to the commit the
+family was found at, and the download is then the catalog's, by `picked.id`.
 
 ### `POST /api/hf/search`
 

@@ -275,19 +275,22 @@ your models, getting another, and where models live.
 
   | Column | What it shows |
   |---|---|
-  | Model | its name, then its quantisation and size; a tap picks the row |
+  | Model | its name, then its quantisation and size; a discovered model is one row per repository, shown as the variant the server picked for this machine (its file, quantisation and size); a tap picks the row |
   | On this machine | a bar of the file against the memory it may use, the part held in memory in memory's colour and the part read from storage in storage's colour, and the server's verdict as a word: Fits whole, Streams, Reads from storage, Too large, No room on disk, Memory unknown, Not a model (Not checked where the check failed); the server's sentence on hover |
   | Speed | the words a second the plan's rules price it at here (`estimate`), set large, once this machine has been measured; "Measure first" before |
   | Parameters | its parameter count, as people say it ("35B") |
-  | (action) | the row's one action: Loaded; Load; On this computer; the share downloaded while it downloads; Get, or Resume for a partial file. Get on a discovered model adds it with `POST /api/hf/add` at the commit it was found at, then downloads it |
+  | (action) | the row's one action: Loaded; Load; On this computer; the share downloaded while it downloads; Get, or Resume for a partial file. Get on a discovered model adds the picked variant with `POST /api/hf/add` at the commit it was found at, then downloads it |
 
   Three orders, a segmented control over the table: Balanced (what runs here first; among those,
-  the ones at reading pace or faster, the largest first; then the rest by speed), Best answers (the
-  largest first: more parameters, then more bits each) and Fastest. A model the server says will
-  not run here sorts last in every order.
+  the ones the server calls good here, `verdict.good_here`, the largest first; then the rest by
+  speed), Best answers (the largest first: more parameters, then more bits each) and Fastest. A
+  model the server says will not run here sorts last in every order. A row another row that runs
+  here beats at once on speed, parameters and bits each (as good on all three, better on one) is
+  left out of this table, never out of Your models; rows without a priced speed or a parameter count
+  are never left out. The reading pace is the server's (`estimate.reading_tok_s`), never the UI's.
 - **Size against speed.** A panel beside the table (under it in a narrow window). Once speeds are
   priced, a chart of the same rows: across, words a second here; up, parameters; both on log
-  scales, with the reading pace marked; a point in the colour of the part of the machine that
+  scales, with the server's reading pace marked; a point in the colour of the part of the machine that
   carries the model (memory where it is held whole, storage where it streams, the error colour where
   it will not run), the picked one marked; a tap on a point picks its row. Before any measurement it
   says that speeds appear once this machine has been measured (load any model once, or measure on

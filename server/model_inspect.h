@@ -9,8 +9,12 @@
 #include "model_library.h"
 
 #include "bmoe/model_profile.h"
+#include "bmoe/probe.h"
 
+#include <cstddef>
 #include <functional>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -35,6 +39,53 @@ struct RemoteFile {
     std::string url;
     uint64_t bytes = 0;
 };
+
+// What a model's header says, read once: whether it parsed, its facts, and the planner's profile of it.
+struct RemoteHeader {
+    bool ok = false;
+    GgufHeaderFacts header;
+    ModelProfile model;
+};
+
+// Headers already read, by the first file's URL (which names the repository, the commit and the file):
+// a file at a commit never changes, so it is read once per run of the server.
+class HeaderCache {
+public:
+    bool find(const std::string & key, RemoteHeader & out) const;
+    void put(const std::string & key, const RemoteHeader & h);
+
+private:
+    mutable std::mutex m_;
+    std::map<std::string, RemoteHeader> entries_;
+};
+
+// This machine now, as a check sets a model against it: what the process may hold, and the disk the
+// download would land on.
+struct MachineNow {
+    HardwareProfile hw;
+    uint64_t disk_free = 0;
+};
+MachineNow machine_now(const std::string & models_dir);
+
+// The header of a model given as its files in shard order, fetched into `scratch_dir` (removed before
+// this returns) and parsed by the planner's own probes. False with the reason when a file could not be
+// fetched at all; a header that fetched and did not parse is `ok` false, not an error.
+bool read_remote_header(HttpFetch & net,
+                        const std::vector<RemoteFile> & files,
+                        const std::string & token,
+                        const std::string & scratch_dir,
+                        RemoteHeader & out,
+                        std::string & error);
+
+// A model's check from its header: `model`, `machine`, `verdict` (with `runs_here` and `good_here`,
+// model_pick.h) and, priced where the machine is measured, `estimate`, written into `out`.
+void judge_remote_files(const RemoteHeader & h,
+                        const std::vector<RemoteFile> & files,
+                        const std::string & models_dir,
+                        const LoadedSession & loaded,
+                        const MachineNow & machine,
+                        json & out,
+                        const ModelEstimate & estimate = {});
 
 // The check itself, of a model given as its files in shard order, wherever they are kept: `model`
 // (what the header says it is), `machine` (what this process may hold, free disk in `models_dir`,
@@ -81,5 +132,23 @@ bool inspect_remote_model(HttpFetch & net,
                           json & out,
                           std::string & error,
                           const ModelEstimate & estimate = {});
+
+// A family of one repository (its variants ascending by size, at `ref`'s commit), checked as one model:
+// one header read (the median variant's), each variant priced on it scaled to its size, the rule's pick
+// (model_pick.h) confirmed on its own header. `out` is the picked variant's check as
+// inspect_remote_model writes it, with `picked` (its catalog id, name, quant and size), `weighed` (the
+// variants priced) and `headers_read`; `family_id` is the id the answer carries.
+bool inspect_family(HttpFetch & net,
+                    const std::string & endpoint,
+                    const HfRef & ref,
+                    const std::vector<HfModel> & variants,
+                    const std::string & family_id,
+                    const std::string & scratch_dir,
+                    const std::string & models_dir,
+                    const LoadedSession & loaded,
+                    HeaderCache & cache,
+                    json & out,
+                    std::string & error,
+                    const ModelEstimate & estimate = {});
 
 } // namespace bmoe::server

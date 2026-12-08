@@ -122,12 +122,6 @@ export function pace(measured: number, predicted: number | undefined): number | 
 
 export type AdvisorSort = 'balanced' | 'quality' | 'speed';
 
-/**
- * Words a second a person reads comfortably: the line between a model that answers as fast as one
- * reads and one that keeps them waiting. A reading pace, not a property of any machine or model.
- */
-export const READING_TOK_S = 8;
-
 export interface AdvisorRow {
   id: string;
   title: string;
@@ -139,6 +133,17 @@ export interface AdvisorRow {
   params: number;
   /** ok/warn/err from the server's verdict, '' while unknown. */
   tone: string;
+  /** The server's word: it runs here at a reader's pace or faster (`verdict.good_here`). */
+  good: boolean;
+}
+
+/** The reader's pace the server judged by (`estimate.reading_tok_s`), null where nothing was priced. */
+export function readingPace(rows: readonly AdvisorRow[]): number | null {
+  for (const r of rows) {
+    const p = r.check?.estimate?.reading_tok_s;
+    if (typeof p === 'number' && p > 0) return p;
+  }
+  return null;
 }
 
 const toneRank = (tone: string) => (tone === 'ok' ? 0 : tone === 'warn' ? 1 : tone === 'err' ? 3 : 2);
@@ -146,8 +151,8 @@ const toneRank = (tone: string) => (tone === 'ok' ? 0 : tone === 'warn' ? 1 : to
 /**
  * The advisor's order. `quality`: what runs here first, the largest first (more parameters, then more
  * bits per weight, usually answer better). `speed`: what runs here first, the fastest first.
- * `balanced`: what runs here first, then the models that answer at reading pace or faster, the
- * largest first, then the rest by speed.
+ * `balanced`: what runs here first, then the models the server says are good here (a reader's pace or
+ * faster), the largest first, then the rest by speed.
  */
 export function sortAdvisor(rows: readonly AdvisorRow[], sort: AdvisorSort): AdvisorRow[] {
   const bpw = (r: AdvisorRow) => (r.params > 0 ? (8 * r.bytes) / r.params : 0);
@@ -158,25 +163,46 @@ export function sortAdvisor(rows: readonly AdvisorRow[], sort: AdvisorSort): Adv
     if (t !== 0) return t;
     if (sort === 'quality') return byQuality(a, b) || bySpeed(a, b);
     if (sort === 'speed') return bySpeed(a, b) || byQuality(a, b);
-    const fa = (a.tokS ?? 0) >= READING_TOK_S ? 0 : 1;
-    const fb = (b.tokS ?? 0) >= READING_TOK_S ? 0 : 1;
+    const fa = a.good ? 0 : 1;
+    const fb = b.good ? 0 : 1;
     if (fa !== fb) return fa - fb;
     return fa === 0 ? byQuality(a, b) : bySpeed(a, b) || byQuality(a, b);
   });
 }
 
-/** One catalog entry and its check as an advisor row. */
+/** One catalog entry and its check as an advisor row. A discovered family is the variant the server
+ *  picked for this machine (`check.picked`): its file, quantization and size. */
 export function advisorRow(entry: { id: string; title: string; quant: string; bytes: number }, check: CatalogCheck | null): AdvisorRow {
+  const picked = check?.picked;
   return {
     id: entry.id,
-    title: entry.title,
-    quant: entry.quant,
-    bytes: entry.bytes,
+    title: picked ? check.title : entry.title,
+    quant: picked ? picked.quant : entry.quant,
+    bytes: picked ? picked.bytes : entry.bytes,
     check,
     tokS: check?.estimate?.tok_s ?? null,
     params: check?.model?.n_params ?? 0,
     tone: check?.verdict?.tone ?? '',
+    good: check?.verdict?.good_here === true,
   };
+}
+
+/**
+ * The rows another row beats on every count, left out of a list of models to choose from: `r` goes
+ * when a row `s` that runs here is as fast, as large and as many bits a weight, and more on one of
+ * them. Only rows whose speed and size are both known are compared, so nothing is hidden before the
+ * machine is measured.
+ */
+export function hideDominated(rows: readonly AdvisorRow[]): AdvisorRow[] {
+  const bpw = (r: AdvisorRow) => (8 * r.bytes) / r.params;
+  const known = (r: AdvisorRow) => r.tokS !== null && r.tokS > 0 && r.params > 0;
+  const runs = (r: AdvisorRow) => r.check?.verdict?.runs_here === true;
+  const beats = (s: AdvisorRow, r: AdvisorRow) =>
+    s.tokS! >= r.tokS! &&
+    s.params >= r.params &&
+    bpw(s) >= bpw(r) &&
+    (s.tokS! > r.tokS! || s.params > r.params || bpw(s) > bpw(r));
+  return rows.filter((r) => !known(r) || !rows.some((s) => s !== r && known(s) && runs(s) && beats(s, r)));
 }
 
 /** A parameter count as people say it: "35B", "4.5B", "600M". */

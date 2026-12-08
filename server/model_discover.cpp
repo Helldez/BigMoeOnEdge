@@ -15,13 +15,7 @@ namespace bmoe::server {
 namespace {
 
 constexpr int kSourcesVersion = 1;
-constexpr int kCacheVersion = 1;
-
-std::string upper(std::string s) {
-    for (char & c : s)
-        c = (char) std::toupper((unsigned char) c);
-    return s;
-}
+constexpr int kCacheVersion = 2; // 2: a family of variants per repository
 
 bool account_name(const std::string & s) {
     return !s.empty() && s[0] != '.' && std::all_of(s.begin(), s.end(), [](char c) {
@@ -43,15 +37,6 @@ void read_count(const json & o, const char * key, int hi, int & out, std::vector
     out = (int) o[key].get<long long>();
 }
 
-void read_gib(const json & o, const char * key, uint64_t & out, std::vector<std::string> & warnings) {
-    if (!o.contains(key)) return;
-    if (!o[key].is_number() || o[key].get<double>() < 0 || !std::isfinite(o[key].get<double>())) {
-        warnings.push_back(std::string("sources: ") + key + " must be a number of GiB, 0 or more");
-        return;
-    }
-    out = (uint64_t) std::llround(o[key].get<double>() * (double) (1ull << 30));
-}
-
 void read_strings(const json & o,
                   const char * key,
                   std::vector<std::string> & out,
@@ -71,8 +56,7 @@ std::string sources_key(const DiscoverSources & s) {
     for (const DiscoverPublisher & x : s.publishers)
         p.push_back({x.author, x.repos, x.sort});
     const DiscoverRules & r = s.rules;
-    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.min_bytes, r.max_bytes, r.quants, r.pipeline_tags}
-        .dump();
+    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.pipeline_tags}.dump();
 }
 
 } // namespace
@@ -104,14 +88,7 @@ bool parse_discover_sources(const json & doc,
         }
         read_count(r, "repos_per_publisher", kDiscoverMaxReposPerPublisher, s.rules.repos_per_publisher, warnings);
         read_count(r, "max_entries", kDiscoverMaxEntries, s.rules.max_entries, warnings);
-        read_gib(r, "min_gib", s.rules.min_bytes, warnings);
-        read_gib(r, "max_gib", s.rules.max_bytes, warnings);
-        read_strings(r, "quants", s.rules.quants, warnings);
         read_strings(r, "pipeline_tags", s.rules.pipeline_tags, warnings);
-    }
-    if (s.rules.quants.empty()) {
-        error = "rules.quants names no quantization to take";
-        return false;
     }
     if (!doc.contains("publishers") || !doc["publishers"].is_array()) {
         error = "publishers must be a list";
@@ -144,18 +121,16 @@ bool parse_discover_sources(const json & doc,
     return true;
 }
 
-bool pick_discovered(const std::vector<HfModel> & models, const DiscoverRules & rules, HfModel & out) {
-    for (const std::string & q : rules.quants) {
-        const std::string want = upper(q);
-        for (const HfModel & m : models) {
-            if (m.role != "model" || !m.complete() || upper(m.quant) != want) continue;
-            if (rules.min_bytes && m.bytes < rules.min_bytes) continue;
-            if (rules.max_bytes && m.bytes > rules.max_bytes) continue;
-            out = m;
-            return true;
-        }
-    }
-    return false;
+std::vector<HfModel> family_variants(const std::vector<HfModel> & models) {
+    std::vector<HfModel> out;
+    for (const HfModel & m : models)
+        if (m.role == "model" && m.complete() && m.bytes > 0) out.push_back(m);
+    std::stable_sort(out.begin(), out.end(), [](const HfModel & a, const HfModel & b) { return a.bytes < b.bytes; });
+    return out;
+}
+
+std::string family_id(const DiscoveredModel & d) {
+    return "hf:" + d.repo;
 }
 
 bool discover_hit_wanted(const HfRepoHit & hit, const DiscoverRules & rules) {
@@ -165,83 +140,90 @@ bool discover_hit_wanted(const HfRepoHit & hit, const DiscoverRules & rules) {
            rules.pipeline_tags.end();
 }
 
-CatalogEntry discovered_entry(const std::string & endpoint, const DiscoveredModel & d) {
+CatalogEntry discovered_entry(const std::string & endpoint, const DiscoveredModel & d, const HfModel & variant) {
     HfRef ref;
     ref.repo = d.repo;
     ref.revision = d.revision;
-    CatalogEntry e = hf_catalog_entry(endpoint, ref, d.model);
+    CatalogEntry e = hf_catalog_entry(endpoint, ref, variant);
     e.blurb = "Found on Hugging Face: " + d.repo;
     return e;
 }
 
 json discovered_json(const std::string & endpoint, const DiscoveredModel & d) {
-    const CatalogEntry e = discovered_entry(endpoint, d);
+    const HfModel & shown = d.shown();
+    const CatalogEntry e = discovered_entry(endpoint, d, shown);
     json files = json::array();
     for (const CatalogFile & f : e.files)
         files.push_back({{"name", f.name}, {"url", f.url}, {"bytes", f.bytes}, {"sha256", f.sha256}});
-    return json{{"id", e.id},
-                {"title", e.title},
-                {"quant", e.quant},
-                {"bytes", d.model.bytes},
-                {"blurb", e.blurb},
-                {"files", files},
-                {"publisher", d.publisher},
-                {"repo", d.repo},
-                {"revision", d.revision},
-                {"name", d.model.name},
-                {"downloads", d.downloads},
-                {"likes", d.likes},
-                {"modified", d.modified},
-                {"pipeline_tag", d.pipeline_tag}};
+    json variants = json::array();
+    for (const HfModel & v : d.variants)
+        variants.push_back(
+            {{"id", discovered_entry(endpoint, d, v).id}, {"name", v.name}, {"quant", v.quant}, {"bytes", v.bytes}});
+    return json{{"id", family_id(d)},     {"title", e.title},         {"quant", e.quant},
+                {"bytes", shown.bytes},   {"blurb", e.blurb},         {"files", files},
+                {"variants", variants},   {"publisher", d.publisher}, {"repo", d.repo},
+                {"revision", d.revision}, {"name", shown.name},       {"downloads", d.downloads},
+                {"likes", d.likes},       {"modified", d.modified},   {"pipeline_tag", d.pipeline_tag}};
 }
 
 json discovered_record(const DiscoveredModel & d) {
-    json files = json::array();
-    for (const HfFile & f : d.model.files)
-        files.push_back({{"path", f.path}, {"bytes", f.bytes}, {"sha256", f.sha256}});
-    return json{{"publisher", d.publisher},      {"repo", d.repo},         {"revision", d.revision},
-                {"name", d.model.name},          {"count", d.model.count}, {"files", files},
-                {"downloads", d.downloads},      {"likes", d.likes},       {"modified", d.modified},
-                {"pipeline_tag", d.pipeline_tag}};
+    json variants = json::array();
+    for (const HfModel & v : d.variants) {
+        json files = json::array();
+        for (const HfFile & f : v.files)
+            files.push_back({{"path", f.path}, {"bytes", f.bytes}, {"sha256", f.sha256}});
+        variants.push_back({{"name", v.name}, {"count", v.count}, {"files", files}});
+    }
+    return json{
+        {"publisher", d.publisher}, {"repo", d.repo},   {"revision", d.revision}, {"variants", variants},
+        {"downloads", d.downloads}, {"likes", d.likes}, {"modified", d.modified}, {"pipeline_tag", d.pipeline_tag}};
 }
 
 bool discovered_from_record(const json & rec, DiscoveredModel & out) {
     if (!rec.is_object()) return false;
-    const auto str = [&](const char * k) {
-        return rec.contains(k) && rec[k].is_string() ? rec[k].get<std::string>() : std::string();
+    const auto str = [](const json & o, const char * k) {
+        return o.contains(k) && o[k].is_string() ? o[k].get<std::string>() : std::string();
     };
-    const auto num = [&](const char * k) {
-        return rec.contains(k) && rec[k].is_number_unsigned() ? rec[k].get<uint64_t>() : (uint64_t) 0;
+    const auto num = [](const json & o, const char * k) {
+        return o.contains(k) && o[k].is_number_unsigned() ? o[k].get<uint64_t>() : (uint64_t) 0;
     };
     DiscoveredModel d;
-    d.publisher = str("publisher");
-    d.repo = str("repo");
-    d.revision = str("revision");
-    d.model.name = str("name");
-    d.downloads = num("downloads");
-    d.likes = num("likes");
-    d.modified = str("modified");
-    d.pipeline_tag = str("pipeline_tag");
-    d.model.count = (int) std::max<uint64_t>(1, num("count"));
+    d.publisher = str(rec, "publisher");
+    d.repo = str(rec, "repo");
+    d.revision = str(rec, "revision");
+    d.downloads = num(rec, "downloads");
+    d.likes = num(rec, "likes");
+    d.modified = str(rec, "modified");
+    d.pipeline_tag = str(rec, "pipeline_tag");
+    if (!rec.contains("variants") || !rec["variants"].is_array()) return false;
     // Every path is checked as one a person could have named, so a hand-edited cache cannot point
     // a download outside the repository.
     HfRef ref;
     std::string err;
-    if (!parse_hf_ref(d.repo + "/blob/" + d.revision + "/" + d.model.name, ref, err) || ref.repo != d.repo)
-        return false;
-    if (!rec.contains("files") || !rec["files"].is_array()) return false;
-    for (const json & f : rec["files"]) {
-        if (!f.is_object() || !f.contains("path") || !f["path"].is_string()) return false;
-        HfFile hf;
-        hf.path = f["path"].get<std::string>();
-        if (!parse_hf_ref(d.repo + "/blob/" + d.revision + "/" + hf.path, ref, err)) return false;
-        if (f.contains("bytes") && f["bytes"].is_number_unsigned()) hf.bytes = f["bytes"].get<uint64_t>();
-        if (f.contains("sha256") && f["sha256"].is_string()) hf.sha256 = f["sha256"].get<std::string>();
-        d.model.bytes += hf.bytes;
-        d.model.files.push_back(std::move(hf));
+    for (const json & v : rec["variants"]) {
+        if (!v.is_object()) return false;
+        HfModel m;
+        m.name = str(v, "name");
+        m.count = (int) std::max<uint64_t>(1, num(v, "count"));
+        if (!parse_hf_ref(d.repo + "/blob/" + d.revision + "/" + m.name, ref, err) || ref.repo != d.repo) return false;
+        if (!v.contains("files") || !v["files"].is_array()) return false;
+        for (const json & f : v["files"]) {
+            if (!f.is_object() || !f.contains("path") || !f["path"].is_string()) return false;
+            HfFile hf;
+            hf.path = f["path"].get<std::string>();
+            if (!parse_hf_ref(d.repo + "/blob/" + d.revision + "/" + hf.path, ref, err)) return false;
+            if (f.contains("bytes") && f["bytes"].is_number_unsigned()) hf.bytes = f["bytes"].get<uint64_t>();
+            if (f.contains("sha256") && f["sha256"].is_string()) hf.sha256 = f["sha256"].get<std::string>();
+            m.bytes += hf.bytes;
+            m.files.push_back(std::move(hf));
+        }
+        if (m.files.empty()) return false;
+        m.quant = quant_from_name(m.name);
+        d.variants.push_back(std::move(m));
     }
-    if (d.model.files.empty()) return false;
-    d.model.quant = quant_from_name(d.model.name);
+    if (d.variants.empty()) return false;
+    std::stable_sort(d.variants.begin(), d.variants.end(),
+                     [](const HfModel & a, const HfModel & b) { return a.bytes < b.bytes; });
     out = std::move(d);
     return true;
 }
@@ -293,7 +275,8 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
                 continue;
             }
             DiscoveredModel d;
-            if (!pick_discovered(models, src.rules, d.model)) continue;
+            d.variants = family_variants(models);
+            if (d.variants.empty()) continue;
             d.publisher = p.author;
             d.repo = ref.repo;
             d.revision = ref.revision;
@@ -313,7 +296,7 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
             if (i >= list.size()) continue;
             any = true;
             if ((int) out.size() >= src.rules.max_entries) break;
-            if (ids.insert(list[i].repo + "/" + list[i].model.name).second) out.push_back(std::move(list[i]));
+            if (ids.insert(list[i].repo).second) out.push_back(std::move(list[i]));
         }
         if (!any) break;
     }
@@ -383,13 +366,24 @@ Discovery::Snapshot Discovery::snapshot(bool refresh) {
 
 bool Discovery::entry(const std::string & id, CatalogEntry & out) const {
     std::lock_guard<std::mutex> lk(m_);
-    for (const DiscoveredModel & d : models_) {
-        CatalogEntry e = discovered_entry(endpoint_, d);
-        if (e.id == id) {
-            out = std::move(e);
+    for (const DiscoveredModel & d : models_)
+        for (const HfModel & v : d.variants) {
+            CatalogEntry e = discovered_entry(endpoint_, d, v);
+            if (e.id == id) {
+                out = std::move(e);
+                return true;
+            }
+        }
+    return false;
+}
+
+bool Discovery::family(const std::string & id, DiscoveredModel & out) const {
+    std::lock_guard<std::mutex> lk(m_);
+    for (const DiscoveredModel & d : models_)
+        if (family_id(d) == id) {
+            out = d;
             return true;
         }
-    }
     return false;
 }
 
@@ -437,7 +431,7 @@ void Discovery::refresh_now() {
         } else {
             // The last answer stays: offline, the list is the one from before.
             failed_at_ = t;
-            error_ = errors.empty() ? "no repository of the sources has a model the rules take" : errors.front();
+            error_ = errors.empty() ? "no repository of the sources offers a complete model" : errors.front();
         }
         refreshing_ = false;
     }

@@ -565,6 +565,8 @@ struct App {
     // The models found at the publishers catalog/sources.json names (model_discover.h). Declared
     // after the network it reads through, so its refresh thread is joined while that still exists.
     std::unique_ptr<Discovery> discovery;
+    // Headers of discovered families already read, so a family is weighed once per commit and run.
+    HeaderCache headers;
     // The release feed, backend packs and updates (update_service.h); made once the backends are
     // known.
     std::unique_ptr<UpdateService> updates;
@@ -1735,11 +1737,24 @@ void register_routes(httplib::Server & svr, App & app) {
             return send_error(res, 400, "id must be a catalog id string", "invalid_request");
         CatalogEntry e;
         const std::string id = body["id"].get<std::string>();
-        // A discovered model (GET /api/discover) is checked by the same id it will have once added.
-        if (!app.lib.entry(id, e) && !(app.discovery && app.discovery->entry(id, e)))
-            return send_error(res, 404, "no catalog entry has this id", "not_found");
         json facts;
         std::string err;
+        // A discovered family (GET /api/discover) is weighed on this machine (inspect_family): the answer
+        // is the picked variant's check, and `picked.id` is the entry a download or an add uses.
+        DiscoveredModel fam;
+        if (!app.lib.entry(id, e) && app.discovery && app.discovery->family(id, fam)) {
+            HfRef ref;
+            ref.repo = fam.repo;
+            ref.revision = fam.revision;
+            if (!inspect_family(*app.net, app.opt.hf_endpoint, ref, fam.variants, id, app.scratch_dir,
+                                app.lib.models_dir(), app.loaded_session(), app.headers, facts, err,
+                                app.model_estimate()))
+                return send_error(res, 502, "could not read the header of " + fam.repo + ": " + err, "upstream");
+            return send_json(res, facts);
+        }
+        // A variant of a discovered family is checked by the same id it will have once added.
+        if (!app.lib.entry(id, e) && !(app.discovery && app.discovery->entry(id, e)))
+            return send_error(res, 404, "no catalog entry has this id", "not_found");
         if (!inspect_catalog_entry(*app.net, e, app.scratch_dir, app.lib.models_dir(), app.loaded_session(), facts, err,
                                    app.model_estimate()))
             return send_error(res, 502, "could not read the header of " + e.title + ": " + err, "upstream");
@@ -1800,8 +1815,10 @@ void register_routes(httplib::Server & svr, App & app) {
 
     // Models found at the publishers catalog/sources.json names (model_discover.h): answered at once
     // from what is kept, refreshed in the background when stale or when `?refresh=1` asks. A model the
-    // catalog already lists is left out. Each is checked by POST /api/models/inspect with its id and
-    // added by POST /api/hf/add with `repo` "<repo>/tree/<revision>" and `name`.
+    // catalog already lists is left out. Each is a family (every variant of one repository), checked by
+    // POST /api/models/inspect with its id, which answers the variant this machine should take
+    // (`picked`); that variant is added by POST /api/hf/add with `repo` "<repo>/tree/<revision>" and its
+    // `name`.
     svr.Get("/api/discover", [&](const httplib::Request & req, httplib::Response & res) {
         if (!app.discovery) return send_json(res, json{{"configured", false}, {"models", json::array()}});
         const Discovery::Snapshot s = app.discovery->snapshot(req.get_param_value("refresh") == "1");
@@ -1815,9 +1832,14 @@ void register_routes(httplib::Server & svr, App & app) {
         json models = json::array();
         for (const DiscoveredModel & d : s.models) {
             json j = discovered_json(app.opt.hf_endpoint, d);
-            const json & files = j["files"];
-            const std::string first = files.empty() ? "" : files[0].value("name", "");
-            if (listed.count(j.value("id", "")) || listed.count("file:" + first)) continue;
+            // A family the catalog already offers one variant of is the catalog's.
+            bool known = false;
+            for (const HfModel & v : d.variants) {
+                const CatalogEntry ve = discovered_entry(app.opt.hf_endpoint, d, v);
+                if (listed.count(ve.id) || (!ve.files.empty() && listed.count("file:" + ve.files[0].name)))
+                    known = true;
+            }
+            if (known) continue;
             models.push_back(std::move(j));
         }
         send_json(res, json{{"configured", s.configured},

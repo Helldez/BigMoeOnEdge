@@ -86,18 +86,23 @@ Semantic Versioning.
   on one ruler and keeps each row's action in view.
 - **Models found with nobody editing a list: `GET /api/discover`**
   ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
-  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community) and the rules
-  that pick from them as data: repositories per publisher and their order, a size window, the
-  quantizations taken in order of preference (Q4_K_M first), the tasks kept. The server asks
-  Hugging Face what they hold now, takes one model per repository with its files pinned to the
-  commit it was listed at, and keeps the answer in memory and in the data folder
+  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community) and how much of the
+  site to ask, as data: repositories per publisher and their order, the list's length, the tasks
+  kept; it names no quantization and no size. The server asks Hugging Face what they hold now, keeps
+  each repository as one family (every complete model in it, files pinned to the commit it was
+  listed at), and keeps the answer in memory and in the data folder
   (`discovered-models.json`): a request is answered at once from what is kept, a list older than
   six hours is refreshed in the background (a `discover` event says when), and offline the last
-  answer stays. Every model found gets the same header check as a catalog entry, by its id through
-  `POST /api/models/inspect` (MoE or dense, whether it streams and fits, the speed here), and is
-  added with `POST /api/hf/add`. `--sources PATH` names another file. The web UI's Models table
-  lists the models found after the catalog's, each with its fit and speed, and Get adds one and
-  downloads it; the Android and iOS apps ship the sources file beside the catalog.
+  answer stays. Which variant a machine is offered is decided on that machine by
+  `POST /api/models/inspect` with the family's id: one header read, each variant priced on it scaled
+  to its size, then the largest that answers at a reader's pace here (8 words a second, one server
+  constant for every machine, phones included), else the fastest that runs, else, before any
+  measurement, the largest that runs; the pick is confirmed on its own header and steps down when
+  that check moves it out. Every check now carries `verdict.runs_here` and `verdict.good_here`, and
+  the UI orders by them with no pace of its own. The picked variant is added with `POST /api/hf/add`. `--sources PATH` names another file. The web UI's Models table
+  lists the models found after the catalog's, each as its picked variant with its fit and speed,
+  leaves out a model another one beats on speed, parameters and bits each at once, and Get adds the
+  picked variant and downloads it; the Android and iOS apps ship the sources file beside the catalog.
 
 ### Fixed
 

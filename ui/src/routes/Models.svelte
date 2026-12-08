@@ -57,7 +57,11 @@
     });
   });
   let found = $derived(
-    new Map((advisor.discovered?.models ?? []).filter((m) => !data?.catalog.some((c) => c.id === m.id)).map((m) => [m.id, m])),
+    new Map(
+      (advisor.discovered?.models ?? [])
+        .filter((m) => !data?.catalog.some((c) => c.id === m.id || (m.variants ?? []).some((v) => v.id === c.id)))
+        .map((m) => [m.id, m]),
+    ),
   );
   let offered = $derived<CatalogEntry[]>([
     ...(data?.catalog ?? []),
@@ -66,10 +70,14 @@
     ),
   ]);
 
+  // A found family is added as the variant its check picked for this machine; before the check
+  // answers, the variant shown.
   function getFound(m: DiscoveredModel) {
     focusId = m.id;
+    const c = advisor.checks[m.id];
+    const name = c?.state === 'done' && c.check.picked ? c.check.picked.name : m.name;
     act(`dl:${m.id}`, async () => {
-      const a = await api.discoverAdd(m);
+      const a = await api.discoverAdd({ ...m, name });
       await added(a.id);
     });
   }
@@ -353,8 +361,10 @@
     <span class="muted state-word figure">{of > 0 ? `${Math.floor((100 * got) / of)}%` : t('advisor.downloading')}</span>
   {:else if found.has(e.id)}
     {@const m = found.get(e.id)!}
-    <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => getFound(m)} title={t('advisor.download', { size: formatBytes(e.bytes) })}>
-      {t('advisor.get')}<span class="visually-hidden"> {e.title}, {formatBytes(e.bytes)}</span>
+    {@const fc = advisor.checks[e.id]}
+    {@const size = fc?.state === 'done' && fc.check.picked ? fc.check.picked.bytes : e.bytes}
+    <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => getFound(m)} title={t('advisor.download', { size: formatBytes(size) })}>
+      {t('advisor.get')}<span class="visually-hidden"> {e.title}, {formatBytes(size)}</span>
     </button>
   {:else}
     <button type="button" class="small" disabled={pending[`dl:${e.id}`]} onclick={() => download(e)} title={e.partial ? resumeLabel(e.received ?? 0, e.bytes) : t('advisor.download', { size: formatBytes(e.bytes) })}>
@@ -368,7 +378,7 @@
     <section class="block" aria-labelledby="advisor-title">
       <h2 id="advisor-title">{t('advisor.title')}</h2>
       <p class="muted lead">{t('advisor.lead')}</p>
-      <ModelAdvisor entries={offered} selected={pickedId || loadedEntry} onPick={(id) => (pickedId = id)} action={advAction} />
+      <ModelAdvisor entries={offered} selected={pickedId || loadedEntry} onPick={(id) => (pickedId = id)} action={advAction} dominated="hide" />
     </section>
   {/if}
   {#if empty}

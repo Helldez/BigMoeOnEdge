@@ -4,7 +4,7 @@
   // catalog spans 4B to 400B and 0.5 to 100 words a second. The reading pace is marked: right of it
   // a model answers as fast as a person reads. The colour is the machine's role that carries it:
   // memory where the model is held whole, storage where it is read as it answers; a refusal in err.
-  import { READING_TOK_S, paramsShort, type AdvisorRow } from '../../lib/machine';
+  import { paramsShort, readingPace, type AdvisorRow } from '../../lib/machine';
   import { fitShare } from '../../lib/modelCheck';
   import { t } from '../../lib/text';
 
@@ -21,9 +21,11 @@
     return k === 'whole' ? 'held' : k === 'streams' || k === 'reads' ? 'streamed' : '';
   };
   const pts = $derived(rows.filter((r) => r.tokS && r.tokS > 0 && r.params > 0));
+  // The pace the server judged by; the chart draws none of its own.
+  const pace = $derived(readingPace(rows));
   const lg = Math.log10;
   const xr = $derived.by(() => {
-    const v = pts.map((p) => lg(p.tokS!)).concat([lg(READING_TOK_S)]);
+    const v = pts.map((p) => lg(p.tokS!)).concat(pace ? [lg(pace)] : []);
     return [Math.min(...v) - 0.15, Math.max(...v) + 0.15];
   });
   const yr = $derived.by(() => {
@@ -48,9 +50,11 @@
 
 {#if pts.length >= 1}
   <svg viewBox="0 0 {W} {H}" class="chart" role="img" aria-label={t('advisor.chart.label')}>
-    <rect x={x(READING_TOK_S)} y={M.t} width={W - M.r - x(READING_TOK_S)} height={H - M.t - M.b} class="zone" />
-    <line x1={x(READING_TOK_S)} x2={x(READING_TOK_S)} y1={M.t} y2={H - M.b} class="pace" />
-    <text x={x(READING_TOK_S) + 6} y={M.t + 12} class="pace-label">{t('advisor.chart.pace')}</text>
+    {#if pace}
+      <rect x={x(pace)} y={M.t} width={W - M.r - x(pace)} height={H - M.t - M.b} class="zone" />
+      <line x1={x(pace)} x2={x(pace)} y1={M.t} y2={H - M.b} class="pace" />
+      <text x={x(pace) + 6} y={M.t + 12} class="pace-label">{t('advisor.chart.pace')}</text>
+    {/if}
     {#each ticks(xr[0], xr[1]) as v (v)}
       <line x1={x(v)} x2={x(v)} y1={H - M.b} y2={H - M.b + 4} class="axis" />
       <text x={x(v)} y={H - M.b + 16} text-anchor="middle" class="tick">{v}</text>

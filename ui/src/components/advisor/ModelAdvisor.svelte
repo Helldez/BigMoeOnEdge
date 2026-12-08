@@ -7,7 +7,7 @@
   // trade-off chart and the server's sentence for it. Nothing here decides what fits: the server
   // does; this only orders and draws what it said.
   import TradeoffChart from './TradeoffChart.svelte';
-  import { advisorRow, paramsShort, sortAdvisor, type AdvisorSort } from '../../lib/machine';
+  import { advisorRow, hideDominated, paramsShort, sortAdvisor, type AdvisorSort } from '../../lib/machine';
   import { checkSentence, fitShare } from '../../lib/modelCheck';
   import { modelTitle } from '../../lib/modelName';
   import { formatBytes } from '../../lib/format';
@@ -22,6 +22,7 @@
     onPick,
     action,
     compact = false,
+    dominated = 'show',
   }: {
     entries: CatalogEntry[];
     selected?: string;
@@ -30,19 +31,20 @@
     action?: import('svelte').Snippet<[CatalogEntry]>;
     /** The table alone, without the panel beside it (the first run's pick, which says the verdict itself). */
     compact?: boolean;
+    /** `hide` leaves out a model another one here beats on speed, size and bits a weight at once:
+     *  for a list of models to get, never for the person's own. */
+    dominated?: 'show' | 'hide';
   } = $props();
 
   let sort = $state<AdvisorSort>('balanced');
   $effect(() => advisor.want(entries.map((e) => e.id), selected || undefined));
-  const rows = $derived(
-    sortAdvisor(
-      entries.map((e) => {
-        const c = advisor.checks[e.id];
-        return advisorRow(e, c?.state === 'done' ? c.check : null);
-      }),
-      sort,
-    ),
-  );
+  const rows = $derived.by(() => {
+    const all = entries.map((e) => {
+      const c = advisor.checks[e.id];
+      return advisorRow(e, c?.state === 'done' ? c.check : null);
+    });
+    return sortAdvisor(dominated === 'hide' ? hideDominated(all) : all, sort);
+  });
   // One ruler for every row's bar: the largest model listed. A bar's length is the model's size on
   // it, cyan for what this computer holds in memory, blue for what it would read from storage.
   const ruler = $derived(Math.max(1, ...rows.map((r) => r.bytes || 0)));
@@ -89,7 +91,7 @@
               <td class="model">
                 <button type="button" class="pick" onclick={() => onPick?.(r.id)} aria-pressed={r.id === focus?.id}>
                   <strong>{modelTitle(r.title)}</strong>
-                  <span class="sub figure"><span class="file">{r.title}</span> <span class="nw">{formatBytes(r.bytes)}</span></span>
+                  <span class="sub figure"><span class="file">{r.title}</span> {#if r.check?.picked}<span class="nw">{r.quant}</span> {/if}<span class="nw">{formatBytes(r.bytes)}</span></span>
                 </button>
               </td>
               <td class="fit">

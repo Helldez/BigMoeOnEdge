@@ -1,9 +1,9 @@
-// Models offered with nobody editing a catalog by hand. Which publishers are trusted for gguf, and
-// how a model is picked from what they publish, is data (catalog/sources.json); this asks the
-// repository site what those publishers hold now, picks one model of each repository by those rules
-// and keeps the answer, in memory and in the data folder, so the list is there offline and never
-// waits on the network. What a picked model is (MoE or dense, whether it fits) is not decided here:
-// the same header check every catalog entry gets answers that (model_inspect.h).
+// Models offered with nobody editing a catalog by hand. Which publishers are trusted for gguf is data
+// (catalog/sources.json); this asks the repository site what those publishers hold now, keeps each
+// repository as one family (every complete model it offers: the same weights at several sizes) and
+// keeps the answer, in memory and in the data folder, so the list is there offline and never waits
+// on the network. Which size of a family suits this machine is not decided here, nor by any list of
+// quantizations: the family's check weighs them on the machine (model_inspect.h: inspect_family).
 #pragma once
 
 #include "hf_repo.h"
@@ -37,15 +37,13 @@ struct DiscoverPublisher {
     std::string sort;   // "" takes the rules'
 };
 
+// How much of the site is asked: bounds on the requests a refresh makes and on the list a screen
+// shows, never a choice of model. A sources file of an older form may still carry `quants`, `min_gib`
+// and `max_gib`; they are ignored, since the machine decides which size of a family to offer.
 struct DiscoverRules {
     std::string sort = "downloads";
     int repos_per_publisher = 8;
     int max_entries = 32;
-    uint64_t min_bytes = 0; // the picked model's size; 0 no bound
-    uint64_t max_bytes = 0;
-    // The quantizations taken, the first one a repository has winning; a repository with none of
-    // them is skipped. Compared without case, as quant_from_name spells them ("UD-Q4_K_XL").
-    std::vector<std::string> quants;
     // A repository that names a task outside these is skipped (an embedding or speech model); one
     // that names none is kept, and the header check says what it is. Empty takes every task.
     std::vector<std::string> pipeline_tags;
@@ -63,26 +61,32 @@ bool parse_discover_sources(const json & doc,
                             std::vector<std::string> & warnings,
                             std::string & error);
 
-// The model of one repository the rules pick: a model by its name, complete, within the size bounds,
-// of the first preferred quantization the repository has. False when nothing qualifies.
-bool pick_discovered(const std::vector<HfModel> & models, const DiscoverRules & rules, HfModel & out);
+// The family of one repository: every model of its listing that is a model by its name and complete,
+// ascending by size. Empty when it offers none.
+std::vector<HfModel> family_variants(const std::vector<HfModel> & models);
 
 // Whether a repository found is one to list: readable without a token, at a commit, of a task taken.
 bool discover_hit_wanted(const HfRepoHit & hit, const DiscoverRules & rules);
 
-// One model found: the catalog entry it becomes (id "hf:<repo>/<name>", files pinned to the commit
-// the repository was at), and where it came from.
+// One family found: its variants (each the catalog entry "hf:<repo>/<name>" it becomes once added,
+// files pinned to the commit the repository was at), and where it came from. The family itself is
+// asked for by `family_id` ("hf:<repo>"), which no catalog entry has.
 struct DiscoveredModel {
     std::string publisher, repo, revision;
-    HfModel model;
+    std::vector<HfModel> variants; // ascending by size, never empty
     uint64_t downloads = 0, likes = 0;
     std::string modified, pipeline_tag;
+    // The variant shown before the family is checked: the median one, whose header the check reads.
+    const HfModel & shown() const { return variants[(variants.size() - 1) / 2]; }
 };
 
-// The catalog entry of a discovered model, on `endpoint`.
-CatalogEntry discovered_entry(const std::string & endpoint, const DiscoveredModel & d);
-// The /api/discover object of one model: the entry's id, title, quant, bytes and files (with their
-// URLs), and its repository, revision, file name, publisher and counts.
+std::string family_id(const DiscoveredModel & d);
+
+// The catalog entry of one variant of a discovered family, on `endpoint`.
+CatalogEntry discovered_entry(const std::string & endpoint, const DiscoveredModel & d, const HfModel & variant);
+// The /api/discover object of one family: its id, the shown variant's title, quant, bytes, name and
+// files (with their URLs), every variant's name, quant and size, and its repository, revision,
+// publisher and counts.
 json discovered_json(const std::string & endpoint, const DiscoveredModel & d);
 // What the data folder keeps of a model, and back. False for a kept record that does not validate
 // (a repository id, revision or path this server would refuse from a person).
@@ -90,7 +94,7 @@ json discovered_record(const DiscoveredModel & d);
 bool discovered_from_record(const json & rec, DiscoveredModel & out);
 
 // One pass over the sources, synchronously: each publisher's listing, then each wanted repository's
-// files, picked by the rules, at most `rules.max_entries` taken round-robin across publishers so
+// files, kept as its family, at most `rules.max_entries` taken round-robin across publishers so
 // every one is represented. `stop` ends it between requests. A publisher or repository that could
 // not be read is skipped and named in `errors`; the answer is what was read.
 std::vector<DiscoveredModel> discover_models(HttpFetch & net,
@@ -129,8 +133,10 @@ public:
     // What is known now; starts a refresh in the background when the answer is stale (and the last
     // failure is not too recent) or when `refresh` asks, unless one runs.
     Snapshot snapshot(bool refresh);
-    // The catalog entry of a discovered model, by id.
+    // The catalog entry of a variant of a discovered family, by its id.
     bool entry(const std::string & id, CatalogEntry & out) const;
+    // A discovered family, by its id (family_id).
+    bool family(const std::string & id, DiscoveredModel & out) const;
     // Ends a refresh that runs and waits for it.
     void cancel();
     // A refresh in this thread (what the background one runs); for tests and a first start.

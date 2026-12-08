@@ -95,6 +95,7 @@ add_library(bmoe_server_core STATIC
     sha256.cpp
     hf_repo.cpp
     model_discover.cpp
+    model_pick.cpp
     url_entry.cpp
     curl_fetch.cpp
     model_delete.cpp

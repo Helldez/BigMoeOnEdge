@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advisorRow, memoryBand, modelSpan, paramsShort, planSteps, sortAdvisor, worstTone, type AdvisorRow } from './machine';
+import { advisorRow, hideDominated, memoryBand, modelSpan, paramsShort, planSteps, sortAdvisor, worstTone, type AdvisorRow } from './machine';
 import type { ParamSpec, PlanAvailable, PlanDecision } from './types';
 
 const GiB = 1024 ** 3;
@@ -72,9 +72,9 @@ describe('worstTone', () => {
 });
 
 describe('advisor', () => {
-  const row = (id: string, tone: string, tokS: number | null, params: number): AdvisorRow =>
-    ({ id, title: id, quant: '', bytes: params / 2, check: null, tokS, params, tone }) as AdvisorRow;
-  const rows = [row('slow-big', 'ok', 3, 200e9), row('fast-small', 'ok', 40, 4e9), row('mid', 'ok', 15, 35e9), row('no', 'err', null, 700e9)];
+  const row = (id: string, tone: string, tokS: number | null, params: number, good = false, bytes = params / 2): AdvisorRow =>
+    ({ id, title: id, quant: '', bytes, check: { verdict: { runs_here: tone !== 'err' } }, tokS, params, tone, good }) as AdvisorRow;
+  const rows = [row('slow-big', 'ok', 3, 200e9), row('fast-small', 'ok', 40, 4e9, true), row('mid', 'ok', 15, 35e9, true), row('no', 'err', null, 700e9)];
   it('orders what runs first, then by the chosen sort', () => {
     expect(sortAdvisor(rows, 'quality').map((r) => r.id)).toEqual(['slow-big', 'mid', 'fast-small', 'no']);
     expect(sortAdvisor(rows, 'speed').map((r) => r.id)).toEqual(['fast-small', 'mid', 'slow-big', 'no']);
@@ -86,7 +86,32 @@ describe('advisor', () => {
       verdict: { tone: 'warn' },
       estimate: { tok_s: 12 },
     } as never);
-    expect([r.tokS, r.params, r.tone]).toEqual([12, 35e9, 'warn']);
+    expect([r.tokS, r.params, r.tone, r.good]).toEqual([12, 35e9, 'warn', false]);
+  });
+  it('orders by the server\'s good_here, never a pace of its own', () => {
+    // 'quick' is fast but the server did not call it good here: it falls behind the good ones.
+    const g = [row('quick', 'ok', 50, 2e9), row('big', 'ok', 9, 30e9, true), row('small', 'ok', 20, 8e9, true)];
+    expect(sortAdvisor(g, 'balanced').map((r) => r.id)).toEqual(['big', 'small', 'quick']);
+  });
+  it('shows a discovered family as the variant the server picked', () => {
+    const r = advisorRow({ id: 'hf:a/b', title: 'b-Q4.gguf', quant: 'Q4', bytes: 10 }, {
+      title: 'b-Q8.gguf',
+      picked: { id: 'hf:a/b/b-Q8.gguf', name: 'b-Q8.gguf', quant: 'Q8_0', bytes: 20 },
+      model: { n_params: 1e9 },
+      verdict: { tone: 'ok', good_here: true },
+    } as never);
+    expect([r.id, r.title, r.quant, r.bytes, r.good]).toEqual(['hf:a/b', 'b-Q8.gguf', 'Q8_0', 20, true]);
+  });
+  it('hides a row another that runs here beats on speed, size and bits a weight', () => {
+    const d = [
+      row('best', 'ok', 20, 30e9, true, 18e9),
+      row('beaten', 'ok', 10, 8e9, true, 4e9),
+      row('faster', 'ok', 40, 4e9, true, 2e9),
+      row('tie', 'ok', 20, 30e9, true, 18e9),
+      row('unpriced', 'ok', null, 1e9),
+      row('refused', 'err', 90, 100e9, false, 80e9),
+    ];
+    expect(hideDominated(d).map((r) => r.id)).toEqual(['best', 'faster', 'tie', 'unpriced', 'refused']);
   });
   it('says parameter counts as people do', () => {
     expect([paramsShort(35e9), paramsShort(4.5e9), paramsShort(6e8), paramsShort(0)]).toEqual(['35B', '4.5B', '600M', '']);

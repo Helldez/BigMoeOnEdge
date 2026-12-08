@@ -1,11 +1,14 @@
 #include "model_inspect.h"
 
 #include "model_files.h"
+#include "model_pick.h"
 #include "plan_view.h"
 
 #include "bmoe/probe.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 
@@ -57,15 +60,34 @@ std::atomic<unsigned> g_seq{0};
 
 } // namespace
 
-bool inspect_remote_files(HttpFetch & net,
-                          const std::vector<RemoteFile> & files,
-                          const std::string & token,
-                          const std::string & scratch_dir,
-                          const std::string & models_dir,
-                          const LoadedSession & loaded,
-                          json & out,
-                          std::string & error,
-                          const ModelEstimate & estimate) {
+bool HeaderCache::find(const std::string & key, RemoteHeader & out) const {
+    std::lock_guard<std::mutex> lk(m_);
+    const auto it = entries_.find(key);
+    if (it == entries_.end()) return false;
+    out = it->second;
+    return true;
+}
+
+void HeaderCache::put(const std::string & key, const RemoteHeader & h) {
+    std::lock_guard<std::mutex> lk(m_);
+    entries_[key] = h;
+}
+
+MachineNow machine_now(const std::string & models_dir) {
+    MachineNow m;
+    m.hw = probe_hardware(nullptr);
+    std::error_code ec;
+    const fs::space_info space = fs::space(fs::u8path(models_dir), ec);
+    m.disk_free = ec ? 0 : (uint64_t) space.available;
+    return m;
+}
+
+bool read_remote_header(HttpFetch & net,
+                        const std::vector<RemoteFile> & files,
+                        const std::string & token,
+                        const std::string & scratch_dir,
+                        RemoteHeader & out,
+                        std::string & error) {
     if (files.empty()) {
         error = "the model has no files";
         return false;
@@ -101,12 +123,23 @@ bool inspect_remote_files(HttpFetch & net,
             return false;
         header = probe_gguf_header(first.u8string().c_str());
     }
-    const ModelProfile m = header.ok ? probe_model(first.u8string().c_str()) : ModelProfile{};
+    out.ok = header.ok;
+    out.header = header;
+    out.model = header.ok ? probe_model(first.u8string().c_str()) : ModelProfile{};
+    return true;
+}
 
-    // This machine: what the process may hold, and the disk the download would land on.
-    const HardwareProfile hw = probe_hardware(nullptr);
-    const fs::space_info space = fs::space(fs::u8path(models_dir), ec);
-    const uint64_t disk_free = ec ? 0 : (uint64_t) space.available;
+void judge_remote_files(const RemoteHeader & h,
+                        const std::vector<RemoteFile> & files,
+                        const std::string & models_dir,
+                        const LoadedSession & loaded,
+                        const MachineNow & machine,
+                        json & out,
+                        const ModelEstimate & estimate) {
+    const GgufHeaderFacts & header = h.header;
+    const ModelProfile & m = h.model;
+    const HardwareProfile & hw = machine.hw;
+    const uint64_t disk_free = machine.disk_free;
     uint64_t bytes = 0, present = 0;
     for (const RemoteFile & f : files) {
         bytes += f.bytes;
@@ -165,7 +198,23 @@ bool inspect_remote_files(HttpFetch & net,
                           {"memory_total", hw.memory_total},
                           {"disk_free", disk_free},
                           {"present_bytes", present}};
-    // The verdict as sentences and codes (hf_repo.h: FitVerdict), for a UI to show as they are.
+    // Its speed here, priced by the rules on this machine's measured rates, where there are some.
+    VariantCheck pick;
+    pick.bytes = bytes;
+    pick.runs = v.downloadable && (v.fit == "fits" || v.fit == "no_streaming");
+    if (estimate && m.ok && in.readable && v.fit != "not_a_model") {
+        json e = estimate(m);
+        if (!e.is_null()) {
+            if (e.contains("tok_s") && e["tok_s"].is_number()) {
+                pick.priced = true;
+                pick.tok_s = e["tok_s"].get<double>();
+            }
+            e["reading_tok_s"] = kReadingTokS;
+            out["estimate"] = e;
+        }
+    }
+    // The verdict as sentences and codes (hf_repo.h: FitVerdict), for a UI to show as they are, and
+    // whether it runs here and is good here (model_pick.h), so no UI keeps a threshold of its own.
     out["verdict"] = json{{"downloadable", v.downloadable},
                           {"mode", v.mode},
                           {"disk", v.disk},
@@ -173,12 +222,23 @@ bool inspect_remote_files(HttpFetch & net,
                           {"fit", v.fit},
                           {"headline", v.headline},
                           {"summary", v.summary},
-                          {"tone", v.tone}};
-    // Its speed here, priced by the rules on this machine's measured rates, where there are some.
-    if (estimate && m.ok && in.readable && v.fit != "not_a_model") {
-        const json e = estimate(m);
-        if (!e.is_null()) out["estimate"] = e;
-    }
+                          {"tone", v.tone},
+                          {"runs_here", pick.runs},
+                          {"good_here", good_here(pick)}};
+}
+
+bool inspect_remote_files(HttpFetch & net,
+                          const std::vector<RemoteFile> & files,
+                          const std::string & token,
+                          const std::string & scratch_dir,
+                          const std::string & models_dir,
+                          const LoadedSession & loaded,
+                          json & out,
+                          std::string & error,
+                          const ModelEstimate & estimate) {
+    RemoteHeader h;
+    if (!read_remote_header(net, files, token, scratch_dir, h, error)) return false;
+    judge_remote_files(h, files, models_dir, loaded, machine_now(models_dir), out, estimate);
     return true;
 }
 
@@ -219,6 +279,126 @@ bool inspect_remote_model(HttpFetch & net,
         {"repo", ref.repo},     {"revision", ref.revision},    {"name", model.name},          {"quant", model.quant},
         {"bytes", model.bytes}, {"files", model.files.size()}, {"complete", model.complete()}};
     return inspect_remote_files(net, files, token, scratch_dir, models_dir, loaded, out, error, estimate);
+}
+
+namespace {
+
+std::vector<RemoteFile> remote_files(const std::string & endpoint, const HfRef & ref, const HfModel & model) {
+    std::vector<RemoteFile> files;
+    for (const HfFile & f : model.files)
+        files.push_back({base_name(f.path), hf_resolve_url(endpoint, ref, f.path), f.bytes});
+    return files;
+}
+
+VariantCheck variant_check(const json & out, uint64_t bytes) {
+    VariantCheck c;
+    c.bytes = bytes;
+    const json & v = out.contains("verdict") ? out["verdict"] : json::object();
+    c.runs = v.value("runs_here", false);
+    if (out.contains("estimate") && out["estimate"].is_object() && out["estimate"].contains("tok_s") &&
+        out["estimate"]["tok_s"].is_number()) {
+        c.priced = true;
+        c.tok_s = out["estimate"]["tok_s"].get<double>();
+    }
+    return c;
+}
+
+bool cached_header(HttpFetch & net,
+                   const std::vector<RemoteFile> & files,
+                   const std::string & scratch_dir,
+                   HeaderCache & cache,
+                   RemoteHeader & h,
+                   std::string & error) {
+    const std::string key = files.empty() ? std::string() : files.front().url;
+    if (cache.find(key, h)) return true;
+    if (!read_remote_header(net, files, "", scratch_dir, h, error)) return false;
+    cache.put(key, h);
+    return true;
+}
+
+} // namespace
+
+bool inspect_family(HttpFetch & net,
+                    const std::string & endpoint,
+                    const HfRef & ref,
+                    const std::vector<HfModel> & variants,
+                    const std::string & family_id,
+                    const std::string & scratch_dir,
+                    const std::string & models_dir,
+                    const LoadedSession & loaded,
+                    HeaderCache & cache,
+                    json & out,
+                    std::string & error,
+                    const ModelEstimate & estimate) {
+    if (variants.empty()) {
+        error = "the family has no model";
+        return false;
+    }
+    const MachineNow machine = machine_now(models_dir);
+    // One header, the median variant's: the others are the same weights at other sizes.
+    const size_t mid = (variants.size() - 1) / 2;
+    RemoteHeader ref_h;
+    const std::vector<RemoteFile> ref_files = remote_files(endpoint, ref, variants[mid]);
+    if (!cached_header(net, ref_files, scratch_dir, cache, ref_h, error)) return false;
+    int headers_read = 1;
+
+    std::vector<json> judged(variants.size());
+    std::vector<VariantCheck> checks;
+    for (size_t i = 0; i < variants.size(); ++i) {
+        RemoteHeader h = ref_h;
+        const uint64_t ref_bytes = variants[mid].bytes;
+        if (ref_h.ok && ref_bytes > 0 && i != mid)
+            h.model = scaled_profile(ref_h.model, (double) variants[i].bytes / (double) ref_bytes);
+        json j;
+        judge_remote_files(h, remote_files(endpoint, ref, variants[i]), models_dir, loaded, machine, j, estimate);
+        checks.push_back(variant_check(j, variants[i].bytes));
+        judged[i] = std::move(j);
+    }
+
+    std::vector<bool> real(variants.size(), false);
+    real[mid] = true;
+    std::string confirm_error;
+    const auto confirm = [&](size_t i, VariantCheck & c) {
+        if (real[i]) return true;
+        RemoteHeader h;
+        const std::vector<RemoteFile> files = remote_files(endpoint, ref, variants[i]);
+        if (!cached_header(net, files, scratch_dir, cache, h, confirm_error)) return false;
+        ++headers_read;
+        json j;
+        judge_remote_files(h, files, models_dir, loaded, machine, j, estimate);
+        c = variant_check(j, variants[i].bytes);
+        judged[i] = std::move(j);
+        real[i] = true;
+        return true;
+    };
+    int confirmed = 0;
+    bool failed = false;
+    int pick = pick_confirmed(checks, confirm, confirmed, failed);
+    if (failed) {
+        error = confirm_error;
+        return false;
+    }
+    // Nothing runs here: the smallest says so, in its own words.
+    if (pick < 0) {
+        VariantCheck c;
+        if (!confirm(0, c)) {
+            error = confirm_error;
+            return false;
+        }
+        pick = 0;
+    }
+    const HfModel & m = variants[(size_t) pick];
+    const CatalogEntry e = hf_catalog_entry(endpoint, ref, m);
+    out = judged[(size_t) pick];
+    out["id"] = family_id;
+    out["title"] = e.title;
+    out["quant"] = m.quant;
+    out["bytes"] = m.bytes;
+    out["files"] = m.files.size();
+    out["picked"] = json{{"id", e.id}, {"name", m.name}, {"quant", m.quant}, {"bytes", m.bytes}};
+    out["weighed"] = variants.size();
+    out["headers_read"] = headers_read;
+    return true;
 }
 
 } // namespace bmoe::server
