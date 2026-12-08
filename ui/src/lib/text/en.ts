@@ -358,8 +358,9 @@ export const en = {
   'plan.for': 'For',
   'plan.change': 'Change',
   'plan.noModel': 'Choose a model on Models: a plan is for one model on this computer.',
-  'plan.theModel': 'the chosen model',
   'plan.measureFor': 'Measure this computer to see what the plan does with {name}.',
+  'plan.measureNeedsModel': 'A plan is for one model on this computer: choose one, and loading it measures this computer.',
+  'plan.chooseModel': 'Choose a model',
   'plan.lead': 'What this computer can do, measured, and how the engine sets itself up for the chosen model.',
 
   // Settings.
@@ -939,7 +940,7 @@ export const en = {
   'advisor.checking': 'Checking each model against this machine…',
   'advisor.showAll': 'Show {n} more that would be slow or not fit here',
   'advisor.showGood': 'Show only the ones good here',
-  'advisor.noSpeed': 'Speeds appear once this machine has been measured: load any model once, or measure on the Machine screen.',
+  'advisor.noSpeed': 'Speeds appear once this machine has been measured: loading any model measures it.',
   'advisor.failed': 'Could not be checked now.',
   'advisor.note': "More parameters and more bits each usually mean better answers: a rule of thumb, not a score. Speeds are the planner's estimate from this machine's measurements.",
   'advisor.chart.label': 'Models by speed here and by size',
@@ -962,7 +963,7 @@ export const en = {
   'advisor.fit.unknown': 'Memory unknown',
   'advisor.fit.notModel': 'Not a model',
   'advisor.fit.bar': '{held} held in memory, {streamed} read from storage',
-  'advisor.speed.unmeasured': 'Measure first',
+  'advisor.speed.unmeasured': 'After a first load',
   'advisor.notChecked': 'Not checked',
   'advisor.panel.title': 'Size against speed',
   'advisor.panel.pick': 'Pick a model in the table to see what it is here.',

@@ -118,6 +118,15 @@ describe('advisor', () => {
     const b = { ...a, id: 'b' };
     expect(hideDominated([a, b]).map((r) => r.id)).toEqual(['a']);
   });
+  it('keeps one row of a model offered by the catalog and a publisher, the one the order puts first', () => {
+    const cat = { ...row('catalog', 'ok', 12, 35e9, false, 20e9), title: 'Qwen4-35B-A3B' };
+    const hf = { ...row('hf', 'ok', 18, 35e9, true, 18e9), title: 'Qwen4-35B-A3B-Q8_0.gguf' };
+    expect(hideDominated([cat, hf]).map((r) => r.id)).toEqual(['hf']);
+  });
+  it('puts the smaller first before the machine is measured', () => {
+    const g = [row('giant', 'ok', null, 100e9, false, 60e9), row('small', 'ok', null, 4e9, false, 3e9)];
+    expect(sortAdvisor(g, 'balanced').map((r) => r.id)).toEqual(['small', 'giant']);
+  });
   it('says parameter counts as people do', () => {
     expect([paramsShort(35e9), paramsShort(4.5e9), paramsShort(6e8), paramsShort(0)]).toEqual(['35B', '4.5B', '600M', '']);
   });

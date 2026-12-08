@@ -7,6 +7,7 @@
   // trade-off chart and the server's sentence for it. Nothing here decides what fits: the server
   // does; this only orders and draws what it said.
   import TradeoffChart from './TradeoffChart.svelte';
+  import { server } from '../../stores/server.svelte';
   import { advisorRow, hideDominated, paramsShort, sortAdvisor, type AdvisorSort } from '../../lib/machine';
   import { checkSentence, fitShare } from '../../lib/modelCheck';
   import { modelTitle } from '../../lib/modelName';
@@ -37,6 +38,11 @@
   } = $props();
 
   let sort = $state<AdvisorSort>('balanced');
+  // Speeds are priced from the machine's measurement: a new one (the first load measures) asks again.
+  $effect(() => {
+    const p = server.plan;
+    advisor.measuredAs(p?.available && !p.none ? `${p.model ?? ''}` : '');
+  });
   $effect(() => advisor.want(entries.map((e) => e.id), selected || undefined));
   const rows = $derived.by(() => {
     const all = entries.map((e) => {
@@ -151,10 +157,9 @@
             <span><i class="key held"></i>{t('advisor.fit.whole')}</span>
             <span><i class="key streamed"></i>{t('advisor.fit.streams')}</span>
           </p>
-        {:else if !pending}
-          <p class="muted small">{t('advisor.noSpeed')}</p>
         {:else}
-          <span class="skeleton sk-chart" aria-hidden="true"></span>
+          <!-- No chart before speeds are known: an empty grey box reads as something broken. -->
+          <p class="muted small">{t('advisor.noSpeed')}</p>
         {/if}
         {#if focus}
           <div class="focus" aria-live="polite">
@@ -215,7 +220,9 @@
     gap: var(--s5);
     align-items: start;
   }
-  @container (min-width: 60rem) {
+  /* Beside the table from a laptop's width on (the content beside the sidebar of a 1280 px window is
+     about 950 px): below it the table would be too narrow for its five columns. */
+  @container (min-width: 50rem) {
     .advisor:not(.compact) .layout {
       grid-template-columns: minmax(0, 1fr) 18rem;
     }
@@ -366,9 +373,6 @@
     width: 3.5rem;
     height: 0.9rem;
     vertical-align: middle;
-  }
-  .sk-chart {
-    height: 10rem;
   }
   .panel {
     background: var(--surface);

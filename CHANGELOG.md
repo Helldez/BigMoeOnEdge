@@ -89,9 +89,12 @@ Semantic Versioning.
   on one ruler and keeps each row's action in view.
 - **Models found with nobody editing a list: `GET /api/discover`**
   ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
-  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community) and how much of the
-  site to ask, as data: repositories per publisher and their order, the list's length, the tasks
-  kept; it names no quantization and no size. The server asks Hugging Face what they hold now, keeps
+  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community), whose models they
+  may offer (`makers`: Qwen, Google, OpenAI, Meta, Mistral, DeepSeek, NVIDIA and other original
+  releasers, read from each repository's base_model tag, so a fine-tune, an uncensored re-release or
+  someone else's re-upload is never offered) and how much of the site to ask, as data: repositories
+  per publisher and their order, the list's length, the tasks kept; it names no quantization and no
+  size. One model quantized by several publishers is offered once. The server asks Hugging Face what they hold now, keeps
   each repository as one family (every complete model in it named as the repository is, its
   quantization aside, so a draft head or another model kept beside them is not a variant and a
   repository none of whose files bear its name offers none; files pinned to the commit it was
@@ -117,8 +120,13 @@ Semantic Versioning.
   was; a value the model only takes at load now reloads it, and a setting the plan clears reads
   "not set" instead of a blank. A model with no routed experts had no speed ("Measure first" on a
   measured machine), so it was never good here: it is now priced from the host's measured dense
-  rate. For this computer shows the models good here, with the rest behind one button, one row for
-  a file two publishers offer, and checks four at a time.
+  rate. For this computer shows the models good here, with the rest behind one button, one row per
+  model however many entries offer it, the smaller first before any measurement, and checks four at
+  a time; a list checked before the first load is checked again once the load has measured the
+  machine (it showed every row as slow). The Machine screen no longer offers Measure, Measure again
+  or Apply with no model chosen (measuring needs one): it sends to Models. Another screen opens at
+  its top, the size-against-speed chart stands beside the table on a laptop's window, and no empty
+  grey chart is drawn while the checks run.
 - **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
   its value but the plan priced the cache it would have chosen; it now prices the budget the run
   gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says

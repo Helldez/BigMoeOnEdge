@@ -130,11 +130,14 @@
           {/if}
         {/if}
       </p>
-    {:else}
+    {:else if !avail?.none}
+      <!-- With no measurement either, the card below says it and gives the way to a model. -->
       <p class="for muted">{t('plan.noModel')}</p>
     {/if}
   </div>
-  {#if avail}
+  <!-- Measure again and Apply only once there is a measured plan for a model: before that, the card
+       below says what to do first. -->
+  {#if avail && !avail.none && modelPath}
     <div class="actions">
       <button type="button" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measureAgain')}</button>
       <button type="button" class="primary" onclick={apply} disabled={applying || measuring} title={t('plan.apply.help')}>{t('plan.apply')}</button>
@@ -194,10 +197,16 @@
   {#if plan.none}
     <section class="card summary">
       <p class="sentence">{t('plan.notMeasured')}</p>
-      <p class="muted">{t('plan.measureFor', { name: modelName || t('plan.theModel') })}</p>
-      <div class="apply">
-        <button type="button" class="primary" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measure')}</button>
-      </div>
+      {#if modelPath}
+        <p class="muted">{t('plan.measureFor', { name: modelName })}</p>
+        <div class="apply">
+          <button type="button" class="primary" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measure')}</button>
+        </div>
+      {:else}
+        <!-- A plan is for one model: with none chosen, measuring has nothing to plan for. -->
+        <p class="muted">{t('plan.measureNeedsModel')}</p>
+        <div class="apply"><a class="button primary" href={href('models')}>{t('plan.chooseModel')}</a></div>
+      {/if}
     </section>
   {:else if avail}
     {#if avail.warning}<p class="banner warn" role="status">{avail.warning}</p>{/if}

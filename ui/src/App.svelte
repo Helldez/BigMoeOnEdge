@@ -63,6 +63,13 @@
     });
   });
 
+  // Another screen opens at its top: the scroll of the one left behind is not carried over.
+  let screenEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    void router.route;
+    untrack(() => screenEl?.scrollTo(0, 0));
+  });
+
   // The preview belongs to a conversation: another one closes it.
   $effect(() => {
     const id = agent.currentId;
@@ -138,7 +145,7 @@
 
   <main id="main" class="main" tabindex="-1">
     <StatusBar />
-    <div class="screen" class:scroll={router.route !== 'chat'}>
+    <div class="screen" class:scroll={router.route !== 'chat'} bind:this={screenEl}>
       {#if router.route === 'chat'}
         <Conversation />
       {:else if router.route === 'models'}

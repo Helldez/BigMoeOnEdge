@@ -1,6 +1,7 @@
 // The Machine screen's arithmetic: how the machine's memory, the model and the plan's ledger are drawn
 // against each other, which of the plan's decisions a person may change, and how the model advisor
 // orders what fits. Pure, over the API's shapes: every word comes from the server or the dictionary.
+import { modelTitle } from './modelName';
 import type { CatalogCheck, ParamSpec, PlanAvailable, PlanDecision, PlanEffect } from './types';
 
 /** A part of the machine's memory bar. `kind` picks the colour; `label` is the server's word or the dictionary's. */
@@ -166,6 +167,8 @@ export function sortAdvisor(rows: readonly AdvisorRow[], sort: AdvisorSort): Adv
     const fa = a.good ? 0 : 1;
     const fb = b.good ? 0 : 1;
     if (fa !== fb) return fa - fb;
+    // Before the machine is measured no speed is known: the smaller first, a quick first run.
+    if (a.tokS === null && b.tokS === null) return a.bytes - b.bytes;
     return fa === 0 ? byQuality(a, b) : bySpeed(a, b) || byQuality(a, b);
   });
 }
@@ -191,17 +194,15 @@ export function advisorRow(entry: { id: string; title: string; quant: string; by
  * The rows another row beats on every count, left out of a list of models to choose from: `r` goes
  * when a row `s` that runs here is as fast, as large and as many bits a weight, and more on one of
  * them. Only rows whose speed and size are both known are compared, so nothing is hidden before the
- * machine is measured. A row repeating another's file (its name, quantization and size) goes too.
+ * machine is measured. A row for a model another row already offers goes too.
  */
 export function hideDominated(rows: readonly AdvisorRow[]): AdvisorRow[] {
-  // The same file offered by two publishers is one choice: the first of them stays.
-  const seen = new Set<string>();
-  rows = rows.filter((r) => {
-    const k = `${r.title}\u0000${r.quant}\u0000${r.bytes}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+  // One model is one choice, however many entries offer it (the catalog's and a publisher's, or two
+  // quantizations): the one the balanced order puts first stays, in its place.
+  const groups = new Map<string, AdvisorRow[]>();
+  for (const r of rows) groups.set(modelKey(r.title), [...(groups.get(modelKey(r.title)) ?? []), r]);
+  const kept = new Set([...groups.values()].map((g) => sortAdvisor(g, 'balanced')[0]));
+  rows = rows.filter((r) => kept.has(r));
   const bpw = (r: AdvisorRow) => (8 * r.bytes) / r.params;
   const known = (r: AdvisorRow) => r.tokS !== null && r.tokS > 0 && r.params > 0;
   const runs = (r: AdvisorRow) => r.check?.verdict?.runs_here === true;
@@ -211,6 +212,12 @@ export function hideDominated(rows: readonly AdvisorRow[]): AdvisorRow[] {
     bpw(s) >= bpw(r) &&
     (s.tokS! > r.tokS! || s.params > r.params || bpw(s) > bpw(r));
   return rows.filter((r) => !known(r) || !rows.some((s) => s !== r && known(s) && runs(s) && beats(s, r)));
+}
+
+/** A model's name as two entries for it agree on, its quantization off: "Qwen4-35B-A3B" and
+ *  "Qwen4-35B-A3B-Q8_0.gguf" are one model. */
+export function modelKey(title: string): string {
+  return modelTitle(title).toLowerCase().replace(/[^a-z0-9.]+/g, '');
 }
 
 /** A parameter count as people say it: "35B", "4.5B", "600M". */

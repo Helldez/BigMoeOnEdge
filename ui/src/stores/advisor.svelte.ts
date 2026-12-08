@@ -36,9 +36,15 @@ class AdvisorStore {
     }
   }
 
-  /** Forget the answers: the machine was measured again, so speeds may now be priced. */
-  invalidate(): void {
-    this.checks = {};
+  private measured = '';
+
+  /** The machine's measurement the answers were priced with (empty before any): a new one forgets
+   *  them, so a list checked before the first load is asked again with its speeds. */
+  measuredAs(key: string): void {
+    if (key === this.measured) return;
+    const had = this.measured !== '' || Object.keys(this.checks).length > 0;
+    this.measured = key;
+    if (had) this.checks = {};
   }
 
   private pump(): void {
