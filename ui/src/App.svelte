@@ -302,17 +302,19 @@
     width: auto;
     z-index: 30;
   }
+  /* Held above the top edge until focused: never parked off to a side, past the screen. */
   .skip {
     position: absolute;
-    left: -999px;
+    left: var(--s2);
     top: var(--s2);
+    transform: translateY(calc(-100% - var(--s3)));
     z-index: 50;
     padding: var(--s2) var(--s3);
     background: var(--surface);
     border-radius: var(--radius);
   }
   .skip:focus {
-    left: var(--s2);
+    transform: none;
   }
   .veil {
     position: fixed;

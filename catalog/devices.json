@@ -228,7 +228,13 @@
       "alt": "A memory module",
       "credit": "ITEagle Europe - Sebastiaan Broekhoven",
       "license": "CC BY-SA 4.0",
-      "source": "https://commons.wikimedia.org/wiki/File:Kingston_FURY_Impact_DDR5_SO-DIMM_Laptop_Memory_32GB_Module_-_front_view.jpg"
+      "source": "https://commons.wikimedia.org/wiki/File:Kingston_FURY_Impact_DDR5_SO-DIMM_Laptop_Memory_32GB_Module_-_front_view.jpg",
+      "crop": [
+        0.05,
+        0.25,
+        0.95,
+        0.71
+      ]
     },
     {
       "id": "storage-nvme",

@@ -1523,6 +1523,8 @@ so a stage or a role the server adds reaches every UI with no UI change:
   refuses any licence but CC0, public domain, CC BY and CC BY-SA, strips the file's metadata, scales
   it to the photographs' width, and writes the row's credit and the line in `THIRD_PARTY_LICENSES`.
   Run again, it changes nothing; for a photo that already has its row, the title and name are enough.
+  `--crop LEFT,TOP,RIGHT,BOTTOM` (fractions of the original) keeps the part the device fills; the row
+  keeps it as `crop`, which the server does not read, and the next run uses it again.
 - A memory row with `weights` holds the model's weights (the dense weights, the expert cache, a
   device's layers), so a UI can set what the run keeps in memory against the model's file.
 

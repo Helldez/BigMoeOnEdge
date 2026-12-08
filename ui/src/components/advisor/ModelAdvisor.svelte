@@ -178,7 +178,7 @@
     border: 0;
     background: transparent;
     border-radius: var(--pill);
-    min-height: 1.75rem;
+    min-height: 2rem;
     padding: 0 var(--s3);
     font-size: 0.8125rem;
   }
@@ -201,8 +201,10 @@
       top: var(--s4);
     }
   }
-  /* The table scrolls inside its own track rather than running under the panel beside it. */
+  /* The table scrolls inside its own track rather than running under the panel beside it; positioned,
+     so what is laid over a row is clipped with it instead of widening the page. */
   .layout > :first-child {
+    position: relative;
     min-width: 0;
     overflow-x: auto;
   }

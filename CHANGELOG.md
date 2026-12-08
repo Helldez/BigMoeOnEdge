@@ -74,8 +74,9 @@ Semantic Versioning.
   drawing. Every photograph comes from Wikimedia Commons through the script: given the file's name
   it reads the author, licence and source page, refuses any licence but CC0, public domain, CC BY
   and CC BY-SA, strips the file's metadata, scales it, and writes the credit in `devices.json` and
-  `THIRD_PARTY_LICENSES`; run again, it changes nothing
-  ([server-api.md](docs/server-api.md#get-apiplan)).
+  `THIRD_PARTY_LICENSES`; run again, it changes nothing. `--crop` keeps the part of a photo the
+  device fills, kept in its row for the next run. A plate shows the whole photograph at any shape
+  instead of cutting a square one ([server-api.md](docs/server-api.md#get-apiplan)).
 - **Models found with nobody editing a list: `GET /api/discover`**
   ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
   publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community) and the rules

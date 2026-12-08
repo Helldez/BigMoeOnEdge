@@ -585,7 +585,7 @@
     align-items: center;
   }
   .small {
-    min-height: 1.75rem;
+    min-height: 2rem;
     padding: 0 var(--s2);
     font-size: 0.8125rem;
   }

@@ -100,6 +100,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    overflow: hidden;
   }
   .name {
     font-size: 0.875rem;

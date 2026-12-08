@@ -15,6 +15,11 @@ is the photo gets `credit`, `license` and `source`, and the photo list in THIRD_
 line. A photo with no row yet needs `--id`, `--alt` and at least one match field; the row is put
 before `--before` (a row id), else before the first fallback row, so specific rows stay first.
 
+A photo whose part fills only some of the frame takes `--crop LEFT,TOP,RIGHT,BOTTOM`, the edges as
+fractions of the original's width and height (0,0,1,1 is the whole frame), so the plate shows the
+part rather than the table it lies on. The crop is kept in the row as `crop` and used again when the
+script is run without one.
+
 Running it again with the same arguments changes nothing. Needs Pillow; the requests carry a
 generic User-Agent and nothing else.
 """
@@ -90,10 +95,23 @@ def file_info(title):
     return {"url": info.get("thumburl") or info["url"], "author": author, "license": license_name, "source": source}
 
 
-def prepare(raw, out_name):
+def parse_crop(text):
+    try:
+        box = [float(v) for v in text.split(",")]
+    except ValueError:
+        box = []
+    if len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1):
+        fail("--crop is LEFT,TOP,RIGHT,BOTTOM, fractions from 0 to 1 with LEFT < RIGHT and TOP < BOTTOM")
+    return box
+
+
+def prepare(raw, out_name, crop=None):
     im = Image.open(io.BytesIO(raw))
     im.load()
     im = ImageOps.exif_transpose(im)
+    if crop:
+        l, t, r, b = crop
+        im = im.crop((round(l * im.width), round(t * im.height), round(r * im.width), round(b * im.height)))
     icc = im.info.get("icc_profile")
     keep_alpha = out_name.lower().endswith(".png") and ("A" in im.getbands() or "transparency" in im.info)
     im = im.convert("RGBA" if keep_alpha else "RGB")
@@ -120,7 +138,13 @@ def prepare(raw, out_name):
     return buf.getvalue()
 
 
-def update_catalog(args, src, credit):
+def row_crop(src):
+    with open(CATALOG, encoding="utf-8") as f:
+        rows = json.load(f)["pictures"]
+    return next((r.get("crop") for r in rows if r.get("src") == src), None)
+
+
+def update_catalog(args, src, credit, crop):
     with open(CATALOG, encoding="utf-8") as f:
         catalog = json.load(f)
     rows = catalog["pictures"]
@@ -145,6 +169,8 @@ def update_catalog(args, src, credit):
         if args.alt:
             row["alt"] = args.alt
     row.update({"credit": credit["author"], "license": credit["license"], "source": credit["source"]})
+    if crop:
+        row["crop"] = crop
     text = json.dumps(catalog, indent=2, ensure_ascii=False) + "\n"
     with open(CATALOG, "w", encoding="utf-8") as f:
         f.write(text)
@@ -176,17 +202,20 @@ def main():
     p.add_argument("--description", help="match: a pattern on the device's description or name")
     p.add_argument("--backend", help="match: a pattern on the backend that drives it")
     p.add_argument("--before", help="put a new row before the row with this id")
+    p.add_argument("--crop", help="LEFT,TOP,RIGHT,BOTTOM as fractions of the original: the part kept")
     args = p.parse_args()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.(jpg|png)", args.name):
         fail("NAME is lower-case letters, digits and dashes, ending .jpg or .png")
 
+    src = "devices/photos/" + args.name
+    crop = parse_crop(args.crop) if args.crop else row_crop(src)
     credit = file_info(args.title)
-    data = prepare(fetch(credit["url"]), args.name)
+    data = prepare(fetch(credit["url"]), args.name, crop)
     os.makedirs(PHOTOS, exist_ok=True)
     path = os.path.join(PHOTOS, args.name)
     with open(path, "wb") as f:
         f.write(data)
-    update_catalog(args, "devices/photos/" + args.name, credit)
+    update_catalog(args, src, credit, crop)
     update_licenses(args.name, credit)
     print(f"{args.name}: {len(data) // 1024} KB, {credit['author']}, {credit['license']}, {credit['source']}")
 

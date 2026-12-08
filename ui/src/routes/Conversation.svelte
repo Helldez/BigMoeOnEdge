@@ -108,7 +108,7 @@
                  sent as it is, editable afterwards like any message. -->
             <div class="tries" role="group" aria-label={t('conversation.try')}>
               {#each TRIES as key (key)}
-                <button type="button" class="try" onclick={() => agent.send(t(key))}>{t(key)}</button>
+                <button type="button" class="try" title={t(key)} onclick={() => agent.send(t(key))}><span>{t(key)}</span></button>
               {/each}
             </div>
           {/if}
@@ -270,6 +270,13 @@
     border: none;
     border-bottom: var(--edge) solid var(--line);
     border-radius: 0;
+  }
+  /* One line each: a long try ends in an ellipsis on a narrow screen; its title holds it whole. */
+  .try span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .try:hover:not(:disabled) {
     background: var(--hover);

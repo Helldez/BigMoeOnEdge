@@ -261,7 +261,7 @@
     align-items: center;
     gap: var(--s2);
     padding: 0 var(--s3);
-    border: var(--edge) solid var(--line);
+    border: var(--edge) solid var(--line-strong);
     border-radius: var(--pill);
     background: var(--bg);
     color: var(--muted);

@@ -98,7 +98,11 @@
     place-items: center;
     overflow: hidden;
   }
+  /* Laid over the plate, not in its grid track: a square photo would grow the track past the
+     plate's ratio and be cut by its overflow. */
   .pic img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: contain;

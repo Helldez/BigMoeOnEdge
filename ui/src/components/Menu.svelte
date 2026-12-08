@@ -136,6 +136,7 @@
     font-weight: 550;
     box-shadow: none;
     max-width: 13rem;
+    overflow: hidden;
   }
   @media (max-width: 640px) {
     .chip {

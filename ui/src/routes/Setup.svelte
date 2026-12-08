@@ -530,6 +530,7 @@
     min-width: 0;
   }
   .pic {
+    position: relative;
     aspect-ratio: 16 / 9;
     border-radius: var(--radius);
     background: var(--surface-2);
@@ -538,9 +539,12 @@
     overflow: hidden;
     margin-bottom: var(--s2);
   }
+  /* Laid over the tile, not in its grid track, so a square photo cannot grow past the tile. */
   .pic img {
-    max-width: 100%;
-    max-height: 100%;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     object-fit: contain;
     padding: var(--s2);
     box-sizing: border-box;

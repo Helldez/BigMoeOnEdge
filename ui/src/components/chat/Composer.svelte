@@ -422,8 +422,15 @@
     padding: var(--s1) var(--s2);
     outline: none;
   }
+  /* The box's ring shows focus (.box:focus-within); the field's own edge is the line under what is
+     written, in the field-edge ink, so it reads as a field at rest too. */
+  textarea {
+    border-bottom: var(--edge) solid var(--line-strong);
+    border-radius: 0;
+  }
   textarea:focus-visible {
     outline: none;
+    border-bottom-color: var(--focus);
   }
   .options {
     border-top: var(--edge) solid var(--line);
