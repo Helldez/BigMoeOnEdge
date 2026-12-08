@@ -17,9 +17,69 @@ public struct ModelCheck: Equatable, Sendable {
     public let disk: String
     public let memory: String
     public let mode: String
+    /// It can be downloaded and runs here (fits, or runs whole from its file).
+    public let runsHere: Bool
+    /// It runs here at a reader's pace or faster, by the server's estimate (false before a measurement).
+    public let goodHere: Bool
+    /// The verdict's code: `fits`, `no_streaming`, `will_not_fit`, `no_disk`, `not_a_model`, ...
+    public let fit: String
+    /// The tokens a second the plan's rules price it at here (`estimate.tok_s`), set right by this
+    /// device's timed answers where it has any; nil before this device was measured.
+    public let tokS: Double?
+    /// The rules' own price before that correction (`estimate.planned_tok_s`), and the factor that
+    /// was applied (`estimate.calibration`); nil where no answer was timed.
+    public let plannedTokS: Double?
+    public let calibration: Double?
+    /// The estimate is the last priced one, kept from before a restart (`estimate.kept`).
+    public let kept: Bool
+    /// The server's words for what the price covers (`estimate.scope_text`), "" when it says none.
+    public let scopeText: String
+    /// The parameters and bits a weight in words (`model.size_text`), "" from an older server.
+    public let sizeText: String
+    /// Its parameter count, 0 when the header does not say.
+    public let params: Double
+    /// The checked file's name, quantization and size: for a discovered family, the variant picked
+    /// for this device.
+    public let title: String
+    public let quant: String
+    public let bytes: Int64
+    /// The memory the verdict used: what is free, plus what the loaded model gives back.
+    public let budget: Int64
+    /// A discovered family's pick for this device (`picked`): the entry to add and download.
+    public let picked: Picked?
+
+    public struct Picked: Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let quant: String
+        public let bytes: Int64
+    }
 
     public init(_ j: JSON) {
         let v = j["verdict"]
+        runsHere = v["runs_here"].bool(or: false)
+        goodHere = v["good_here"].bool(or: false)
+        fit = v["fit"].string(or: "")
+        let est = j["estimate"]
+        tokS = est["tok_s"].double.flatMap { $0 > 0 ? $0 : nil }
+        plannedTokS = est["planned_tok_s"].double.flatMap { $0 > 0 ? $0 : nil }
+        calibration = est["calibration"].double.flatMap { $0 > 0 ? $0 : nil }
+        kept = est["kept"].bool(or: false)
+        scopeText = est["scope_text"].string(or: "")
+        sizeText = j["model"]["size_text"].string(or: "")
+        params = j["model"]["n_params"].double(or: 0)
+        title = j["title"].string(or: "")
+        quant = j["quant"].string(or: "")
+        bytes = j["bytes"].int64(or: 0)
+        let m = j["machine"]
+        let ifLoaded = m["budget_if_loaded"].int64(or: 0)
+        budget = ifLoaded > 0 ? ifLoaded : m["residency_budget"].int64(or: 0)
+        let p = j["picked"]
+        if let id = p["id"].string, !id.isEmpty {
+            picked = Picked(id: id, name: p["name"].string(or: ""), quant: p["quant"].string(or: ""), bytes: p["bytes"].int64(or: 0))
+        } else {
+            picked = nil
+        }
         downloadable = v["downloadable"].bool(or: false)
         summary = v["summary"].string(or: "")
         tone = v["tone"].string(or: "")

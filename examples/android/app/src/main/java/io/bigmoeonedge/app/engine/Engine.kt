@@ -8,6 +8,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.data.CatalogEntry
+import io.bigmoeonedge.app.data.DiscoveredModel
 import io.bigmoeonedge.app.data.HfFacts
 import io.bigmoeonedge.app.data.HfModels
 import io.bigmoeonedge.app.data.HfSearch
@@ -438,6 +439,10 @@ data class EngineUi(
      */
     val plan: PlanResult? = null,
     val planError: String = "",
+    /** Answers timed since the server started: each sets the model list's speeds right again. */
+    val turnsDone: Int = 0,
+    /** Bumped on each `discover` event: the server's sources were looked at again. */
+    val discoverSeq: Int = 0,
     /** A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic. */
     val measuring: Boolean = false,
 ) {
@@ -726,11 +731,12 @@ object Engine {
             "done" -> {
                 val t = _state.value.live.copy().applyDone(o)
                 recorder?.done(o)
-                _state.update { it.copy(live = t, lastDone = o) }
+                _state.update { it.copy(live = t, lastDone = o, turnsDone = it.turnsDone + 1) }
                 Chat.onTurnDone(o, _state.value.info?.model?.nCtx ?: 0, choosing = Decisions.state.value?.running == true)
                 // A finished turn is a new measurement beside the plan the model runs with.
                 if (_state.value.info?.model != null) refreshPlan()
             }
+            "discover" -> _state.update { it.copy(discoverSeq = it.discoverSeq + 1) }
             "plan_progress" -> {
                 val step = o.optString("step")
                 val p = if (step.isEmpty() || step == "done") null
@@ -816,6 +822,17 @@ object Engine {
     suspend fun inspectEntry(id: String): Result<ModelCheck> = withContext(Dispatchers.IO) {
         catching { ModelCheck.of(api.inspectEntry(id)) }
     }
+
+    /** The models the server found at its sources (`GET /api/discover`, data/Advisor.kt). */
+    suspend fun discover(): Result<List<DiscoveredModel>> = withContext(Dispatchers.IO) {
+        catching { DiscoveredModel.list(api.discover()) }
+    }
+
+    /**
+     * A discovered model as a catalog entry at the commit it was found at, as the variant [name] (the
+     * one the check picked); answers its id, for the download every entry gets.
+     */
+    suspend fun discoverAdd(m: DiscoveredModel, name: String): Result<String> = hfAdd("${m.repo}/tree/${m.revision}", name, "")
 
     /** Adds the model to the catalog and answers its id; the models list is refreshed so the entry shows. */
     suspend fun hfAdd(repo: String, name: String, token: String): Result<String> = withContext(Dispatchers.IO) {

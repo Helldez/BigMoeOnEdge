@@ -138,6 +138,13 @@ Semantic Versioning.
   does. Each priced check is kept in the data folder, so after a restart the list still has its
   speeds before anything is measured again (`estimate.kept`)
   ([server-api.md](docs/server-api.md#post-apimodelsinspect)).
+- **The Android and iOS apps choose a model the same way: "For this phone".** The Models screen
+  opens on the Hugging Face search, then the list the web shows, with only what a phone needs:
+  the balanced order, the rows another beats or repeats hidden, the ones good here first and the
+  rest behind one button, each row with its quantization, bits a weight, size, fit, speed in tok/s
+  and one action (Get on a discovered model adds the variant picked for this phone), and a tap for
+  the server's sentence and how the speed was set. The rules are one port each of the web's, with
+  its tests; the separate Suggested list is gone, its entries are rows of this one.
 - **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
   its value but the plan priced the cache it would have chosen; it now prices the budget the run
   gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says

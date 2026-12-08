@@ -113,7 +113,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
 
     val step = hfStep(listed = models != null || hits != null, chosen = chosen != null, checked = facts != null, added = added.isNotEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("From Hugging Face", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        // Titled by the screen that places it ("Search any model on Hugging Face", first on Models).
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             HF_STEPS.forEachIndexed { i, label ->
                 val colour = when {

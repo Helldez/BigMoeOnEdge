@@ -265,8 +265,13 @@ Under the title, one button, Add a folder, and one line on what the screen holds
 bottom: the search of any model on Hugging Face (first, so the list below never reads as all there
 is), the models for this computer, your models, and where models live.
 
-- **For this computer: the models, set against this machine** (the web UI and the desktop app),
-  first. A table fed by the catalog the server ships and, after it, the models the server
+- **For this computer: the models, set against this machine**, first after the search. The
+  Android and iOS apps show it as "For this phone" with only what a phone needs: the same rows in
+  the balanced order, the same hidden rows and "Show N more", each row its name, its quantization,
+  bits a weight and size, the fit word, the speed and one action, a tap opening the server's
+  sentence and the lines on how the speed was set in place; no chart and no choice of order. The
+  rules are one port each of `ui/src/lib/machine.ts` (`Advisor.kt`, `Advisor.swift`), with the same
+  tests. A table fed by the catalog the server ships and, after it, the models the server
   discovered at the publishers `catalog/sources.json` names (`GET /api/discover`: fresh within six
   hours, refreshed in the background, the last answer kept offline, with no list edited by hand). Every row is checked by the server against this
   machine before any download (`POST /api/models/inspect`, four at a time, answers kept for the
@@ -331,10 +336,8 @@ is), the models for this computer, your models, and where models live.
   can sit on the phone (adb-pushed, shared storage) are directories the app hands the server at
   launch (`--scan-dir`), listed the same way and loaded in place, with the folders directly inside
   each (a split set in a folder of its own); the server deletes nothing there, and the phone's app
-  deletes what it may write. Catalog entries with nothing on the device and nothing started are
-  suggestions, under "Suggested" on a sheet of their own after the list, not a second grid; an
-  entry whose model and quantization are already on disk under another publisher's file name (the
-  end of the name matches) is not suggested. Files the server says are not models (`role`: a
+  deletes what it may write. Catalog entries with nothing on the device are rows of the list
+  for this computer (or phone), not a second list of suggestions. Files the server says are not models (`role`: a
   projector, a draft head) are folded apart, after the models, with what they are and no Load.
 - **Nothing here yet.** With no model on the device and none coming, "Get your first model" takes
   the place of the list: "Already have gguf files? Add the folder that holds them", which opens the

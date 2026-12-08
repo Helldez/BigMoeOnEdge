@@ -93,14 +93,24 @@ vendor's, not Android's, so treat any figure as a per-device measurement.
 
 ## Getting a model onto the device
 
-The Models screen is one list, **Your models**: what the engine sees and what the catalog offers,
+The Models screen opens on **Search any model on Hugging Face** (below). Under it, **For this
+phone**: the catalog and the models the server found at its sources (`GET /api/discover`), each
+checked by the server against this phone before any download (`POST /api/models/inspect`, four at a
+time, asked again when the phone is measured anew and after each answer), in the web UI's balanced
+order, with a model another one beats on speed, size and bits a weight left out, and one row per
+model. The ones the server calls good here show (those that run, before the first measurement); the
+rest wait behind "Show N more that would be slow or not fit here". A row says the quantization, the
+bits a weight, the size, the fit and the speed ("After a first load" before any measurement), with
+one action (Get, Resume, Load, or Loaded); a found family's Get adds the variant the server picked
+for this phone, then downloads it. A tap opens the server's sentence for it, its size in words, and
+how its speed was set. Then **Your models**: what the engine sees and what the catalog offers,
 merged by file, so a model the catalog downloaded is one row (`docs/screens.md`, "Models"). Each row
 has one state and one action for it: Available (Download), Downloading (progress and Cancel),
 Partly downloaded (Resume, Delete partial), On this device (Load), Loaded (Reload, Unload, Go to
 Chat), Shards missing (Download, where an entry has the rest). Delete removes a model's files, a
 split set as a unit, after asking (the server deletes in its models directory, the app elsewhere
 where it may write); Forget takes an entry added from a repository or a link off the list and
-leaves its files. Catalog entries with nothing on the phone sit at the bottom as suggestions, and
+leaves its files. Catalog entries with nothing on the phone are offered in For this phone, and
 files that are not models (a projector, a draft head, by their headers) are listed apart with no
 Load. With nothing on the phone the screen is three steps (find, check it fits, download then
 load).

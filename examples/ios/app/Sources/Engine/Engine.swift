@@ -43,6 +43,10 @@ final class Engine: ObservableObject {
     @Published private(set) var measuring = false
     /// The engine's last diagnostics (`log` events), newest last.
     @Published private(set) var log: [String] = []
+    /// Answers finished since launch: each is a timed run that sets the model list's speeds right.
+    @Published private(set) var turnsDone = 0
+    /// `discover` events since launch: the server's found models changed.
+    @Published private(set) var discoveries = 0
 
     let paths = AppPaths.current
     let preferences = Preferences()
@@ -307,6 +311,9 @@ final class Engine: ObservableObject {
             conversationEvents?("done", o)
             // A finished turn is a new measurement beside the plan the model runs with.
             if info?.model != nil { Task { await refreshPlan() } }
+            turnsDone += 1
+        case "discover":
+            discoveries += 1
         case "plan_progress":
             planProgress = PlanProgress(o)
         case "log":
@@ -424,6 +431,7 @@ final class Engine: ObservableObject {
         try await api.hfInspect(repo: repo, name: name, token: token)
     }
     func inspectEntry(_ id: String) async throws -> ModelCheck { try await api.inspectEntry(id: id) }
+    func discover() async throws -> [Advisor.Found] { try await api.discover() }
 
     /// Adds the model to the catalog and starts its download, as the other entries download;
     /// answers the entry's id, whose row the screen scrolls to.
