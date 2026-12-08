@@ -14,7 +14,7 @@
   import DeviceBoard from '../components/machine/DeviceBoard.svelte';
   import DecisionWizard from '../components/machine/DecisionWizard.svelte';
   import RecentRuns from '../components/machine/RecentRuns.svelte';
-  import { api } from '../lib/api';
+  import { api, isStopped } from '../lib/api';
   import { commandLine } from '../lib/format';
   import { appliedChanges, diagnosticText, planDecisions, type AppliedChange } from '../lib/plan';
   import { href, settingHref } from '../lib/route';
@@ -43,7 +43,7 @@
       // waiting on a banner in another screen.
       if (cfg.reload_required && server.info?.model) await api.load();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      if (!isStopped(e)) error = e instanceof Error ? e.message : String(e);
     } finally {
       applying = false;
     }

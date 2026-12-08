@@ -12,7 +12,7 @@
   import ProgressBar from '../components/ProgressBar.svelte';
   import ModelAdvisor from '../components/advisor/ModelAdvisor.svelte';
   import { advisor } from '../stores/advisor.svelte';
-  import { api } from '../lib/api';
+  import { api, isStopped } from '../lib/api';
   import type { Backends } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
   import { desktop, isDesktop } from '../lib/desktop';
@@ -191,14 +191,24 @@
     try {
       await api.load(path);
     } catch (e) {
+      // A load the person stopped is no failure, and is not started again by itself (below).
+      if (isStopped(e)) return;
       started = false;
       actionError = e instanceof Error ? e.message : String(e);
     } finally {
       busy = false;
     }
   }
+  // Stopped: the step says so and waits for the person to start again.
+  let stoppedHere = $derived(started && !busy && !loadingNow && server.stopped === 'load');
+  function startAgain() {
+    server.dismissStopped();
+    actionError = '';
+    started = false;
+    start();
+  }
   $effect(() => {
-    if (step === 3 && !loadingNow && row?.state === 'on_disk' && !actionError) start();
+    if (step === 3 && !loadingNow && row?.state === 'on_disk' && !actionError && !server.stopped) start();
   });
   // The conversation opens when the model can answer, not while it still loads.
   $effect(() => {
@@ -427,6 +437,9 @@
       {#if actionError}
         <p class="banner error" role="alert">{actionError}</p>
         <div class="actions"><button type="button" class="primary" onclick={() => { actionError = ''; start(); }}>{t('action.retry')}</button></div>
+      {:else if stoppedHere}
+        <p class="banner info" role="status">{t('status.stopped.load')}</p>
+        <div class="actions"><button type="button" class="primary" onclick={startAgain}>{t('setup.startAgain')}</button></div>
       {:else}
         <span class="skeleton line"></span>
       {/if}

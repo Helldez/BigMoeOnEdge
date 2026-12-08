@@ -886,7 +886,7 @@ struct App {
             if (!planning.job) return "a model is already loading or being measured";
             PlanOutcome p = measure_plan(planning.job);
             // dt:srv.load.plan-stopped
-            if (planning.job->load()) return "the load was stopped";
+            if (planning.job->load()) return k_load_stopped;
             // Rule evaluation can re-fit a placement: do it outside the acceptance lock, so a
             // cancel does not wait for that work. Only its result is committed under the lock.
             // dt:srv.load.other-side
@@ -908,7 +908,7 @@ struct App {
                 }
             });
             // dt:srv.load.plan-current
-            if (!accepted) return "the load was stopped";
+            if (!accepted) return k_load_stopped;
             publish_config();
         } else {
             // A load on the settings as they are runs no plan: an earlier auto load's must not be
@@ -937,7 +937,7 @@ struct App {
             log_run_start(requested);
         };
         if (planning.job) {
-            if (!host.accept_plan(planning.job, records)) return "the load was stopped";
+            if (!host.accept_plan(planning.job, records)) return k_load_stopped;
         } else {
             records();
         }
@@ -1401,6 +1401,8 @@ void register_routes(httplib::Server & svr, App & app) {
             app.publish_config();
         }
         const std::string err = app.load_current();
+        // dt:srv.load.stopped-code
+        if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);
         if (!err.empty()) return send_error(res, 400, err);
         send_json(res, app.host.info(), 202);
     });

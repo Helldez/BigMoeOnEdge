@@ -217,7 +217,7 @@ std::string EngineHost::load(const RunConfig & effective,
         std::lock_guard<std::mutex> operation(job_m_);
         std::lock_guard<std::mutex> lk(m_);
         // dt:srv.load.handoff
-        if (job && (job != job_ || job->load())) return "the load was stopped";
+        if (job && (job != job_ || job->load())) return k_load_stopped;
         // dt:srv.load.admit
         if (!job) {
             if (planning_.load()) return "a plan is already being measured";

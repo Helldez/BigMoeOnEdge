@@ -39,7 +39,12 @@ inline constexpr const char * busy = "busy";                 // the line of wait
 inline constexpr const char * client_gone = "client_gone";   // never sent: the client left the line
 inline constexpr const char * no_model = "no_model";         // nothing is loaded to answer
 inline constexpr const char * streams_full = "streams_full"; // every event stream place is taken
+inline constexpr const char * stopped = "stopped";           // the load asked for was stopped (cancel)
 } // namespace error_code
+
+// What a load a person stopped answers (POST /api/session/load, code error_code::stopped): a UI says
+// it as stopped, not as a failed load.
+inline constexpr const char * k_load_stopped = "the load was stopped";
 
 // An engine message (a config validate() refuses, a model that will not load, a failed turn) as a
 // client of this server shows it: the settings it names, by the labels the settings form shows.

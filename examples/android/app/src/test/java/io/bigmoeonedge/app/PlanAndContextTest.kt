@@ -170,4 +170,13 @@ class PlanAndContextTest {
         assertEquals("0.0049", rateText(0.0049))
         assertEquals("-", rateText(0.0))
     }
+
+    @Test
+    fun aStoppedMeasurementIsReadAsCancelledNotAsAPlan() {
+        val stopped = PlanResult.of(
+            JSONObject("""{"available":true,"cancelled":true,"declined":true,"decline_reason":"the measurement was stopped"}"""),
+        )
+        assertTrue(stopped.available && stopped.cancelled)
+        assertFalse(PlanResult.of(JSONObject("""{"available":true,"decisions":[]}""")).cancelled)
+    }
 }

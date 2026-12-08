@@ -27,6 +27,9 @@ class ApiException(val status: Int, message: String, val code: String = "") : IO
 
         /** A pasted link the server does not take as a gguf link: its message says why. */
         const val CODE_INVALID_URL = "invalid_url"
+
+        /** A load the person stopped (`POST /api/cancel` while it measured or loaded): no failure to show. */
+        const val CODE_STOPPED = "stopped"
     }
 }
 

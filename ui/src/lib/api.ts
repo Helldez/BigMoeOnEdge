@@ -47,6 +47,13 @@ export const CODE_NO_MODEL = 'no_model';
 export const CODE_BAD_RESPONSE = 'bad_response';
 /** The text was not a repository id or URL: the UI searches for it instead. */
 export const CODE_NOT_A_REPO = 'not_a_repo';
+/** A load a person stopped (`POST /api/cancel` while it measured or loaded): no error to show. */
+export const CODE_STOPPED = 'stopped';
+
+/** The request failed only because the person stopped the load it asked for. */
+export function isStopped(e: unknown): boolean {
+  return e instanceof ApiError && e.code === CODE_STOPPED;
+}
 
 export class ApiError extends Error {
   readonly status: number;

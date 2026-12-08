@@ -310,6 +310,7 @@ flowchart TD
     srv_plan_measure_current["<b>srv.plan.measure-current</b><br/>A stopped standalone measurement is not cached"]
     srv_load_plan_admitted["<b>srv.load.plan-admitted</b><br/>An auto-load requires an admitted measurement"]
     srv_load_plan_stopped["<b>srv.load.plan-stopped</b><br/>A cancelled measurement does not continue the auto-load"]
+    srv_load_stopped_code["<b>srv.load.stopped-code</b><br/>A stopped load answers with its own code"]
     srv_load_plan_current["<b>srv.load.plan-current</b><br/>Reject late plan results before applying them"]
     srv_load_record_current["<b>srv.load.record-current</b><br/>Record a planned load's start only for a current job"]
     srv_load_handoff["<b>srv.load.handoff</b><br/>A plan's loader cannot revive a cancelled or obsolete job"]
@@ -360,7 +361,8 @@ flowchart TD
     srv_request_sampling -.-> srv_stream_closed
     srv_stream_closed -.-> srv_watch_closed
     srv_watch_closed -.-> srv_plan_admit
-    srv_plan_admit -.-> srv_load_admit
+    srv_plan_admit -.-> srv_load_stopped_code
+    srv_load_stopped_code -.-> srv_load_admit
     srv_load_admit -.-> srv_cancel_job
 ```
 <!-- /dt:graph -->
@@ -650,27 +652,34 @@ flowchart TD
 #### `srv.load.plan-stopped` — A cancelled measurement does not continue the auto-load
 - parent: `srv.load.auto`
 - code: `server/http_server.cpp` · `load_current_locked`
-- condition: `if (planning.job->load()) return "the load was stopped";`
+- condition: `if (planning.job->load()) return k_load_stopped;`
 - Check before re-planning an alternative; the later acceptance/handoff checks close the races.
+
+#### `srv.load.stopped-code` — A stopped load answers with its own code
+- parent: —
+- code: `server/http_server.cpp` · `register_routes` (`POST /api/session/load`)
+- condition: `if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);`
+- A load the person stopped (`POST /api/cancel` while it measured or loaded) is refused with code
+  `stopped`, so every UI says it was stopped and shows no error; any other refusal has no code.
 
 #### `srv.load.plan-current` — Reject late plan results before applying them
 - parent: `srv.load.auto`
 - code: `server/http_server.cpp` · `load_current_locked`
-- condition: `if (!accepted) return "the load was stopped";`
+- condition: `if (!accepted) return k_load_stopped;`
 - A cancelled/obsolete result changes no settings, cache or records and starts no loader.
 
 #### `srv.load.record-current` — Record a planned load's start only for a current job
 - parent: `srv.load.auto`
 - code: `server/http_server.cpp` · `load_current_locked`
 - condition: `if (planning.job) {`
-- condition: `if (!host.accept_plan(planning.job, records)) return "the load was stopped";`
+- condition: `if (!host.accept_plan(planning.job, records)) return k_load_stopped;`
 - Cancelled → return before the record writes (the prefill mark and the run's start in the runs
   log). No auto plan → the existing direct-load record path.
 
 #### `srv.load.handoff` — A plan's loader cannot revive a cancelled or obsolete job
 - parent: `srv.plan.accept`
 - code: `server/engine_host.cpp` · `EngineHost::load`
-- condition: `if (job && (job != job_ || job->load())) return "the load was stopped";`
+- condition: `if (job && (job != job_ || job->load())) return k_load_stopped;`
 - Check under the job/state locks before Loading is observable. The loader captures this same job.
 
 #### `srv.load.admit` — A standalone load starts fresh, not an active measurement

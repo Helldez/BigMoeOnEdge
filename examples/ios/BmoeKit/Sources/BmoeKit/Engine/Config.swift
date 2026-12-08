@@ -224,6 +224,8 @@ public struct PlanResult: Equatable, Sendable {
     public let none: Bool
     /// The last plan the server holds, read without measuring.
     public let cached: Bool
+    /// A measurement stopped on request (`POST /api/cancel`): nothing else is set, nothing was kept.
+    public let cancelled: Bool
     /// What the plan decided, in one sentence; empty from a server that does not say.
     public let sentence: String
     public let lanes: [Lane]
@@ -259,6 +261,7 @@ public struct PlanResult: Equatable, Sendable {
         explain = j["explain"].string(or: "")
         none = j["none"].bool(or: false)
         cached = j["cached"].bool(or: false)
+        cancelled = j["cancelled"].bool(or: false)
         sentence = j["summary"]["sentence"].string(or: "")
         lanes = (j["summary"]["lanes"].array ?? []).map {
             let phase = $0["phase"].string(or: "")

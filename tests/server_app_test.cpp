@@ -780,8 +780,9 @@ int main() {
         check(request(port, "POST", stop).status == 200, why + ": the stop answers while the probe is still held");
         sc.release_plan(held_plan);
         const HttpReply loaded = finish(loading, why + ": load");
-        check(loaded.status == 400 && loaded.body.value("error", "") == "the load was stopped",
-              why + ": a late successful plan is refused as a stopped load");
+        check(loaded.status == 400 && loaded.body.value("error", "") == "the load was stopped" &&
+                  loaded.body.value("code", "") == "stopped",
+              why + ": a late successful plan is refused as a stopped load, with the code a UI reads");
         const HttpReply first = finish(first_turn, why + ": first waiting turn");
         const HttpReply second = finish(second_turn, why + ": second waiting turn");
         check(first.status == 503 && first.body.value("code", "") == "no_model" && second.status == 503 &&

@@ -273,6 +273,15 @@ struct SetupView: View {
                 startIfReady()
             }
             .buttonStyle(.appPrimary)
+        } else if started, !engine.loading, engine.stopped == .load {
+            // Stopped: said, and started again only on a tap.
+            Banner(text: StatusWords.stopped(.load), color: Palette.muted)
+            Button(StatusWords.startAgain) {
+                engine.dismissStopped()
+                started = false
+                startIfReady()
+            }
+            .buttonStyle(.appPrimary)
         } else {
             Skeleton(still: reduceMotion)
         }
@@ -327,7 +336,8 @@ struct SetupView: View {
     /// Step 3 starts by itself: the downloaded model is loaded, once per visit, never over a load
     /// already running.
     private func startIfReady() {
-        guard step == 3, !started, !engine.loading, actionError == nil, row?.state == .onDevice, let path = row?.local?.path
+        guard step == 3, !started, !engine.loading, actionError == nil, engine.stopped == nil, row?.state == .onDevice,
+              let path = row?.local?.path
         else { return }
         started = true
         nav.setupEntry = nav.setupEntry ?? chosen?.id

@@ -43,6 +43,14 @@ Semantic Versioning.
 
 ### Added
 
+- **Stop on a measurement or a load, on every UI (#696).** While the engine measures (an auto
+  load's planning, or Measure on Machine, with a model loaded or not) or loads, the status line of
+  the web UI, the desktop app and the Android and iOS apps has Stop, which sends `POST /api/cancel`
+  (#752). The button reads "Stopping…" until the engine settles; then the line says what was
+  stopped, like a failed load but not as an error, and the plan shown stays the one held before.
+  The first run's start step says the same and offers Load it again instead of starting by itself.
+  `POST /api/session/load` answers a stopped load with `code: "stopped"`, so no UI shows it as a
+  failure, and a measurement alone is said as such instead of "measuring, then loading".
 - **`design/`, the look written once** (`docs/design.md`). `palettes.json` holds every palette's
   tokens, `logo.json` the mark, `fonts.json` and `design/fonts/` the faces and their licences.
   `scripts/design.py` writes each UI's files from them: the web UI's `palettes.css`, `fonts.css`,

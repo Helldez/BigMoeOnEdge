@@ -19,6 +19,7 @@ import io.bigmoeonedge.app.data.ModelDownloader
 import io.bigmoeonedge.app.data.downloadSummary
 import io.bigmoeonedge.app.data.runningTransfers
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.engine.EngineUi
 import io.bigmoeonedge.app.engine.contextWarning
 import io.bigmoeonedge.app.engine.openAppSettings
 import io.bigmoeonedge.app.engine.text
@@ -35,6 +36,8 @@ import kotlinx.coroutines.launch
  * writing an answer the screen shows: it is not a strip over the screen (the web UI's notices, one
  * rule on every UI). An answer the screen does not show (a network client's, or the open
  * conversation's while another screen is up) is said with Stop, the only way to end it from there.
+ * A measurement or a load under way has Stop too ([Engine.stopLoad]), and what Stop ended is said
+ * here, not as an error, until it is dismissed or the next one starts.
  * `onChat`: the chat screen is the one up, where the composer has the open conversation's Stop.
  */
 @Composable
@@ -53,13 +56,19 @@ fun EngineStatusLine(onChat: Boolean, onOpenModels: () -> Unit, onOpenSetting: (
 
     val toSettings = "Allow" to { openAppSettings(context) }
     val toModels = "Choose one" to onOpenModels
+    val stop = (if (engine.stopping) Words.STOPPING else Words.STOP) to { if (!engine.stopping) Engine.stopLoad() }
+    // A measurement asked for on Machine, with a model loaded or not: it loads nothing after.
+    val measuringOnly = engine.measuring && info?.state != "loading"
     val (text, action) = when {
         !engine.serverUp && engine.networkDenied -> engine.serverError.orEmpty() to toSettings
         !engine.serverUp -> (engine.serverError?.lineSequence()?.firstOrNull()?.take(120) ?: Words.UNREACHABLE) to null
         info == null -> Words.CONNECTING to null
-        info.state == "planning" -> Words.MEASURING to null
-        info.state == "loading" -> Words.LOADING to null
+        measuringOnly -> Words.MEASURING_PLAN to stop
+        info.state == "planning" -> Words.MEASURING to stop
+        info.state == "loading" -> Words.LOADING to stop
         info.state == "error" -> "Engine error: ${info.error.take(120)}" to toModels.copy(first = "Models")
+        engine.stopped.isNotEmpty() ->
+            (if (engine.stopped == EngineUi.STOPPED_MEASURE) Words.MEASURE_STOPPED else Words.LOAD_STOPPED) to ("OK" to { Engine.dismissStopped() })
         info.model == null -> Words.NO_MODEL to toModels
         info.generating && !(onChat && (chat.running || chat.sending)) ->
             Words.WRITING_UNSEEN to ("Stop" to { scope.launch { Engine.cancel() }; Unit })
@@ -68,7 +77,7 @@ fun EngineStatusLine(onChat: Boolean, onOpenModels: () -> Unit, onOpenSetting: (
     if (text != null || downloads != null) Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             // The denial is the one status a person must read whole to act on: it may wrap.
-            Text(text.orEmpty(), fontSize = 12.sp, maxLines = if (engine.networkDenied) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(text.orEmpty(), fontSize = 12.sp, maxLines = if (engine.networkDenied || engine.stopped.isNotEmpty()) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (downloads != null) {
                 TextButton(shape = Corner, onClick = onOpenModels, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(downloads.text, fontSize = 12.sp) }
             }

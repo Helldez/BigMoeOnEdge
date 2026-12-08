@@ -63,12 +63,23 @@ in the composer and nothing over the screen; one the screen does not show (a net
 the open conversation's while another screen is up) is said, with Stop, on every UI: the banner on
 the desktop, the line on a phone.
 
+A measurement or a load under way has Stop there too, on every UI: an auto load's measuring and
+loading, a load on the settings as they are, and a measurement asked for on Machine (said "Measuring
+this computer for the plan", with a model loaded or not). Stop sends `POST /api/cancel`, which
+reaches all of them (docs/server-api.md); the button reads "Stopping…" until the engine settles.
+Once it has, the line says what Stop ended, like a failed load but not as an error ("The load was
+stopped" with the way to Models, or "The measurement was stopped", the plan shown being the one
+held before it), until it is dismissed or the next load or measurement starts. A load the engine
+finished before the stop reached it opens as usual and nothing is said. The first run's start step
+says the same and offers Load it again instead of starting by itself.
+
 | State | Shown as | What the UI offers |
 |---|---|---|
 | server unreachable | "Engine not running" (phone: with the first line of why) | start it (phone), wait (desktop reconnects) |
 | `empty` | "No model loaded" | the way to Models |
 | any, a download running | "Downloading 42%" (or "2 downloads 42%"), beside the state | the way to Models |
-| `loading` | "Loading model…" (with auto-plan: "Planning, then loading…" where the UI can tell) | nothing; a load is not cancelled |
+| `planning`, `loading`, or a measurement asked for on Machine | "Loading model…" (with auto-plan: "Measuring, then loading…"; a measurement alone: "Measuring this computer for the plan") | Stop |
+| `empty` after a Stop | "The load was stopped" / "The measurement was stopped" | dismiss; the way to Models |
 | `ready` | desktop: the model's name, "ready"; phone: nothing | everything |
 | `ready`, `generating`, an answer the screen shows | desktop: the model's name, "generating"; phone: nothing | Stop, in the composer |
 | `ready`, `generating`, an answer the screen does not show | "Writing an answer" | Stop |
