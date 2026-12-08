@@ -81,6 +81,9 @@ struct HfRepoHit {
     // which a discovered model's files are pinned to, and the task the repository says it is for.
     std::string sha;
     std::string pipeline_tag;
+    // The model the repository's files are made from, "owner/name", read from its base_model tags
+    // (the one it is a quantization of, when it says so); empty when it names none or several.
+    std::string base_model;
 };
 
 // The search URL on `endpoint`: repositories with gguf files whose name matches `query`
@@ -98,6 +101,9 @@ hf_author_url(const std::string & endpoint, const std::string & author, const st
 // The repositories a search listing holds (the JSON array `/api/models?search=` answers). An
 // entry without an id is skipped. False with the reason when the JSON is not a listing.
 bool parse_hf_search(const json & hits, std::vector<HfRepoHit> & out, std::string & error);
+
+// The "owner/name" a repository's tags say it was made from (HfRepoHit::base_model).
+std::string base_model_of(const json & tags);
 
 // What the numbers mean on this machine, in one sentence each, from facts alone: no platform,
 // no name. `budget` is what this process may hold resident (0 when unknown), measured now.

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <set>
 
 namespace bmoe::server {
 
@@ -272,6 +273,24 @@ std::string percent_encode(const std::string & text) {
 
 } // namespace
 
+std::string base_model_of(const json & tags) {
+    // "base_model:quantized:owner/name" says what a gguf repository was quantized from; without it,
+    // a single "base_model:owner/name" does. Several bases (a merge) or none name no one model.
+    std::set<std::string> quantized, plain;
+    for (const json & t : tags) {
+        if (!t.is_string()) continue;
+        const std::string s = t.get<std::string>();
+        static const std::string q = "base_model:quantized:", b = "base_model:";
+        if (s.rfind(q, 0) == 0 && valid_repo(s.substr(q.size())))
+            quantized.insert(s.substr(q.size()));
+        else if (s.rfind(b, 0) == 0 && s.find(':', b.size()) == std::string::npos && valid_repo(s.substr(b.size())))
+            plain.insert(s.substr(b.size()));
+    }
+    if (quantized.size() == 1) return *quantized.begin();
+    if (quantized.empty() && plain.size() == 1) return *plain.begin();
+    return "";
+}
+
 std::string hf_search_url(const std::string & endpoint, const std::string & query, int limit) {
     // `expand[]` replaces the default fields rather than adding to them, so every field read below
     // is named; the brackets are percent-encoded like the query.
@@ -286,7 +305,7 @@ std::string
 hf_author_url(const std::string & endpoint, const std::string & author, const std::string & sort, int limit) {
     std::string url = endpoint + "/api/models?author=" + percent_encode(author) +
                       "&filter=gguf&sort=" + percent_encode(sort) + "&direction=-1&limit=" + std::to_string(limit);
-    for (const char * field : {"downloads", "likes", "lastModified", "gated", "sha", "pipeline_tag"})
+    for (const char * field : {"downloads", "likes", "lastModified", "gated", "sha", "pipeline_tag", "tags"})
         url += "&" + percent_encode("expand[]") + "=" + field;
     return url;
 }
@@ -315,6 +334,7 @@ bool parse_hf_search(const json & hits, std::vector<HfRepoHit> & out, std::strin
         if (h.contains("sha") && h["sha"].is_string()) r.sha = h["sha"].get<std::string>();
         if (h.contains("pipeline_tag") && h["pipeline_tag"].is_string())
             r.pipeline_tag = h["pipeline_tag"].get<std::string>();
+        if (h.contains("tags") && h["tags"].is_array()) r.base_model = base_model_of(h["tags"]);
         out.push_back(std::move(r));
     }
     return true;

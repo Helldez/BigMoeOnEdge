@@ -16,7 +16,8 @@ namespace bmoe::server {
 namespace {
 
 constexpr int kSourcesVersion = 1;
-constexpr int kCacheVersion = 3; // 2: a family of variants per repository; 3: only the files named as it
+constexpr int kCacheVersion = 4; // 2: a family of variants per repository; 3: only the files named as it; 4: only named
+                                 // makers, one family per base model
 
 bool account_name(const std::string & s) {
     return !s.empty() && s[0] != '.' && std::all_of(s.begin(), s.end(), [](char c) {
@@ -57,7 +58,7 @@ std::string sources_key(const DiscoverSources & s) {
     for (const DiscoverPublisher & x : s.publishers)
         p.push_back({x.author, x.repos, x.sort});
     const DiscoverRules & r = s.rules;
-    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.pipeline_tags}.dump();
+    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.pipeline_tags, r.makers}.dump();
 }
 
 } // namespace
@@ -90,6 +91,7 @@ bool parse_discover_sources(const json & doc,
         read_count(r, "repos_per_publisher", kDiscoverMaxReposPerPublisher, s.rules.repos_per_publisher, warnings);
         read_count(r, "max_entries", kDiscoverMaxEntries, s.rules.max_entries, warnings);
         read_strings(r, "pipeline_tags", s.rules.pipeline_tags, warnings);
+        read_strings(r, "makers", s.rules.makers, warnings);
     }
     if (!doc.contains("publishers") || !doc["publishers"].is_array()) {
         error = "publishers must be a list";
@@ -181,6 +183,12 @@ std::string family_id(const DiscoveredModel & d) {
 
 bool discover_hit_wanted(const HfRepoHit & hit, const DiscoverRules & rules) {
     if (hit.gated || hit.sha.empty()) return false;
+    if (!rules.makers.empty()) {
+        const std::string owner = lower(hit.base_model.substr(0, hit.base_model.find('/')));
+        if (hit.base_model.empty() || std::none_of(rules.makers.begin(), rules.makers.end(),
+                                                   [&](const std::string & m) { return lower(m) == owner; }))
+            return false;
+    }
     if (hit.pipeline_tag.empty() || rules.pipeline_tags.empty()) return true;
     return std::find(rules.pipeline_tags.begin(), rules.pipeline_tags.end(), hit.pipeline_tag) !=
            rules.pipeline_tags.end();
@@ -280,6 +288,9 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
                                              const std::atomic<bool> & stop,
                                              std::vector<std::string> & errors) {
     std::vector<std::vector<DiscoveredModel>> per;
+    // One family per model: the same release quantized by several publishers is offered once, by
+    // the first publisher in the sources' order that has it.
+    std::set<std::string> bases;
     for (const DiscoverPublisher & p : src.publishers) {
         per.emplace_back();
         if (stop) break;
@@ -303,6 +314,7 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
         for (const HfRepoHit & h : hits) {
             if (stop) break;
             if (!discover_hit_wanted(h, src.rules)) continue;
+            if (!h.base_model.empty() && bases.count(lower(h.base_model))) continue;
             HfRef ref;
             if (!parse_hf_ref(h.id + "/tree/" + h.sha, ref, err)) continue;
             std::string body;
@@ -330,6 +342,7 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
             d.likes = h.likes;
             d.modified = h.modified;
             d.pipeline_tag = h.pipeline_tag;
+            if (!h.base_model.empty()) bases.insert(lower(h.base_model));
             per.back().push_back(std::move(d));
         }
     }

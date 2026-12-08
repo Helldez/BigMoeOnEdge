@@ -3317,8 +3317,8 @@ static void discover_tests() {
     check(hf_author_url("https://huggingface.co", "ggml-org", "downloads", 8) ==
               "https://huggingface.co/api/models?author=ggml-org&filter=gguf&sort=downloads&direction=-1&limit=8"
               "&expand%5B%5D=downloads&expand%5B%5D=likes&expand%5B%5D=lastModified&expand%5B%5D=gated"
-              "&expand%5B%5D=sha&expand%5B%5D=pipeline_tag",
-          "discover: a publisher's listing URL asks for the commit and the task with the other fields");
+              "&expand%5B%5D=sha&expand%5B%5D=pipeline_tag&expand%5B%5D=tags",
+          "discover: a publisher's listing URL asks for the commit, the task and the tags with the other fields");
 
     // A repository is one family: every complete model of it, ascending by size.
     DiscoverRules rules;
@@ -3367,6 +3367,24 @@ static void discover_tests() {
     hit.gated = false;
     hit.sha.clear();
     check(!discover_hit_wanted(hit, rules), "discover: a repository without a commit is skipped");
+    hit.sha = "abc";
+    rules.makers = {"Qwen", "google"};
+    check(!discover_hit_wanted(hit, rules),
+          "discover: with makers named, a repository that names no base model is skipped");
+    hit.base_model = "qwen/Qwen4-35B-A3B";
+    check(discover_hit_wanted(hit, rules),
+          "discover: a quantization of a named maker's model is kept, whatever the case");
+    hit.base_model = "SomeoneElse/Qwen4-35B-A3B-Uncensored";
+    check(!discover_hit_wanted(hit, rules), "discover: a re-release by someone not named is skipped");
+    rules.makers.clear();
+    check(base_model_of(
+              json::parse(R"(["gguf","base_model:Qwen/Qwen4-35B-A3B","base_model:quantized:Qwen/Qwen4-35B-A3B"])")) ==
+              "Qwen/Qwen4-35B-A3B",
+          "discover: the base model is the one the repository was quantized from");
+    check(base_model_of(json::parse(R"(["base_model:A/x","base_model:B/y"])")).empty() &&
+              base_model_of(json::parse(R"(["base_model:finetune:A/x"])")).empty() &&
+              base_model_of(json::parse(R"(["base_model:A/x"])")) == "A/x",
+          "discover: a merge of several bases names none; a single plain base is the base");
 
     // A fake site: two publishers, one of whose repositories cannot be listed, and a third not there.
     struct FakeHub : HttpFetch {
@@ -3440,6 +3458,28 @@ static void discover_tests() {
     s2.rules.max_entries = 1;
     found = discover_models(hub, ep, s2, stop, errors);
     check(found.size() == 1 && found[0].publisher == "alpha", "discover: the list is capped at max_entries");
+    s2.rules.max_entries = 32;
+
+    // The same release from two publishers is one family, the first publisher's.
+    FakeHub hub2;
+    const std::string tree = R"([{"type":"file","path":"Big-MoE-Q4_K_M.gguf","size":1000}])";
+    hub2.pages[hf_author_url(ep, "alpha", "downloads", 4)] = R"([{"id":"alpha/Big-MoE-GGUF","gated":false,"sha":")" +
+                                                             sha_a +
+                                                             R"(","tags":["base_model:quantized:Maker/Big-MoE"]}])";
+    hub2.pages[hf_author_url(ep, "beta", "likes", 4)] =
+        R"([{"id":"beta/Big-MoE-GGUF","gated":false,"sha":")" + sha_b +
+        R"(","tags":["base_model:quantized:maker/Big-MoE"]},{"id":"beta/Fork-GGUF","gated":false,"sha":")" + sha_c +
+        R"(","tags":["base_model:Other/Fork"]}])";
+    hub2.pages[ep + "/api/models/alpha/Big-MoE-GGUF/tree/" + sha_a + "?recursive=true"] = tree;
+    hub2.pages[ep + "/api/models/beta/Big-MoE-GGUF/tree/" + sha_b + "?recursive=true"] = tree;
+    DiscoverSources s3;
+    s3.rules.repos_per_publisher = 4;
+    s3.rules.makers = {"Maker"};
+    s3.publishers = {{"alpha", 0, ""}, {"beta", 0, "likes"}};
+    errors.clear();
+    const std::vector<DiscoveredModel> once = discover_models(hub2, ep, s3, stop, errors);
+    check(once.size() == 1 && once[0].repo == "alpha/Big-MoE-GGUF" && errors.empty(),
+          "discover: one family per base model, the first publisher's; another maker's fork is never listed");
 
     DiscoveredModel back;
     check(discovered_from_record(discovered_record(found[0]), back) && back.variants.size() == 2 &&

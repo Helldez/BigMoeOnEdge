@@ -1273,12 +1273,17 @@ words it).
 Models offered beyond the shipped catalog, with nobody editing a list. `catalog/sources.json`
 (beside `models.json`, or `--sources PATH`) names the publishers trusted for gguf and the rules
 how much of the site to ask, as data: `rules.sort` (a field the site sorts by),
-`repos_per_publisher`, `max_entries` and `pipeline_tags` (a repository naming another task, an
-embedding model say, is left out; one naming none is kept), and per publisher an optional `repos` and
-`sort`. These bound the requests and the list; none of them chooses a model. A file of an older form
+`repos_per_publisher`, `max_entries`, `pipeline_tags` (a repository naming another task, an
+embedding model say, is left out; one naming none is kept) and `makers`, and per publisher an
+optional `repos` and `sort`. `makers` names whose models are offered: a repository is kept only when
+its `base_model` tag on the site (the model it was quantized from) belongs to one of them, compared
+without regard to case, so a fine-tune, an uncensored re-release, a merge or someone else's re-upload
+is left out whoever quantized it; with `makers` empty every repository is kept. The same base model
+from several publishers is one family, the first publisher's in the file's order. The rest bound the
+requests and the list; none of them chooses a model. A file of an older form
 may carry `quants`, `min_gib` and `max_gib`: they are ignored. For each publisher the server lists
 its gguf repositories (`/api/models?author=…&filter=gguf&sort=…`, with each repository's commit
-`sha`), skips gated ones, lists each repository's files at that commit, and keeps the repository as
+`sha` and tags), skips gated ones and those `makers` leaves out, lists each repository's files at that commit, and keeps the repository as
 one family: every model of it that is complete, a model by its name (no projector) and named as the
 repository is once its quantization and the publisher's "-GGUF" are set aside (a draft head or
 another model kept beside them is not a variant; a repository none of whose files bear its name is
