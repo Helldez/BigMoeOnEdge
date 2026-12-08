@@ -291,6 +291,29 @@ std::string base_model_of(const json & tags) {
     return "";
 }
 
+std::vector<std::string> parents_of(const json & tags) {
+    // "base_model:owner/name" and "base_model:<relation>:owner/name" (finetune, adapter, merge): each
+    // relation but quantized names a model this one was made from.
+    std::set<std::string> out;
+    static const std::string b = "base_model:", q = "quantized:";
+    if (!tags.is_array()) return {};
+    for (const json & t : tags) {
+        if (!t.is_string()) continue;
+        const std::string s = t.get<std::string>();
+        if (s.rfind(b, 0) != 0) continue;
+        std::string rest = s.substr(b.size());
+        if (rest.rfind(q, 0) == 0) continue;
+        const size_t colon = rest.find(':');
+        if (colon != std::string::npos) rest = rest.substr(colon + 1);
+        if (valid_repo(rest)) out.insert(rest);
+    }
+    return {out.begin(), out.end()};
+}
+
+std::string hf_model_tags_url(const std::string & endpoint, const std::string & repo) {
+    return endpoint + "/api/models/" + repo + "?" + percent_encode("expand[]") + "=tags";
+}
+
 std::string hf_search_url(const std::string & endpoint, const std::string & query, int limit) {
     // `expand[]` replaces the default fields rather than adding to them, so every field read below
     // is named; the brackets are percent-encoded like the query.

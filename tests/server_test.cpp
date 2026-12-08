@@ -41,6 +41,7 @@
 #include "text_completion.h"
 #include "model_delete.h"
 #include "model_discover.h"
+#include "run_log.h"
 #include "model_inspect.h"
 #include "model_pick.h"
 #include "model_files.h"
@@ -3287,6 +3288,28 @@ static void client_watch_tests() {
 // Models discovered at the publishers catalog/sources.json names (model_discover.h): the sources as
 // data, the URL each publisher is listed by, the model a repository's listing gives, and the kept
 // list, against a fake site and a fake clock. No network.
+static void calibration_tests() {
+    RunLog log;
+    check(log.calibration("") == 0.0, "calibration: nothing measured, nothing set right");
+    const auto run = [&log](const std::string & path, const std::string & regime, double predicted, double measured,
+                            int tokens) {
+        log.begin({{"path", path}, {"regime", regime}, {"priced_tok_s", predicted}});
+        log.measured(path, {{"s_per_token", 1.0 / measured}, {"tokens", tokens}});
+    };
+    run("a", "streamed", 20.0, 14.0, 200);
+    run("b", "streamed", 10.0, 7.0, 200);
+    run("c", "held", 40.0, 40.0, 200);
+    run("d", "held", 40.0, 4.0, 5);
+    check(std::abs(log.calibration("streamed") - 0.7) < 1e-9,
+          "calibration: measured over predicted, from the runs of the same regime");
+    check(std::abs(log.calibration("held") - 1.0) < 1e-9, "calibration: a turn too short to time is not counted");
+    check(std::abs(log.calibration("other") - 0.7) < 1e-9,
+          "calibration: a regime never run takes the median of every run");
+    run("e", "held", 40.0, 1.0, 200);
+    run("f", "held", 40.0, 1.0, 200);
+    check(log.calibration("held") == 0.25, "calibration: bounded, so odd turns do not reprice every model at will");
+}
+
 static void discover_tests() {
     std::string err;
     std::vector<std::string> warnings;
@@ -3322,6 +3345,7 @@ static void discover_tests() {
 
     // A repository is one family: every complete model of it, ascending by size.
     DiscoverRules rules;
+    rules.originals_only = false;
     const auto model = [](const std::string & name, uint64_t bytes, int count = 1, int have = 1) {
         HfModel m;
         m.name = name;
@@ -3368,15 +3392,20 @@ static void discover_tests() {
     hit.sha.clear();
     check(!discover_hit_wanted(hit, rules), "discover: a repository without a commit is skipped");
     hit.sha = "abc";
-    rules.makers = {"Qwen", "google"};
+    rules.originals_only = true;
     check(!discover_hit_wanted(hit, rules),
-          "discover: with makers named, a repository that names no base model is skipped");
-    hit.base_model = "qwen/Qwen4-35B-A3B";
-    check(discover_hit_wanted(hit, rules),
-          "discover: a quantization of a named maker's model is kept, whatever the case");
-    hit.base_model = "SomeoneElse/Qwen4-35B-A3B-Uncensored";
-    check(!discover_hit_wanted(hit, rules), "discover: a re-release by someone not named is skipped");
-    rules.makers.clear();
+          "discover: with originals only, a repository that names no base model is skipped (no maker known)");
+    hit.base_model = "Qwen/Qwen4-35B-A3B";
+    check(discover_hit_wanted(hit, rules), "discover: one that names its base model is kept for its lineage");
+    hit.base_model.clear();
+    rules.originals_only = false;
+    check(parents_of(json::parse(R"(["base_model:Qwen/Q-Base","base_model:finetune:Qwen/Q-Base",
+                                    "base_model:merge:A/x","base_model:quantized:B/y","license:apache-2.0"])")) ==
+              std::vector<std::string>({"A/x", "Qwen/Q-Base"}),
+          "discover: a model's parents are every base it was made from, its quantization aside");
+    check(parents_of(json::parse(R"(["transformers"])")).empty() &&
+              hf_model_tags_url("https://hub.test", "Qwen/Q") == "https://hub.test/api/models/Qwen/Q?expand%5B%5D=tags",
+          "discover: a model trained from nothing has no parent; its tags are asked of its own page");
     check(base_model_of(
               json::parse(R"(["gguf","base_model:Qwen/Qwen4-35B-A3B","base_model:quantized:Qwen/Qwen4-35B-A3B"])")) ==
               "Qwen/Qwen4-35B-A3B",
@@ -3430,6 +3459,7 @@ static void discover_tests() {
     DiscoverSources s2;
     s2.rules.repos_per_publisher = 4;
     s2.rules.pipeline_tags = {"text-generation"};
+    s2.rules.originals_only = false;
     s2.publishers = {{"alpha", 0, ""}, {"beta", 0, "likes"}, {"gamma", 0, ""}};
     std::atomic<bool> stop{false};
     std::vector<std::string> errors;
@@ -3469,17 +3499,25 @@ static void discover_tests() {
     hub2.pages[hf_author_url(ep, "beta", "likes", 4)] =
         R"([{"id":"beta/Big-MoE-GGUF","gated":false,"sha":")" + sha_b +
         R"(","tags":["base_model:quantized:maker/Big-MoE"]},{"id":"beta/Fork-GGUF","gated":false,"sha":")" + sha_c +
-        R"(","tags":["base_model:Other/Fork"]}])";
+        R"(","tags":["base_model:quantized:Other/Fork"]},{"id":"beta/Lost-GGUF","gated":false,"sha":")" + sha_c +
+        R"(","tags":["base_model:quantized:Gone/Model"]}])";
+    // The lineage: Maker's model is a fine-tune of Maker's base, trained from nothing; Other's is a
+    // fine-tune of Maker's model (an uncensored re-release, say); Gone's page cannot be read.
+    hub2.pages[hf_model_tags_url(ep, "Maker/Big-MoE")] = R"({"tags":["base_model:finetune:Maker/Big-MoE-Base"]})";
+    hub2.pages[hf_model_tags_url(ep, "Maker/Big-MoE-Base")] = R"({"tags":["transformers"]})";
+    hub2.pages[hf_model_tags_url(ep, "Other/Fork")] = R"({"tags":["base_model:finetune:Maker/Big-MoE"]})";
     hub2.pages[ep + "/api/models/alpha/Big-MoE-GGUF/tree/" + sha_a + "?recursive=true"] = tree;
     hub2.pages[ep + "/api/models/beta/Big-MoE-GGUF/tree/" + sha_b + "?recursive=true"] = tree;
     DiscoverSources s3;
     s3.rules.repos_per_publisher = 4;
-    s3.rules.makers = {"Maker"};
     s3.publishers = {{"alpha", 0, ""}, {"beta", 0, "likes"}};
     errors.clear();
     const std::vector<DiscoveredModel> once = discover_models(hub2, ep, s3, stop, errors);
-    check(once.size() == 1 && once[0].repo == "alpha/Big-MoE-GGUF" && errors.empty(),
-          "discover: one family per base model, the first publisher's; another maker's fork is never listed");
+    check(once.size() == 1 && once[0].repo == "alpha/Big-MoE-GGUF",
+          "discover: one family per base model, the first publisher's; a fork of a model made by someone else is "
+          "never listed");
+    check(errors.size() == 1 && errors[0].rfind("Gone/Model: ", 0) == 0,
+          "discover: a base model whose page cannot be read is named, and its repository left out");
 
     DiscoveredModel back;
     check(discovered_from_record(discovered_record(found[0]), back) && back.variants.size() == 2 &&
@@ -3717,6 +3755,7 @@ int main() {
     decide_tests();
     model_files_tests();
     hf_tests();
+    calibration_tests();
     discover_tests();
     model_pick_tests();
     device_picture_tests();

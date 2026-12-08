@@ -47,10 +47,11 @@ struct DiscoverRules {
     // A repository that names a task outside these is skipped (an embedding or speech model); one
     // that names none is kept, and the header check says what it is. Empty takes every task.
     std::vector<std::string> pipeline_tags;
-    // Whose models are offered: a repository is kept only when the model it was made from belongs
-    // to one of these (its base_model tag), so a fine-tune, a merge or a re-release by someone else
-    // is left out. Empty keeps every repository. Compared without regard to case.
-    std::vector<std::string> makers;
+    // Only quantizations of a model released by the account that made it: the repository's base
+    // model, and every model that one was made from in turn (base_model tags), belong to one account.
+    // A fine-tune, an uncensored re-release, a merge or a re-upload by anyone else is left out, and a
+    // new maker needs no list to appear. Off keeps every repository.
+    bool originals_only = true;
 };
 
 struct DiscoverSources {

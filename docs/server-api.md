@@ -1167,7 +1167,7 @@ through a range request), so a client never takes a URL apart to ask it.
 carries `n_params` and `n_params_active` (as in `/api/plan`'s `model_facts`) and `size_text`, the
 two and the bits each weight takes in words ("35B parameters, 3.5B of them used for each token, 4.9
 bits each"). Once this machine has been measured, `estimate` is what the plan's rules make of the
-model here before a byte is downloaded: `regime`, `s_per_token`, `tok_s`, `text` ("About 17 words a
+model here before a byte is downloaded: `regime`, `s_per_token`, `tok_s`, `text` ("About 17 tokens a
 second here") and `scope`: `machine` when the price is the whole machine's, `host` when it is the
 processor's alone because a device with memory of its own could change it (`scope_text` says so).
 A model with no routed experts (`regime` `not-moe`) has no allocation to price: its token is every
@@ -1178,6 +1178,17 @@ property of the person reading and not of the hardware or the model. `verdict.ru
 the model can be downloaded and its verdict is that it fits or runs whole from its file;
 `verdict.good_here` when, on top, the estimate is at that pace or faster (false before any
 measurement). A client orders and filters by these and keeps no threshold of its own.
+
+The rules' price is set right by what this machine measured: each run records what the list priced
+its model at (`priced_tok_s` in `GET /api/runs`), and once an answer of 32 tokens or more was timed,
+every estimate is multiplied by the median of measured over priced across the runs (those of the
+same `regime` where there are any, else every run; bounded to 0.25-4 so one odd turn does not
+reprice every model). Such an estimate carries `planned_tok_s` (the rules' own price) and
+`calibration` (the factor), and its `tok_s`, `s_per_token`, `text` and the verdict follow it; the
+variant a family offers is picked on it too. The factor is this machine's own, from its runs, never
+a constant. Each priced check is kept in the data folder (`model-checks.json`): after a restart,
+before anything is measured again, a model's last priced check is the answer, with `estimate.kept`
+true; a check priced again replaces it.
 `/api/hf/inspect` carries the same.
 
 For a family id the answer is the check of the variant this machine should take, with `picked`
@@ -1274,16 +1285,20 @@ Models offered beyond the shipped catalog, with nobody editing a list. `catalog/
 (beside `models.json`, or `--sources PATH`) names the publishers trusted for gguf and the rules
 how much of the site to ask, as data: `rules.sort` (a field the site sorts by),
 `repos_per_publisher`, `max_entries`, `pipeline_tags` (a repository naming another task, an
-embedding model say, is left out; one naming none is kept) and `makers`, and per publisher an
-optional `repos` and `sort`. `makers` names whose models are offered: a repository is kept only when
-its `base_model` tag on the site (the model it was quantized from) belongs to one of them, compared
-without regard to case, so a fine-tune, an uncensored re-release, a merge or someone else's re-upload
-is left out whoever quantized it; with `makers` empty every repository is kept. The same base model
-from several publishers is one family, the first publisher's in the file's order. The rest bound the
-requests and the list; none of them chooses a model. A file of an older form
+embedding model say, is left out; one naming none is kept) and `originals_only` (default true), and
+per publisher an optional `repos` and `sort`. With `originals_only`, a repository is kept only when
+it is a quantization of a model released by the account that made it: its `base_model` tag names the
+model it was quantized from, that model's own page (`/api/models/<repo>?expand[]=tags`, asked once
+per refresh) names what it was made from in turn (a fine-tune's, an adapter's or a merge's bases),
+and every step, up to four, must belong to one account. A fine-tune, an uncensored re-release, a
+merge or a re-upload by anyone else is left out whoever quantized it, a repository naming no base
+model is left out (no maker is known), and a new maker appears with no list to edit; a base whose
+page cannot be read is named in `error`. A model page that names no parent reads as trained by its
+own account. The same base model from several publishers is one family, the first publisher's in the
+file's order. The rest bound the requests and the list; none of them chooses a model. A file of an older form
 may carry `quants`, `min_gib` and `max_gib`: they are ignored. For each publisher the server lists
 its gguf repositories (`/api/models?author=…&filter=gguf&sort=…`, with each repository's commit
-`sha` and tags), skips gated ones and those `makers` leaves out, lists each repository's files at that commit, and keeps the repository as
+`sha` and tags), skips gated ones and those `originals_only` leaves out, lists each repository's files at that commit, and keeps the repository as
 one family: every model of it that is complete, a model by its name (no projector) and named as the
 repository is once its quantization and the publisher's "-GGUF" are set aside (a draft head or
 another model kept beside them is not a variant; a repository none of whose files bear its name is
@@ -1622,9 +1637,12 @@ refuses.
 ### `GET /api/runs`
 
 The runs this server started, newest first, the last 12, kept while it runs: `{"runs": [{"model",
-"started", "auto", "sentence", "predicted_tok_s", "measured_tok_s", "tokens", "changed"}]}`.
+"started", "auto", "sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens",
+"changed"}]}`.
 `model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
-`sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `measured_tok_s` and
+`sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `priced_tok_s` and
+`regime` what the model list priced the model at (`POST /api/models/inspect`'s estimate, the base
+of its calibration), `measured_tok_s` and
 `tokens` the last complete answer's decode (0 until one), and `changed` the person's own settings
 for that load (`[{"key", "label", "value_text"}]`).
 

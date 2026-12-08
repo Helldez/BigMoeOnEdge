@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -16,8 +17,8 @@ namespace bmoe::server {
 namespace {
 
 constexpr int kSourcesVersion = 1;
-constexpr int kCacheVersion = 4; // 2: a family of variants per repository; 3: only the files named as it; 4: only named
-                                 // makers, one family per base model
+constexpr int kCacheVersion = 5; // 2: a family of variants per repository; 3: only the files named as it; 4: one
+                                 // family per base model; 5: only originals, read from the base models' lineage
 
 bool account_name(const std::string & s) {
     return !s.empty() && s[0] != '.' && std::all_of(s.begin(), s.end(), [](char c) {
@@ -58,7 +59,7 @@ std::string sources_key(const DiscoverSources & s) {
     for (const DiscoverPublisher & x : s.publishers)
         p.push_back({x.author, x.repos, x.sort});
     const DiscoverRules & r = s.rules;
-    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.pipeline_tags, r.makers}.dump();
+    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.pipeline_tags, r.originals_only}.dump();
 }
 
 } // namespace
@@ -91,7 +92,12 @@ bool parse_discover_sources(const json & doc,
         read_count(r, "repos_per_publisher", kDiscoverMaxReposPerPublisher, s.rules.repos_per_publisher, warnings);
         read_count(r, "max_entries", kDiscoverMaxEntries, s.rules.max_entries, warnings);
         read_strings(r, "pipeline_tags", s.rules.pipeline_tags, warnings);
-        read_strings(r, "makers", s.rules.makers, warnings);
+        if (r.contains("originals_only")) {
+            if (r["originals_only"].is_boolean())
+                s.rules.originals_only = r["originals_only"].get<bool>();
+            else
+                warnings.push_back("sources: rules.originals_only must be true or false");
+        }
     }
     if (!doc.contains("publishers") || !doc["publishers"].is_array()) {
         error = "publishers must be a list";
@@ -183,12 +189,8 @@ std::string family_id(const DiscoveredModel & d) {
 
 bool discover_hit_wanted(const HfRepoHit & hit, const DiscoverRules & rules) {
     if (hit.gated || hit.sha.empty()) return false;
-    if (!rules.makers.empty()) {
-        const std::string owner = lower(hit.base_model.substr(0, hit.base_model.find('/')));
-        if (hit.base_model.empty() || std::none_of(rules.makers.begin(), rules.makers.end(),
-                                                   [&](const std::string & m) { return lower(m) == owner; }))
-            return false;
-    }
+    // Who made the model is read from the base model it names; one that names none is not known.
+    if (rules.originals_only && hit.base_model.empty()) return false;
     if (hit.pipeline_tag.empty() || rules.pipeline_tags.empty()) return true;
     return std::find(rules.pipeline_tags.begin(), rules.pipeline_tags.end(), hit.pipeline_tag) !=
            rules.pipeline_tags.end();
@@ -282,6 +284,52 @@ bool discovered_from_record(const json & rec, DiscoveredModel & out) {
     return true;
 }
 
+namespace {
+
+std::string owner_of(const std::string & repo) {
+    return lower(repo.substr(0, repo.find('/')));
+}
+
+// Whether `base` was released by the account that made it: it, and every model it was made from in
+// turn, belong to its account. Each model's tags are asked once per refresh (`seen`); a lineage longer
+// than a few steps (a base of a base of a base) is taken as its account's own.
+bool released_by_its_maker(HttpFetch & net,
+                           const std::string & endpoint,
+                           const std::string & base,
+                           std::map<std::string, std::vector<std::string>> & seen,
+                           std::string & err) {
+    constexpr int kMaxSteps = 4;
+    const std::string maker = owner_of(base);
+    std::vector<std::string> step = {base};
+    for (int depth = 0; depth < kMaxSteps && !step.empty(); ++depth) {
+        std::vector<std::string> next;
+        for (const std::string & m : step) {
+            auto it = seen.find(lower(m));
+            if (it == seen.end()) {
+                std::string body;
+                if (!net.get(hf_model_tags_url(endpoint, m), 0, 0, "", body, err)) return false;
+                json doc;
+                try {
+                    doc = json::parse(body);
+                } catch (const std::exception &) {
+                    err = "its page is not JSON";
+                    return false;
+                }
+                it = seen.emplace(lower(m), parents_of(doc.is_object() && doc.contains("tags") ? doc["tags"] : json()))
+                         .first;
+            }
+            for (const std::string & p : it->second) {
+                if (owner_of(p) != maker) return false;
+                next.push_back(p);
+            }
+        }
+        step = std::move(next);
+    }
+    return true;
+}
+
+} // namespace
+
 std::vector<DiscoveredModel> discover_models(HttpFetch & net,
                                              const std::string & endpoint,
                                              const DiscoverSources & src,
@@ -291,6 +339,7 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
     // One family per model: the same release quantized by several publishers is offered once, by
     // the first publisher in the sources' order that has it.
     std::set<std::string> bases;
+    std::map<std::string, std::vector<std::string>> lineage;
     for (const DiscoverPublisher & p : src.publishers) {
         per.emplace_back();
         if (stop) break;
@@ -315,6 +364,14 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
             if (stop) break;
             if (!discover_hit_wanted(h, src.rules)) continue;
             if (!h.base_model.empty() && bases.count(lower(h.base_model))) continue;
+            if (src.rules.originals_only) {
+                std::string why;
+                if (!released_by_its_maker(net, endpoint, h.base_model, lineage, why)) {
+                    // A base that could not be read is named; one made by someone else is just not offered.
+                    if (!why.empty()) errors.push_back(h.base_model + ": " + why);
+                    continue;
+                }
+            }
             HfRef ref;
             if (!parse_hf_ref(h.id + "/tree/" + h.sha, ref, err)) continue;
             std::string body;

@@ -527,7 +527,56 @@ struct App {
             basis = last_plan.basis ? last_plan.basis : load_plan.basis;
         }
         if (!basis) return {};
-        return [basis](const ModelProfile & m) { return estimate_model(m, basis->facts.hw); };
+        // The rules' price, set right by what this machine measured against what its plans expected
+        // (RunLog::calibration): the same factor the screens show, from runs here, never a constant.
+        return [basis, this](const ModelProfile & m) {
+            json o = estimate_model(m, basis->facts.hw);
+            if (!o.is_object() || !o.contains("tok_s")) return o;
+            const double k = runs.calibration(o.value("regime", ""));
+            if (k <= 0) return o;
+            const double planned = o["tok_s"].get<double>();
+            o["planned_tok_s"] = planned;
+            o["calibration"] = k;
+            o["tok_s"] = planned * k;
+            o["s_per_token"] = 1.0 / (planned * k);
+            o["text"] = "About " + decode_rate_text(planned * k) + " tokens a second here";
+            return o;
+        };
+    }
+
+    // Each model's last check that was priced (it carries a speed), kept in the data folder: after a
+    // restart, before anything was measured again, the list still says how fast each model was priced
+    // here, marked `estimate.kept`. A check priced again replaces it.
+    std::string checks_path;
+    std::mutex checks_m;
+    json kept_checks = json::object();
+
+    void load_kept_checks() {
+        std::ifstream in(fs::u8path(checks_path), std::ios::binary);
+        if (!in) return;
+        try {
+            json doc = json::parse(in);
+            if (doc.is_object() && doc.value("version", 0) == 1 && doc.contains("checks") && doc["checks"].is_object())
+                kept_checks = std::move(doc["checks"]);
+        } catch (const std::exception &) {
+            // A file that does not parse is a list not kept: the next priced check writes it again.
+        }
+    }
+    bool kept_check(const std::string & id, json & out) {
+        std::lock_guard<std::mutex> lk(checks_m);
+        if (!kept_checks.contains(id)) return false;
+        out = kept_checks[id];
+        out["estimate"]["kept"] = true;
+        return true;
+    }
+    void keep_check(const std::string & id, const json & facts) {
+        if (checks_path.empty() || !facts.contains("estimate") || !facts["estimate"].is_object() ||
+            !facts["estimate"].contains("tok_s"))
+            return;
+        std::lock_guard<std::mutex> lk(checks_m);
+        kept_checks[id] = facts;
+        std::string err;
+        agent::write_file_atomic(checks_path, json{{"version", 1}, {"checks", kept_checks}}.dump(), false, err);
     }
 
     // A run begins: what it is and how it was set up, kept for GET /api/runs.
@@ -551,6 +600,16 @@ struct App {
             if (load_plan.ok && load_plan.body.value("model", "") == requested.model_path) {
                 const json summary = load_plan.body.value("summary", json::object());
                 if (summary.is_object()) e["sentence"] = summary.value("sentence", "");
+                e["regime"] = load_plan.body.value("regime", "");
+                // What the model list prices this model at (estimate_model): the run's answer is set
+                // beside the same price, so the factor it gives is the list's own error here.
+                if (load_plan.basis) {
+                    const json priced = estimate_model(load_plan.basis->facts.model, load_plan.basis->facts.hw);
+                    if (priced.is_object()) {
+                        e["priced_tok_s"] = priced.value("tok_s", 0.0);
+                        e["regime"] = priced.value("regime", "");
+                    }
+                }
                 const json predicted = load_plan.body.value("predicted", json::object());
                 const double s = predicted.is_object() ? predicted.value("s_per_token", 0.0) : 0.0;
                 e["predicted_tok_s"] = s > 0 ? 1.0 / s : 0.0;
@@ -1739,6 +1798,8 @@ void register_routes(httplib::Server & svr, App & app) {
         const std::string id = body["id"].get<std::string>();
         json facts;
         std::string err;
+        const ModelEstimate estimate = app.model_estimate();
+        if (!estimate && app.kept_check(id, facts)) return send_json(res, facts);
         // A discovered family (GET /api/discover) is weighed on this machine (inspect_family): the answer
         // is the picked variant's check, and `picked.id` is the entry a download or an add uses.
         DiscoveredModel fam;
@@ -1747,17 +1808,18 @@ void register_routes(httplib::Server & svr, App & app) {
             ref.repo = fam.repo;
             ref.revision = fam.revision;
             if (!inspect_family(*app.net, app.opt.hf_endpoint, ref, fam.variants, id, app.scratch_dir,
-                                app.lib.models_dir(), app.loaded_session(), app.headers, facts, err,
-                                app.model_estimate()))
+                                app.lib.models_dir(), app.loaded_session(), app.headers, facts, err, estimate))
                 return send_error(res, 502, "could not read the header of " + fam.repo + ": " + err, "upstream");
+            app.keep_check(id, facts);
             return send_json(res, facts);
         }
         // A variant of a discovered family is checked by the same id it will have once added.
         if (!app.lib.entry(id, e) && !(app.discovery && app.discovery->entry(id, e)))
             return send_error(res, 404, "no catalog entry has this id", "not_found");
         if (!inspect_catalog_entry(*app.net, e, app.scratch_dir, app.lib.models_dir(), app.loaded_session(), facts, err,
-                                   app.model_estimate()))
+                                   estimate))
             return send_error(res, 502, "could not read the header of " + e.title + ": " + err, "upstream");
+        app.keep_check(id, facts);
         send_json(res, facts);
     });
 
@@ -2315,6 +2377,8 @@ int run(int argc, char ** argv, const Embedding & embedding) {
         }
     }
     app.default_models_dir = absolute((fs::u8path(data_dir) / "models").u8string());
+    app.checks_path = (fs::u8path(data_dir) / "model-checks.json").u8string();
+    app.load_kept_checks();
     for (const std::string & w : app.store.load())
         std::fprintf(stderr, "warning: %s\n", w.c_str());
     {

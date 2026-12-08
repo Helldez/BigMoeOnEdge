@@ -89,10 +89,10 @@ Semantic Versioning.
   on one ruler and keeps each row's action in view.
 - **Models found with nobody editing a list: `GET /api/discover`**
   ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
-  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community), whose models they
-  may offer (`makers`: Qwen, Google, OpenAI, Meta, Mistral, DeepSeek, NVIDIA and other original
-  releasers, read from each repository's base_model tag, so a fine-tune, an uncensored re-release or
-  someone else's re-upload is never offered) and how much of the site to ask, as data: repositories
+  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community), that only a model
+  released by the account that made it is offered (`originals_only`: read from the base_model tags,
+  the quantized repository's and its base model's own, so a fine-tune, an uncensored re-release or
+  someone else's re-upload is never offered, and a new maker needs no list) and how much of the site to ask, as data: repositories
   per publisher and their order, the list's length, the tasks kept; it names no quantization and no
   size. One model quantized by several publishers is offered once. The server asks Hugging Face what they hold now, keeps
   each repository as one family (every complete model in it named as the repository is, its
@@ -128,7 +128,16 @@ Semantic Versioning.
   its top, the size-against-speed chart stands beside the table on a laptop's window, and no empty
   grey chart is drawn while the checks run. Each row names its quantization and the bits a weight it
   comes to beside its size. Speeds read in tokens a second everywhere (tok/s), the unit the engine
-  measures and the plan prices, never "words".
+  measures and the plan prices, never "words". The search of any model on Hugging Face is first on
+  the Models screen.
+- **The list's speeds are this computer's, set right by its own answers.** The rules priced a
+  streamed model on a 16 GB Mac at more than twice what it answered at (35.9 against 15.0 tok/s):
+  each run now records what the list priced its model at, and every estimate is multiplied by the
+  median of measured over priced on this machine's runs (`estimate.calibration`, the same regime's
+  where there are any), so the variant a family offers and what is good here follow what the machine
+  does. Each priced check is kept in the data folder, so after a restart the list still has its
+  speeds before anything is measured again (`estimate.kept`)
+  ([server-api.md](docs/server-api.md#post-apimodelsinspect)).
 - **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
   its value but the plan priced the cache it would have chosen; it now prices the budget the run
   gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says
