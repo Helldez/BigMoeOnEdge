@@ -63,11 +63,10 @@ endif()
 # models from (catalog/sources.json), and the faces every word is
 # set in (design/fonts.json names them; scripts/design.py puts the static instances of their
 # official releases here, with their SIL OFL licences beside them). Each from its one place in the
-# repository. The mark is code (Sources/Design/LogoMark.swift, generated from design/logo.json); the
-# mascot's faces are the PNGs scripts/design.py copies from design/mascot.
+# repository. The mark and the mascot's faces are code (Sources/Design/LogoMark.swift, generated
+# from design/logo.json).
 file(GLOB _fonts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/*.ttf"
-                                   "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/OFL-*.txt"
-                                   "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Mascot/*.png")
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/OFL-*.txt")
 set(_resources
     "${PROJECT_SOURCE_DIR}/catalog/models.json"
     "${PROJECT_SOURCE_DIR}/catalog/sources.json"

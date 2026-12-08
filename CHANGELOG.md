@@ -22,15 +22,18 @@ Semantic Versioning.
   no line is joined with middle dots. Settings, Appearance offers **Mist** (light), **Ink** (dark)
   or **System**, the default; a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
   of words and ground meets WCAG AA, checked by the web UI's contrast test.
-- **The mark, redrawn.** The chip in one stroke: a rounded square, six pins with round ends and two
-  uneven eyes, the left one larger, their centres level. It is drawn only in the ground's ink,
-  never in colour; below 24 px it is a stamp, the chip filled with its eyes cut out. The wordmark
-  is "bigmoe" in Onest ExtraBold. The app icon is the mark in white on flat ink (Android 13's
-  themed icons get a monochrome layer); the tab icon and the README's logo are redrawn from it.
+- **The mark, redrawn.** The chip as a key: one filled square with two uneven eyes cut out of it,
+  the left one larger, and four square pins. The top left pin is storage's blue and the bottom
+  right one compute's yellow, the flow the engine is; the rest is the ground's ink. Its colours
+  are read from the palettes, so the mark writes none of its own. The wordmark is "bigmoe" in
+  Onest ExtraBold. The app icon is the mark on flat ink, its body white (Android 13's themed
+  icons get a one-colour layer); the tab icon, the desktop apps' icons and the README's logo are
+  redrawn from it.
 - **Moe, the engine's state.** The mark is also the mascot: its eyes say whether the engine is
-  ready, working (glancing aside, breathing), in trouble or asleep. It stands beside the words
-  that say the state: the engine card at the foot of the sidebar, the phone's top bar, the welcome
-  of an empty conversation and the first run. It replaces the hand-drawn sticker.
+  ready, working (glancing aside, breathing), in trouble or asleep, drawn from the mark's own data
+  on every UI. It stands beside the words that say the state: the engine card at the foot of the
+  sidebar, the phone's top bar, the welcome of an empty conversation and the first run. It
+  replaces the hand-drawn sticker.
 - **The sidebar leads to the machine.** The screens are one column under New conversation, the
   machine first, then models, skills, tasks, connected apps and settings; the conversations follow,
   and the engine card closes the column. An empty conversation reads from the left: who answers,

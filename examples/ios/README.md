@@ -145,7 +145,7 @@ as the accent, and colour only where it carries meaning, above all the machine's
 (storage amber, memory teal, compute blue). Two palettes, Mist (light) and Ink (dark), chosen in
 Settings, or System, which follows the device. Every colour, face, the mark and Moe's four moods
 come from `design/` at the repository's root through `scripts/design.py`, which writes
-`Sources/Design/Palettes.swift`, `Fonts.swift` and `LogoMark.swift` and the mascot's images;
+`Sources/Design/Palettes.swift`, `Fonts.swift` and `LogoMark.swift` (the mark and Moe's moods);
 `Theme.swift` names tokens and roles, never a colour or a family. Onest for every word, titles and
 the name in its heavier cuts, labels, the tab bar and badges in sentence case; JetBrains Mono for
 code, paths and keys; both bundled with their SIL OFL licences. Sheets (an answer, a card, the

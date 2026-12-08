@@ -15,7 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
@@ -40,23 +39,20 @@ fun rememberConversationStatus(): ConversationStatus {
 }
 
 /**
- * Moe, the mark in the engine's mood (design/mascot: idle, busy, alert, sleep, told by the eyes),
- * beside the words that say the state; breathing while it works. The faces are drawn in the light
- * ground's ink, so on a dark palette they take the text colour.
+ * Moe, the mark in the engine's mood (design/logo.json's moods: idle, busy, alert, sleep, told by
+ * the eyes), beside the words that say the state; breathing while it works. Drawn in the mark's own
+ * inks, one drawable for a light ground and one for a dark one.
  */
 @Composable
 fun StatusLogo(mood: Mood, size: Dp, modifier: Modifier = Modifier) {
+    val dark = LocalPalette.current.dark
     val face = when (mood) {
-        Mood.BUSY -> R.drawable.mascot_busy
-        Mood.ALERT -> R.drawable.mascot_alert
-        Mood.SLEEP -> R.drawable.mascot_sleep
-        else -> R.drawable.mascot_idle
+        Mood.BUSY -> if (dark) R.drawable.mascot_busy_ink else R.drawable.mascot_busy
+        Mood.ALERT -> if (dark) R.drawable.mascot_alert_ink else R.drawable.mascot_alert
+        Mood.SLEEP -> if (dark) R.drawable.mascot_sleep_ink else R.drawable.mascot_sleep
+        else -> if (dark) R.drawable.mascot_idle_ink else R.drawable.mascot_idle
     }
-    Image(
-        painterResource(face), contentDescription = null,
-        colorFilter = if (LocalPalette.current.dark) ColorFilter.tint(tokens.text) else null,
-        modifier = modifier.size(size).alpha(logoAlpha(mood)),
-    )
+    Image(painterResource(face), contentDescription = null, modifier = modifier.size(size).alpha(logoAlpha(mood)))
 }
 
 /** The mark, breathing: what waits for the first word, as on the web and the iPhone. */

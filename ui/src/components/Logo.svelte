@@ -1,23 +1,40 @@
 <script lang="ts">
   // The mark (docs/design.md, "The logo"), drawn from design/logo.json through the generated
-  // lib/logo.ts, in the palette's `--logo-line`: the ground's ink, never a colour of its own. Below
-  // `small.below` px it is drawn as the stamp, whose eyes are cut out so the ground shows through.
-  import { LOGO, type LogoInk, type LogoShape } from '../lib/logo';
+  // lib/logo.ts: the body in the palette's `--logo-line` (the ground's ink), the two coloured pins in
+  // `--logo-storage` and `--logo-compute` (storage's and compute's colours), all from the palette. With a
+  // mood it is the mascot: the eyes cut out of the body are that mood's (LOGO.moods).
+  import { LOGO, type LogoHole, type LogoInk, type LogoMood, type LogoShape } from '../lib/logo';
 
-  let { size = 24 }: { size?: number } = $props();
+  type LogoRect = Extract<LogoShape, { rect: unknown }>;
+
+  let { size = 24, mood }: { size?: number; mood?: LogoMood } = $props();
 
   const paint = (k: LogoInk | undefined) => (k ? `var(--logo-${k})` : 'none');
   const box = LOGO.box.join(' ');
-  let shapes: readonly LogoShape[] = $derived(LOGO.small && size < LOGO.small.below ? LOGO.small.shapes : LOGO.shapes);
+  // The stamp, where the mark has one: the generated data may say none.
+  const small = LOGO.small as { below: number; shapes: readonly LogoShape[] } | null;
+  let shapes: readonly LogoShape[] = $derived(small && size < small.below ? small.shapes : LOGO.shapes);
 
-  /** A rect with its corners rounded and circles cut out of it, as one path filled even-odd. */
-  function cut(rect: readonly number[], r: number, holes: readonly (readonly number[])[]): string {
-    const [x, y, w, h] = rect;
-    let d =
+  function round(x: number, y: number, w: number, h: number, r: number): string {
+    if (!r) return `M${x},${y}h${w}v${h}h${-w}z`;
+    return (
       `M${x + r},${y}h${w - 2 * r}a${r},${r} 0 0,1 ${r},${r}v${h - 2 * r}a${r},${r} 0 0,1 ${-r},${r}` +
-      `h${2 * r - w}a${r},${r} 0 0,1 ${-r},${-r}v${2 * r - h}a${r},${r} 0 0,1 ${r},${-r}z`;
-    for (const [cx, cy, cr] of holes) d += `M${cx - cr},${cy}a${cr},${cr} 0 1,0 ${2 * cr},0a${cr},${cr} 0 1,0 ${-2 * cr},0z`;
-    return d;
+      `h${2 * r - w}a${r},${r} 0 0,1 ${-r},${-r}v${2 * r - h}a${r},${r} 0 0,1 ${r},${-r}z`
+    );
+  }
+
+  /** A hole: a circle (cx, cy, r) or a rounded slit (x, y, w, h, r). */
+  function hole(h: LogoHole): string {
+    if (h.length === 5) return round(h[0], h[1], h[2], h[3], h[4]);
+    const [cx, cy, r] = h;
+    return `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0z`;
+  }
+
+  /** A rect with its corners rounded and its holes cut out, as one path filled even-odd. */
+  function cut(s: LogoRect): string {
+    const holes = s.face && mood ? LOGO.moods[mood] : (s.holes ?? []);
+    const [x, y, w, h] = s.rect;
+    return round(x, y, w, h, s.radius ?? 0) + holes.map(hole).join('');
   }
 </script>
 
@@ -43,13 +60,7 @@
         stroke-width={s.width ?? 0}
       />
     {:else if s.holes}
-      <path
-        d={cut(s.rect, s.radius ?? 0, s.holes)}
-        fill-rule="evenodd"
-        fill={paint(s.fill)}
-        stroke={paint(s.stroke)}
-        stroke-width={s.width ?? 0}
-      />
+      <path d={cut(s)} fill-rule="evenodd" fill={paint(s.fill)} stroke={paint(s.stroke)} stroke-width={s.width ?? 0} />
     {:else}
       <rect
         x={s.rect[0]}

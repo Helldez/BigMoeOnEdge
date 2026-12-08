@@ -271,9 +271,9 @@ chosen in Settings, or System, the default, which follows the phone. The colours
 mascot and the fonts come from one source, `design/` at the repository root, through
 `scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in
 `res/font`, their licences in `app/licenses/`, the mark's drawables (`ic_logo` in black for a light
-palette, `ic_logo_ink` in white for a dark one; `ic_launcher_foreground` and the themed icon's
+palette, `ic_logo_ink` for a dark one; `ic_launcher_foreground` and the themed icon's
 `ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's four moods
-(`drawable-nodpi/mascot_*.png`); edit there, never the generated files. `ui/Theme.kt` maps the
+(`drawable/mascot_*.xml`, each with its `_ink` twin for a dark palette); edit there, never the generated files. `ui/Theme.kt` maps the
 palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels,
 titles, figures and the wordmark are set in Onest, code and paths in JetBrains Mono, both bundled under
 the SIL Open Font License; the APK carries each font's licence from `app/licenses/`, beside

@@ -25,8 +25,7 @@ every UI's files from it; CI runs `scripts/design.py --check` and fails when a g
 | Source | What it holds | What the script writes from it |
 |---|---|---|
 | `design/palettes.json` | every palette: its id, light or dark, its tokens; which palette the system's light and dark pick; the default | `ui/src/palettes.css`, `ui/src/lib/palettes.ts`, the Android app's `ui/Palettes.kt`, the iOS app's `Design/Palettes.swift` |
-| `design/logo.json` | the mark as lines, circles and rectangles on a 64 grid, its ink on a light and on a dark ground, its small face (the stamp), the app icon's ground and size, the wordmark's word and face | `docs/assets/logo/*.svg`, `ui/public/logo.svg`, `ui/src/lib/logo.ts`, the Android `ic_logo*.xml`, launcher layers and `values/colors.xml`, the iOS `Design/LogoMark.swift` (and, through `make-icon.swift`, its icon) |
-| `design/mascot/` | the mascot, one face per mood of the engine (`idle`, `busy`, `alert`, `sleep`), each an SVG and its PNG | `ui/public/mascot/*.svg`, the Android `drawable-nodpi/mascot_*.png`, the iOS `Resources/Mascot/` |
+| `design/logo.json` | the mark as rectangles on a 64 grid, which palette colour each of its three inks is, the eyes of each of the mascot's moods, the app icon's ground and size, the wordmark's word and face | `docs/assets/logo/*.svg` (the mascot's too), `ui/public/logo.svg`, `ui/src/lib/logo.ts`, the `--logo-*` inks in `ui/src/palettes.css`, the Android `ic_logo*.xml`, `mascot_*.xml`, launcher layers and `values/colors.xml`, the iOS `Design/LogoMark.swift` (and, through `make-icon.swift` over `app-icon.svg`, its icon) |
 | `design/fonts.json` + `design/fonts/` | the faces and the role each takes, with their licences | `ui/src/fonts.css` and `ui/public/fonts/`, the Android `ui/Fonts.kt` and `res/font/`, the iOS `Design/Fonts.swift`, `Resources/Fonts/` and the `UIAppFonts` list |
 
 A palette added to `palettes.json` is offered by every UI after one run of the script; each UI names
@@ -138,40 +137,45 @@ is relative to it.
 
 ## The logo
 
-The mark is the chip in one stroke (5 units on its 64 grid): a rounded square, two pins above, two
-below and one each side with round ends, and two dot eyes, the left one larger, **their centres
-level**. It is drawn **only in the ground's ink**: `#111014` on a light ground, `#F2F2F4` on a dark
-one. It is never set in colour, recoloured, stretched or put on a busy background. Below 24 px it
-is the **stamp**: the chip filled, its eyes cut out so the ground shows through (the tab icon is
-the stamp). It is the sign in the shell, 24 to 28 px beside the wordmark "bigmoe" in Onest 800;
-the horizontal logo (`docs/assets/logo/horizontal*.svg`) sets the word beside it as outlines, so it
+The mark is the chip as a key: one filled square on its 64 grid with the UI's own 4-unit corners,
+two uneven eyes cut out of it (the left one larger, **their centres level**), and four square pins,
+two above and two below. Two pins carry the flow the engine is: the **top left in storage's
+colour**, where the model comes in, the **bottom right in compute's**, where it comes out worked;
+the body and the other pins are the ground's ink. Its three inks are named in `design/logo.json`
+and read from the system palettes (`text`, `series-1`, `series-3`): `#111111`, `#2450D6`, `#E3A600`
+on a light ground, `#EDEDE8`, `#5B8BFF`, `#F2B705` on a dark one; on the web they are
+`--logo-line`, `--logo-storage`, `--logo-compute`. Drawn in one colour (a themed icon) every part takes
+that colour. It is never recoloured otherwise, stretched or put on a busy background. It is the
+sign in the shell, 24 to 32 px beside the wordmark "bigmoe" in Onest 800, and the tab icon; the
+horizontal logo (`docs/assets/logo/horizontal*.svg`) sets the word beside it as outlines, so it
 needs no font. Where an answer is awaited, the mark breathes (full to 45% over 1.4 s).
 
 ## The app icon
 
-The mark in white, at 62% of the side, on flat ink `#1A1C22` (`docs/assets/logo/app-icon.svg`); each
-system rounds the square its own way. Android draws it as an adaptive icon
-(`drawable/ic_launcher_background.xml`), with a monochrome layer for themed icons; iOS renders its
-one PNG with `examples/ios/app/Resources/make-icon.swift` from the same `design/logo.json`. That ink
-is also the Android window's ground before the app draws.
+The mark at 62% of the side on flat ink `#111111` (`docs/assets/logo/app-icon.svg`): the body
+white, the two pins in their dark-ground colours. Each system rounds the square its own way.
+Android draws it as an adaptive icon (`drawable/ic_launcher_background.xml`), with a monochrome
+layer for themed icons; iOS renders its one PNG from `app-icon.svg` with
+`examples/ios/app/Resources/make-icon.swift`, and the desktop apps take that PNG. That ink is also
+the Android window's ground before the app draws.
 
 ## The mascot
 
 There is no separate mascot: **Moe is the mark**, and it has four moods, one per state of the
-engine, told by the eyes alone (`design/mascot/`, generated from the mark's own geometry):
+engine, told by the eyes cut out of the body alone (`moods` in `design/logo.json`):
 
 | Mood | When | Eyes |
 |---|---|---|
 | `idle` | a model is ready | as in the mark |
 | `busy` | waking, measuring, loading, writing | glancing right; the mark fades between full and 55% over 1.6 s |
-| `alert` | an error | both wide and equal, in `err` |
-| `sleep` | no server, or no model loaded | closed: two short lines |
+| `alert` | an error | both wide and equal |
+| `sleep` | no server, or no model loaded | closed: two short slits |
 
 Moe stands where a person looks for the engine's state, always beside the words that say it: the
 engine card at the foot of the sidebar (30 px), the phone's top bar (20 px), the welcome of an
 empty conversation and the first run (40 px). It is never decoration and never talks. Web:
-`ui/src/components/Moe.svelte` (the SVG as a mask, so it takes the ink of the words around it);
-Android: `StatusLogo.kt`; iOS: `SealedLogo` in `Design/Logo.swift` (the PNGs).
+`ui/src/components/Moe.svelte` (the mark with the mood's eyes); Android: `StatusLogo.kt` (the
+`mascot_*` drawables); iOS: `Mascot` in `Design/Logo.swift`, drawn from `LogoMark.swift`.
 
 ## The engine's figures
 
@@ -220,9 +224,9 @@ setting every transition and animation is cut to nothing.
   no style attribute (the server's Content-Security-Policy allows none).
 - **Android**: a Material 3 colour scheme mapped from the chosen palette's tokens, light or dark by
   the palette, the status bar's icons to match; a `Typography` over the two families; the mark as
-  a vector drawable, the mascot as its PNGs. Material's ripple stays: a phone's touch feedback is what the toolkit is for.
+  a vector drawable, the mascot as one per mood. Material's ripple stays: a phone's touch feedback is what the toolkit is for.
 - **iOS**: the chosen palette's tokens as SwiftUI colours, the faces registered from the app
-  bundle, the mark drawn from `LogoMark.swift`, the mascot from its PNGs. The system's bars and sheets stay, tinted with the
+  bundle, the mark and the mascot drawn from `LogoMark.swift`. The system's bars and sheets stay, tinted with the
   shell.
 
 What is not in the language: gradients (but a skeleton's shimmer), blur, glows, decorative

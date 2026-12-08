@@ -5,8 +5,7 @@
     python3 scripts/design.py --check   # fail if any generated file differs from design/
 
 design/palettes.json  the palettes: each one's id, light or dark, and its tokens
-design/logo.json      the mark, as lines, circles and rectangles on its grid, its small face, the app icon
-design/mascot        the mascot, one SVG per mood (and its PNG for the phones), copied as it is
+design/logo.json      the mark on its grid, its inks (named palette colours), the mascot's moods, the app icon
 design/fonts.json     the faces every UI bundles (the files are in design/fonts), by role
 
 Out: the web UI's stylesheets and data (ui/src), its logo and fonts (ui/public), the Android
@@ -206,17 +205,31 @@ def swift_palettes(data):
 
 # ------------------------------------------------------------------------------------ logo
 
-INKS = ("line",)
+INKS = ("line", "storage", "compute")
 CAPS = ("butt", "round")
 MOODS = ("idle", "busy", "alert", "sleep")
 
 
-def load_logo():
+def load_logo(pal):
     logo = json.loads((DESIGN / "logo.json").read_text())
-    # The mark has one colour, the ground's ink: one for a light ground, one for a dark one.
-    for k in ("line-light", "line-dark"):
-        if not HEX.match(logo["colours"].get(k, "")):
-            fail(f"logo.json: colour {k} is not #rrggbb")
+    # The mark's inks are the palettes' own: each names a token (or a series colour) of the system
+    # light and dark palettes, so a colour is written in palettes.json alone.
+    inks = logo.get("inks", {})
+    if set(inks) != set(INKS):
+        fail(f"logo.json: inks names {INKS}, each a palette token or series-N")
+    logo["colours"] = {}
+    for scheme in ("light", "dark"):
+        tokens = next(p for p in pal["palettes"] if p["id"] == pal["system"][scheme])["tokens"]
+        for k, src in inks.items():
+            m = re.fullmatch(r"series-(\d+)", src)
+            if m:
+                i = int(m[1]) - 1
+                v = tokens["series"][i] if 0 <= i < len(tokens["series"]) else None
+            else:
+                v = tokens.get(src)
+            if not isinstance(v, str) or not HEX.match(v):
+                fail(f"logo.json: ink {k} names {src!r}, which the {scheme} palette has not")
+            logo["colours"][f"{k}-{scheme}"] = v
     icon = logo.get("icon", {})
     if not (HEX.match(icon.get("ground", "")) and 0 < icon.get("scale", 0) <= 1
             and all(HEX.match(c) for c in icon.get("gradient", []))):
@@ -239,10 +252,34 @@ def load_logo():
             fail(f"logo.json: only a rect has a radius: {s}")
         if "cap" in s and ("line" not in s or s["cap"] not in CAPS):
             fail(f"logo.json: a line's cap is one of {CAPS}: {s}")
-        if "holes" in s and ("rect" not in s or "fill" not in s
-                             or not all(isinstance(h, list) and len(h) == 3 for h in s["holes"])):
-            fail(f"logo.json: holes (cx, cy, r) are cut out of a filled rect: {s}")
+        if "holes" in s and ("rect" not in s or "fill" not in s or not holes_ok(s["holes"])):
+            fail(f"logo.json: holes, circles (cx, cy, r) or slits (x, y, w, h, r), are cut out of a filled rect: {s}")
+    faces = [s for s in logo["shapes"] if s.get("face")]
+    if len(faces) != 1 or "holes" not in faces[0]:
+        fail("logo.json: one shape is the face (face: true), the filled rect the eyes are cut out of")
+    moods = logo.get("moods", {})
+    if set(moods) != set(MOODS) or not all(holes_ok(h) for h in moods.values()):
+        fail(f"logo.json: moods gives the eyes, as holes, of each of {MOODS}")
     return logo
+
+
+def holes_ok(holes):
+    return isinstance(holes, list) and all(isinstance(h, list) and len(h) in (3, 5) for h in holes)
+
+
+def hole_d(h, dx=0.0, dy=0.0, p=None):
+    """A hole cut out of the face: a circle (cx, cy, r) or a rounded slit (x, y, w, h, r)."""
+    p = p or num
+    if len(h) == 3:
+        return circle_d(h[0] + dx, h[1] + dy, h[2], p)
+    return rect_d(h[0] + dx, h[1] + dy, h[2], h[3], h[4], p)
+
+
+def holes_of(logo, s, mood=None):
+    """A shape's holes: the face's are the eyes of the mood asked for, the idle ones by default."""
+    if s.get("face") and mood:
+        return logo["moods"][mood]
+    return s.get("holes", [])
 
 
 def ink(logo, name, ground):
@@ -271,7 +308,7 @@ def circle_d(cx, cy, r, p=num):
     return f"M{p(cx - r)},{p(cy)}a{p(r)},{p(r)} 0 1,0 {p(2 * r)},0a{p(r)},{p(r)} 0 1,0 {p(-2 * r)},0z"
 
 
-def logo_svg_shapes(logo, ground, small=False):
+def logo_svg_shapes(logo, ground, small=False, mood=None):
     out = []
     for s in shapes_of(logo, small):
         paint = (f' fill="{ink(logo, s["fill"], ground)}"' if "fill" in s else ' fill="none"')
@@ -282,7 +319,7 @@ def logo_svg_shapes(logo, ground, small=False):
         if "holes" in s:
             # The eyes cut out of the stamp: the ground shows through them, whatever it is.
             x, y, w, h = s["rect"]
-            d = rect_d(x, y, w, h, s.get("radius", 0)) + "".join(circle_d(*c) for c in s["holes"])
+            d = rect_d(x, y, w, h, s.get("radius", 0)) + "".join(hole_d(c) for c in holes_of(logo, s, mood))
             out.append(f'<path fill-rule="evenodd" d="{d}"{paint}/>')
         elif "line" in s:
             x1, y1, x2, y2 = s["line"]
@@ -297,9 +334,9 @@ def logo_svg_shapes(logo, ground, small=False):
     return out
 
 
-def logo_svg(logo, ground, small=False):
+def logo_svg(logo, ground, small=False, mood=None):
     x, y, w, h = logo["box"]
-    body = "\n  ".join(logo_svg_shapes(logo, ground, small))
+    body = "\n  ".join(logo_svg_shapes(logo, ground, small, mood))
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{num(x)} {num(y)} {num(w)} {num(h)}" role="img" aria-labelledby="t">\n'
             f'  <title id="t">BigMoeOnEdge</title>\n  <!-- {HEADER} -->\n  {body}\n</svg>\n')
 
@@ -360,27 +397,37 @@ def horizontal_svg(logo, ground):
 
 def web_logo_ts(logo):
     small = logo.get("small")
-    data = {"box": logo["box"], "shapes": logo["shapes"],
+    data = {"box": logo["box"], "shapes": logo["shapes"], "moods": logo["moods"],
             "small": {"below": small["below"], "shapes": small["shapes"]} if small else None}
     return (f"// {HEADER}\n\n"
-            "/** The mark's one colour, the ground's ink: the palette's `--logo-line`, so it follows the palette. */\n"
-            "export type LogoInk = 'line';\n"
+            "/** The mark's inks: the ground's (`--logo-line`) and the two pins' (`--logo-storage`,\n"
+            " *  `--logo-compute`), all from the palette, so the mark follows it. */\n"
+            "export type LogoInk = 'line' | 'storage' | 'compute';\n"
+            "/** A hole cut out of the face: a circle (cx, cy, r) or a rounded slit (x, y, w, h, r). */\n"
+            "export type LogoHole = readonly number[];\n"
+            "export type LogoMood = 'idle' | 'busy' | 'alert' | 'sleep';\n"
             "export type LogoShape =\n"
             "  | { line: [number, number, number, number]; stroke: LogoInk; width: number; cap?: 'butt' | 'round' }\n"
             "  | { circle: [number, number, number]; fill?: LogoInk; stroke?: LogoInk; width?: number }\n"
             "  | {\n      rect: [number, number, number, number];\n      radius?: number;\n"
-            "      holes?: readonly (readonly [number, number, number])[];\n"
+            "      holes?: readonly LogoHole[];\n      face?: boolean;\n"
             "      fill?: LogoInk;\n      stroke?: LogoInk;\n      width?: number;\n    };\n\n"
-            "/** The mark: its box, its shapes, and the face drawn below `small.below` px (or none). */\n"
+            "/** The mark: its box, its shapes, the eyes of each mood (cut out of the shape marked `face`),\n"
+            " *  and the face drawn below `small.below` px (or none). */\n"
             f"export const LOGO = {json.dumps(data, indent=2)} as const satisfies {{\n"
-            "  box: readonly number[];\n  shapes: readonly LogoShape[];\n"
+            "  box: readonly number[];\n  shapes: readonly LogoShape[];\n  moods: Record<LogoMood, readonly LogoHole[]>;\n"
             "  small: { below: number; shapes: readonly LogoShape[] } | null;\n};\n\n"
             "/** The wordmark: the name, and the tag line under it (empty when there is none). */\n"
             f"export const WORDMARK = {{ name: '{logo['wordmark']['name']}', tag: '{logo['wordmark'].get('tag', '')}' }} as const;\n")
 
 
-def vector_paths(logo, ground, scale=1.0, dx=0.0, dy=0.0, small=False, colour=None):
+def vector_paths(logo, ground, scale=1.0, dx=0.0, dy=0.0, small=False, colour=None, line=None, mood=None):
+    """The mark as vector paths. `colour` draws every part in one colour (a themed icon); `line`
+    only the ground's ink (the body in white on the app icon, its pins keeping their colours)."""
     out = []
+
+    def paint(k):
+        return colour or (line if k == "line" and line else ink(logo, k, ground))
 
     def p(v):
         return f"{v * scale:.3f}".rstrip("0").rstrip(".")
@@ -388,15 +435,15 @@ def vector_paths(logo, ground, scale=1.0, dx=0.0, dy=0.0, small=False, colour=No
     for s in shapes_of(logo, small):
         attrs = ""
         if "fill" in s:
-            attrs += f' android:fillColor="{colour or ink(logo, s["fill"], ground)}"'
+            attrs += f' android:fillColor="{paint(s["fill"])}"'
         if "stroke" in s:
-            attrs += f' android:strokeColor="{colour or ink(logo, s["stroke"], ground)}" android:strokeWidth="{p(s["width"])}"'
+            attrs += f' android:strokeColor="{paint(s["stroke"])}" android:strokeWidth="{p(s["width"])}"'
         if s.get("cap", "butt") != "butt":
             attrs += f' android:strokeLineCap="{s["cap"]}"'
         if "holes" in s:
             x, y, w, h = s["rect"]
             d = rect_d(x + dx, y + dy, w, h, s.get("radius", 0), p) + "".join(
-                circle_d(cx + dx, cy + dy, r, p) for cx, cy, r in s["holes"])
+                hole_d(c, dx, dy, p) for c in holes_of(logo, s, mood))
             attrs += ' android:fillType="evenOdd"'
         elif "line" in s:
             x1, y1, x2, y2 = s["line"]
@@ -411,16 +458,16 @@ def vector_paths(logo, ground, scale=1.0, dx=0.0, dy=0.0, small=False, colour=No
     return out
 
 
-def vector_drawable(logo, ground, small=False):
+def vector_drawable(logo, ground, small=False, mood=None):
     bx, by, bw, bh = logo["box"]
-    body = "\n".join(vector_paths(logo, ground, 1.0, -bx, -by, small))
+    body = "\n".join(vector_paths(logo, ground, 1.0, -bx, -by, small, mood=mood))
     return (f'<?xml version="1.0" encoding="utf-8"?>\n<!-- {HEADER} -->\n'
             '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
             f'    android:width="24dp"\n    android:height="24dp"\n'
             f'    android:viewportWidth="{num(bw)}"\n    android:viewportHeight="{num(bh)}">\n{body}\n</vector>\n')
 
 
-def launcher_foreground(logo, colour):
+def launcher_foreground(logo, colour=None, line=None):
     # An adaptive icon is a 108 dp layer of which a launcher shows the middle 72 through its mask:
     # the mark takes the icon's share of those 72, as on iOS's whole side, in white on the icon's
     # ground (or in the system's colour, for a themed icon).
@@ -428,7 +475,7 @@ def launcher_foreground(logo, colour):
     side = 72 * logo["icon"]["scale"]
     scale = side / bw
     off = (108 - side) / 2
-    body = "\n".join(vector_paths(logo, "dark", scale, -bx + off / scale, -by + off / scale, colour=colour))
+    body = "\n".join(vector_paths(logo, "dark", scale, -bx + off / scale, -by + off / scale, colour=colour, line=line))
     return (f'<?xml version="1.0" encoding="utf-8"?>\n<!-- {HEADER} -->\n'
             '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
             '    android:width="108dp"\n    android:height="108dp"\n'
@@ -437,31 +484,44 @@ def launcher_foreground(logo, colour):
 
 
 def swift_logo(logo):
+    def holes(hs):
+        return "[" + ", ".join("[" + ", ".join(num(x) for x in h) + "]" for h in hs) + "]"
+
     def swift_shapes(shapes):
         lines = []
         for s in shapes:
             kind = next(k for k in ("line", "circle", "rect") if k in s)
             v = ", ".join(num(x) for x in s[kind])
-            holes = ", ".join("[" + ", ".join(num(x) for x in h) + "]" for h in s.get("holes", []))
             lines.append(f"        LogoShape(kind: .{kind}, values: [{v}], radius: {num(s.get('radius', 0))}, "
                          f"filled: {'true' if 'fill' in s else 'false'}, width: {num(s.get('width', 0))}, "
-                         f"round: {'true' if s.get('cap') == 'round' else 'false'}, holes: [{holes}])")
+                         f"round: {'true' if s.get('cap') == 'round' else 'false'}, holes: {holes(s.get('holes', []))}, "
+                         f"ink: .{s.get('fill') or s.get('stroke') or 'line'}, face: {'true' if s.get('face') else 'false'})")
         return "[\n" + ",\n".join(lines) + "\n    ]"
+
+    def hexes(k):
+        return [ink(logo, k, g).lstrip("#").upper() for g in ("light", "dark")]
 
     small = logo.get("small")
     bx, by, bw, bh = logo["box"]
-    light, dark = (ink(logo, "line", g).lstrip("#").upper() for g in ("light", "dark"))
+    inks = "\n".join(f"        case .{k}: return darkGround ? 0x{hexes(k)[1]} : 0x{hexes(k)[0]}" for k in INKS)
+    moods = "\n".join(f'        "{m}": {holes(logo["moods"][m])},' for m in MOODS)
     return (f"// {HEADER}\n\nimport CoreGraphics\n\n"
-            "/// One shape of the mark on its grid, drawn in the ground's ink: a line (x1, y1, x2, y2), a\n"
-            "/// circle (cx, cy, r) or a rect (x, y, w, h) with its corners' radius and the circles cut out of it.\n"
+            "/// One shape of the mark on its grid: a line (x1, y1, x2, y2), a circle (cx, cy, r) or a rect\n"
+            "/// (x, y, w, h) with its corners' radius and the holes cut out of it: circles (cx, cy, r) or\n"
+            "/// rounded slits (x, y, w, h, r). `face`: the rect the mood's eyes are cut out of.\n"
             "struct LogoShape {\n    enum Kind { case line, circle, rect }\n    let kind: Kind\n    let values: [CGFloat]\n"
             "    let radius: CGFloat\n    let filled: Bool\n    /// The stroke's width, 0 for none.\n    let width: CGFloat\n"
-            "    /// Whether a line's ends are round.\n    let round: Bool\n    let holes: [[CGFloat]]\n}\n\n"
+            "    /// Whether a line's ends are round.\n    let round: Bool\n    let holes: [[CGFloat]]\n"
+            "    let ink: LogoInk\n    let face: Bool\n}\n\n"
+            "/// The mark's inks: the ground's, and the two pins' (storage's and compute's colours).\n"
+            "enum LogoInk { case " + ", ".join(INKS) + " }\n\n"
             "enum LogoMark {\n"
-            "    /// The mark's one colour as 0xRRGGBB: the ink of a light or of a dark ground.\n"
-            f"    static func ink(darkGround: Bool) -> UInt32 {{ darkGround ? 0x{dark} : 0x{light} }}\n\n"
+            "    /// An ink as 0xRRGGBB on a light or on a dark ground (design/palettes.json's system palettes).\n"
+            f"    static func ink(_ ink: LogoInk, darkGround: Bool) -> UInt32 {{\n        switch ink {{\n{inks}\n        }}\n    }}\n\n"
             f"    /// The part of the grid the mark occupies.\n    static let box = CGRect(x: {num(bx)}, y: {num(by)}, width: {num(bw)}, height: {num(bh)})\n"
             f"    static let shapes: [LogoShape] = {swift_shapes(logo['shapes'])}\n\n"
+            "    /// The eyes of each mood of the mascot, cut out of the face.\n"
+            f"    static let moods: [String: [[CGFloat]]] = [\n{moods}\n    ]\n\n"
             "    /// The face drawn below `smallBelow` points: the stamp, nothing too fine to show.\n"
             f"    static let smallBelow: CGFloat = {num(small['below']) if small else 0}\n"
             f"    static let smallShapes: [LogoShape] = {swift_shapes(small['shapes']) if small else '[]'}\n\n"
@@ -620,7 +680,8 @@ def info_plist(faces, current):
 
 
 def outputs():
-    pal, logo, faces = load_palettes(), load_logo(), load_fonts()
+    pal, faces = load_palettes(), load_fonts()
+    logo = load_logo(pal)
     text = {
         UI / "src" / "palettes.css": web_palettes_css(pal, logo),
         UI / "src" / "lib" / "palettes.ts": web_palettes_ts(pal),
@@ -633,8 +694,8 @@ def outputs():
         ANDROID_UI / "Wordmark.kt": kotlin_wordmark(logo),
         ANDROID_RES / "drawable" / "ic_logo.xml": vector_drawable(logo, "light"),
         ANDROID_RES / "drawable" / "ic_logo_ink.xml": vector_drawable(logo, "dark"),
-        ANDROID_RES / "drawable" / "ic_launcher_foreground.xml": launcher_foreground(logo, "#FFFFFF"),
-        ANDROID_RES / "drawable" / "ic_launcher_monochrome.xml": launcher_foreground(logo, "#000000"),
+        ANDROID_RES / "drawable" / "ic_launcher_foreground.xml": launcher_foreground(logo, line="#FFFFFF"),
+        ANDROID_RES / "drawable" / "ic_launcher_monochrome.xml": launcher_foreground(logo, colour="#000000"),
         ANDROID_RES / "values" / "colors.xml": launcher_background(logo),
         ANDROID_RES / "drawable" / "ic_launcher_background.xml": launcher_gradient(logo),
         IOS_DESIGN / "Palettes.swift": swift_palettes(pal),
@@ -652,15 +713,13 @@ def outputs():
         text[LOGO_DIR / "horizontal-ink.svg"] = horizontal_svg(logo, "dark")
     except ImportError:
         print("fontTools is not installed: the wordmark files are left as they are", file=sys.stderr)
-    copies = {}
-    # The mascot, one face per mood of the engine: the web draws the SVG, the phones the PNG.
+    # The mascot, one face per mood of the engine: the mark with that mood's eyes. The web and the
+    # iPhone draw it from the mark's data (logo.ts, LogoMark.swift); Android from these drawables.
     for m in MOODS:
-        svg, png = DESIGN / "mascot" / f"{m}.svg", DESIGN / "mascot" / f"{m}.png"
-        if not (svg.exists() and png.exists()):
-            fail(f"mascot/{m}.svg and mascot/{m}.png are both needed")
-        copies[UI / "public" / "mascot" / f"{m}.svg"] = svg
-        copies[ANDROID_RES / "drawable-nodpi" / f"mascot_{m}.png"] = png
-        copies[IOS / "Resources" / "Mascot" / f"mascot-{m}.png"] = png
+        text[ANDROID_RES / "drawable" / f"mascot_{m}.xml"] = vector_drawable(logo, "light", mood=m)
+        text[ANDROID_RES / "drawable" / f"mascot_{m}_ink.xml"] = vector_drawable(logo, "dark", mood=m)
+        text[LOGO_DIR / f"mascot-{m}.svg"] = logo_svg(logo, "light", mood=m)
+    copies = {}
     for f in faces:
         src = DESIGN / "fonts" / f["file"]
         lic = DESIGN / "fonts" / f["licence"]

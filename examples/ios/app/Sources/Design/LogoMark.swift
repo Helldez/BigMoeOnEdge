@@ -2,8 +2,9 @@
 
 import CoreGraphics
 
-/// One shape of the mark on its grid, drawn in the ground's ink: a line (x1, y1, x2, y2), a
-/// circle (cx, cy, r) or a rect (x, y, w, h) with its corners' radius and the circles cut out of it.
+/// One shape of the mark on its grid: a line (x1, y1, x2, y2), a circle (cx, cy, r) or a rect
+/// (x, y, w, h) with its corners' radius and the holes cut out of it: circles (cx, cy, r) or
+/// rounded slits (x, y, w, h, r). `face`: the rect the mood's eyes are cut out of.
 struct LogoShape {
     enum Kind { case line, circle, rect }
     let kind: Kind
@@ -15,37 +16,44 @@ struct LogoShape {
     /// Whether a line's ends are round.
     let round: Bool
     let holes: [[CGFloat]]
+    let ink: LogoInk
+    let face: Bool
 }
 
+/// The mark's inks: the ground's, and the two pins' (storage's and compute's colours).
+enum LogoInk { case line, storage, compute }
+
 enum LogoMark {
-    /// The mark's one colour as 0xRRGGBB: the ink of a light or of a dark ground.
-    static func ink(darkGround: Bool) -> UInt32 { darkGround ? 0xF2F2F4 : 0x111014 }
+    /// An ink as 0xRRGGBB on a light or on a dark ground (design/palettes.json's system palettes).
+    static func ink(_ ink: LogoInk, darkGround: Bool) -> UInt32 {
+        switch ink {
+        case .line: return darkGround ? 0xEDEDE8 : 0x111111
+        case .storage: return darkGround ? 0x5B8BFF : 0x2450D6
+        case .compute: return darkGround ? 0xF2B705 : 0xE3A600
+        }
+    }
 
     /// The part of the grid the mark occupies.
     static let box = CGRect(x: 0, y: 0, width: 64, height: 64)
     static let shapes: [LogoShape] = [
-        LogoShape(kind: .line, values: [25, 12, 25, 5.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [25, 52, 25, 58.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [39, 12, 39, 5.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [39, 52, 39, 58.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [12, 32, 5.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [52, 32, 58.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .rect, values: [14.5, 14.5, 35, 35], radius: 9, filled: false, width: 5, round: false, holes: []),
-        LogoShape(kind: .circle, values: [27.2, 31, 5], radius: 0, filled: true, width: 0, round: false, holes: []),
-        LogoShape(kind: .circle, values: [38.4, 31, 3.7], radius: 0, filled: true, width: 0, round: false, holes: [])
+        LogoShape(kind: .rect, values: [12, 12, 40, 40], radius: 4, filled: true, width: 0, round: false, holes: [[26.5, 32, 4.6], [37.5, 32, 3.3]], ink: .line, face: true),
+        LogoShape(kind: .rect, values: [21, 5, 6, 6], radius: 0, filled: true, width: 0, round: false, holes: [], ink: .storage, face: false),
+        LogoShape(kind: .rect, values: [37, 5, 6, 6], radius: 0, filled: true, width: 0, round: false, holes: [], ink: .line, face: false),
+        LogoShape(kind: .rect, values: [21, 53, 6, 6], radius: 0, filled: true, width: 0, round: false, holes: [], ink: .line, face: false),
+        LogoShape(kind: .rect, values: [37, 53, 6, 6], radius: 0, filled: true, width: 0, round: false, holes: [], ink: .compute, face: false)
+    ]
+
+    /// The eyes of each mood of the mascot, cut out of the face.
+    static let moods: [String: [[CGFloat]]] = [
+        "idle": [[26.5, 32, 4.6], [37.5, 32, 3.3]],
+        "busy": [[30.5, 32, 4.6], [41.5, 32, 3.3]],
+        "alert": [[26, 32, 5.2], [38.5, 32, 5.2]],
+        "sleep": [[21.9, 30.7, 9.2, 2.6, 1.3], [34.2, 30.7, 6.6, 2.6, 1.3]],
     ]
 
     /// The face drawn below `smallBelow` points: the stamp, nothing too fine to show.
-    static let smallBelow: CGFloat = 24
-    static let smallShapes: [LogoShape] = [
-        LogoShape(kind: .line, values: [25, 12, 25, 5.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [25, 52, 25, 58.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [39, 12, 39, 5.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [39, 52, 39, 58.5], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [12, 32, 5.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .line, values: [52, 32, 58.5, 32], radius: 0, filled: false, width: 5, round: true, holes: []),
-        LogoShape(kind: .rect, values: [14.5, 14.5, 35, 35], radius: 9, filled: true, width: 5, round: false, holes: [[27.2, 31, 5], [38.4, 31, 3.7]])
-    ]
+    static let smallBelow: CGFloat = 0
+    static let smallShapes: [LogoShape] = []
 
     /// The wordmark: the name, and the tag line under it (empty when there is none).
     static let name = "bigmoe"
