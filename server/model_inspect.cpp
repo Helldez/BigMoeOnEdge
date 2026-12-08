@@ -5,6 +5,7 @@
 #include "plan_view.h"
 
 #include "bmoe/probe.h"
+#include "bmoe/version.h"
 
 #include <algorithm>
 #include <atomic>
@@ -82,52 +83,28 @@ std::string heads_key(const std::vector<RemoteFile> & files) {
     return buf;
 }
 
-// The header read from files already on disk, as read_remote_header answers it.
-void parse_heads(const fs::path & first, RemoteHeader & out) {
-    const GgufHeaderFacts header = probe_gguf_header(first.u8string().c_str());
-    out.ok = header.ok;
-    out.header = header;
-    out.model = header.ok ? probe_model(first.u8string().c_str()) : ModelProfile{};
+bool read_kept_facts(const fs::path & file, RemoteHeader & out) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return false;
+    const json j = json::parse(in, nullptr, false);
+    return !j.is_discarded() && j.value("engine", std::string()) == version() && header_facts_from(j, out);
 }
 
-// Keep the fetched heads of `files` (in `dir`) under `key`: each cut where its tensor data begins, so
-// what stays is header only. Best effort: a folder that cannot be written keeps nothing.
-void keep_heads(const std::string & root,
-                const std::string & key,
-                const fs::path & dir,
-                const std::vector<RemoteFile> & files) {
+// Written beside and renamed, so a reader never sees half of one. Best effort: a folder that cannot be
+// written keeps nothing, and the next check reads the header again.
+void keep_facts(const fs::path & file, const RemoteHeader & h) {
+    json j = header_facts_json(h);
+    j["engine"] = version();
     std::error_code ec;
-    const fs::path tmp = fs::u8path(root) / (key + ".part");
-    const fs::path dst = fs::u8path(root) / key;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
-    if (ec) return;
-    for (const RemoteFile & f : files) {
-        const fs::path src = dir / fs::u8path(f.name);
-        const uint64_t head = probe_gguf_header(src.u8string().c_str()).header_bytes;
-        const uint64_t have = file_size_or_zero(src);
-        if (head == 0 || head > have) {
-            fs::remove_all(tmp, ec);
-            return;
-        }
-        std::ifstream in(src, std::ios::binary);
-        std::ofstream out(tmp / fs::u8path(f.name), std::ios::binary | std::ios::trunc);
-        std::vector<char> buf(1 << 20);
-        for (uint64_t left = head; left > 0 && in && out;) {
-            const std::streamsize n = (std::streamsize) std::min<uint64_t>(left, buf.size());
-            in.read(buf.data(), n);
-            out.write(buf.data(), in.gcount());
-            left -= (uint64_t) in.gcount();
-            if (in.gcount() == 0) break;
-        }
-        if (!out) {
-            fs::remove_all(tmp, ec);
-            return;
-        }
+    fs::create_directories(file.parent_path(), ec);
+    const fs::path tmp = file.string() + ".part";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << j.dump();
+        if (!out) return;
     }
-    fs::remove_all(dst, ec);
-    fs::rename(tmp, dst, ec);
-    if (ec) fs::remove_all(tmp, ec);
+    fs::rename(tmp, file, ec);
+    if (ec) fs::remove(tmp, ec);
 }
 
 } // namespace
@@ -173,16 +150,8 @@ bool read_remote_header(HttpFetch & net,
     // A header read before (at any start) is read again from the data folder, never the network.
     const std::string root = heads_dir();
     const std::string key = root.empty() ? std::string() : heads_key(files);
-    if (!key.empty()) {
-        const fs::path kept = fs::u8path(root) / key;
-        bool all = true;
-        for (const RemoteFile & f : files)
-            all = all && fs::exists(kept / fs::u8path(f.name), ec);
-        if (all) {
-            parse_heads(kept / fs::u8path(files.front().name), out);
-            if (out.ok) return true;
-        }
-    }
+    const fs::path kept = key.empty() ? fs::path() : fs::u8path(root) / (key + ".json");
+    if (!key.empty() && read_kept_facts(kept, out) && out.ok) return true;
     const fs::path dir = fs::u8path(scratch_dir) / ("inspect-" + std::to_string(g_seq.fetch_add(1)));
     fs::create_directories(dir, ec);
     if (ec) {
@@ -216,7 +185,7 @@ bool read_remote_header(HttpFetch & net,
     out.ok = header.ok;
     out.header = header;
     out.model = header.ok ? probe_model(first.u8string().c_str()) : ModelProfile{};
-    if (header.ok && !key.empty()) keep_heads(root, key, dir, files);
+    if (header.ok && !key.empty()) keep_facts(kept, out);
     return true;
 }
 

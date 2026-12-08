@@ -87,8 +87,6 @@ struct GgufModelInfo {
     // `general.name`: the base model the conversion wrote this file from. A model and the companion
     // files of the same conversion (its projector) carry the same one, which is how they are paired.
     std::string name;
-    // Where the tensor data begins: every byte before it is header (metadata and tensor infos).
-    uint64_t data_offset = 0;
     bool ok = false;
 };
 

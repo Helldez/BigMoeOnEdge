@@ -3,6 +3,7 @@
 // the plan and the load all use), and set against this machine's memory and disk.
 #pragma once
 
+#include "header_facts.h"
 #include "hf_repo.h"
 #include "http_fetch.h"
 #include "json_util.h"
@@ -40,13 +41,6 @@ struct RemoteFile {
     uint64_t bytes = 0;
 };
 
-// What a model's header says, read once: whether it parsed, its facts, and the planner's profile of it.
-struct RemoteHeader {
-    bool ok = false;
-    GgufHeaderFacts header;
-    ModelProfile model;
-};
-
 // Headers already read, by the first file's URL (which names the repository, the commit and the file):
 // a file at a commit never changes, so it is read once per run of the server.
 class HeaderCache {
@@ -67,10 +61,12 @@ struct MachineNow {
 };
 MachineNow machine_now(const std::string & models_dir);
 
-// Where read_remote_header keeps each model's header once read (the data folder's `headers`): only the
-// bytes before the tensor data, a few megabytes, written once per file, so a model checked again after
-// a restart is read from here instead of the network. Files are named by their URL and size, which a
-// pinned commit keeps the same. Empty (the default) keeps nothing.
+// Where read_remote_header keeps what it read of each model (the data folder's `model-facts`): not the
+// header's bytes (megabytes, most of them the vocabulary) but what the probes made of them, a few
+// kilobytes of JSON, so a model checked again after a restart is answered from here instead of the
+// network. Named by the files' URLs and sizes, which a pinned commit keeps the same; read only by the
+// engine version that wrote it, so a probe that learns a new fact reads the header again. Empty (the
+// default) keeps nothing.
 void keep_headers_in(const std::string & dir);
 
 // The header of a model given as its files in shard order, fetched into `scratch_dir` (removed before

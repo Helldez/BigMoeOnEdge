@@ -138,9 +138,10 @@ Semantic Versioning.
   median of measured over priced on this machine's runs (`estimate.calibration`, the same regime's
   where there are any), so the variant a family offers and what is good here follow what the machine
   does. Each priced check is kept in the data folder, so after a restart the list still has its
-  speeds before anything is measured again (`estimate.kept`), and each model's header is kept there
-  once read (only the bytes before its tensor data, about 12 MB a model), so checking the list again
-  after a restart reads nothing from the network (21.8 s for six models on a Mac, then 0.4 s). A load or an answer that reprices the list asks every model again but keeps
+  speeds before anything is measured again (`estimate.kept`), and what was read from each model's
+  header is kept there too (the probes' facts, about 2 KB a model, not the header's megabytes), so
+  checking the list again after a restart reads nothing from the network (18 s for six models on a
+  Mac, then under 0.1 s). A load or an answer that reprices the list asks every model again but keeps
   showing its last answer meanwhile, instead of turning the whole list back to "checking"; and the
   Android bar draws the mark in the bar's own ink, so the light theme no longer shows it black on black
   ([server-api.md](docs/server-api.md#post-apimodelsinspect)).

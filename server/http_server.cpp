@@ -2378,7 +2378,13 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     }
     app.default_models_dir = absolute((fs::u8path(data_dir) / "models").u8string());
     app.checks_path = (fs::u8path(data_dir) / "model-checks.json").u8string();
-    keep_headers_in((fs::u8path(data_dir) / "headers").u8string());
+    {
+        // What an earlier build kept: each model's raw header bytes, megabytes a model. The facts
+        // read from them replace them, kilobytes a model.
+        std::error_code ec;
+        fs::remove_all(fs::u8path(data_dir) / "headers", ec);
+    }
+    keep_headers_in((fs::u8path(data_dir) / "model-facts").u8string());
     app.load_kept_checks();
     for (const std::string & w : app.store.load())
         std::fprintf(stderr, "warning: %s\n", w.c_str());

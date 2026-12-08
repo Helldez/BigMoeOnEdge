@@ -42,6 +42,7 @@
 #include "model_delete.h"
 #include "model_discover.h"
 #include "run_log.h"
+#include "header_facts.h"
 #include "model_inspect.h"
 #include "model_pick.h"
 #include "model_files.h"
@@ -3288,6 +3289,77 @@ static void client_watch_tests() {
 // Models discovered at the publishers catalog/sources.json names (model_discover.h): the sources as
 // data, the URL each publisher is listed by, the model a repository's listing gives, and the kept
 // list, against a fake site and a fake clock. No network.
+// A header's facts, kept and read back, are the facts: every field the probes fill, at a value no
+// default has, comes back the same; a file another shape refuses.
+void header_facts_tests() {
+    RemoteHeader r;
+    r.ok = true;
+    GgufHeaderFacts & h = r.header;
+    h.arch = "a";
+    h.n_expert = 2;
+    h.n_expert_used = 3;
+    h.type = "model";
+    h.n_block = 4;
+    h.n_nextn = 5;
+    h.reads_target = true;
+    h.n_target_layers = 6;
+    h.target_layer_max = 7;
+    h.n_embd = 8;
+    h.n_vocab = 9;
+    h.vocab_hash = 0xfedcba9876543210ull;
+    h.name = "n";
+    h.ok = true;
+    ModelProfile & m = r.model;
+    m.arch = "b";
+    m.is_moe = true;
+    m.n_layer = 11;
+    m.n_block = 12;
+    m.n_moe_layer = 13;
+    m.moe_layers = {1, 2};
+    m.n_expert = 14;
+    m.n_expert_used = 15;
+    m.n_swa = 16;
+    m.n_embd = 17;
+    m.n_vocab = 18;
+    m.n_expert_projections = 19;
+    m.file_bytes = 20;
+    m.n_params = 21;
+    m.n_params_active = 22;
+    m.expert_bytes = 23;
+    m.dense_bytes = 24;
+    m.largest_dense_tensor = 25;
+    m.draft_file_bytes = 26;
+    m.mtp_block_bytes = 27;
+    m.n_mtp_layer = 28;
+    m.projector_bytes = 29;
+    m.embedding_tensors = {"e"};
+    m.expert_file = "x";
+    m.largest_expert_layer_bytes = 30;
+    m.largest_layer_dense_bytes = 31;
+    m.layer_dense_bytes = {32, 33};
+    for (int g = 0; g < (int) WeightGroup::count; ++g)
+        m.groups[g] = {40ull + g, 50ull + g, g % 2 == 0, g % 2 == 1};
+    m.expert_slice_bytes = 34;
+    m.token_cycle_bytes = 35;
+    m.expert_type_id = 36;
+    m.expert_type_ids = {37};
+    m.tied_output_head = true;
+    m.has_mtp = true;
+    m.draft_context_bytes = 38;
+    m.ok = true;
+    m.error = "none";
+    const json kept = header_facts_json(r);
+    RemoteHeader back;
+    check(header_facts_from(json::parse(kept.dump()), back), "facts: a kept header reads back");
+    check(header_facts_json(back) == kept, "facts: every field comes back as it was kept");
+    check(back.header.vocab_hash == h.vocab_hash && back.model.groups[1].streamable &&
+              back.model.layer_dense_bytes[1] == 33,
+          "facts: a 64-bit hash, a group and a per-layer list come back whole");
+    json broken = kept;
+    broken["model"].erase("token_cycle_bytes");
+    check(!header_facts_from(broken, back), "facts: a file missing a field is not read, the header is");
+}
+
 static void calibration_tests() {
     RunLog log;
     check(log.calibration("") == 0.0, "calibration: nothing measured, nothing set right");
@@ -3767,6 +3839,7 @@ int main() {
     model_files_tests();
     hf_tests();
     calibration_tests();
+    header_facts_tests();
     discover_tests();
     model_pick_tests();
     device_picture_tests();
