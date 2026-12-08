@@ -3404,7 +3404,8 @@ static void discover_tests() {
               std::vector<std::string>({"A/x", "Qwen/Q-Base"}),
           "discover: a model's parents are every base it was made from, its quantization aside");
     check(parents_of(json::parse(R"(["transformers"])")).empty() &&
-              hf_model_tags_url("https://hub.test", "Qwen/Q") == "https://hub.test/api/models/Qwen/Q?expand%5B%5D=tags",
+              hf_model_tags_url("https://hub.test", "Qwen/Q") ==
+                  "https://hub.test/api/models/Qwen/Q?expand%5B%5D=tags&expand%5B%5D=createdAt",
           "discover: a model trained from nothing has no parent; its tags are asked of its own page");
     check(base_model_of(
               json::parse(R"(["gguf","base_model:Qwen/Qwen4-35B-A3B","base_model:quantized:Qwen/Qwen4-35B-A3B"])")) ==
@@ -3503,7 +3504,8 @@ static void discover_tests() {
         R"(","tags":["base_model:quantized:Gone/Model"]}])";
     // The lineage: Maker's model is a fine-tune of Maker's base, trained from nothing; Other's is a
     // fine-tune of Maker's model (an uncensored re-release, say); Gone's page cannot be read.
-    hub2.pages[hf_model_tags_url(ep, "Maker/Big-MoE")] = R"({"tags":["base_model:finetune:Maker/Big-MoE-Base"]})";
+    hub2.pages[hf_model_tags_url(ep, "Maker/Big-MoE")] =
+        R"({"tags":["base_model:finetune:Maker/Big-MoE-Base"],"createdAt":"2026-10-01T00:00:00.000Z"})";
     hub2.pages[hf_model_tags_url(ep, "Maker/Big-MoE-Base")] = R"({"tags":["transformers"]})";
     hub2.pages[hf_model_tags_url(ep, "Other/Fork")] = R"({"tags":["base_model:finetune:Maker/Big-MoE"]})";
     hub2.pages[ep + "/api/models/alpha/Big-MoE-GGUF/tree/" + sha_a + "?recursive=true"] = tree;
@@ -3518,6 +3520,15 @@ static void discover_tests() {
           "never listed");
     check(errors.size() == 1 && errors[0].rfind("Gone/Model: ", 0) == 0,
           "discover: a base model whose page cannot be read is named, and its repository left out");
+    check(parse_site_time("2026-10-01T00:00:00.000Z") == 1790812800 && parse_site_time("1970-01-01T00:00:00Z") == 0 &&
+              parse_site_time("not a date") == 0,
+          "discover: the site's dates read as Unix seconds");
+    s3.rules.max_age_days = 30;
+    errors.clear();
+    check(discover_models(hub2, ep, s3, stop, errors, parse_site_time("2026-10-20T00:00:00Z")).size() == 1 &&
+              discover_models(hub2, ep, s3, stop, errors, parse_site_time("2026-12-20T00:00:00Z")).empty(),
+          "discover: a model released longer ago than max_age_days is left out, a recent one kept");
+    s3.rules.max_age_days = 0;
 
     DiscoveredModel back;
     check(discovered_from_record(discovered_record(found[0]), back) && back.variants.size() == 2 &&

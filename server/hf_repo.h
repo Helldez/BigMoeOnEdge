@@ -107,7 +107,7 @@ std::string base_model_of(const json & tags);
 // Every model a repository says it was made from (a fine-tune's, an adapter's, a merge's bases), its
 // quantization left aside: none for a model trained by its own account from nothing.
 std::vector<std::string> parents_of(const json & tags);
-// A model's own page on the site, with its tags: what parents_of reads.
+// A model's own page on the site, with its tags (what parents_of reads) and when it was created.
 std::string hf_model_tags_url(const std::string & endpoint, const std::string & repo);
 
 // What the numbers mean on this machine, in one sentence each, from facts alone: no platform,

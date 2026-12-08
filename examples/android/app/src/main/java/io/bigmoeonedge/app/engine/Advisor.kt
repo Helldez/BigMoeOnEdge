@@ -55,7 +55,9 @@ object Advisor {
      *  them, so a list checked before the first load is asked again with its speeds. */
     @Synchronized
     fun measuredAs(key: String) {
-        if (key == measured) return
+        // A plan missing for a moment (refreshed, a load that failed) is no new measurement: only
+        // another measurement forgets the answers, or every refresh would ask every model again.
+        if (key == measured || key.isEmpty()) return
         val had = measured.isNotEmpty() || _checks.value.isNotEmpty()
         measured = key
         if (had) {

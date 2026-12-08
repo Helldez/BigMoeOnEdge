@@ -309,7 +309,8 @@ is), the models for this computer, your models, and where models live.
   empty chart is drawn while the checks run. Where the server set the price right by this
   computer's answers (`estimate.calibration`), a line says by how much and what the plan alone
   priced; where the answer is the one kept from the last measurement (`estimate.kept`), a line says
-  so. The list is checked again after an answer, once it is shown, so the factor follows the runs. Under the chart, the picked row (else the first of the order): its name, the
+  so. Only another measurement forgets the checks: a plan missing for a moment (refreshed, a load
+  that failed) does not, or every refresh would check every model again. The list is checked again after an answer, once it is shown, so the factor follows the runs. Under the chart, the picked row (else the first of the order): its name, the
   server's sentence for it, its size in words (`model.size_text`), what the estimate covers, the
   catalog's line on it; and a note that more parameters and more bits each usually mean better
   answers, a rule of thumb, not a score.

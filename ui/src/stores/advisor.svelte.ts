@@ -41,7 +41,9 @@ class AdvisorStore {
   /** The machine's measurement the answers were priced with (empty before any): a new one forgets
    *  them, so a list checked before the first load is asked again with its speeds. */
   measuredAs(key: string): void {
-    if (key === this.measured) return;
+    // A plan missing for a moment (refreshed, a load that failed) is no new measurement: only another
+    // measurement forgets the answers, or every refresh would ask every model again, without end.
+    if (key === this.measured || key === '') return;
     const had = this.measured !== '' || Object.keys(this.checks).length > 0;
     this.measured = key;
     if (had) this.checks = {};

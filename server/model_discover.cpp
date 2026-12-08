@@ -17,8 +17,9 @@ namespace bmoe::server {
 namespace {
 
 constexpr int kSourcesVersion = 1;
-constexpr int kCacheVersion = 5; // 2: a family of variants per repository; 3: only the files named as it; 4: one
-                                 // family per base model; 5: only originals, read from the base models' lineage
+constexpr int kCacheVersion =
+    6; // 2: a family of variants per repository; 3: only the files named as it; 4: one
+       // family per base model; 5: only originals, read from the base models' lineage; 6: an age bound
 
 bool account_name(const std::string & s) {
     return !s.empty() && s[0] != '.' && std::all_of(s.begin(), s.end(), [](char c) {
@@ -59,7 +60,8 @@ std::string sources_key(const DiscoverSources & s) {
     for (const DiscoverPublisher & x : s.publishers)
         p.push_back({x.author, x.repos, x.sort});
     const DiscoverRules & r = s.rules;
-    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.pipeline_tags, r.originals_only}.dump();
+    return json{p, r.sort, r.repos_per_publisher, r.max_entries, r.pipeline_tags, r.originals_only, r.max_age_days}
+        .dump();
 }
 
 } // namespace
@@ -92,6 +94,7 @@ bool parse_discover_sources(const json & doc,
         read_count(r, "repos_per_publisher", kDiscoverMaxReposPerPublisher, s.rules.repos_per_publisher, warnings);
         read_count(r, "max_entries", kDiscoverMaxEntries, s.rules.max_entries, warnings);
         read_strings(r, "pipeline_tags", s.rules.pipeline_tags, warnings);
+        read_count(r, "max_age_days", kDiscoverMaxAgeDays, s.rules.max_age_days, warnings);
         if (r.contains("originals_only")) {
             if (r["originals_only"].is_boolean())
                 s.rules.originals_only = r["originals_only"].get<bool>();
@@ -290,13 +293,45 @@ std::string owner_of(const std::string & repo) {
     return lower(repo.substr(0, repo.find('/')));
 }
 
+// A model's page on the site, as far as discovery reads it: what it was made from, and when.
+struct ModelPage {
+    std::vector<std::string> parents;
+    std::time_t created = 0;
+};
+
+// The page of `repo`, asked once per refresh (`seen`).
+const ModelPage * model_page(HttpFetch & net,
+                             const std::string & endpoint,
+                             const std::string & repo,
+                             std::map<std::string, ModelPage> & seen,
+                             std::string & err) {
+    auto it = seen.find(lower(repo));
+    if (it != seen.end()) return &it->second;
+    std::string body;
+    if (!net.get(hf_model_tags_url(endpoint, repo), 0, 0, "", body, err)) return nullptr;
+    json doc;
+    try {
+        doc = json::parse(body);
+    } catch (const std::exception &) {
+        err = "its page is not JSON";
+        return nullptr;
+    }
+    ModelPage p;
+    if (doc.is_object()) {
+        if (doc.contains("tags")) p.parents = parents_of(doc["tags"]);
+        if (doc.contains("createdAt") && doc["createdAt"].is_string())
+            p.created = parse_site_time(doc["createdAt"].get<std::string>());
+    }
+    return &seen.emplace(lower(repo), std::move(p)).first->second;
+}
+
 // Whether `base` was released by the account that made it: it, and every model it was made from in
-// turn, belong to its account. Each model's tags are asked once per refresh (`seen`); a lineage longer
-// than a few steps (a base of a base of a base) is taken as its account's own.
+// turn, belong to its account. A lineage longer than a few steps (a base of a base of a base) is taken
+// as its account's own.
 bool released_by_its_maker(HttpFetch & net,
                            const std::string & endpoint,
                            const std::string & base,
-                           std::map<std::string, std::vector<std::string>> & seen,
+                           std::map<std::string, ModelPage> & seen,
                            std::string & err) {
     constexpr int kMaxSteps = 4;
     const std::string maker = owner_of(base);
@@ -304,21 +339,9 @@ bool released_by_its_maker(HttpFetch & net,
     for (int depth = 0; depth < kMaxSteps && !step.empty(); ++depth) {
         std::vector<std::string> next;
         for (const std::string & m : step) {
-            auto it = seen.find(lower(m));
-            if (it == seen.end()) {
-                std::string body;
-                if (!net.get(hf_model_tags_url(endpoint, m), 0, 0, "", body, err)) return false;
-                json doc;
-                try {
-                    doc = json::parse(body);
-                } catch (const std::exception &) {
-                    err = "its page is not JSON";
-                    return false;
-                }
-                it = seen.emplace(lower(m), parents_of(doc.is_object() && doc.contains("tags") ? doc["tags"] : json()))
-                         .first;
-            }
-            for (const std::string & p : it->second) {
+            const ModelPage * page = model_page(net, endpoint, m, seen, err);
+            if (!page) return false;
+            for (const std::string & p : page->parents) {
                 if (owner_of(p) != maker) return false;
                 next.push_back(p);
             }
@@ -330,16 +353,33 @@ bool released_by_its_maker(HttpFetch & net,
 
 } // namespace
 
+std::time_t parse_site_time(const std::string & iso) {
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
+    if (std::sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &se) != 6 || mo < 1 || mo > 12 || d < 1 ||
+        d > 31)
+        return 0;
+    // Days from the civil date (Howard Hinnant's algorithm): no timegm, which Windows does not have.
+    y -= mo <= 2;
+    const long era = (y >= 0 ? y : y - 399) / 400;
+    const long yoe = y - era * 400;
+    const long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const long days = era * 146097 + doe - 719468;
+    return (std::time_t) days * 86400 + h * 3600 + mi * 60 + se;
+}
+
 std::vector<DiscoveredModel> discover_models(HttpFetch & net,
                                              const std::string & endpoint,
                                              const DiscoverSources & src,
                                              const std::atomic<bool> & stop,
-                                             std::vector<std::string> & errors) {
+                                             std::vector<std::string> & errors,
+                                             std::time_t now) {
+    if (now == 0) now = std::time(nullptr);
     std::vector<std::vector<DiscoveredModel>> per;
     // One family per model: the same release quantized by several publishers is offered once, by
     // the first publisher in the sources' order that has it.
     std::set<std::string> bases;
-    std::map<std::string, std::vector<std::string>> lineage;
+    std::map<std::string, ModelPage> lineage;
     for (const DiscoverPublisher & p : src.publishers) {
         per.emplace_back();
         if (stop) break;
@@ -371,6 +411,12 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
                     if (!why.empty()) errors.push_back(h.base_model + ": " + why);
                     continue;
                 }
+            }
+            if (src.rules.max_age_days > 0 && !h.base_model.empty()) {
+                std::string why;
+                const ModelPage * page = model_page(net, endpoint, h.base_model, lineage, why);
+                if (page && page->created > 0 && now - page->created > (std::time_t) src.rules.max_age_days * 86400)
+                    continue;
             }
             HfRef ref;
             if (!parse_hf_ref(h.id + "/tree/" + h.sha, ref, err)) continue;
@@ -525,7 +571,7 @@ void Discovery::refresh_now() {
         refreshing_ = true;
     }
     std::vector<std::string> errors;
-    std::vector<DiscoveredModel> found = discover_models(net_, endpoint_, src, stop_, errors);
+    std::vector<DiscoveredModel> found = discover_models(net_, endpoint_, src, stop_, errors, now());
     json doc;
     {
         std::lock_guard<std::mutex> lk(m_);

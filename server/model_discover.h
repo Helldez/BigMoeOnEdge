@@ -30,6 +30,7 @@ constexpr std::time_t kDiscoverRetrySeconds = 10 * 60;
 // Bounds on the numbers a sources file may ask for: the site's own page size, and a list a screen shows.
 constexpr int kDiscoverMaxReposPerPublisher = 50;
 constexpr int kDiscoverMaxEntries = 200;
+constexpr int kDiscoverMaxAgeDays = 3650;
 
 struct DiscoverPublisher {
     std::string author; // the publisher's account on the site
@@ -52,6 +53,10 @@ struct DiscoverRules {
     // A fine-tune, an uncensored re-release, a merge or a re-upload by anyone else is left out, and a
     // new maker needs no list to appear. Off keeps every repository.
     bool originals_only = true;
+    // How old a model may be, in days since the model it was quantized from was created on the site
+    // (its release): a list of what to run now, not of every release there was. 0 takes any age; a
+    // base whose date cannot be read is kept.
+    int max_age_days = 0;
 };
 
 struct DiscoverSources {
@@ -108,7 +113,10 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
                                              const std::string & endpoint,
                                              const DiscoverSources & src,
                                              const std::atomic<bool> & stop,
-                                             std::vector<std::string> & errors);
+                                             std::vector<std::string> & errors,
+                                             std::time_t now = 0);
+// "2024-09-16T11:55:40.000Z" as Unix seconds (UTC); 0 when it is not such a date.
+std::time_t parse_site_time(const std::string & iso);
 
 // The list kept between requests: answered from memory at once, refreshed in the background when
 // older than kDiscoverTtlSeconds (or asked to), written to `cache_path` after each refresh that

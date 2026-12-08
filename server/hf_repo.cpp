@@ -311,7 +311,8 @@ std::vector<std::string> parents_of(const json & tags) {
 }
 
 std::string hf_model_tags_url(const std::string & endpoint, const std::string & repo) {
-    return endpoint + "/api/models/" + repo + "?" + percent_encode("expand[]") + "=tags";
+    return endpoint + "/api/models/" + repo + "?" + percent_encode("expand[]") + "=tags&" + percent_encode("expand[]") +
+           "=createdAt";
 }
 
 std::string hf_search_url(const std::string & endpoint, const std::string & query, int limit) {

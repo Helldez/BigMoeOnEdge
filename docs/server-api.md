@@ -1294,7 +1294,10 @@ and every step, up to four, must belong to one account. A fine-tune, an uncensor
 merge or a re-upload by anyone else is left out whoever quantized it, a repository naming no base
 model is left out (no maker is known), and a new maker appears with no list to edit; a base whose
 page cannot be read is named in `error`. A model page that names no parent reads as trained by its
-own account. The same base model from several publishers is one family, the first publisher's in the
+own account. `max_age_days` (1-3650, absent for any age) keeps the list to what to run now: a
+repository whose base model was created on the site (its release, `createdAt` on the same page)
+longer ago than that is left out; one whose date cannot be read is kept. The same base model from
+several publishers is one family, the first publisher's in the
 file's order. The rest bound the requests and the list; none of them chooses a model. A file of an older form
 may carry `quants`, `min_gib` and `max_gib`: they are ignored. For each publisher the server lists
 its gguf repositories (`/api/models?author=…&filter=gguf&sort=…`, with each repository's commit

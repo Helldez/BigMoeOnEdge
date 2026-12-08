@@ -92,7 +92,9 @@ Semantic Versioning.
   publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community), that only a model
   released by the account that made it is offered (`originals_only`: read from the base_model tags,
   the quantized repository's and its base model's own, so a fine-tune, an uncensored re-release or
-  someone else's re-upload is never offered, and a new maker needs no list) and how much of the site to ask, as data: repositories
+  someone else's re-upload is never offered, and a new maker needs no list), how recent (`max_age_days`,
+  365: a model whose original was released longer ago is left out, read from its page's creation
+  date) and how much of the site to ask, as data: repositories
   per publisher and their order, the list's length, the tasks kept; it names no quantization and no
   size. One model quantized by several publishers is offered once. The server asks Hugging Face what they hold now, keeps
   each repository as one family (every complete model in it named as the repository is, its

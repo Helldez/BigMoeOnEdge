@@ -41,7 +41,9 @@ final class AdvisorStore: ObservableObject {
     /// The measurement the answers were priced with ("" before any): a new one, or a finished answer
     /// that sets the speeds right, forgets them, so the list is asked again with its new speeds.
     func measuredAs(_ key: String, ids: [String], engine: Engine) {
-        guard key != measured else { return }
+        // A plan missing for a moment (refreshed, a load that failed) is no new measurement: only
+        // another measurement forgets the answers, or every refresh would ask every model again.
+        guard key != measured, !key.isEmpty else { return want(ids, engine: engine) }
         let had = !measured.isEmpty || !checks.isEmpty
         measured = key
         if had {
