@@ -6,6 +6,7 @@
 #include "bmoe/probe.h"
 #include "bmoe/ngram_draft.h"
 #include "bmoe/log.h"
+#include "bmoe/planner.h"
 #include "chat_messages.h"
 #include "chat_parse.h"
 #include "decide/decider.h"
@@ -27,6 +28,7 @@
 #include "context_checkpoints.h"
 #include "context_fallback.h"
 #include "draft_driver.h"
+#include "opening_stop.h"
 #include "kv_cache_type.h"
 #include "media_input.h"
 #include "prompt_stream.h"
@@ -94,6 +96,17 @@ constexpr int k_turn_end_reserve = 8;
 // The tokenizer's first guess at a prompt's length: its byte count plus the special tokens
 // add_special may put around it. A longer result is reported, and the buffer resized to it.
 constexpr int k_tokenize_slack = 8;
+
+// What a system with a commit limit keeps uncommitted beside what the session allocates to open: a run
+// allocates after it opens (a driver's own buffers, the decode's), and a session that opened with
+// 509 MiB to spare failed its first request (#759).
+constexpr uint64_t k_commit_room_kept = 1ull << 30;
+// The device allocation that asks whether the commit limit pays for device memory: large enough that
+// the answer is not a matter of degree, read at half of it (as the planner's shared-memory probe is).
+constexpr size_t k_commit_probe_bytes = 128ull << 20;
+// A device had the room for an ask where its free memory covered what the ask needs there by this
+// share more (1/16): an allocation is refused short of the last free byte.
+constexpr uint64_t k_device_room_slack_div = 16;
 
 double secs(clock_t_::time_point a, clock_t_::time_point b) {
     return std::chrono::duration<double>(b - a).count();
@@ -345,6 +358,18 @@ struct Session::Impl {
         }
     };
     std::unique_ptr<RegisteredHostMemory> expert_host_registered;
+    // Where each expert tensor pointed before the copy (the file's mapping), so the copy can be let
+    // go of while the session opens: release_expert_host_copy.
+    std::vector<std::pair<ggml_tensor *, void *>> expert_host_mapped;
+    bool release_expert_host_copy(const char * why);
+    // What the device holds for a context without the cache (the first context: its KV and its
+    // graph's buffers), as the drop in its free memory when that context was made; 0 unmeasured.
+    uint64_t context_device_bytes = 0;
+    // The share of a device allocation the system's commit limit also pays for (0..1), measured once
+    // on the device the cache is on; negative until measured. 0 wherever there is no commit limit.
+    double device_commit_charge = -1.0;
+    double commit_charge_of(ggml_backend_dev_t dev);
+    detail::ContextRefusal refusal_after(ggml_backend_dev_t dev, size_t device_free_before, size_t cache_bytes);
     ExpertStreamSource source;
     // Kept per session, not per turn: the reference it measures stalls against is this machine's,
     // and a later turn of a chat is compared with what the earlier ones settled to.
@@ -397,6 +422,7 @@ struct Session::Impl {
     } trials;
     int threads_now = 0; // the decode thread count the contexts run with
     void arm_trials();
+    void fit_cache_to_free(const MoeStreamConfig & moe);
     void start_trial_stage(bool settle);
     void next_trial_stage(bool settled);
     void rate_step(double seconds, int tokens, uint64_t lookups, uint64_t hits);
@@ -517,6 +543,9 @@ struct Session::Impl {
     // Whether the template takes several tool calls in one turn: what a request that does not say
     // gets (GenerateRequest::parallel_tool_calls). Read once at open(), like think_ctl.
     bool parallel_tool_calls = false;
+    // The reasoning-effort levels the template renders and the ones it raises on, read once at open()
+    // like think_ctl: what a request's GenerateRequest::reasoning_effort is checked against.
+    detail::EffortLevels effort_levels;
     bool backend_inited = false;
     // What release_file_mappings left behind on purpose; released only after `model` is gone
     // (its teardown still unmaps/closes what it believes is its mapping; see mapping_release.h).
@@ -643,6 +672,10 @@ struct Session::Impl {
     bool capture_warmup(Opening & o);
     bool arm_device_cache(Opening & o);
     bool device_cache_armed = false;
+    // The devices this load may put a layer on, and so a layer's KV cache (load_model): asked by
+    // create_contexts whether they can write the cache's rows in its types.
+    std::vector<ggml_backend_dev_t> layer_devices;
+    bool kv_host_logged = false; // said once, though a context may be created several times
     bool bind_expert_offsets(Opening & o, const GgufOffsets & offs, std::vector<LayerExperts> & layers, int & n_expert);
     void hand_over_dense_weights(const SessionConfig & cfg,
                                  const GgufOffsets & offs,
@@ -764,8 +797,11 @@ bool Session::render_chat(const GenerateRequest & req, std::string & prompt, std
     }
     try {
         // The same inputs a turn builds (Turn::render_prompt), from the request's messages alone.
+        error = detail::effort_refusal(req.reasoning_effort, req.think, im.effort_levels);
+        if (!error.empty()) return false;
         common_chat_templates_inputs inputs;
-        detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), req.think, im.think_ctl);
+        detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), req.think, im.think_ctl,
+                                  req.reasoning_effort, im.effort_levels);
         detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
         inputs.json_schema = req.json_schema;
         prompt = common_chat_templates_apply(im.chat_tmpls.get(), inputs).prompt.str();
@@ -1015,6 +1051,8 @@ void Session::cancel() {
     impl_->cancel_requested.store(true, std::memory_order_relaxed);
 }
 
+using detail::opening_stopped;
+
 // What open()'s steps hand one another: the request, the facts settled so far, and the caller's
 // error out-parameter. A step that fails sets the error through fail() and returns false, and
 // open() stops there, so a step never runs after one that failed — the same early returns the
@@ -1050,6 +1088,7 @@ struct Session::Impl::Opening {
         error = std::move(msg);
         return false;
     }
+    bool stopped() { return opening_stopped(cfg, error); }
 };
 
 // Load with the layout the streamer requires: file-backed mmap, no repack (a repacked
@@ -1077,6 +1116,8 @@ struct Session::Impl::Opening {
 // by the same rules as the model it stands beside.
 bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     const SessionConfig & cfg = o.cfg;
+    // dt:open.load.admit
+    if (o.stopped()) return false;
     llama_model_params mparams = llama_model_default_params();
     // A device we are not using should not be in the room. Left registered, the scheduler hands it
     // every node it can execute - the weightless ones especially - purely because it is there, and
@@ -1225,14 +1266,23 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     // like one that hangs (#775). A line where the copy starts and where it ends, and one at each tenth
     // reached a second or more after the last, with the time taken, says which of the two it is and how
     // fast the weights reach their memory; a copy that takes no time (a model left mapped) says two
-    // lines. Never stops the load.
+    // lines.
+    //
+    // It is also where a load a person stopped ends: llama.cpp asks progress_callback as it reads the
+    // file in, and a false answer ends the open there instead of reading gigabytes nobody wants any
+    // more. The flag is the caller's (EngineHost raises it on cancel and unload), borrowed for the
+    // call. A lambda with no capture is a function pointer, so the boundary stays llama.cpp's public one.
     struct LoadProgress {
+        const std::atomic<bool> * stop = nullptr;
         clock_t_::time_point t0 = clock_t_::now();
         clock_t_::time_point last = t0;
         int next = 0; // the next tenth to report
     } progress;
-    mparams.progress_callback = [](float done, void * ud) {
+    progress.stop = cfg.stop;
+    // dt:open.load.stop
+    mparams.progress_callback = [](float done, void * ud) -> bool {
         auto * p = static_cast<LoadProgress *>(ud);
+        if (p->stop && p->stop->load(std::memory_order_relaxed)) return false;
         const int tenth = (int) (done * 10.0f);
         if (tenth < p->next) return true;
         const auto now = clock_t_::now();
@@ -1244,8 +1294,28 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         return true;
     };
     mparams.progress_callback_user_data = &progress;
+    // Where a layer may land, its KV cache lands too. None on the cores alone, or where the prefill
+    // device holds no layer of its own; otherwise the devices handed over, or llama.cpp's default.
+    layer_devices.clear();
+    if (!cpu_only && !prefill && cfg.n_gpu_layers != 0) {
+        if (mparams.devices) {
+            for (ggml_backend_dev_t * d = mparams.devices; *d; ++d)
+                layer_devices.push_back(*d);
+        } else {
+            layer_devices = detail::default_layer_devices();
+        }
+    }
     llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
-    if (!m) return o.fail("could not load the model: " + cfg.model_path);
+    // dt:open.load.failed
+    if (!m) {
+        if (o.stopped()) return false;
+        return o.fail("could not load the model: " + cfg.model_path);
+    }
+    // dt:open.load.completed
+    if (o.stopped()) {
+        llama_model_free(m);
+        return false;
+    }
     if (reference) {
         *reference = m;
         return true;
@@ -1267,12 +1337,17 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
             !ggml_backend_dev_by_name(cfg.spec.draft_device.c_str()))
             return o.fail("{draft-device} names no device this build has: " + cfg.spec.draft_device);
         std::vector<ggml_backend_dev_t> draft_devices;
-        const llama_model_params hp =
-            detail::draft_file_model_params(draft_kind, cfg.spec, mparams.devices, draft_devices);
+        llama_model_params hp = detail::draft_file_model_params(draft_kind, cfg.spec, mparams.devices, draft_devices);
+        // The same stop as the model's own load (dt:open.load.stop); its log lines were said already.
+        hp.progress_callback = mparams.progress_callback;
+        hp.progress_callback_user_data = mparams.progress_callback_user_data;
         llama_model * h = llama_model_load_from_file(file.c_str(), hp);
-        if (!h)
+        // dt:open.load.mtp-head.failed
+        if (!h) {
+            if (o.stopped()) return false;
             return o.fail(std::string("could not load ") + (cfg.spec.is_mtp() ? "{mtp-head}" : "{drafter-file}") +
                           ": " + file);
+        }
         model_dft.reset(h);
         if (!draft_kind.is_head() && !common_speculative_are_compatible(m, h))
             return o.fail("{drafter-file} was not made for this model: its vocabulary differs from the model's "
@@ -1285,7 +1360,7 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
                                                                    : "on " + cfg.spec.draft_device;
         log_printf(LogLevel::Info, "draft file: %s (%s), %s", file.c_str(), draft_kind.name().c_str(), home.c_str());
     }
-    return true;
+    return !o.stopped();
 }
 
 // The model's answers on the devices its layers were opened on, against the side that would serve it
@@ -1441,6 +1516,7 @@ bool Session::Impl::read_model(Opening & o) {
             // it is settled once here rather than re-derived on every turn.
             think_ctl = detail::probe_think_control(chat_tmpls.get());
             parallel_tool_calls = detail::template_parallel_tool_calls(chat_tmpls.get());
+            effort_levels = detail::template_effort_levels(chat_tmpls.get());
         } catch (const std::exception & e) {
             log_printf(LogLevel::Warn, "chat template unavailable (%s); using raw prompts", e.what());
             chat_on = false;
@@ -1560,6 +1636,19 @@ bool Session::Impl::create_contexts(Opening & o) {
     // where a prompt runs by the same function. The prefill device is this session's own, armed.
     // dt:open.ctx.op-offload
     if (!offloads_wide_matmuls(cfg.moe, cfg.n_gpu_layers, prefill != nullptr)) cparams.op_offload = false;
+    // A device holding layers that cannot write the cache's rows in these types (an NPU with no
+    // q4_0 SET_ROWS) would make the scheduler abort at the first reservation (#831). The cache and
+    // the attention over it stay on the host then; the layers stay where they were placed.
+    std::string kv_refused_by;
+    // dt:open.ctx.kv-host
+    if (!detail::kv_offload_writable(layer_devices, cparams.type_k, cparams.type_v, &kv_refused_by)) {
+        cparams.offload_kqv = false;
+        if (!kv_host_logged) {
+            log_printf(LogLevel::Info, "KV cache on the host: %s cannot write %s/%s rows", kv_refused_by.c_str(),
+                       kv_cache_type_name(cfg.cache_type_k), kv_cache_type_name(this->cfg.cache_type_v));
+            kv_host_logged = true;
+        }
+    }
     // Logit rows are reserved for as many outputs as a graph may return, and left at llama.cpp's
     // default that is the whole ubatch. A row is the whole vocabulary, and the reservation goes where
     // the output layer is: on a CPU-only run of a 35B-A3B at 2048 tokens it was 1.7 GiB of compute
@@ -1650,6 +1739,9 @@ bool Session::Impl::create_contexts(Opening & o) {
                        first.cache_bytes >> 20, (was - first.cache_bytes) >> 20);
         }
     }
+    // What the device had free before the last ask, and the cache it asked for: what refusal_after
+    // reads to tell a refusal of the host's from one of the device's.
+    size_t free_before_ask = 0, cache_asked = 0;
     const detail::ContextOpened opened = detail::open_with_fallbacks(
         first, floors,
         [&](const detail::ContextAsk & a) {
@@ -1659,6 +1751,12 @@ bool Session::Impl::create_contexts(Opening & o) {
             if (device_cache_armed) cparams.moe_cache_size = a.cache_bytes;
             cparams.type_v = a.v_quantized ? v_planned : GGML_TYPE_F16;
             cparams.n_ubatch = a.width;
+            free_before_ask = 0;
+            cache_asked = a.cache_bytes;
+            if (cache_dev) {
+                size_t total_b = 0;
+                ggml_backend_dev_memory(cache_dev, &free_before_ask, &total_b);
+            }
             c = llama_init_from_model(model.get(), cparams);
             draft_refused = false;
             // dt:open.ctx.mtp
@@ -1710,8 +1808,34 @@ bool Session::Impl::create_contexts(Opening & o) {
                            "the context's compute buffers did not fit; retrying with a graph %u tokens wide%s",
                            to.width, beside.c_str());
                 break;
+            case detail::ContextRetry::FreedHost:
+                log_printf(LogLevel::Warn, "retrying the context as planned%s, without the experts' host copy",
+                           beside.c_str());
+                break;
             }
-        });
+        },
+        // Only with the cache armed: what the first context took on the device is then known, and the
+        // experts' copy, the host memory the session can serve without, has been made.
+        // dt:open.ctx.refused-by
+        [&] {
+            if (!device_cache_armed) return detail::ContextRefusal::Device;
+            const detail::ContextRefusal r = refusal_after(cache_dev, free_before_ask, cache_asked);
+            if (r == detail::ContextRefusal::Host)
+                log_printf(LogLevel::Warn,
+                           "the context did not open with %zu MiB free on %s for the %llu MiB it needs there: the "
+                           "host's memory refused it, so the device cache is kept",
+                           free_before_ask >> 20, ggml_backend_dev_name(cache_dev),
+                           (unsigned long long) ((context_device_bytes + cache_asked) >> 20));
+            return r;
+        },
+        [&] { return release_expert_host_copy("the host's memory refused the context beside it"); });
+    // What the device holds for a context without the cache: the yardstick refusal_after reads on the
+    // next creation, the one with the cache.
+    if (opened.ok && !device_cache_armed && cache_dev && trials.pool_base_free > 0) {
+        size_t free_b = 0, total_b = 0;
+        ggml_backend_dev_memory(cache_dev, &free_b, &total_b);
+        if ((int64_t) free_b < trials.pool_base_free) context_device_bytes = (uint64_t) trials.pool_base_free - free_b;
+    }
     // What opened is what this session has, and what it reports and records: the next plan prices
     // a rate against the cache this run held, not the one it asked for.
     if (opened.ok) {
@@ -1909,6 +2033,12 @@ bool Session::Impl::capture_warmup(Opening & o) {
         if (llama_decode(c, warm) != 0) return o.fail("capture warm-up decode failed");
     }
     hook->end_capture();
+    // What a capture keeps is the tensors the hook saw, never what it decoded: its position 0 is
+    // dropped from both contexts here, once, rather than by every caller. A draft context left holding
+    // it refused the first prefill, which starts at 0 again; the first turn of a conversation does not
+    // rewind the draft context (there is no earlier turn to rewind to), so that turn failed.
+    clear_memory(c);
+    if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), /*data=*/true);
     return true;
 }
 
@@ -2141,7 +2271,6 @@ bool Session::Impl::arm_unstreamed_record(Opening & o) {
     const ExpertLayout layout = o.layout.ok ? o.layout : discover_expert_layout(offs.extents, o.gguf().n_expert);
     shape.expert_bytes = expert_bytes_per_layer(layout, offs.extents, offs.size_by_name, o.n_layer_streamed);
     hook->set_routing_record(o.cfg.moe.routing_record_tokens, std::move(shape));
-    clear_memory(ctx.get()); // discard the capture's KV
     return true;
 }
 
@@ -2185,6 +2314,66 @@ bool Session::Impl::arm_device_cache(Opening & o) {
     return !had_driver || init_draft_driver(o);
 }
 
+// Does the system's commit limit pay for this device's memory? Some drivers keep a backing store in
+// system memory for every device allocation, so it counts against the commit limit while the
+// system's free memory does not move: on Windows (WDDM) a cudaMalloc failed with 7 GB of the card
+// free once the host had committed the rest (#759). Measured once, by allocating on the device and
+// reading the commit left, never assumed from the platform; 0 where there is no commit limit.
+double Session::Impl::commit_charge_of(ggml_backend_dev_t dev) {
+    if (device_commit_charge >= 0.0) return device_commit_charge;
+    device_commit_charge = 0.0;
+    if (!dev) return 0.0;
+    ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
+    const uint64_t before = pio::mem_commit_left_bytes();
+    if (!buft || before == 0) return 0.0;
+    ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(buft, k_commit_probe_bytes);
+    if (!buf) return 0.0;
+    ggml_backend_buffer_clear(buf, 0); // a reservation the driver has not backed yet costs nothing
+    const uint64_t after = pio::mem_commit_left_bytes();
+    ggml_backend_buffer_free(buf);
+    const uint64_t lost = before > after ? before - after : 0;
+    device_commit_charge = lost >= k_commit_probe_bytes / 2 ? 1.0 : 0.0;
+    log_printf(LogLevel::Info, "memory: %.0f MiB on %s took %.0f MiB of what the system can commit%s",
+               (double) k_commit_probe_bytes / 1048576.0, ggml_backend_dev_name(dev), (double) lost / 1048576.0,
+               device_commit_charge > 0.0 ? ": the device's memory counts against the commit limit" : "");
+    return device_commit_charge;
+}
+
+// Which memory refused the ask just made, as far as the session can tell (llama.cpp says only that
+// the context did not open). The host, only where both hold: the system refuses what it cannot
+// commit, and the device had the room the ask needed there before it was made, what the first
+// context took plus the cache. Everywhere else the device, the answer the retries were built for.
+detail::ContextRefusal
+Session::Impl::refusal_after(ggml_backend_dev_t dev, size_t device_free_before, size_t cache_bytes) {
+    using detail::ContextRefusal;
+    if (!dev || context_device_bytes == 0 || device_free_before == 0) return ContextRefusal::Device;
+    if (pio::mem_commit_left_bytes() == 0) return ContextRefusal::Device;
+    const uint64_t need = context_device_bytes + (uint64_t) cache_bytes;
+    return (uint64_t) device_free_before >= need + need / k_device_room_slack_div ? ContextRefusal::Host
+                                                                                  : ContextRefusal::Device;
+}
+
+// Lets go of the experts' host copy while the session opens, where the host refused the context:
+// the expert tensors point at the file's mapping again (its pages read back from the file as they
+// are touched), and the cache uploads from it as it does with no copy. False where there is none.
+bool Session::Impl::release_expert_host_copy(const char * why) {
+    if (expert_host_mapped.empty() || (!expert_host_buf && !expert_host_registered)) return false;
+    size_t bytes = 0;
+    for (const auto & [t, mapped] : expert_host_mapped) {
+        bytes += ggml_nbytes(t);
+        t->data = mapped;
+    }
+    expert_host_mapped.clear();
+    expert_host_buf.reset();
+    expert_host_registered.reset();
+    if (cfg.trial.staging_side == 1) cfg.trial.staging_side = -1;
+    log_printf(LogLevel::Warn,
+               "expert host buffer: the %.0f MiB copy let go of (%s); the cache uploads from the "
+               "file's mapping",
+               (double) bytes / 1048576.0, why);
+    return true;
+}
+
 // The experts a device cache uploads from, copied into a buffer of the device backend's own host
 // type (MoeStreamConfig::expert_host_buffer): the same bytes in the same layout, and the expert
 // tensors pointed at the copy, as the streamer points them at its slots. The device is the one the
@@ -2196,6 +2385,12 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
     const std::vector<LayerExperts> & seen = hook->captured();
     const bool captured_here = std::none_of(seen.begin(), seen.end(), [](const LayerExperts & L) { return L.bound; });
     if (captured_here && !capture_warmup(o)) return false;
+    // No copy made: the cache uploads from the mapping, and a load timing the copy's side does not
+    // time it (it would record the mapping's rate as the copy's).
+    const auto without_copy = [&] {
+        if (cfg.trial.staging_side == 1) cfg.trial.staging_side = -1;
+        return true;
+    };
     ggml_backend_dev_t dev = ggml_backend_dev_by_name(o.cfg.moe.expert_host_buffer.c_str());
     ggml_backend_buffer_type_t buft = dev ? ggml_backend_dev_host_buffer_type(dev) : nullptr;
     std::vector<ggml_tensor *> experts;
@@ -2208,8 +2403,7 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    !dev    ? "no device of that name"
                    : !buft ? "the device's backend has no host memory of its own"
                            : "no expert tensor was found");
-        if (captured_here) clear_memory(ctx.get());
-        return true;
+        return without_copy();
     }
     const size_t align = ggml_backend_buft_get_alignment(buft);
     size_t total = 0;
@@ -2259,8 +2453,11 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
         }
     };
     const auto point_at = [&](const std::vector<pio::CopySpan> & spans) {
-        for (size_t i = 0; i < experts.size(); ++i)
+        expert_host_mapped.clear();
+        for (size_t i = 0; i < experts.size(); ++i) {
+            expert_host_mapped.emplace_back(experts[i], experts[i]->data);
             experts[i]->data = spans[i].dst;
+        }
     };
     const auto mib = [](size_t b) { return (double) b / (1024.0 * 1024.0); };
 
@@ -2306,8 +2503,28 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    "expert host buffer: %.0f MiB is more than the %.0f MiB the system can give; the cache uploads "
                    "from the file's mapping",
                    mib(total), mib((size_t) room));
-        if (captured_here) clear_memory(ctx.get());
-        return true;
+        return without_copy();
+    }
+    // Where the system refuses what it cannot back (a commit limit), the copy is charged against it
+    // as it is allocated, and so is the device cache the context allocates next, wherever the device's
+    // driver keeps a backing store for its memory (measured: commit_charge_of). On a 32 GB laptop the
+    // 9.7 GB copy left the cache's 5.8 GB and a 1.15 GB host buffer nothing to commit, with 7 GB of the
+    // card free, and the session opened at the edge and crashed on its first request (#759). The
+    // context already open is in what is left; the one made next replaces it.
+    // dt:open.host-buffer.commit
+    if (const uint64_t commit_left = pio::mem_commit_left_bytes()) {
+        const uint64_t cache = (uint64_t) std::max(0, o.cfg.moe.device_cache_mb) << 20;
+        const double charge = commit_charge_of(draft_rows_device(o.cfg));
+        const uint64_t charged = (uint64_t) (charge * (double) cache);
+        const uint64_t need = (uint64_t) total + charged + k_commit_room_kept;
+        if (need > commit_left) {
+            log_printf(LogLevel::Warn,
+                       "expert host buffer: %.0f MiB, with the %.0f MiB the device cache commits beside it and "
+                       "%.0f MiB kept for the run, is more than the %.0f MiB the system can still commit; the "
+                       "cache uploads from the file's mapping",
+                       mib(total), mib((size_t) charged), mib((size_t) k_commit_room_kept), mib((size_t) commit_left));
+            return without_copy();
+        }
     }
     const bool fits = room > 0;
     // Both entry points or neither: memory pinned that could not be unpinned would stay pinned once freed.
@@ -2337,7 +2554,6 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                            "copying, %.1f s pinning); %.0f MiB of the mapping handed back",
                            experts.size(), mib(total), ggml_backend_dev_name(dev), secs(t0, t_copied),
                            secs(t_copied, clock_t_::now()), mib(handed_back));
-                if (captured_here) clear_memory(ctx.get()); // discard the capture's KV
                 return true;
             }
         }
@@ -2359,8 +2575,7 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                    "expert host buffer: %s could not allocate %.0f MiB; the cache uploads from the "
                    "file's mapping",
                    ggml_backend_buft_name(buft), mib(total));
-        if (captured_here) clear_memory(ctx.get());
-        return true;
+        return without_copy();
     }
     const std::vector<pio::CopySpan> spans = spans_at((uint8_t *) ggml_backend_buffer_get_base(buf));
     copy_handing_back(spans);
@@ -2371,7 +2586,6 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                "copying); %.0f MiB of the mapping handed back",
                experts.size(), mib(total), ggml_backend_buft_name(buft), secs(t_alloc, t_copy),
                secs(t_copy, clock_t_::now()), mib(handed_back));
-    if (captured_here) clear_memory(ctx.get()); // discard the capture's KV
     return true;
 }
 
@@ -2438,8 +2652,6 @@ bool Session::Impl::bind_streaming(Opening & o) {
         return o.fail("{overlap} needs the expert-ready hook of the bmoe llama.cpp fork, and the CPU backend "
                       "loaded here does not expose it: turn {overlap} off (docs/seam.md)");
 
-    clear_memory(ctx.get()); // discard warm-up KV
-    if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), true);
     return true;
 }
 
@@ -3172,7 +3384,16 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     const std::string & device = cfg.trial.answer_device;
     const auto t0 = clock_t_::now();
     AnswerCheck check;
-    std::unique_ptr<Session> self = open_placed(cfg, error, route_trace, compute_trace, io_trace, &check);
+    // Every placement attempt borrows the outer call's stop flag, even an explicit fallback that
+    // was constructed before the caller supplied it. The lambda owns no stop state beyond open().
+    const auto place = [&](const SessionConfig & attempt, AnswerCheck * answer) {
+        return detail::open_attempt(cfg, attempt, error, [&](const SessionConfig & c) {
+            return open_placed(c, error, route_trace, compute_trace, io_trace, answer);
+        });
+    };
+    std::unique_ptr<Session> self = place(cfg, &check);
+    // dt:open.entry.stopped
+    if (opening_stopped(cfg, error)) return nullptr;
     // dt:open.entry
     if (!check.ran) {
         // A plan that moved the model onto a device gives the configuration its other part
@@ -3193,7 +3414,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
                    placed_on.c_str(), error.c_str(), (unsigned long long) free_mib);
         const double first_s = secs(t0, clock_t_::now());
         const std::string first_error = error;
-        self = open_placed(*cfg.fallback, error, route_trace, compute_trace, io_trace, nullptr);
+        self = place(*cfg.fallback, nullptr);
+        // dt:open.unopened.stopped
+        if (opening_stopped(cfg, error)) return nullptr;
         if (!self) {
             error = "the model could not be opened on " + placed_on + " (" + first_error +
                     "), nor as the plan's other configuration: " + error;
@@ -3222,8 +3445,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     // The plan's own other part where it has one (SessionConfig::fallback), else this same
     // configuration on the cores.
     // dt:open.reopen
-    self = open_placed(cfg.fallback ? *cfg.fallback : detail::on_cores(cfg), error, route_trace, compute_trace,
-                       io_trace, nullptr);
+    self = place(cfg.fallback ? *cfg.fallback : detail::on_cores(cfg), nullptr);
+    // dt:open.reopen.stopped
+    if (opening_stopped(cfg, error)) return nullptr;
     if (!self) {
         error = "the model was not kept on " + device +
                 (check.cores_faster                         ? ", which the CPU decodes it faster than"
@@ -3261,6 +3485,8 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
                                               IComputeTraceSink * compute_trace,
                                               IIoTraceSink * io_trace,
                                               AnswerCheck * check) {
+    // dt:open.placed.admit
+    if (opening_stopped(cfg, error)) return nullptr;
     // Create the session first so its Impl destructor owns backend teardown from this point
     // on: any failure below returns nullptr, destroying `self`, which frees the backend once.
     std::unique_ptr<Session> self(new Session());
@@ -3279,17 +3505,20 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     Impl::Opening o{cfg, error, route_trace, compute_trace, io_trace};
 
     // The order is load-bearing; each step's comment says what it needs from the ones before.
-    if (!im.load_model(o)) return nullptr;
+    // dt:open.steps
+    if (o.stopped() || !im.load_model(o)) return nullptr;
     detail::log_memory_snapshot("model-loaded");
-    if (!im.read_model(o)) return nullptr;
-    if (!im.build_hook(o)) return nullptr;
-    if (!im.create_contexts(o)) return nullptr;
+    if (o.stopped() || !im.read_model(o)) return nullptr;
+    if (o.stopped() || !im.build_hook(o)) return nullptr;
+    if (o.stopped() || !im.create_contexts(o)) return nullptr;
+    if (o.stopped()) return nullptr;
     // With a device expert cache the answers are compared once it is armed (below), so what is checked
     // is the device computing the experts from it, not the context before it.
     const bool check_after_cache = cfg.moe.device_cache_mb > 0;
     const auto run_answer_check = [&]() -> bool {
         check->ran = true;
         check->result = im.compare_device_answer(o);
+        if (o.stopped()) return false;
         if (check->result.verdict != detail::DeviceAnswer::Verdict::Confirmed) {
             error = "the device's answers for this model were not confirmed";
             return false;
@@ -3306,14 +3535,16 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     if (check && !cfg.trial.answer_device.empty() && !check_after_cache && !run_answer_check()) return nullptr;
     im.build_sampler(cfg);
     im.install_abort_callback();
-    if (!im.init_speculation(o)) return nullptr;
+    // dt:open.steps.spec
+    if (o.stopped() || !im.init_speculation(o)) return nullptr;
     // dt:open.stream
-    if (cfg.moe.enabled && !im.bind_streaming(o)) return nullptr;
+    if (cfg.moe.enabled && (o.stopped() || !im.bind_streaming(o))) return nullptr;
     // dt:open.unstreamed-record
-    if (records_unstreamed(cfg) && !im.arm_unstreamed_record(o)) return nullptr;
+    if (records_unstreamed(cfg) && (o.stopped() || !im.arm_unstreamed_record(o))) return nullptr;
     // dt:open.host-buffer
-    if (!cfg.moe.expert_host_buffer.empty() && !im.stage_experts_in_host_buffer(o)) return nullptr;
-    if (cfg.moe.device_cache_mb > 0 && !im.arm_device_cache(o)) return nullptr;
+    if (!cfg.moe.expert_host_buffer.empty() && (o.stopped() || !im.stage_experts_in_host_buffer(o))) return nullptr;
+    // dt:open.steps.device-cache
+    if (cfg.moe.device_cache_mb > 0 && (o.stopped() || !im.arm_device_cache(o))) return nullptr;
     // The cache starts filled with what this model decoded most often, from its own routing record
     // (MoeStreamConfig::device_cache_warm): the experts a short session would otherwise upload on their
     // first touch. Nothing is evicted, so the slots past the record's experts stay free. What it cost
@@ -3335,14 +3566,18 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     }
     // dt:open.answer-check-cache
     if (check && !cfg.trial.answer_device.empty() && check_after_cache) {
-        if (!run_answer_check()) return nullptr;
+        if (o.stopped() || !run_answer_check()) return nullptr;
         // Here no context is made again after the check: its sequence leaves the KV and the recurrent
         // state as it decoded them. The data is cleared too, not only the cells: a recurrent state left
         // in its buffer changed the first request's text.
         llama_memory_clear(llama_get_memory(im.ctx.get()), /*data=*/true);
     }
-    if (im.prefill && !im.open_prefill_device(o)) return nullptr;
-    if (im.prefill && cfg.prefill.verify && !im.confirm_prefill_device(o)) return nullptr;
+    // dt:open.steps.prefill
+    if (im.prefill && (o.stopped() || !im.open_prefill_device(o))) return nullptr;
+    // dt:open.steps.prefill-check
+    if (im.prefill && cfg.prefill.verify && (o.stopped() || !im.confirm_prefill_device(o))) return nullptr;
+    // dt:open.steps.ready
+    if (o.stopped()) return nullptr;
     im.arm_decode_traces(o);
     im.arm_trials();
     // What came of the prefill device asked for, for the record of this model (MeasuredKnobs::prefill):
@@ -3355,9 +3590,29 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
     im.describe_run(o);
     im.warn_about_load(cfg);
 
+    im.fit_cache_to_free(cfg.moe);
+
     im.load_seconds = secs(t_load0, clock_t_::now());
     detail::log_memory_snapshot("session-ready");
     return self;
+}
+
+// The cache must fit in what is free once the session is open (CacheBrake::fitted): the first prompt
+// fills it before any decoded token exists for the brake to read. This holds whether or not the
+// kernel may drop the cache's entries: dropping them under pressure is the kernel's last resort, and
+// how a system behaves on the way there (a stall, a reclaim storm, a killed system process) is not
+// something the engine can count on (#817, #830).
+void Session::Impl::fit_cache_to_free(const MoeStreamConfig & moe) {
+    // dt:open.cache-fit
+    if (!moe.enabled || !moe.cache_brake || source.cache_budget() == 0) return;
+    const size_t budget = source.cache_budget();
+    const size_t next = CacheBrake::fitted(budget, source.cache_resident(), pio::mem_available_bytes(),
+                                           PlannerPolicy{}.margin_min_bytes, source.cache_floor());
+    if (next >= budget) return;
+    source.set_cache_budget(next);
+    log_printf(LogLevel::Info,
+               "cache fit: %zu MiB of the cache would not fit in what is free now; cache %zu -> %zu MiB",
+               (budget - next) >> 20, budget >> 20, next >> 20);
 }
 
 // Before a turn touches the context: say what the run is, reset the cancel latch, drop a kept
@@ -3417,6 +3672,8 @@ struct Session::Impl::Turn {
     common_chat_parser_params parse_params;
     detail::ToolGrammar grammar;        // the template's grammar, off when it has none
     std::vector<llama_token_data> cand; // the full candidate list, built only when the grammar refuses
+    // GenerateRequest::reasoning_budget over the template's reasoning span; off when unlimited.
+    detail::ReasoningBudget reasoning_budget;
     // The prompt as tokens, images included as spans of placeholders (prompt_stream.h); `tokens`
     // is the flat list the text paths read, the same storage.
     detail::MediaInput::Tokenized tk;
@@ -3657,6 +3914,10 @@ struct Session::Impl::Turn {
             prompt = req.prompt;
             return true;
         }
+        // A level the template is known to raise on is the request's to fix, said before anything changes.
+        const std::string effort_err =
+            detail::effort_refusal(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+        if (!effort_err.empty()) return fail(RunError::InvalidRequest, effort_err);
         try {
             if (replace) {
                 history_before = std::move(im.chat_history);
@@ -3675,8 +3936,8 @@ struct Session::Impl::Turn {
             // template, so no marker for any family is spelled out here. See thinking_control.h.
             common_chat_templates_inputs inputs;
             // A grammar holds the answer from its first token, so the model is asked not to reason first.
-            prefilled_answer =
-                detail::build_turn_inputs(inputs, im.chat_history, req.think && req.grammar.empty(), im.think_ctl);
+            prefilled_answer = detail::build_turn_inputs(inputs, im.chat_history, req.think && req.grammar.empty(),
+                                                         im.think_ctl, req.reasoning_effort, im.effort_levels);
             // The tools go to the template, which writes them in the syntax this model was trained
             // on, and the parser built from the same call reads the model's calls back out.
             if (replace)
@@ -3688,6 +3949,9 @@ struct Session::Impl::Turn {
             parse_params = detail::build_parse_params(cp, im.vocab);
             message_delimiters = cp.message_delimiters;
             message_delimiters.tokenize(im.vocab);
+            // Armed over the template's own span before a request grammar takes the generation prompt
+            // away: a turn the prompt opens inside the span counts from its first token.
+            reasoning_budget.init(cp, im.vocab, req.reasoning_budget);
             // The request's own grammar stands for the template's: whole, from the answer's first
             // token, which is where the generation prompt ends.
             // dt:req.render.grammar
@@ -4140,7 +4404,16 @@ struct Session::Impl::Turn {
         const float * lg = llama_get_logits_ith(ctx, row);
         llama_sampler * chain = sampler();
         llama_token t = chain ? llama_sampler_sample(chain, ctx, row) : argmax(lg, im.n_vocab);
+        // A reasoning span past its budget is closed by the template's own close, one token at a time,
+        // whatever the model would have chosen (common_sampler's reasoning-budget sampler). The draw
+        // above still ran, so a seeded chain advances as it would have.
+        // dt:req.reasoning-budget
+        if (reasoning_budget.active()) {
+            const llama_token f = reasoning_budget.forced();
+            if (f != LLAMA_TOKEN_NULL) t = f;
+        }
         if (!grammar.active()) {
+            reasoning_budget.accept(t);
             if (req.n_probs > 0) tok_probs = position_logprobs(lg, im.n_vocab, im.vocab, t, req.n_probs);
             return t;
         }
@@ -4170,6 +4443,7 @@ struct Session::Impl::Turn {
         // and accept() switches the grammar off with a warning while the parser fallback still holds.
         if (constrained() && !grammar.allows(t)) return LLAMA_TOKEN_NULL;
         grammar.accept(t);
+        reasoning_budget.accept(t);
         if (req.n_probs > 0) tok_probs = position_logprobs(lg, im.n_vocab, im.vocab, t, req.n_probs);
         return t;
     }
@@ -4285,6 +4559,10 @@ struct Session::Impl::Turn {
             if (want == LLAMA_TOKEN_NULL) return false; // the draw failed the turn
             // dt:req.accept
             if (want != im.draft_buf[i]) break;
+            // Greedy, a draft the budget would not have let through (its close is being forced) ends the
+            // group, and the next token is the forced one, sampled from this row as without speculation.
+            // A draw already went through the budget, forced close and count included (sample()).
+            if (!chain && !reasoning_budget.allows(want)) break;
             // Greedy, a draft the grammar refuses ends the group here, and the next token is sampled
             // from this same row under the grammar, exactly as it would have been without speculation.
             // A draw was held to the grammar when it was drawn (sample()).
@@ -4296,6 +4574,7 @@ struct Session::Impl::Turn {
                     return fail(RunError::InvalidOutput, "the response grammar rejected a drafted token");
                 }
             }
+            if (!chain) reasoning_budget.accept(want);
             ++s.n_acc; // accepted: it is in the KV whether or not the caller gets to see it
             if (llama_vocab_is_eog(im.vocab, want)) {
                 s.eog_hit = true; // end-of-generation is never emitted, here as on the plain path

@@ -245,6 +245,23 @@ bool read_token_budget(
     return true;
 }
 
+bool read_reasoning_budget(const json & obj, const char * key, int & out, std::string & err) {
+    if (!obj.is_object() || !obj.contains(key) || obj[key].is_null()) return true;
+    const json & v = obj[key];
+    if (!v.is_number_integer() ||
+        (!v.is_number_unsigned() && v.get<long long>() < RunConfig::reasoning_budget_unlimited)) {
+        err = std::string(key) + " must be an integer: -1 (no limit), 0 (no reasoning) or a number of tokens";
+        return false;
+    }
+    // -1 is llama-server's "not given": the configured budget stands.
+    if (!v.is_number_unsigned() && v.get<long long>() == RunConfig::reasoning_budget_unlimited) return true;
+    const unsigned long long n = v.get<unsigned long long>();
+    const ParamDesc * row = find_param("reasoning-budget");
+    const unsigned long long top = (unsigned long long) (row && row->bounded ? row->max : RunConfig::tokens_max);
+    out = (int) std::min(n, top);
+    return true;
+}
+
 bool parse_chat_request(const json & body, const RunConfig & cfg, OpenAiChatRequest & out, std::string & err) {
     if (!body.is_object()) {
         err = "the request body must be a JSON object";
@@ -278,19 +295,31 @@ bool parse_chat_request(const json & body, const RunConfig & cfg, OpenAiChatRequ
         if (!read_token_budget(body, k, cfg, given, turn.n_predict, err)) return false;
         if (given) break;
     }
+    // The effort level goes to the chat template as given: the protocol's own field, or the template
+    // argument llama.cpp clients send; absent, the configured one.
+    const json kwargs = body.value("chat_template_kwargs", json());
+    turn.reasoning_effort = cfg.reasoning_effort;
+    if (body.contains("reasoning_effort") && body["reasoning_effort"].is_string())
+        turn.reasoning_effort = body["reasoning_effort"].get<std::string>();
+    else if (kwargs.is_object() && kwargs.contains("reasoning_effort") && kwargs["reasoning_effort"].is_string())
+        turn.reasoning_effort = kwargs["reasoning_effort"].get<std::string>();
     // Thinking, most specific first: this server's own field, the template argument llama.cpp
-    // clients send, then the protocol's effort level: "none" is off, any other level asks for reasoning.
-    turn.think = cfg.think;
+    // clients send, then the effort level: "none" and "off" are off, any other level asks for
+    // reasoning (think_with_effort), and no level keeps the configured switch.
+    turn.think = think_with_effort(cfg.think, turn.reasoning_effort);
     // dt:srv.request.think
     if (body.contains("think") && body["think"].is_boolean()) {
         turn.think = body["think"].get<bool>();
-    } else if (body.contains("chat_template_kwargs") && body["chat_template_kwargs"].is_object() &&
-               body["chat_template_kwargs"].contains("enable_thinking") &&
-               body["chat_template_kwargs"]["enable_thinking"].is_boolean()) {
-        turn.think = body["chat_template_kwargs"]["enable_thinking"].get<bool>();
-    } else if (body.contains("reasoning_effort") && body["reasoning_effort"].is_string()) {
-        turn.think = body["reasoning_effort"].get<std::string>() != "none";
+    } else if (kwargs.is_object() && kwargs.contains("enable_thinking") && kwargs["enable_thinking"].is_boolean()) {
+        turn.think = kwargs["enable_thinking"].get<bool>();
     }
+    // llama-server's per-request reasoning budget, and its older name.
+    turn.reasoning_budget = cfg.reasoning_budget;
+    for (const char * k : {"reasoning_budget_tokens", "thinking_budget_tokens"})
+        if (body.contains(k)) {
+            if (!read_reasoning_budget(body, k, turn.reasoning_budget, err)) return false;
+            break;
+        }
 
     out.stream = body.contains("stream") && body["stream"].is_boolean() && body["stream"].get<bool>();
     out.include_usage = body.contains("stream_options") && body["stream_options"].is_object() &&

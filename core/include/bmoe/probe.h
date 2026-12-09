@@ -70,6 +70,11 @@ struct GgufHeaderFacts {
     int n_vocab = 0;           // the tokenizer's token count, 0 without one
     uint64_t vocab_hash = 0;   // its model and every token's text, hashed (gguf_offsets.h)
     std::string name;          // `general.name`: the base model, shared by the files of one conversion
+    // The split keys gguf-split writes into every file of a set: this file's place in it (0-based),
+    // the set's file count and its tensor count. -1 / 0 / 0 outside a split.
+    int split_no = -1;
+    int split_count = 0;
+    int split_tensors = 0;
     bool ok = false;
 };
 GgufHeaderFacts probe_gguf_header(const char * model_path);
@@ -266,7 +271,11 @@ void probe_storage(HardwareProfile & hw, const char * model_path, uint64_t slice
 // (RunConfig::cache_type_k / _v): the KV it projects is the one the run will allocate.
 //
 // `devices`, where the plan chose among backends of one card (bmoe/backend_choice.h), is the list the
-// fitter places on; empty lets it see every device, as llama.cpp would.
+// fitter places on; empty lets it see every device, as llama.cpp would. `host_only` (a run on the
+// cores alone) hands it none: the fit is then the host's, and no device the run leaves out is asked.
+//
+// Where a device the fitter may place a layer on cannot write the KV cache's rows in its types, the
+// cache is fitted on the host (offload_kqv off), as the session opens it, and the outcome says so.
 //
 // `spec`, where it drafts with an MTP head, adds the draft context to the fit as the second model
 // that shares the devices (llama.cpp's common_fit_extra_model): it reserves its own state and
@@ -279,6 +288,7 @@ Placement probe_placement(const char * model_path,
                           KvCacheType type_k = KvCacheType::F16,
                           KvCacheType type_v = KvCacheType::F16,
                           const std::vector<std::string> & devices = {},
-                          const SpecConfig * spec = nullptr);
+                          const SpecConfig * spec = nullptr,
+                          bool host_only = false);
 
 } // namespace bmoe

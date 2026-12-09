@@ -34,23 +34,23 @@ bool tri_from(const std::string & v, Tri & out) {
 
 // How many fields a complete line carries. A line with fewer is a child that died while printing
 // or a different build's idea of the format, and neither may be half-applied.
-constexpr int k_fields = 22;
+constexpr int k_fields = 23;
 
 } // namespace
 
 std::string device_facts_to_text(const ComputeDevice & d) {
-    char b[640];
+    char b[704];
     std::snprintf(b, sizeof(b),
-                  "v=4 shared=%c hostbuf=%c hostptr=%c async=%c rebind=%d runs=%c repack=%c bw=%.6g ident=%c "
+                  "v=5 shared=%c hostbuf=%c hostptr=%c async=%c rebind=%d runs=%c repack=%c bw=%.6g ident=%c "
                   "hpok=%c split=%.9g splits=%u wide=%.6g wideok=%c locked=%c up=%.6g uphb=%.6g expert=%.6g dense=%.6g "
-                  "hop=%.9g priv=%llu privfree=%llu",
+                  "hop=%.9g priv=%llu privfree=%llu bufmax=%llu",
                   tri_char(d.shares_host_memory), tri_char(d.host_buffer), tri_char(d.host_ptr_buffers),
                   tri_char(d.async_copies), d.rebindable ? 1 : 0, tri_char(d.runs_expert_op), tri_char(d.needs_repack),
                   d.memory_bandwidth_gibs, tri_char(d.identity_ok), tri_char(d.host_ptr_verified), d.split_seconds,
                   (unsigned) d.graph_splits, d.wide_matmul_gibs, tri_char(d.wide_identity_ok),
                   tri_char(d.buffers_locked), d.upload_gibs, d.upload_host_buffer_gibs, d.expert_gibs, d.dense_gibs,
                   d.host_hop_seconds, (unsigned long long) d.private_memory_total,
-                  (unsigned long long) d.private_memory_free);
+                  (unsigned long long) d.private_memory_free, (unsigned long long) d.buffer_max_bytes);
     return b;
 }
 
@@ -66,7 +66,7 @@ bool device_facts_from_text(const std::string & text, ComputeDevice & d) {
         const std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
         bool ok = true;
         if (k == "v") {
-            versioned = v == "4"; // the same binary on both ends: a mismatch is noise
+            versioned = v == "5"; // the same binary on both ends: a mismatch is noise
             continue;
         } else if (k == "shared")
             ok = tri_from(v, n.shares_host_memory);
@@ -112,6 +112,8 @@ bool device_facts_from_text(const std::string & text, ComputeDevice & d) {
             n.private_memory_total = std::strtoull(v.c_str(), nullptr, 10);
         else if (k == "privfree")
             n.private_memory_free = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "bufmax")
+            n.buffer_max_bytes = std::strtoull(v.c_str(), nullptr, 10);
         else
             return false;
         if (!ok) return false;

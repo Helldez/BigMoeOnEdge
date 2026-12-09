@@ -64,7 +64,7 @@ export function turnFigures(s: DoneSummary, nCtx: number, expectedTokS: number |
     out.push({
       id: 'time',
       label: t('figure.time'),
-      value: shares.map((p) => t(`figure.time.${p.key}`, { pct: p.pct })).join(' · '),
+      value: shares.map((p) => t(`figure.time.${p.key}`, { pct: p.pct })).join(', '),
       hint: t('figure.time.hint'),
       lead: false,
     });

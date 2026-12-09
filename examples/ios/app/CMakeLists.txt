@@ -59,14 +59,20 @@ if(CMAKE_Swift_COMPILER_ID STREQUAL "Apple"
     set_property(TARGET MarkdownUI PROPERTY XCODE_ATTRIBUTE_SWIFT_OPTIMIZATION_LEVEL "-Onone")
 endif()
 
-# What the app carries beside its code: the catalog the server lists, the logo the screens draw,
-# and the faces every word is set in (Hanken Grotesk, JetBrains Mono: static instances of their official
-# releases, with their SIL OFL licences beside them). Each from its one place in the repository.
+# What the app carries beside its code: the catalog the server lists, the sources it discovers
+# models from (catalog/sources.json), the pictures a plan's parts are shown with
+# (catalog/devices.json, read beside the catalog; the drawings themselves are code,
+# Sources/Design/DevicePictures.swift, generated from ui/public/devices), and the faces every word is
+# set in (design/fonts.json names them; scripts/design.py puts the static instances of their
+# official releases here, with their SIL OFL licences beside them). Each from its one place in the
+# repository. The mark and the mascot's faces are code (Sources/Design/LogoMark.swift, generated
+# from design/logo.json).
 file(GLOB _fonts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/*.ttf"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/OFL-*.txt")
 set(_resources
     "${PROJECT_SOURCE_DIR}/catalog/models.json"
-    "${PROJECT_SOURCE_DIR}/docs/assets/logo/icon.svg"
+    "${PROJECT_SOURCE_DIR}/catalog/sources.json"
+    "${PROJECT_SOURCE_DIR}/catalog/devices.json"
     ${_fonts}
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Assets.xcassets"
 )

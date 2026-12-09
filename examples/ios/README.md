@@ -2,8 +2,8 @@
 
 Two apps, one engine:
 
-- **The app** (`app/`, `BmoeKit/`): the five screens every UI of this project has (chat, models,
-  plan, settings, metrics, [docs/screens.md](../../docs/screens.md)) in SwiftUI, over
+- **The app** (`app/`, `BmoeKit/`): the screens every UI of this project has (chat, machine,
+  models, settings with metrics inside it, [docs/screens.md](../../docs/screens.md)) in SwiftUI, over
   `bmoe-server`. An app on iOS may not start a process, so the app links the server as a library
   (`server/server.h`) and runs it on a thread of its own, then speaks the same HTTP API to it on
   loopback that the web UI and the Android app speak ([docs/application-framework.md](../../docs/application-framework.md)).
@@ -13,7 +13,7 @@ Two apps, one engine:
 **Status: both build and run in the simulator (CI compiles them there), and both have run on a
 12 GB iPhone.** A contributor built the app from the v0.33.0 tag, signed by a free Personal Team with
 the memory limit entitlement alone, and on the phone it loaded Qwen3.6-35B-A3B Q4_K_M with the plan
-(about 65 s), drew the Plan screen and chatted at 2.6-3.0 tok/s against the 2.9 the plan predicted,
+(about 65 s), drew the plan screen and chatted at 2.6-3.0 tok/s against the 2.9 the plan predicted,
 with no crash (#235). Earlier harness runs on the same phone are what #304, #312, #318 and #320
 corrected. It is experimental: two turns of chat are not a pressure-stability guarantee.
 
@@ -34,21 +34,23 @@ app/
     Chat/       the conversations over the server, the transcript, the composer and the images it
                 attaches, the answer's Markdown theme, choose-from-options
     Models/     one list of what is here and what the catalog offers, Hugging Face, a link, a file
-    Plan/       the verdict and its three figures, the planner's measurements and decisions
+    Plan/       the Machine tab: the machine on the mat with the speed, the planner's decisions
     Settings/   the engine parameters a form offers, one card per group of GET /api/params, and
                 the app's own
     Metrics/    the live card, the recorded runs with their Record switch, the engine's log:
                 opened from Settings, where it always is
-    Design/     the visual language (docs/design.md): the tokens, Hanken Grotesk and JetBrains Mono,
-                the sheets, the logo
+    Design/     the visual language (docs/design.md): the tokens over the palettes, the faces,
+                the sheets, the mark (Palettes, Fonts, LogoMark and DevicePictures are generated
+                by scripts/design.py from design/ and ui/public/devices; never edited by hand)
   MarkdownUI/   the image providers that load nothing, compiled into the vendored MarkdownUI
                 in place of its network ones
-  Resources/    the app icon, rendered from the logo by make-icon.swift; Fonts/, the bundled
-                faces with their SIL OFL licences
+  Resources/    the app icon, rendered from the mark by make-icon.swift; Fonts/, the bundled
+                faces with their SIL OFL licences (put there by scripts/design.py)
 BmoeKit/        the client side with no UI: the API client, the event stream, the conversations'
                 shapes, the transcript the events build and Answer again, the move of the old
                 local conversations, the decide request, downloads and their check, the models
-                list, the settings cards, the plan's figures, metrics files. `swift test` runs it.
+                list, the settings cards, the plan's figures, metrics files, the theme choice and
+                its migration. `swift test` runs it.
 ```
 
 The screens follow [docs/screens.md](../../docs/screens.md) as the web UI does: Models is one list
@@ -64,23 +66,29 @@ server (`DELETE /api/models/local/<name>`), which removes a split set whole. The
 the running downloads and, when the context is below what a client of the server sends and the
 server serves the network or has refused a request, a warning with a link that lands on that
 setting and a ✕ that dismisses it for that model and context (a refusal brings it back); the same
-line stays in the "Serve on the network" card. Plan opens on "For <model file>" with Change (to
-Models), the plan's own model or else the one a load would open, then its verdict and three figures
-with Apply and Measure again; Settings opens with **Serve on the network**, a card whose header says the
+line stays in the "Serve on the network" card. The tab bar reads Chat, Machine, Models, Settings.
+Machine opens on "For <model file>" with Change (to Models), the plan's own model or else the one a
+load would open, then reads top down as the Android app does (docs/screens.md, "Machine (the
+plan)"): the plan's sentence, Measure again and Apply, the machine on the cutting mat (storage,
+memory with its rows on a tap, the devices in use, each on its picture's plate in its role's
+colour, and the speed at its foot in the dot-matrix face), the other devices folded under it, the
+cache hits, and the Choices; Settings opens with **Serve on the network**, a card whose header says the
 state even while it is closed (Off, or On and the first address, or On but not on a network); inside
 are the switch, each address with Copy, the API key masked in blocks of four on its own line, with Show, Copy and New key (which
 restarts the engine on the new key), the base URL a client takes, and that prompts and answers
-cross the network unencrypted. Then **Appearance**: the theme (System, Light or Dark, applied at
-once; the web UI's choice). Then **Set by you · N**, every value the person
+cross the network unencrypted. Then **Appearance**: the theme, System or one of the palettes (Ink,
+Mist), each shown in its own colours and applied at once; System follows the
+device, Mist by day and Ink by night, and Ink is what a person who never chose sees. A choice
+stored by an older version as Light or Dark becomes Mist or Ink (`ThemeChoices` in BmoeKit). Then **Set by you, N**, every value the person
 set, on the form or not, in table order, each with its reset or plan action, shown when there is
 one; then one card per engine group holding the other rows the parameter table offers on a form
 (`form`), so each row appears once and a reset sends it back to its group; then **Advanced
 settings**, one fold holding every other row a client may set in the same group cards, experimental
-and debug rows marked. Every card is closed until opened; a row carries a chip for where its value came from, and a link from Plan opens the
+and debug rows marked. Every card is closed until opened; a row carries a chip for where its value came from, and a link from Machine opens the
 row's card ("Set by you" for a value the person set) and lands on it.
-Metrics is not a tab: the **Metrics** switch in Appearance (off by default) records a per-token CSV
-for every loaded model and adds the Metrics entry to Settings. "This app" starts and stops the
-engine.
+After them, "This app" (which starts and stops the engine), the updates, and **Metrics**, always
+at the end of Settings; its **Record** switch (off by default) records a per-token CSV for every
+loaded model.
 
 ### The chat
 
@@ -91,7 +99,7 @@ chat, with no tools, no workspaces and no tasks. The agent is the desktop's: a s
 phone is not one. The transcript shows the person's messages, the model's answers as Markdown with
 their thinking folded above, and the server's notices. The Markdown is GitHub-flavoured (tables,
 task lists, strikethrough, autolinks), rendered by [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui)
-over cmark-gfm in the app's tokens: Hanken Grotesk, JetBrains Mono for code on the second surface, tables
+over cmark-gfm in the app's tokens: Onest, headings in its display weight, JetBrains Mono for code on the code ground, tables
 with borders in the line token that scroll sideways when wider than the screen, as code blocks do,
 each code block under a bar with its language and Copy.
 Nothing in an answer runs or fetches: raw HTML is shown as text, an image is not loaded (MarkdownUI
@@ -133,26 +141,33 @@ settings and its conversations in the app's private Application Support.
 
 ### The look
 
-Letterhead: ink on paper, light and dark following the system or the Theme in Settings (the tokens
-are one file, `Sources/Design/Theme.swift`, and [docs/design.md](../../docs/design.md) is their
-source). Hanken Grotesk for every word, JetBrains Mono for code, paths and keys, both bundled with
-their SIL OFL licences (Hanken Grotesk as static instances of the official variable font at 400,
-500, 600 and 700). Answers and cards are white sheets with a 6-point corner lifted by a soft
-shadow, controls have a 10-point corner, and the composer is a sheet with a field's strong edge.
-The top bars and the conversations list are the shell's ink, the open conversation raised in it,
-and the person's message is a bubble in the same raised ink. The one primary button of a screen,
-Send among them, is filled with the ink. The pixel logo is unchanged.
+One look every UI shares ([docs/design.md](../../docs/design.md)): a cool neutral ground with ink
+as the accent, and colour only where it carries meaning, above all the machine's three roles
+(storage amber, memory teal, compute blue). Two palettes, Mist (light) and Ink (dark), chosen in
+Settings, or System, which follows the device. Every colour, face, the mark and Moe's four moods
+come from `design/` at the repository's root through `scripts/design.py`, which writes
+`Sources/Design/Palettes.swift`, `Fonts.swift` and `LogoMark.swift` (the mark and Moe's moods),
+and the drawings of the machine's parts from the web UI's (`DevicePictures.swift`);
+`Theme.swift` names tokens and roles, never a colour or a family. Onest for every word, titles and
+the name in its heavier cuts, labels, the tab bar and badges in sentence case; JetBrains Mono for
+code, paths and keys; both bundled with their SIL OFL licences. Sheets (an answer, a card, the
+composer, the person's message) have a soft 14-point corner and a hairline edge, an inner box 9
+points; buttons, chips, badges and fields are round-ended; only what floats over the page casts a
+shadow. The top bars and the conversations list are the shell, the open conversation raised in it;
+the person's message is a bubble of its own colour. The one primary button of a screen, Send among
+them, is filled in ink.
 
 The status line over every screen shows only while there is something to know or act on (the
-engine unreachable, loading, failed or without a model, a download, an answer the screen does not
-show, with Stop), in a few plain words, never a figure. An empty chat is the welcome: the logo on
-a sheet over the logo's yellow rule, the engine's state ("Private: everything stays on this
-phone." with a model ready), "What shall we do?"; the logo breathes while the engine works,
+engine unreachable, measuring or loading (with Stop, and once stopped what was stopped, not as an
+error), failed or without a model, a download, an answer the screen does not show, with Stop), in a
+few plain words, never a figure. An empty chat is the welcome: Moe, in the
+engine's mood, over the name, the engine's state ("Private: everything stays on this
+phone." with a model ready), "What shall we do?"; Moe breathes while the engine works,
 unless the system asks for less motion. Under each
 answer this app saw finish is one quiet line, `tg 12.4 tok/s · pp 140 tok/s` (the answer speed and
 the speed the message was read at), which opens to each figure with what it measures (the answer speed against
 what the plan expected; where each token's time went, in whole shares that add up to 100; what
-was found in memory, as "N of every 100 parts"), with the way to Plan and to Metrics; while an answer streams, its live
+was found in memory, as "N of every 100 parts"), with the way to the plan (See the plan, on the Machine tab) and to Metrics; while an answer streams, its live
 `tg` is in the same place. The server keeps no figures, so an answer from an earlier launch has
 none. The words and the figures are BmoeKit's (`TurnFigures`, `StatusWords`), tested there.
 

@@ -259,6 +259,8 @@ struct SessionCmd {
     int id = 0;
     int n_predict = 128;
     bool think = true;
+    std::string reasoning_effort;
+    int reasoning_budget = RunConfig::reasoning_budget_unlimited;
     bool clear_kv = true;
     // decide only (bmoe/decide.h)
     std::string prefix, suffix;
@@ -398,7 +400,12 @@ static int run_session_loop(const RunConfig & cfg,
                 json_get_string(line, "prompt", c.prompt);
                 c.id = json_get_int(line, "id", 0);
                 c.n_predict = json_get_int(line, "n_predict", cfg.n_predict);
-                c.think = json_get_bool(line, "think", cfg.think);
+                // A line's own effort decides its thinking unless the line also says think; absent,
+                // the process's flags, resolved by the same rule.
+                c.reasoning_effort = cfg.reasoning_effort;
+                json_get_string(line, "reasoning_effort", c.reasoning_effort);
+                c.think = json_get_bool(line, "think", think_with_effort(cfg.think, c.reasoning_effort));
+                c.reasoning_budget = json_get_int(line, "reasoning_budget", cfg.reasoning_budget);
                 c.clear_kv = json_get_bool(line, "clear_kv", true);
             } else if (cmd == "decide") {
                 c.kind = SessionCmd::kDecide;
@@ -454,6 +461,8 @@ static int run_session_loop(const RunConfig & cfg,
         req.prompt = cmd.prompt;
         req.n_predict = cmd.n_predict;
         req.think = cmd.think;
+        req.reasoning_effort = cmd.reasoning_effort;
+        req.reasoning_budget = cmd.reasoning_budget;
         req.clear_kv = cmd.clear_kv;
         req.render_text = true; // the line protocol carries the parsed answer on every token
 
@@ -1393,7 +1402,9 @@ int main(int argc, char ** argv) {
             if (cfg.moe.cache_auto)
                 std::snprintf(cache, sizeof(cache), "cache auto");
             else if (cfg.moe.cache_mb > 0)
-                std::snprintf(cache, sizeof(cache), "cache %d MiB", cfg.moe.cache_mb);
+                // The budget the run ended with, which a cache fitted at open or braked is under the plan's.
+                std::snprintf(cache, sizeof(cache), "cache %d MiB",
+                              s.cache_budget_mib > 0 ? (int) s.cache_budget_mib : cfg.moe.cache_mb);
             else
                 std::snprintf(cache, sizeof(cache), "cache off");
             std::printf("mode: expert streaming, %s, dense %s%s\n", cache, dense, cfg.moe.overlap ? ", overlap" : "");

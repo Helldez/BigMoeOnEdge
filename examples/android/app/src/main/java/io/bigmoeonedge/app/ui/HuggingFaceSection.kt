@@ -113,7 +113,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
 
     val step = hfStep(listed = models != null || hits != null, chosen = chosen != null, checked = facts != null, added = added.isNotEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("From Hugging Face", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        // Titled by the screen that places it ("Search any model on Hugging Face", first on Models).
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             HF_STEPS.forEachIndexed { i, label ->
                 val colour = when {
@@ -181,7 +181,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                                 "${h.downloads} downloads", "${h.likes} likes",
                                 FileRole.isoDate(h.modified).takeIf { it.isNotEmpty() }?.let { "updated $it" },
                                 if (h.gated) "gated: needs a token" else null,
-                            ).joinToString(" · "),
+                            ).joinToString(", "),
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -191,9 +191,11 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
 
         models?.let { list ->
             if (hits != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The repository on a line of its own and the button under it: side by side, a long
+                // id wrapped into the button's height and ran under it on a phone.
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(listed, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     OutlinedButton(shape = Corner, onClick = { back() }) { Text("Back to the results") }
-                    Text(listed, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             }
             if (list.isEmpty()) {
@@ -219,7 +221,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                                     "~${gbLabel(m.bytes)}",
                                     if (m.count > 1) "${m.count} shards" else null,
                                     if (!m.complete) "incomplete" else null,
-                                ).joinToString(" · "),
+                                ).joinToString(", "),
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -230,7 +232,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                     TextButton(shape = Corner, onClick = { companionsOpen = !companionsOpen }, contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Text(
                             "${companions.size} companion ${if (companions.size == 1) "file" else "files"} (projectors, draft heads, going by their names; Check reads the header)" +
-                                if (companionsOpen) "" else " · show",
+                                if (companionsOpen) "" else ", show",
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

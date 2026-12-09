@@ -13,6 +13,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -535,8 +536,13 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
         }
     }
     req.tools = tools_for(conv, remote);
-    req.n_predict = settings().n_predict;
+    const RunConfig cfg = settings();
+    req.n_predict = cfg.n_predict;
     req.think = think;
+    // The person's reasoning settings, as for every other round: the level goes to the template and
+    // the budget bounds each round's reasoning.
+    req.reasoning_effort = cfg.reasoning_effort;
+    req.reasoning_budget = cfg.reasoning_budget;
     return req;
 }
 
@@ -826,6 +832,8 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     // The last failed call (name, arguments, result) and how many times in a row it came back.
     std::string last_failure;
     int same_failures = 0;
+    // Each call of this message, by name and arguments, and how often it was asked.
+    std::map<std::string, int> asked;
     std::string final_text;
     int rounds = 0;
     for (;;) {
@@ -1017,6 +1025,15 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
                 drop_cards(k, "denied", "Not done: the run was stopped.");
                 break;
             }
+            if (++asked[c.name + '\n' + c.arguments] >= k_max_repeated_calls) {
+                drop_cards(k, "denied", "Not done: the run stopped before this call.");
+                notice(conv_id, "error",
+                       "Stopped: the model asked for the same thing " + std::to_string(k_max_repeated_calls) +
+                           " times in this message, going round in a loop. Rephrase the request, or try a larger "
+                           "model.");
+                run.failed = true;
+                return final_text;
+            }
             d_.store->conversation(conv_id, conv);
             const json done = run_tool(run, conv, c, k < cards.size() ? cards[k].item.value("id", "") : "");
             if (done.value("state", "") != "error") {
@@ -1077,7 +1094,13 @@ Refusal Agent::start(const std::string & conversation,
     run->auto_deny = auto_deny;
     // Settled when the message is sent, as the person's setting stood then: a run's rounds all
     // think alike, whatever changes while it runs.
-    run->think = think.value_or(settings().think);
+    // The effort setting decides the switch as it does for an API request (think_with_effort).
+    if (think) {
+        run->think = *think;
+    } else {
+        const RunConfig cfg = settings();
+        run->think = think_with_effort(cfg.think, cfg.reasoning_effort);
+    }
     run->root = conversation;
     run->task = task_id;
     std::vector<std::thread> reap;
@@ -1121,7 +1144,12 @@ Refusal Agent::start(const std::string & conversation,
             run->failed = true;
             notice(conversation, "error", std::string("The run failed: ") + e.what());
         }
-        std::string outcome = run->stop.load() ? "stopped" : run->failed ? "error" : "done";
+        // A run that finished with steps refused for want of an approval did not do all it was asked:
+        // its task says so, whatever the model's answer claims.
+        std::string outcome = run->stop.load()  ? "stopped"
+                              : run->failed     ? "error"
+                              : run->denied > 0 ? "needs_approval"
+                                                : "done";
         if (run->denied > 0)
             notice(conversation, "warn",
                    std::to_string(run->denied) + " step(s) needed an approval and were not done: nobody is at the "
@@ -1132,7 +1160,7 @@ Refusal Agent::start(const std::string & conversation,
         }
         d_.store->edit_conversation(conversation, [&](json & c) { c["state"] = run->failed ? "error" : "idle"; });
         publish_conversation(conversation);
-        if (!run->task.empty()) finish_task(run->task, conversation, outcome);
+        if (!run->task.empty()) finish_task(run->task, conversation, outcome, run->denied);
         {
             std::lock_guard<std::mutex> lk2(run->m);
             run->done = true;
@@ -1260,7 +1288,10 @@ Refusal Agent::run_task(const std::string & id) {
     return {};
 }
 
-void Agent::finish_task(const std::string & task_id, const std::string & conv_id, const std::string & outcome) {
+void Agent::finish_task(const std::string & task_id,
+                        const std::string & conv_id,
+                        const std::string & outcome,
+                        int denied) {
     json task;
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -1268,7 +1299,10 @@ void Agent::finish_task(const std::string & task_id, const std::string & conv_id
     }
     if (!d_.store->task(task_id, task)) return;
     json last = task.value("last_run", json::object());
-    if (last.value("conversation", "") == conv_id) last["outcome"] = outcome;
+    if (last.value("conversation", "") == conv_id) {
+        last["outcome"] = outcome;
+        last["denied"] = denied;
+    }
     task["last_run"] = last;
     if (task.value("schedule", json::object()).value("kind", "") == "once") task["enabled"] = false;
     d_.store->put_task(task);

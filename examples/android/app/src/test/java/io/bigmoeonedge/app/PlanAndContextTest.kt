@@ -62,6 +62,34 @@ class PlanAndContextTest {
     }
 
     @Test
+    fun theMachinesPartsCarryTheirPicturesTheStorageRateAndTheModelsSize() {
+        val p = PlanResult.of(
+            JSONObject(
+                """{"available":true,"model_facts":{"file_bytes":9234567890},
+                    "host":{"memory_total":12000000000,"storage_mibs":3719.0,
+                            "memory_picture":{"src":"devices/memory.svg","alt":"A memory module"},
+                            "storage_picture":{"src":"devices/storage.svg","alt":"An M.2 drive"}},
+                    "devices":[{"name":"HTP0","description":"Hexagon","kind":"card","backend":"HTP","status":"used",
+                                "picture":{"src":"devices/npu.svg","alt":"A neural processing unit"}},
+                               {"name":"CPU","kind":"cpu","status":"unused"}]}""",
+            ),
+        )
+        assertEquals(9234567890L, p.modelFileBytes)
+        assertEquals("memory", p.host!!.memoryPicture!!.name)
+        assertEquals("storage", p.host.storagePicture!!.name)
+        assertEquals(3.9, planFigures(p).storageGbs!!, 0.05)
+        assertEquals("npu", p.devices[0].picture!!.name)
+        assertEquals("A neural processing unit", p.devices[0].picture!!.alt)
+        assertEquals("card", p.devices[0].kind)
+        assertNull(p.devices[1].picture)
+        // A server without the machine's facts: no rate, no pictures, no size.
+        val bare = PlanResult.of(JSONObject("""{"available":true,"host":{"storage_mibs":0}}"""))
+        assertNull(planFigures(bare).storageGbs)
+        assertNull(bare.host!!.storagePicture)
+        assertEquals(0L, bare.modelFileBytes)
+    }
+
+    @Test
     fun thePlanSaysWhichModelItIsForByItsFileName() {
         val params = ParamSpec.parse(
             JSONArray("""[{"key":"m","label":"Model","type":"path","group":"model","group_read_only":true,"level":"basic"}]"""),
@@ -141,5 +169,14 @@ class PlanAndContextTest {
         assertEquals("0.020", rateText(0.0202))
         assertEquals("0.0049", rateText(0.0049))
         assertEquals("-", rateText(0.0))
+    }
+
+    @Test
+    fun aStoppedMeasurementIsReadAsCancelledNotAsAPlan() {
+        val stopped = PlanResult.of(
+            JSONObject("""{"available":true,"cancelled":true,"declined":true,"decline_reason":"the measurement was stopped"}"""),
+        )
+        assertTrue(stopped.available && stopped.cancelled)
+        assertFalse(PlanResult.of(JSONObject("""{"available":true,"decisions":[]}""")).cancelled)
     }
 }

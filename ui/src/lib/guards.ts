@@ -6,6 +6,7 @@ import type {
   CatalogCheck,
   Config,
   DecideResult,
+  DiscoverResponse,
   DoneSummary,
   DownloadEvent,
   HfAdded,
@@ -89,6 +90,15 @@ export function isHfFacts(v: unknown): v is HfFacts {
   return isObject(v) && isStr(v.name) && isNum(v.bytes) && hasCheck(v);
 }
 
+export function isDiscoverResponse(v: unknown): v is DiscoverResponse {
+  return (
+    isObject(v) &&
+    isBool(v.configured) &&
+    Array.isArray(v.models) &&
+    v.models.every((m) => isObject(m) && isStr(m.id) && isStr(m.repo) && isStr(m.revision) && isStr(m.name))
+  );
+}
+
 export function isHfAdded(v: unknown): v is HfAdded {
   return isObject(v) && isStr(v.id);
 }
@@ -96,8 +106,8 @@ export function isHfAdded(v: unknown): v is HfAdded {
 export function isPlan(v: unknown): v is Plan {
   if (!isObject(v) || !isBool(v.available)) return false;
   // Available but with nothing to plan carries only `error`, nothing held yet only `none`; a real
-  // plan carries its decisions.
-  return !v.available || isStr(v.error) || v.none === true || Array.isArray(v.decisions);
+  // plan carries its decisions. A measurement stopped on request carries only `cancelled`.
+  return !v.available || isStr(v.error) || v.none === true || v.cancelled === true || Array.isArray(v.decisions);
 }
 
 export function isDecideResult(v: unknown): v is DecideResult {

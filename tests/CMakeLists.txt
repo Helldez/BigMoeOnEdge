@@ -140,7 +140,9 @@ add_test(NAME params_table COMMAND bmoe_params_test)
 if(TARGET bmoe_server_core)
     add_executable(bmoe_server_test server_test.cpp)
     target_link_libraries(bmoe_server_test PRIVATE bmoe_server_core)
-    target_compile_definitions(bmoe_server_test PRIVATE BMOE_CATALOG_PATH="${CMAKE_SOURCE_DIR}/catalog/models.json")
+    target_compile_definitions(bmoe_server_test PRIVATE BMOE_CATALOG_PATH="${CMAKE_SOURCE_DIR}/catalog/models.json"
+                                                        BMOE_DEVICES_PATH="${CMAKE_SOURCE_DIR}/catalog/devices.json"
+                                                        BMOE_SOURCES_PATH="${CMAKE_SOURCE_DIR}/catalog/sources.json")
     add_test(NAME server_logic COMMAND bmoe_server_test)
 
     # The desktop app's server side: the signed release feed, backend packs, archives that would
@@ -180,6 +182,8 @@ if(TARGET bmoe_server)
     # No model, no network.
     add_executable(bmoe_agent_test agent_test.cpp)
     target_link_libraries(bmoe_agent_test PRIVATE bmoe_server)
+    # The real client catalog, connected and disconnected in a home of its own.
+    target_compile_definitions(bmoe_agent_test PRIVATE BMOE_CATALOG_DIR="${CMAKE_SOURCE_DIR}/catalog")
     add_test(NAME agent COMMAND bmoe_agent_test)
 
     # The server end to end over HTTP with the engine and the planner scripted (server.h, Embedding):
@@ -429,6 +433,11 @@ add_test(NAME cache_brake COMMAND bmoe_cache_brake_test)
 add_executable(bmoe_context_fallback_test context_fallback_test.cpp)
 target_link_libraries(bmoe_context_fallback_test PRIVATE bmoe_core)
 add_test(NAME context_fallback COMMAND bmoe_context_fallback_test)
+
+# Every native placement borrows the same open's cancellation flag; no model or backend needed.
+add_executable(bmoe_opening_stop_test opening_stop_test.cpp)
+target_include_directories(bmoe_opening_stop_test PRIVATE ${CMAKE_SOURCE_DIR}/core/include)
+add_test(NAME opening_stop COMMAND bmoe_opening_stop_test)
 
 # The knob trial's A/B policy (core/src/engine/knob_trial.h) on synthetic decode steps - noise, a real
 # win, a tie inside the margin, drift, an outlier window, the cache settling - and the record its

@@ -131,11 +131,12 @@
     min-height: 2rem;
     padding: 0 var(--s2);
     gap: var(--s1);
-    border-radius: var(--pill);
+    border-radius: var(--radius-sm);
     font-size: 0.8125rem;
     font-weight: 550;
     box-shadow: none;
     max-width: 13rem;
+    overflow: hidden;
   }
   @media (max-width: 640px) {
     .chip {

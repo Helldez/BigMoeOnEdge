@@ -41,8 +41,18 @@ final class Engine: ObservableObject {
     @Published private(set) var planError: String?
     /// A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic.
     @Published private(set) var measuring = false
+    /// Stop was asked for the measurement or load under way; cleared once the engine has settled.
+    @Published private(set) var stopping = false
+    /// What the last Stop ended, said like a failed load but not as an error, until the next starts.
+    @Published private(set) var stopped: StatusWords.Stopped?
+    /// What Stop was asked of, until the engine says how it ended.
+    private var stopAsked: StatusWords.Stopped?
     /// The engine's last diagnostics (`log` events), newest last.
     @Published private(set) var log: [String] = []
+    /// Answers finished since launch: each is a timed run that sets the model list's speeds right.
+    @Published private(set) var turnsDone = 0
+    /// `discover` events since launch: the server's found models changed.
+    @Published private(set) var discoveries = 0
 
     let paths = AppPaths.current
     let preferences = Preferences()
@@ -87,6 +97,8 @@ final class Engine: ObservableObject {
     var ready: Bool { serverUp && info?.ready == true }
     var generating: Bool { info?.generating == true }
     var loading: Bool { info?.busyLoading == true }
+    /// Something Stop can end runs: a measurement (with or without a model) or a load.
+    var stoppable: Bool { measuring || loading }
 
     /// The loaded session's context against what a client of the server sends, worded with the
     /// parameter table's label for the setting that raises it.
@@ -244,12 +256,44 @@ final class Engine: ObservableObject {
         guard !measuring else { return }
         measuring = true
         planError = nil
+        stopped = nil
+        var cancelled = false
         do {
-            plan = try await api.plan(measure: true)
+            let p = try await api.plan(measure: true)
+            // A stopped measurement kept nothing: the plan shown stays the one held before it.
+            cancelled = p.available && p.cancelled
+            if !cancelled { plan = p }
         } catch {
             planError = error.localizedDescription
         }
         measuring = false
+        planProgress = nil
+        settleStop(cancelled)
+    }
+
+    /// Stop the measurement or the load under way (`POST /api/cancel`, which reaches both): the engine
+    /// ends it at its next boundary and goes back to where it was, and the screens say it was stopped.
+    func stopLoad() async {
+        guard !stopping, stoppable else { return }
+        stopAsked = measuring && info?.state != .loading ? .measure : .load
+        stopping = true
+        do {
+            try await api.cancel()
+        } catch {
+            // Not reached: the next state says whether anything stopped, and Stop can be pressed again.
+            stopAsked = nil
+            stopping = false
+        }
+    }
+
+    func dismissStopped() { stopped = nil }
+
+    /// The work Stop was asked of has ended: said as stopped only where it ended without its result.
+    private func settleStop(_ byStop: Bool) {
+        guard let asked = stopAsked else { return }
+        if byStop { stopped = asked }
+        stopAsked = nil
+        stopping = false
     }
 
     func refreshModels() async {
@@ -270,6 +314,14 @@ final class Engine: ObservableObject {
             let next = ServerInfo(o)
             let before = info
             info = next
+            // A load or measurement that begins clears what the last Stop said; one that ends after a
+            // Stop ended by it where the engine is empty again (a load that won the race opens as
+            // usual). A measurement this app asked for settles when its answer comes (measurePlan).
+            if next.busyLoading, before?.busyLoading != true {
+                stopped = nil
+            } else if !next.busyLoading, !measuring {
+                settleStop(next.state == .empty)
+            }
             if next.busyLoading {
                 // The server's count where it gives one; an older server's load counts from its first event.
                 if let s = next.loadElapsedSeconds { loadBase = (s, Date()) } else if loadBase == nil { loadBase = (0, Date()) }
@@ -307,6 +359,9 @@ final class Engine: ObservableObject {
             conversationEvents?("done", o)
             // A finished turn is a new measurement beside the plan the model runs with.
             if info?.model != nil { Task { await refreshPlan() } }
+            turnsDone += 1
+        case "discover":
+            discoveries += 1
         case "plan_progress":
             planProgress = PlanProgress(o)
         case "log":
@@ -327,7 +382,14 @@ final class Engine: ObservableObject {
 
     // MARK: calls
 
-    func load(_ path: String?) async throws { try await api.load(model: path) }
+    /// A load the person stopped is no failure: the status line says it was stopped.
+    func load(_ path: String?) async throws {
+        do {
+            try await api.load(model: path)
+        } catch let e as APIError where e.code == APIError.stopped {
+            return
+        }
+    }
     func unload() async throws { try await api.unload() }
     func cancel() async { try? await api.cancel() }
 
@@ -342,7 +404,16 @@ final class Engine: ObservableObject {
         config = try await api.updateConfig(autoPlan: on)
     }
 
-    func applyPlan() async throws { config = try await api.applyPlan() }
+    /// The plan into the settings; with `load`, the model opened on it when the server says it must
+    /// be. A load the person stopped is no failure (the status line says so): the plan was applied,
+    /// and the configuration is read again to show it.
+    func applyPlan(load: Bool = false) async throws {
+        do {
+            config = try await api.applyPlan(load: load)
+        } catch let e as APIError where load && e.code == APIError.stopped {
+            config = try await api.config()
+        }
+    }
 
     // MARK: models
 
@@ -424,6 +495,7 @@ final class Engine: ObservableObject {
         try await api.hfInspect(repo: repo, name: name, token: token)
     }
     func inspectEntry(_ id: String) async throws -> ModelCheck { try await api.inspectEntry(id: id) }
+    func discover() async throws -> [Advisor.Found] { try await api.discover() }
 
     /// Adds the model to the catalog and starts its download, as the other entries download;
     /// answers the entry's id, whose row the screen scrolls to.
@@ -475,15 +547,13 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(port, forKey: "BmoePort") }
     }
 
-    /// How the app looks: the system's light or dark, or always one of them. The web UI's choice.
-    enum Theme: String, CaseIterable, Identifiable {
-        case system, light, dark
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
-    }
-
-    @Published var theme: Theme {
-        didSet { defaults.set(theme.rawValue, forKey: "theme") }
+    /// How the app looks: "system" (the device's appearance picks the palette) or one palette's id,
+    /// as on the web UI. Only ever one of `ThemeChoices.app.choices`.
+    @Published var theme: String {
+        didSet {
+            defaults.set(theme, forKey: "theme")
+            Palette.choice = theme
+        }
     }
 
     /// Metrics: write a per-token CSV for every loaded model and show Metrics in Settings. Off until
@@ -496,6 +566,10 @@ final class Preferences: ObservableObject {
         shareOnNetwork = defaults.bool(forKey: "shareOnNetwork")
         port = ListenPort.chosen(String(defaults.integer(forKey: "BmoePort"))) ?? 0
         metricsCSV = defaults.object(forKey: "metricsCSV") as? Bool ?? false
-        theme = defaults.string(forKey: "theme").flatMap(Theme.init(rawValue:)) ?? .system
+        // Read back through the rule, which carries the old "light" and "dark" over to their
+        // palettes, and stored again so the old value is gone.
+        theme = ThemeChoices.app.restore(defaults.string(forKey: "theme"))
+        defaults.set(theme, forKey: "theme")
+        Palette.choice = theme
     }
 }

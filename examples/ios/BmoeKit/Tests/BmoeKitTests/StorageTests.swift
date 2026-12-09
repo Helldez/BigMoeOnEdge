@@ -54,7 +54,7 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(f.column("turn"), [1, 1])
         XCTAssertTrue(f.plottable.contains("wall_ms"))
         XCTAssertFalse(f.plottable.contains("step"))
-        XCTAssertEqual(f.title, "q.gguf · 4.50 tok/s")
+        XCTAssertEqual(f.title, "q.gguf, 4.50 tok/s")
         XCTAssertEqual(ColumnStats(f.column("wall_ms")!)?.mean ?? 0, 225.25, accuracy: 1e-9)
     }
 

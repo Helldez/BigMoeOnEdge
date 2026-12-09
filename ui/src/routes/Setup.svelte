@@ -1,14 +1,18 @@
 <script lang="ts">
-  // The first run (docs/screens.md, "First run"): one path to the first private answer, in real
-  // steps. Where a graphics pack applies to this computer and is missing, the first step installs
-  // it (or the person skips it, and the processor answers); then pick a model (one that fits in
-  // memory beside one larger than it), its download with the time left, and the model loads by
-  // itself when the download ends; the conversation opens with a few questions to try. Skip and
-  // "Already have gguf files?" stay one click away throughout.
+  // The first run (docs/screens.md, "First run"): one path to the first private answer, in three
+  // plain steps, machine first. Step one is this computer as the planner found it: what it can hold
+  // in memory (the planner's figure, or a plain "not measured yet"), its parts as pictures, and,
+  // where a graphics pack applies and is missing, the pack to install (or the processor). Step two
+  // picks a model from the same table the Models screen shows; step three downloads it with the
+  // time left, and the model loads by itself when the download ends; the conversation opens with a
+  // few questions to try. Skip and "Already have gguf files?" stay one click away throughout.
   import { onMount, untrack } from 'svelte';
   import Icon from '../components/Icon.svelte';
+  import Moe from '../components/Moe.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
-  import { api } from '../lib/api';
+  import ModelAdvisor from '../components/advisor/ModelAdvisor.svelte';
+  import { advisor } from '../stores/advisor.svelte';
+  import { api, isStopped } from '../lib/api';
   import type { Backends } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
   import { desktop, isDesktop } from '../lib/desktop';
@@ -17,8 +21,8 @@
   import { addSample, humanDuration, rate, secondsLeft, type Sample } from '../lib/eta';
   import { formatBytes, resumeLabel } from '../lib/format';
   import { libraryRows, recommendedEntry, setupChoices } from '../lib/library';
-  import { checkSentence, checkTone, mayDownload, type CheckState } from '../lib/modelCheck';
-  import { href } from '../lib/route';
+  import { checkSentence, checkTone, mayDownload } from '../lib/modelCheck';
+  import { fileUrl, href } from '../lib/route';
   import type { CatalogEntry, ModelsResponse } from '../lib/types';
   import { agent } from '../stores/agent.svelte';
   import { t } from '../lib/text';
@@ -115,25 +119,20 @@
   // What the picked model is on this computer, by the server's check of its header (the one the
   // Models screen runs before a Hugging Face download): asked when a model becomes the pick, the
   // suggested one included, and kept for the visit, so going back to a card costs nothing.
-  let checks = $state<Record<string, CheckState>>({});
-  function runCheck(id: string) {
-    if (checks[id]) return;
-    checks[id] = { state: 'pending' };
-    api.inspectEntry(id).then(
-      (check) => (checks[id] = { state: 'done', check }),
-      (e) => (checks[id] = { state: 'failed', why: e instanceof Error ? e.message : String(e) }),
-    );
-  }
   $effect(() => {
     const id = step === 1 ? chosen?.id : undefined;
-    if (id) untrack(() => runCheck(id));
+    if (id) untrack(() => advisor.want([], id));
   });
-  let check = $derived(chosen ? checks[chosen.id] : undefined);
+  let check = $derived(chosen ? advisor.checks[chosen.id] : undefined);
 
   let loadingNow = $derived(server.info?.state === 'loading' || server.info?.state === 'planning');
   // Where the person is on the path: the step follows the model's state, never a button.
   // A paused download is still the download step (with Resume), unless the person asked to pick again.
   let repick = $state(false);
+  // Picking another model goes back past the machine step: it has been seen.
+  $effect(() => {
+    if (repick) machineSeen = true;
+  });
   let paused = $derived(!!chosen?.partial && row?.state !== 'downloading');
   let modelStep = $derived<1 | 2 | 3>(
     loadingNow || row?.state === 'on_disk' || row?.state === 'loaded'
@@ -142,9 +141,12 @@
         ? 2
         : 1,
   );
-  // The steps shown: the graphics one first when it is on the path.
-  let STEPS = $derived(offered ? (['setup.step.graphics', 'setup.step.pick', 'setup.step.download', 'setup.step.start'] as const) : (['setup.step.pick', 'setup.step.download', 'setup.step.start'] as const));
-  let current = $derived(graphicsPending ? 1 : modelStep + (offered ? 1 : 0));
+  // The three steps along the top: this machine (and its graphics pack, when one is on the path),
+  // a model, its download (which ends in the load). The machine is shown until the person moves on,
+  // unless a download already runs: the screen reopens where the person left it.
+  const STEPS = ['setup.step.machine', 'setup.step.model', 'setup.step.download'] as const;
+  let machineSeen = $state(false);
+  let current = $derived<1 | 2 | 3>(graphicsPending || (!machineSeen && modelStep === 1) ? 1 : modelStep === 1 ? 2 : 3);
   // The model's own step, for the panels below (1 pick, 2 download, 3 start).
   let step = $derived(modelStep);
 
@@ -189,14 +191,24 @@
     try {
       await api.load(path);
     } catch (e) {
+      // A load the person stopped is no failure, and is not started again by itself (below).
+      if (isStopped(e)) return;
       started = false;
       actionError = e instanceof Error ? e.message : String(e);
     } finally {
       busy = false;
     }
   }
+  // Stopped: the step says so and waits for the person to start again.
+  let stoppedHere = $derived(started && !busy && !loadingNow && server.stopped === 'load');
+  function startAgain() {
+    server.dismissStopped();
+    actionError = '';
+    started = false;
+    start();
+  }
   $effect(() => {
-    if (step === 3 && !loadingNow && row?.state === 'on_disk' && !actionError) start();
+    if (step === 3 && !loadingNow && row?.state === 'on_disk' && !actionError && !server.stopped) start();
   });
   // The conversation opens when the model can answer, not while it still loads.
   $effect(() => {
@@ -205,6 +217,49 @@
       location.hash = href('chat');
     }
   });
+
+  // This computer as the planner found it: what a model may hold, and its parts as pictures, each
+  // picture the server's (a photo, or a drawing it names); no part is named here.
+  let holdable = $derived(plan?.host?.holdable ?? 0);
+  interface Part {
+    key: string;
+    name: string;
+    sub: string;
+    picture?: { src: string; alt?: string; credit?: string };
+  }
+  let parts = $derived.by<Part[]>(() => {
+    if (!plan) return [];
+    const out: Part[] = [];
+    const devs = [...(plan.devices ?? [])].sort((a, b) => Number(a.cpu) - Number(b.cpu));
+    for (const d of devs)
+      out.push({
+        key: d.name,
+        name: d.description || d.name,
+        sub: d.cpu
+          ? plan.host?.cores
+            ? t('setup.part.threads', { n: plan.host.cores })
+            : ''
+          : [d.own_memory && d.memory_total > 0 ? formatBytes(d.memory_total) : '', d.backend && d.backend !== d.description ? d.backend : ''].filter(Boolean).join(', '),
+        picture: d.picture,
+      });
+    const h = plan.host;
+    if (h) {
+      out.push({ key: 'memory', name: t('setup.part.memory'), sub: t('setup.part.memory.sub', { total: formatBytes(h.memory_total), free: formatBytes(h.holdable) }), picture: h.memory_picture });
+      out.push({ key: 'storage', name: t('machine.storage'), sub: h.storage_mibs > 0 ? t('machine.storage.rate', { rate: ((h.storage_mibs * 1048576) / 1e9).toFixed(1) }) : '', picture: h.storage_picture });
+    }
+    return out;
+  });
+  let brokenPictures = $state<Record<string, boolean>>({});
+  // Moe says the engine's state beside the title: working, in trouble, or asleep with no model yet.
+  let mood = $derived<'idle' | 'busy' | 'alert' | 'sleep'>(
+    error || packError || actionError || dl?.state === 'error'
+      ? 'alert'
+      : installing || loadingNow || dl?.state === 'running'
+        ? 'busy'
+        : server.ready
+          ? 'idle'
+          : 'sleep',
+  );
 
   const gb = (mib: number) => Math.round(mib / 1024);
   // What the graphics are, said under the machine's facts when there is no step to take.
@@ -224,58 +279,90 @@
             : '',
   );
 </script>
-
 <div class="page-col setup">
-  <header class="hero">
-    <img src="/logo.svg" alt="" width="64" height="64" />
-    <h1>{t('setup.title')}</h1>
-    <p class="muted">{t('setup.lead')}</p>
-    {#if host}
-      <p class="machine small">
-        {[t('setup.memory', { gb: gb(host.ram_total_mib) }), t('setup.cores', { n: host.cpu_threads }), ...gpus].join(' · ')}
-      </p>
-    {/if}
-    {#if gfxLine && !graphicsPending}<p class="machine small">{gfxLine}</p>{/if}
+  <header class="top">
+    <span class="who">
+      <Moe {mood} size={40} />
+      <strong>{t('setup.title')}</strong>
+    </span>
+    <ol class="steps" aria-label={t('setup.steps')}>
+      {#each STEPS as key, i (key)}
+        <li class:done={current > i + 1} class:now={current === i + 1} aria-current={current === i + 1 ? 'step' : undefined}>
+          <span class="figure">{i + 1}</span> {t(key)}{#if current > i + 1}<Icon name="check" size={14} />{/if}
+        </li>
+      {/each}
+    </ol>
   </header>
 
-  <ol class="progress-steps" aria-label={t('setup.steps')}>
-    {#each STEPS as key, i (key)}
-      <li class:done={current > i + 1} class:now={current === i + 1} aria-current={current === i + 1 ? 'step' : undefined}>
-        <span class="n" aria-hidden="true">{#if current > i + 1}<Icon name="check" size={14} />{:else}{i + 1}{/if}</span>
-        <span>{t(key)}</span>
-      </li>
-    {/each}
-  </ol>
+  <section class="body" aria-live="polite">
+    {#if current === 1}
+      <!-- Step one: this computer, as the planner found it. -->
+      <h1 class="claim">{holdable > 0 ? t('setup.machine.title', { size: formatBytes(holdable) }) : t('setup.machine.unknown')}</h1>
+      <div class="lead">
+        {#if plan?.host?.text}<p>{plan.host.text}</p>{/if}
+        <p>{t('setup.machine.streams')}</p>
+        <p class="muted">{t('setup.lead')}</p>
+      </div>
+      {#if parts.length}
+        <ul class="parts">
+          {#each parts as p (p.key)}
+            <li>
+              <div class="pic" class:drawing={!!p.picture && !p.picture.credit}>
+                {#if p.picture && !brokenPictures[p.key]}
+                  {#if p.picture.credit}
+                    <img src={p.picture.src} alt={p.picture.alt ?? p.name} loading="lazy" onerror={() => (brokenPictures = { ...brokenPictures, [p.key]: true })} />
+                  {:else}
+                    <!-- A drawing takes the ink of the words, as Moe does: drawn as a mask. -->
+                    <span class="mask" role="img" aria-label={p.picture.alt ?? p.name} style:--pic="url('{fileUrl(p.picture.src)}')"></span>
+                  {/if}
+                {/if}
+              </div>
+              <strong>{p.name}</strong>
+              {#if p.sub}<span class="sub figure">{p.sub}</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      {:else if host}
+        <p class="muted small">{[t('setup.memory', { gb: gb(host.ram_total_mib) }), t('setup.cores', { n: host.cpu_threads }), ...gpus].join(', ')}</p>
+      {/if}
+      {#if gfxLine && !graphicsPending}<p class="muted small">{gfxLine}</p>{/if}
 
-  <section class="sheet" aria-live="polite">
-    {#if error}
+      {#if graphicsPending && gfx?.kind === 'offer'}
+        <!-- The graphics pack: what it is, what it needs, what happens next; or the processor. -->
+        <div class="gfx">
+          <h2>{t('setup.graphics.title')}</h2>
+          <p>{t('setup.graphics.lead', { name: gfx.pack.title })}</p>
+          <p class="muted small">{isDesktop() ? t('setup.graphics.after.app') : t('setup.graphics.after.browser')}</p>
+          {#if installing}
+            {#if packProgress && packProgress.total > 0}
+              <ProgressBar received={packProgress.received} total={packProgress.total} label={t('backends.installing', { name: gfx.pack.title })} />
+            {:else}
+              <p class="muted" role="status">{t('backends.installing', { name: gfx.pack.title })}</p>
+            {/if}
+          {:else}
+            <div class="actions">
+              <button type="button" class="primary" onclick={() => installPack(gfx.pack.id)}>
+                <Icon name="download" size={16} />{gfx.pack.size ? t('setup.graphics.install.size', { name: gfx.pack.title, size: formatBytes(gfx.pack.size) }) : t('setup.graphics.install', { name: gfx.pack.title })}
+              </button>
+              <button type="button" onclick={() => (skipped = true)}>{t('setup.graphics.skip')}</button>
+            </div>
+          {/if}
+          {#if packError}<p class="banner error" role="alert">{t('backends.installFailed')} {packError}</p>{/if}
+        </div>
+      {:else}
+        <div class="actions">
+          <button type="button" class="primary" onclick={() => (machineSeen = true)}>{t('setup.machine.choose')}</button>
+          <a class="button" href="{href('models')}/add-folder">{t('setup.machine.have')}</a>
+        </div>
+      {/if}
+    {:else if error}
       <p class="banner error" role="alert">{t('setup.modelsFailed')} {error} <button type="button" class="small" onclick={refresh}>{t('action.retry')}</button></p>
     {:else if !data}
       <span class="skeleton line"></span><span class="skeleton line"></span>
-    {:else if graphicsPending && gfx?.kind === 'offer'}
-      <!-- The graphics card: what it is, what it needs, what happens next; or the processor. -->
-      <h2>{t('setup.graphics.title')}</h2>
-      <p>{t('setup.graphics.lead', { name: gfx.pack.title })}</p>
-      <p class="muted small">{isDesktop() ? t('setup.graphics.after.app') : t('setup.graphics.after.browser')}</p>
-      {#if installing}
-        {#if packProgress && packProgress.total > 0}
-          <ProgressBar received={packProgress.received} total={packProgress.total} label={t('backends.installing', { name: gfx.pack.title })} />
-        {:else}
-          <p class="muted" role="status">{t('backends.installing', { name: gfx.pack.title })}</p>
-        {/if}
-      {:else}
-        <div class="actions">
-          <button type="button" class="primary" onclick={() => installPack(gfx.pack.id)}>
-            <Icon name="download" size={16} />{gfx.pack.size ? t('setup.graphics.install.size', { name: gfx.pack.title, size: formatBytes(gfx.pack.size) }) : t('setup.graphics.install', { name: gfx.pack.title })}
-          </button>
-          <button type="button" onclick={() => (skipped = true)}>{t('setup.graphics.skip')}</button>
-        </div>
-      {/if}
-      {#if packError}<p class="banner error" role="alert">{t('backends.installFailed')} {packError}</p>{/if}
     {:else if !chosen}
       <p>{t('setup.noCatalog')} <a href={href('models')}>{t('nav.models')}</a></p>
     {:else if step === 1}
-      <h2>{t('setup.pick.title')}</h2>
+      <h1 class="title">{t('setup.pick.title')}</h1>
       <!-- Said before the list, with the two ways around it as buttons: the list is a suggestion,
            and a person with a gguf of their own must not have to find a link under the sheet. -->
       <p class="note">{t('setup.pick.any')}</p>
@@ -283,17 +370,9 @@
         <a class="button" href="{href('models')}/add-folder"><Icon name="folder" size={16} />{t('setup.other.have')}</a>
         <a class="button" href={href('models')}><Icon name="search" size={16} />{t('setup.other.find')}</a>
       </div>
-      <h3>{t('setup.pick.suggested')}</h3>
+      <h2 class="sub-title">{t('setup.pick.suggested')}</h2>
       {#if choices.length}
-        <div class="choices" role="radiogroup" aria-label={t('setup.pick.title')}>
-          {#each choices as e (e.id)}
-            <button type="button" role="radio" aria-checked={chosen.id === e.id} class="choice" onclick={() => (pick = e.id)}>
-              <strong>{e.title}</strong>
-              <span class="muted small">{formatBytes(e.bytes)}</span>
-              {#if checks[e.id]?.state === 'done'}<span class="badge {checkTone(checks[e.id])}">{t('setup.check.done')}</span>{/if}
-            </button>
-          {/each}
-        </div>
+        <ModelAdvisor entries={choices} selected={chosen.id} onPick={(id) => (pick = id)} compact />
       {:else}
         <div class="single">
           <strong>{chosen.title}</strong>
@@ -322,11 +401,12 @@
         <button type="button" class="primary" disabled={busy || !mayDownload(check)} onclick={() => { repick = false; download(); }}>
           <Icon name="download" size={16} />{chosen.partial ? resumeLabel(chosen.received ?? 0, chosen.bytes) : t('setup.download.size', { size: formatBytes(chosen.bytes) })}
         </button>
+        <button type="button" onclick={() => (machineSeen = false)}>{t('setup.back')}</button>
         <span class="muted small">{t('setup.download.help')}</span>
       </div>
       {#if dl?.state === 'error'}<p class="banner error" role="alert">{t('setup.downloadFailed')} {dl.error}</p>{/if}
     {:else if step === 2 && paused}
-      <h2>{t('setup.paused', { name: chosen.title })}</h2>
+      <h1 class="title">{t('setup.paused', { name: chosen.title })}</h1>
       <ProgressBar received={chosen.received ?? 0} {total} label={t('setup.paused', { name: chosen.title })} />
       <p class="muted small">{t('setup.paused.help')}</p>
       {#if dl?.state === 'error'}<p class="banner error" role="alert">{t('setup.downloadFailed')} {dl.error}</p>{/if}
@@ -337,12 +417,11 @@
         <button type="button" onclick={() => (repick = true)}>{t('setup.repick')}</button>
       </div>
     {:else if step === 2}
-      <h2>{t('setup.downloading', { name: chosen.title })}</h2>
+      <h1 class="title">{t('setup.downloading', { name: chosen.title })}</h1>
       <ProgressBar received={dl?.received ?? chosen.received ?? 0} {total} label={t('setup.downloading', { name: chosen.title })} />
       <p class="eta">
         {#if left !== null}
-          <strong>{t('setup.left', { time: humanDuration(left) })}</strong>
-          {#if speed}<span class="muted"> · {t('setup.speed', { rate: formatBytes(speed) })}</span>{/if}
+          <strong>{t('setup.left', { time: humanDuration(left) })}</strong>{#if speed}<span class="muted">, {t('setup.speed', { rate: formatBytes(speed) })}</span>{/if}
         {:else}
           <span class="muted">{t('setup.measuring')}</span>
         {/if}
@@ -353,11 +432,14 @@
         <button type="button" onclick={() => api.cancelDownload(chosen.id).then(refresh)}>{t('action.pause')}</button>
       </div>
     {:else}
-      <h2>{t('setup.starting', { name: chosen.title })}</h2>
+      <h1 class="title">{t('setup.starting', { name: chosen.title })}</h1>
       <p class="muted">{t('setup.starting.help')}</p>
       {#if actionError}
         <p class="banner error" role="alert">{actionError}</p>
         <div class="actions"><button type="button" class="primary" onclick={() => { actionError = ''; start(); }}>{t('action.retry')}</button></div>
+      {:else if stoppedHere}
+        <p class="banner info" role="status">{t('status.stopped.load')}</p>
+        <div class="actions"><button type="button" class="primary" onclick={startAgain}>{t('setup.startAgain')}</button></div>
       {:else}
         <span class="skeleton line"></span>
       {/if}
@@ -366,12 +448,10 @@
   </section>
 
   <p class="aside small">
-    <!-- The pick step offers these two itself, as buttons. -->
-    {#if step !== 1 || !chosen || graphicsPending}
+    <!-- The machine and pick steps offer these two themselves, as buttons. -->
+    {#if current === 3 || !chosen}
       <a href="{href('models')}/add-folder">{t('setup.have')}</a>
-      <span aria-hidden="true">·</span>
       <a href={href('models')}>{t('setup.more')}</a>
-      <span aria-hidden="true">·</span>
     {/if}
     <a href="#/chat">{t('setup.skip')}</a>
   </p>
@@ -379,123 +459,158 @@
 
 <style>
   .setup {
-    max-width: 44rem;
+    max-width: 68rem;
   }
-  .hero {
-    text-align: center;
+  .top {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: var(--s2);
-    margin: var(--s5) 0 var(--s5);
+    justify-content: space-between;
+    gap: var(--s3) var(--s5);
+    flex-wrap: wrap;
+    margin: var(--s2) 0 var(--s6);
   }
-  /* The chip on a sheet over the seal's yellow rule, as on the conversation's welcome. */
-  .hero img {
-    image-rendering: pixelated;
-    padding: 12px;
-    border-radius: var(--radius);
-    background: var(--surface);
-    box-shadow: var(--shadow-md);
-    border-bottom: 3px solid var(--seal);
-    box-sizing: content-box;
+  .who {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s3);
+    font-size: 1rem;
   }
-  .hero h1 {
-    margin: var(--s3) 0 0;
-  }
-  .hero p {
-    margin: 0;
-    max-width: 32rem;
-  }
-  .machine {
-    color: var(--muted);
-  }
-  /* Where the person is: three numbered steps, the current one in ink, the done ones checked. */
-  .progress-steps {
+  /* Where the person is: three plain steps, the current one in ink, no numbered circles. */
+  .steps {
     list-style: none;
-    margin: 0 0 var(--s4);
+    margin: 0;
     padding: 0;
     display: flex;
-    justify-content: center;
     gap: var(--s5);
     flex-wrap: wrap;
     color: var(--muted);
     font-size: 0.875rem;
-    font-weight: 550;
   }
-  .progress-steps li {
-    display: flex;
+  .steps li {
+    display: inline-flex;
     align-items: center;
-    gap: var(--s2);
+    gap: var(--s1);
   }
-  .n {
-    width: 1.5rem;
-    height: 1.5rem;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    border: 1.5px solid var(--line-strong);
-    font-size: 0.75rem;
-  }
-  .now {
+  .steps .now {
     color: var(--text);
+    font-weight: 650;
   }
-  .now .n {
-    background: var(--accent-fill);
-    border-color: var(--accent-fill);
-    color: var(--on-accent);
-  }
-  .done .n {
-    border-color: var(--ok);
-    color: var(--ok);
-  }
-  .sheet {
-    background: var(--surface);
-    border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
-    padding: var(--s5);
+  .body {
     display: flex;
     flex-direction: column;
-    gap: var(--s3);
+    gap: var(--s4);
   }
-  .sheet h2 {
+  .claim {
+    overflow-wrap: break-word;
+    min-width: 0;
+    margin: 0;
+    font-size: clamp(1.75rem, 1.2rem + 2.2vw, 2.5rem);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.12;
+    max-width: 28em;
+  }
+  .title {
+    overflow-wrap: break-word;
+    min-width: 0;
+    margin: 0;
+    font-size: 1.5rem;
+    letter-spacing: -0.02em;
+  }
+  .lead {
+    max-width: 40rem;
+    color: var(--muted);
+    font-size: 1.0625rem;
+  }
+  .lead p {
+    margin: 0 0 var(--s1);
+  }
+  .lead p:first-child {
+    color: var(--text);
+  }
+  .parts {
+    list-style: none;
+    margin: var(--s2) 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(11rem, calc(50% - var(--s2))), 1fr));
+    gap: var(--s4);
+  }
+  .parts li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .pic {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    margin-bottom: var(--s2);
+  }
+  /* Laid over the tile, not in its grid track, so a square photo cannot grow past the tile. */
+  .pic img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    padding: var(--s2);
+    box-sizing: border-box;
+    border-radius: var(--radius-sm);
+  }
+  /* The server's drawings are coloured files: shown in the ink of the words instead. */
+  .mask {
+    width: 60%;
+    height: 60%;
+    background: var(--muted);
+    mask: var(--pic) center / contain no-repeat;
+    -webkit-mask: var(--pic) center / contain no-repeat;
+  }
+  .parts strong {
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .gfx {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s2);
+    padding: var(--s4) var(--s5);
+    background: var(--surface);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
+    max-width: 44rem;
+  }
+  .gfx h2 {
     margin: 0;
     font-size: 1.125rem;
   }
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: var(--s3);
-  }
-  .choice {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
-    gap: var(--s1);
-    padding: var(--s3);
-    text-align: left;
-    white-space: normal;
-    font-weight: 400;
-    line-height: 1.4;
-    box-shadow: none;
-  }
-  .choice[aria-checked='true'] {
-    border-color: var(--accent);
-    box-shadow: inset 0 0 0 1px var(--accent);
-    background: var(--accent-tint);
-  }
-  .choice strong {
-    overflow-wrap: anywhere;
+  .gfx p {
+    margin: 0;
   }
   .note {
     margin: 0;
+    max-width: 44rem;
+  }
+  .sub-title {
+    margin: var(--s2) 0 0;
+    font-size: 1rem;
   }
   .check {
     display: flex;
     flex-direction: column;
     gap: var(--s1);
-    padding: var(--s3);
-    border: 1px solid var(--line);
+    padding: var(--s3) var(--s4);
+    background: var(--surface);
+    border: var(--edge) solid var(--line);
     border-radius: var(--radius);
   }
   .check p {
@@ -536,10 +651,6 @@
       animation: none;
     }
   }
-  h3 {
-    margin: var(--s2) 0 0;
-    font-size: 0.9375rem;
-  }
   .single {
     display: flex;
     flex-direction: column;
@@ -550,6 +661,7 @@
     align-items: center;
     gap: var(--s3);
     flex-wrap: wrap;
+    margin-top: var(--s2);
   }
   .eta {
     margin: 0;
@@ -559,13 +671,12 @@
   }
   .aside {
     display: flex;
-    justify-content: center;
-    gap: var(--s2);
+    gap: var(--s4);
     flex-wrap: wrap;
-    margin-top: var(--s4);
+    margin-top: var(--s6);
     color: var(--muted);
   }
-  .sheet :global(.section) {
+  .body :global(.section) {
     margin: 0;
   }
 </style>

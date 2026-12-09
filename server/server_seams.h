@@ -22,6 +22,9 @@ struct ServerSeams {
     // Load the compute backends at start. A test with a scripted engine computes nothing, and leaves
     // them out so its start does not wait on the machine's driver (a GPU library compiled at load).
     bool load_backends = true;
+    // The home folder whose agents Connect sets up ("" is the user's own): a test keeps its hands off
+    // the real ones.
+    std::string home;
 };
 
 } // namespace bmoe::server

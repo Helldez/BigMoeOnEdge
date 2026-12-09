@@ -31,6 +31,8 @@ data class PlanFigures(
     /** The pool of what this process may hold, when the plan charged one. */
     val heldBytes: Long?,
     val capBytes: Long?,
+    /** The storage's measured read rate in GB/s (decimal, as a drive's rate is sold), null unmeasured. */
+    val storageGbs: Double? = null,
 )
 
 fun planFigures(p: PlanResult): PlanFigures {
@@ -45,6 +47,7 @@ fun planFigures(p: PlanResult): PlanFigures {
         measuredHitPct = p.measured?.cacheHitPct?.takeIf { it >= 0 },
         heldBytes = host?.takeIf { it.capBytes > 0 }?.heldBytes,
         capBytes = host?.capBytes?.takeIf { it > 0 },
+        storageGbs = p.host?.storageMibs?.takeIf { it > 0 }?.let { it * 1048576 / 1e9 },
     )
 }
 

@@ -75,6 +75,15 @@ const char * kv_cache_type_name(KvCacheType t) {
     return "f16";
 }
 
+bool reasoning_effort_off(const std::string & effort) {
+    return effort == "none" || effort == "off";
+}
+
+bool think_with_effort(bool think, const std::string & effort) {
+    if (effort.empty()) return think;
+    return !reasoning_effort_off(effort);
+}
+
 ValidationResult validate(const RunConfig & cfg) {
     ValidationResult r;
     auto fail = [&](std::string msg) {
@@ -100,6 +109,9 @@ ValidationResult validate(const RunConfig & cfg) {
     }
     if (cfg.n_predict < 0) {
         return fail("{n-predict} must be 0 (as far as the context goes) or more");
+    }
+    if (cfg.reasoning_budget < RunConfig::reasoning_budget_unlimited) {
+        return fail("{reasoning-budget} must be -1 (no limit), 0 (no reasoning) or a number of tokens");
     }
     if (cfg.n_threads <= 0) {
         return fail("{threads} must be at least 1");

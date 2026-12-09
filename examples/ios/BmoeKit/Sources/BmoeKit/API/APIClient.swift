@@ -21,6 +21,8 @@ public struct APIError: LocalizedError, Equatable, Sendable {
     public static let noModel = "no_model"
     /// The text was not a repository id or URL: the screen searches for it instead.
     public static let notARepo = "not_a_repo"
+    /// A load the person stopped (`POST /api/cancel` while it measured or loaded): no failure to show.
+    public static let stopped = "stopped"
 
     /// The server's `{"error", "code"}` when it sent them, otherwise the bare status.
     public init(status: Int, body: Data) {
@@ -127,6 +129,12 @@ public final class APIClient: @unchecked Sendable {
         ModelCheck(try await send("POST", "/api/models/inspect", .object(["id": .string(id)]), timeout: Self.slow))
     }
 
+    /// The models the server found at its sources (`GET /api/discover`), answered at once from what
+    /// it keeps; `refresh` asks it to look again in the background (a `discover` event says when).
+    public func discover(refresh: Bool = false) async throws -> [Advisor.Found] {
+        Advisor.Found.parse(try await get(refresh ? "/api/discover?refresh=1" : "/api/discover", timeout: Self.quick))
+    }
+
     /// Adds the model to the catalog; answers the new entry's id.
     public func hfAdd(repo: String, name: String, token: String) async throws -> String {
         try await send("POST", "/api/hf/add", HF.body(repo: repo, name: name, token: token), timeout: Self.slow)["id"]
@@ -166,8 +174,11 @@ public final class APIClient: @unchecked Sendable {
         PlanResult(try await get(measure ? "/api/plan?measure=1" : "/api/plan?cached=1", timeout: Self.slow))
     }
 
-    public func applyPlan() async throws -> ConfigState {
-        ConfigState(try await send("POST", "/api/plan/apply", nil, timeout: Self.quick))
+    /// The plan into the settings. With `load` the server also opens the plan's model when it is not
+    /// the open one or a value it set takes effect only at load, and answers once that load is done.
+    public func applyPlan(load: Bool = false) async throws -> ConfigState {
+        ConfigState(try await send("POST", "/api/plan/apply", load ? ["load": .bool(true)] : nil,
+                                   timeout: load ? Self.slow : Self.quick))
     }
 
     /// Reads the release feed: the one network request made only when a person asks.

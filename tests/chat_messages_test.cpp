@@ -306,6 +306,84 @@ static void parallel_call_checks(common_chat_templates * tmpls,
     if (false_holds_one) check(parsed_one == 1, "with parallel_tool_calls false, the parser keeps the first");
 }
 
+// The reasoning budget over the template's own span (llama.cpp's reasoning-budget sampler, as the
+// session holds it): a span that has taken its budget is closed with the template's first close, one
+// forced token at a time, and the turn is free again after it. No marker is named here: the span's
+// open and close are read from the template the session renders.
+static void reasoning_budget_checks(common_chat_templates * tmpls,
+                                    const llama_vocab * vocab,
+                                    const std::vector<ChatMessage> & convo) {
+    std::printf("\nReasoning-budget checks\n");
+    auto rendered = [&](bool think) {
+        common_chat_templates_inputs inputs;
+        detail::build_turn_inputs(inputs, detail::to_common_messages(convo), think, ThinkControl::Template);
+        return common_chat_templates_apply(tmpls, inputs);
+    };
+    const common_chat_params thinking = rendered(true);
+    check(!thinking.thinking_start_tag.empty() && !thinking.thinking_end_tags.empty(),
+          "the template declares a reasoning span to budget");
+    const std::string close = thinking.thinking_end_tags.empty() ? "" : thinking.thinking_end_tags[0];
+    // Walks free reasoning through the budget as the decode loop does, until it forces; then takes
+    // what it forces. Returns how many free tokens went in, and the forced text in `forced_text`.
+    const std::vector<llama_token> prose =
+        common_tokenize(vocab, "Let me think about this step by step, slowly and carefully.", false, true);
+    auto walk = [&](detail::ReasoningBudget & b, std::string & forced_text) {
+        int free = 0;
+        for (const llama_token t : prose) {
+            if (b.forced() != LLAMA_TOKEN_NULL) break;
+            b.accept(t);
+            ++free;
+        }
+        for (int guard = 0; guard < 64; ++guard) {
+            const llama_token f = b.forced();
+            if (f == LLAMA_TOKEN_NULL) break;
+            if (!b.allows(f)) return -1;
+            forced_text += common_token_to_piece(vocab, f, true);
+            b.accept(f);
+        }
+        return free;
+    };
+    {
+        detail::ReasoningBudget b;
+        b.init(thinking, vocab, -1);
+        check(!b.active(), "budget -1: no limit, nothing armed");
+    }
+    {
+        detail::ReasoningBudget b;
+        b.init(thinking, vocab, 4);
+        std::string forced;
+        const int free = walk(b, forced);
+        check(b.active() && free == 4 && free < (int) prose.size(),
+              "a budget of 4 lets 4 reasoning tokens through in a turn the prompt opens thinking");
+        check(!close.empty() && forced == close, "then forces the template's own close: " + forced);
+        check(b.forced() == LLAMA_TOKEN_NULL && b.allows(prose.front()), "and the answer after it is free");
+    }
+    {
+        detail::ReasoningBudget b;
+        b.init(thinking, vocab, 0);
+        const llama_token first = b.forced();
+        check(b.active() && first != LLAMA_TOKEN_NULL && !b.allows(prose.front()),
+              "budget 0: the close is forced at the first token of a turn the prompt opens thinking");
+        std::string forced;
+        check(walk(b, forced) == 0 && forced == close, "budget 0: no reasoning token goes through");
+    }
+    {
+        // Thinking off on a template that renders the span closed: nothing left to force.
+        detail::ReasoningBudget b;
+        b.init(rendered(false), vocab, 0);
+        check(b.forced() == LLAMA_TOKEN_NULL && b.allows(prose.front()),
+              "a span the prompt already closed is not forced again");
+    }
+    {
+        common_chat_params none = thinking;
+        none.thinking_start_tag.clear();
+        none.thinking_end_tags.clear();
+        detail::ReasoningBudget b;
+        b.init(none, vocab, 0);
+        check(!b.active(), "a template that declares no span is not budgeted");
+    }
+}
+
 int main() {
     completed_json_checks();
     const std::string tmpl = read_file(BMOE_QWEN3_TEMPLATE_PATH);
@@ -448,6 +526,7 @@ int main() {
             std::string err;
             check(g.init(none, vocab, err) && !g.active(), "a turn without a grammar runs unconstrained");
         }
+        reasoning_budget_checks(tmpls.get(), vocab, convo);
         response_format_checks(tmpls.get(), vocab, convo, tools, call_text, false);
         parallel_call_checks(tmpls.get(), vocab, convo, tools, call_text, "Qwen3.5 specialized parser", true);
         const std::string auto_tmpl = read_file(BMOE_QWEN3_AUTO_TEMPLATE_PATH);

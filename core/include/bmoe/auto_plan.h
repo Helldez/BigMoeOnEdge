@@ -21,6 +21,7 @@
 #include "bmoe/plan.h"
 #include "bmoe/routing.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -59,6 +60,11 @@ struct AutoPlanOptions {
     // Called on the planning thread; empty, nothing is reported.
     std::function<void(const char * step, int index, int count)> on_step;
 
+    // Optional caller-owned flag, borrowed until probe_and_plan returns. Checked before stages and
+    // after the rules; an in-flight probe finishes before that boundary. A stopped measurement
+    // returns a declined plan with the request unchanged, and must not continue an auto-load.
+    const std::atomic<bool> * stop = nullptr;
+
     // The routing this model recorded on an earlier run (Session::routing_record), kept by the
     // front-end against the model file's fingerprint (model_fingerprint in bmoe/probe.h). With it the
     // cache is priced on the model's own hit curve (bmoe/routing.h); without it, or with one that is
@@ -91,6 +97,9 @@ struct AutoPlan {
     // the rules on again.
     Placement placement;
     std::vector<std::string> backends;
+    // Whether the run was pinned to the cores (`--devices cpu`): every fit is then asked of the host
+    // alone (probe_placement's host_only), the first one and the re-fits.
+    bool fit_host_only = false;
 
     // What a re-fit answers from besides the facts' own file, devices and backends: the graph's width,
     // the context, the KV cache's types and the draft context the fit makes room for.

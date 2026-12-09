@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, openEvents, streamChat } from './api';
+import { ApiError, api, isStopped, openEvents, streamChat } from './api';
 import { auth } from './auth';
 import type { SseEvent } from './sse';
 
@@ -47,6 +47,12 @@ describe('api', () => {
     for (const c of calls) expect(contentType(c.init), c.path).toBe('application/json');
     expect(calls[0].init.body).toBeUndefined();
     expect(calls[4].init.body).toBe('{"model":"m.gguf"}');
+  });
+
+  it('sends the wish to load with the plan as its body', async () => {
+    stub();
+    await api.applyPlan({ load: true });
+    expect(calls[0].init.body).toBe('{"load":true}');
   });
 
   it('sends a read as a plain GET', async () => {
@@ -116,5 +122,14 @@ describe('api', () => {
     await openEvents(() => opened++, (ev) => seen.push(ev), ac.signal);
     expect(opened).toBe(1);
     expect(seen.map((e) => `${e.event} ${e.data}`)).toEqual(['state {"state":"empty"}', 'token {"wall_ms":3}']);
+  });
+});
+
+// A load the person stopped answers 400 with code `stopped`: no screen shows it as a failure.
+describe('isStopped', () => {
+  it('is the stopped code only', () => {
+    expect(isStopped(new ApiError(400, 'the load was stopped', { error: 'the load was stopped', code: 'stopped' }))).toBe(true);
+    expect(isStopped(new ApiError(400, 'the model failed to load', { error: 'the model failed to load' }))).toBe(false);
+    expect(isStopped(new Error('stopped'))).toBe(false);
   });
 });

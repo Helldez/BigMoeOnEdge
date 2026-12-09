@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { downloadSummary, fitTone, libraryRows, recommendedEntry, sameModelOnDisk, setupChoices } from './library';
+import { deleteTarget, downloadSummary, FOLDED_ROWS, fitTone, foldedRows, libraryRows, recommendedEntry, sameModelOnDisk, setupChoices } from './library';
 import type { CatalogEntry, DownloadEvent, LocalModel } from './types';
 
 // Made-up names and sizes: nothing here depends on a real model.
@@ -190,5 +190,46 @@ describe('recommendedEntry', () => {
     expect(setupChoices(catalog).map((c) => c.id)).toEqual(['small', 'mid', 'big']);
     // One model: no list, the suggestion stands alone.
     expect(setupChoices([e('small', 4 * GB), e('mine', 1 * GB, true)])).toEqual([]);
+  });
+});
+
+describe('deleting a model', () => {
+  const ADDED = '/elsewhere/gguf';
+  const LAUNCH = '/operator/models';
+  const folders = { default_models_dir: DIR, chosen_models_dir: '', models_dir_at_launch: false, launch_scan_dirs: [LAUNCH], chosen_scan_dirs: [ADDED] };
+  it('names a model of the models folder by its listing name, with no folder', () => {
+    expect(deleteTarget(local('a.gguf', { folder: 'sub' }), { models_dir: DIR, folders })).toEqual({ name: 'sub/a.gguf', dir: '' });
+  });
+  it('offers a model in a folder the person added, with that folder', () => {
+    expect(deleteTarget(local('b.gguf', { dir: ADDED }), { models_dir: DIR, folders })).toEqual({ name: 'b.gguf', dir: ADDED });
+  });
+  it('never offers a model in a folder the launch named', () => {
+    expect(deleteTarget(local('c.gguf', { dir: LAUNCH }), { models_dir: DIR, folders })).toBeNull();
+  });
+});
+
+describe('folding a long list of models', () => {
+  const rows = (n: number) =>
+    libraryRows({ models_dir: DIR, catalog: [] }, Array.from({ length: n }, (_, i) => local(`m${i}.gguf`)), {}, null);
+  it('shows a short list whole', () => {
+    expect(foldedRows(rows(FOLDED_ROWS), [])).toBeNull();
+  });
+  it('puts the models loaded lately first, newest first, then the list from the top', () => {
+    const r = rows(FOLDED_ROWS + 3);
+    const recent = [`${DIR}/m7.gguf`, `${DIR}/m5.gguf`];
+    const shown = foldedRows(r, recent)!;
+    expect(shown).toHaveLength(FOLDED_ROWS);
+    expect(shown.map((x) => x.local?.name).slice(0, 3)).toEqual(['m7.gguf', 'm5.gguf', 'm0.gguf']);
+  });
+  it('never hides the loaded model or one still arriving', () => {
+    const r = libraryRows(
+      { models_dir: DIR, catalog: [] },
+      [...Array.from({ length: FOLDED_ROWS + 2 }, (_, i) => local(`m${i}.gguf`)), local('half.gguf', { complete: false })],
+      {},
+      `${DIR}/m6.gguf`,
+    );
+    const names = foldedRows(r, [])!.map((x) => x.local?.name);
+    expect(names).toContain('m6.gguf');
+    expect(names).toContain('half.gguf');
   });
 });

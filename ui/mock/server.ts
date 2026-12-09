@@ -4,6 +4,8 @@
 // in memory, and plays a short agent run (reasoning, tool calls, an approval, an answer) on every
 // message. Nothing here is the server's behaviour: it is a fixture.
 import type { Plugin, ViteDevServer, PreviewServer } from 'vite';
+import PLAN_FIXTURE from './plan.json';
+import PLAN_PARAMS from './params.json';
 
 type Json = Record<string, unknown>;
 // The response object the dev server hands a middleware, as far as this uses it.
@@ -42,7 +44,7 @@ const MODEL = {
 
 // The engine's state, which a download and a load move: a first run can be walked through end to
 // end. Open the mock with `?first` (before the hash) to start with no model on the computer.
-const engine: { state: string; model: typeof MODEL | null } = { state: 'ready', model: MODEL };
+const engine: { state: string; model: typeof MODEL | null; generating: boolean } = { state: 'ready', model: MODEL, generating: false };
 const info = () => ({
   version: '0.39.0',
   overlap_available: true,
@@ -51,7 +53,7 @@ const info = () => ({
   state: engine.state,
   error: '',
   model: engine.model,
-  generating: false,
+  generating: engine.generating,
 });
 
 const workspaces = [{ id: 'w1', name: 'website', path: '/home/me/projects/website' }];
@@ -175,10 +177,13 @@ const tasks = [
 
 const providers = [{ id: 'p1', name: 'Example Cloud', base_url: 'https://api.example.com/v1', models: ['example-large', 'example-small'], has_key: true }];
 
-const connect = [
-  { id: 'agent-cli', name: 'A coding agent (CLI)', how: 'Point its OpenAI-compatible endpoint at this server.', snippet: '{\n  "baseURL": "http://127.0.0.1:8765/v1",\n  "model": "local"\n}', file: '~/.config/agent/settings.json', writable: true },
-  { id: 'editor', name: 'An editor extension', how: 'Paste these settings in the extension.', snippet: 'endpoint = http://127.0.0.1:8765/v1\nmodel = local', file: null, writable: false },
+// Connect apps (docs/agent.md): two agents on this computer, one connected, and an app set up by hand.
+const connectClients = [
+  { id: 'agent-cli', name: 'A coding agent', kind: 'agent', about: 'A coding agent, in the terminal.', how: 'Add this provider to its settings.', snippet: '{\n  "baseURL": "http://127.0.0.1:8765/v1",\n  "model": "local"\n}', start: 'agent', install: 'https://example.com/agent', writable: true, installed: true, state: 'off', outdated: false, needs_key: false, key_env: null, files: ['/home/me/.config/agent/settings.json'] },
+  { id: 'other-cli', name: 'Another agent', kind: 'agent', about: 'Another coding agent.', how: 'Add this provider to its config.', snippet: 'model = "local"', start: 'other', install: 'https://example.com/other', writable: true, installed: false, state: 'off', outdated: false, needs_key: false, key_env: null, files: ['/home/me/.other/config.toml'] },
+  { id: 'editor', name: 'An editor extension', kind: 'app', about: 'An extension in your editor.', how: 'Paste these settings in the extension.', snippet: 'endpoint = http://127.0.0.1:8765/v1\nmodel = local', start: '', install: '', writable: false, installed: null, state: 'off', outdated: false, needs_key: false, key_env: null, files: [] },
 ];
+const connectList = () => ({ local: true, home: true, key: false, model: 'model.gguf', network: false, clients: connectClients });
 
 const PARAMS = [
   { key: 'ctx-size', label: 'Context size', type: 'int', group: 'context', group_label: 'Context', group_help: 'How much text the model holds at once.', group_order: 1, level: 'basic', scope: 'session', help: 'Tokens the model holds at once. More takes memory from the expert cache.', flag: '--ctx-size', default: 4096, min: 256, max: 262144, unit: 'tokens', typical: { min: 4096, max: 32768 } },
@@ -199,48 +204,47 @@ const MODELS = {
   ],
 };
 
-const PLAN = {
-  available: true,
-  regime: 'stream',
-  streaming_declined: false,
-  decline_reason: '',
-  decisions: [
-    { knob: 'cache-mib', value: '7300', value_text: '7.1 GiB', source: 'derived', label: 'Expert cache size', group: 'set', brief: 'As large as the free memory allows, leaving room for the system.', reason: 'Free memory 9.8 GiB after the dense weights; 2.7 GiB kept for the system and the context, the rest holds experts.' },
-    { knob: 'prefill-device', value: 'GPU0', value_text: 'Integrated graphics', source: 'measured', label: 'Prompt device', group: 'set', brief: 'The graphics read the prompt 6.5x faster than the processor.', reason: 'Measured at a 512-token prompt: GPU0 6.5x the CPU; tokens stay on the CPU, where the cache lives.' },
-    { knob: 'ctx-size', value: '16384', value_text: '16384 tokens', source: 'operator', label: 'Context size', group: 'kept', brief: 'Your value: kept.', reason: 'Set by you; the plan never changes a value you set.' },
-    { knob: 'storage', value: '-', value_text: '3.1 GB/s', source: 'measured', group: 'notes', brief: 'Disk read speed, measured.', reason: 'Random 4 MiB reads over the model file: 3.1 GB/s.' },
-  ],
-  values: {},
-  args: ['--cache-mib', '7300', '--prefill-device', 'GPU0'],
-  explain: '',
-  machine: '10 cores, 16 GiB, one integrated GPU',
-  from_last_load: true,
-  summary: { sentence: 'Experts stream from disk, with a 7.1 GiB cache', lanes: [{ phase: 'prompt', label: 'Prompt', on: ['GPU'] }, { phase: 'tokens', label: 'Tokens', on: ['CPU'] }] },
-  predicted: { s_per_token: 0.072, cache_hit_pct: 71 },
-  measured: { s_per_token: 0.066, cache_hit_pct: 74, tokens: 212 },
-  speed_check: { badge: '+9%', against: 'against the 13.9 expected', tone: 'ok' },
-  devices: [
-    { name: 'CPU', description: 'The processor', cpu: true, own_memory: false, memory_total: 0, prompt_ratio: 1, token_ratio: 1, rate_text: 'the reference', uses: ['tokens'], status: 'used', badge: 'Tokens', why: 'Computes the tokens.' },
-    { name: 'GPU0', description: 'Integrated graphics', cpu: false, own_memory: false, memory_total: 0, prompt_ratio: 6.5, token_ratio: 0.8, rate_text: '6.5x the processor on a prompt', uses: ['prompt'], status: 'used', badge: 'Prompt', why: 'Reads the prompt 6.5x faster.' },
-  ],
-  memory: {
-    pools: [
-      {
-        name: 'host',
-        label: 'This computer',
-        cap_bytes: 12_884_901_888,
-        lockable_cap_bytes: 0,
-        held_bytes: 10_200_547_328,
-        locked_bytes: 0,
-        rows: [
-          { name: 'dense', label: 'Shared weights', bytes: 1_610_612_736, locked: false, in_turn: false },
-          { name: 'cache', label: 'Expert cache', bytes: 7_654_604_800, locked: false, in_turn: false },
-          { name: 'kv', label: 'Context', bytes: 935_329_792, locked: false, in_turn: false },
-        ],
-      },
-    ],
-  },
+// What GET /api/discover answers: models the publishers in catalog/sources.json hold, pinned to a
+// commit, shaped like catalog entries. Example repositories, not real ones.
+const discovered = (publisher: string, repo: string, name: string, quant: string, bytes: number, downloads: number) => {
+  const revision = '0123456789abcdef0123456789abcdef01234567';
+  const file = name.split('/').pop()!;
+  return {
+    id: `hf:${publisher}/${repo}/${name}`,
+    title: file.replace(/\.gguf$/, ''),
+    quant,
+    bytes,
+    blurb: `Found on Hugging Face: ${publisher}/${repo}`,
+    files: [{ name: file, url: `https://huggingface.co/${publisher}/${repo}/resolve/${revision}/${name}?download=true`, bytes, sha256: '' }],
+    publisher,
+    repo: `${publisher}/${repo}`,
+    revision,
+    name,
+    downloads,
+    likes: Math.round(downloads / 900),
+    modified: '2026-11-30T12:00:00.000Z',
+    pipeline_tag: 'text-generation',
+  };
 };
+const DISCOVER = {
+  configured: true,
+  fetched_at: Math.floor(Date.now() / 1000) - 3600,
+  stale: false,
+  refreshing: false,
+  error: '',
+  ttl_s: 21600,
+  models: [
+    discovered('ggml-org', 'Example-MoE-120B-GGUF', 'Example-MoE-120B-MXFP4.gguf', 'MXFP4', 63_387_346_464, 412_000),
+    discovered('unsloth', 'Example-MoE-30B-GGUF', 'Example-MoE-30B-UD-Q4_K_XL.gguf', 'UD-Q4_K_XL', 17_664_000_000, 288_000),
+    discovered('bartowski', 'Example-Dense-8B-GGUF', 'Example-Dense-8B-Q4_K_M.gguf', 'Q4_K_M', 4_920_000_000, 191_000),
+    discovered('lmstudio-community', 'Example-Dense-4B-GGUF', 'Example-Dense-4B-Q4_K_M.gguf', 'Q4_K_M', 2_490_000_000, 97_000),
+  ],
+};
+
+const RUNS = [
+  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 3600, auto: true, sentence: 'Experts stream from storage, with a 5.0 GiB cache', predicted_tok_s: 28, measured_tok_s: 29.4, tokens: 412, changed: [] },
+  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 7200, auto: false, sentence: 'Experts stream from storage, with a 1.5 GiB cache', predicted_tok_s: 17, measured_tok_s: 15.8, tokens: 230, changed: [{ key: 'cache-mb', label: 'Expert cache', value_text: '1.5 GiB' }] },
+];
 
 const BACKENDS = {
   registered: ['CPU', 'Metal'],
@@ -285,6 +289,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // One scripted run: reasoning, two reads, an edit, an answer, streamed as the server would.
 async function play(c: Conv) {
   touch(c, 'running');
+  engine.generating = true;
+  emit('state', info());
   const a: Item = { id: id('a'), kind: 'assistant', text: '', reasoning: '', streaming: true };
   upsert(c, a);
   for (const r of ['Looking at ', 'what is asked. ', 'I will read the files first.']) {
@@ -300,7 +306,7 @@ async function play(c: Conv) {
       upsert(c, { ...tl, state: 'done', result: FILES[p][1].slice(0, 200) });
     }
   }
-  const words = 'Done. Here is what I found: the page is small and clean, with one stylesheet. Nothing needed changing.'.split(' ');
+  const words = (c.workspace ? 'Done. Here is what I found: the page is small and clean, with one stylesheet. Nothing needed changing.' : 'Day one: Alfama and the castle on foot, lunch at a tasca. Day two: tram 28 to Estrela, then Bairro Alto. Day three: Belém by train for under two euros.').split(' ');
   for (const w of words) {
     await wait(70);
     const piece = (a.text ? ' ' : '') + w;
@@ -310,6 +316,8 @@ async function play(c: Conv) {
   }
   upsert(c, { ...a, streaming: false });
   emit('done', { cancelled: false, tokens: words.length * 2, tok_s: 12.4, load_s: 6.2, prefill_s: 0.9, prefill_tps: 140, prefill_read_mib: 300, prefill_dev_tokens: 0, n_prompt: 126, n_past: 900, cache_hit_pct: 72, read_mib: 900, io_s_tok: 0.01, compute_s_tok: 0.055, stall_s_tok: 0.008, flash_wait_s_tok: 0.012, mgmt_s_tok: 0.002, majflt_tok: 0, cpu_s_tok: 0.4, loop_overhead_s_tok: 0.001, cache_resident_mib: 7000, cache_budget_mib: 7300, cache_evictions: 10, cache_rereads: 2, token_demand_mib: 40, mtp_drafted: 0, mtp_accepted: 0, mtp_decodes: 0, drafted_steps: 0, mtp_draft_s_tok: 0, ttft_s: 1.1 });
+  engine.generating = false;
+  emit('state', info());
   touch(c, 'idle');
 }
 
@@ -331,6 +339,21 @@ function send(res: Res, status: number, data: unknown, type = 'application/json'
   res.statusCode = status;
   res.setHeader('Content-Type', type);
   res.end(typeof data === 'string' && type !== 'application/json' ? data : JSON.stringify(data));
+}
+
+// A load: measuring, then loading, then ready, a few seconds each.
+function startLoad(model?: string) {
+  engine.state = 'planning';
+  emit('state', info());
+  setTimeout(() => {
+    engine.state = 'loading';
+    emit('state', info());
+  }, 2500);
+  setTimeout(() => {
+    engine.state = 'ready';
+    engine.model = { ...MODEL, path: model ?? MODEL.path, name: (model ?? MODEL.path).split('/').pop() ?? MODEL.name };
+    emit('state', info());
+  }, 5000);
 }
 
 async function handle(req: Req, res: Res, next: () => void) {
@@ -355,7 +378,8 @@ async function handle(req: Req, res: Res, next: () => void) {
     return;
   }
   if (p === '/api/info') return send(res, 200, info());
-  if (p === '/api/params') return send(res, 200, PARAMS);
+  // The settings' own rows, then the planner's: the Machine screen's steps are drawn from these.
+  if (p === '/api/params') return send(res, 200, [...PARAMS, ...PLAN_PARAMS.filter((q) => !PARAMS.some((r) => r.key === q.key))]);
   if (p === '/api/config') return send(res, 200, CONFIG);
   if (p === '/api/models') return send(res, 200, MODELS);
   // A first run: no model on this computer, no model loaded.
@@ -392,23 +416,73 @@ async function handle(req: Req, res: Res, next: () => void) {
     }, 500);
     return send(res, 200, {});
   }
-  // A load: measuring, then loading, then ready, a few seconds each.
   if (p === '/api/session/load' && m === 'POST') {
     const { model } = (await body(req)) as { model?: string };
-    engine.state = 'planning';
-    emit('state', info());
-    setTimeout(() => {
-      engine.state = 'loading';
-      emit('state', info());
-    }, 2500);
-    setTimeout(() => {
-      engine.state = 'ready';
-      engine.model = { ...MODEL, path: model ?? MODEL.path, name: (model ?? MODEL.path).split('/').pop() ?? MODEL.name };
-      emit('state', info());
-    }, 5000);
+    startLoad(model);
     return send(res, 200, {});
   }
-  if (p === '/api/plan') return send(res, 200, PLAN);
+  // The plan's values taken; with `load`, the plan's model loads unless it is already open.
+  if (p === '/api/plan/apply' && m === 'POST') {
+    const { load } = (await body(req)) as { load?: boolean };
+    if (load && engine.model?.path !== PLAN_FIXTURE.model) startLoad(PLAN_FIXTURE.model);
+    return send(res, 200, CONFIG);
+  }
+  if (p === '/api/plan') return send(res, 200, PLAN_FIXTURE);
+  // A tried change, priced: a smaller cache is slower, a larger one does not fit; anything else moves nothing.
+  if (p === '/api/plan/try' && m === 'POST') {
+    const { values = {} } = (await body(req)) as { values?: Record<string, unknown> };
+    const cache = Number(values['cache-mb'] ?? values['cache-mib']);
+    const base = 1 / PLAN_FIXTURE.predicted.s_per_token;
+    const effects: unknown[] = [];
+    let rate = base;
+    if (cache > 0 && cache < 5000) {
+      rate = base * (0.4 + (0.6 * cache) / 5000);
+      effects.push({ code: 'speed', tone: 'warn', text: `Answers about ${Math.round((1 - rate / base) * 100)}% slower than the automatic plan.`, before: base, after: rate });
+    } else if (cache > 12000) {
+      effects.push({ code: 'memory', tone: 'err', text: 'Needs more memory than is free for it: the system may slow everything down, or close the model.' });
+    } else {
+      effects.push({ code: 'speed', tone: 'ok', text: 'About as fast as the automatic plan.', before: base, after: rate });
+    }
+    const tried = { ...PLAN_FIXTURE, predicted: { ...PLAN_FIXTURE.predicted, s_per_token: 1 / rate } };
+    return send(res, 200, { ...tried, effects, tried: values });
+  }
+  if (p === '/api/runs') return send(res, 200, { runs: RUNS });
+  if (p === '/api/discover') return send(res, 200, DISCOVER);
+  // The header check of a catalog entry, with the plan's price for this machine.
+  if (p === '/api/models/inspect' && m === 'POST') {
+    const { id, entry } = (await body(req)) as { id?: string; entry?: string };
+    const want = id ?? entry;
+    const e = [...MODELS.catalog, ...DISCOVER.models].find((c) => c.id === want);
+    if (!e) return send(res, 404, { error: 'no such entry' });
+    await wait(400);
+    // The server's shape (server/model_inspect.cpp): a 32 GiB machine with 19 GiB a model may hold.
+    const GIB = 1024 ** 3;
+    const budget = 19 * GIB;
+    const n = (e.bytes * 8) / 4.8;
+    const room = e.bytes < 200 * GIB;
+    const whole = e.bytes <= budget;
+    const tok = room ? Math.max(1.5, (whole ? 70 : 45) / Math.sqrt(n / 1e9)) : 0;
+    return send(res, 200, {
+      id: e.id,
+      title: e.title,
+      quant: e.quant,
+      bytes: e.bytes,
+      files: 1,
+      model: { readable: true, arch: 'qwen3moe', is_moe: true, streamable: true, n_params: n, n_params_active: n / 10, size_text: `${Math.round(n / 1e9)}B parameters, 4.8 bits each` },
+      machine: { residency_budget: budget, budget_if_loaded: budget, memory_total: 32 * GIB, disk_free: 200 * GIB, present_bytes: 0 },
+      verdict: {
+        downloadable: room,
+        mode: whole ? 'plain mmap' : 'streams',
+        fit: room ? 'fits' : 'no_disk',
+        disk: room ? 'Fits on this disk.' : 'Not enough free storage here to download it.',
+        memory: whole ? 'Fits in memory whole.' : 'Streams its experts from storage.',
+        headline: '',
+        summary: room ? 'Runs here.' : 'Not enough free storage here to download it.',
+        tone: room ? 'ok' : 'err',
+      },
+      estimate: room ? { regime: whole ? 'resident' : 'experts-stream', tok_s: tok, s_per_token: 1 / tok, text: `About ${tok.toFixed(1)} words a second here`, scope: 'machine' } : null,
+    });
+  }
   if (p === '/api/agent' && m === 'GET')
     return send(res, 200, {
       tools: true,
@@ -464,7 +538,7 @@ async function handle(req: Req, res: Res, next: () => void) {
       const b = await body(req);
       const u: Item = { id: id('u'), kind: 'user', text: String(b.text ?? '') };
       c.items.push(u);
-      if (!c.title) c.title = String(u.text).slice(0, 48);
+      if (!c.title) c.title = String(u.text).slice(0, 80);
       setTimeout(() => void play(c), 50);
       return send(res, 202, { item: u });
     }
@@ -529,8 +603,14 @@ async function handle(req: Req, res: Res, next: () => void) {
   }
   if (p === '/api/providers' && m === 'GET') return send(res, 200, providers);
   if (parts[0] === 'providers') return send(res, 200, {});
-  if (p === '/api/connect') return send(res, 200, connect);
-  if (parts[0] === 'connect') return send(res, 200, { file: '/home/me/.config/agent/settings.json', backup: '/home/me/.config/agent/settings.json.bak' });
+  if (p === '/api/connect') return send(res, 200, connectList());
+  if (parts[0] === 'connect') {
+    const c = connectClients.find((x) => x.id === parts[1]);
+    if (!c || !c.writable) return send(res, c ? 400 : 404, { error: 'not an agent Connect can set up' });
+    c.state = m === 'DELETE' ? 'off' : 'connected';
+    if (m === 'DELETE') return send(res, 200, { state: 'off', files: c.files, kept: [] });
+    return send(res, 200, { state: 'connected', files: c.files.map((f) => ({ path: f, backup: `${f}.bmoe-backup`, changed: true })), skipped: [] });
+  }
   if (p === '/api/backends') return send(res, 200, BACKENDS);
   // A pack install: progress over three seconds, then installed.
   if (p.startsWith('/api/backends/') && p.endsWith('/install') && m === 'POST') {

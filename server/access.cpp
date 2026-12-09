@@ -241,10 +241,13 @@ Locality agent_route_locality(const std::string & path) {
         return path == p || path.compare(0, p.size() + 1, p + "/") == 0;
     };
     // Reads too: a workspace names a folder on this disk, a skill or a task carries its text, a
-    // provider its address, Connect the settings of other programs here. None of it is the network's.
-    if (under("/api/workspaces") || under("/api/skills") || under("/api/tasks") || under("/api/providers") ||
-        under("/api/connect"))
+    // provider its address. None of it is the network's.
+    if (under("/api/workspaces") || under("/api/skills") || under("/api/tasks") || under("/api/providers"))
         return Locality::Always;
+    // Connect and Disconnect change other programs' settings here. The list itself answers anywhere:
+    // to a client on the network it names no file of this computer, only the settings to type on its
+    // own (Connections::list).
+    if (path.compare(0, std::string("/api/connect/").size(), "/api/connect/") == 0) return Locality::Always;
     static const std::string conv = "/api/conversations/";
     if (path.compare(0, conv.size(), conv) == 0) {
         const size_t slash = path.find('/', conv.size());

@@ -35,6 +35,11 @@ bool parse_chat_request(const json & body, const RunConfig & cfg, OpenAiChatRequ
 bool read_token_budget(
     const json & body, const char * key, const RunConfig & cfg, bool & given, int & out, std::string & err);
 
+// The reasoning budget an object names in `key` (llama-server's reasoning_budget_tokens, Anthropic's
+// thinking.budget_tokens): an integer from -1, clamped to the bound the parameter table sets. -1,
+// null or absent leave `out` (the configured budget) alone. False with `err` set for any other value.
+bool read_reasoning_budget(const json & obj, const char * key, int & out, std::string & err);
+
 // What stays the same across every object of one response.
 struct ChatResponseMeta {
     std::string id;

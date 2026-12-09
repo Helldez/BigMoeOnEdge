@@ -6,7 +6,7 @@ are faster there; this one builds on llama.cpp's public API and plans itself for
 finds. This page puts both sides next to each other: what each engine runs on, and the speeds each
 reports.
 
-Last checked on 2026-11-28 against each project's own pages and the sources linked below. Corrections
+Last checked on 2026-12-09 against each project's own pages and the sources linked below. Corrections
 are welcome as a pull request or an issue.
 
 ## What each engine runs on
@@ -14,9 +14,9 @@ are welcome as a pull request or an issue.
 | Engine | Runs on | Accelerators | Models | Experts beyond RAM | Configures itself |
 |---|---|---|---|---|---|
 | **BigMoeOnEdge** | Android, iOS, macOS, Windows, Linux | CPU, Metal, CUDA, HIP, Vulkan, OpenCL, Hexagon NPU | any MoE GGUF llama.cpp loads | streamed from flash, behind a RAM cache and a GPU cache | `--auto`: measures the machine and the model's own layers and routing, sets every knob and gives the reason for each ([hardware-planning.md](hardware-planning.md)) |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Android, iOS, macOS, Windows, Linux | CPU, Metal, CUDA, HIP, Vulkan, SYCL, OpenCL | any GGUF | left to the OS page cache (memory-mapped file); streaming from disk is an RFC ([#23324](https://github.com/ggml-org/llama.cpp/discussions/23324)) | `--fit` places layers by device memory; `moe-cache` keeps experts held in RAM in a GPU cache |
-| [Strata](https://github.com/Niko1221/Strata) | Windows, Linux, macOS (desktop app and terminal) | NVIDIA RTX 20-50 and DGX Spark, AMD Radeon RX 7000/9000 (RX 6800/6900 experimental) and Strix Halo, Intel Arc (Linux), Apple silicon | Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Ornith-1.5-35B-A3B, Hy4-Flash, Inkling 2 Mini; a `.gguf` of your own since 0.2.23. DeepSeek V4.1 Flash dropped after 0.2.13 | since 0.2.20 a planner spreads Flash-Next, Hy4-Flash and Inkling 2 Mini across GPU, RAM, CPU and SSD | model choice by memory; `strata launch` |
-| [ds4](https://github.com/antirez/ds4) | macOS, Linux | Metal, CUDA, ROCm (Strix Halo) | DeepSeek V4 and V4.1 Flash, V4 PRO, GLM 5.2/5.3, GLM 5.3 Flash, Qwen3.8-Flash-Next, from its own GGUFs | streamed from SSD (`--ssd-streaming`): DeepSeek, GLM and Qwen3.8 on Metal, GLM on ROCm | automatic expert-cache budget |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Android, iOS, macOS, Windows, Linux | CPU, Metal, CUDA, HIP, Vulkan, SYCL, OpenCL | any GGUF | left to the OS page cache (memory-mapped file); with the GPU expert cache on (`--moe-cache-mib`), experts that exceed RAM are read from disk with direct I/O since b13024 ([#33698](https://github.com/ggml-org/llama.cpp/pull/33698)) | `--fit` places layers by device memory; `moe-cache` keeps experts held in RAM in a GPU cache |
+| [Strata](https://github.com/Niko1221/Strata) | Windows, Linux, macOS (desktop app and terminal) | NVIDIA RTX 20-50 and DGX Spark, AMD Radeon RX 7000/9000 (RX 6800/6900 experimental) and Strix Halo, Intel Arc (Linux), Apple silicon | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Ornith-1.5-35B-A3B, Hy4-Flash, Inkling 2 Mini, Ling-3.2-Air (0.2.29); files of your own since 0.2.23, any family listed as "your own build" since 0.2.29. DeepSeek V4.1 Flash dropped after 0.2.13 | since 0.2.20 a planner spreads Flash-Next, Hy4-Flash and Inkling 2 Mini across GPU, RAM, CPU and SSD, with a CPU + SSD mode | model choice by memory; `strata launch` |
+| [ds4](https://github.com/antirez/ds4) | macOS, Linux | Metal, CUDA, ROCm (Strix Halo) | DeepSeek V4 and V4.1 Flash, V4 PRO, GLM 5.2/5.3, GLM 5.3 Flash, Qwen3.8-Flash-Next, Qwen4-35B-A3B, from its own GGUFs | streamed from SSD (`--ssd-streaming`): DeepSeek, GLM and Qwen3.8 on Metal, GLM on ROCm | automatic expert-cache budget |
 | [colibri](https://github.com/JustVugg/colibri) | Linux (x86_64, aarch64), macOS, Windows, FreeBSD from source | CPU, Vulkan, CUDA, Metal | its own container, one engine per family (GLM, DeepSeek, Kimi, MiMo, Qwen, Inkling, ...); GGUF read through `coli import` since 2.1 | streamed from disk, behind a learned cache | `coli setup` measures the machine and recommends a model; `coli plan`, `coli tune` |
 | [Lucebox](https://github.com/Luce-Org/lucebox) | Linux (Docker images for CUDA and ROCm) | HIP (Radeon AI PRO R9700, Ryzen AI MAX+, RX 7900 by a build flag), CUDA (Volta onward, DGX Spark) | listed GGUF models with launch profiles (Qwen3.8 27B and Flash-Next, DeepSeek V4 and V4.1 Flash, Inkling 2 Mini, MOSS-Image) | the busiest experts on the R9700 and, for DeepSeek V4.1 Flash on 128 GB, the rest streamed from the SSD | a launch profile per model, picked from the GPUs it finds; `--target-device auto` |
 | [KTransformers](https://github.com/kvcache-ai/ktransformers) | Linux, Windows | CPU (AVX2, AVX-512, AMX), NVIDIA, AMD ROCm, Intel Arc, Ascend | listed families (DeepSeek, Kimi, GLM, Qwen3, MiniMax, Mixtral, ...) | held in RAM (hot experts on the GPU, the rest on the CPU), not streamed | not documented |
@@ -61,7 +61,7 @@ The same-machine runs against Strata and Lucebox on this model are [below](#same
 | BigMoeOnEdge | 16 GB desktop GPU, 32 GB RAM | Q2_0 | 19-21 | | [README](../README.md#performance); Strata 50-66 and llama.cpp 17-19 on the same box ([bench-data](bench-data/2026-10-27-rented-16gb/README.md)) |
 | BigMoeOnEdge | two 16 GB desktop GPUs, 60 GB RAM | Q2_0 | 41-48 | | [README](../README.md#performance) |
 | BigMoeOnEdge | 8 GB desktop GPU, 31 GB RAM (streamed) | Q2_0 | 16 | | [README](../README.md#performance) |
-| BigMoeOnEdge | 16 GB Apple-silicon laptop | | 7-9 | | [README](../README.md#performance) |
+| BigMoeOnEdge 0.51 | 16 GB Apple-silicon laptop, experts in a cache on the GPU | Q2_0 | 13.6-13.9 | | [CHANGELOG](../CHANGELOG.md#0510---2026-11-30); 7-9 before, streamed to the cores |
 | BigMoeOnEdge | 12 GB Android phone | | 2-4 | | [README](../README.md#performance) |
 
 ### DeepSeek V4 and V4.1 Flash
@@ -92,6 +92,26 @@ The same-machine runs against Strata and Lucebox on this model are [below](#same
 | pulsar | DGX Spark 128 GB (streamed from its NVMe) | GLM-5.2 UD-IQ2_XXS 211 GB / Kimi K3 UD-IQ1_S 635 GB | 2.1 / 0.7 | [review, Classmethod](https://dev.classmethod.jp/en/articles/dgx-spark-pulsar-ssd-expert-streaming/) |
 
 ## Same machine, same file
+
+### Qwen4-35B-A3B against Strata, five NVIDIA cards (2026-12-04)
+
+The same Unsloth UD-IQ3_XXS file (28.7 GB) on each rented box, the same client and prompts, decode in
+tokens per second, prose / code ([bench-data](bench-data/2026-12-06-rented-qwen4/README.md)).
+BigMoeOnEdge 0.52.0 with `--auto`; Strata through `strata launch` on the same file, whose GGUF path
+drafts with n-grams even with drafting off.
+
+| Card | BigMoeOnEdge | Strata |
+|---|---:|---:|
+| RTX 5090 32 GB | 239 / 307 | **297 / 328** |
+| RTX 4090 24 GB | 168 / 225 | **225 / 256** |
+| RTX 3090 24 GB | 126 / 166 | **166 / 188** |
+| RTX 5070 Ti 16 GB | 114 / 111 | **169 / 191** |
+| RTX 3060 12 GB | 55 / 55 | **78 / 87** |
+
+On the 3060 and the 5070 Ti the plan left this engine's multi-token-prediction head off; pinned
+`--mtp` gave 66 / 85 and 113 / 150.
+
+### Earlier runs
 
 Measured here, both engines on one rented 24 GB card (RTX 3090 class, 62 GB of RAM), the same GGUF,
 client and prompts, decode in tokens per second

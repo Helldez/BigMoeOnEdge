@@ -8,6 +8,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.data.CatalogEntry
+import io.bigmoeonedge.app.data.DiscoveredModel
 import io.bigmoeonedge.app.data.HfFacts
 import io.bigmoeonedge.app.data.HfModels
 import io.bigmoeonedge.app.data.HfSearch
@@ -145,6 +146,8 @@ data class PlanDecision(
     val brief: String = "",
     /** [value] as a person reads it ("4.6 GiB", "pinned in memory"). */
     val valueText: String = "",
+    /** Who computes what this setting decides in this plan, in its choices' words ("Where it runs"). */
+    val nowText: String = "",
 ) {
 
     companion object {
@@ -154,6 +157,7 @@ data class PlanDecision(
                 PlanDecision(
                     d.optString("knob"), d.optString("value"), d.optString("source"), d.optString("reason"),
                     d.optString("label"), d.optString("group"), d.optString("brief"), d.optString("value_text"),
+                    d.optString("now_text"),
                 )
             }
         }.orEmpty()
@@ -287,8 +291,16 @@ data class PlanResult(
     val devicesNoneText: String = "",
     /** The server holds no plan yet (`?cached=1`): nothing was measured. */
     val none: Boolean = false,
+    /** A measurement stopped on request (`POST /api/cancel`): nothing else is set, nothing was kept. */
+    val cancelled: Boolean = false,
     /** The last plan held, read without measuring. */
     val cached: Boolean = false,
+    /** The machine itself (`host`): its storage's read rate and the pictures of its own parts. */
+    val host: PlanHost? = null,
+    /** The model file's size (`model_facts.file_bytes`), 0 when the plan does not say. */
+    val modelFileBytes: Long = 0,
+    /** The model in words (`model_facts.size_text`): parameters, how many a token uses, bits each. */
+    val modelSizeText: String = "",
 ) {
     companion object {
         private fun strings(a: JSONArray?): List<String> = a?.let { (0 until it.length()).map { i -> it.getString(i) } }.orEmpty()
@@ -330,11 +342,26 @@ data class PlanResult(
                     status = it.optString("status"),
                     badge = it.optString("badge").ifEmpty { it.optString("status") },
                     why = it.optString("why"),
+                    kind = it.optString("kind"),
+                    backend = it.optString("backend"),
+                    picture = PlanPicture.of(it.optJSONObject("picture")),
                 )
             },
             devicesNoneText = o.optString("devices_none_text"),
             none = o.optBoolean("none", false),
             cached = o.optBoolean("cached", false),
+            host = o.optJSONObject("host")?.let {
+                PlanHost(
+                    memoryTotal = it.optLong("memory_total"),
+                    storageMibs = it.optDouble("storage_mibs", 0.0),
+                    memoryPicture = PlanPicture.of(it.optJSONObject("memory_picture")),
+                    storagePicture = PlanPicture.of(it.optJSONObject("storage_picture")),
+                    holdable = it.optLong("holdable"),
+                    text = it.optString("text"),
+                )
+            },
+            modelFileBytes = o.optJSONObject("model_facts")?.optLong("file_bytes") ?: 0,
+            modelSizeText = o.optJSONObject("model_facts")?.optString("size_text").orEmpty(),
         )
 
         private fun base(o: JSONObject): PlanResult = PlanResult(
@@ -351,6 +378,7 @@ data class PlanResult(
             warning = o.optString("warning"),
             fromLastLoad = o.optBoolean("from_last_load", false),
             explain = o.optString("explain"),
+            cancelled = o.optBoolean("cancelled", false),
         )
     }
 }
@@ -392,6 +420,36 @@ data class PlanDevice(
     val status: String,
     val badge: String,
     val why: String,
+    /** `cpu`, `card` or `shared`: what the device is, for a UI to draw it by. */
+    val kind: String = "",
+    val backend: String = "",
+    val picture: PlanPicture? = null,
+)
+
+/**
+ * The picture a part of the machine is shown with (`picture`, from catalog/devices.json): `src` a
+ * path under the web UI's folder. The apps draw it from their own copy of the drawing that file is
+ * ([name]); a picture they do not carry leaves the plate empty.
+ */
+data class PlanPicture(val src: String, val alt: String) {
+    /** The drawing's name: the file's, without its folder or extension. */
+    val name: String get() = src.substringAfterLast('/').substringBeforeLast('.')
+
+    companion object {
+        fun of(o: JSONObject?): PlanPicture? =
+            o?.optString("src")?.takeIf { it.isNotEmpty() }?.let { PlanPicture(it, o.optString("alt")) }
+    }
+}
+
+/** The machine as a person reads it (`host`): its memory, its storage's read rate (MiB/s, 0 unmeasured), its parts' pictures. */
+data class PlanHost(
+    val memoryTotal: Long,
+    val storageMibs: Double,
+    val memoryPicture: PlanPicture?,
+    val storagePicture: PlanPicture?,
+    /** What a model may hold of the memory now (`holdable`), and the server's sentence about it. */
+    val holdable: Long = 0,
+    val text: String = "",
 )
 
 /** A `plan_progress` event: a stage of the measurement starting, with its words. */
@@ -435,12 +493,27 @@ data class EngineUi(
      */
     val plan: PlanResult? = null,
     val planError: String = "",
+    /** Answers timed since the server started: each sets the model list's speeds right again. */
+    val turnsDone: Int = 0,
+    /** Bumped on each `discover` event: the server's sources were looked at again. */
+    val discoverSeq: Int = 0,
     /** A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic. */
     val measuring: Boolean = false,
+    /** Stop was asked for the measurement or load under way; cleared once the engine has settled. */
+    val stopping: Boolean = false,
+    /** What the last Stop ended ([STOPPED_LOAD], [STOPPED_MEASURE]), said until the next starts; "" none. */
+    val stopped: String = "",
 ) {
     val ready get() = serverUp && info?.ready == true
     val generating get() = info?.generating == true
     val loading get() = info?.state == "loading" || info?.state == "planning"
+    /** Something Stop can end runs: a measurement (with or without a model) or a load. */
+    val stoppable get() = measuring || loading
+
+    companion object {
+        const val STOPPED_LOAD = "load"
+        const val STOPPED_MEASURE = "measure"
+    }
 }
 
 /**
@@ -681,6 +754,11 @@ object Engine {
                 val before = _state.value.info
                 val loadingNow = info.state == "loading" || info.state == "planning"
                 val loadingBefore = before?.state == "loading" || before?.state == "planning"
+                // A load or measurement that begins clears what the last Stop said; one that ends after
+                // a Stop ended by it where the engine is empty again (a load that won the race opens as
+                // usual). A measurement this app asked for settles when its answer comes (measurePlan).
+                if (loadingNow && !loadingBefore) _state.update { it.copy(stopped = "") }
+                else if (!loadingNow && !_state.value.measuring) settleStop(info.state == "empty")
                 _state.update {
                     it.copy(
                         info = info,
@@ -723,11 +801,12 @@ object Engine {
             "done" -> {
                 val t = _state.value.live.copy().applyDone(o)
                 recorder?.done(o)
-                _state.update { it.copy(live = t, lastDone = o) }
+                _state.update { it.copy(live = t, lastDone = o, turnsDone = it.turnsDone + 1) }
                 Chat.onTurnDone(o, _state.value.info?.model?.nCtx ?: 0, choosing = Decisions.state.value?.running == true)
                 // A finished turn is a new measurement beside the plan the model runs with.
                 if (_state.value.info?.model != null) refreshPlan()
             }
+            "discover" -> _state.update { it.copy(discoverSeq = it.discoverSeq + 1) }
             "plan_progress" -> {
                 val step = o.optString("step")
                 val p = if (step.isEmpty() || step == "done") null
@@ -747,10 +826,46 @@ object Engine {
 
     // ── calls ──
 
+    /** A load the person stopped is no failure: the status line says it was stopped. */
     suspend fun load(modelPath: String?): Result<Unit> = call {
         cancelIdleUnload()
         _state.update { it.copy(crashNote = null) }
-        api.load(modelPath)
+        try {
+            api.load(modelPath)
+        } catch (e: ApiException) {
+            if (e.code != ApiException.CODE_STOPPED) throw e
+        }
+    }
+
+    /**
+     * Stop the measurement or the load under way (`POST /api/cancel`, which reaches both): the engine
+     * ends it at its next boundary and goes back to where it was, and the screens say it was stopped.
+     */
+    fun stopLoad() {
+        val s = _state.value
+        if (s.stopping || !s.stoppable) return
+        stopAsked = if (s.measuring && s.info?.state != "loading") EngineUi.STOPPED_MEASURE else EngineUi.STOPPED_LOAD
+        _state.update { it.copy(stopping = true) }
+        scope.launch {
+            // Not reached: the next state says whether anything stopped, and Stop can be pressed again.
+            catching { api.cancel() }.onFailure {
+                stopAsked = ""
+                _state.update { it.copy(stopping = false) }
+            }
+        }
+    }
+
+    fun dismissStopped() = _state.update { it.copy(stopped = "") }
+
+    /** What Stop was asked of, until the engine says how it ended. */
+    @Volatile private var stopAsked = ""
+
+    /** The work Stop was asked of has ended: said as stopped only where it ended without its result. */
+    private fun settleStop(byStop: Boolean) {
+        val asked = stopAsked
+        if (asked.isEmpty()) return
+        stopAsked = ""
+        _state.update { it.copy(stopping = false, stopped = if (byStop) asked else it.stopped) }
     }
 
     suspend fun unload(): Result<Unit> = call { api.unload() }
@@ -783,17 +898,40 @@ object Engine {
     /** Measure the phone for the chosen model: the probes run, and the plan shown is the new one. */
     fun measurePlan() {
         if (_state.value.measuring) return
-        _state.update { it.copy(measuring = true, planError = "") }
+        _state.update { it.copy(measuring = true, planError = "", stopped = "") }
         scope.launch {
+            var cancelled = false
             catching { PlanResult.of(api.plan(measure = true)) }
-                .onSuccess { p -> _state.update { it.copy(plan = p, planError = "") } }
+                // A stopped measurement kept nothing: the plan shown stays the one held before it.
+                .onSuccess { p ->
+                    cancelled = p.available && p.cancelled
+                    if (!cancelled) _state.update { it.copy(plan = p, planError = "") }
+                }
                 .onFailure { e -> _state.update { it.copy(planError = e.message ?: "no plan") } }
-            _state.update { it.copy(measuring = false) }
+            _state.update { it.copy(measuring = false, planProgress = null) }
+            settleStop(cancelled)
         }
     }
 
-    suspend fun applyPlan(): Result<ConfigState> = withContext(Dispatchers.IO) {
-        catching { ConfigState.of(api.applyPlan()).also { c -> _state.update { it.copy(config = c) } } }
+    /**
+     * The plan into the settings; with [load], the model opened on it when the server says it must be.
+     * A load the person stopped is no failure (the status line says so): the plan was applied, and
+     * the configuration is read again to show it.
+     */
+    suspend fun applyPlan(load: Boolean = false): Result<ConfigState> = withContext(Dispatchers.IO) {
+        catching {
+            if (load) {
+                cancelIdleUnload()
+                _state.update { it.copy(crashNote = null) }
+            }
+            val raw = try {
+                api.applyPlan(load)
+            } catch (e: ApiException) {
+                if (!load || e.code != ApiException.CODE_STOPPED) throw e
+                api.config()
+            }
+            ConfigState.of(raw).also { c -> _state.update { it.copy(config = c) } }
+        }
     }
 
     // ── a model from a Hugging Face repository (data/HfRepo.kt) ──
@@ -813,6 +951,17 @@ object Engine {
     suspend fun inspectEntry(id: String): Result<ModelCheck> = withContext(Dispatchers.IO) {
         catching { ModelCheck.of(api.inspectEntry(id)) }
     }
+
+    /** The models the server found at its sources (`GET /api/discover`, data/Advisor.kt). */
+    suspend fun discover(): Result<List<DiscoveredModel>> = withContext(Dispatchers.IO) {
+        catching { DiscoveredModel.list(api.discover()) }
+    }
+
+    /**
+     * A discovered model as a catalog entry at the commit it was found at, as the variant [name] (the
+     * one the check picked); answers its id, for the download every entry gets.
+     */
+    suspend fun discoverAdd(m: DiscoveredModel, name: String): Result<String> = hfAdd("${m.repo}/tree/${m.revision}", name, "")
 
     /** Adds the model to the catalog and answers its id; the models list is refreshed so the entry shows. */
     suspend fun hfAdd(repo: String, name: String, token: String): Result<String> = withContext(Dispatchers.IO) {

@@ -156,7 +156,7 @@ describe('runs of tool calls', () => {
   });
 
   it('says a run in one line', () => {
-    expect(summaryText(runSummary(run), t)).toBe('Read 2 files, edited 2 files · +4 −2');
+    expect(summaryText(runSummary(run), t)).toBe('Read 2 files, edited 2 files, +4 −2');
     expect(summaryText(runSummary([tool('1', 'exec_shell_command')]), t)).toBe('Ran 1 command');
     expect(
       summaryText(runSummary([tool('1', 'file_glob_search'), tool('2', 'grep_search'), tool('3', 'read_file')]), t),

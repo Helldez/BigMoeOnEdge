@@ -68,7 +68,7 @@
   }
 </script>
 
-<section class="card section" aria-labelledby="providers-title">
+<section class="section" aria-labelledby="providers-title">
   <div class="row head">
     <h2 id="providers-title">{t('providers.title')}</h2>
     <span class="spacer"></span>
@@ -85,7 +85,7 @@
           <div class="what">
             <span class="label">{p.name}</span>
             <span class="muted small mono">{p.base_url}</span>
-            <span class="muted small">{tp('providers.models', p.models.length)} · {p.has_key ? t('providers.keySaved') : t('providers.noKey')}</span>
+            <span class="muted small">{tp('providers.models', p.models.length)}, {p.has_key ? t('providers.keySaved') : t('providers.noKey')}</span>
           </div>
           <div class="row">
             {#if confirm === p.id}

@@ -1,6 +1,9 @@
 #include "thinking_control.h"
 #include "bmoe/log.h"
 
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <string>
@@ -121,14 +124,61 @@ ThinkControl probe_think_control(const common_chat_templates * tmpls) {
     }
 }
 
+EffortLevels template_effort_levels(const common_chat_templates * tmpls) {
+    EffortLevels out;
+    if (!tmpls) return out;
+    try {
+        const auto caps = common_chat_templates_get_caps(tmpls);
+        if (caps.contains("reasoning_effort_levels"))
+            out.levels = caps.at("reasoning_effort_levels").get<std::vector<std::string>>();
+        if (caps.contains("reasoning_effort_rejected"))
+            out.rejected = caps.at("reasoning_effort_rejected").get<std::vector<std::string>>();
+    } catch (const std::exception & e) {
+        // Nothing known of the levels: every value is passed and the template has the last word.
+        log_printf(LogLevel::Warn, "reasoning-effort levels unreadable (%s); passing any level as given", e.what());
+        out = {};
+    }
+    return out;
+}
+
+namespace {
+
+bool listed(const std::vector<std::string> & list, const std::string & v) {
+    return std::find(list.begin(), list.end(), v) != list.end();
+}
+
+} // namespace
+
+std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps) {
+    // Only a level that would be passed can be refused: an off value is dropped where it is not listed.
+    if (effort.empty() || !think || reasoning_effort_off(effort) || !listed(caps.rejected, effort)) return {};
+    std::string all;
+    for (const std::string & l : caps.levels)
+        all += (all.empty() ? "" : ", ") + l;
+    return "reasoning effort \"" + effort + "\" is not one this model's chat template takes" +
+           (all.empty() ? std::string() : " (it takes " + all + ")");
+}
+
 bool build_turn_inputs(common_chat_templates_inputs & inputs,
                        std::vector<common_chat_msg> messages,
                        bool think,
-                       ThinkControl ctl) {
+                       ThinkControl ctl,
+                       const std::string & effort,
+                       const EffortLevels & caps) {
     inputs.messages = std::move(messages);
     inputs.add_generation_prompt = true;
     inputs.use_jinja = true;
     inputs.enable_thinking = think;
+    // The level is the template's word and is passed as given; the switch above stays `think`, so a
+    // level never turns on reasoning the request turned off, nor an off value silence one that thinks.
+    // An off value is passed only where the template renders it as a level of its own (llama-server's
+    // rule: some templates take "none", others raise on it).
+    // dt:req.render.effort
+    if (!effort.empty()) {
+        const bool off = reasoning_effort_off(effort);
+        if (off ? (!think && listed(caps.levels, effort)) : think)
+            inputs.chat_template_kwargs["reasoning_effort"] = nlohmann::ordered_json(effort).dump();
+    }
     // AUTO is what bakes reasoning-stripping into the generated parser grammar. It is set here,
     // before apply — the field defaults to NONE, which produces a content-only grammar that leaves
     // <think> markers in the answer no matter how the parse is wired.

@@ -86,7 +86,7 @@ public enum TurnFigures {
         var parts = ["tg \(fixed(s.tokS, 1)) tok/s"]
         let pp = s.promptTokS
         if pp > 0 { parts.append("pp \(fixed(pp, 0)) tok/s") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     /// The same place while an answer streams: the rate the engine writes at now.
@@ -135,7 +135,7 @@ public enum TurnFigures {
         let shares = timeShares(s)
         if !shares.isEmpty {
             out.append(TurnFigure(id: .time, label: "Where each token's time went",
-                                  value: shares.map(\.text).joined(separator: " · "),
+                                  value: shares.map(\.text).joined(separator: ", "),
                                   hint: "The time it took to write each token, split into what it was spent on. The parts add "
                                       + "up to 100%."))
         }
@@ -205,6 +205,25 @@ public enum StatusWords {
 
     /// A model ready to answer: the promise that nothing leaves the phone.
     public static let greeting = "Private: everything stays on this phone."
+
+    /// A measurement asked for on Machine, which loads nothing after (web `status.measuring.long`).
+    public static let measuringPlan = "Measuring this phone for the plan…"
+    /// Stop on a measurement or a load, and the words while it takes effect (web `status.stop*`).
+    public static let stop = "Stop"
+    public static let stopping = "Stopping…"
+    /// Load the model again after a Stop (web `setup.startAgain`).
+    public static let startAgain = "Load it again"
+
+    /// What a Stop ended: a load (an auto load's measurement included) or a measurement on its own.
+    public enum Stopped: Sendable, Equatable { case load, measure }
+
+    /// What a Stop ended, said like a failed load but not as an error (web `status.stopped.*`).
+    public static func stopped(_ what: Stopped) -> String {
+        switch what {
+        case .load: return "The load was stopped. Load a model again from Models when you want one."
+        case .measure: return "The measurement was stopped. The plan shown is the one held before it."
+        }
+    }
 
     public static func say(_ i: Input) -> (text: String, mood: Mood) {
         guard i.reachable else { return ("The engine is not running.", .sleep) }

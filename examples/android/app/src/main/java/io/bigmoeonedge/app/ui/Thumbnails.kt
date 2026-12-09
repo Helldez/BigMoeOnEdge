@@ -46,7 +46,7 @@ fun ImageThumb(dataUrl: String, size: Dp, modifier: Modifier = Modifier) {
     val bitmap by produceState<Bitmap?>(initialValue = thumbs.get(dataUrl), dataUrl) {
         if (value == null) value = withContext(Dispatchers.IO) { decodeThumb(dataUrl, 256) }
     }
-    Surface(color = tokens.surface2, shape = Corner, modifier = modifier.size(size).clip(Corner)) {
+    Surface(color = tokens.surface2, shape = SmallCorner, modifier = modifier.size(size).clip(SmallCorner)) {
         Box {
             bitmap?.let { Image(it.asImageBitmap(), contentDescription = "Image", contentScale = ContentScale.Crop, modifier = Modifier.size(size)) }
         }

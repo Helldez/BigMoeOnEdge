@@ -5,6 +5,7 @@
   // first, attach an image, pick from options) sits behind one "+" menu, so the bar stays three
   // choices and Send. Enter sends, Shift+Enter starts a new line. The composer names one engine
   // parameter, `think`, which the chat itself needs (docs/screens.md).
+  import { modelTitle } from '../../lib/modelName';
   import { tick } from 'svelte';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
@@ -157,7 +158,7 @@
     MODES.map((m) => ({ value: m, label: t(`mode.${m}`), description: t(`mode.${m}.desc`), tone: m === 'full' ? ('warn' as const) : ('' as const) })),
   );
   let routeItems = $derived<MenuItem[]>([
-    { value: 'local', label: model ? model.name : t('route.local'), description: model ? t('route.local.desc') : t('route.local.none') },
+    { value: 'local', label: model ? modelTitle(model.name) : t('route.local'), description: model ? t('route.local.desc') : t('route.local.none') },
     ...agent.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m}`, label: m, description: t('route.provider.desc', { name: p.name }) }))),
   ]);
   // The chip says the model's name without the file's extension: the part a person tells models by.
@@ -257,9 +258,8 @@
         ? t('composer.placeholder.noModel')
         : choose
           ? t('choose.question.placeholder')
-          : coarse
-            ? t('composer.label')
-            : t('composer.placeholder')}
+          : t('composer.placeholder')}
+      title={coarse || blocked || choose ? undefined : t('composer.keys')}
       bind:value={text}
       onkeydown={onKey}
       onpaste={onPaste}
@@ -400,12 +400,11 @@
     flex-direction: column;
     gap: var(--s1);
   }
-  /* The composer: a white sheet, a fine ink edge, lifted like the answers. */
+  /* The composer: a white sheet, a fine ink edge, its corners the app's large radius. */
   .box {
     border: var(--edge) solid var(--line-strong);
-    border-radius: var(--radius);
+    border-radius: calc(var(--radius) + 4px);
     background: var(--surface);
-    box-shadow: var(--shadow-md);
     padding: var(--s2) var(--s2) var(--s2) var(--s2);
     display: flex;
     flex-direction: column;
@@ -423,8 +422,15 @@
     padding: var(--s1) var(--s2);
     outline: none;
   }
+  /* The box's ring shows focus (.box:focus-within); the field's own edge is the line under what is
+     written, in the field-edge ink, so it reads as a field at rest too. */
+  textarea {
+    border-bottom: var(--edge) solid var(--line-strong);
+    border-radius: 0;
+  }
   textarea:focus-visible {
     outline: none;
+    border-bottom-color: var(--focus);
   }
   .options {
     border-top: var(--edge) solid var(--line);
@@ -436,8 +442,18 @@
     gap: var(--s1);
     flex-wrap: wrap;
   }
+  /* Send is the bar's ink key: filled when there is something to send, outlined in ink when there
+     is not, never a faded grey. */
   .send {
-    border-radius: var(--pill);
+    width: 2.5rem;
+    min-height: 2.5rem;
+    padding: 0;
+  }
+  .send:disabled {
+    opacity: 1;
+    background: transparent;
+    color: var(--text);
+    border-color: var(--text);
   }
   @media (pointer: coarse), (max-width: 640px) {
     .send,

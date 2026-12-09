@@ -244,7 +244,8 @@ bool parse_thinking(const json & body, ChatRequest & turn, std::string & err) {
         err = "thinking must be {type: \"enabled\" | \"adaptive\" | \"disabled\"}";
         return false;
     }
-    return true;
+    // The protocol's own budget for the thinking, held by the engine's reasoning budget.
+    return read_reasoning_budget(body["thinking"], "budget_tokens", turn.reasoning_budget, err);
 }
 
 // Structured output: output_config.format, a JSON schema the answer must match.
@@ -338,7 +339,9 @@ bool parse_messages_request(const json & body, const RunConfig & cfg, AnthropicR
     bool given = false;
     turn.n_predict = cfg.n_predict;
     if (!read_token_budget(body, "max_tokens", cfg, given, turn.n_predict, err)) return false;
-    turn.think = cfg.think;
+    turn.reasoning_effort = cfg.reasoning_effort;
+    turn.think = think_with_effort(cfg.think, turn.reasoning_effort);
+    turn.reasoning_budget = cfg.reasoning_budget;
     if (!parse_thinking(body, turn, err)) return false;
     if (!parse_request_sampling(body, SamplingDialect::Messages, turn, err)) return false;
     // metadata, cache_control and context_management are read by nothing.

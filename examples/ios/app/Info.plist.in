@@ -38,12 +38,14 @@
     <!-- The faces every word is set in (docs/design.md), bundled from Resources/Fonts. -->
     <key>UIAppFonts</key>
     <array>
-        <string>HankenGrotesk-Regular.ttf</string>
-        <string>HankenGrotesk-Medium.ttf</string>
-        <string>HankenGrotesk-SemiBold.ttf</string>
-        <string>HankenGrotesk-Bold.ttf</string>
+        <string>Onest-Bold.ttf</string>
+        <string>Onest-ExtraBold.ttf</string>
+        <string>Onest-Regular.ttf</string>
+        <string>Onest-Medium.ttf</string>
+        <string>Onest-SemiBold.ttf</string>
         <string>JetBrainsMono-Regular.ttf</string>
         <string>JetBrainsMono-Bold.ttf</string>
+        <string>Doto-ExtraBold.ttf</string>
     </array>
     <!-- The engine serves the network only when the person turns it on in Settings; the system
          asks them once before an app reaches the local network. -->

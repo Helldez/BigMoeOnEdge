@@ -49,6 +49,10 @@ inline constexpr int k_max_rounds_per_message = 30;
 // The same tool call failing the same way this many times in a row stops the run: a model that
 // repeats a refused call is not going to get a different answer.
 inline constexpr int k_max_same_failed_calls = 3;
+// The same call, name and arguments alike, asked this many times in one message stops the run too,
+// whatever it answered: a model going round a loop (a search that works, then a read that fails,
+// again) never repeats a failure twice in a row, and would otherwise spend every round on it.
+inline constexpr int k_max_repeated_calls = 5;
 // The most of a workspace's AGENTS.md the system prompt carries.
 inline constexpr size_t k_agents_md_max_bytes = 8 * 1024;
 // The most a person's own system prompt (a conversation's `system`) may hold: as AGENTS.md, a page of
@@ -242,7 +246,7 @@ private:
     void notice(const std::string & conv, const std::string & level, const std::string & text);
     std::string live_state(const std::string & id, const std::string & stored) const;
     std::string workspace_path(const json & conv) const;
-    void finish_task(const std::string & task_id, const std::string & conv_id, const std::string & outcome);
+    void finish_task(const std::string & task_id, const std::string & conv_id, const std::string & outcome, int denied);
     void scheduler_loop();
 
     AgentDeps d_;

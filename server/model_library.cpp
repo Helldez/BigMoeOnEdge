@@ -484,18 +484,35 @@ ModelLibrary::DownloadRefusal ModelLibrary::delete_partial(const std::string & i
     return {};
 }
 
-ModelLibrary::DownloadRefusal
-ModelLibrary::delete_model(const std::string & rel, const std::string & loaded, uint64_t & freed) {
+ModelLibrary::DownloadRefusal ModelLibrary::delete_model(const std::string & rel,
+                                                         const std::string & root,
+                                                         const std::vector<std::string> & deletable,
+                                                         const std::string & loaded,
+                                                         uint64_t & freed) {
     freed = 0;
     ModelDeletion d;
     bool not_found = false;
     std::string err;
-    const std::string dir = models_dir();
+    const std::string models = models_dir();
+    std::string dir = models;
+    if (!root.empty()) {
+        // The root is matched against the folders allowed, by identity, never used as the client
+        // spelled it: a client names one of those folders, not a place on disk.
+        dir.clear();
+        for (const std::string & r : deletable) {
+            std::error_code ec;
+            if (fs::equivalent(fs::u8path(r), fs::u8path(root), ec) && !ec) {
+                dir = r;
+                break;
+            }
+        }
+        if (dir.empty()) return {403, "models are deleted from the models folder or a folder added here"};
+    }
     if (!find_model_to_delete(dir, rel, d, not_found, err)) return {not_found ? 404 : 400, err};
     if (deletion_touches(d, loaded)) return {409, rel + " is loaded: unload it first"};
     std::lock_guard<std::mutex> lk(m_);
     // A download writes its files at the top of the models folder, by the names its entry lists.
-    if (d.folder.empty())
+    if (d.folder.empty() && dir == models)
         for (const auto & [id, job] : jobs_) {
             if (job->finished) continue;
             const CatalogEntry * e = find(id);
