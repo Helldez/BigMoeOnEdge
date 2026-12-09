@@ -7,7 +7,8 @@
 
 namespace bmoe::server {
 
-// Write `text` to `path` through a temporary file and a rename, making missing folders. `owner_only`:
+// Write `text` to `path` through a temporary file and a rename, making missing folders. A link is
+// written through to its target, and a file replaced keeps its permissions. `owner_only`:
 // the file is created readable and writable by this user alone before any byte is written. False
 // with the reason.
 bool write_file_atomic(const std::string & path, const std::string & text, bool owner_only, std::string & err);

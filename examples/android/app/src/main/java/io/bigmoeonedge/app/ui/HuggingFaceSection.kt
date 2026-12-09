@@ -191,9 +191,11 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
 
         models?.let { list ->
             if (hits != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The repository on a line of its own and the button under it: side by side, a long
+                // id wrapped into the button's height and ran under it on a phone.
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(listed, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     OutlinedButton(shape = Corner, onClick = { back() }) { Text("Back to the results") }
-                    Text(listed, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             }
             if (list.isEmpty()) {

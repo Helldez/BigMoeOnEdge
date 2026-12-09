@@ -646,9 +646,10 @@ struct HuggingFaceSection: View {
 
     private func models(_ l: HFModels) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            HStack {
+            // The repository on a line of its own and the button under it, as on every UI: side by
+            // side, a long id has no room on a phone.
+            VStack(alignment: .leading, spacing: 6) {
                 Text(l.repo).font(.code).foregroundStyle(Palette.text)
-                Spacer()
                 if hits != nil { Button("Back to the results") { listing = nil; facts = nil; selected = "" }.buttonStyle(.appSecondary) }
             }
             if l.models.isEmpty { Text("This repository holds no gguf.").font(.ui(15)).foregroundStyle(Palette.muted) }

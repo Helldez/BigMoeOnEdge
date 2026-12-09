@@ -291,6 +291,9 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                 used_fallback = true;
             }
         }
+        // A stopped load's session, freed once the locks are released: tearing a model down takes a
+        // while, and a cancel or a state read must not wait behind it.
+        std::shared_ptr<HostedSession> stopped;
         {
             std::lock_guard<std::mutex> operation(job_m_);
             // A fallback's settings/records are committed only if this load is still wanted. The
@@ -306,7 +309,7 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
             std::lock_guard<std::mutex> lk(m_);
             // dt:srv.loader.stopped
             if (job->load()) {
-                s.reset();
+                stopped = std::move(s);
                 state_ = State::Empty;
                 error_.clear();
                 model_ = nullptr;
@@ -347,6 +350,7 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                               {"ctx_advice", context_advice(s->n_ctx(), serves_network_.load())}};
             }
         }
+        stopped.reset();
         // What came of the prefill device is known now, not after the first answer: kept at once, so a
         // load nobody asks anything of does not leave the record saying it never finished opening.
         if (s) keep_knobs(*s);
@@ -577,6 +581,8 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
     }
     gr.n_predict = req.n_predict;
     gr.think = req.think;
+    gr.reasoning_effort = req.reasoning_effort;
+    gr.reasoning_budget = req.reasoning_budget;
     gr.json_schema = req.json_schema;
     gr.render_text = true;
     gr.stop = stop;

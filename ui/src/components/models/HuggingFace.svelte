@@ -161,8 +161,8 @@
   {#if models}
     {#if hits}
       <div class="opened">
-        <button type="button" onclick={back}>{t('hf.back')}</button>
         <code>{listed}</code>
+        <button type="button" onclick={back}>{t('hf.back')}</button>
       </div>
     {/if}
     {#if models.length === 0}
@@ -269,11 +269,12 @@
     color: var(--text);
     font-weight: 650;
   }
+  /* The repository on a line of its own and the button under it, as on every UI. */
   .opened {
     display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    flex-wrap: wrap;
+    flex-direction: column;
+    gap: 0.4rem;
+    align-items: flex-start;
     margin-top: 0.75rem;
   }
   .opened code {

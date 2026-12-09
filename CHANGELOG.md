@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.53.1] - 2026-12-07
+
+### Fixed
+
+- **A repository that keeps one shard of its models once, under another name, downloads them whole.**
+  `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` ships every build as `<build>-00001-of-00002.gguf` and its
+  second file, the n-gram table every build shares, once as `ngram/...-BF16.gguf` and `ngram/...-Q8_0.gguf`,
+  for the reader to link under the shard's name. The listing grouped shards by name only, so every build
+  was "incomplete" and could not be downloaded, and inspecting one said "runs here without streaming".
+  When a set is missing a shard, the server now reads the header of the repository's lone gguf files
+  (one small request each): gguf-split writes `split.no` and `split.count` into every file of a set, and
+  a file that declares itself the missing one completes it. Each way of completing a set is listed as a
+  model of its own ("IQ3_XXS + Q8_0"), and the stand-in is downloaded under the shard's name, so the load
+  and the models folder see an ordinary split set. No name, architecture or repository is known to the
+  rule, and every UI gets it from `POST /api/hf/models` ([server-api.md](docs/server-api.md#post-apihfmodels)) (#854).
+- **"Back to the results" no longer covers a long repository id on a phone.** The id has a line of its
+  own and the button goes under it, on the desktop, Android and iOS alike (#854).
+## [0.53.1] - 2026-12-09
+
+### Documentation
+
+- **What a start that binds its port and never answers can indicate.** [backends.md](docs/backends.md)
+  gains a troubleshooting section: a compute backend module whose load never returns — the port is
+  bound first, so every request waits and the log stays silent, and the first place to look is a
+  driver's initialization. The known case is the AMD driver's `VK_LAYER_AMD_switchable_graphics`
+  implicit layer on a machine with an AMD integrated GPU beside an NVIDIA card, whose manifest
+  documents the `DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1` switch: set for the user, every new
+  start carries it, and the NVIDIA card works through Vulkan as before (#862).
+
 ## [0.54.0] - 2026-12-07
 
 ### Changed
@@ -70,7 +99,9 @@ Semantic Versioning.
   loaded model, its context, the most an answer asks for, and whether it reads images and reasons;
   when another model loads, connected agents follow it. The server's key is never written: an agent
   reads it from `BMOE_API_KEY`, or the page says to add it by hand. An agent signed in to its own
-  account keeps that sign-in. The agents are data (`catalog/clients.json`), so a new one is an entry.
+  account keeps that sign-in. A settings file that is a link (a dotfiles checkout) is written through
+  the link, which stays a link, and a file rewritten keeps its permissions, so one only its owner reads
+  stays so. The agents are data (`catalog/clients.json`), so a new one is an entry.
 - **The Server & apps page is clear about where the settings go.** On the computer that runs the engine,
   it says which model connected agents use and whether other devices can reach the engine. Agents
   found on the computer come first, each with its state and one action; the ones not installed are
