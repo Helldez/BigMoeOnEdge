@@ -19,8 +19,8 @@
 > 本文为译文；以英文 README 为准，英文版可能更新。
 
 运行比设备内存更大的混合专家（Mixture-of-Experts）模型。引擎将每个 token 都需要的权重和最常用的专家保留在内存中，
-其余部分在模型需要时从闪存读取。一个引擎覆盖手机、笔记本、桌面和数据中心 GPU，支持 Android、iOS、macOS、Windows
-和 Linux：它测量机器和模型，自行完成配置。基于 llama.cpp 构建。
+其余部分在模型需要时从闪存读取。它可运行在手机、笔记本、桌面和数据中心 GPU 上，支持 Android、iOS、macOS、Windows
+和 Linux，基于 llama.cpp 构建。
 
 <table align="center">
 <tr>
@@ -38,8 +38,8 @@
 </td>
 </tr>
 <tr>
-<td align="center">一块 12 GB 显卡 · Qwen3.6-35B-A3B</td>
-<td align="center">两块 16 GB 显卡 · Qwen3.8-Flash-Next 125B</td>
+<td align="center">一块 12 GB 显卡，Qwen3.6-35B-A3B</td>
+<td align="center">两块 16 GB 显卡，Qwen3.8-Flash-Next 125B</td>
 </tr>
 </table>
 
@@ -48,10 +48,14 @@
 
 ## 功能
 
-- **运行装不下的模型。** MoE 模型每个 token 只使用少数几个专家。引擎将每个 token 都需要的权重和最常用的专家保留在内存中，其余从闪存读取。输出与将整个模型放在内存中时相同；测试会逐字节验证。
-- **自动配置。** `--auto` 测量机器和模型，选择缓存大小、线程数以及由哪个设备做什么。**Machine** 界面展示每项选择及其原因。
-- **任意 MoE GGUF，所有后端。** llama.cpp 能加载的都可以，任意量化格式，没有针对单个模型的代码。CPU、Metal、CUDA、HIP、Vulkan、OpenCL 和 Hexagon NPU。
-- **应用、服务器和智能体。** 桌面应用和手机应用，面向编程智能体的 OpenAI 和 Anthropic 兼容服务器，以及自带的智能体。借助模型的投影器文件，也能识别图像。
+MoE 模型每个 token 只读取少数几个专家，因此文件的大部分可以留在闪存上。输出与将整个模型放在内存中时相同：
+测试会逐字节比较两者。
+
+`--auto` 测量机器和模型，选择缓存大小、线程数以及由哪个设备做什么。**Machine** 界面展示每项选择及其原因。
+
+它能加载 llama.cpp 能加载的任何 MoE GGUF，任意量化格式，没有针对单个模型的代码，可在 CPU、Metal、CUDA、HIP、Vulkan、
+OpenCL 或 Hexagon NPU 上运行。它附带桌面应用和手机应用、支持 OpenAI 和 Anthropic API 的服务器，以及自带的智能体；
+提供模型的投影器文件，它也能识别图像。
 
 ## 平台
 
@@ -60,7 +64,7 @@
 | 引擎与 CLI | arm64 | arm64（内置于应用中） | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | 应用 | 原生应用（APK） | 原生应用，TestFlight 测试版 | 桌面应用（`.dmg`） | 桌面应用（安装程序） | 桌面应用（AppImage） |
 | 加速器 | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan；arm64 上还有 OpenCL 和 Hexagon NPU | CUDA, HIP (AMD ROCm), Vulkan |
-| 运行设备 | 一台 12 GB 手机 | 12 GB iPhone | 一台 16 GB 笔记本 | 一台 16 GB 笔记本；用户反馈中的 NVIDIA 笔记本和台式机 | 租用的 8 到 96 GB NVIDIA 显卡，一台 GB10 主机（aarch64），一块 192 GB AMD 显卡（ROCm） |
+| 运行设备 | 一台 12 GB 手机 | 12 GB iPhone | 一台 16 GB 笔记本 | 一台 16 GB 笔记本；用户反馈中的 NVIDIA 笔记本和台式机 | 租用的 4 到 96 GB NVIDIA 显卡（一次一块或两块），一台 GB10 主机（aarch64），一块 192 GB AMD 显卡（ROCm） |
 
 各平台已实测、已发布和仍待完成的内容：[docs/platforms.md](docs/platforms.md)。
 
@@ -129,21 +133,21 @@ reply = client.chat.completions.create(model="local", messages=[{"role": "user",
 print(reply.choices[0].message.content)
 ```
 
-**编程智能体。** 在 **Server & apps** 下，**Connect** 可为本引擎设置 Claude Code、Codex CLI、OpenCode、Pi、
-Oh My Pi、Cline、Hermes Agent 或 OpenClaw，且不改动该智能体的默认模型；**Disconnect** 会恢复它的设置。
+要使用编程智能体，打开 **Server & apps** 并点击 **Connect**：它会为本引擎设置 Claude Code、Codex CLI、OpenCode、Pi、
+Oh My Pi、Cline、Hermes Agent 或 OpenClaw，并且不改动该智能体的默认模型。**Disconnect** 会恢复它的设置。
 在没有屏幕的服务器上，`bmoe-server connect <agent>` 效果相同
-（[agent.md](docs/agent.md#connecting-other-apps)）。给智能体较大的上下文：OpenCode 用 32768，Claude Code 用 65536。
+（[agent.md](docs/agent.md#connecting-other-apps)）。智能体需要较大的上下文：OpenCode 用 32768 就够，Claude Code 用 65536。
 
-**内置智能体**在你选择的文件夹中工作：读取和编辑文件、运行命令；除非你允许，否则在做任何更改前都会先询问
+应用自带的智能体在你选择的文件夹中工作：读取和编辑文件、运行命令；除非你允许，否则在做任何更改前都会先询问
 （[agent.md](docs/agent.md)）。
 
 ## 工作原理
 
 对每个 token，每一层的路由器选出几个专家。引擎最多在三个层级中查找它们，每一层都是下一层的缓存：
 
-- **VRAM**（在显卡上）：每个 token 都要读取的权重，以及最常用的专家。
-- **RAM**：专家缓存；没有显卡时，也保存每个 token 都要读取的权重。
-- **闪存**：整个模型，原地读取。流式读取只读不写，因此不会磨损硬盘。
+- VRAM（在显卡上）：每个 token 都要读取的权重，以及最常用的专家。
+- RAM：专家缓存；没有显卡时，也保存每个 token 都要读取的权重。
+- 闪存：整个模型，原地读取。引擎从不向它写入，因此不会磨损硬盘。
 
 在手机或 Apple silicon Mac 上，GPU 与 CPU 使用同一块 RAM，因此只有两个层级；能装进显卡的模型会完整地在显卡上运行。
 引擎使用 llama.cpp 的公开 API，因此其量化格式、分词器和对话模板都可直接使用，哪些张量是专家从文件中读取
@@ -200,10 +204,10 @@ Oh My Pi、Cline、Hermes Agent 或 OpenClaw，且不改动该智能体的默认
 | **GB10 主机**（DGX Spark 级） | 128 GB 共享 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-**同一台机器，同一个文件。** 在 Qwen3.6-35B-A3B 上本引擎领先：12 GB 显卡上 55 tok/s 对 Strata 的 41，
-24 GB 显卡上 154 对 Lucebox 的 123。在 Qwen4-35B-A3B 和 Qwen3.8-Flash-Next 上 Strata 更快：
-RTX 5090 上 239-307 对 297-328，RTX 3060 上 55 对 78-87（Qwen4）；12 GB 显卡上 23 对 45，
-GB10 主机上 37-40 对 46-50（Flash-Next）。每次运行：
+在同一台机器、同一个文件上，本引擎在 Qwen3.6-35B-A3B 上领先：12 GB 显卡上 55 tok/s 对 Strata 的 41，
+24 GB 显卡上 154 对 Lucebox 的 123。Strata 在 Qwen4-35B-A3B 上领先（RTX 5090 上 297-328 对本引擎的 239-307，
+RTX 3060 上 78-87 对 55），在 Qwen3.8-Flash-Next 上也领先（12 GB 显卡上 45 对 23，GB10 主机上 46-50 对 37-40）。
+每次运行：
 [comparison.md](docs/comparison.md#same-machine-same-file) 和
 [bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)。
 

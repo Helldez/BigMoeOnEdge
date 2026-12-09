@@ -18,9 +18,9 @@
 <p align="center"><a href="README.md">English</a> · <a href="README_zh.md">中文</a> · <a href="README_ja.md">日本語</a> · <a href="README_es.md">Español</a> · <a href="README_fr.md">Français</a> · <a href="README_it.md">Italiano</a></p>
 
 Run Mixture-of-Experts models larger than your device's memory. The engine keeps the weights every
-token needs and the experts used most in memory, and reads the rest from flash as the model asks for
-them. One engine for phones, laptops, desktops and datacenter GPUs, on Android, iOS, macOS, Windows and
-Linux: it measures the machine and the model, and sets itself up. Built on llama.cpp.
+token needs and the experts used most in memory, and reads the rest from flash when the model asks for
+them. It runs on phones, laptops, desktops and datacenter GPUs, on Android, iOS, macOS, Windows and
+Linux, and is built on llama.cpp.
 
 <table align="center">
 <tr>
@@ -38,8 +38,8 @@ Linux: it measures the machine and the model, and sets itself up. Built on llama
 </td>
 </tr>
 <tr>
-<td align="center">One 12 GB card · Qwen3.6-35B-A3B</td>
-<td align="center">Two 16 GB cards · Qwen3.8-Flash-Next 125B</td>
+<td align="center">One 12 GB card, Qwen3.6-35B-A3B</td>
+<td align="center">Two 16 GB cards, Qwen3.8-Flash-Next 125B</td>
 </tr>
 </table>
 
@@ -48,15 +48,16 @@ measured speeds are under <a href="#performance">Performance</a>.</sub></p>
 
 ## What it does
 
-- **Runs models that do not fit.** A MoE model reads a few experts per token. The engine keeps what
-  every token needs and the experts used most in memory, and reads the rest from flash. The output
-  is the same as with the whole model in memory; the tests check it byte for byte.
-- **Sets itself up.** `--auto` measures the machine and the model, then picks the cache sizes, the
-  threads and which device does what. The **Machine** screen shows each choice and why.
-- **Any MoE GGUF, every backend.** Whatever llama.cpp loads, in any quantization, with no per-model
-  code. CPU, Metal, CUDA, HIP, Vulkan, OpenCL and the Hexagon NPU.
-- **Apps, a server and an agent.** Desktop and phone apps, an OpenAI- and Anthropic-compatible server
-  for coding agents, and an agent of its own. Images too, with the model's projector file.
+A MoE model reads only a few experts for each token, so most of the file can stay on flash. The answer
+is the same as with the whole model in memory: the tests compare the two byte for byte.
+
+`--auto` measures the machine and the model, then picks the cache sizes, the threads and which device
+does what. The **Machine** screen shows each choice and the reason for it.
+
+It loads any MoE GGUF that llama.cpp loads, in any quantization, with no per-model code, on CPU, Metal,
+CUDA, HIP, Vulkan, OpenCL or the Hexagon NPU. It comes with desktop and phone apps, a server that
+speaks the OpenAI and Anthropic APIs, and an agent of its own; give it a model's projector file and it
+reads images too.
 
 ## Platforms
 
@@ -65,7 +66,7 @@ measured speeds are under <a href="#performance">Performance</a>.</sub></p>
 | Engine and CLI | arm64 | arm64 (in the app) | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | App | native app (APK) | native app, TestFlight beta | desktop app (`.dmg`) | desktop app (installer) | desktop app (AppImage) |
 | Accelerators | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan; OpenCL and Hexagon NPU on arm64 | CUDA, HIP (AMD ROCm), Vulkan |
-| Run on | a 12 GB phone | 12 GB iPhones | a 16 GB laptop | a 16 GB laptop; NVIDIA laptops and desktops in field reports | rented NVIDIA cards from 8 to 96 GB, a GB10 box (aarch64), a 192 GB AMD card (ROCm) |
+| Run on | a 12 GB phone | 12 GB iPhones | a 16 GB laptop | a 16 GB laptop; NVIDIA laptops and desktops in field reports | rented NVIDIA cards from 4 to 96 GB, one or two at a time, a GB10 box (aarch64), a 192 GB AMD card (ROCm) |
 
 What is measured, shipped or still owed on each: [docs/platforms.md](docs/platforms.md).
 
@@ -135,13 +136,13 @@ reply = client.chat.completions.create(model="local", messages=[{"role": "user",
 print(reply.choices[0].message.content)
 ```
 
-**Coding agents.** Under **Server & apps**, **Connect** sets up Claude Code, Codex CLI, OpenCode, Pi,
-Oh My Pi, Cline, Hermes Agent or OpenClaw for this engine, without touching the agent's default
-model; **Disconnect** puts its settings back. `bmoe-server connect <agent>` does the same on a server
-with no screen ([agent.md](docs/agent.md#connecting-other-apps)). Give an agent a large context:
-32768 for OpenCode, 65536 for Claude Code.
+To use a coding agent, open **Server & apps** and press **Connect**: it sets up Claude Code, Codex
+CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent or OpenClaw for this engine and leaves the agent's
+default model alone. **Disconnect** puts its settings back. On a server with no screen,
+`bmoe-server connect <agent>` does the same ([agent.md](docs/agent.md#connecting-other-apps)). Agents
+need a large context: 32768 is enough for OpenCode, 65536 for Claude Code.
 
-**The built-in agent** works in a folder you choose: it reads and edits files and runs commands, and
+The app's own agent works in a folder you choose: it reads and edits files and runs commands, and
 asks before it changes anything unless you allow it ([agent.md](docs/agent.md)).
 
 ## How it works
@@ -149,9 +150,9 @@ asks before it changes anything unless you allow it ([agent.md](docs/agent.md)).
 For each token, the router of each layer picks a few experts. The engine looks for them in up to three
 tiers, each a cache for the one below:
 
-- **VRAM**, on a graphics card: the weights every token reads, and the experts used most.
-- **RAM**: a cache of experts; without a graphics card, also the weights every token reads.
-- **Flash**: the whole model, read in place. Streaming only reads, so it does not wear the drive.
+- VRAM, on a graphics card: the weights every token reads, and the experts used most.
+- RAM: a cache of experts, and the weights every token reads when there is no graphics card.
+- Flash: the whole model, read in place. The engine never writes to it, so it does not wear the drive.
 
 On a phone or an Apple-silicon Mac the GPU shares the RAM, so there are two tiers; a model that fits
 the card runs on it whole. The engine uses llama.cpp's public API, so its quantizations, tokenizers and
@@ -210,10 +211,10 @@ Decode in tokens per second, `--auto`, one stream; a range spans prose to code, 
 | **GB10 box** (DGX Spark class) | 128 GB shared | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-**Same machine, same file.** On Qwen3.6-35B-A3B this engine is ahead: 55 tok/s against Strata's 41 on
-a 12 GB card, 154 against Lucebox's 123 on a 24 GB one. On Qwen4-35B-A3B and Qwen3.8-Flash-Next Strata
-is faster: 239-307 against 297-328 on an RTX 5090, 55 against 78-87 on an RTX 3060 (Qwen4); 23 against
-45 on a 12 GB card and 37-40 against 46-50 on a GB10 box (Flash-Next). Every run:
+With both engines on the same machine and the same file, this engine is ahead on Qwen3.6-35B-A3B:
+55 tok/s to Strata's 41 on a 12 GB card, 154 to Lucebox's 123 on a 24 GB one. Strata is ahead on
+Qwen4-35B-A3B (297-328 to this engine's 239-307 on an RTX 5090, 78-87 to 55 on an RTX 3060) and on
+Qwen3.8-Flash-Next (45 to 23 on a 12 GB card, 46-50 to 37-40 on a GB10 box). Every run:
 [comparison.md](docs/comparison.md#same-machine-same-file) and
 [bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md).
 

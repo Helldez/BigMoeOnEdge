@@ -20,9 +20,8 @@
 
 Ejecuta modelos Mixture-of-Experts más grandes que la memoria de tu dispositivo. El motor mantiene en
 memoria los pesos que necesita cada token y los expertos más usados, y lee el resto de la flash cuando el
-modelo los pide. Un solo motor para teléfonos, portátiles, equipos de escritorio y GPU de centro de datos, en
-Android, iOS, macOS, Windows y Linux: mide la máquina y el modelo y se configura solo. Construido sobre
-llama.cpp.
+modelo los pide. Funciona en teléfonos, portátiles, equipos de escritorio y GPU de centro de datos, en
+Android, iOS, macOS, Windows y Linux, y está construido sobre llama.cpp.
 
 <table align="center">
 <tr>
@@ -40,8 +39,8 @@ llama.cpp.
 </td>
 </tr>
 <tr>
-<td align="center">Una tarjeta de 12 GB · Qwen3.6-35B-A3B</td>
-<td align="center">Dos tarjetas de 16 GB · Qwen3.8-Flash-Next 125B</td>
+<td align="center">Una tarjeta de 12 GB, Qwen3.6-35B-A3B</td>
+<td align="center">Dos tarjetas de 16 GB, Qwen3.8-Flash-Next 125B</td>
 </tr>
 </table>
 
@@ -50,15 +49,16 @@ las velocidades medidas están en <a href="#rendimiento">Rendimiento</a>.</sub><
 
 ## Qué hace
 
-- **Ejecuta modelos que no caben.** Un modelo MoE usa unos pocos expertos por token. El motor mantiene en
-  memoria lo que necesita cada token y los expertos más usados, y lee el resto de la flash. La salida
-  es la misma que con el modelo entero en memoria; los tests lo comprueban byte a byte.
-- **Se configura solo.** `--auto` mide la máquina y el modelo y elige el tamaño de las cachés, los
-  hilos y qué dispositivo hace qué. La pantalla **Machine** muestra cada decisión y su motivo.
-- **Cualquier GGUF MoE, todos los backends.** Todo lo que carga llama.cpp, en cualquier cuantización, sin
-  código por modelo. CPU, Metal, CUDA, HIP, Vulkan, OpenCL y la Hexagon NPU.
-- **Apps, un servidor y un agente.** Apps de escritorio y de teléfono, un servidor compatible con OpenAI y
-  Anthropic para agentes de programación, y un agente propio. También imágenes, con el archivo de proyector del modelo.
+Un modelo MoE lee solo unos pocos expertos por token, así que la mayor parte del archivo puede quedarse en
+la flash. La respuesta es la misma que con el modelo entero en memoria: los tests comparan ambas byte a byte.
+
+`--auto` mide la máquina y el modelo y elige el tamaño de las cachés, los hilos y qué dispositivo hace qué.
+La pantalla **Machine** muestra cada decisión y su motivo.
+
+Carga cualquier GGUF MoE que cargue llama.cpp, en cualquier cuantización, sin código por modelo, en CPU,
+Metal, CUDA, HIP, Vulkan, OpenCL o la Hexagon NPU. Incluye apps de escritorio y de teléfono, un servidor que
+habla las API de OpenAI y Anthropic, y un agente propio; si le das el archivo de proyector de un modelo,
+también lee imágenes.
 
 ## Plataformas
 
@@ -67,7 +67,7 @@ las velocidades medidas están en <a href="#rendimiento">Rendimiento</a>.</sub><
 | Motor y CLI | arm64 | arm64 (dentro de la app) | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | App | app nativa (APK) | app nativa, beta en TestFlight | app de escritorio (`.dmg`) | app de escritorio (instalador) | app de escritorio (AppImage) |
 | Aceleradores | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan; OpenCL y Hexagon NPU en arm64 | CUDA, HIP (AMD ROCm), Vulkan |
-| Probado en | un teléfono de 12 GB | iPhone de 12 GB | un portátil de 16 GB | un portátil de 16 GB; portátiles y equipos de escritorio NVIDIA en informes de usuarios | tarjetas NVIDIA alquiladas de 8 a 96 GB, un equipo GB10 (aarch64), una tarjeta AMD de 192 GB (ROCm) |
+| Probado en | un teléfono de 12 GB | iPhone de 12 GB | un portátil de 16 GB | un portátil de 16 GB; portátiles y equipos de escritorio NVIDIA en informes de usuarios | tarjetas NVIDIA alquiladas de 4 a 96 GB, de una o dos a la vez, un equipo GB10 (aarch64), una tarjeta AMD de 192 GB (ROCm) |
 
 Qué está medido, publicado o aún pendiente en cada una: [docs/platforms.md](docs/platforms.md).
 
@@ -137,13 +137,13 @@ reply = client.chat.completions.create(model="local", messages=[{"role": "user",
 print(reply.choices[0].message.content)
 ```
 
-**Agentes de programación.** En **Server & apps**, **Connect** configura Claude Code, Codex CLI, OpenCode, Pi,
-Oh My Pi, Cline, Hermes Agent u OpenClaw para este motor, sin tocar el modelo por defecto del agente;
-**Disconnect** restaura su configuración. `bmoe-server connect <agent>` hace lo mismo en un servidor
-sin pantalla ([agent.md](docs/agent.md#connecting-other-apps)). Da al agente un contexto grande:
-32768 para OpenCode, 65536 para Claude Code.
+Para usar un agente de programación, abre **Server & apps** y pulsa **Connect**: configura Claude Code,
+Codex CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent u OpenClaw para este motor y deja en paz el modelo
+por defecto del agente. **Disconnect** restaura su configuración. En un servidor sin pantalla,
+`bmoe-server connect <agent>` hace lo mismo ([agent.md](docs/agent.md#connecting-other-apps)). Los agentes
+necesitan un contexto grande: 32768 basta para OpenCode, 65536 para Claude Code.
 
-**El agente integrado** trabaja en una carpeta que eliges: lee y edita archivos y ejecuta comandos, y
+El agente propio de la app trabaja en una carpeta que eliges: lee y edita archivos y ejecuta comandos, y
 pregunta antes de cambiar nada salvo que se lo permitas ([agent.md](docs/agent.md)).
 
 ## Cómo funciona
@@ -151,9 +151,9 @@ pregunta antes de cambiar nada salvo que se lo permitas ([agent.md](docs/agent.m
 Para cada token, el router de cada capa elige unos pocos expertos. El motor los busca en hasta tres
 niveles, cada uno una caché del de abajo:
 
-- **VRAM**, en una tarjeta gráfica: los pesos que lee cada token y los expertos más usados.
-- **RAM**: una caché de expertos; sin tarjeta gráfica, también los pesos que lee cada token.
-- **Flash**: el modelo entero, leído en su sitio. El streaming solo lee, así que no desgasta el disco.
+- VRAM, en una tarjeta gráfica: los pesos que lee cada token y los expertos más usados.
+- RAM: una caché de expertos, y los pesos que lee cada token cuando no hay tarjeta gráfica.
+- Flash: el modelo entero, leído en su sitio. El motor nunca escribe en ella, así que no desgasta el disco.
 
 En un teléfono o un Mac con Apple silicon la GPU comparte la RAM, así que hay dos niveles; un modelo que cabe
 en la tarjeta se ejecuta entero en ella. El motor usa la API pública de llama.cpp, así que sus cuantizaciones,
@@ -213,11 +213,12 @@ Decodificación en tokens por segundo, `--auto`, un solo flujo; un rango abarca 
 | **Equipo GB10** (clase DGX Spark) | 128 GB compartidos | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-**Misma máquina, mismo archivo.** Con Qwen3.6-35B-A3B este motor va por delante: 55 tok/s frente a los 41 de
-Strata en una tarjeta de 12 GB, 154 frente a los 123 de Lucebox en una de 24 GB. Con Qwen4-35B-A3B y
-Qwen3.8-Flash-Next Strata es más rápido: 239-307 frente a 297-328 en una RTX 5090, 55 frente a 78-87 en una
-RTX 3060 (Qwen4); 23 frente a 45 en una tarjeta de 12 GB y 37-40 frente a 46-50 en un equipo GB10 (Flash-Next).
-Todas las ejecuciones: [comparison.md](docs/comparison.md#same-machine-same-file) y
+Con los dos motores en la misma máquina y el mismo archivo, este motor va por delante en Qwen3.6-35B-A3B:
+55 tok/s frente a los 41 de Strata en una tarjeta de 12 GB, 154 frente a los 123 de Lucebox en una de 24 GB.
+Strata va por delante en Qwen4-35B-A3B (297-328 frente a los 239-307 de este motor en una RTX 5090, 78-87
+frente a 55 en una RTX 3060) y en Qwen3.8-Flash-Next (45 frente a 23 en una tarjeta de 12 GB, 46-50 frente
+a 37-40 en un equipo GB10). Todas las ejecuciones:
+[comparison.md](docs/comparison.md#same-machine-same-file) y
 [bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md).
 
 Método: [benchmarks.md](docs/benchmarks.md). Para añadir tu máquina, ejecuta `scripts/bench-report.sh model.gguf`

@@ -19,8 +19,8 @@
 > これは翻訳です。英語版 README が正であり、そちらの方が新しい場合があります。
 
 デバイスのメモリより大きな Mixture-of-Experts モデルを実行します。エンジンは、すべてのトークンで必要な重みと、よく使われるエキスパートをメモリに保持し、
-残りはモデルが求めるときにフラッシュから読み込みます。スマートフォン、ノート PC、デスクトップ、データセンター GPU のための 1 つのエンジンで、
-Android、iOS、macOS、Windows、Linux に対応します。マシンとモデルを計測し、自動で設定します。llama.cpp の上に構築されています。
+残りはモデルが求めるときにフラッシュから読み込みます。スマートフォン、ノート PC、デスクトップ、データセンター GPU で動作し、
+Android、iOS、macOS、Windows、Linux に対応します。llama.cpp の上に構築されています。
 
 <table align="center">
 <tr>
@@ -38,8 +38,8 @@ Android、iOS、macOS、Windows、Linux に対応します。マシンとモデ�
 </td>
 </tr>
 <tr>
-<td align="center">12 GB カード 1 枚 · Qwen3.6-35B-A3B</td>
-<td align="center">16 GB カード 2 枚 · Qwen3.8-Flash-Next 125B</td>
+<td align="center">12 GB カード 1 枚、Qwen3.6-35B-A3B</td>
+<td align="center">16 GB カード 2 枚、Qwen3.8-Flash-Next 125B</td>
 </tr>
 </table>
 
@@ -48,10 +48,15 @@ Android、iOS、macOS、Windows、Linux に対応します。マシンとモデ�
 
 ## できること
 
-- **メモリに収まらないモデルを実行します。** MoE モデルは、トークンごとに少数のエキスパートしか読みません。エンジンは、すべてのトークンで必要な重みと、よく使われるエキスパートをメモリに保持し、残りはフラッシュから読み込みます。出力はモデル全体をメモリに置いた場合と同じで、テストでバイト単位で確認しています。
-- **自動で設定します。** `--auto` はマシンとモデルを計測し、キャッシュサイズ、スレッド数、どのデバイスが何を処理するかを決めます。**Machine** 画面には、それぞれの選択とその理由が表示されます。
-- **任意の MoE GGUF、すべてのバックエンド。** llama.cpp が読み込めるものなら、どの量子化でも、モデルごとのコードなしで使えます。CPU、Metal、CUDA、HIP、Vulkan、OpenCL、Hexagon NPU。
-- **アプリ、サーバー、エージェント。** デスクトップアプリとスマートフォンアプリ、コーディングエージェント向けの OpenAI・Anthropic 互換サーバー、そして独自のエージェント。モデルのプロジェクターファイルがあれば画像も扱えます。
+MoE モデルはトークンごとに少数のエキスパートしか読まないので、ファイルの大部分はフラッシュに置いたままにできます。
+答えはモデル全体をメモリに置いた場合と同じで、テストで両者をバイト単位で比較しています。
+
+`--auto` はマシンとモデルを計測し、キャッシュサイズ、スレッド数、どのデバイスが何を処理するかを決めます。
+**Machine** 画面には、それぞれの選択とその理由が表示されます。
+
+llama.cpp が読み込める MoE GGUF なら、どの量子化でも、モデルごとのコードなしで読み込めます。CPU、Metal、CUDA、HIP、
+Vulkan、OpenCL、Hexagon NPU で動作します。デスクトップアプリとスマートフォンアプリ、OpenAI と Anthropic の API に対応した
+サーバー、独自のエージェントが付属します。モデルのプロジェクターファイルを与えれば、画像も扱えます。
 
 ## プラットフォーム
 
@@ -60,7 +65,7 @@ Android、iOS、macOS、Windows、Linux に対応します。マシンとモデ�
 | エンジンと CLI | arm64 | arm64（アプリ内） | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | アプリ | ネイティブアプリ（APK） | ネイティブアプリ、TestFlight ベータ | デスクトップアプリ（`.dmg`） | デスクトップアプリ（インストーラー） | デスクトップアプリ（AppImage） |
 | アクセラレーター | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan。arm64 では OpenCL と Hexagon NPU | CUDA, HIP (AMD ROCm), Vulkan |
-| 実行環境 | 12 GB スマートフォン | 12 GB iPhone | 16 GB ノート PC | 16 GB ノート PC。フィールドレポートでは NVIDIA のノート PC とデスクトップ | レンタルした 8〜96 GB の NVIDIA カード、GB10 マシン（aarch64）、192 GB の AMD カード（ROCm） |
+| 実行環境 | 12 GB スマートフォン | 12 GB iPhone | 16 GB ノート PC | 16 GB ノート PC。フィールドレポートでは NVIDIA のノート PC とデスクトップ | レンタルした 4〜96 GB の NVIDIA カード（一度に 1 枚または 2 枚）、GB10 マシン（aarch64）、192 GB の AMD カード（ROCm） |
 
 それぞれで計測済みのもの、提供済みのもの、まだ残っているもの：[docs/platforms.md](docs/platforms.md)。
 
@@ -129,13 +134,13 @@ reply = client.chat.completions.create(model="local", messages=[{"role": "user",
 print(reply.choices[0].message.content)
 ```
 
-**コーディングエージェント。** **Server & apps** の **Connect** で、Claude Code、Codex CLI、OpenCode、Pi、
-Oh My Pi、Cline、Hermes Agent、OpenClaw をこのエンジン向けに設定します。エージェントの既定のモデルには触れません。
+コーディングエージェントを使うには、**Server & apps** を開いて **Connect** を押します。Claude Code、Codex CLI、OpenCode、Pi、
+Oh My Pi、Cline、Hermes Agent、OpenClaw がこのエンジン向けに設定され、エージェントの既定のモデルはそのままです。
 **Disconnect** で設定が元に戻ります。画面のないサーバーでは `bmoe-server connect <agent>` で同じことができます
-（[agent.md](docs/agent.md#connecting-other-apps)）。エージェントには大きなコンテキストを与えてください：
-OpenCode には 32768、Claude Code には 65536。
+（[agent.md](docs/agent.md#connecting-other-apps)）。エージェントには大きなコンテキストが必要です：
+OpenCode は 32768 で足り、Claude Code は 65536 です。
 
-**内蔵エージェント**は選んだフォルダーの中で作業し、ファイルを読んで編集し、コマンドを実行します。許可しない限り、
+アプリ自身のエージェントは選んだフォルダーの中で作業し、ファイルを読んで編集し、コマンドを実行します。許可しない限り、
 何かを変更する前に確認を求めます（[agent.md](docs/agent.md)）。
 
 ## 仕組み
@@ -143,9 +148,9 @@ OpenCode には 32768、Claude Code には 65536。
 各トークンで、各層のルーターがいくつかのエキスパートを選びます。エンジンはそれを最大 3 つの階層で探します。それぞれが
 下の階層のキャッシュです：
 
-- **VRAM**（グラフィックカードの場合）：すべてのトークンが読む重みと、よく使われるエキスパート。
-- **RAM**：エキスパートのキャッシュ。グラフィックカードがない場合は、すべてのトークンが読む重みも。
-- **フラッシュ**：モデル全体を、その場で読み込みます。ストリーミングは読み込みだけなので、ドライブを消耗させません。
+- VRAM（グラフィックカードの場合）：すべてのトークンが読む重みと、よく使われるエキスパート。
+- RAM：エキスパートのキャッシュ。グラフィックカードがない場合は、すべてのトークンが読む重みも置きます。
+- フラッシュ：モデル全体を、その場で読み込みます。エンジンは書き込みを一切行わないので、ドライブを消耗させません。
 
 スマートフォンや Apple silicon の Mac では GPU が RAM を共有するため、階層は 2 つです。カードに収まるモデルは、
 すべてカード上で実行されます。エンジンは llama.cpp の公開 API を使用しているため、その量子化、トークナイザー、
@@ -204,10 +209,10 @@ OpenCode には 32768、Claude Code には 65536。
 | **GB10 マシン**（DGX Spark クラス） | 128 GB 共有 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD、ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-**同じマシン、同じファイル。** Qwen3.6-35B-A3B ではこのエンジンが上回ります：12 GB のカードで Strata の 41 に対して 55 tok/s、
-24 GB のカードで Lucebox の 123 に対して 154。Qwen4-35B-A3B と Qwen3.8-Flash-Next では Strata の方が速く、
-Qwen4 では RTX 5090 で 239-307 に対して 297-328、RTX 3060 で 55 に対して 78-87、Flash-Next では 12 GB のカードで 23 に対して 45、
-GB10 マシンで 37-40 に対して 46-50 です。すべての実行結果：
+同じマシンで同じファイルを使った場合、Qwen3.6-35B-A3B ではこのエンジンが上回ります：12 GB のカードで Strata の 41 に対して 55 tok/s、
+24 GB のカードで Lucebox の 123 に対して 154。Qwen4-35B-A3B では Strata が上回り（RTX 5090 で 297-328 に対してこのエンジンは 239-307、
+RTX 3060 で 78-87 に対して 55）、Qwen3.8-Flash-Next でも Strata が上回ります（12 GB のカードで 45 に対して 23、
+GB10 マシンで 46-50 に対して 37-40）。すべての実行結果：
 [comparison.md](docs/comparison.md#same-machine-same-file)、
 [bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)。
 
