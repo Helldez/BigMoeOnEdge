@@ -195,6 +195,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- **A finished answer no longer reads as still writing for 15 seconds** in the desktop app on macOS,
+  Safari and on iOS. WebKit's fetch stream can hold the last chunk of a burst until more bytes come,
+  so the answer's end (done, the state, the conversation idle) waited for the next ping: the caret
+  kept blinking, Stop stayed and the model card said it was writing. The event stream now follows a
+  burst, once 50 ms pass with nothing after it, with an empty comment, and the end arrives at once.
+- **The busy mark breathes slower and shallower** (2.4 s to 75% instead of 1.6 s to 55%), on its own
+  layer: the deep, quick fade read as flicker in the model card while a model loaded.
+
 - **Connect no longer makes this engine every session's model.** It wrote the agent's default
   settings: Claude Code's `~/.claude/settings.json`, Codex's top-level model, the default model of
   OpenCode, Pi, Oh My Pi, Cline, Hermes and OpenClaw. So every session of the agent, the person's

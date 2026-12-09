@@ -1048,7 +1048,8 @@ that no longer fits, a provider that answered with an error) and leave the conve
 ### `GET /api/events`
 
 `text/event-stream`. Every event is `event: <name>` + `data: <json>`. A comment line (`: ping`)
-is sent every 15 s. On connect the server sends one `state` event with the current info.
+is sent every 15 s, and an empty one (`:`) 50 ms after a burst of events ends: WebKit's fetch
+stream can hold a burst's last chunk until more bytes arrive. Ignore comments, as SSE says. On connect the server sends one `state` event with the current info.
 
 At most 8 streams are open at once, since each holds one of the server's workers for as long as it
 is open: one more gets `503` with `code: "streams_full"` and should retry later, as the UI and the

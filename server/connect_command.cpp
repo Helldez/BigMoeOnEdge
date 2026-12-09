@@ -69,7 +69,8 @@ int run_connect_command(int argc, char ** argv) {
                         : off         ? cli.Delete("/api/connect/" + agent, headers, "", "application/json")
                                       : cli.Post("/api/connect/" + agent, headers, "{}", "application/json");
     if (!r) {
-        std::fprintf(stderr, "bmoe-server connect: no server answers at %s: start it first (or name it with --server)\n",
+        std::fprintf(stderr,
+                     "bmoe-server connect: no server answers at %s: start it first (or name it with --server)\n",
                      server.c_str());
         return 1;
     }

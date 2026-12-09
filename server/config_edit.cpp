@@ -122,10 +122,14 @@ private:
         for (int k = 0; k < 4; ++k) {
             const char c = s_[i_++];
             v <<= 4;
-            if (c >= '0' && c <= '9') v |= (unsigned) (c - '0');
-            else if (c >= 'a' && c <= 'f') v |= (unsigned) (c - 'a' + 10);
-            else if (c >= 'A' && c <= 'F') v |= (unsigned) (c - 'A' + 10);
-            else return false;
+            if (c >= '0' && c <= '9')
+                v |= (unsigned) (c - '0');
+            else if (c >= 'a' && c <= 'f')
+                v |= (unsigned) (c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F')
+                v |= (unsigned) (c - 'A' + 10);
+            else
+                return false;
         }
         return true;
     }
@@ -142,12 +146,23 @@ private:
             if (i_ >= s_.size()) break;
             const char e = s_[i_++];
             switch (e) {
-            case 'n': out += '\n'; break;
-            case 't': out += '\t'; break;
-            case 'r': out += '\r'; break;
-            case 'b': out += '\b'; break;
-            case 'f': out += '\f'; break;
-            case '\n': break; // a JSON5 line continuation
+            case 'n':
+                out += '\n';
+                break;
+            case 't':
+                out += '\t';
+                break;
+            case 'r':
+                out += '\r';
+                break;
+            case 'b':
+                out += '\b';
+                break;
+            case 'f':
+                out += '\f';
+                break;
+            case '\n':
+                break; // a JSON5 line continuation
             case 'u': {
                 unsigned cp = 0;
                 if (!hex4(cp)) {
@@ -166,7 +181,9 @@ private:
                 put_utf8(out, cp);
                 break;
             }
-            default: out += e; break; // \" \\ \/ \' and JSON5's identity escapes
+            default:
+                out += e;
+                break; // \" \\ \/ \' and JSON5's identity escapes
             }
         }
         err_ = "a string is not closed";
@@ -269,9 +286,12 @@ private:
                 return false;
             }
             const std::string word = s_.substr(b, i_ - b);
-            if (word == "true") n.value = true;
-            else if (word == "false") n.value = false;
-            else if (word == "null") n.value = nullptr;
+            if (word == "true")
+                n.value = true;
+            else if (word == "false")
+                n.value = false;
+            else if (word == "null")
+                n.value = nullptr;
             else {
                 // A JSON number reads as one; JSON5's others (hex, Infinity) are kept as their text,
                 // which is only ever compared, never written back.
@@ -298,7 +318,9 @@ bool json_root(const std::string & text, JNode & root, bool & has, std::string &
     return true;
 }
 
-std::string json_key(const std::string & k) { return json(k).dump(); }
+std::string json_key(const std::string & k) {
+    return json(k).dump();
+}
 
 std::string json_value_text(const json & v, const std::string & indent) {
     return reindent(v.dump(2, ' ', false, json::error_handler_t::replace), indent);
@@ -335,9 +357,12 @@ void json_insert(std::string & text, const JNode & obj, const std::string & key,
     // An object written on one line gets the member on that line too.
     if (text.find('\n', obj.begin) > obj.end - 1) {
         const std::string mem = json_key(key) + ": " + value.dump(-1, ' ', false, json::error_handler_t::replace);
-        if (obj.members.empty()) text.insert(obj.begin + 1, mem);
-        else if (obj.members.back().comma != npos) text.insert(obj.members.back().comma + 1, " " + mem + ",");
-        else text.insert(obj.members.back().value_end, ", " + mem);
+        if (obj.members.empty())
+            text.insert(obj.begin + 1, mem);
+        else if (obj.members.back().comma != npos)
+            text.insert(obj.members.back().comma + 1, " " + mem + ",");
+        else
+            text.insert(obj.members.back().value_end, ", " + mem);
         return;
     }
     const std::string ind = member_indent(text, obj);
@@ -348,8 +373,10 @@ void json_insert(std::string & text, const JNode & obj, const std::string & key,
         return;
     }
     const JMember & last = obj.members.back();
-    if (last.comma != npos) text.insert(last.comma + 1, "\n" + ind + mem + ",");
-    else text.insert(last.value_end, ",\n" + ind + mem);
+    if (last.comma != npos)
+        text.insert(last.comma + 1, "\n" + ind + mem + ",");
+    else
+        text.insert(last.value_end, ",\n" + ind + mem);
 }
 
 void json_remove(std::string & text, const JNode & obj, size_t k) {
@@ -551,8 +578,10 @@ json toml_scalar(const std::string & raw) {
         // A basic string's escapes are JSON's; what follows it (a comment) is cut first.
         const size_t close = [&] {
             for (size_t i = 1; i < t.size(); ++i) {
-                if (t[i] == '\\') ++i;
-                else if (t[i] == '"') return i;
+                if (t[i] == '\\')
+                    ++i;
+                else if (t[i] == '"')
+                    return i;
             }
             return npos;
         }();
@@ -647,7 +676,9 @@ bool toml_get(const std::string & text, const ConfigPath & path, std::optional<j
     return true;
 }
 
-size_t line_start_after(const std::string & text, const TLine & l) { return l.end < text.size() ? l.end + 1 : l.end; }
+size_t line_start_after(const std::string & text, const TLine & l) {
+    return l.end < text.size() ? l.end + 1 : l.end;
+}
 
 bool toml_set(std::string & text, const ConfigPath & path, const std::optional<json> & value, std::string & err) {
     const std::vector<TLine> lines = toml_lines(text);
@@ -669,8 +700,10 @@ bool toml_set(std::string & text, const ConfigPath & path, const std::optional<j
             ConfigPath k;
             std::string v;
             if (toml_key_line(raw, k, v) && k == path) {
-                if (value) text.replace(lines[i].begin, lines[i].end - lines[i].begin, line);
-                else text.erase(lines[i].begin, line_start_after(text, lines[i]) - lines[i].begin);
+                if (value)
+                    text.replace(lines[i].begin, lines[i].end - lines[i].begin, line);
+                else
+                    text.erase(lines[i].begin, line_start_after(text, lines[i]) - lines[i].begin);
                 return true;
             }
             if (!trim(raw).empty()) last_top = i;
@@ -776,8 +809,10 @@ std::string yaml_strip_comment(const std::string & v) {
     char q = 0;
     for (size_t i = 0; i < v.size(); ++i) {
         if (q) {
-            if (v[i] == '\\' && q == '"') ++i;
-            else if (v[i] == q) q = 0;
+            if (v[i] == '\\' && q == '"')
+                ++i;
+            else if (v[i] == q)
+                q = 0;
         } else if (v[i] == '"' || v[i] == '\'') {
             q = v[i];
         } else if (v[i] == '#' && (i == 0 || v[i - 1] == ' ')) {
@@ -883,8 +918,7 @@ json yaml_block(const std::vector<YLine> & L, int from, int to);
 
 // The value of entry line `idx` (its inline text, or the block below it).
 json yaml_entry_value(const std::vector<YLine> & L, int idx, const std::string & rest, int stop) {
-    if (!rest.empty() && rest[0] != '|' && rest[0] != '>' && rest[0] != '&' && rest[0] != '!')
-        return yaml_scalar(rest);
+    if (!rest.empty() && rest[0] != '|' && rest[0] != '>' && rest[0] != '&' && rest[0] != '!') return yaml_scalar(rest);
     const int end = yaml_block_end(L, idx, stop);
     return yaml_block(L, idx + 1, end);
 }
@@ -1109,8 +1143,10 @@ bool yaml_set(std::string & text, const ConfigPath & path, const std::optional<j
         const std::string add = yaml_emit(path[d], v, std::string(ind, ' '));
         const int last = yaml_last_content(L, parent < 0 ? 0 : parent, to);
         size_t at;
-        if (last < 0) at = 0;
-        else at = last + 1 < (int) L.size() ? L[last + 1].begin : text.size();
+        if (last < 0)
+            at = 0;
+        else
+            at = last + 1 < (int) L.size() ? L[last + 1].begin : text.size();
         if (at == text.size() && !text.empty() && text.back() != '\n') {
             text += "\n";
             at = text.size();
@@ -1124,10 +1160,14 @@ bool yaml_set(std::string & text, const ConfigPath & path, const std::optional<j
 } // namespace
 
 bool config_format_from_name(const std::string & name, ConfigFormat & out) {
-    if (name == "json") out = ConfigFormat::Json;
-    else if (name == "toml") out = ConfigFormat::Toml;
-    else if (name == "yaml") out = ConfigFormat::Yaml;
-    else return false;
+    if (name == "json")
+        out = ConfigFormat::Json;
+    else if (name == "toml")
+        out = ConfigFormat::Toml;
+    else if (name == "yaml")
+        out = ConfigFormat::Yaml;
+    else
+        return false;
     return true;
 }
 
@@ -1141,9 +1181,12 @@ bool config_get(ConfigFormat format,
         return false;
     }
     switch (format) {
-    case ConfigFormat::Json: return json_get(text, path, out, err);
-    case ConfigFormat::Toml: return toml_get(text, path, out, err);
-    case ConfigFormat::Yaml: return yaml_get(text, path, out, err);
+    case ConfigFormat::Json:
+        return json_get(text, path, out, err);
+    case ConfigFormat::Toml:
+        return toml_get(text, path, out, err);
+    case ConfigFormat::Yaml:
+        return yaml_get(text, path, out, err);
     }
     return false;
 }
@@ -1160,9 +1203,15 @@ bool config_set(ConfigFormat format,
     std::string t = text;
     bool ok = false;
     switch (format) {
-    case ConfigFormat::Json: ok = json_set(t, path, value, err); break;
-    case ConfigFormat::Toml: ok = toml_set(t, path, value, err); break;
-    case ConfigFormat::Yaml: ok = yaml_set(t, path, value, err); break;
+    case ConfigFormat::Json:
+        ok = json_set(t, path, value, err);
+        break;
+    case ConfigFormat::Toml:
+        ok = toml_set(t, path, value, err);
+        break;
+    case ConfigFormat::Yaml:
+        ok = yaml_set(t, path, value, err);
+        break;
     }
     if (ok) text = std::move(t);
     return ok;

@@ -25,7 +25,7 @@ struct ConnectFacts {
     int context = 0;   // the context the model is served at, or would be; 0 when not known
     bool vision = false;
     bool reasoning = false;
-    std::string home; // the user's home folder, "" when there is none (a phone app)
+    std::string home;     // the user's home folder, "" when there is none (a phone app)
     bool windows = false; // a catalog file's `path_windows` is the one used here
     // When this agent was first connected (ISO 8601, UTC), for settings that date an entry; set by
     // Connections itself, so a refresh writes the same date and does not count as a change.
@@ -71,11 +71,7 @@ public:
     // DELETE /api/connect/<id>: give back what each key held before Connect, where it still holds
     // what Connect wrote. `result` {files: [path], kept: [{file, key}]}: `kept`, the keys the person
     // changed since, left as they are.
-    bool disconnect(const std::string & id,
-                    const ConnectFacts & facts,
-                    json & result,
-                    int & status,
-                    std::string & err);
+    bool disconnect(const std::string & id, const ConnectFacts & facts, json & result, int & status, std::string & err);
 
     // After a model is loaded: every connected agent whose keys still hold what Connect wrote, and
     // whose settings say another model or context, is written again, so an agent asks for what the

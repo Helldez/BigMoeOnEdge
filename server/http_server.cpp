@@ -106,6 +106,12 @@ constexpr std::chrono::seconds kEventPingInterval{15};
 // one until the next ping. The same second a waiting chat turn looks with (TurnQueue::enter), and
 // a running one for a client that left (stream_keepalive.h, client_watch.h).
 constexpr std::chrono::seconds kEventLivenessPoll{1};
+// A burst of frames (an answer's last tokens, done, the state, the conversation idle) is followed,
+// once nothing more comes for this long, by an empty comment. WebKit's fetch stream (the desktop
+// app on macOS, Safari, every browser on iOS) can hold a burst's last chunk until more bytes arrive:
+// without this a finished answer read as still writing until the next ping, 15 s later.
+constexpr std::chrono::milliseconds kEventBurstSettle{50};
+constexpr const char * kEventNudge = ":\n\n";
 // How often a server started by an app (--parent-pid) looks for it.
 constexpr std::chrono::seconds kParentPollInterval{1};
 // A client that vanishes without closing (a phone that drops off Wi-Fi) is invisible to the checks
@@ -1765,13 +1771,19 @@ void register_routes(httplib::Server & svr, App & app) {
                     EventBus::frame("state", app.host.info()) + EventBus::frame("config", app.config_object());
                 bool ok = sink.write(f.data(), f.size());
                 auto last_write = std::chrono::steady_clock::now();
+                bool nudge = false; // a burst was written and nothing has followed it yet
                 while (ok) {
                     std::string frame;
-                    if (!EventBus::next(*q, frame, kEventLivenessPoll)) break;
-                    if (frame.empty()) {
+                    if (!EventBus::next(*q, frame, nudge ? kEventBurstSettle : kEventLivenessPoll)) break;
+                    if (frame.empty() && nudge) {
+                        frame = kEventNudge;
+                        nudge = false;
+                    } else if (frame.empty()) {
                         if (!sink.is_writable()) break;
                         if (std::chrono::steady_clock::now() - last_write < kEventPingInterval) continue;
                         frame = ": ping\n\n";
+                    } else {
+                        nudge = true;
                     }
                     ok = sink.write(frame.data(), frame.size());
                     last_write = std::chrono::steady_clock::now();
@@ -2565,8 +2577,8 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     app.agent_routes.home =
         embedding.seams && !embedding.seams->home.empty() ? embedding.seams->home : platform::home_dir();
     // What Connect wrote, and what each key held before, is kept beside the server's other data.
-    app.connections = std::make_unique<Connections>(app.agent_routes.clients,
-                                                    (fs::u8path(data_dir) / "connections.json").u8string());
+    app.connections =
+        std::make_unique<Connections>(app.agent_routes.clients, (fs::u8path(data_dir) / "connections.json").u8string());
     app.agent_routes.connections = app.connections.get();
     app.agent_routes.configured_ctx = [&app] { return app.store.config().n_ctx; };
     // A model loaded: the agents Connect set up ask for it, at its context, from now on.

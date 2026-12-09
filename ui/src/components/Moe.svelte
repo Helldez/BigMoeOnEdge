@@ -20,16 +20,18 @@
     flex: none;
     line-height: 0;
   }
-  /* Working, the mark breathes: the one motion that says "busy". */
+  /* Working, the mark breathes: the one motion that says "busy". Slow and shallow, on a layer of
+     its own from the start: a deep, quick fade read as flicker in the desktop app's web view. */
   .busy {
-    animation: breathe 1.6s var(--ease) infinite alternate;
+    will-change: opacity;
+    animation: breathe 2.4s ease-in-out infinite alternate;
   }
   @keyframes breathe {
     from {
       opacity: 1;
     }
     to {
-      opacity: 0.55;
+      opacity: 0.75;
     }
   }
   @media (prefers-reduced-motion: reduce) {
