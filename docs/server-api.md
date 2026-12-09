@@ -1405,6 +1405,17 @@ preselect it.
              "count": 1, "complete": true, "files": [{"path": "gemma-4-26B-A4B-it-Q4_0.gguf", "bytes": 14618145824}]}]}
 ```
 
+A set missing shards is completed from the same repository where it can be: one shard may be kept
+once under another name and shared by several sets (a table every quantization of a model reads),
+which the name cannot say and the header can. So when a set is missing shards, the server reads the
+first bytes of each lone gguf of the repository (at most 16, one range request each) for the keys
+gguf-split writes into every file of a set, `split.no` and `split.count`; a file that declares itself
+file *k* of *N* completes the sets of *N* files missing file *k*. Each way of completing a set is a
+model of its own, named `<first shard>+<stand-in path>`, with the stand-in's quantization added to
+`quant` (`"IQ3_XXS + Q8_0"`) and `complete: true`; its catalog entry (`POST /api/hf/add`) downloads the
+stand-in under the missing shard's name, so the set loads as gguf-split wrote it. A file used this way
+is no longer listed as a model of its own. A listing with no incomplete set reads no header.
+
 `role` here comes from the file NAME, because the listing reads no header: `projector` for a name
 with `mmproj` in it, `draft` for one starting `mtp-`, `dflash-` or `draft-`, `model` otherwise. Names
 are a convention and not the format, so this only orders the listing (what the names suggest are

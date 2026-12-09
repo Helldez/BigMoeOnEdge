@@ -87,6 +87,12 @@ struct GgufModelInfo {
     // `general.name`: the base model the conversion wrote this file from. A model and the companion
     // files of the same conversion (its projector) carry the same one, which is how they are paired.
     std::string name;
+    // Which file of a split set this is, by the keys gguf-split writes into every file of one:
+    // `split.no` (0-based), `split.count` and `split.tensors.count` (the set's tensors, the same in
+    // every file of it). -1 / 0 / 0 for a file that is not part of a split.
+    int split_no = -1;
+    int split_count = 0;
+    int split_tensors = 0;
     bool ok = false;
 };
 
