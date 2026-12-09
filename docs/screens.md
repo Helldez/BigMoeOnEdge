@@ -432,7 +432,9 @@ server beside a code a UI colours by.
   one measured, or one from before the load under way. With none chosen, it says to choose a model
   first. At the head's end, the two actions: Measure again, and Apply plan, the screen's one primary
   button (the plan's values go to the settings without becoming the person's; values the person set
-  are never changed). Apply then lists what it changed, each row linked to its setting, from and to.
+  are never changed), then loads the plan's model on them: with nothing open or another model open
+  it loads, and the same model reloads only when a value it takes at load moved. Apply then lists
+  what it changed, each row linked to its setting, from and to.
 - **Under the head**: the Auto switch ("Plan before every load", on a quiet machine: the previous
   model is unloaded first; off, a load uses the settings as they are); one banner for what went
   wrong (a failed read, a failed Apply, a plan the server could not make), with Measure again beside

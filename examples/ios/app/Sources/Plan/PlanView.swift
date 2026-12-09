@@ -264,6 +264,12 @@ struct PlanView: View {
         do {
             try await engine.applyPlan()
             applied = AppliedChange.between(before, engine.config?.values ?? [:], params: engine.params)
+            // Applying is using: the plan's model loads on it, or reloads when a value it only takes
+            // at load moved.
+            if let model = plan?.model, !model.isEmpty,
+               engine.info?.model?.path != model || engine.config?.reloadRequired == true {
+                try await engine.load(model)
+            }
         } catch {
             failure = error.localizedDescription
         }

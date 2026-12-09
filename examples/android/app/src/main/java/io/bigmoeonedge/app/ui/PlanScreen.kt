@@ -183,8 +183,14 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                         val before = engine.config?.values.orEmpty()
                         applied = null
                         scope.launch {
-                            Engine.applyPlan().onSuccess { c -> applied = appliedChanges(before, c.values, engine.params.orEmpty()) }
-                                .onFailure { snackbar.showSnackbar(it.message ?: "could not apply") }
+                            Engine.applyPlan().onSuccess { c ->
+                                applied = appliedChanges(before, c.values, engine.params.orEmpty())
+                                // Applying is using: the plan's model loads on it, or reloads when a
+                                // value it only takes at load moved.
+                                val open = engine.info?.model?.path.orEmpty()
+                                if (p.model.isNotEmpty() && (open != p.model || c.reloadRequired))
+                                    Engine.load(p.model).onFailure { snackbar.showSnackbar(it.message ?: "could not load") }
+                            }.onFailure { snackbar.showSnackbar(it.message ?: "could not apply") }
                         }
                     },
                     applied = applied,

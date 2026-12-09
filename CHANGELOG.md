@@ -195,6 +195,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- **Apply plan loads the model.** It saved the plan's values and loaded nothing unless the same model
+  was open and needed a reload, so on a machine with nothing loaded it seemed to do nothing. On the
+  web UI, the desktop app and the Android and iOS apps it now loads the plan's model on them, or
+  reloads it when a value it takes at load moved.
 - **One list of models to get: For this computer.** Models showed the catalog's models twice, as a
   Suggested list under the person's own and again as rows of For this computer; the Suggested list
   and the first visit's suggestion buttons are gone. Size against speed says the picked model's

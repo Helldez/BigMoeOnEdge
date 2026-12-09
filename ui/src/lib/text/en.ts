@@ -874,7 +874,7 @@ export const en = {
   'plan.memory.held': 'held',
   'plan.memory.ofCap': 'Of the {size} it may hold',
   'plan.apply': 'Apply plan',
-  'plan.apply.help': 'Values you set yourself are never changed.',
+  'plan.apply.help': 'Loads the model on this plan. Values you set yourself are never changed.',
   'plan.applied.none': "Plan applied: every setting already had the plan's value.",
   'plan.applied.one': 'Plan applied. One setting changed:',
   'plan.applied.other': 'Plan applied. {n} settings changed:',

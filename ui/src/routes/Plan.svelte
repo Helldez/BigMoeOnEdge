@@ -39,9 +39,10 @@
       const cfg = await api.applyPlan();
       server.setConfig(cfg);
       applied = appliedChanges(before, cfg.values, server.params ?? []);
-      // Applying is using: a value the open model only takes at load reloads it now, instead of
-      // waiting on a banner in another screen.
-      if (cfg.reload_required && server.info?.model) await api.load();
+      // Applying is using: the plan's model runs on it now. Nothing open, or another model open,
+      // loads the plan's model; the same model reloads when a value it only takes at load moved.
+      const open = server.info?.model?.path ?? '';
+      if (modelPath && (open !== modelPath || cfg.reload_required)) await api.load(modelPath);
     } catch (e) {
       if (!isStopped(e)) error = e instanceof Error ? e.message : String(e);
     } finally {
