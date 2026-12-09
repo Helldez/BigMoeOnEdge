@@ -4,88 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [0.53.1] - 2026-12-07
-
-### Fixed
-
-- **A repository that keeps one shard of its models once, under another name, downloads them whole.**
-  `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` ships every build as `<build>-00001-of-00002.gguf` and its
-  second file, the n-gram table every build shares, once as `ngram/...-BF16.gguf` and `ngram/...-Q8_0.gguf`,
-  for the reader to link under the shard's name. The listing grouped shards by name only, so every build
-  was "incomplete" and could not be downloaded, and inspecting one said "runs here without streaming".
-  When a set is missing a shard, the server now reads the header of the repository's lone gguf files
-  (one small request each): gguf-split writes `split.no` and `split.count` into every file of a set, and
-  a file that declares itself the missing one completes it. Each way of completing a set is listed as a
-  model of its own ("IQ3_XXS + Q8_0"), and the stand-in is downloaded under the shard's name, so the load
-  and the models folder see an ordinary split set. No name, architecture or repository is known to the
-  rule, and every UI gets it from `POST /api/hf/models` ([server-api.md](docs/server-api.md#post-apihfmodels)) (#854).
-- **"Back to the results" no longer covers a long repository id on a phone.** The id has a line of its
-  own and the button goes under it, on the desktop, Android and iOS alike (#854).
-## [0.53.1] - 2026-12-09
-
-### Documentation
-
-- **What a start that binds its port and never answers can indicate.** [backends.md](docs/backends.md)
-  gains a troubleshooting section: a compute backend module whose load never returns — the port is
-  bound first, so every request waits and the log stays silent, and the first place to look is a
-  driver's initialization. The known case is the AMD driver's `VK_LAYER_AMD_switchable_graphics`
-  implicit layer on a machine with an AMD integrated GPU beside an NVIDIA card, whose manifest
-  documents the `DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1` switch: set for the user, every new
-  start carries it, and the NVIDIA card works through Vulkan as before (#862).
-
-## [0.54.0] - 2026-12-07
-
-### Changed
-
-- **Codex CLI is set up without profiles.** Its current config no longer reads a top-level
-  `profile`, so Connect sets `model`, `model_provider` and the provider table instead. The marked block
-  that earlier versions wrote is taken out on the first Connect.
-- **A new look on every UI: the bench, an instrument for the machine.** The web UI, the desktop
-  app and the Android and iOS apps take one look: aluminium-grey paper and black ink (near-black by
-  night) inside a black bezel, ink for every action and the selection, and colour only where it
-  means something. The machine's three parts keep one colour on every screen: storage blue, memory
-  cyan, compute yellow; the light yellow is drawn with an ink edge, never bare on paper. One face,
-  Onest (OFL), sets every word and figure; JetBrains Mono is kept for code, paths and keys; Doto
-  (OFL), a dot-matrix face, sets the one measured speed a view shows large, its point drawn as one
-  cell of the matrix. On the web UI every corner is a key's 4 px, Send is a square ink key
-  (outlined when there is nothing to send), a region has one filled key, the machine's parts lie on
-  a cutting mat (a hairline grid with ruler ticks; behind a conversation only its fine lines show),
-  a sidebar meter is a row of cells and a chart point a square key. No label is set in tracked capitals and
-  no line is joined with middle dots. Settings, Appearance offers **Mist** (light), **Ink** (dark)
-  or **System**, the default; a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
-  of words and ground meets WCAG AA, checked by the web UI's contrast test.
-- **The mark, redrawn.** The chip as a key: one filled square with two uneven eyes cut out of it,
-  the left one larger, and four square pins. The top left pin is storage's blue and the bottom
-  right one compute's yellow, the flow the engine is; the rest is the ground's ink. Its colours
-  are read from the palettes, so the mark writes none of its own. The wordmark is "bigmoe" in
-  Onest ExtraBold. The app icon is the mark on flat ink, its body white (Android 13's themed
-  icons get a one-colour layer); the tab icon, the desktop apps' icons and the README's logo are
-  redrawn from it.
-- **Moe, the engine's state.** The mark is also the mascot: its eyes say whether the engine is
-  ready, working (glancing aside, breathing), in trouble or asleep, drawn from the mark's own data
-  on every UI. It stands beside the words that say the state: the engine card at the foot of the
-  sidebar, the phone's top bar, the welcome of an empty conversation and the first run. It
-  replaces the hand-drawn sticker.
-- **The sidebar leads to the machine.** The screens are one column under New conversation, the
-  machine first, then models, skills, tasks, connected apps and settings; the conversations follow,
-  and the engine card closes the column. An empty conversation reads from the left: who answers,
-  the question, and things to try as rows.
-- **Device choices are named with a comma.** A device row of the parameter table reads
-  "NVIDIA GeForce RTX 3060 (1), CUDA" (`GET /api/params`), as every other list in the UIs does.
-- **The settings to copy by hand for an agent are the ones Connect writes.** Each agent's snippet
-  was a second, hand-written copy of its settings in the catalog, and some had drifted (Claude
-  Code's named one model where Connect sets four; Pi's lacked fields Connect writes). The server now
-  makes the snippet from the same catalog keys, file by file, with the command that starts it; only
-  apps without files keep a written snippet. The environment variable of the key is named once
-  (`{{key_env}}`), and a login file may name its `format`.
-- **One source for what is repeated in the server.** The protocol paths a client is told
-  (`api_paths.h`) are the ones the routes register; one atomic file writer serves every file the
-  server keeps; the address a network client is given comes from one helper; Connect's states and
-  the event stream's keep-alive are named constants; the JSON, TOML and YAML editors of Connect are
-  one file each behind `config_edit.h`.
-- **One dictionary per app for the Machine and Settings words** (Android `Words.kt`, iOS
-  `ScreenWords.swift`), and on the web UI one copy-feedback delay, one source for the server's
-  model, key and address on Connect, and no server flag named on it.
+## [0.54.0] - 2026-12-09
 
 ### Added
 
@@ -238,21 +157,91 @@ Semantic Versioning.
   one value is changed without a trip to Settings; a choice the table has no row for still opens
   Settings.
 
-### Documentation
+- **Reasoning effort and a reasoning budget, for any model.** Thinking was a switch; two settings now
+  say how much. `--reasoning-effort` (the `reasoning-effort` parameter, in every settings form) is
+  passed to the chat template as `reasoning_effort`, as llama.cpp's own flag passes it: a template
+  that reads it uses it (Qwen 4's and gpt-oss's do), others ignore it. The engine
+  keeps no list of levels; `none` and `off` turn thinking off as before, any other value turns it on,
+  and a level the template is known to raise on is refused with the levels it takes, read from the
+  template. `--reasoning-budget` bounds the reasoning in tokens on any model whose template declares a
+  reasoning span (`-1` no limit, the default; `0` none): past it the span is closed with the
+  template's own close and the model answers, through llama.cpp's reasoning-budget sampler. Both are
+  per request, with no reload: `/v1/chat/completions` forwards `reasoning_effort` (and
+  `chat_template_kwargs.reasoning_effort`) to the template and reads llama-server's
+  `reasoning_budget_tokens` (or `thinking_budget_tokens`), `/v1/responses` forwards
+  `reasoning.effort`, `/v1/messages` reads `thinking.budget_tokens`, the line protocol takes
+  `reasoning_effort` and `reasoning_budget`, and the agent passes the person's settings on every
+  round ([settings.md](docs/settings.md#reasoning), [server-api.md](docs/server-api.md)). Under a
+  sampling chain with speculative decoding, each draw goes through the budget once, as without it.
 
-- **The README, shorter and in the new look.** The recordings of the old apps give way to the plan
-  the engine draws on four machines: This machine as it is on a 16 GB laptop, and design previews with
-  example figures for a 12 GB phone and two desktops (`docs/assets/screens/phone-*.png`,
-  `desktop-gpu-*.png`, `two-gpus-*.png`) until the new recordings. The planner's diagram and the
-  arcade picture are gone, and the same-machine figures live in comparison.md alone. The speed table is one
-  table by machine with the newest figure for each, no release named: the Qwen4-35B-A3B and Inkling 2
-  Mini runs on rented cards from a GTX 1650 to an RTX 5090
-  ([bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)), the 16 GB laptop's 14 tok/s on
-  Qwen3.8-Flash-Next and the GB10 box. How it compares is checked again on 2026-12-09: llama.cpp reads
-  experts beyond RAM from disk behind its GPU expert cache (b13024), Strata lists Qwen4 and Ling and
-  has a CPU + SSD mode, and [comparison.md](docs/comparison.md) gains the Qwen4 runs against Strata
-  on five cards. Install, use and build are condensed; the hand-written agent settings give way to
-  Connect. Every translation follows.
+### Changed
+
+- **Codex CLI is set up without profiles.** Its current config no longer reads a top-level
+  `profile`, so Connect sets `model`, `model_provider` and the provider table instead. The marked block
+  that earlier versions wrote is taken out on the first Connect.
+- **A new look on every UI: the bench, an instrument for the machine.** The web UI, the desktop
+  app and the Android and iOS apps take one look: aluminium-grey paper and black ink (near-black by
+  night) inside a black bezel, ink for every action and the selection, and colour only where it
+  means something. The machine's three parts keep one colour on every screen: storage blue, memory
+  cyan, compute yellow; the light yellow is drawn with an ink edge, never bare on paper. One face,
+  Onest (OFL), sets every word and figure; JetBrains Mono is kept for code, paths and keys; Doto
+  (OFL), a dot-matrix face, sets the one measured speed a view shows large, its point drawn as one
+  cell of the matrix. On the web UI every corner is a key's 4 px, Send is a square ink key
+  (outlined when there is nothing to send), a region has one filled key, the machine's parts lie on
+  a cutting mat (a hairline grid with ruler ticks; behind a conversation only its fine lines show),
+  a sidebar meter is a row of cells and a chart point a square key. No label is set in tracked capitals and
+  no line is joined with middle dots. Settings, Appearance offers **Mist** (light), **Ink** (dark)
+  or **System**, the default; a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
+  of words and ground meets WCAG AA, checked by the web UI's contrast test.
+- **The mark, redrawn.** The chip as a key: one filled square with two uneven eyes cut out of it,
+  the left one larger, and four square pins. The top left pin is storage's blue and the bottom
+  right one compute's yellow, the flow the engine is; the rest is the ground's ink. Its colours
+  are read from the palettes, so the mark writes none of its own. The wordmark is "bigmoe" in
+  Onest ExtraBold. The app icon is the mark on flat ink, its body white (Android 13's themed
+  icons get a one-colour layer); the tab icon, the desktop apps' icons and the README's logo are
+  redrawn from it.
+- **Moe, the engine's state.** The mark is also the mascot: its eyes say whether the engine is
+  ready, working (glancing aside, breathing), in trouble or asleep, drawn from the mark's own data
+  on every UI. It stands beside the words that say the state: the engine card at the foot of the
+  sidebar, the phone's top bar, the welcome of an empty conversation and the first run. It
+  replaces the hand-drawn sticker.
+- **The sidebar leads to the machine.** The screens are one column under New conversation, the
+  machine first, then models, skills, tasks, connected apps and settings; the conversations follow,
+  and the engine card closes the column. An empty conversation reads from the left: who answers,
+  the question, and things to try as rows.
+- **Device choices are named with a comma.** A device row of the parameter table reads
+  "NVIDIA GeForce RTX 3060 (1), CUDA" (`GET /api/params`), as every other list in the UIs does.
+- **The settings to copy by hand for an agent are the ones Connect writes.** Each agent's snippet
+  was a second, hand-written copy of its settings in the catalog, and some had drifted (Claude
+  Code's named one model where Connect sets four; Pi's lacked fields Connect writes). The server now
+  makes the snippet from the same catalog keys, file by file, with the command that starts it; only
+  apps without files keep a written snippet. The environment variable of the key is named once
+  (`{{key_env}}`), and a login file may name its `format`.
+- **One source for what is repeated in the server.** The protocol paths a client is told
+  (`api_paths.h`) are the ones the routes register; one atomic file writer serves every file the
+  server keeps; the address a network client is given comes from one helper; Connect's states and
+  the event stream's keep-alive are named constants; the JSON, TOML and YAML editors of Connect are
+  one file each behind `config_edit.h`.
+- **One dictionary per app for the Machine and Settings words** (Android `Words.kt`, iOS
+  `ScreenWords.swift`), and on the web UI one copy-feedback delay, one source for the server's
+  model, key and address on Connect, and no server flag named on it.
+
+- **Speculative decoding runs under a sampling chain** (#618). `--mtp`, `--ngram` and `--drafter` no
+  longer need `--temp 0` and no penalty, and a request that samples keeps its draft, where since 0.51.0
+  it turned speculation off for its conversation until the next new chat. A draft is checked against a
+  draw from the same chain rather than against the argmax. The draw that rejects a draft is the next
+  token and is not drawn again, so every emitted token costs exactly one draw, in the order the
+  unspeculated run makes them, and the chain's RNG, penalties and the grammar move as they do without
+  speculation. Only a turn that ends while it holds draws not yet emitted (a stop string inside an
+  accepted group, a cancel) leaves the chain a few draws ahead: the reply is the same, and with a fixed
+  `--seed` a later turn on the session's chain can differ. It is llama.cpp's
+  `common_sampler_sample_and_accept_n`, over the public sampler API
+  ([mtp.md](docs/mtp.md#under-a-sampling-chain)). Greedy decoding is unchanged, and so is `--auto`: it
+  arms a draft only for a session that decodes greedily. New gates: G13d (sampled, the n-gram source
+  forced to abstain, equals the sampled run without speculation), G13e (drafting under a chain cut to
+  one candidate equals greedy drafting) and G13f (sampled drafting still drafts and generates), and a
+  session test: a request's own sampling under `--ngram` draws what it draws without it. By @pt7777
+  (#810).
 
 ### Fixed
 
@@ -355,10 +344,49 @@ Semantic Versioning.
   gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says
   why it declined streaming ([hardware-planning.md](docs/hardware-planning.md#the-plan-is-a-value)).
 
+- **A repository that keeps one shard of its models once, under another name, downloads them whole.**
+  `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` ships every build as `<build>-00001-of-00002.gguf` and its
+  second file, the n-gram table every build shares, once as `ngram/...-BF16.gguf` and `ngram/...-Q8_0.gguf`,
+  for the reader to link under the shard's name. The listing grouped shards by name only, so every build
+  was "incomplete" and could not be downloaded, and inspecting one said "runs here without streaming".
+  When a set is missing a shard, the server now reads the header of the repository's lone gguf files
+  (one small request each): gguf-split writes `split.no` and `split.count` into every file of a set, and
+  a file that declares itself the missing one completes it. Each way of completing a set is listed as a
+  model of its own ("IQ3_XXS + Q8_0"), and the stand-in is downloaded under the shard's name, so the load
+  and the models folder see an ordinary split set. No name, architecture or repository is known to the
+  rule, and every UI gets it from `POST /api/hf/models` ([server-api.md](docs/server-api.md#post-apihfmodels)) (#854).
+- **"Back to the results" no longer covers a long repository id on a phone.** The id has a line of its
+  own and the button goes under it, on the desktop, Android and iOS alike (#854).
+
 ### Removed
 
 - Hanken Grotesk, the pixel-chip logo, the Letterhead palette and the gold hairline under the
   welcome's mark (`docs/design.md` describes what replaced them).
+
+### Documentation
+
+- **The README, shorter and in the new look.** The recordings of the old apps give way to the plan
+  the engine draws on four machines: This machine as it is on a 16 GB laptop, and design previews with
+  example figures for a 12 GB phone and two desktops (`docs/assets/screens/phone-*.png`,
+  `desktop-gpu-*.png`, `two-gpus-*.png`) until the new recordings. The planner's diagram and the
+  arcade picture are gone, and the same-machine figures live in comparison.md alone. The speed table is one
+  table by machine with the newest figure for each, no release named: the Qwen4-35B-A3B and Inkling 2
+  Mini runs on rented cards from a GTX 1650 to an RTX 5090
+  ([bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)), the 16 GB laptop's 14 tok/s on
+  Qwen3.8-Flash-Next and the GB10 box. How it compares is checked again on 2026-12-09: llama.cpp reads
+  experts beyond RAM from disk behind its GPU expert cache (b13024), Strata lists Qwen4 and Ling and
+  has a CPU + SSD mode, and [comparison.md](docs/comparison.md) gains the Qwen4 runs against Strata
+  on five cards. Install, use and build are condensed; the hand-written agent settings give way to
+  Connect. Every translation follows.
+
+- **What a start that binds its port and never answers can indicate.** [backends.md](docs/backends.md)
+  gains a troubleshooting section: a compute backend module whose load never returns — the port is
+  bound first, so every request waits and the log stays silent, and the first place to look is a
+  driver's initialization. The known case is the AMD driver's `VK_LAYER_AMD_switchable_graphics`
+  implicit layer on a machine with an AMD integrated GPU beside an NVIDIA card, whose manifest
+  documents the `DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1` switch: set for the user, every new
+  start carries it, and the NVIDIA card works through Vulkan as before (#862). By @gjjkbssg (#865).
+
 ## [0.53.0] - 2026-12-06
 
 ### Changed
@@ -516,27 +544,6 @@ Semantic Versioning.
   ([#815](https://github.com/Helldez/BigMoeOnEdge/issues/815)). `ui/package.json` now declares
   `"engines": { "node": ">=22.12" }`, and every build guide (the README and its translations,
   CONTRIBUTING, AGENTS.md, `ui/README.md`) names Node 22 up front. By @Kishlay-notabot (#834).
-## [Unreleased]
-
-### Changed
-
-- **Speculative decoding runs under a sampling chain** (#618). `--mtp`, `--ngram` and `--drafter` no
-  longer need `--temp 0` and no penalty, and a request that samples keeps its draft, where since 0.51.0
-  it turned speculation off for its conversation until the next new chat. A draft is checked against a
-  draw from the same chain rather than against the argmax. The draw that rejects a draft is the next
-  token and is not drawn again, so every emitted token costs exactly one draw, in the order the
-  unspeculated run makes them, and the chain's RNG, penalties and the grammar move as they do without
-  speculation. Only a turn that ends while it holds draws not yet emitted (a stop string inside an
-  accepted group, a cancel) leaves the chain a few draws ahead: the reply is the same, and with a fixed
-  `--seed` a later turn on the session's chain can differ. It is llama.cpp's
-  `common_sampler_sample_and_accept_n`, over the public sampler API
-  ([mtp.md](docs/mtp.md#under-a-sampling-chain)). Greedy decoding is unchanged, and so is `--auto`: it
-  arms a draft only for a session that decodes greedily. New gates: G13d (sampled, the n-gram source
-  forced to abstain, equals the sampled run without speculation), G13e (drafting under a chain cut to
-  one candidate equals greedy drafting) and G13f (sampled drafting still drafts and generates), and a
-  session test: a request's own sampling under `--ngram` draws what it draws without it. By @pt7777
-  (#618).
-
 ## [0.52.1] - 2026-12-05
 
 ### Fixed
@@ -598,26 +605,6 @@ Semantic Versioning.
   on the device, Get another model, the Hugging Face field, comes first on Models, above Your models, instead
   of after the list and the suggestions; the direct link and the file import stay at the bottom. On every UI
   ([screens.md](docs/screens.md)).
-## [0.53.0] - 2026-12-04
-
-### Added
-
-- **Reasoning effort and a reasoning budget, for any model.** Thinking was a switch; two settings now
-  say how much. `--reasoning-effort` (the `reasoning-effort` parameter, in every settings form) is
-  passed to the chat template as `reasoning_effort`, as llama.cpp's own flag passes it: a template
-  that reads it uses it (Qwen 4's and gpt-oss's do), others ignore it. The engine
-  keeps no list of levels; `none` and `off` turn thinking off as before, any other value turns it on,
-  and a level the template is known to raise on is refused with the levels it takes, read from the
-  template. `--reasoning-budget` bounds the reasoning in tokens on any model whose template declares a
-  reasoning span (`-1` no limit, the default; `0` none): past it the span is closed with the
-  template's own close and the model answers, through llama.cpp's reasoning-budget sampler. Both are
-  per request, with no reload: `/v1/chat/completions` forwards `reasoning_effort` (and
-  `chat_template_kwargs.reasoning_effort`) to the template and reads llama-server's
-  `reasoning_budget_tokens` (or `thinking_budget_tokens`), `/v1/responses` forwards
-  `reasoning.effort`, `/v1/messages` reads `thinking.budget_tokens`, the line protocol takes
-  `reasoning_effort` and `reasoning_budget`, and the agent passes the person's settings on every
-  round ([settings.md](docs/settings.md#reasoning), [server-api.md](docs/server-api.md)).
-
 ## [0.52.0] - 2026-12-04
 
 ### Added
