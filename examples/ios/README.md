@@ -158,8 +158,9 @@ the person's message is a bubble of its own colour. The one primary button of a 
 them, is filled in ink.
 
 The status line over every screen shows only while there is something to know or act on (the
-engine unreachable, loading, failed or without a model, a download, an answer the screen does not
-show, with Stop), in a few plain words, never a figure. An empty chat is the welcome: Moe, in the
+engine unreachable, measuring or loading (with Stop, and once stopped what was stopped, not as an
+error), failed or without a model, a download, an answer the screen does not show, with Stop), in a
+few plain words, never a figure. An empty chat is the welcome: Moe, in the
 engine's mood, over the name, the engine's state ("Private: everything stays on this
 phone." with a model ready), "What shall we do?"; Moe breathes while the engine works,
 unless the system asks for less motion. Under each

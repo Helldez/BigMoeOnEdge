@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.chat.Chat
+import io.bigmoeonedge.app.chat.Words
 import io.bigmoeonedge.app.data.CatalogEntry
 import io.bigmoeonedge.app.data.CheckState
 import io.bigmoeonedge.app.data.Eta
@@ -45,6 +46,7 @@ import io.bigmoeonedge.app.data.libraryRows
 import io.bigmoeonedge.app.data.mayDownload
 import io.bigmoeonedge.app.data.resumeLabel
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.engine.EngineUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -136,7 +138,7 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
         scope.launch { Engine.load(path).onFailure { started = false; actionError = it.message ?: "The model did not load." } }
     }
     LaunchedEffect(step, engine.loading, row?.state, actionError) {
-        if (step == 3 && !engine.loading && row?.state == RowState.ON_DEVICE && actionError.isEmpty()) start()
+        if (step == 3 && !engine.loading && row?.state == RowState.ON_DEVICE && actionError.isEmpty() && engine.stopped.isEmpty()) start()
     }
     // A load the engine reports as failed is this step's error, with Try again.
     LaunchedEffect(engine.info?.state) {
@@ -274,6 +276,14 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
                             if (actionError.isNotEmpty()) {
                                 Text(actionError, color = tokens.err, fontSize = 13.sp)
                                 Button(shape = Corner, colors = primaryButtonColors(), onClick = { actionError = ""; start() }) { Text("Try again") }
+                            } else if (started && !engine.loading && engine.stopped == EngineUi.STOPPED_LOAD) {
+                                // Stopped: said, and started again only on a tap.
+                                Text(Words.LOAD_STOPPED, color = tokens.muted, fontSize = 13.sp)
+                                Button(shape = Corner, colors = primaryButtonColors(), onClick = {
+                                    Engine.dismissStopped()
+                                    started = false
+                                    start()
+                                }) { Text(Words.START_AGAIN) }
                             } else if (engine.ready && !started) {
                                 // Loaded from elsewhere (Models) meanwhile: nothing left to wait for.
                                 Button(shape = Corner, colors = primaryButtonColors(), onClick = { Chat.newConversation(); onOpenChat() }) { Text("Go to Chat") }

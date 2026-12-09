@@ -11,6 +11,15 @@ object Words {
     const val CONNECTING = "Connecting…"
     const val MEASURING = "Measuring this phone…"
     const val LOADING = "Loading the model…"
+    /** A measurement asked for on Machine, which loads nothing after (web `status.measuring.long`). */
+    const val MEASURING_PLAN = "Measuring this phone for the plan…"
+    /** Stop on a measurement or a load, and the words while it takes effect (web `status.stop*`). */
+    const val STOP = "Stop"
+    const val STOPPING = "Stopping…"
+    /** What a Stop ended, said like a failed load but not as an error (web `status.stopped.*`). */
+    const val LOAD_STOPPED = "The load was stopped. Load a model again from Models when you want one."
+    const val MEASURE_STOPPED = "The measurement was stopped. The plan shown is the one held before it."
+    const val START_AGAIN = "Load it again"
     const val LOAD_ERROR = "The model did not load. See Models."
     const val WRITING_UNSEEN = "Writing an answer"
     const val THINKING = "Thinking…"

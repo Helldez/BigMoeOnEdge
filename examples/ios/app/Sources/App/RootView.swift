@@ -180,7 +180,9 @@ private struct ShellBar: ViewModifier {
 /// an engine unreachable, connecting, planning, loading, failed or without a model, a download
 /// under way, a context too small for the clients the server serves, and an answer the screen does
 /// not show (a network client's, or the open conversation's while another screen is up), with Stop,
-/// the only way to end it from there. Otherwise nothing: a model ready, or writing an answer the
+/// the only way to end it from there. A measurement or a load under way has Stop too
+/// (`Engine.stopLoad`), and what Stop ended is said here, not as an error, until it is dismissed or
+/// the next one starts. Otherwise nothing: a model ready, or writing an answer the
 /// composer shows with its own Stop, is not a strip over the screen (the web UI's notices, one rule
 /// on every UI).
 struct StatusLine: View {
@@ -198,7 +200,25 @@ struct StatusLine: View {
     private var needed: Bool { stateLine || ctxWarning != nil }
 
     /// The first row: the engine's words, an unseen answer's Stop, or a running download.
-    private var stateLine: Bool { !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil }
+    private var stateLine: Bool {
+        !engineFine || unseen || measuringOnly || stoppedWords != nil || Library.downloadSummary(engine.downloads) != nil
+    }
+
+    /// A measurement asked for on Machine, with a model loaded or not: it loads nothing after.
+    private var measuringOnly: Bool { engine.measuring && engine.info?.state != .loading }
+
+    /// What the last Stop ended, while nothing else is under way to say instead.
+    private var stoppedWords: String? {
+        guard let s = engine.stopped, !engine.stoppable, engine.info?.state != .error else { return nil }
+        return StatusWords.stopped(s)
+    }
+
+    /// The words of the first row: a measurement or a Stop's outcome before the engine's own state.
+    private func words(_ said: (text: String, mood: StatusWords.Mood)) -> String {
+        if measuringOnly { return StatusWords.measuringPlan }
+        if let stoppedWords { return stoppedWords }
+        return engineFine ? "Writing an answer" : said.text
+    }
 
     /// The engine writes an answer this screen does not show.
     private var unseen: Bool { engine.generating && !(nav.screen == .chat && chat.running) }
@@ -217,10 +237,11 @@ struct StatusLine: View {
             // A ready engine has no words to add: only the download or the warning brought the line.
             if stateLine {
                 HStack(spacing: 10) {
-                    if !engineFine || unseen {
+                    if !engineFine || unseen || measuringOnly || stoppedWords != nil {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(engineFine ? "Writing an answer" : said.text).font(.ui(14, weight: .semibold))
-                                .foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted).lineLimit(1)
+                            Text(words(said)).font(.ui(14, weight: .semibold))
+                                .foregroundStyle(said.mood == .alert && stoppedWords == nil ? Palette.warn : Palette.muted)
+                                .lineLimit(stoppedWords == nil ? 1 : 3)
                             if let detail { Text(detail).font(.ui(12)).foregroundStyle(Palette.muted).lineLimit(2) }
                         }
                         .accessibilityElement(children: .combine)
@@ -277,6 +298,11 @@ struct StatusLine: View {
     private var action: some View {
         if !engine.serverUp {
             Button("Start") { engine.start() }.buttonStyle(.appSecondary)
+        } else if engine.stoppable {
+            Button(engine.stopping ? StatusWords.stopping : StatusWords.stop) { Task { await engine.stopLoad() } }
+                .buttonStyle(.appSecondary).disabled(engine.stopping)
+        } else if stoppedWords != nil {
+            Button("OK") { engine.dismissStopped() }.buttonStyle(.appSecondary)
         } else if unseen {
             Button("Stop") { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
         } else if let s = engine.info?.state, s == .empty || s == .error, nav.screen != .models {

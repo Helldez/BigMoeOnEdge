@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { copyText } from '../../lib/clipboard';
   import ParamField from './ParamField.svelte';
-  import { api } from '../../lib/api';
+  import { api, isStopped } from '../../lib/api';
   import { commandLine } from '../../lib/format';
   import { decisionsByKnob, planDecisions } from '../../lib/plan';
   import { advancedCards, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
@@ -77,7 +77,7 @@
     try {
       await api.load();
     } catch (e) {
-      reloadError = e instanceof Error ? e.message : String(e);
+      if (!isStopped(e)) reloadError = e instanceof Error ? e.message : String(e);
     }
   }
 

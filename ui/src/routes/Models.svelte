@@ -7,7 +7,7 @@
   import PlanProgress from '../components/plan/PlanProgress.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
   import StreamingBadge from '../components/StreamingBadge.svelte';
-  import { api } from '../lib/api';
+  import { api, isStopped } from '../lib/api';
   import { formatBytes, resumeLabel } from '../lib/format';
   import { libraryRows, type LibraryRow, type RowState } from '../lib/library';
   import { router } from '../stores/router.svelte';
@@ -97,7 +97,8 @@
     try {
       await fn();
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      // A load the person stopped is said by the status bar, not as this action's error.
+      if (!isStopped(e)) actionError = e instanceof Error ? e.message : String(e);
     } finally {
       pending = { ...pending, [key]: false };
     }

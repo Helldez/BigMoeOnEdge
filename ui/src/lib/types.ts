@@ -358,6 +358,8 @@ export interface PlanAvailable {
   devices_none_text?: string;
   /** Set instead of the fields above when there is nothing to plan (no model selected). */
   error?: string;
+  /** A measurement stopped on request (`POST /api/cancel`): nothing else is set, nothing was kept. */
+  cancelled?: boolean;
 }
 
 export type Plan = PlanUnavailable | PlanAvailable;

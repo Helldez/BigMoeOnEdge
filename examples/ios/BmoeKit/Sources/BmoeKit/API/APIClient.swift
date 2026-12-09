@@ -21,6 +21,8 @@ public struct APIError: LocalizedError, Equatable, Sendable {
     public static let noModel = "no_model"
     /// The text was not a repository id or URL: the screen searches for it instead.
     public static let notARepo = "not_a_repo"
+    /// A load the person stopped (`POST /api/cancel` while it measured or loaded): no failure to show.
+    public static let stopped = "stopped"
 
     /// The server's `{"error", "code"}` when it sent them, otherwise the bare status.
     public init(status: Int, body: Data) {

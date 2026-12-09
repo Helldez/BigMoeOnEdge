@@ -72,6 +72,14 @@ Semantic Versioning.
 
 ### Added
 
+- **Stop on a measurement or a load, on every UI (#696).** While the engine measures (an auto
+  load's planning, or Measure on Machine, with a model loaded or not) or loads, the status line of
+  the web UI, the desktop app and the Android and iOS apps has Stop, which sends `POST /api/cancel`
+  (#752). The button reads "Stopping…" until the engine settles; then the line says what was
+  stopped, like a failed load but not as an error, and the plan shown stays the one held before.
+  The first run's start step says the same and offers Load it again instead of starting by itself.
+  `POST /api/session/load` answers a stopped load with `code: "stopped"`, so no UI shows it as a
+  failure, and a measurement alone is said as such instead of "measuring, then loading".
 - **`design/`, the look written once** (`docs/design.md`). `palettes.json` holds every palette's
   tokens, `logo.json` the mark, `fonts.json` and `design/fonts/` the faces and their licences.
   `scripts/design.py` writes each UI's files from them: the web UI's `palettes.css`, `fonts.css`,
@@ -161,6 +169,17 @@ Semantic Versioning.
 
 ### Fixed
 
+- **Cancel and unload reach model loading and planning, not only generation (#746).** A load
+  borrows a stop flag through llama.cpp's public progress callback, including native placement
+  fallbacks and a separate MTP head. Opening also checks between its stages. Planning checks
+  between measurement stages; an in-flight probe or driver call must finish before that boundary.
+  A stopped load drops even a session that finished opening and leaves `state: empty`, without
+  a model error to clear. A cancelled auto-plan is not applied and cannot start a delayed load.
+  Each admitted measurement/load keeps its own stop state through the handoff, so a cancellation
+  after `loading` is announced cannot be reset, and the next measurement or load starts clean.
+  A cancelled fallback cannot commit its settings or device-failure record. Cancellation and
+  result acceptance are ordered: results already accepted before cancel are not rolled back.
+  By @comeback01 (#752).
 - **Measured on the real server, not the mock: what the redesign had left broken.** The drawings of
   the machine's parts loaded from `assets/devices/` and were not found, so every plate was empty:
   a drawing is now addressed from the page. Apply plan saved the plan and left the open model as it

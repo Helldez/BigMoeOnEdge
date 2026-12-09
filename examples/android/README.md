@@ -222,7 +222,9 @@ idle minutes to give the phone its memory back; the next message reloads it.
 The status line above the navigation bar, on every screen, shows only while there is something to
 know or act on: the engine unreachable, connecting, measuring, loading, failed or without a model,
 in words and never a figure, and the running downloads ("Downloading 42%", or "2 downloads 42%"),
-which lead to Models. A model ready or writing shows nothing there. With "Serve
+which lead to Models. Measuring (an auto load's, or Measure on Machine) and loading have Stop
+there; once the engine has stopped, the line says what was stopped, not as an error, with OK to
+dismiss it. A model ready or writing shows nothing there. With "Serve
 on the network" on, or once a request was refused for the context, a loaded model whose context is
 below what a coding agent's first request needs gets a warning under it: the context, the server's
 recommendation, that a larger context takes memory from the expert cache, a link to the setting

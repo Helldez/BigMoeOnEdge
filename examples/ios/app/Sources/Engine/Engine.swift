@@ -41,6 +41,12 @@ final class Engine: ObservableObject {
     @Published private(set) var planError: String?
     /// A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic.
     @Published private(set) var measuring = false
+    /// Stop was asked for the measurement or load under way; cleared once the engine has settled.
+    @Published private(set) var stopping = false
+    /// What the last Stop ended, said like a failed load but not as an error, until the next starts.
+    @Published private(set) var stopped: StatusWords.Stopped?
+    /// What Stop was asked of, until the engine says how it ended.
+    private var stopAsked: StatusWords.Stopped?
     /// The engine's last diagnostics (`log` events), newest last.
     @Published private(set) var log: [String] = []
     /// Answers finished since launch: each is a timed run that sets the model list's speeds right.
@@ -91,6 +97,8 @@ final class Engine: ObservableObject {
     var ready: Bool { serverUp && info?.ready == true }
     var generating: Bool { info?.generating == true }
     var loading: Bool { info?.busyLoading == true }
+    /// Something Stop can end runs: a measurement (with or without a model) or a load.
+    var stoppable: Bool { measuring || loading }
 
     /// The loaded session's context against what a client of the server sends, worded with the
     /// parameter table's label for the setting that raises it.
@@ -248,12 +256,44 @@ final class Engine: ObservableObject {
         guard !measuring else { return }
         measuring = true
         planError = nil
+        stopped = nil
+        var cancelled = false
         do {
-            plan = try await api.plan(measure: true)
+            let p = try await api.plan(measure: true)
+            // A stopped measurement kept nothing: the plan shown stays the one held before it.
+            cancelled = p.available && p.cancelled
+            if !cancelled { plan = p }
         } catch {
             planError = error.localizedDescription
         }
         measuring = false
+        planProgress = nil
+        settleStop(cancelled)
+    }
+
+    /// Stop the measurement or the load under way (`POST /api/cancel`, which reaches both): the engine
+    /// ends it at its next boundary and goes back to where it was, and the screens say it was stopped.
+    func stopLoad() async {
+        guard !stopping, stoppable else { return }
+        stopAsked = measuring && info?.state != .loading ? .measure : .load
+        stopping = true
+        do {
+            try await api.cancel()
+        } catch {
+            // Not reached: the next state says whether anything stopped, and Stop can be pressed again.
+            stopAsked = nil
+            stopping = false
+        }
+    }
+
+    func dismissStopped() { stopped = nil }
+
+    /// The work Stop was asked of has ended: said as stopped only where it ended without its result.
+    private func settleStop(_ byStop: Bool) {
+        guard let asked = stopAsked else { return }
+        if byStop { stopped = asked }
+        stopAsked = nil
+        stopping = false
     }
 
     func refreshModels() async {
@@ -274,6 +314,14 @@ final class Engine: ObservableObject {
             let next = ServerInfo(o)
             let before = info
             info = next
+            // A load or measurement that begins clears what the last Stop said; one that ends after a
+            // Stop ended by it where the engine is empty again (a load that won the race opens as
+            // usual). A measurement this app asked for settles when its answer comes (measurePlan).
+            if next.busyLoading, before?.busyLoading != true {
+                stopped = nil
+            } else if !next.busyLoading, !measuring {
+                settleStop(next.state == .empty)
+            }
             if next.busyLoading {
                 // The server's count where it gives one; an older server's load counts from its first event.
                 if let s = next.loadElapsedSeconds { loadBase = (s, Date()) } else if loadBase == nil { loadBase = (0, Date()) }
@@ -334,7 +382,14 @@ final class Engine: ObservableObject {
 
     // MARK: calls
 
-    func load(_ path: String?) async throws { try await api.load(model: path) }
+    /// A load the person stopped is no failure: the status line says it was stopped.
+    func load(_ path: String?) async throws {
+        do {
+            try await api.load(model: path)
+        } catch let e as APIError where e.code == APIError.stopped {
+            return
+        }
+    }
     func unload() async throws { try await api.unload() }
     func cancel() async { try? await api.cancel() }
 

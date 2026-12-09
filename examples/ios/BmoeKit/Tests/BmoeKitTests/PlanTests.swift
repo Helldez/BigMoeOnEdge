@@ -29,6 +29,14 @@ final class PlanTests: XCTestCase {
          "explain": "..."}
         """#
 
+    /// A measurement stopped on request is read as cancelled, never as a plan to draw.
+    func testAStoppedMeasurementIsCancelledNotAPlan() throws {
+        let stopped = PlanResult(try JSON(parsing: #"{"available":true,"cancelled":true,"declined":true,"decline_reason":"the measurement was stopped"}"#))
+        XCTAssertTrue(stopped.available && stopped.cancelled)
+        XCTAssertFalse(PlanResult(try JSON(parsing: #"{"available":true,"decisions":[]}"#)).cancelled)
+        XCTAssertEqual(StatusWords.stopped(.load), "The load was stopped. Load a model again from Models when you want one.")
+    }
+
     func testTheDocumentedPlanReadsWhole() throws {
         let p = PlanResult(try JSON(parsing: Self.sample))
         XCTAssertTrue(p.available)
