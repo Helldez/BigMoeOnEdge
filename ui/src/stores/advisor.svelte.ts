@@ -36,6 +36,31 @@ class AdvisorStore {
     }
   }
 
+  private warmed = false;
+  /** Why the opening check could not list the catalog, "" when it did: the screens' own asks still
+   *  run, so this is a fact to show, not a stop. */
+  warmError = $state('');
+
+  /** Once per page life, when the app opens: every model the Models screen offers is checked in the
+   *  background (catalog entries, then what the sources hold), so the list is priced by the time
+   *  someone opens it. A screen that shows the list asks again only for what is missing. */
+  warm(): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    api
+      .models()
+      .then((m) => {
+        this.warmError = '';
+        this.want(m.catalog.map((e) => e.id));
+      })
+      .catch((e) => {
+        // Asked again on the next warm: one failed listing does not settle the page life.
+        this.warmed = false;
+        this.warmError = e instanceof Error ? e.message : String(e);
+      })
+      .finally(() => this.discover());
+  }
+
   private measured = '';
 
   // Answers priced before the latest measurement: asked again, but shown until the new one lands.

@@ -95,6 +95,12 @@ public:
     ModelFolders model_folders() const;
     void set_model_folders(ModelFolders f); // persists
 
+    // The models loaded here, newest first, at most k_recent_models: what a model list shows first
+    // when it is folded. One small write a load, never a turn's.
+    static constexpr size_t k_recent_models = 6;
+    std::vector<std::string> recent_models() const;
+    void note_loaded(const std::string & model_path); // persists
+
 private:
     RunConfig build_locked() const;
     // defaults < user < launch: the configuration with no plan layer.
@@ -113,6 +119,7 @@ private:
     bool launch_auto_plan_set_ = false;
     bool launch_auto_plan_ = false;
     ModelFolders folders_;
+    std::vector<std::string> recent_;
 };
 
 } // namespace bmoe::server

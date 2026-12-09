@@ -319,8 +319,10 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
         }
     }
     val first = lan.firstOrNull()
+    // Said while folded too: that this phone is a server other devices and apps may use is the
+    // card's point, not a detail behind it.
     FoldCard(
-        "Serve on the network", "", open, onToggle = { onOpen(!open) },
+        Words.SERVE_NETWORK, Words.SERVE_NETWORK_LEAD, open, onToggle = { onOpen(!open) },
         status = {
             val (text, colour) = when {
                 !share -> "Off" to MaterialTheme.colorScheme.onSurfaceVariant
@@ -332,7 +334,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
         },
     ) {
         SwitchRow(
-            "Serve on the network",
+            Words.SERVE_NETWORK,
             "Other devices on this network use this phone's engine as an OpenAI-compatible server. Changing this restarts the engine.",
             share,
         ) { on ->
@@ -531,7 +533,7 @@ private fun AppSettings(serverUp: Boolean) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ParamRow(
+internal fun ParamRow(
     spec: ParamSpec,
     cfg: ConfigState,
     decision: PlanDecision?,

@@ -3,7 +3,7 @@
   // editable and sent again from there; the model's as sanitised Markdown with its reasoning folded
   // above and the turn's figures under; a notice as a line that says why something did not happen.
   import Icon from '../Icon.svelte';
-  import { copyText } from '../../lib/clipboard';
+  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
   import Markdown from './Markdown.svelte';
   import TurnFigures from './TurnFigures.svelte';
   import type { AssistantItem, NoticeItem, UserItem } from '../../lib/agent';
@@ -20,7 +20,7 @@
     try {
       await copyText(text);
       copied = true;
-      setTimeout(() => (copied = false), 1500);
+      setTimeout(() => (copied = false), COPIED_FEEDBACK_MS);
     } catch {
       copied = false;
     }

@@ -14,7 +14,9 @@
 #include "client_watch.h"
 #include "cpu_thermal.h"
 #include "anthropic_messages.h"
+#include "api_paths.h"
 #include "connect.h"
+#include "connect_command.h"
 #include "decide_protocol.h"
 #include "engine_host.h"
 #include "openai_chat.h"
@@ -110,6 +112,14 @@ constexpr std::chrono::seconds kEventPingInterval{15};
 // one until the next ping. The same second a waiting chat turn looks with (TurnQueue::enter), and
 // a running one for a client that left (stream_keepalive.h, client_watch.h).
 constexpr std::chrono::seconds kEventLivenessPoll{1};
+// A burst of frames (an answer's last tokens, done, the state, the conversation idle) is followed,
+// once nothing more comes for this long, by an empty comment. WebKit's fetch stream (the desktop
+// app on macOS, Safari, every browser on iOS) can hold a burst's last chunk until more bytes arrive:
+// without this a finished answer read as still writing until the next ping, 15 s later.
+constexpr std::chrono::milliseconds kEventBurstSettle{50};
+constexpr const char * kEventNudge = ":\n\n";
+// The keep-alive an idle stream gets: an SSE comment, which every client skips.
+constexpr const char * kSsePing = ": ping\n\n";
 // How often a server started by an app (--parent-pid) looks for it.
 constexpr std::chrono::seconds kParentPollInterval{1};
 // A client that vanishes without closing (a phone that drops off Wi-Fi) is invisible to the checks
@@ -263,10 +273,12 @@ void print_usage(const char * argv0) {
                 "lists them; bmoe-cli's own run options, such as --plan-explain, are not among them). Given\n"
                 "here, they hold for this run and outrank saved settings; -m loads that model at start.\n"
                 "\n"
+                "%s connect [<agent> [--off]]: set a coding agent on this computer to use the running\n"
+                "server, or give its settings back (%s connect --help).\n"
                 "%s service install|uninstall|start|stop|status: the server as a service of your init\n"
                 "system, started at login (%s service --help).\n",
                 argv0, kDefaultHost, kDefaultPort, kPortFallbackTries, kDefaultHfEndpoint,
-                (int) (kLogRotateBytes >> 20), argv0, argv0);
+                (int) (kLogRotateBytes >> 20), argv0, argv0, argv0, argv0);
 }
 
 // -1: continue; otherwise the exit code.
@@ -678,7 +690,12 @@ struct App {
 
     // A load's fallback (fallback_for) runs on the host's loader thread and reaches into the members
     // declared after the host (the routing store): the loader is joined while they are all alive.
-    ~App() { host.unload(); }
+    // Raised first on the way out: a load that ends meanwhile does not reach into what is going.
+    std::atomic<bool> closing{false};
+    ~App() {
+        closing = true;
+        host.unload();
+    }
 
     // Each model's measurements, kept for the next plan of that file (bmoe/model_records.h).
     ModelRecords routing;
@@ -715,6 +732,11 @@ struct App {
             {"models_dir_at_launch", !opt.models_dir.empty()},
             {"launch_scan_dirs", launch_scans},
             {"chosen_scan_dirs", chosen_scans}};
+        // The models loaded here, newest first (paths as the listing spells them).
+        json recent = json::array();
+        for (const std::string & p : store.recent_models())
+            recent.push_back(fs::u8path(p).generic_u8string());
+        o["recent"] = recent;
         return o;
     }
 
@@ -723,6 +745,7 @@ struct App {
     std::unique_ptr<agent::AgentStore> agent_store;
     std::unique_ptr<McpHub> mcp; // before the agent, so it outlives it
     std::unique_ptr<agent::Agent> agent;
+    std::unique_ptr<Connections> connections;
     AgentRouteDeps agent_routes;
 
     json config_object(const json * rejected = nullptr) {
@@ -1483,7 +1506,7 @@ void register_routes(httplib::Server & svr, App & app) {
             // that fails while another client's turn runs stops nothing of that turn.
             const auto closed = [&sink] { return !sink.is_writable(); };
             StreamKeepalive out_stream([&sink](const std::string & f) { return sink.write(f.data(), f.size()); },
-                                       ": ping\n\n", kEventPingInterval, closed, kEventLivenessPoll);
+                                       kSsePing, kEventPingInterval, closed, kEventLivenessPoll);
             auto write = [&](const std::string & frame) { out_stream.write(frame); };
             auto chunk = [&](const json & delta, const json & finish, const json & extra) {
                 json c = chunk_json(meta, delta, finish);
@@ -1632,7 +1655,7 @@ void register_routes(httplib::Server & svr, App & app) {
                 // A client that left stops this turn, its prefill included (stream_keepalive.h).
                 const auto closed = [&sink] { return !sink.is_writable(); };
                 StreamKeepalive out_stream([&sink](const std::string & f) { return sink.write(f.data(), f.size()); },
-                                           ": ping\n\n", kEventPingInterval, closed, kEventLivenessPoll);
+                                           kSsePing, kEventPingInterval, closed, kEventLivenessPoll);
                 const auto write = [&](const json & j) { out_stream.write("data: " + dump(j) + "\n\n"); };
                 // The text is the generation as written, so each token's text extends the last one's.
                 // A piece goes out once it is whole UTF-8; the answer's end sends whatever is left,
@@ -1673,13 +1696,13 @@ void register_routes(httplib::Server & svr, App & app) {
             });
         };
     };
-    svr.Post("/completion", text_completion(CompletionDialect::Llama));
+    svr.Post(kLlamaCompletionPath, text_completion(CompletionDialect::Llama));
     svr.Post("/completions", text_completion(CompletionDialect::Llama));
     svr.Post("/v1/completions", text_completion(CompletionDialect::OpenAi));
 
     // The Anthropic Messages API, for Claude Code (anthropic_messages.h). The request names a model;
     // the loaded one answers, as on the chat endpoint.
-    svr.Post("/v1/messages", [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(kAnthropicMessagesPath, [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         AnthropicRequest ar;
@@ -1721,7 +1744,7 @@ void register_routes(httplib::Server & svr, App & app) {
         meta.id = "resp_" + std::to_string(++app.chat_seq);
         meta.created = (long long) std::time(nullptr);
         meta.model = app.host.model_name();
-        agent_turn<ResponsesStream>(app, req, res, rr.turn, rr.stream, meta, response_json, std::string(": ping\n\n"));
+        agent_turn<ResponsesStream>(app, req, res, rr.turn, rr.stream, meta, response_json, std::string(kSsePing));
     });
 
     // A decision: which of a list of choices the model would answer next, from one prefill and no
@@ -1760,13 +1783,19 @@ void register_routes(httplib::Server & svr, App & app) {
                     EventBus::frame("state", app.host.info()) + EventBus::frame("config", app.config_object());
                 bool ok = sink.write(f.data(), f.size());
                 auto last_write = std::chrono::steady_clock::now();
+                bool nudge = false; // a burst was written and nothing has followed it yet
                 while (ok) {
                     std::string frame;
-                    if (!EventBus::next(*q, frame, kEventLivenessPoll)) break;
-                    if (frame.empty()) {
+                    if (!EventBus::next(*q, frame, nudge ? kEventBurstSettle : kEventLivenessPoll)) break;
+                    if (frame.empty() && nudge) {
+                        frame = kEventNudge;
+                        nudge = false;
+                    } else if (frame.empty()) {
                         if (!sink.is_writable()) break;
                         if (std::chrono::steady_clock::now() - last_write < kEventPingInterval) continue;
-                        frame = ": ping\n\n";
+                        frame = kSsePing;
+                    } else {
+                        nudge = true;
                     }
                     ok = sink.write(frame.data(), frame.size());
                     last_write = std::chrono::steady_clock::now();
@@ -1879,7 +1908,11 @@ void register_routes(httplib::Server & svr, App & app) {
         std::lock_guard<std::mutex> load(app.load_m);
         const std::string loaded = app.host.loaded_or_loading() ? app.host.model_path() : "";
         uint64_t freed = 0;
-        const ModelLibrary::DownloadRefusal r = app.lib.delete_model(req.matches[1].str(), loaded, freed);
+        // `dir`: a folder the person added (Models, "Where models are kept"), whose models are theirs
+        // to delete as well; a folder the launch named is the operator's and is not offered.
+        const std::string root = req.has_param("dir") ? req.get_param_value("dir") : "";
+        const ModelLibrary::DownloadRefusal r =
+            app.lib.delete_model(req.matches[1].str(), root, app.store.model_folders().scan_dirs, loaded, freed);
         if (r.status) return send_error(res, r.status, r.error, r.status == 409 ? "in_use" : "");
         send_json(res, json{{"ok", true}, {"freed", freed}});
         if (app.forget_missing_model()) app.publish_config();
@@ -2153,7 +2186,13 @@ void register_routes(httplib::Server & svr, App & app) {
         send_json(res, json{{"runs", app.runs.list()}});
     });
 
-    svr.Post("/api/plan/apply", [&](const httplib::Request &, httplib::Response & res) {
+    svr.Post("/api/plan/apply", [&](const httplib::Request & req, httplib::Response & res) {
+        // `{"load": true}` also opens the model on the plan: the one place that decides whether
+        // applying needs a load, for every UI (the plan's model is not the open one, or a value the
+        // plan set takes effect only at load).
+        json body = json::object();
+        if (!req.body.empty() && !parse_body(req, res, body)) return;
+        const bool load = body.contains("load") && body["load"].is_boolean() && body["load"].get<bool>();
         if (!planner_available())
             return send_error(res, 409, "this build does not include the automatic hardware planner");
         PlanOutcome p;
@@ -2164,8 +2203,15 @@ void register_routes(httplib::Server & svr, App & app) {
         if (!p.ok || p.body.value("model", "") != app.store.config().model_path)
             return send_error(res, 409, "compute a plan for the current model first (GET /api/plan)");
         app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
-        send_json(res, app.config_object());
+        json cfg = app.config_object();
         app.publish_config();
+        if (load && (app.host.model_path() != app.store.config().model_path || cfg.value("reload_required", false))) {
+            const std::string err = app.load_current();
+            if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);
+            if (!err.empty()) return send_error(res, 400, err);
+            cfg = app.config_object();
+        }
+        send_json(res, cfg);
     });
 
     // ── backend packs and updates (update_service.h; local clients only, access.h) ──
@@ -2253,6 +2299,7 @@ int run(int argc, char ** argv) {
 int run(int argc, char ** argv, const Embedding & embedding) {
     // `service <verb>`: the server as a service of the init system (service_manager.h). The
     // installer parses the arguments the service will start with exactly as this start does.
+    if (argc >= 2 && std::string(argv[1]) == "connect") return run_connect_command(argc - 2, argv + 2);
     if (argc >= 2 && std::string(argv[1]) == "service")
         return run_service_command(argc - 2, argv + 2, [argv](const std::vector<std::string> & args) {
             std::vector<char *> av{argv[0]};
@@ -2551,7 +2598,23 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     app.agent_routes.bus = &app.bus;
     app.agent_routes.user_skills_dir = (fs::u8path(data_dir) / "skills").u8string();
     app.agent_routes.has_key = !o.api_key.empty();
-    app.agent_routes.home = platform::home_dir();
+    app.agent_routes.serves_network = !is_loopback_host(o.host);
+    app.agent_routes.home =
+        embedding.seams && !embedding.seams->home.empty() ? embedding.seams->home : platform::home_dir();
+    // What Connect wrote, and what each key held before, is kept beside the server's other data.
+    app.connections =
+        std::make_unique<Connections>(app.agent_routes.clients, (fs::u8path(data_dir) / "connections.json").u8string());
+    app.agent_routes.connections = app.connections.get();
+    app.agent_routes.configured_ctx = [&app] { return app.store.config().n_ctx; };
+    // A model loaded: it joins the recent models (a load that failed or was stopped never does), and
+    // the agents Connect set up ask for it, at its context, from now on.
+    app.host.set_ready_sink([&app] {
+        if (app.closing) return;
+        app.store.note_loaded(app.host.model_path());
+        const std::vector<std::string> ids = app.connections->refresh(local_connect_facts(app.agent_routes));
+        for (const std::string & id : ids)
+            log_printf(LogLevel::Info, "connect: %s now asks for the loaded model", id.c_str());
+    });
 
     register_guards(svr, o);
     register_routes(svr, app);

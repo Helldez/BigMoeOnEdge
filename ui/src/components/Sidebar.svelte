@@ -199,6 +199,9 @@
     --bg: var(--shell-2);
     --surface: var(--shell);
     --accent-tint: var(--shell-hi);
+    /* The page's hover is a day colour in the light scheme: under the shell's light ink it read as
+       a white block. The shell's own raised tone stands in, in both schemes. */
+    --hover: var(--shell-hi);
     --accent-ink: var(--on-shell);
     --accent-fill: var(--on-shell);
     --accent-fill-hover: var(--on-shell-muted);

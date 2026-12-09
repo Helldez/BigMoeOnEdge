@@ -4,6 +4,7 @@
 #include "agent_skills.h"
 #include "agent_tools.h"
 #include "connect.h"
+#include "platform.h"
 
 #include <cpp-httplib/httplib.h>
 
@@ -53,6 +54,17 @@ bool body_of(const httplib::Request & req, httplib::Response & res, json & out) 
 
 bool local(const httplib::Request & req) {
     return is_loopback_peer(req.remote_addr);
+}
+
+// The connect facts as `req`'s client reaches this server: from another device, the address it
+// asked at (its Host), with this server's own scheme, so what it copies works from where it is.
+ConnectFacts facts_for(const httplib::Request & req, const AgentRouteDeps & d) {
+    ConnectFacts f = local_connect_facts(d);
+    if (local(req)) return f;
+    const std::string host = req.get_header_value("Host");
+    const size_t scheme_end = f.origin.find("://");
+    if (!host.empty() && scheme_end != std::string::npos) f.origin = f.origin.substr(0, scheme_end + 3) + host;
+    return f;
 }
 
 // A server started with --chat-only takes no agent work: no workspaces, tasks or tool runs.
@@ -609,25 +621,57 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     });
 
     // ---- connecting other apps ----
-    const auto facts = [&d] {
-        ConnectFacts f;
-        f.origin = d.origin;
-        f.has_key = d.has_key;
-        f.model = d.host->model_name();
-        f.home = d.home;
-        return f;
-    };
-    svr.Get("/api/connect", [&d, facts](const httplib::Request &, httplib::Response & res) {
-        send_json(res, connect_list(d.clients, facts()));
+    // What this server serves, as a client reaches it: the address it asked at, over the network.
+    svr.Get("/api/serving", [&d](const httplib::Request & req, httplib::Response & res) {
+        send_json(res, serving_facts(facts_for(req, d)));
     });
-    svr.Post(R"(/api/connect/([^/]+))", [&d, facts](const httplib::Request & req, httplib::Response & res) {
+    // The list answers anywhere: to a client on the network it is the settings to type on its own
+    // computer, with this server's address as that client reaches it. Connect and Disconnect change
+    // files on this computer, and answer to a local client only (agent_route_locality).
+    svr.Get("/api/connect", [&d](const httplib::Request & req, httplib::Response & res) {
+        if (!d.connections) return send_json(res, json{{"local", local(req)}, {"clients", json::array()}});
+        const bool here = local(req);
+        ConnectFacts f = facts_for(req, d);
+        if (!here) f.home.clear();
+        json out = d.connections->list(f, here);
+        out["network"] = d.serves_network;
+        send_json(res, out);
+    });
+    const auto change = [&d](const httplib::Request & req, httplib::Response & res, bool on) {
+        if (!d.connections) return send_error(res, 404, "no such app", "not_found");
         json result;
         int status = 0;
         std::string err;
-        if (!connect_write(d.clients, req.matches[1].str(), facts(), result, status, err))
+        const ConnectFacts f = local_connect_facts(d);
+        const bool ok = on ? d.connections->connect(req.matches[1].str(), f, result, status, err)
+                           : d.connections->disconnect(req.matches[1].str(), f, result, status, err);
+        if (!ok)
             return send_error(res, status, err, status == 404 ? "not_found" : status == 409 ? "conflict" : "failed");
         send_json(res, result);
-    });
+    };
+    svr.Post(R"(/api/connect/([^/]+))",
+             [change](const httplib::Request & req, httplib::Response & res) { change(req, res, true); });
+    svr.Delete(R"(/api/connect/([^/]+))",
+               [change](const httplib::Request & req, httplib::Response & res) { change(req, res, false); });
+}
+
+ConnectFacts local_connect_facts(const AgentRouteDeps & d) {
+    ConnectFacts f;
+    f.origin = d.origin;
+    f.has_key = d.has_key;
+    f.home = d.home;
+    f.windows = platform::windows_paths();
+    f.has_program = [](const std::string & p) { return !platform::find_program(p).empty(); };
+    const json info = d.host ? d.host->info() : json();
+    const json model = info.value("model", json());
+    if (model.is_object() && info.value("state", "") == "ready") {
+        f.model = model.value("name", "");
+        f.context = model.value("n_ctx", 0);
+        f.vision = model.value("vision", false);
+        f.reasoning = model.value("think_ctl", "none") != "none";
+    }
+    if (f.context <= 0 && d.configured_ctx) f.context = d.configured_ctx();
+    return f;
 }
 
 } // namespace bmoe::server

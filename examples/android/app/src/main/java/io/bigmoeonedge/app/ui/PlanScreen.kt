@@ -42,6 +42,8 @@ import io.bigmoeonedge.app.engine.PlanDevice
 import io.bigmoeonedge.app.engine.PlanPool
 import io.bigmoeonedge.app.engine.PlanProgress
 import io.bigmoeonedge.app.engine.PlanPicture
+import io.bigmoeonedge.app.engine.ConfigState
+import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.PlanResult
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -60,6 +62,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import io.bigmoeonedge.app.chat.Words
 import io.bigmoeonedge.app.engine.planModelName
 import java.util.Locale
 
@@ -93,7 +96,20 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
 
     val cfg = engine.config
     val plan = engine.plan
+    // A choice is changed where it is read, with the row Settings draws for it (from the parameter
+    // table): no trip to Settings for one value.
+    val editor = remember(engine.params, cfg) {
+        val params = engine.params
+        if (params == null || cfg == null) null
+        else DecisionEditor(
+            params, cfg,
+            set = { k, v -> scope.launch { Engine.setConfig(mapOf(k to v)).onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_SAVED) } } },
+            reset = { k -> scope.launch { Engine.setConfig(emptyMap(), listOf(k)).onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_RESET) } } },
+        )
+    }
     val busy = engine.measuring
+    // Apply waits out the load it starts: a second tap meanwhile would apply and load again.
+    var applying by remember { mutableStateOf(false) }
     val planner = engine.info?.plannerAvailable ?: true
     // A plan is for the model a load opens: chosen on Models, which the table marks as a read-only group.
     val chosen = engine.info?.model != null || loadTargetChosen(engine.params, cfg)
@@ -165,13 +181,18 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                 }
                 else -> PlanBody(
                     p,
-                    canApply = !busy,
+                    canApply = !busy && !applying,
+                    applying = applying,
                     onApply = {
                         val before = engine.config?.values.orEmpty()
                         applied = null
+                        applying = true
                         scope.launch {
-                            Engine.applyPlan().onSuccess { c -> applied = appliedChanges(before, c.values, engine.params.orEmpty()) }
-                                .onFailure { snackbar.showSnackbar(it.message ?: "could not apply") }
+                            // Applying is using: the server loads the plan's model when it needs to.
+                            Engine.applyPlan(load = true).onSuccess { c ->
+                                applied = appliedChanges(before, c.values, engine.params.orEmpty())
+                            }.onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_APPLIED) }
+                            applying = false
                         }
                     },
                     applied = applied,
@@ -181,6 +202,7 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                     onMeasure = { measure() },
                     reloadNeeded = engine.ready && cfg?.reloadRequired == true,
                     onOpenSetting = onOpenSetting,
+                    editor = editor,
                     onCopied = { scope.launch { snackbar.showSnackbar("Copied: the command and the planner's account") } },
                 )
             }
@@ -190,7 +212,7 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
             if (engine.info?.model == null && carried.isNotEmpty() && (p == null || p.none || p.error.isNotEmpty() || !p.available)) {
                 Text("Decisions from the last applied plan", style = MaterialTheme.typography.titleMedium)
                 Hint("What the settings carry now; Measure shows the plan in full.")
-                Decisions(carried, onOpenSetting)
+                Decisions(carried, onOpenSetting, editor)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -225,6 +247,7 @@ private fun RetryLine(error: String, canMeasure: Boolean, onMeasure: () -> Unit)
 private fun PlanBody(
     p: PlanResult,
     canApply: Boolean,
+    applying: Boolean,
     onApply: () -> Unit,
     applied: List<AppliedChange>?,
     canMeasure: Boolean,
@@ -233,6 +256,7 @@ private fun PlanBody(
     onMeasure: () -> Unit,
     reloadNeeded: Boolean,
     onOpenSetting: (String) -> Unit,
+    editor: DecisionEditor?,
     onCopied: () -> Unit,
 ) {
     if (p.warning.isNotEmpty()) Text(p.warning, fontSize = 13.sp, color = MaterialTheme.colorScheme.tertiary)
@@ -252,9 +276,11 @@ private fun PlanBody(
             OutlinedButton(shape = Corner, onClick = onMeasure, enabled = canMeasure, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(if (measuring) "Measuring..." else "Measure again")
             }
-            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Apply plan") }
+            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(if (applying) Words.APPLYING else Words.APPLY_PLAN)
+            }
         }
-        Text("Values you set yourself are never changed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Words.APPLY_HELP, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         applied?.let { changes ->
             if (changes.isEmpty()) {
                 Text("Plan applied: every setting already had the plan's value.", fontSize = 13.sp, color = okColor())
@@ -275,14 +301,16 @@ private fun PlanBody(
     // devices that compute, the speed. The devices the run leaves out fold below it.
     MachineMat(p, f)
     OtherDevices(p.devices.filter { it.status != "used" })
+    WhyThisPlan(p)
 
     HitsLine(f)
     if (p.notApplicable.isNotEmpty()) {
         Text("Decided, but not a setting this app can hold: ${p.notApplicable.joinToString("; ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
     }
 
-    Text("Choices", style = MaterialTheme.typography.titleMedium)
-    Decisions(p.decisions, onOpenSetting)
+    Text(Words.CHOICES, style = MaterialTheme.typography.titleMedium)
+    Hint(Words.CHOICES_HINT)
+    Decisions(p.decisions, onOpenSetting, editor)
 
     if (p.args.isNotEmpty()) Folded("Command") {
         SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = MonoFont, fontSize = 11.sp) }
@@ -670,23 +698,60 @@ private fun MemoryRows(pool: PlanPool) {
 }
 
 /** The three groups: the settings the plan decided, open; the ones it left and the notes, folded. */
+/** What a choice needs to be changed in place: the table's rows, the configuration, and the two writes. */
+private class DecisionEditor(
+    val params: List<ParamSpec>,
+    val cfg: ConfigState,
+    val set: (key: String, value: Any?) -> Unit,
+    val reset: (key: String) -> Unit,
+)
+
+/**
+ * Why the plan is what it is, in the order the planner reasons (the web UI's "Why this plan"): the
+ * memory free, the model against it, and what follows. Each line is the server's own words; the
+ * speed that comes of it is the mat's last part, just above.
+ */
 @Composable
-private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit) {
+private fun WhyThisPlan(p: PlanResult) {
+    val host = p.host
+    val regime = p.decisions.firstOrNull { it.knob == "regime" }
+    Tile {
+        GroupTitle(Words.WHY_PLAN, null)
+        if (host != null && host.memoryTotal > 0) {
+            WhyStep(Words.STORY_MEMORY, "${bytesLabel(host.holdable)} of ${bytesLabel(host.memoryTotal)}", host.text)
+        }
+        if (p.modelFileBytes > 0) WhyStep(Words.STORY_MODEL, bytesLabel(p.modelFileBytes), p.modelSizeText)
+        WhyStep(Words.STORY_SO, p.sentence.ifEmpty { p.regime }, regime?.brief.orEmpty(), last = true)
+    }
+}
+
+@Composable
+private fun WhyStep(title: String, figure: String, text: String, last: Boolean = false) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(figure, style = if (last) MaterialTheme.typography.bodyLarge else FigureStyle, fontWeight = FontWeight.SemiBold)
+        if (text.isNotEmpty()) Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (!last) Text("↓", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit, editor: DecisionEditor?) {
     val by = all.groupBy { it.group.ifEmpty { "set" } }
     by["set"]?.let { rows ->
         Tile {
             GroupTitle("Set by the plan", rows.size)
             rows.forEachIndexed { i, d ->
                 if (i > 0) HorizontalDivider(color = tokens.line)
-                DecisionRow(d, onOpenSetting)
+                DecisionRow(d, onOpenSetting, editor)
             }
         }
     }
     by["kept"]?.let { rows ->
-        Folded("Left as is", "Settings the plan looked at and left as they were.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
+        Folded("Left as is", "Settings the plan looked at and left as they were.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting, editor) } }
     }
     by["notes"]?.let { rows ->
-        Folded("Notes", "What the plan measured and weighed. None of these is a setting.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
+        Folded("Notes", "What the plan measured and weighed. None of these is a setting.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting, null) } }
     }
 }
 
@@ -710,7 +775,7 @@ private fun Chevron(open: Boolean) {
 
 /** One choice: its label, where its value came from, the value; on a tap the brief, the full reason behind Why, and the setting. */
 @Composable
-private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit) {
+private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor: DecisionEditor?) {
     var open by remember { mutableStateOf(false) }
     var why by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -733,7 +798,15 @@ private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit) {
                     }
                     if (why) Text(d.reason, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (d.label.isNotEmpty() && d.group != "notes") {
+                // The row Settings draws for this knob, here: a choice changed where it is read. A knob
+                // the table has no editable row for still links to Settings.
+                val spec = editor?.params?.firstOrNull { it.key == d.knob && it.type != "path" && !it.groupReadOnly }
+                if (spec != null && d.group != "notes") {
+                    ParamRow(
+                        spec, editor.cfg, d, readOnly = false, landing = false,
+                        onSet = { editor.set(spec.key, it) }, onReset = { editor.reset(spec.key) },
+                    )
+                } else if (d.label.isNotEmpty() && d.group != "notes") {
                     Text("${d.label} in Settings", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onOpenSetting(d.knob) })
                 }
             }

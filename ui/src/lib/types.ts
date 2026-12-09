@@ -604,6 +604,8 @@ export interface ModelsResponse {
   catalog: CatalogEntry[];
   /** Absent from a server older than the folder setting. */
   folders?: ModelFolders;
+  /** The models loaded here, newest first, by path (absent from an older server). */
+  recent?: string[];
 }
 
 export interface TokenEvent {

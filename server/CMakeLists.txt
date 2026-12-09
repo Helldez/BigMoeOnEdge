@@ -107,8 +107,14 @@ add_library(bmoe_server_core STATIC
     agent_skills.cpp
     agent_schedule.cpp
     agent_store.cpp
+    atomic_file.cpp
     provider_protocol.cpp
+    config_edit.cpp
+    config_format_json.cpp
+    config_format_toml.cpp
+    config_format_yaml.cpp
     connect.cpp
+    connect_command.cpp
     json_rpc.cpp
     mcp.cpp
     feed.cpp

@@ -141,9 +141,12 @@ struct PlanView: View {
         MachineMat(plan: p)
         let others = p.devices.filter { $0.status != "used" }
         if !others.isEmpty { OtherDevices(devices: others) }
+        WhyThisPlan(plan: p)
         hits(p.figures)
-        SectionTitle("Choices")
-        PlanDecisions(decisions: p.decisions, openSetting: nav.openSetting)
+        SectionTitle(ScreenWords.choices)
+        Text(ScreenWords.choicesHint)
+            .font(.ui(13)).foregroundStyle(Palette.muted)
+        PlanDecisions(decisions: p.decisions, openSetting: nav.openSetting, editable: true)
         if !p.args.isEmpty { Fold(title: "Command") { CommandText(text: p.reproduceLine) } }
         // The planner's whole account is copied for a bug report, not shown: every line of it has
         // a worded twin on this screen.
@@ -209,10 +212,10 @@ struct PlanView: View {
         VStack(alignment: .leading, spacing: Grid.s) {
             HStack(spacing: Grid.s) {
                 measureButton(primary: false)
-                Button(applying ? "Applying…" : "Apply plan") { Task { await apply() } }
+                Button(applying ? ScreenWords.applying : ScreenWords.applyPlan) { Task { await apply() } }
                     .buttonStyle(.appPrimary).disabled(applying || measuring)
             }
-            Text("Values you set yourself are never changed.").font(.ui(12)).foregroundStyle(Palette.muted)
+            Text(ScreenWords.applyHelp).font(.ui(12)).foregroundStyle(Palette.muted)
             if let applied { appliedList(applied) }
             if engine.config?.reloadRequired == true, engine.ready {
                 HStack(spacing: Grid.s) {
@@ -259,7 +262,8 @@ struct PlanView: View {
         applied = nil
         let before = engine.config?.values ?? [:]
         do {
-            try await engine.applyPlan()
+            // Applying is using: the server loads the plan's model when it needs to.
+            try await engine.applyPlan(load: true)
             applied = AppliedChange.between(before, engine.config?.values ?? [:], params: engine.params)
         } catch {
             failure = error.localizedDescription
@@ -754,10 +758,51 @@ private struct PoolRows: View {
 
 /// The three groups: the settings the plan decided, open; the ones it left and the notes, folded,
 /// each with a count and a line on what it holds.
+/// Why the plan is what it is, in the order the planner reasons (the web UI's "Why this plan"): the
+/// memory free, the model against it, and what follows. Each line is the server's own words; the
+/// speed that comes of it is the mat's last part, just above.
+private struct WhyThisPlan: View {
+    let plan: PlanResult
+
+    var body: some View {
+        let regime = plan.decisions.first { $0.knob == "regime" }
+        Fold(title: ScreenWords.whyPlan, open: true) {
+            VStack(alignment: .leading, spacing: Grid.s) {
+                if let h = plan.host, h.memoryTotal > 0 {
+                    step(ScreenWords.storyMemory, "\(Bytes.label(h.holdable)) of \(Bytes.label(h.memoryTotal))", h.text)
+                    arrow
+                }
+                if plan.modelFileBytes > 0 {
+                    step(ScreenWords.storyModel, Bytes.label(plan.modelFileBytes), plan.modelSizeText)
+                    arrow
+                }
+                step(ScreenWords.storySo, plan.sentence.isEmpty ? plan.regime : plan.sentence, regime?.brief ?? "")
+            }
+        }
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.down").font(.caption).foregroundStyle(Palette.muted)
+    }
+
+    private func step(_ title: String, _ figure: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.ui(12)).foregroundStyle(Palette.muted)
+            Text(figure).font(.figure(16, weight: .semibold)).foregroundStyle(Palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if !text.isEmpty {
+                Text(text).font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct PlanDecisions: View {
     let decisions: [PlanDecision]
     /// Settings, landed on the row of a knob.
     var openSetting: (String) -> Void
+    /// A choice is changed where it is read, with the row Settings draws for it.
+    var editable = false
 
     var body: some View {
         let g = PlanDecision.grouped(decisions)
@@ -779,7 +824,7 @@ struct PlanDecisions: View {
     // Keyed by position: a knob can carry several decisions (a note topic can recur).
     private func rows(_ list: [PlanDecision]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(list.indices, id: \.self) { DecisionRow(decision: list[$0], openSetting: openSetting) }
+            ForEach(list.indices, id: \.self) { DecisionRow(decision: list[$0], openSetting: openSetting, editable: editable) }
         }
     }
 }
@@ -787,10 +832,19 @@ struct PlanDecisions: View {
 /// One decision: its label, value and source; on a tap the one-line brief, the full reason behind
 /// Why, and the way to the setting.
 private struct DecisionRow: View {
+    @EnvironmentObject private var engine: Engine
     let decision: PlanDecision
     var openSetting: (String) -> Void
+    var editable = false
     @State private var open = false
     @State private var why = false
+    @State private var failure: String?
+
+    /// The parameter table's editable row for this decision's knob, nil where there is none.
+    private var spec: ParamSpec? {
+        guard editable, decision.group != "notes" else { return nil }
+        return engine.params.first { $0.key == decision.knob && $0.kind != .path && !$0.groupReadOnly }
+    }
 
     var body: some View {
         let d = decision
@@ -832,8 +886,14 @@ private struct DecisionRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    // The setting itself: its card and fold opened, the field focused.
-                    if !d.label.isEmpty, d.group != "notes" {
+                    // The setting itself, here: a choice changed where it is read. A knob the table has
+                    // no editable row for still opens Settings, its card and fold opened.
+                    if let spec {
+                        ParamRow(spec: spec, decision: d,
+                                 needsReload: engine.config?.reloadKeys.contains(spec.key) == true,
+                                 onError: { failure = $0 })
+                        if let failure { Text(failure).font(.ui(12)).foregroundStyle(Palette.err) }
+                    } else if !d.label.isEmpty, d.group != "notes" {
                         Button("Open \(d.title) in Settings") { openSetting(d.knob) }.buttonStyle(.appSecondary)
                     }
                 }

@@ -41,6 +41,14 @@
   let saving = $state(false);
 
   const UNIT_MIN = { minutes: 1, hours: 60, days: 1440 };
+  // A run's outcome in words, by key; an outcome the server adds later reads as its own word, never a key.
+  const OUTCOME_KEY: Record<string, string> = {
+    running: 'tasks.outcome.running',
+    done: 'tasks.outcome.done',
+    error: 'tasks.outcome.error',
+    stopped: 'tasks.outcome.stopped',
+  };
+  const outcomeText = (o: string) => (OUTCOME_KEY[o] ? t(OUTCOME_KEY[o]) : o);
 
   async function load() {
     try {
@@ -205,10 +213,13 @@
             <p class="muted small figure when">
               {#if task.enabled && task.next_run}<span>{t('tasks.next', { when: relativeTime(task.next_run, now, LOCALE) })}</span>{:else if !task.enabled}<span>{t('tasks.paused')}</span>{/if}
               {#if task.last_run?.at}
-                <span>{t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome ? ` (${task.last_run.outcome})` : ''}</span>
+                <span>{t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome && task.last_run.outcome !== 'needs_approval' ? `, ${outcomeText(task.last_run.outcome)}` : ''}</span>
                 {#if task.last_run.conversation}<a href="#/chat/{encodeURIComponent(task.last_run.conversation)}">{t('tasks.openRun')}</a>{/if}
               {/if}
             </p>
+            {#if task.last_run?.outcome === 'needs_approval'}
+              <p class="small warn-line"><Icon name="alert" size={14} />{task.last_run.denied ? t('tasks.needsApproval', { n: task.last_run.denied }) : t('tasks.needsApproval.some')}</p>
+            {/if}
           </div>
           <div class="side">
             <label class="row small">
@@ -415,5 +426,12 @@
       align-items: center;
       width: 100%;
     }
+  }
+  .warn-line {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    margin: var(--s1) 0 0;
+    color: var(--warn);
   }
 </style>

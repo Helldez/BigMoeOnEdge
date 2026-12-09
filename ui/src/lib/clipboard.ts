@@ -1,3 +1,6 @@
+/** How long a Copy button says it copied before it reads Copy again: one length for every Copy. */
+export const COPIED_FEEDBACK_MS = 1500;
+
 /**
  * Puts text on the clipboard wherever this UI is open, the one way every Copy in it does so. The
  * Clipboard API exists only in a secure context: the desktop app and a browser at 127.0.0.1 have

@@ -114,8 +114,20 @@
     text-decoration: none;
     min-height: 3.5rem;
   }
+  .card-link {
+    transition: background-color 0.12s ease-out, border-color 0.12s ease-out;
+  }
   .card-link:hover {
     background: var(--hover);
+    border-color: var(--muted);
+  }
+  .card-link:active {
+    background: var(--surface);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card-link {
+      transition: none;
+    }
   }
   .card-link.compact {
     justify-content: center;

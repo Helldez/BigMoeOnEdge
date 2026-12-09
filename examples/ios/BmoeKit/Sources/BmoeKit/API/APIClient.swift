@@ -174,8 +174,11 @@ public final class APIClient: @unchecked Sendable {
         PlanResult(try await get(measure ? "/api/plan?measure=1" : "/api/plan?cached=1", timeout: Self.slow))
     }
 
-    public func applyPlan() async throws -> ConfigState {
-        ConfigState(try await send("POST", "/api/plan/apply", nil, timeout: Self.quick))
+    /// The plan into the settings. With `load` the server also opens the plan's model when it is not
+    /// the open one or a value it set takes effect only at load, and answers once that load is done.
+    public func applyPlan(load: Bool = false) async throws -> ConfigState {
+        ConfigState(try await send("POST", "/api/plan/apply", load ? ["load": .bool(true)] : nil,
+                                   timeout: load ? Self.slow : Self.quick))
     }
 
     /// Reads the release feed: the one network request made only when a person asks.

@@ -404,7 +404,16 @@ final class Engine: ObservableObject {
         config = try await api.updateConfig(autoPlan: on)
     }
 
-    func applyPlan() async throws { config = try await api.applyPlan() }
+    /// The plan into the settings; with `load`, the model opened on it when the server says it must
+    /// be. A load the person stopped is no failure (the status line says so): the plan was applied,
+    /// and the configuration is read again to show it.
+    func applyPlan(load: Bool = false) async throws {
+        do {
+            config = try await api.applyPlan(load: load)
+        } catch let e as APIError where load && e.code == APIError.stopped {
+            config = try await api.config()
+        }
+    }
 
     // MARK: models
 

@@ -377,6 +377,14 @@ std::vector<std::string> lan_addresses() {
     return out;
 }
 
+bool windows_paths() {
+#if defined(_WIN32)
+    return true;
+#else
+    return false;
+#endif
+}
+
 const char * os_name() {
 #if defined(_WIN32)
     return "Windows";

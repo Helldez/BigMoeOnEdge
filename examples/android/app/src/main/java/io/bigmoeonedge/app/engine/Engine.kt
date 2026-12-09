@@ -299,6 +299,8 @@ data class PlanResult(
     val host: PlanHost? = null,
     /** The model file's size (`model_facts.file_bytes`), 0 when the plan does not say. */
     val modelFileBytes: Long = 0,
+    /** The model in words (`model_facts.size_text`): parameters, how many a token uses, bits each. */
+    val modelSizeText: String = "",
 ) {
     companion object {
         private fun strings(a: JSONArray?): List<String> = a?.let { (0 until it.length()).map { i -> it.getString(i) } }.orEmpty()
@@ -354,9 +356,12 @@ data class PlanResult(
                     storageMibs = it.optDouble("storage_mibs", 0.0),
                     memoryPicture = PlanPicture.of(it.optJSONObject("memory_picture")),
                     storagePicture = PlanPicture.of(it.optJSONObject("storage_picture")),
+                    holdable = it.optLong("holdable"),
+                    text = it.optString("text"),
                 )
             },
             modelFileBytes = o.optJSONObject("model_facts")?.optLong("file_bytes") ?: 0,
+            modelSizeText = o.optJSONObject("model_facts")?.optString("size_text").orEmpty(),
         )
 
         private fun base(o: JSONObject): PlanResult = PlanResult(
@@ -442,6 +447,9 @@ data class PlanHost(
     val storageMibs: Double,
     val memoryPicture: PlanPicture?,
     val storagePicture: PlanPicture?,
+    /** What a model may hold of the memory now (`holdable`), and the server's sentence about it. */
+    val holdable: Long = 0,
+    val text: String = "",
 )
 
 /** A `plan_progress` event: a stage of the measurement starting, with its words. */
@@ -905,8 +913,25 @@ object Engine {
         }
     }
 
-    suspend fun applyPlan(): Result<ConfigState> = withContext(Dispatchers.IO) {
-        catching { ConfigState.of(api.applyPlan()).also { c -> _state.update { it.copy(config = c) } } }
+    /**
+     * The plan into the settings; with [load], the model opened on it when the server says it must be.
+     * A load the person stopped is no failure (the status line says so): the plan was applied, and
+     * the configuration is read again to show it.
+     */
+    suspend fun applyPlan(load: Boolean = false): Result<ConfigState> = withContext(Dispatchers.IO) {
+        catching {
+            if (load) {
+                cancelIdleUnload()
+                _state.update { it.copy(crashNote = null) }
+            }
+            val raw = try {
+                api.applyPlan(load)
+            } catch (e: ApiException) {
+                if (!load || e.code != ApiException.CODE_STOPPED) throw e
+                api.config()
+            }
+            ConfigState.of(raw).also { c -> _state.update { it.copy(config = c) } }
+        }
     }
 
     // ── a model from a Hugging Face repository (data/HfRepo.kt) ──

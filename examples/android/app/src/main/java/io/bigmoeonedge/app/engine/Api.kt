@@ -97,7 +97,12 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
     /** A direct link to a gguf becomes a catalog entry; the server asks the host for each file's size. */
     fun addUrl(url: String): JSONObject = send("POST", "/api/models/url", JSONObject().put("url", url), SLOW_MS)
     fun plan(measure: Boolean): JSONObject = getJson(if (measure) "/api/plan?measure=1" else "/api/plan?cached=1", SLOW_MS)
-    fun applyPlan(): JSONObject = send("POST", "/api/plan/apply", null, QUICK_MS)
+    /**
+     * The plan into the settings. With [load] the server also opens the plan's model when it is not
+     * the open one or a value it set takes effect only at load, and answers once that load is done.
+     */
+    fun applyPlan(load: Boolean = false): JSONObject =
+        send("POST", "/api/plan/apply", if (load) JSONObject().put("load", true) else null, if (load) SLOW_MS else QUICK_MS)
 
     /** Reads the release feed, the one network request the app makes only when a person asks. */
     fun update(): JSONObject = getJson("/api/update", SLOW_MS)

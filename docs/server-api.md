@@ -151,8 +151,9 @@ other software, or other people, on that machine or on a network it was told to 
   held to https on every redirect, and the link becomes a catalog entry downloaded like the others.
 - Deleting a model (`DELETE /api/models/local/<name>`) is for a local client only, and takes the
   name the listing gives (`<folder>/<file>` or `<file>`), never a path: the server deletes the files
-  its own scan of the models directory groups under that name, a split set whole. Never a file in a
-  scan directory, never the model loaded or loading (`409`), never a file a running download is
+  its own scan of the models directory groups under that name, a split set whole. A folder the
+  person added on Models (`?dir=`, one of `chosen_scan_dirs`) is theirs to delete from too; never a
+  file in a folder the server was launched with (`--scan-dir`), never the model loaded or loading (`409`), never a file a running download is
   writing (`409`); a link is removed as the link, its target kept.
 - Some routes answer only a client whose connection comes from this machine, whatever `--host`
   and the key say: they install software, read the network on the person's behalf, or change
@@ -183,10 +184,11 @@ other software, or other people, on that machine or on a network it was told to 
   busy wait in a queue of 64; past that the server closes the next one at once.
 - The agent's routes that reach this computer's files, processes or secrets answer only to a
   connection from loopback, whatever `--host` and whatever key: listing, adding or removing a
-  workspace, listing the skills, the tasks, the providers or the clients to connect, a
+  workspace, listing the skills, the tasks or the providers, a
   message or an edit in a conversation that has a workspace or a provider route, a workspace
   file's preview, an approval, writing or switching a skill, creating, changing or running a task,
-  saving a provider, writing a client's settings. A conversation with a workspace or a provider
+  saving a provider, connecting or disconnecting a coding agent (`GET /api/connect` answers anywhere,
+  with settings to type by hand on the client's own device). A conversation with a workspace or a provider
   route is not listed, read, changed, deleted or stopped from the network, and its events (and
   every `task` event) reach loopback streams only; nor may the network give a conversation a
   workspace, a provider route or `full` access. From the network they get `403` with
@@ -993,6 +995,13 @@ the loaded model's tokenizer (the count [`/tokenize`](#llama-server-compatibilit
 no model ready or on a provider route). A client of `/v1/chat/completions`, `/v1/messages`
 (`system`) or `/v1/responses` (`instructions`) sends its own, which reaches the model as written.
 
+<a id="serving"></a>**What this server serves.** `GET /api/serving` answers `{origin, base_url,
+key_required, model, apis}`: where the server answers, the OpenAI-style base URL (`<origin>/v1`),
+whether a client must send the API key, the model a request gets ("" with none loaded), and each
+protocol it speaks as `{id, label, path}` (OpenAI-compatible at `/v1`, Anthropic Messages at
+`/v1/messages`, [llama-server](#llama-server-compatibility) at `/completion`). A UI shows this
+instead of a list of its own; the clients set up for it are `GET /api/connect`.
+
 **Runs.** `POST /api/conversations/<id>/messages` (`text`, optional `images` and `think`) answers
 `202 {item}` as soon as the person's item is stored. `think` turns the model's reasoning on or off for
 this message; absent, the `think` parameter decides: off unless the person turned it on (the API
@@ -1026,7 +1035,7 @@ current generation.
 | 404 | `not_found` | no such conversation, workspace, skill, task, provider or client; an approval for an item that is not waiting |
 | 409 | `busy` | a message, an edit, a delete, or a change of workspace or route while the conversation runs; a task run while it runs |
 | 409 | `exists` | `POST /api/skills` with the name of one of the person's skills |
-| 409 | `conflict` | `POST /api/connect/<id>` with no model loaded, or a settings file the server will not overwrite (JSON that does not parse, an unclosed block) |
+| 409 | `conflict` | `POST`/`DELETE /api/connect/<id>` with an agent's settings file the server cannot read (it is not touched) |
 | 413 | `too_large` | a preview of a file over 16 MiB |
 | 503 | `stopping` | a message while the server stops |
 
@@ -1039,7 +1048,8 @@ that no longer fits, a provider that answered with an error) and leave the conve
 ### `GET /api/events`
 
 `text/event-stream`. Every event is `event: <name>` + `data: <json>`. A comment line (`: ping`)
-is sent every 15 s. On connect the server sends one `state` event with the current info.
+is sent every 15 s, and an empty one (`:`) 50 ms after a burst of events ends: WebKit's fetch
+stream can hold a burst's last chunk until more bytes arrive. Ignore comments, as SSE says. On connect the server sends one `state` event with the current info.
 
 At most 8 streams are open at once, since each holds one of the server's workers for as long as it
 is open: one more gets `503` with `code: "streams_full"` and should retry later, as the UI and the
@@ -1090,6 +1100,7 @@ a UI shows "flash" from them without knowing whether the session overlaps.
   "scan_dirs": [],
   "folders": {"default_models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models", "chosen_models_dir": "",
               "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": []},
+  "recent": ["C:/Users/me/AppData/Local/BigMoeOnEdge/models/Qwen3-30B-A3B-Q4_K_M.gguf"],
   "local": [{"name": "Qwen3-30B-A3B-Q4_K_M.gguf", "path": "...", "dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
              "folder": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
              "role": "model", "streamable": true, "complete": true}],
@@ -1101,6 +1112,9 @@ a UI shows "flash" from them without knowing whether the session overlaps.
                "note": ""}]
 }
 ```
+
+`recent` is the models loaded here, newest first, at most six, by path (kept in `settings.json`, one
+small write a load): what a folded list shows first.
 
 `local` lists every gguf in the models directory, then in each directory given with `--scan-dir
 PATH` (repeatable; `scan_dirs` lists them), in that order: a split set once, by its first shard, with
@@ -1281,14 +1295,16 @@ first).
 
 ### `DELETE /api/models/local/<name>`
 
-Deletes a model from the models directory, named as `GET /api/models` lists it: `<folder>/<name>`
+Deletes a model from the models directory, or with `?dir=<folder>` from a folder the person added
+(one of `folders.chosen_scan_dirs`, matched as the same folder, never used as spelled), named as `GET /api/models` lists it: `<folder>/<name>`
 for one in a folder directly inside the directory, `<name>` otherwise, with `name` the first file
 (shard 1 of a split set). Every file the scan groups under it goes, and the folder with them once it
 is empty: `{"ok": true, "freed": <bytes>}`. A symbolic link is removed as the link. A set goes
 whole or not at all: every file is first renamed aside, and one that cannot be (a file held open on
 Windows) puts the others back, deletes nothing and answers `500` naming it. `400` for a name
-that is not one (a separator, `..`, a drive), `404` when the models directory has no such model (a
-scan directory's models are loaded in place and never deleted here), `409` with `code: "in_use"`
+that is not one (a separator, `..`, a drive), `403` for a `dir` that is not a folder the person
+added (a folder the launch named, `--scan-dir`, is the operator's and is never deleted from),
+`404` when the folder has no such model, `409` with `code: "in_use"`
 while it is loaded or loading (unload it first) or while a running download writes one of its
 files, `403` with `code: "local_only"` from a client whose connection is not loopback. When the
 deleted model was the saved `model` setting, that setting is forgotten too and a `config` event says
@@ -1706,6 +1722,13 @@ Applies the current plan's `values` to the config without adding them to `user_k
 the decisions so `GET /api/config` returns them under `plan`. Returns the config object. A plan is
 made from the configuration without the plan layer (defaults, launch flags, the person's values),
 so its `values` are complete on their own and replace the previous plan whole.
+
+With a body `{"load": true}` it also puts the plan to use, and the server decides whether that needs
+a load: the plan's model is loaded when no model or another model is open, or reloaded when a value
+taken only at load moved (the config's `reload_required`). The answer then comes after the load, as
+`POST /api/load`'s does, and a load stopped meanwhile answers `400` with code `stopped` (the plan
+is applied all the same). Without a body, or with `load` false, nothing is loaded. Every client
+asks for `load`, so this rule is written once, here.
 
 The plan layer belongs to the model it was made for. Its values are placement for that one file on
 this machine: layer counts, tensor overrides, a device split, a cache budget. While the settings

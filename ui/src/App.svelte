@@ -19,6 +19,7 @@
   import Tasks from './routes/Tasks.svelte';
   import { api } from './lib/api';
   import { href } from './lib/route';
+  import { advisor } from './stores/advisor.svelte';
   import { agent } from './stores/agent.svelte';
   import { desktopState } from './stores/desktop.svelte';
   import { prefs, PREVIEW_MAX, PREVIEW_MIN } from './stores/prefs.svelte';
@@ -40,6 +41,7 @@
     desktopState.start().finally(() => {
       server.start();
       agent.start();
+      advisor.warm();
     });
     // With nothing on disk there is nothing to talk to: a first visit (no screen named in the
     // address) opens the guided setup instead.

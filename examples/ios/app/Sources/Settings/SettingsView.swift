@@ -589,17 +589,23 @@ struct ShareSection: View {
         let urls = on ? urls : []
         let starting = on && engine.port == nil && !NetworkAddress.all().isEmpty
         VStack(alignment: .leading, spacing: Grid.m) {
-            CardHeader(title: "Serve on the network",
+            CardHeader(title: ScreenWords.serveNetwork,
                        detail: !on ? "Off" : starting ? "On, starting" : urls.first.map { "On, \($0)" } ?? "On, not on a network",
                        detailColor: on && urls.isEmpty && !starting ? Palette.warn : Palette.muted,
                        open: $open)
+            // Said while folded too: that this phone is a server other devices and apps may use is
+            // the card's point, not a detail behind it.
+            if !open {
+                Text(ScreenWords.serveNetworkLead)
+                    .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
             if open {
                 Toggle(isOn: Binding(get: { preferences.shareOnNetwork }, set: {
                     preferences.shareOnNetwork = $0
                     engine.restart()
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Serve on the network").foregroundStyle(Palette.text)
+                        Text(ScreenWords.serveNetwork).foregroundStyle(Palette.text)
                         Text("Other devices on this network use this phone's engine as an OpenAI-compatible server. "
                             + "Changing this restarts the engine.")
                             .font(.ui(12)).foregroundStyle(Palette.muted)

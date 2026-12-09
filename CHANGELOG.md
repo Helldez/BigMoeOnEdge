@@ -37,6 +37,9 @@ Semantic Versioning.
 
 ### Changed
 
+- **Codex CLI is set up without profiles.** Its current config no longer reads a top-level
+  `profile`, so Connect sets `model`, `model_provider` and the provider table instead. The marked block
+  that earlier versions wrote is taken out on the first Connect.
 - **A new look on every UI: the bench, an instrument for the machine.** The web UI, the desktop
   app and the Android and iOS apps take one look: aluminium-grey paper and black ink (near-black by
   night) inside a black bezel, ink for every action and the selection, and colour only where it
@@ -69,9 +72,45 @@ Semantic Versioning.
   the question, and things to try as rows.
 - **Device choices are named with a comma.** A device row of the parameter table reads
   "NVIDIA GeForce RTX 3060 (1), CUDA" (`GET /api/params`), as every other list in the UIs does.
+- **The settings to copy by hand for an agent are the ones Connect writes.** Each agent's snippet
+  was a second, hand-written copy of its settings in the catalog, and some had drifted (Claude
+  Code's named one model where Connect sets four; Pi's lacked fields Connect writes). The server now
+  makes the snippet from the same catalog keys, file by file, with the command that starts it; only
+  apps without files keep a written snippet. The environment variable of the key is named once
+  (`{{key_env}}`), and a login file may name its `format`.
+- **One source for what is repeated in the server.** The protocol paths a client is told
+  (`api_paths.h`) are the ones the routes register; one atomic file writer serves every file the
+  server keeps; the address a network client is given comes from one helper; Connect's states and
+  the event stream's keep-alive are named constants; the JSON, TOML and YAML editors of Connect are
+  one file each behind `config_edit.h`.
+- **One dictionary per app for the Machine and Settings words** (Android `Words.kt`, iOS
+  `ScreenWords.swift`), and on the web UI one copy-feedback delay, one source for the server's
+  model, key and address on Connect, and no server flag named on it.
 
 ### Added
 
+- **One button connects a coding agent, and one gives its settings back** (#849). Under **Server
+  & apps**, **Connect** points Claude Code, Codex CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent or
+  OpenClaw at this engine, and **Disconnect** puts its settings back as they were. Connect changes
+  only the keys it owns in each settings file, in place: comments, order and every other setting stay
+  as written (JSON with comments and JSON5, TOML, YAML). What each key held is kept in
+  `<data>/connections.json`; a setting changed by hand since is left as it is. Connect then Disconnect
+  gives every file back byte for byte, checked for every agent in the catalog. Each agent is told the
+  loaded model, its context, the most an answer asks for, and whether it reads images and reasons;
+  when another model loads, connected agents follow it. The server's key is never written: an agent
+  reads it from `BMOE_API_KEY`, or the page says to add it by hand. An agent signed in to its own
+  account keeps that sign-in. A settings file that is a link (a dotfiles checkout) is written through
+  the link, which stays a link, and a file rewritten keeps its permissions, so one only its owner reads
+  stays so. The agents are data (`catalog/clients.json`), so a new one is an entry.
+- **The Server & apps page is clear about where the settings go.** On the computer that runs the engine,
+  it says which model connected agents use and whether other devices can reach the engine. Agents
+  found on the computer come first, each with its state and one action; the ones not installed are
+  a short list with where to get them. Opened from another device, it says Connect changes settings
+  only on the engine's computer. It then shows each agent's settings to copy, already with the
+  address that device reaches the engine at (`GET /api/connect` now answers anywhere; Connect and
+  Disconnect stay local only).
+- **`bmoe-server connect`**: list, connect (`connect <agent>`) and disconnect (`connect <agent> --off`)
+  from a terminal, through the running server. A server with no screen is set up over SSH the same way.
 - **Stop on a measurement or a load, on every UI (#696).** While the engine measures (an auto
   load's planning, or Measure on Machine, with a model loaded or not) or loads, the status line of
   the web UI, the desktop app and the Android and iOS apps has Stop, which sends `POST /api/cancel`
@@ -167,8 +206,103 @@ Semantic Versioning.
   leaves out a model another one beats on speed, parameters and bits each at once, and Get adds the
   picked variant and downloads it; the Android and iOS apps ship the sources file beside the catalog.
 
+- **This computer is a server, said where apps are connected: `GET /api/serving`.** The sidebar's
+  Connect apps is now **Server & apps**, and the screen opens on what the engine serves: the base
+  URL to copy, the protocols it speaks (OpenAI-compatible, Anthropic Messages, llama-server), the
+  model a request gets and whether a key is asked, then, in the desktop app, Serve on the network
+  itself. The protocols are the server's to say ([server-api.md](docs/server-api.md#serving)), never
+  a list in a UI. The phones' Serve on the network card says what it is for while folded.
+- **A model in a folder you added can be deleted.** Delete reached only the models folder, so a
+  library kept in a folder of its own (another app's, an earlier download) showed no Delete at all.
+  `DELETE /api/models/local/<name>?dir=<folder>` now deletes from a folder the person added on
+  Models; a folder the server was launched with (`--scan-dir`) stays the operator's and is not
+  offered ([server-api.md](docs/server-api.md#models)).
+- **Your models first, and the ones you use at the top of them.** Models opens on the person's own
+  models, then the search and the advisor. A list longer than five folds to the models loaded
+  lately (the server keeps the last six it loaded, `recent` on `GET /api/models`), with the loaded
+  model and any download still arriving never folded away; Show all opens the rest.
+- **Add a folder of models, said where it is asked.** The button opened a panel at the foot of the
+  page, under a long list, with no word on what it does: it read as broken. It is now a dialog in
+  place that says what a folder does (listed and loaded where it is, nothing copied or written),
+  takes the folder (the system's picker in the desktop app, a path in a browser) and says how many
+  models it found there.
+- **The models list is checked from the start.** Each model's check (fit, verdict, the speed once the
+  machine is measured) starts in the background when the app opens, not when Models is first opened,
+  so a long list is priced by the time someone looks at it.
+- **Why this plan, in view.** On the web UI the chain from free memory to the model to the plan and
+  its speed sits under the machine, no longer behind a third tab. The Android and iOS Machine
+  screens show the same chain, each line the server's own words (`host.holdable`, `host.text`,
+  `model_facts.size_text`).
+- **A choice changed where it is read, on the phone.** On the Android and iOS Machine screens a
+  choice opened on a tap holds the same control Settings draws for it, from the parameter table, so
+  one value is changed without a trip to Settings; a choice the table has no row for still opens
+  Settings.
+
+### Documentation
+
+- **The README, shorter and in the new look.** The recordings of the old apps give way to the plan
+  the engine draws on four machines: This machine as it is on a 16 GB laptop, and design previews with
+  example figures for a 12 GB phone and two desktops (`docs/assets/screens/phone-*.png`,
+  `desktop-gpu-*.png`, `two-gpus-*.png`) until the new recordings. The planner's diagram and the
+  arcade picture are gone, and the same-machine figures live in comparison.md alone. The speed table is one
+  table by machine with the newest figure for each, no release named: the Qwen4-35B-A3B and Inkling 2
+  Mini runs on rented cards from a GTX 1650 to an RTX 5090
+  ([bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)), the 16 GB laptop's 14 tok/s on
+  Qwen3.8-Flash-Next and the GB10 box. How it compares is checked again on 2026-12-09: llama.cpp reads
+  experts beyond RAM from disk behind its GPU expert cache (b13024), Strata lists Qwen4 and Ling and
+  has a CPU + SSD mode, and [comparison.md](docs/comparison.md) gains the Qwen4 runs against Strata
+  on five cards. Install, use and build are condensed; the hand-written agent settings give way to
+  Connect. Every translation follows.
+
 ### Fixed
 
+- **A finished answer no longer reads as still writing for 15 seconds** in the desktop app on macOS,
+  Safari and on iOS. WebKit's fetch stream can hold the last chunk of a burst until more bytes come,
+  so the answer's end (done, the state, the conversation idle) waited for the next ping: the caret
+  kept blinking, Stop stayed and the model card said it was writing. The event stream now follows a
+  burst, once 50 ms pass with nothing after it, with an empty comment, and the end arrives at once.
+- **The busy mark breathes slower and shallower** (2.4 s to 75% instead of 1.6 s to 55%), on its own
+  layer: the deep, quick fade read as flicker in the model card while a model loaded.
+
+- **Connect no longer makes this engine every session's model.** It wrote the agent's default
+  settings: Claude Code's `~/.claude/settings.json`, Codex's top-level model, the default model of
+  OpenCode, Pi, Oh My Pi, Cline, Hermes and OpenClaw. So every session of the agent, the person's
+  cloud sessions too, went to this engine, and stopped answering when it stopped or the request did
+  not fit its context. Connect now adds this server beside what the agent uses and starts it on a
+  command of its own: `claude --settings ~/.claude/bmoe.json`, `codex -p bmoe`, `opencode --model
+  bmoe/local`, `pi --model bmoe/local`, `omp --model bmoe/local`, `cline -P bmoe -m local`,
+  `hermes chat --provider custom ...`, `openclaw --profile bmoe tui --local`, shown on the card while
+  connected ([agent.md](docs/agent.md#connecting-other-apps)).
+- **A task that could not do everything says so on Tasks.** A scheduled run whose steps were refused
+  for want of an approval ended `done`, and the model's answer could claim the work anyway ("I've
+  created note.txt"), so the list read as a success. It now ends `needs_approval` with how many
+  steps were left undone (`last_run.denied`, [agent.md](docs/agent.md)), and Tasks says so in the
+  warning colour, with Full access in Edit as the way to let it do more; each outcome reads in
+  words, not as the server's code.
+- **Apply plan loads the model.** It saved the plan's values and loaded nothing unless the same model
+  was open and needed a reload, so on a machine with nothing loaded it seemed to do nothing. On the
+  web UI, the desktop app and the Android and iOS apps it now loads the plan's model on them, or
+  reloads it when a value it takes at load moved. Whether a load is needed is decided once, by the
+  server (`POST /api/plan/apply` with `{"load": true}`), instead of by each UI; a second tap on the
+  Android app while it applies is ignored, as on the others.
+- **`bmoe-server connect` finds a server that moved off its port.** It takes `--port-file FILE`, as
+  the desktop and the apps do, and its default address is the server's own default, not a copy.
+- **One list of models to get: For this computer.** Models showed the catalog's models twice, as a
+  Suggested list under the person's own and again as rows of For this computer; the Suggested list
+  and the first visit's suggestion buttons are gone. Size against speed says the picked model's
+  verdict under its chart, with the figures behind it folded under How this was worked out.
+- **An agent going round a loop is stopped in a few rounds, not thirty.** A small model alternated a
+  search that worked with a read that failed, so the repeated-failure rule (three in a row) never
+  fired and the run spent all 30 rounds. The same call, name and arguments alike, asked a fifth
+  time in one message now stops the run with a notice, whatever it answered
+  ([agent.md](docs/agent.md)).
+- **The first run's pictures of this computer's parts load.** Their address was relative, and set in
+  a stylesheet it was read against the stylesheet's folder: every picture answered 404 and the
+  plates stood empty.
+- **The sidebar no longer lights up white under the pointer in the light scheme.** The sidebar is
+  night in both schemes, but its rows (the engine card, a conversation, a screen) took the page's
+  hover colour, a day colour in Mist: the row went near-white under its white words. The sidebar's
+  hover is now its own raised tone, and the engine card answers a press.
 - **Cancel and unload reach model loading and planning, not only generation (#746).** A load
   borrows a stop flag through llama.cpp's public progress callback, including native placement
   fallbacks and a separate MTP head. Opening also checks between its stages. Planning checks

@@ -165,13 +165,19 @@ export const api = {
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),
   /** Delete a model from the models folder, named as the listing names it (`folder/name`), never a path. */
-  deleteModel: (name: string) =>
-    request<unknown>('DELETE', `api/models/local/${name.split('/').map(encodeURIComponent).join('/')}`),
+  /** `dir`: "" for the models folder, else the added folder the name is in (`deleteTarget`). */
+  deleteModel: (name: string, dir = '') =>
+    request<unknown>(
+      'DELETE',
+      `api/models/local/${name.split('/').map(encodeURIComponent).join('/')}${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`,
+    ),
   /** The plan in force, or the last one held (`cached`, never a measurement); `measure` runs the
    *  planner's probes again instead. */
   plan: (mode: 'cached' | 'measure' = 'cached') =>
     request<Plan>('GET', mode === 'measure' ? 'api/plan?measure=1' : 'api/plan?cached=1', undefined, isPlan),
-  applyPlan: () => request<Config>('POST', 'api/plan/apply', undefined, isConfig),
+  /** Takes the plan's values; `load` asks the server to load (or reload) the plan's model when it
+   *  decides that is needed. A load stopped meanwhile answers 400 `stopped`, as `load` does. */
+  applyPlan: (opts?: { load?: boolean }) => request<Config>('POST', 'api/plan/apply', opts, isConfig),
   /** The plan again with `values` tried (null: back to the plan), and what that does; nothing is kept. */
   tryPlan: (values: Record<string, ParamValue | null>) =>
     request<PlanTry>('POST', 'api/plan/try', { values }, (v): v is PlanTry => isPlan(v) && Array.isArray((v as PlanTry).effects)),

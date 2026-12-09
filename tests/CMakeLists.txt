@@ -182,6 +182,8 @@ if(TARGET bmoe_server)
     # No model, no network.
     add_executable(bmoe_agent_test agent_test.cpp)
     target_link_libraries(bmoe_agent_test PRIVATE bmoe_server)
+    # The real client catalog, connected and disconnected in a home of its own.
+    target_compile_definitions(bmoe_agent_test PRIVATE BMOE_CATALOG_DIR="${CMAKE_SOURCE_DIR}/catalog")
     add_test(NAME agent COMMAND bmoe_agent_test)
 
     # The server end to end over HTTP with the engine and the planner scripted (server.h, Embedding):
