@@ -205,10 +205,13 @@
             <p class="muted small figure when">
               {#if task.enabled && task.next_run}<span>{t('tasks.next', { when: relativeTime(task.next_run, now, LOCALE) })}</span>{:else if !task.enabled}<span>{t('tasks.paused')}</span>{/if}
               {#if task.last_run?.at}
-                <span>{t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome ? ` (${task.last_run.outcome})` : ''}</span>
+                <span>{t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome && task.last_run.outcome !== 'needs_approval' ? `, ${t(`tasks.outcome.${task.last_run.outcome}`)}` : ''}</span>
                 {#if task.last_run.conversation}<a href="#/chat/{encodeURIComponent(task.last_run.conversation)}">{t('tasks.openRun')}</a>{/if}
               {/if}
             </p>
+            {#if task.last_run?.outcome === 'needs_approval'}
+              <p class="small warn-line"><Icon name="alert" size={14} />{t('tasks.needsApproval', { n: task.last_run.denied ?? 1 })}</p>
+            {/if}
           </div>
           <div class="side">
             <label class="row small">
@@ -415,5 +418,12 @@
       align-items: center;
       width: 100%;
     }
+  }
+  .warn-line {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    margin: var(--s1) 0 0;
+    color: var(--warn);
   }
 </style>

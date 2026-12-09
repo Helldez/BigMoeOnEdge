@@ -592,7 +592,8 @@ static void loop_tests() {
             if (t["last_run"].value("outcome", "") != "running") break;
             std::this_thread::sleep_for(2ms);
         }
-        check(t["last_run"].value("outcome", "") == "done", "the task's run ends done");
+        check(t["last_run"].value("outcome", "") == "needs_approval" && t["last_run"].value("denied", 0) == 1,
+              "a run that had a step refused for an approval ends needs_approval, with how many");
         const std::string cid = t["last_run"].value("conversation", "");
         check(!fs::exists(rig->ws.path / "report.md"), "nobody at the screen: the write was not approved");
         const json tools = rig->items_of(cid, "tool");
@@ -1066,9 +1067,9 @@ static void config_edit_tests() {
     // JSON with comments: one key changes, every other byte stays.
     std::string j = "{\n  // mine\n  \"theme\": \"dark\", /* c */\n  \"env\": {\n    \"B\": \"1\"\n  }\n}\n";
     const std::string j0 = j;
-    check(config_set(ConfigFormat::Json, j, {"env", "A"}, json("x"), err) &&
-              j.find("// mine") != std::string::npos && j.find("/* c */") != std::string::npos &&
-              config_get(ConfigFormat::Json, j, {"env", "A"}, v, err) && v && *v == "x",
+    check(config_set(ConfigFormat::Json, j, {"env", "A"}, json("x"), err) && j.find("// mine") != std::string::npos &&
+              j.find("/* c */") != std::string::npos && config_get(ConfigFormat::Json, j, {"env", "A"}, v, err) && v &&
+              *v == "x",
           "json: a key is added beside the person's, comments kept");
     check(config_set(ConfigFormat::Json, j, {"env", "A"}, std::nullopt, err) && j == j0,
           "json: removing it gives back the same bytes");
@@ -1081,7 +1082,8 @@ static void config_edit_tests() {
     check(!config_set(ConfigFormat::Json, jbad, {"a"}, json(1), err) && jbad == "{ \"a\": }",
           "json: a file that does not read is refused and left as it is");
     std::string jarr = "{\"env\": 3}";
-    check(!config_set(ConfigFormat::Json, jarr, {"env", "A"}, json(1), err), "json: a key under a non-object is refused");
+    check(!config_set(ConfigFormat::Json, jarr, {"env", "A"}, json(1), err),
+          "json: a key under a non-object is refused");
 
     // TOML: top-level keys before every table, whole tables replaced or removed.
     std::string t = "model = \"gpt\"\n\n[profiles.x]\nmodel = \"y\"\n";
@@ -1184,7 +1186,8 @@ static void connect_tests() {
     check(slurp(toml).find("model_provider = \"bmoe\"") != std::string::npos &&
               slurp(toml).find("env_key") == std::string::npos,
           "toml written; a key reference is left out on a server without a key");
-    check(result["files"][0]["backup"].is_string() && slurp(fs::u8path(result["files"][0]["backup"].get<std::string>())) == mine,
+    check(result["files"][0]["backup"].is_string() &&
+              slurp(fs::u8path(result["files"][0]["backup"].get<std::string>())) == mine,
           "the first Connect keeps a backup of each file it changes");
     check(conn.list(f, true)["clients"][0]["state"] == "connected", "the list says it is connected");
 
@@ -1218,7 +1221,8 @@ static void connect_tests() {
     // A login of the agent's own: the placeholder token is not written.
     spit(home.path / ".a" / "login.json", "{\"token\": {\"x\": 1}}");
     check(conn.connect("a", f, result, status, err) &&
-              !json::parse(slurp(settings), nullptr, true, true)["env"].contains("TOKEN") && result["skipped"].size() == 1,
+              !json::parse(slurp(settings), nullptr, true, true)["env"].contains("TOKEN") &&
+              result["skipped"].size() == 1,
           "an agent with its own login keeps it");
     check(conn.disconnect("a", f, result, status, err), "disconnected");
     fs::remove(home.path / ".a" / "login.json");
@@ -1303,7 +1307,8 @@ static void catalog_round_trip_tests() {
         const std::string id = c["id"];
         std::map<std::string, std::string> files;
         for (const json & file : c["files"]) {
-            const std::string path = (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
+            const std::string path =
+                (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
             files[path] = before.at(file["format"]);
             spit(fs::u8path(path), files[path]);
         }

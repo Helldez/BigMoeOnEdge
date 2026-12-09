@@ -370,7 +370,7 @@ All JSON; errors are `{"error", "code"}` as everywhere in the API. Times are Uni
 | `POST /api/skills`, `PUT /api/skills/<name>` | `{name, description, body, title?}`: a person's own skill (a `PUT` on a bundled one writes the person's version of it); `409 exists` on a `POST` that repeats a name |
 | `PATCH /api/skills/<name>` | `{enabled}` |
 | `DELETE /api/skills/<name>` | a person's own skill only |
-| `GET /api/tasks`, `POST /api/tasks`, `PUT /api/tasks/<id>`, `DELETE /api/tasks/<id>` | `{id, title, prompt, workspace, mode, route, schedule: {kind, at, every_minutes, weekdays}, enabled, created, last_run: {at, conversation, outcome: running \| done \| error \| stopped}, next_run, running}` |
+| `GET /api/tasks`, `POST /api/tasks`, `PUT /api/tasks/<id>`, `DELETE /api/tasks/<id>` | `{id, title, prompt, workspace, mode, route, schedule: {kind, at, every_minutes, weekdays}, enabled, created, last_run: {at, conversation, outcome: running \| done \| needs_approval \| error \| stopped, denied}, next_run, running}` |
 | `POST /api/tasks/<id>/run` | runs it now → `202` the task; `409 busy` while it runs |
 | `GET /api/providers` | `[{id, name, base_url, models, has_key}]` |
 | `POST /api/providers`, `PUT /api/providers/<id>` | `{name, base_url, models, api_key?}`: `api_key` absent keeps the key, `""` removes it |

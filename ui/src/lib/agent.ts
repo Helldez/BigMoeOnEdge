@@ -125,7 +125,10 @@ export interface Schedule {
 export interface TaskRun {
   at: WireTime;
   conversation?: string | null;
+  /** running | done | needs_approval | error | stopped */
   outcome?: string | null;
+  /** Steps refused for want of an approval (needs_approval). */
+  denied?: number | null;
 }
 export interface Task {
   id: string;

@@ -246,7 +246,7 @@ private:
     void notice(const std::string & conv, const std::string & level, const std::string & text);
     std::string live_state(const std::string & id, const std::string & stored) const;
     std::string workspace_path(const json & conv) const;
-    void finish_task(const std::string & task_id, const std::string & conv_id, const std::string & outcome);
+    void finish_task(const std::string & task_id, const std::string & conv_id, const std::string & outcome, int denied);
     void scheduler_loop();
 
     AgentDeps d_;

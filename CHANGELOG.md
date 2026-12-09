@@ -195,6 +195,12 @@ Semantic Versioning.
 
 ### Fixed
 
+- **A task that could not do everything says so on Tasks.** A scheduled run whose steps were refused
+  for want of an approval ended `done`, and the model's answer could claim the work anyway ("I've
+  created note.txt"), so the list read as a success. It now ends `needs_approval` with how many
+  steps were left undone (`last_run.denied`, [agent.md](docs/agent.md)), and Tasks says so in the
+  warning colour, with Full access in Edit as the way to let it do more; each outcome reads in
+  words, not as the server's code.
 - **Apply plan loads the model.** It saved the plan's values and loaded nothing unless the same model
   was open and needed a reload, so on a machine with nothing loaded it seemed to do nothing. On the
   web UI, the desktop app and the Android and iOS apps it now loads the plan's model on them, or
