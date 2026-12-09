@@ -21,8 +21,8 @@ Ceci est une traduction ; le README en anglais fait référence et peut être pl
 
 Exécutez des modèles Mixture-of-Experts plus grands que la mémoire de votre appareil. Le moteur garde en
 mémoire les poids dont chaque token a besoin et les experts les plus utilisés, et lit le reste depuis la flash
-quand le modèle le demande. Il fonctionne sur les téléphones, les portables, les ordinateurs de bureau et les
-GPU de centre de données, sur Android, iOS, macOS, Windows et Linux, et il est construit sur llama.cpp.
+quand le modèle le demande. Il fonctionne avec le matériel que vous avez déjà, du téléphone au GPU de centre de données : le CPU seul,
+un GPU intégré, un NPU, ou une ou plusieurs cartes graphiques de n'importe quel fabricant, sur Android, iOS, macOS, Windows et Linux. Il est construit sur llama.cpp.
 
 <table align="center">
 <tr>
@@ -170,12 +170,12 @@ et lance des commandes, et demande avant de changer quoi que ce soit, sauf si vo
 Pour chaque token, le routeur de chaque couche choisit quelques experts. Le moteur les cherche dans
 jusqu'à trois niveaux, chacun un cache pour celui du dessous :
 
-- VRAM, sur une carte graphique : les poids que lit chaque token et les experts les plus utilisés.
-- RAM : un cache d'experts, et les poids que lit chaque token quand il n'y a pas de carte graphique.
+- VRAM, sur un GPU avec sa propre mémoire : les poids que lit chaque token et les experts les plus utilisés.
+- RAM : un cache d'experts, et les poids que lit chaque token quand il n'y a pas un tel GPU.
 - Flash : le modèle entier, lu sur place. Le moteur n'y écrit jamais, il n'use donc pas le disque.
 
-Sur un téléphone ou un Mac Apple silicon, le GPU utilise la même RAM que le CPU, il y a donc deux niveaux ;
-un modèle qui tient dans la carte y tourne en entier. Le moteur utilise l'API publique de llama.cpp, donc ses
+Un GPU intégré partage la RAM avec le CPU, il y a donc deux niveaux ;
+un modèle qui tient dans la mémoire propre d'un GPU y tourne en entier. Le moteur utilise l'API publique de llama.cpp, donc ses
 quantifications, tokenizers et modèles de chat fonctionnent sans modification, et les tenseurs qui sont des
 experts sont identifiés depuis le fichier
 ([which-models-stream.md](docs/which-models-stream.md), [architecture.md](docs/architecture.md)).

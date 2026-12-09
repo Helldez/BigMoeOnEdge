@@ -19,8 +19,8 @@
 > 本文为译文；以英文 README 为准，英文版可能更新。
 
 运行比设备内存更大的混合专家（Mixture-of-Experts）模型。引擎将每个 token 都需要的权重和最常用的专家保留在内存中，
-其余部分在模型需要时从闪存读取。它可运行在手机、笔记本、桌面和数据中心 GPU 上，支持 Android、iOS、macOS、Windows
-和 Linux，基于 llama.cpp 构建。
+其余部分在模型需要时从闪存读取。它可运行在你已有的硬件上，从手机到数据中心 GPU：仅用 CPU、集成 GPU、NPU，或一块或多块任何厂商的显卡，支持 Android、iOS、macOS、Windows
+和 Linux 五种系统。它基于 llama.cpp 构建。
 
 <table align="center">
 <tr>
@@ -163,11 +163,11 @@ Oh My Pi、Cline、Hermes Agent 或 OpenClaw，并且不改动该智能体的默
 
 对每个 token，每一层的路由器选出几个专家。引擎最多在三个层级中查找它们，每一层都是下一层的缓存：
 
-- VRAM（在显卡上）：每个 token 都要读取的权重，以及最常用的专家。
-- RAM：专家缓存；没有显卡时，也保存每个 token 都要读取的权重。
+- VRAM（在自带显存的 GPU 上）：每个 token 都要读取的权重，以及最常用的专家。
+- RAM：专家缓存；没有这类 GPU 时，也保存每个 token 都要读取的权重。
 - 闪存：整个模型，原地读取。引擎从不向它写入，因此不会磨损硬盘。
 
-在手机或 Apple silicon Mac 上，GPU 与 CPU 使用同一块 RAM，因此只有两个层级；能装进显卡的模型会完整地在显卡上运行。
+集成 GPU 与 CPU 共用 RAM，因此只有两个层级；能装进 GPU 自身显存的模型会完整地在该 GPU 上运行。
 引擎使用 llama.cpp 的公开 API，因此其量化格式、分词器和对话模板都可直接使用，哪些张量是专家从文件中读取
 （[which-models-stream.md](docs/which-models-stream.md)、[architecture.md](docs/architecture.md)）。
 

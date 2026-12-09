@@ -21,8 +21,9 @@ Questa è una traduzione; il README in inglese è il riferimento e potrebbe esse
 
 Esegui modelli Mixture-of-Experts più grandi della memoria del tuo dispositivo. Il motore tiene in memoria
 i pesi che servono a ogni token e gli esperti più usati, e legge il resto dalla flash quando il modello ne ha
-bisogno. Funziona su telefoni, portatili, desktop e GPU da data center, su Android, iOS, macOS, Windows e
-Linux, ed è costruito su llama.cpp.
+bisogno. Funziona sull'hardware che hai già, da un telefono a una GPU da data center: la sola CPU, una GPU
+integrata, una NPU, o una o più schede grafiche di qualsiasi produttore, su Android, iOS, macOS, Windows e
+Linux. È costruito su llama.cpp.
 
 <table align="center">
 <tr>
@@ -170,12 +171,12 @@ di cambiare qualcosa, a meno che tu non lo consenta ([agent.md](docs/agent.md)).
 Per ogni token, il router di ogni layer sceglie pochi esperti. Il motore li cerca in un massimo di tre
 livelli, ciascuno una cache per quello sottostante:
 
-- VRAM, su una scheda grafica: i pesi che ogni token legge e gli esperti più usati.
-- RAM: una cache di esperti, e i pesi che ogni token legge quando non c'è una scheda grafica.
+- VRAM, su una GPU con memoria propria: i pesi che ogni token legge e gli esperti più usati.
+- RAM: una cache di esperti, e i pesi che ogni token legge quando non c'è una GPU così.
 - Flash: l'intero modello, letto sul posto. Il motore non vi scrive mai, quindi non usura il disco.
 
-Su un telefono o un Mac Apple silicon la GPU usa la stessa RAM della CPU, quindi i livelli sono due; un
-modello che entra nella scheda gira tutto su di essa. Il motore usa l'API pubblica di llama.cpp, quindi le
+Una GPU integrata condivide la RAM con la CPU, quindi i livelli sono due; un
+modello che entra nella memoria propria di una GPU gira tutto su di essa. Il motore usa l'API pubblica di llama.cpp, quindi le
 sue quantizzazioni, i tokenizer e i chat template funzionano senza modifiche, e quali tensori sono esperti
 viene letto dal file ([which-models-stream.md](docs/which-models-stream.md),
 [architecture.md](docs/architecture.md)).

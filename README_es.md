@@ -20,8 +20,8 @@
 
 Ejecuta modelos Mixture-of-Experts más grandes que la memoria de tu dispositivo. El motor mantiene en
 memoria los pesos que necesita cada token y los expertos más usados, y lee el resto de la flash cuando el
-modelo los pide. Funciona en teléfonos, portátiles, equipos de escritorio y GPU de centro de datos, en
-Android, iOS, macOS, Windows y Linux, y está construido sobre llama.cpp.
+modelo los pide. Funciona con el hardware que ya tienes, desde un teléfono hasta una GPU de centro de datos: solo la CPU, una GPU
+integrada, una NPU, o una o varias tarjetas gráficas de cualquier fabricante, en Android, iOS, macOS, Windows y Linux. Está construido sobre llama.cpp.
 
 <table align="center">
 <tr>
@@ -168,12 +168,12 @@ pregunta antes de cambiar nada salvo que se lo permitas ([agent.md](docs/agent.m
 Para cada token, el router de cada capa elige unos pocos expertos. El motor los busca en hasta tres
 niveles, cada uno una caché del de abajo:
 
-- VRAM, en una tarjeta gráfica: los pesos que lee cada token y los expertos más usados.
-- RAM: una caché de expertos, y los pesos que lee cada token cuando no hay tarjeta gráfica.
+- VRAM, en una GPU con memoria propia: los pesos que lee cada token y los expertos más usados.
+- RAM: una caché de expertos, y los pesos que lee cada token cuando no hay una GPU así.
 - Flash: el modelo entero, leído en su sitio. El motor nunca escribe en ella, así que no desgasta el disco.
 
-En un teléfono o un Mac con Apple silicon la GPU comparte la RAM, así que hay dos niveles; un modelo que cabe
-en la tarjeta se ejecuta entero en ella. El motor usa la API pública de llama.cpp, así que sus cuantizaciones,
+Una GPU integrada comparte la RAM con la CPU, así que hay dos niveles; un modelo que cabe en la memoria
+propia de una GPU se ejecuta entero en ella. El motor usa la API pública de llama.cpp, así que sus cuantizaciones,
 tokenizadores y plantillas de chat funcionan sin cambios, y qué tensores son expertos se lee del archivo
 ([which-models-stream.md](docs/which-models-stream.md), [architecture.md](docs/architecture.md)).
 

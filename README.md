@@ -19,8 +19,9 @@
 
 Run Mixture-of-Experts models larger than your device's memory. The engine keeps the weights every
 token needs and the experts used most in memory, and reads the rest from flash when the model asks for
-them. It runs on phones, laptops, desktops and datacenter GPUs, on Android, iOS, macOS, Windows and
-Linux, and is built on llama.cpp.
+them. It runs on the hardware you already have, from a phone to a datacenter GPU: the CPU alone, an
+integrated GPU, an NPU, or one or more graphics cards from any vendor, on Android, iOS, macOS, Windows
+and Linux. It is built on llama.cpp.
 
 <table align="center">
 <tr>
@@ -167,12 +168,12 @@ asks before it changes anything unless you allow it ([agent.md](docs/agent.md)).
 For each token, the router of each layer picks a few experts. The engine looks for them in up to three
 tiers, each a cache for the one below:
 
-- VRAM, on a graphics card: the weights every token reads, and the experts used most.
-- RAM: a cache of experts, and the weights every token reads when there is no graphics card.
+- VRAM, on a GPU with memory of its own: the weights every token reads, and the experts used most.
+- RAM: a cache of experts, and the weights every token reads when there is no such GPU.
 - Flash: the whole model, read in place. The engine never writes to it, so it does not wear the drive.
 
-On a phone or an Apple-silicon Mac the GPU shares the RAM, so there are two tiers; a model that fits
-the card runs on it whole. The engine uses llama.cpp's public API, so its quantizations, tokenizers and
+An integrated GPU shares the RAM with the CPU, so there are two tiers; a model that fits a GPU's own
+memory runs on it whole. The engine uses llama.cpp's public API, so its quantizations, tokenizers and
 chat templates work unchanged, and which tensors are experts is read from the file
 ([which-models-stream.md](docs/which-models-stream.md), [architecture.md](docs/architecture.md)).
 
