@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.53.1] - 2026-12-09
+
+### Documentation
+
+- **What a start that binds its port and never answers can indicate.** [backends.md](docs/backends.md)
+  gains a troubleshooting section: a compute backend module whose load never returns — the port is
+  bound first, so every request waits and the log stays empty, and the first place to look is a
+  driver's initialization. The known case is the AMD driver's `VK_LAYER_AMD_switchable_graphics`
+  implicit layer on a machine with an AMD integrated GPU beside an NVIDIA card, whose manifest
+  documents the `DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1` switch: set for the user, every new
+  start carries it, and the NVIDIA card works through Vulkan as before (#862).
+
 ## [0.53.0] - 2026-12-06
 
 ### Changed
