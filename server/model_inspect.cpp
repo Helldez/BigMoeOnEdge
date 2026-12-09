@@ -21,11 +21,10 @@ namespace {
 constexpr uint64_t k_first_shard_bytes = 32ull << 20;
 constexpr uint64_t k_first_shard_retry_bytes = 192ull << 20;
 constexpr uint64_t k_other_shard_bytes = 4ull << 20;
-
-std::string base_name(const std::string & path) {
-    const size_t slash = path.find_last_of('/');
-    return slash == std::string::npos ? path : path.substr(slash + 1);
-}
+// A lone file read only for its split keys. gguf-split writes them where a file that is not the
+// set's first carries little else, so they sit in its first bytes; a file whose header does not
+// fit (a whole model, with its vocabulary) does not parse here, and is no shard of anything.
+constexpr uint64_t k_split_part_bytes = 1ull << 20;
 
 uint64_t file_size_or_zero(const fs::path & p) {
     std::error_code ec;
@@ -54,7 +53,41 @@ bool fetch_head(HttpFetch & net,
 
 std::atomic<unsigned> g_seq{0};
 
+struct ScratchDir {
+    fs::path d;
+    ~ScratchDir() {
+        std::error_code e;
+        fs::remove_all(d, e);
+    }
+};
+
 } // namespace
+
+std::vector<HfSplitPart> read_split_parts(HttpFetch & net,
+                                          const std::string & endpoint,
+                                          const HfRef & ref,
+                                          const std::vector<HfFile> & candidates,
+                                          const std::string & token,
+                                          const std::string & scratch_dir) {
+    std::vector<HfSplitPart> out;
+    if (candidates.empty()) return out;
+    std::error_code ec;
+    const ScratchDir dir{fs::u8path(scratch_dir) / ("split-" + std::to_string(g_seq.fetch_add(1)))};
+    fs::create_directories(dir.d, ec);
+    if (ec) return out;
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        const HfFile & f = candidates[i];
+        // A file that cannot be read is no stand-in: the set stays incomplete, as it was listed.
+        const fs::path p = dir.d / ("part-" + std::to_string(i) + ".gguf");
+        std::string error;
+        if (!fetch_head(net, hf_resolve_url(endpoint, ref, f.path), k_split_part_bytes, f.bytes, token, p, error))
+            continue;
+        const GgufHeaderFacts h = probe_gguf_header(p.u8string().c_str());
+        if (h.ok && h.split_count > 1 && h.split_no >= 0 && h.split_no < h.split_count)
+            out.push_back({f, h.split_no, h.split_count});
+    }
+    return out;
+}
 
 bool inspect_remote_files(HttpFetch & net,
                           const std::vector<RemoteFile> & files,
@@ -202,7 +235,7 @@ bool inspect_remote_model(HttpFetch & net,
                           std::string & error) {
     std::vector<RemoteFile> files;
     for (const HfFile & f : model.files)
-        files.push_back({base_name(f.path), hf_resolve_url(endpoint, ref, f.path), f.bytes});
+        files.push_back({hf_file_name(f), hf_resolve_url(endpoint, ref, f.path), f.bytes});
     out = json{
         {"repo", ref.repo},     {"revision", ref.revision},    {"name", model.name},          {"quant", model.quant},
         {"bytes", model.bytes}, {"files", model.files.size()}, {"complete", model.complete()}};

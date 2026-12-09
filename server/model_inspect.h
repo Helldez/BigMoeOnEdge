@@ -72,4 +72,14 @@ bool inspect_remote_model(HttpFetch & net,
                           json & out,
                           std::string & error);
 
+// The split keys of a listing's lone files (hf_repo.h: hf_stand_in_candidates), each read from
+// the first bytes of the file on `endpoint`; the files that declare a place in a split set. A file
+// that cannot be fetched or does not parse is left out.
+std::vector<HfSplitPart> read_split_parts(HttpFetch & net,
+                                          const std::string & endpoint,
+                                          const HfRef & ref,
+                                          const std::vector<HfFile> & candidates,
+                                          const std::string & token,
+                                          const std::string & scratch_dir);
+
 } // namespace bmoe::server
