@@ -6,6 +6,18 @@ Semantic Versioning.
 
 ## [0.53.1] - 2026-12-09
 
+### Fixed
+
+- **A start's log says where it stopped loading a backend.** Every module beside the executable
+  loads on its own line now, printed before the load — a driver can stop a module's initialization
+  for as long as the process lives — and followed by what it registered and how long it took, so a
+  start that never finishes leaves the module it stopped at as its last line, where before it left
+  nothing at all (#862). The best of a backend's variants is still ggml's own choice, read through
+  the same score export and the same brief load, so what loads is what loaded before; the pack
+  folders and the linked-in backends are unchanged. The desktop app no longer points a start that
+  took its port but never answered at its port: the port was free and the start began, it stopped
+  loading a backend, and its message says so and quotes the log's end.
+
 ### Documentation
 
 - **What a start that binds its port and never answers can indicate.** [backends.md](docs/backends.md)

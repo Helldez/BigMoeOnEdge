@@ -186,6 +186,22 @@ ChildResult run_self(const std::vector<std::string> & args, double timeout_secon
 // folder (install.sh puts one on PATH) still finds them (#605).
 std::string self_path();
 
+// What a ggml module file says about itself, read by loading it briefly and closing it again:
+// the same brief load ggml's own best-of-variants choice performs (ggml-backend-reg.cpp: load_best)
+// over the same folder. `backend_init` says whether this is a backend module at all — it exports
+// `ggml_backend_init`, where the base library a backend links against exports nothing of the kind
+// and is never a backend itself. `score` is the module's exported variant score (higher is a
+// better fit for this machine, 0 = not supported here, 0 too without the export — a backend
+// without variants has no need of one). Nothing stays loaded and nothing of the backend
+// initializes — the score is CPUID/HWCAP reads, while the registry init that can stop inside a
+// driver (#862) happens only on the load that registers.
+struct ModuleFacts {
+    bool loaded = false;
+    bool backend_init = false;
+    int score = 0;
+};
+ModuleFacts probe_module(const std::string & path);
+
 // Reserved (address-only) region; physical pages appear on commit, vanish on evict.
 size_t vm_page();
 // Readable bytes every buffer we allocate to hold tensor data keeps past the tensor's last byte.
