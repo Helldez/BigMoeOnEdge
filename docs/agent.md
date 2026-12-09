@@ -94,6 +94,8 @@ conversation keeps what a round decided. Its tool calls run under the mode, thei
 answer that calls no tool or the round limit (30 rounds per message; a notice says so, and another
 message lets it go on). The same call failing the same way three times in a row also stops the run,
 with a notice: a small model that repeats a refused call would otherwise spend every round on it.
+So does the same call, name and arguments alike, asked a fifth time in one message, whatever it
+answered: a loop that alternates a call that works with one that fails never fails twice in a row.
 A conversation that can reach no folder (none chosen, or a request from beyond loopback, which the
 file tools refuse) sends no system prompt and no tools at all, as llama.cpp's own web UI sends none
 until the person adds them: an agent prompt there would only spend prefill and the model's thinking

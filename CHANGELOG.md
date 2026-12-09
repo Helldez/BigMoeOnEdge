@@ -172,6 +172,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- **An agent going round a loop is stopped in a few rounds, not thirty.** A small model alternated a
+  search that worked with a read that failed, so the repeated-failure rule (three in a row) never
+  fired and the run spent all 30 rounds. The same call, name and arguments alike, asked a fifth
+  time in one message now stops the run with a notice, whatever it answered
+  ([agent.md](docs/agent.md)).
+- **The first run's pictures of this computer's parts load.** Their address was relative, and set in
+  a stylesheet it was read against the stylesheet's folder: every picture answered 404 and the
+  plates stood empty.
 - **The sidebar no longer lights up white under the pointer in the light scheme.** The sidebar is
   night in both schemes, but its rows (the engine card, a conversation, a screen) took the page's
   hover colour, a day colour in Mist: the row went near-white under its white words. The sidebar's

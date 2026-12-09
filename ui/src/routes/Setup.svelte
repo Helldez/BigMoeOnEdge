@@ -22,7 +22,7 @@
   import { formatBytes, resumeLabel } from '../lib/format';
   import { libraryRows, recommendedEntry, setupChoices } from '../lib/library';
   import { checkSentence, checkTone, mayDownload } from '../lib/modelCheck';
-  import { href } from '../lib/route';
+  import { fileUrl, href } from '../lib/route';
   import type { CatalogEntry, ModelsResponse } from '../lib/types';
   import { agent } from '../stores/agent.svelte';
   import { t } from '../lib/text';
@@ -313,7 +313,7 @@
                     <img src={p.picture.src} alt={p.picture.alt ?? p.name} loading="lazy" onerror={() => (brokenPictures = { ...brokenPictures, [p.key]: true })} />
                   {:else}
                     <!-- A drawing takes the ink of the words, as Moe does: drawn as a mask. -->
-                    <span class="mask" role="img" aria-label={p.picture.alt ?? p.name} style:--pic="url({p.picture.src})"></span>
+                    <span class="mask" role="img" aria-label={p.picture.alt ?? p.name} style:--pic="url('{fileUrl(p.picture.src)}')"></span>
                   {/if}
                 {/if}
               </div>

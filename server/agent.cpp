@@ -13,6 +13,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -826,6 +827,8 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     // The last failed call (name, arguments, result) and how many times in a row it came back.
     std::string last_failure;
     int same_failures = 0;
+    // Each call of this message, by name and arguments, and how often it was asked.
+    std::map<std::string, int> asked;
     std::string final_text;
     int rounds = 0;
     for (;;) {
@@ -1016,6 +1019,15 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
             if (run.stop.load()) {
                 drop_cards(k, "denied", "Not done: the run was stopped.");
                 break;
+            }
+            if (++asked[c.name + '\n' + c.arguments] >= k_max_repeated_calls) {
+                drop_cards(k, "denied", "Not done: the run stopped before this call.");
+                notice(conv_id, "error",
+                       "Stopped: the model asked for the same thing " + std::to_string(k_max_repeated_calls) +
+                           " times in this message, going round in a loop. Rephrase the request, or try a larger "
+                           "model.");
+                run.failed = true;
+                return final_text;
             }
             d_.store->conversation(conv_id, conv);
             const json done = run_tool(run, conv, c, k < cards.size() ? cards[k].item.value("id", "") : "");

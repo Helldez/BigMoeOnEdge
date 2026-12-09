@@ -512,7 +512,12 @@ static void loop_tests() {
     }
     {
         auto rig = std::make_unique<Rig>();
-        rig->script.fallback = {"", {call("file_glob_search", {{"path", "."}})}, false};
+        // Each call new (another pattern each round), so only the round limit stops it, not the
+        // repeat rule.
+        std::vector<Turn> calls;
+        for (int i = 0; i < k_max_rounds_per_message + 5; ++i)
+            calls.push_back({"", {call("file_glob_search", {{"path", "."}, {"include", "*." + std::to_string(i)}})}});
+        rig->say(calls);
         const std::string c = rig->conversation("full");
         json item;
         rig->agent->send(c, "loop forever", json::array(), false, false, item);
@@ -669,6 +674,27 @@ static void loop_tests() {
               "and says why");
         check(rig->last_request().tools.empty() && rig->last_request().messages[0].role == "user",
               "without a workspace the conversation is plain chat: no agent prompt and no tools");
+    }
+    {
+        // A loop that never fails twice in a row (a call that works, then one that fails, again) is
+        // stopped by the same call asked again and again, whatever it answered.
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("ask");
+        spit(rig->ws.path / "a.txt", "one\n");
+        std::vector<Turn> loop;
+        for (int i = 0; i < k_max_repeated_calls + 3; ++i) {
+            loop.push_back({"", {call("read_file", {{"path", "a.txt"}})}});
+            loop.push_back({"", {call("read_file", {{"path", "missing.txt"}})}});
+        }
+        rig->say(loop);
+        json item;
+        rig->agent->send(c, "read it", json::array(), false, false, item);
+        check(rig->wait_done(c), "a loop of calls ends the run");
+        check(rig->items_of(c, "tool").size() < static_cast<size_t>(2 * k_max_repeated_calls),
+              "it stops at the repeat limit, long before the round limit");
+        const json notices = rig->items_of(c, "notice");
+        check(!notices.empty() && notices.back().value("text", "").find("round in a loop") != std::string::npos,
+              "and says why");
     }
     {
         auto rig = std::make_unique<Rig>();
