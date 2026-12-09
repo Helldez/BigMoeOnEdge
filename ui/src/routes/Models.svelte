@@ -37,7 +37,6 @@
   let showAll = $state(false);
   let folded = $derived(foldedRows(yours, data?.recent ?? []));
   let shownYours = $derived(showAll || !folded ? yours : folded);
-  let suggested = $derived(rows.filter((r) => r.suggested));
   // Nothing here and nothing coming: the screen is the three steps to a first model.
   let empty = $derived(!!data && yours.length === 0 && localGroups.companions.length === 0);
   let planning = $derived(server.info?.state === 'planning');
@@ -403,12 +402,6 @@
         </ul>
       </details>
     {/if}
-    {#if suggested.length}
-      <h3 class="suggested-title">{t('models.suggested')}</h3>
-      <ul class="rows" aria-label={t('models.suggested.label')}>
-        {#each suggested as r (r.key)}{@render row(r)}{/each}
-      </ul>
-    {/if}
     </section>
   {/if}
   {#if !empty}
@@ -440,27 +433,6 @@
         <li><strong>{t('models.first.download')}</strong>{t('models.first.download.how')}</li>
       </ol>
       <HuggingFace onAdded={added} />
-      {#if suggested.length}
-        <h3>{t('models.fromSuggestion')}</h3>
-        <div class="suggestions">
-          {#each suggested as r (r.key)}
-            {#if r.entry}
-              {@const e = r.entry}
-              <button type="button" disabled={pending[`dl:${e.id}`]} onclick={() => download(e)} title={e.blurb}>
-                {t('models.downloadSuggestion', { name: e.quant ? `${e.title} (${e.quant})` : e.title, size: formatBytes(e.bytes) })}
-              </button>
-            {/if}
-          {/each}
-        </div>
-        <!-- A suggestion whose download failed before a byte landed is still a suggestion: its
-             failure is said here, beside the button that started it. -->
-        {#each suggested as r (r.key)}
-          {@const dl = r.entry ? server.downloads[r.entry.id] : undefined}
-          {#if dl?.state === 'error'}
-            <p class="err" role="alert">{t('models.suggestionFailed', { name: r.title })} {dl.error}</p>
-          {/if}
-        {/each}
-      {/if}
       <details class="more">
         <summary>{t('models.orLink')}</summary>
         <UrlImport onAdded={added} />
@@ -604,16 +576,8 @@
     padding: 0 var(--s2);
     font-size: 0.8125rem;
   }
-  .suggested-title {
-    font-size: 0.9375rem;
-    margin: var(--s5) 0 0;
-  }
   .have {
     margin: 0 0 var(--s3);
-  }
-  .first h3 {
-    font-size: 0.9375rem;
-    margin: var(--s4) 0 var(--s2);
   }
   .three {
     margin: 0 0 var(--s4);
@@ -621,11 +585,6 @@
   }
   .three li {
     margin: var(--s1) 0;
-  }
-  .suggestions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s2);
   }
   .more {
     margin-top: var(--s3);

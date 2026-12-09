@@ -324,14 +324,14 @@ reads as all there is), the models for this computer, and where models live.
   carries the model (memory where it is held whole, storage where it streams, the error colour where
   it will not run), the picked one marked; a tap on a point picks its row. Before any measurement it
   says that speeds appear once this machine has been measured, which loading any model does; no
-  empty chart is drawn while the checks run. Where the server set the price right by this
-  computer's answers (`estimate.calibration`), a line says by how much and what the plan alone
-  priced; where the answer is the one kept from the last measurement (`estimate.kept`), a line says
-  so. Only another measurement forgets the checks: a plan missing for a moment (refreshed, a load
-  that failed) does not, or every refresh would check every model again. The list is checked again after an answer, once it is shown, so the factor follows the runs. Under the chart, the picked row (else the first of the order): its name, the
-  server's sentence for it, its size in words (`model.size_text`), what the estimate covers, the
-  catalog's line on it; and a note that more parameters and more bits each usually mean better
-  answers, a rule of thumb, not a score.
+  empty chart is drawn while the checks run. Only another measurement forgets the checks: a plan
+  missing for a moment (refreshed, a load that failed) does not, or every refresh would check every
+  model again. The list is checked again after an answer, once it is shown, so the factor follows
+  the runs. Under the chart, the picked row: its name and the server's sentence for it, nothing
+  more; **How this was worked out**, folded, holds the rest: its size in words (`model.size_text`),
+  what the estimate covers and, where the server set the price right by this computer's answers
+  (`estimate.calibration`) or answers from the last measurement (`estimate.kept`), a line that says
+  so.
 - **Your models: one sheet, first.** A list longer than five folds to five rows: the loaded model
   and any still arriving or incomplete, never folded away, then the ones loaded lately, newest first
   (`recent`), then the list from the top; "Loaded lately" beside the title says so, and Show all
@@ -365,8 +365,8 @@ reads as all there is), the models for this computer, and where models live.
   the place of the list: "Already have gguf files? Add the folder that holds them", which opens the
   folders on adding one (the system's folder dialog in the desktop app, a focused path field
   elsewhere; `#/models/add-folder` links there, as the first-run setup does), then three steps in a
-  list (find a model; check it fits here; download, then load), the Hugging Face field inline, the
-  catalog's suggestions as one-click Downloads, and the direct link folded below. A first visit
+  list (find a model; check it fits here; download, then load), the Hugging Face field inline and
+  the direct link folded below; the catalog's models are rows of For this computer, as always. A first visit
   with nothing on the device opens on the first-run setup instead ([First run](#first-run)).
 - **Search any model on Hugging Face: Find, Pick, Check, Download.** First on the page. A model's
   name, or a repository id or its URL, in one field, and the steps shown as such, the current one

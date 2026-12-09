@@ -195,6 +195,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- **One list of models to get: For this computer.** Models showed the catalog's models twice, as a
+  Suggested list under the person's own and again as rows of For this computer; the Suggested list
+  and the first visit's suggestion buttons are gone. Size against speed says the picked model's
+  verdict under its chart, with the figures behind it folded under How this was worked out.
 - **An agent going round a loop is stopped in a few rounds, not thirty.** A small model alternated a
   search that worked with a read that failed, so the repeated-failure rule (three in a row) never
   fired and the run spent all 30 rounds. The same call, name and arguments alike, asked a fifth

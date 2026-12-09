@@ -169,23 +169,25 @@
           <div class="focus" aria-live="polite">
             <strong>{modelTitle(focus.title)}</strong>
             {#if focusCheck?.state === 'done'}
-              <p class:bad={focus.tone === 'err'}>{checkSentence(focusCheck.check)}</p>
-              {#if focusCheck.check.model?.size_text}<p class="muted small">{focusCheck.check.model.size_text}</p>{/if}
-              {#if focusCheck.check.estimate?.scope_text}<p class="muted small">{focusCheck.check.estimate.scope_text}</p>{/if}
               {@const est = focusCheck.check.estimate}
-              {#if est?.calibration && est.planned_tok_s}
-                <p class="muted small">{t('advisor.calibrated', { share: Math.round(100 * est.calibration), planned: rateText(est.planned_tok_s) })}</p>
+              <p class:bad={focus.tone === 'err'}>{checkSentence(focusCheck.check)}</p>
+              {#if focusCheck.check.model?.size_text || est?.scope_text || est?.calibration || est?.kept}
+                <!-- The figures behind the sentence, for whoever asks: the chart itself needs none. -->
+                <details class="why small">
+                  <summary class="muted">{t('advisor.details')}</summary>
+                  {#if focusCheck.check.model?.size_text}<p class="muted">{focusCheck.check.model.size_text}</p>{/if}
+                  {#if est?.scope_text}<p class="muted">{est.scope_text}</p>{/if}
+                  {#if est?.calibration && est.planned_tok_s}
+                    <p class="muted">{t('advisor.calibrated', { share: Math.round(100 * est.calibration), planned: rateText(est.planned_tok_s) })}</p>
+                  {/if}
+                  {#if est?.kept}<p class="muted">{t('advisor.kept')}</p>{/if}
+                </details>
               {/if}
-              {#if est?.kept}<p class="muted small">{t('advisor.kept')}</p>{/if}
             {:else if focusCheck?.state === 'failed'}
               <p class="muted small">{t('advisor.failed')}</p>
             {/if}
-            {#if byId.get(focus.id)?.blurb}<p class="muted small">{byId.get(focus.id)?.blurb}</p>{/if}
           </div>
-        {:else}
-          <p class="muted small">{t('advisor.panel.pick')}</p>
         {/if}
-        <p class="muted small note">{t('advisor.note')}</p>
       </aside>
     {/if}
   </div>
@@ -431,9 +433,14 @@
   .key.streamed {
     background: var(--series-1);
   }
-  .focus p,
-  .note {
+  .focus p {
     margin: 0;
+  }
+  .why summary {
+    cursor: pointer;
+  }
+  .why p {
+    margin-top: var(--s1);
   }
   .small {
     font-size: 0.8125rem;
