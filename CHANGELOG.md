@@ -209,12 +209,18 @@ Semantic Versioning.
 
 ### Documentation
 
-- **README: the closed pull requests' rows are now measured figures.** "Coming" listed #741, #749
-  and #755, closed and shipped in 0.51; in their place the 0.51 measurements (Qwen3.8-Flash-Next on a
-  16 GB laptop, a GB10 box). The GB10 box joins the platforms and the same-machine line, and
-  [comparison.md](docs/comparison.md) reads 13.6-13.9 for the 16 GB laptop.
-  The planner's picture is now This machine as it is, in light and dark
-  (`docs/assets/screens/machine-*.png`). Every translation follows.
+- **The README, shorter and in the new look.** The recordings of the old apps give way to the plan
+  the engine draws on two desktops (`docs/assets/screens/desktop-gpu-*.png`, `two-gpus-*.png`),
+  design previews with example figures until the new recordings; the planner keeps This machine as it
+  is on a 16 GB laptop, without the diagram, and the arcade picture is gone. The speed table is one
+  table by machine with the newest figure for each, no release named: the Qwen4-35B-A3B and Inkling 2
+  Mini runs on rented cards from a GTX 1650 to an RTX 5090
+  ([bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)), the 16 GB laptop's 14 tok/s on
+  Qwen3.8-Flash-Next and the GB10 box. How it compares is checked again on 2026-12-09: llama.cpp reads
+  experts beyond RAM from disk behind its GPU expert cache (b13024), Strata lists Qwen4 and Ling and
+  has a CPU + SSD mode, and [comparison.md](docs/comparison.md) gains the Qwen4 runs against Strata
+  on five cards. Install, use and build are condensed; the hand-written agent settings give way to
+  Connect. Every translation follows.
 
 ### Fixed
 

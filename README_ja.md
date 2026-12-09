@@ -19,40 +19,39 @@
 > これは翻訳です。英語版 README が正であり、そちらの方が新しい場合があります。
 
 デバイスのメモリより大きな Mixture-of-Experts モデルを実行します。エンジンは、すべてのトークンで必要な重みと、よく使われるエキスパートをメモリに保持し、
-残りはモデルが求めるときにフラッシュから読み込みます。スマートフォン、ノート PC、デスクトップ GPU、データセンター GPU のための 1 つのエンジンで、
+残りはモデルが求めるときにフラッシュから読み込みます。スマートフォン、ノート PC、デスクトップ、データセンター GPU のための 1 つのエンジンで、
 Android、iOS、macOS、Windows、Linux に対応します。マシンとモデルを計測し、自動で設定します。llama.cpp の上に構築されています。
 
 <table align="center">
 <tr>
-<td align="center" width="50%"><img src="https://github.com/user-attachments/assets/7967bed2-6094-489f-bd60-05b0b1980102" width="220" alt="12 GB の Android スマートフォンで Qwen3.6-35B-A3B がリアルタイムに回答を生成している様子。"></td>
-<td align="center" width="50%"><img src="https://github.com/user-attachments/assets/26760326-2ef5-4b4a-950d-581c99e58206" width="220" alt="Qwen3.6-35B-A3B を読み込んだ 12 GB の iPhone の iPhone アプリ：画像についてのチャット、プラン、モデル、設定をリアルタイムで。"></td>
+<td align="center" width="50%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
+    <img src="docs/assets/screens/desktop-gpu-light.png" width="400" alt="12 GB の NVIDIA カードと 8 コア CPU を積んだデスクトップでの Machine 画面、Qwen3.6-35B-A3B：カードは 14 層を保持してプロンプトを読み、CPU はエキスパートキャッシュを使って残りを計算し、エキスパートはドライブからストリーミングされます。">
+  </picture>
+</td>
+<td align="center" width="50%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/two-gpus-dark.png">
+    <img src="docs/assets/screens/two-gpus-light.png" width="400" alt="16 GB の NVIDIA カード 2 枚と 64 GB の RAM を積んだデスクトップでの Machine 画面、Qwen3.8-Flash-Next 125B：各カードが層の半分とよく使われるエキスパートを保持し、CPU はカードにないエキスパートを RAM のキャッシュから計算します。">
+  </picture>
+</td>
 </tr>
 <tr>
-<td align="center">12 GB Android スマートフォン<br>Qwen3.6-35B-A3B · 5-6 tok/s</td>
-<td align="center">12 GB iPhone<br>Qwen3.6-35B-A3B · 6 tok/s</td>
-</tr>
-<tr>
-<td align="center" colspan="2"><img src="https://github.com/user-attachments/assets/0e1fd1d2-4976-4ecf-a56f-fee60f5dff74" width="620" alt="16 GB の Apple silicon ノート PC 上のデスクトップアプリで、Qwen3.6-35B-A3B が 21 tok/s でリアルタイムに回答を生成している様子。"></td>
-</tr>
-<tr>
-<td align="center" colspan="2">16 GB Apple silicon ノート PC<br>Qwen3.6-35B-A3B · 18-24 tok/s</td>
+<td align="center">12 GB カード 1 枚 · Qwen3.6-35B-A3B</td>
+<td align="center">16 GB カード 2 枚 · Qwen3.8-Flash-Next 125B</td>
 </tr>
 </table>
 
-Qwen3.6-35B-A3B は、いずれのデバイスのメモリよりも大きいモデルです。GGUF 形式の MoE モデルであれば、どの量子化でも動作します。マシンとリリースごとの速度：[パフォーマンス](#パフォーマンス)。
-
-**2021 年のノート PC、GPU なしでのエージェント**：話題のボクセル五重塔プロンプトを、16 GB の RAM を積んだ ThinkPad（CPU のみ）上の内蔵エージェントに、Qwen3.6-35B-A3B Q4_K_M で渡しました。2.3 tok/s で 988 行を書き、その後アプリのプレビューでページを表示します。早送りの箇所は画面に表示しています。
-
-<p align="center"><img src="https://github.com/user-attachments/assets/1da744d4-dd98-4d14-a76e-50bdf0d9aec4" width="640" alt="内蔵エージェントが、15 GB の RAM を積み専用 GPU のない 2021 年の ThinkPad で、ボクセルの五重塔の庭を 1 つの HTML ファイルとして書き、そのページがアプリのプレビューで回転します。"></p>
+<p align="center"><sub>デスクトップアプリで、エンジンが各マシンに対して描くプラン。数値は例を示すデザインプレビューです。
+計測した速度は<a href="#パフォーマンス">パフォーマンス</a>にあります。</sub></p>
 
 ## できること
 
-- **メモリに収まらないモデルを実行します。** MoE モデルは、トークンごとに少数のエキスパートしか使いません。エンジンは、すべてのトークンで必要な重みと、よく使われるエキスパートをメモリに保持し、残りはフラッシュから読み込みます。出力はモデル全体をメモリに置いた場合と同じで、テストでそれを確認しています。
-- **自動で設定します。** `--auto` はマシンとモデルを計測し、キャッシュサイズ、スレッド数、どのデバイスが何を処理するかを決めます。Plan 画面には、それぞれの選択とその理由が表示されます。
-- **任意の MoE GGUF。** llama.cpp が読み込めるものなら、どの量子化でも使えます。モデルごとのコードはありません。
-- **すべてのバックエンド。** CPU、Metal、CUDA、HIP、Vulkan、OpenCL、Hexagon NPU。グラフィックカードでは、よく使われるエキスパートが VRAM に残ります。
-- **アプリとサーバー。** デスクトップアプリ、スマートフォンアプリ、コーディングエージェント向けの OpenAI・Anthropic 互換サーバー、そしてデスクトップアプリには独自のエージェントがあります。
-- **画像を読めます。** モデルのプロジェクターファイル（`mmproj`）をモデルの横に置くと、サーバーはすべての API で画像を読み込みます。CLI では `--mmproj` と `--image` を使います。llama.cpp のプロジェクターライブラリが対応するビジョンモデルなら、どの量子化でも、すべてのバックエンドで動きます。
+- **メモリに収まらないモデルを実行します。** MoE モデルは、トークンごとに少数のエキスパートしか読みません。エンジンは、すべてのトークンで必要な重みと、よく使われるエキスパートをメモリに保持し、残りはフラッシュから読み込みます。出力はモデル全体をメモリに置いた場合と同じで、テストでバイト単位で確認しています。
+- **自動で設定します。** `--auto` はマシンとモデルを計測し、キャッシュサイズ、スレッド数、どのデバイスが何を処理するかを決めます。**Machine** 画面には、それぞれの選択とその理由が表示されます。
+- **任意の MoE GGUF、すべてのバックエンド。** llama.cpp が読み込めるものなら、どの量子化でも、モデルごとのコードなしで使えます。CPU、Metal、CUDA、HIP、Vulkan、OpenCL、Hexagon NPU。
+- **アプリ、サーバー、エージェント。** デスクトップアプリとスマートフォンアプリ、コーディングエージェント向けの OpenAI・Anthropic 互換サーバー、そして独自のエージェント。モデルのプロジェクターファイルがあれば画像も扱えます。
 
 ## プラットフォーム
 
@@ -73,16 +72,15 @@ Qwen3.6-35B-A3B は、いずれのデバイスのメモリよりも大きいモ�
 | iPhone | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Mac | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
 | Windows | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| CPU のみ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| CPU のみ | ✅ | ✅ | CPU + SSD モード | ❌ | ❌ | ✅ | ❌ |
 | NVIDIA | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | AMD | ✅ ROCm、MI300X も | ✅ | Radeon RX、Strix Halo | R9700、Ryzen AI MAX+ | Strix Halo | Vulkan | ✅ |
 | モデル | GGUF の任意の MoE | 任意の GGUF | リスト掲載のモデル。0.2.23 以降は自分のファイルも | リスト掲載のモデル | 独自の GGUF | 独自形式。GGUF はインポートで | リスト掲載のファミリー |
-| RAM を超えるエキスパート | フラッシュからストリーミング | OS のページキャッシュ | プランナーが SSD に分散 | SSD からストリーミング（DeepSeek V4.1） | SSD からストリーミング | ディスクからストリーミング | RAM に保持 |
+| RAM を超えるエキスパート | フラッシュからストリーミングし、RAM と VRAM にキャッシュ | OS のページキャッシュ。GPU のエキスパートキャッシュの背後でディスクから読み込み | プランナーが SSD に分散 | SSD からストリーミング（DeepSeek V4.1） | SSD からストリーミング | ディスクからストリーミング | RAM に保持 |
 | 自動設定 | ✅ `--auto`、計測に基づく | `--fit` | メモリに応じてモデルを選択 | GPU の組み合わせごとのプロファイル | エキスパートキャッシュの予算 | `coli setup`、`coli tune` | ❌ |
 
-各エンジンが動作する環境と、それぞれが公表している速度（2026-11-28 に確認）：
-[docs/comparison.md](docs/comparison.md)。同じマシンでの比較：
-[パフォーマンス](#パフォーマンス)。
+2026-12-09 に各プロジェクト自身のページで確認しました。各エンジンが動作する環境、それぞれが公表している速度、
+同じマシンでの実行結果：[docs/comparison.md](docs/comparison.md)。
 
 ## インストール
 
@@ -98,7 +96,7 @@ Qwen3.6-35B-A3B は、いずれのデバイスのメモリよりも大きいモ�
   [examples/ios](examples/ios/README.md) から Xcode でビルドします。実験的な対応です。
 
 アプリを開き、**Models** でモデルを選びます。NVIDIA や AMD のカードは、そのバックエンドを
-**Settings** から入手します（[docs/desktop-app.md](docs/desktop-app.md)）。
+**Settings › Graphics and updates** から入手します（[desktop-app.md](docs/desktop-app.md)）。
 
 コマンドラインツール（`bmoe-cli`、`bmoe-server`）のみ：
 
@@ -119,8 +117,9 @@ bmoe-server -m model.gguf -c 32768                         # the server and its 
 ```
 
 サーバーは OpenAI API（`/v1/chat/completions`、`/v1/responses`）と Anthropic API（`/v1/messages`）に対応し、
-ストリーミング、ツール呼び出し、推論（reasoning）を扱えます。他のマシンに提供するには `--host 0.0.0.0 --api-key KEY`
-を追加します。リファレンス：[docs/server-api.md](docs/server-api.md)。
+ストリーミング、ツール呼び出し、推論（reasoning）、画像を扱えます。`--host 0.0.0.0 --api-key KEY` で他のマシンにも提供できます。
+`bmoe-server service install` は、ログインユーザーのサービスとして常時実行します
+（[server-api.md](docs/server-api.md)）。
 
 ```python
 from openai import OpenAI
@@ -130,57 +129,14 @@ reply = client.chat.completions.create(model="local", messages=[{"role": "user",
 print(reply.choices[0].message.content)
 ```
 
-**コーディングエージェント**には大きなコンテキストが必要です。目安は最初のリクエストの数倍です。opencode には 32768、
-Claude Code には 65536 で足ります
-（[コンテキストのサイズ設定](docs/server-api.md#sizing-the-context-for-a-client)）。
+**コーディングエージェント。** **Server & apps** の **Connect** で、Claude Code、Codex CLI、OpenCode、Pi、
+Oh My Pi、Cline、Hermes Agent、OpenClaw をこのエンジン向けに設定します。エージェントの既定のモデルには触れません。
+**Disconnect** で設定が元に戻ります。画面のないサーバーでは `bmoe-server connect <agent>` で同じことができます
+（[agent.md](docs/agent.md#connecting-other-apps)）。エージェントには大きなコンテキストを与えてください：
+OpenCode には 32768、Claude Code には 65536。
 
-<details>
-<summary>opencode、Claude Code、Codex CLI の設定</summary>
-
-```jsonc
-// opencode, ~/.config/opencode/opencode.json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "bmoe": {
-      "npm": "@ai-sdk/openai-compatible",
-      "options": { "baseURL": "http://127.0.0.1:8765/v1", "apiKey": "local" },
-      "models": { "<model id from /v1/models>": { "limit": { "context": 32768, "output": 8192 } } }
-    }
-  },
-  "model": "bmoe/<model id from /v1/models>"
-}
-```
-
-```bash
-# Claude Code
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8765
-export ANTHROPIC_API_KEY=local
-export ANTHROPIC_MODEL=<model id from /v1/models>
-export ANTHROPIC_DEFAULT_HAIKU_MODEL=$ANTHROPIC_MODEL
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536
-claude
-```
-
-```toml
-# Codex CLI, ~/.codex/config.toml
-model = "<model id from /v1/models>"
-model_provider = "bmoe"
-
-[model_providers.bmoe]
-name = "bmoe"
-base_url = "http://127.0.0.1:8765/v1"
-wire_api = "responses"
-env_key = "BMOE_API_KEY"   # export BMOE_API_KEY=local
-```
-
-</details>
-
-**Connect apps** では、アプリが opencode と Codex CLI 向けの設定を書き込み、Claude Code 向けの設定を表示します。
-
-**エージェント。** デスクトップアプリには独自のエージェントがあります。選んだフォルダーの中で作業し、ファイルを読んで編集し、
-コマンドを実行します。許可しない限り、何かを変更する前に確認を求めます。会話は OpenCode、Claude Code、Codex、Pi で
-実行することもできます。[docs/agent.md](docs/agent.md) を参照してください。
+**内蔵エージェント**は選んだフォルダーの中で作業し、ファイルを読んで編集し、コマンドを実行します。許可しない限り、
+何かを変更する前に確認を求めます（[agent.md](docs/agent.md)）。
 
 ## 仕組み
 
@@ -189,87 +145,73 @@ env_key = "BMOE_API_KEY"   # export BMOE_API_KEY=local
 
 - **VRAM**（グラフィックカードの場合）：すべてのトークンが読む重みと、よく使われるエキスパート。
 - **RAM**：エキスパートのキャッシュ。グラフィックカードがない場合は、すべてのトークンが読む重みも。
-- **フラッシュ**（ドライブ）：モデル全体。
+- **フラッシュ**：モデル全体を、その場で読み込みます。ストリーミングは読み込みだけなので、ドライブを消耗させません。
 
-VRAM にないエキスパートは RAM からコピーされ、RAM にないものはフラッシュから読み込まれます。スマートフォンや
-Apple silicon の Mac では GPU が CPU と同じ RAM を使うため、階層は 2 つです。カードに収まるモデルは、
-すべてカード上で実行されます。ストリーミングは読み込みだけなので、ドライブを消耗させません。
-
-エンジンは llama.cpp の公開 API を使用しているため、その量子化、トークナイザー、チャットテンプレートがそのまま動作し、
-アップグレードはサブモジュールの更新だけで済みます。どのテンソルがエキスパートかはファイルから読み取ります
-（[docs/which-models-stream.md](docs/which-models-stream.md)）。設計：
-[docs/architecture.md](docs/architecture.md)。
+スマートフォンや Apple silicon の Mac では GPU が RAM を共有するため、階層は 2 つです。カードに収まるモデルは、
+すべてカード上で実行されます。エンジンは llama.cpp の公開 API を使用しているため、その量子化、トークナイザー、
+チャットテンプレートがそのまま動作し、どのテンソルがエキスパートかはファイルから読み取ります
+（[which-models-stream.md](docs/which-models-stream.md)、[architecture.md](docs/architecture.md)）。
 
 ## プランナー
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
-    <img src="docs/assets/screens/machine-light.png" width="820" alt="This machine on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.5 GiB cache, the prompt on the GPU and the tokens on the CPU, 20 tok/s on the last answer, and where the memory goes.">
+    <img src="docs/assets/screens/machine-light.png" width="820" alt="16 GB の Apple silicon ノート PC で Qwen3.6-35B-A3B Q4_K_M を実行したときの Machine 画面：エキスパートは 6.5 GiB のキャッシュを使ってフラッシュからストリーミングされ、プロンプトは GPU、トークンは CPU で処理され、メモリの使い道も表示されます。">
   </picture>
 </p>
 
-プランナーはモデルのヘッダーを読み、マシンを計測します：メモリ、ストレージ速度、各 CPU・GPU・NPU。そのルールは
-特定のデバイスやプラットフォームを名指ししないため、同じコードからスマートフォンとデスクトップに異なるプランが
-導かれます。自分で設定した値は維持されます。[docs/hardware-planning.md](docs/hardware-planning.md) を参照してください。
-
-<p align="center">
-  <img src="docs/assets/diagrams/plan-ja.png" width="820" alt="プランナー：マシンとモデルからプランを作り、各重みの置き場所（VRAM、RAM、フラッシュ）、プロンプトを処理するデバイスとトークンを生成するデバイス、キャッシュサイズとスレッド数を決めます。最初の回答を計測し、速い方を次回の読み込みのために保存します。">
-</p>
+プランナーはモデルのヘッダーを読み、マシンを計測します：メモリ、ストレージ速度、各 CPU・GPU・NPU。各重みの置き場所、
+プロンプトを読むデバイスと回答を書くデバイス、キャッシュサイズとスレッド数を決めます。最初の回答を計測し、
+速い方を次回の読み込みのために保存します。そのルールは特定のデバイスやプラットフォームを名指ししないため、
+同じコードからスマートフォンとデスクトップに異なるプランが導かれます。自分で設定した値は維持されます
+（[hardware-planning.md](docs/hardware-planning.md)）。
 
 ## パフォーマンス
 
-デコード速度（トークン/秒）、`--auto`、ストリーム 1 本。範囲は複数回の実行でのばらつきです。
+デコード速度（トークン/秒）、`--auto`、ストリーム 1 本。範囲は、文章からコードまで、または複数回の実行でのばらつきです。
 
-**0.50 での計測**（[bench-data](docs/bench-data/2026-11-25-release-0.50/README.md)）：
-
-| ハードウェア | メモリ | モデル | ディスク上のサイズ | エキスパートの読み出し元 | デコード tok/s |
+| マシン | メモリ | モデル | ディスク上のサイズ | エキスパートの読み出し元 | デコード tok/s |
 |---|---|---|---:|---|---:|
-| **デスクトップ GPU**（NVIDIA） | 24 GB + 23 GB RAM | Qwen3.6-35B-A3B | 21 GB | GPU | 156 |
-|  |  | Qwen3.8-Flash-Next 125B | 66 GB | フラッシュ、GPU キャッシュ | 16-19 |
-|  |  | Inkling 2 Mini | 17 GB | GPU | 61 |
-| **デスクトップ GPU**（NVIDIA） | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM、GPU キャッシュ | 99-102 |
-|  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM、GPU キャッシュ | 45-51 |
-
-**0.51 での計測**（[changelog](CHANGELOG.md#0510---2026-11-30)、[GB10 での実行](docs/bench-data/2026-11-29-gb10-strata/README.md)）：
-
-| ハードウェア | メモリ | モデル | ディスク上のサイズ | エキスパートの読み出し元 | デコード tok/s |
-|---|---|---|---:|---|---:|
-| **Apple silicon ノート PC** | 16 GB | Qwen3.8-Flash-Next 125B | 62 GB | フラッシュ、GPU キャッシュ | 13.6-13.9 |
-| **GB10 マシン**（NVIDIA、DGX Spark クラス） | 128 GB 共有 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
-
-**以前のリリース**（リリーステストで再計測されるまで掲載）：
-
-| ハードウェア | メモリ | モデル | ディスク上のサイズ | エキスパートの読み出し元 | デコード tok/s |
-|---|---|---|---:|---|---:|
-| **Android スマートフォン** | 12 GB | DeepSeek V4 Flash 284B | 91 GB | フラッシュ | 1 |
+| **Android スマートフォン** | 12 GB | Qwen3.6-35B-A3B | 21 GB | フラッシュ | 5-6 |
 |  |  | Qwen3.8-Flash-Next 125B | 80 GB | フラッシュ | 2-4 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | フラッシュ | 5-6 |
+|  |  | DeepSeek V4 Flash 284B | 91 GB | フラッシュ | 1 |
 | **iPhone** | 12 GB | Qwen3.6-35B-A3B | 21 GB | フラッシュ | 6 |
-| **Apple silicon ノート PC** | 16 GB | Qwen3.8-Flash-Next 125B | 76 GB | フラッシュ | 7-9 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | フラッシュ | 18-24 |
+| **Apple silicon ノート PC** | 16 GB | Qwen3.6-35B-A3B | 21 GB | フラッシュ | 18-24 |
+|  |  | Qwen3.8-Flash-Next 125B | 62 GB | フラッシュ、GPU キャッシュ | 14 |
 | **Windows ノート PC** | 16 GB | Qwen3.6-35B-A3B | 21 GB | フラッシュ | 5 |
-| **デスクトップ GPU**（NVIDIA） | 12 GB + 128 GB RAM | Qwen3.8-Flash-Next 125B | 84 GB | RAM、GPU キャッシュ | 16-17 |
-| **デスクトップ GPU**（NVIDIA） | 16 GB + 32 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | フラッシュ、GPU キャッシュ | 19-21 |
-| **デスクトップ GPU**（NVIDIA） | 24 GB + 96 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | RAM、GPU キャッシュ | 70 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | GPU | 217 |
-| **デスクトップ GPU**（NVIDIA） | 24 GB + 62 GB RAM | Qwen3.6-35B-A3B | 21 GB | GPU | 154 |
-|  | うち 12 GB が空き | Qwen3.6-35B-A3B | 21 GB | RAM、GPU キャッシュ | 59-67 |
+| **RTX 5090** | 32 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 239-307 |
+| **RTX 4090** | 24 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 168-225 |
+| **RTX 3090** | 24 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 126-172 |
+|  |  | Inkling 2 Mini | 18 GB | GPU | 87 |
+| **RTX 5070 Ti** | 16 GB + 125 GB RAM | Qwen4-35B-A3B | 29 GB | RAM、GPU キャッシュ | 111-114 |
+| **RTX 5070** | 12 GB + 126 GB RAM | Qwen4-35B-A3B | 29 GB | RAM、GPU キャッシュ | 91-92 |
+| **RTX 3060** | 12 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | RAM、GPU キャッシュ | 55 |
+| **2 × RTX 3060** | 2 × 12 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 76-100 |
+| **2 × RTX 3070** | 2 × 8 GB + 503 GB RAM | Qwen4-35B-A3B | 29 GB | RAM、GPU キャッシュ | 59-60 |
+| **GTX 1650** | 4 GB + 62 GB RAM | Qwen4-35B-A3B 3-bit | 25 GB | RAM | 9-13 |
+| **NVIDIA、24 GB** | 24 GB + 96 GB RAM | Qwen3.6-35B-A3B | 21 GB | GPU | 217 |
+|  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM、GPU キャッシュ | 70 |
 |  |  | Gemma 4 26B-A4B | 17 GB | GPU | 114 |
-|  |  | Laguna XS 2.1 33B | 20 GB | GPU | 93-94 |
-| **デスクトップ GPU**（NVIDIA） | 8 GB + 31 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | フラッシュ、GPU キャッシュ | 16 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | RAM、GPU キャッシュ | 37-44 |
-| **デスクトップ GPU ×2**（NVIDIA） | 2 × 16 GB + 60 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | RAM、GPU キャッシュ | 41-48 |
+|  | 24 GB + 23 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | フラッシュ、GPU キャッシュ | 16-19 |
+| **NVIDIA、16 GB** | 16 GB + 32 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | フラッシュ、GPU キャッシュ | 19-21 |
+| **NVIDIA、12 GB** | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM、GPU キャッシュ | 99-102 |
+|  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM、GPU キャッシュ | 45-51 |
+| **NVIDIA、8 GB** | 8 GB + 31 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM、GPU キャッシュ | 37-44 |
+|  |  | Qwen3.8-Flash-Next 125B | 66 GB | フラッシュ、GPU キャッシュ | 16 |
+| **2 × NVIDIA、16 GB** | 2 × 16 GB + 60 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | RAM、GPU キャッシュ | 41-48 |
 |  |  | DeepSeek V4 Flash 284B | 91 GB | フラッシュ、GPU キャッシュ | 5 |
-| **データセンター GPU**（AMD、ROCm） | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
+| **GB10 マシン**（DGX Spark クラス） | 128 GB 共有 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
+| **AMD、ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-**他のエンジンとの比較（同じマシン、同じファイル）。** Qwen3.6-35B-A3B ではこのエンジンが上回ります：12 GB のカードで
-Strata の 41 に対して 55 tok/s（0.45）、24 GB のカードで Lucebox の 123 に対して 154（0.41）。Qwen3.8-Flash-Next では
-Strata が 2〜3 倍速く、12 GB のカードでこのエンジンの 23 に対して 45、8 GB のカードで 16 に対して 49、GB10 マシンで 37-40 に対して 46-50 です（0.45、0.51）。すべての実行結果：
-[docs/comparison.md](docs/comparison.md#same-machine-same-file)。
+**同じマシン、同じファイル。** Qwen3.6-35B-A3B ではこのエンジンが上回ります：12 GB のカードで Strata の 41 に対して 55 tok/s、
+24 GB のカードで Lucebox の 123 に対して 154。Qwen4-35B-A3B と Qwen3.8-Flash-Next では Strata の方が速く、
+Qwen4 では RTX 5090 で 239-307 に対して 297-328、RTX 3060 で 55 に対して 78-87、Flash-Next では 12 GB のカードで 23 に対して 45、
+GB10 マシンで 37-40 に対して 46-50 です。すべての実行結果：
+[comparison.md](docs/comparison.md#same-machine-same-file)、
+[bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)。
 
-計測方法とすべての実行結果：[docs/benchmarks.md](docs/benchmarks.md)。自分のマシンを追加するには、
-`scripts/bench-report.sh model.gguf` を実行して
+計測方法：[benchmarks.md](docs/benchmarks.md)。自分のマシンを追加するには、`scripts/bench-report.sh model.gguf` を実行して
 [ベンチマークレポート](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml)を作成してください。
 
 ## ソースからのビルド
@@ -277,18 +219,15 @@ Strata が 2〜3 倍速く、12 GB のカードでこのエンジンの 23 に�
 ```bash
 git clone --recursive https://github.com/Helldez/BigMoeOnEdge.git
 cd BigMoeOnEdge
-cd ui && npm ci && npm run build && cd ..
-scripts/build-host.sh
+cd ui && npm ci && npm run build && cd ..     # Node 22.12 or newer
+scripts/build-host.sh                          # add -DGGML_CUDA=ON, -DGGML_VULKAN=ON, ...
 build/bin/bmoe-server --open
 ```
 
-Web UI は Vite 8 でビルドするため、下限は Node 22.12 です。Ubuntu 24.04 の 18.19 では `node:util` に
-`styleText` がなく、ビルドはそこで止まります。先に Node 22（nvm か NodeSource）を入れ、上の `ui` の行を
-実行してください。以前の `npm ci` が残した `node_modules` は削除が必要です（`rm -rf ui/node_modules`）。
-
-llama.cpp のバックエンドは CMake のフラグをそのまま渡すだけです：`scripts/build-host.sh -DGGML_VULKAN=ON`
-（または `-DGGML_CUDA=ON`）。テスト：`cd build && ctest --output-on-failure`（`gguf` を入れた `python3` が必要）。Android：
-`scripts/build-android.ps1` の後、[examples/android](examples/android) で APK をビルドします。詳しくは：
+テスト：`cd build && ctest --output-on-failure`（`gguf` を入れた `python3` が必要）。Android：
+`scripts/build-android.ps1` の後、[examples/android](examples/android) で APK をビルドします。スマートフォン上の Termux では
+`pkg install git cmake clang make nodejs-lts` を実行し、続けて上の手順を
+`scripts/build-host.sh -DBMOE_BACKEND_MODULES=OFF` で実行します。詳しくは
 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## ドキュメント
@@ -307,5 +246,3 @@ AirLLM、Apple の *LLM in a flash*、FlexGen、PowerInfer、EdgeMoE、そして
 
 Apache-2.0（[LICENSE](LICENSE)）。バイナリとアプリには、MIT、BSD、Apache-2.0、SIL OFL 1.1 の下で提供される llama.cpp、
 ggml、その他のライブラリも含まれます：[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)。
-
-<p align="center"><img src="docs/assets/big-moe-vs-oom.png" width="360" alt="Big Moe 対 OOM のアーケード対戦：チップがメモリ不足エラーにエキスパートを投げつける。"></p>
