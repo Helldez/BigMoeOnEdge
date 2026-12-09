@@ -220,6 +220,40 @@ int main() {
     expect_flag({"--chatml"}, [](const RunConfig & c) { return c.chatml; });
     expect_flag({"--no-think"}, [](const RunConfig & c) { return !c.think; });
     expect_flag({"--think"}, [](const RunConfig & c) { return c.think; });
+    // Reasoning effort is the template's word, forwarded as typed: the table holds no list of levels.
+    expect_flag({"--reasoning-effort", "xhigh"}, [](const RunConfig & c) { return c.reasoning_effort == "xhigh"; });
+    expect_flag({"--reasoning-effort", "a-level-no-model-has"},
+                [](const RunConfig & c) { return c.reasoning_effort == "a-level-no-model-has"; });
+    expect_flag({"--reasoning-budget", "256"}, [](const RunConfig & c) { return c.reasoning_budget == 256; });
+    expect_flag({"--reasoning-budget", "0"}, [](const RunConfig & c) { return c.reasoning_budget == 0; });
+    expect_flag({"--reasoning-budget", "-1"}, [](const RunConfig & c) { return c.reasoning_budget == -1; });
+    expect_reject({"--reasoning-budget", "lots"});
+    {
+        const RunConfig d;
+        check(d.reasoning_effort.empty() && d.reasoning_budget == -1,
+              "reasoning: no effort passed and no budget by default");
+        const ParamDesc * effort = find_param("reasoning-effort");
+        const ParamDesc * budget = find_param("reasoning-budget");
+        check(effort && effort->group == ParamGroup::Generation && effort->scope == ParamScope::Request &&
+                  effort->type == ParamType::Text && effort->choices.empty(),
+              "reasoning-effort: a free per-request text row of Generation, with no list of levels");
+        check(budget && budget->group == ParamGroup::Generation && budget->scope == ParamScope::Request &&
+                  budget->bounded && budget->min == RunConfig::reasoning_budget_unlimited,
+              "reasoning-budget: a per-request row of Generation bounded below by -1");
+        RunConfig below;
+        below.model_path = "x.gguf";
+        below.reasoning_budget = -2;
+        check(validate(below).ok == false, "reasoning-budget: below -1 is refused");
+        below.reasoning_budget = -1;
+        check(validate(below).ok, "reasoning-budget: -1 is accepted");
+        // The two words the engine reads as off; every other value is the template's and turns thinking on.
+        check(reasoning_effort_off("none") && reasoning_effort_off("off") && !reasoning_effort_off("low") &&
+                  !reasoning_effort_off(""),
+              "reasoning effort: none and off mean off, nothing else does");
+        check(!think_with_effort(true, "none") && !think_with_effort(true, "off") && think_with_effort(false, "high") &&
+                  think_with_effort(false, "xhigh") && think_with_effort(true, "") && !think_with_effort(false, ""),
+              "reasoning effort: off values turn thinking off, others on, empty keeps the switch");
+    }
     expect_flag({"--moe-stream"}, [](const RunConfig & c) { return c.moe.enabled; });
     expect_flag({"--cache-mb", "auto"}, [](const RunConfig & c) { return c.moe.cache_auto && c.moe.cache_mb == 0; });
     expect_flag({"--cache-mb", "2000"},

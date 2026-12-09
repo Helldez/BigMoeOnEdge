@@ -319,10 +319,14 @@ bool parse_responses_request(const json & body, const RunConfig & cfg, Responses
     bool given = false;
     turn.n_predict = cfg.n_predict;
     if (!read_token_budget(body, "max_output_tokens", cfg, given, turn.n_predict, err)) return false;
-    // reasoning.effort: "none" is off, any other level asks for reasoning; absent, the configured one.
-    turn.think = cfg.think;
+    // reasoning.effort goes to the chat template as given: "none" and "off" are off, any other level
+    // asks for reasoning (think_with_effort); absent, the configured effort and switch.
+    turn.reasoning_effort = cfg.reasoning_effort;
     const json reasoning = body.value("reasoning", json());
-    if (reasoning.is_object() && string_at(reasoning, "effort")) turn.think = *string_at(reasoning, "effort") != "none";
+    if (reasoning.is_object() && string_at(reasoning, "effort"))
+        turn.reasoning_effort = *string_at(reasoning, "effort");
+    turn.think = think_with_effort(cfg.think, turn.reasoning_effort);
+    turn.reasoning_budget = cfg.reasoning_budget;
     if (!parse_request_sampling(body, SamplingDialect::Responses, turn, err)) return false;
     // store, include and prompt_cache_key are read by nothing: nothing is stored, and there is no
     // encrypted reasoning to include.

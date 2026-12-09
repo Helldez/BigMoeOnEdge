@@ -249,6 +249,66 @@ static void protocol_tests() {
                 .turn.think &&
             !parsed(R"j({"messages":[{"role":"user","content":"hi"}]})j", nullptr, nullptr, false).turn.think,
         "thinking off by default: any effort but none turns it on, and no field keeps the default");
+    {
+        // The level reaches the template as the client typed it: the server holds no list of levels.
+        const OpenAiChatRequest xhigh = parsed(
+            R"j({"messages":[{"role":"user","content":"hi"}],"reasoning_effort":"xhigh"})j", nullptr, nullptr, false);
+        check(xhigh.turn.think && xhigh.turn.reasoning_effort == "xhigh",
+              "reasoning_effort: a level turns thinking on and is forwarded verbatim");
+        const OpenAiChatRequest off =
+            parsed(R"j({"messages":[{"role":"user","content":"hi"}],"reasoning_effort":"off"})j");
+        check(!off.turn.think && off.turn.reasoning_effort == "off", "reasoning_effort: off turns thinking off");
+        const OpenAiChatRequest kw = parsed(
+            R"j({"messages":[{"role":"user","content":"hi"}],"chat_template_kwargs":{"reasoning_effort":"low"}})j",
+            nullptr, nullptr, false);
+        check(kw.turn.think && kw.turn.reasoning_effort == "low",
+              "chat_template_kwargs.reasoning_effort is read as llama.cpp clients send it");
+        check(parsed(R"j({"messages":[{"role":"user","content":"hi"}]})j").turn.reasoning_effort.empty() &&
+                  parsed(R"j({"messages":[{"role":"user","content":"hi"}]})j").turn.reasoning_budget == -1,
+              "no field: no effort passed and no reasoning budget");
+
+        // The session's settings are the default a request overrides.
+        RunConfig cfg;
+        cfg.n_predict = 100;
+        cfg.think = true;
+        cfg.reasoning_effort = "off";
+        cfg.reasoning_budget = 512;
+        OpenAiChatRequest r;
+        std::string e;
+        check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}]})j"), cfg, r, e) &&
+                  !r.turn.think && r.turn.reasoning_effort == "off" && r.turn.reasoning_budget == 512,
+              "the configured effort decides the default switch, and the configured budget holds");
+        r = {};
+        check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}],
+                "reasoning_effort":"high","reasoning_budget_tokens":64})j"),
+                                 cfg, r, e) &&
+                  r.turn.think && r.turn.reasoning_effort == "high" && r.turn.reasoning_budget == 64,
+              "a request's effort and reasoning_budget_tokens beat the session's");
+        r = {};
+        check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}],
+                "thinking_budget_tokens":0})j"),
+                                 cfg, r, e) &&
+                  r.turn.reasoning_budget == 0,
+              "thinking_budget_tokens, llama-server's older name, is read too");
+        r = {};
+        check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}],
+                "reasoning_budget_tokens":-1})j"),
+                                 cfg, r, e) &&
+                  r.turn.reasoning_budget == 512,
+              "reasoning_budget_tokens -1 keeps the configured budget, as on llama-server");
+        r = {};
+        check(!parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}],
+                "reasoning_budget_tokens":-5})j"),
+                                  cfg, r, e) &&
+                  !e.empty(),
+              "a reasoning budget below -1 is refused");
+        r = {};
+        check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}],
+                "reasoning_effort":"high","think":false})j"),
+                                 cfg, r, e) &&
+                  !r.turn.think && r.turn.reasoning_effort == "high",
+              "the server's own think still wins over an effort level");
+    }
 
     const std::pair<const char *, const char *> formats[] = {
         {"null", ""},
@@ -625,6 +685,21 @@ static void anthropic_tests() {
     bool ok = false;
     std::string err;
     {
+        const AnthropicRequest r = anthropic(R"j({"model":"m","max_tokens":100,
+            "messages":[{"role":"user","content":"hi"}],"thinking":{"type":"enabled","budget_tokens":2048}})j",
+                                             &ok, &err);
+        check(ok && r.turn.think && r.turn.reasoning_budget == 2048,
+              "thinking.budget_tokens is the turn's reasoning budget: " + err);
+        const AnthropicRequest plain =
+            anthropic(R"j({"model":"m","max_tokens":100,"messages":[{"role":"user","content":"hi"}]})j", &ok, &err);
+        check(ok && plain.turn.reasoning_budget == -1 && plain.turn.reasoning_effort.empty(),
+              "no thinking block: no reasoning budget and no effort");
+        anthropic(R"j({"model":"m","max_tokens":100,"messages":[{"role":"user","content":"hi"}],
+            "thinking":{"type":"enabled","budget_tokens":"lots"}})j",
+                  &ok, &err);
+        check(!ok && !err.empty(), "a budget_tokens that is not an integer is refused");
+    }
+    {
         // What Claude Code sends: a metadata block first in system, text blocks, a system turn
         // after the first user message, a deferred tool, adaptive thinking.
         const AnthropicRequest r = anthropic(R"j({"model":"m","max_tokens":32000,"stream":true,
@@ -806,6 +881,13 @@ responses(const std::string & body, bool * ok = nullptr, std::string * err = nul
 static void responses_tests() {
     bool ok = false;
     std::string err;
+    {
+        const ResponsesRequest r = responses(R"j({"input":"hi","reasoning":{"effort":"xhigh"}})j", &ok, &err);
+        check(ok && r.turn.think && r.turn.reasoning_effort == "xhigh",
+              "reasoning.effort is forwarded verbatim and turns thinking on: " + err);
+        const ResponsesRequest off = responses(R"j({"input":"hi","reasoning":{"effort":"none"}})j", &ok, &err, true);
+        check(ok && !off.turn.think && off.turn.reasoning_effort == "none", "reasoning.effort none turns thinking off");
+    }
     {
         // What Codex sends: developer messages first, built-in tools beside the functions, store off.
         const ResponsesRequest r = responses(R"j({"model":"m","stream":true,"store":false,"instructions":"Be precise.",

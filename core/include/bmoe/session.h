@@ -206,6 +206,16 @@ struct GenerateRequest {
     // Unset: what the chat template supports, as llama-server decides it. It shapes the tool grammar
     // and the parser, not the rendered prompt.
     std::optional<bool> parallel_tool_calls{};
+    // Passed to the chat template as `reasoning_effort` (RunConfig::reasoning_effort); empty passes
+    // nothing. `think` stays the switch: a level is passed only to a turn that thinks, and a value
+    // that means off (reasoning_effort_off) only to one that does not, and then only when the
+    // template lists it among its own levels, as llama-server does. A value the template is known
+    // to raise on is refused with the levels it takes. A front-end resolves `think` from the value
+    // with think_with_effort.
+    std::string reasoning_effort{};
+    // Most tokens the reasoning span may take before the engine closes it with the template's own
+    // close (RunConfig::reasoning_budget). -1: no limit; 0: closed as soon as it opens.
+    int reasoning_budget = RunConfig::reasoning_budget_unlimited;
 };
 
 // Teacher-forced quality measurement. The text is fixed, so every cell scores the SAME token

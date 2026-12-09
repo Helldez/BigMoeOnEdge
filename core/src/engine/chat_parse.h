@@ -80,4 +80,35 @@ private:
     std::string span_;                    // the reasoning so far, searched for its close
 };
 
+// llama.cpp's reasoning-budget sampler (common/reasoning-budget.h), held over a turn the way its own
+// sampler holds it (common_sampler_init): once the reasoning span the template declares has taken
+// `budget` tokens, the span's close is forced token by token and the model answers from there. The
+// open and close are the template's own (`thinking_start_tag`, `thinking_end_tags`), as llama-server
+// takes them, so no model's markers are spelled here. A turn the generation prompt opens inside the
+// span starts counting at its first token.
+class ReasoningBudget {
+public:
+    ReasoningBudget() = default;
+    ReasoningBudget(const ReasoningBudget &) = delete;
+    ReasoningBudget & operator=(const ReasoningBudget &) = delete;
+    ~ReasoningBudget();
+
+    // Arms a budget of `budget` tokens, or leaves it off: a negative budget, no vocabulary, or a
+    // template that declares no span to close.
+    void init(const common_chat_params & cp, const llama_vocab * vocab, int budget);
+    bool active() const { return smpl_ != nullptr; }
+
+    // Whether `tok` may come next: every token but the one being forced is refused while the close is
+    // forced, and every token is allowed otherwise.
+    bool allows(llama_token tok) const;
+    // The token the budget forces next, or LLAMA_TOKEN_NULL when it forces none.
+    llama_token forced() const;
+    // Advances the budget past `tok`, sampled or accepted from a draft.
+    void accept(llama_token tok);
+
+private:
+    llama_sampler * smpl_ = nullptr;
+    int n_vocab_ = 0;
+};
+
 } // namespace bmoe::detail

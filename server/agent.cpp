@@ -536,8 +536,13 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
         }
     }
     req.tools = tools_for(conv, remote);
-    req.n_predict = settings().n_predict;
+    const RunConfig cfg = settings();
+    req.n_predict = cfg.n_predict;
     req.think = think;
+    // The person's reasoning settings, as for every other round: the level goes to the template and
+    // the budget bounds each round's reasoning.
+    req.reasoning_effort = cfg.reasoning_effort;
+    req.reasoning_budget = cfg.reasoning_budget;
     return req;
 }
 
@@ -1089,7 +1094,13 @@ Refusal Agent::start(const std::string & conversation,
     run->auto_deny = auto_deny;
     // Settled when the message is sent, as the person's setting stood then: a run's rounds all
     // think alike, whatever changes while it runs.
-    run->think = think.value_or(settings().think);
+    // The effort setting decides the switch as it does for an API request (think_with_effort).
+    if (think) {
+        run->think = *think;
+    } else {
+        const RunConfig cfg = settings();
+        run->think = think_with_effort(cfg.think, cfg.reasoning_effort);
+    }
     run->root = conversation;
     run->task = task_id;
     std::vector<std::thread> reap;
