@@ -69,16 +69,12 @@ design previews with example figures. Measured speeds are under <a href="#perfor
 
 ## What it does
 
-A MoE model reads only a few experts for each token, so most of the file can stay on flash. The answer
-is the same as with the whole model in memory: the tests compare the two byte for byte.
+You can load any MoE GGUF that llama.cpp loads, in any quantization; the engine has no code per model.
+Its answers match the model held whole in memory, and the tests compare the two byte for byte.
 
-`--auto` measures the machine and the model, then picks the cache sizes, the threads and which device
-does what. The **Machine** screen shows each choice and the reason for it.
-
-It loads any MoE GGUF that llama.cpp loads, in any quantization, with no per-model code, on CPU, Metal,
-CUDA, HIP, Vulkan, OpenCL or the Hexagon NPU. It comes with desktop and phone apps, a server that
-speaks the OpenAI and Anthropic APIs, and an agent of its own; give it a model's projector file and it
-reads images too.
+You run it as a desktop or phone app, or as `bmoe-server`, which speaks the OpenAI and Anthropic APIs
+so coding agents can connect to it. The app also has an agent of its own, and it reads images when you
+add the model's projector file.
 
 ## Platforms
 
@@ -182,11 +178,12 @@ chat templates work unchanged, and which tensors are experts is read from the fi
 
 ## The planner
 
-The planner reads the model's header and measures the machine: memory, storage speed, each CPU, GPU and
-NPU. It decides where each weight lives, which device reads the prompt and which writes the answer, and
-the cache sizes and threads; the first answer is measured and what is faster is kept for the next load.
-Its rules name no device or platform, so a phone and a desktop get different plans from the same code,
-and values you set yourself are kept ([hardware-planning.md](docs/hardware-planning.md)).
+With `--auto` the planner reads the model's header and measures the machine: memory, storage speed,
+each CPU, GPU and NPU. From those it decides where each weight lives, which device reads the prompt and
+which writes the answer, the cache sizes and the threads. It times the first answer and keeps what ran
+faster for the next load. Its rules name no device or platform, so a phone and a desktop get different
+plans from the same code, and it keeps any value you set yourself. The **Machine** screen shows each
+choice and the reason for it ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## Performance
 

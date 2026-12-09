@@ -71,16 +71,13 @@ anteprime di design con cifre di esempio. Le velocità misurate sono in <a href=
 
 ## Cosa fa
 
-Un modello MoE legge solo pochi esperti per token, quindi la maggior parte del file può restare sulla flash.
-La risposta è la stessa che con l'intero modello in memoria: i test confrontano i due byte per byte.
+Carichi qualsiasi GGUF MoE che llama.cpp sa aprire, in qualsiasi quantizzazione; il motore non ha
+codice specifico per modello. Le risposte sono identiche a quelle del modello tenuto intero in memoria:
+i test le confrontano byte per byte.
 
-`--auto` misura la macchina e il modello, poi sceglie la dimensione delle cache, i thread e quale dispositivo
-fa cosa. La schermata **Machine** mostra ogni scelta e il motivo.
-
-Carica qualsiasi GGUF MoE che llama.cpp carichi, in qualsiasi quantizzazione, senza codice per modello, su
-CPU, Metal, CUDA, HIP, Vulkan, OpenCL o la Hexagon NPU. Include app desktop e per telefono, un server che
-parla le API di OpenAI e Anthropic e un agente tutto suo; se gli dai il file proiettore di un modello, legge
-anche le immagini.
+Lo usi come app desktop o per telefono, oppure come `bmoe-server`, che parla le API di OpenAI e
+Anthropic, così gli agenti di programmazione possono collegarsi. L'app ha anche un suo agente e legge le
+immagini se aggiungi il file proiettore del modello.
 
 ## Piattaforme
 
@@ -185,12 +182,12 @@ viene letto dal file ([which-models-stream.md](docs/which-models-stream.md),
 
 ## Il planner
 
-Il planner legge l'header del modello e misura la macchina: memoria, velocità dello storage, ogni CPU, GPU
-e NPU. Decide dove vive ogni peso, quale dispositivo legge il prompt e quale scrive la risposta, e le
-dimensioni delle cache e i thread; la prima risposta viene misurata e ciò che è più veloce resta per il
+Con `--auto` il planner legge l'header del modello e misura la macchina: memoria, velocità dello storage, ogni CPU, GPU
+e NPU. Da questi dati decide dove vive ogni peso, quale dispositivo legge il prompt e quale scrive la risposta, le
+dimensioni delle cache e i thread. Misura il tempo della prima risposta e conserva ciò che è stato più veloce per il
 prossimo caricamento. Le sue regole non nominano alcun dispositivo o piattaforma, quindi un telefono e un
-desktop ricevono piani diversi dallo stesso codice, e i valori che imposti tu vengono mantenuti
-([hardware-planning.md](docs/hardware-planning.md)).
+desktop ricevono piani diversi dallo stesso codice, e mantiene i valori che imposti tu. La schermata **Machine** mostra
+ogni scelta e il motivo ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## Prestazioni
 

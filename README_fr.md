@@ -71,16 +71,12 @@ des aperçus de conception avec des chiffres d'exemple. Les vitesses mesurées s
 
 ## Ce qu'il fait
 
-Un modèle MoE ne lit que quelques experts par token, donc l'essentiel du fichier peut rester sur la flash. La
-réponse est la même qu'avec le modèle entier en mémoire : les tests comparent les deux octet par octet.
+Vous pouvez charger tout GGUF MoE que llama.cpp charge, dans n'importe quelle quantification ; le moteur n'a pas de code par modèle.
+Ses réponses sont identiques à celles du modèle entier en mémoire, et les tests comparent les deux octet par octet.
 
-`--auto` mesure la machine et le modèle, puis choisit la taille des caches, les threads et quel appareil fait
-quoi. L'écran **Machine** montre chaque choix et sa raison.
-
-Il charge tout GGUF MoE que llama.cpp charge, dans n'importe quelle quantification, sans code par modèle, sur
-CPU, Metal, CUDA, HIP, Vulkan, OpenCL ou le NPU Hexagon. Il est livré avec des applications de bureau et pour
-téléphone, un serveur qui parle les API d'OpenAI et d'Anthropic, et un agent à lui ; avec le fichier de
-projecteur d'un modèle, il lit aussi les images.
+Vous l'utilisez comme application de bureau ou pour téléphone, ou comme `bmoe-server`, qui parle les API d'OpenAI et d'Anthropic
+pour que les agents de programmation puissent s'y connecter. L'application a aussi un agent à elle, et elle lit les images
+quand vous ajoutez le fichier de projecteur du modèle.
 
 ## Plateformes
 
@@ -186,12 +182,12 @@ experts sont identifiés depuis le fichier
 
 ## Le planificateur
 
-Le planificateur lit l'en-tête du modèle et mesure la machine : mémoire, vitesse du stockage, chaque CPU,
-GPU et NPU. Il décide où vit chaque poids, quel appareil lit le prompt et lequel écrit la réponse, ainsi que
-la taille des caches et les threads ; la première réponse est mesurée et ce qui est plus rapide est gardé
-pour le prochain chargement. Ses règles ne nomment aucun appareil ni aucune plateforme, donc un téléphone et
-un ordinateur de bureau reçoivent des plans différents du même code, et les valeurs que vous fixez vous-même
-sont conservées ([hardware-planning.md](docs/hardware-planning.md)).
+Avec `--auto`, le planificateur lit l'en-tête du modèle et mesure la machine : mémoire, vitesse du stockage, chaque CPU,
+GPU et NPU. Il en déduit où vit chaque poids, quel appareil lit le prompt et lequel écrit la réponse, la taille des caches
+et les threads. Il chronomètre la première réponse et garde ce qui a été plus rapide pour le prochain chargement.
+Ses règles ne nomment aucun appareil ni aucune plateforme, donc un téléphone et un ordinateur de bureau reçoivent des plans
+différents du même code, et il conserve toute valeur que vous fixez vous-même. L'écran **Machine** montre chaque choix
+et sa raison ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## Performances
 

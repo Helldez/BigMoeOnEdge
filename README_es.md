@@ -70,16 +70,12 @@ vistas de diseño con cifras de ejemplo. Las velocidades medidas están en <a hr
 
 ## Qué hace
 
-Un modelo MoE lee solo unos pocos expertos por token, así que la mayor parte del archivo puede quedarse en
-la flash. La respuesta es la misma que con el modelo entero en memoria: los tests comparan ambas byte a byte.
+Puedes cargar cualquier GGUF MoE que cargue llama.cpp, en cualquier cuantización; el motor no tiene código por modelo.
+Sus respuestas coinciden con las del modelo entero en memoria, y los tests comparan ambas byte a byte.
 
-`--auto` mide la máquina y el modelo y elige el tamaño de las cachés, los hilos y qué dispositivo hace qué.
-La pantalla **Machine** muestra cada decisión y su motivo.
-
-Carga cualquier GGUF MoE que cargue llama.cpp, en cualquier cuantización, sin código por modelo, en CPU,
-Metal, CUDA, HIP, Vulkan, OpenCL o la Hexagon NPU. Incluye apps de escritorio y de teléfono, un servidor que
-habla las API de OpenAI y Anthropic, y un agente propio; si le das el archivo de proyector de un modelo,
-también lee imágenes.
+Lo usas como app de escritorio o de teléfono, o como `bmoe-server`, que habla las API de OpenAI y Anthropic para que
+los agentes de programación puedan conectarse. La app también tiene un agente propio, y lee imágenes cuando añades
+el archivo de proyector del modelo.
 
 ## Plataformas
 
@@ -183,12 +179,12 @@ tokenizadores y plantillas de chat funcionan sin cambios, y qué tensores son ex
 
 ## El planificador
 
-El planificador lee la cabecera del modelo y mide la máquina: memoria, velocidad del almacenamiento, cada
-CPU, GPU y NPU. Decide dónde vive cada peso, qué dispositivo lee el prompt y cuál escribe la respuesta, y
-el tamaño de las cachés y los hilos; se mide la primera respuesta y lo más rápido se guarda para la próxima carga.
+Con `--auto`, el planificador lee la cabecera del modelo y mide la máquina: memoria, velocidad del almacenamiento, cada
+CPU, GPU y NPU. A partir de ahí decide dónde vive cada peso, qué dispositivo lee el prompt y cuál escribe la respuesta,
+el tamaño de las cachés y los hilos. Mide el tiempo de la primera respuesta y guarda lo que fue más rápido para la próxima carga.
 Sus reglas no nombran ningún dispositivo ni plataforma, así que un teléfono y un equipo de escritorio reciben
-planes distintos del mismo código, y los valores que fijas tú se respetan
-([hardware-planning.md](docs/hardware-planning.md)).
+planes distintos del mismo código, y respeta cualquier valor que fijes tú. La pantalla **Machine** muestra cada
+decisión y su motivo ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## Rendimiento
 
