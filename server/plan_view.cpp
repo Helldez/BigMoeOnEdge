@@ -21,8 +21,11 @@ std::string sentence_case(std::string s) {
 // What a plan says at a glance. Built from the regime and the allocation alone, so it reads the
 // same on every machine.
 std::string summary_sentence(const Plan & plan) {
-    if (plan.streaming_declined)
-        return plan.decline_reason.empty() ? "Streaming declined." : "Streaming declined: " + plan.decline_reason;
+    // A plan that declines streaming says what the run is, in the regime's words: the decline's reason is
+    // the planner's, kept in decline_reason and the decisions for whoever asks how it was worked out.
+    if (plan.streaming_declined && plan.regime != Regime::Fits && plan.regime != Regime::NotMoe)
+        return plan.decline_reason.empty() ? "Nothing streams from flash."
+                                           : "Nothing streams from flash: " + plan.decline_reason + ".";
     switch (plan.regime) {
     case Regime::ExpertsStream:
         return plan.allocation.cache_bytes == 0
@@ -146,13 +149,18 @@ json devices_json(const HardwareProfile & hw, const Plan & plan) {
             status = "unusable";
             why = d.unusable_reason.empty() ? "Its probe did not come back, so nothing uses it." : d.unusable_reason;
         } else {
-            if (has_layers(plan, d)) uses.push_back("layers");
+            // A card's layers are computed where they are held, on every token as on a prompt: the
+            // token lane names it (lanes_json), and so does its badge.
+            const bool layers = has_layers(plan, d);
+            if (layers) uses.push_back("layers");
             if (runs_prompt(d.name)) uses.push_back("prompt");
+            if (layers) uses.push_back("tokens");
             if (!uses.empty()) {
-                why = d.name == armed       ? "Faster than the host on a prompt, with the same results."
-                      : runs_prompt(d.name) ? "Holds layers in memory of its own, and computes a prompt's wide "
-                                              "matmuls, the host's weights copied over for the pass."
-                                            : "Holds layers in memory of its own.";
+                why = d.name == armed && !layers ? "Faster than the host on a prompt, with the same results."
+                      : runs_prompt(d.name)      ? "Holds layers in memory of its own and computes them for every "
+                                                   "token, and computes a prompt's wide matmuls, the host's weights "
+                                                   "copied over for the pass."
+                                            : "Holds layers in memory of its own and computes them for every token.";
             } else if (d.identity_ok == Tri::No || d.wide_identity_ok == Tri::No) {
                 status = "refused";
                 why = "Its results did not match the host's, so it is never used.";

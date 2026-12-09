@@ -138,8 +138,8 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
     // A pasted link the app downloads by itself has no catalog entry: its transfer is shown on its own.
     val catalogNames = models?.catalog.orEmpty().flatMap { it.fileNames() }.toSet()
     val strays = progress.filterKeys { it !in catalogNames }
-    // Nothing here and nothing coming: the screen is the three steps to a first model.
-    val empty = models != null && yours.isEmpty() && companions.isEmpty() && strays.isEmpty()
+    // Nothing here, nothing coming and nothing loaded from elsewhere: the screen is the three steps to a first model.
+    val empty = models != null && yours.isEmpty() && companions.isEmpty() && strays.isEmpty() && loadedPath == null
     val canLoad = engine.serverUp && !engine.loading
 
     // "For this phone": the catalog, then what the server found at its sources (asked again on its

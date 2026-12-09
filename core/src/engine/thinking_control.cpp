@@ -149,14 +149,30 @@ bool listed(const std::vector<std::string> & list, const std::string & v) {
 
 } // namespace
 
-std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps) {
-    // Only a level that would be passed can be refused: an off value is dropped where it is not listed.
-    if (effort.empty() || !think || reasoning_effort_off(effort) || !listed(caps.rejected, effort)) return {};
+namespace {
+
+std::string effort_message(const std::string & effort, const EffortLevels & caps) {
     std::string all;
     for (const std::string & l : caps.levels)
         all += (all.empty() ? "" : ", ") + l;
     return "reasoning effort \"" + effort + "\" is not one this model's chat template takes" +
            (all.empty() ? std::string() : " (it takes " + all + ")");
+}
+
+} // namespace
+
+std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps) {
+    // Only a level that would be passed can be refused: an off value is dropped where it is not listed.
+    if (effort.empty() || !think || reasoning_effort_off(effort) || !listed(caps.rejected, effort)) return {};
+    return effort_message(effort, caps);
+}
+
+std::string effort_raised(const std::string & effort, bool think, const EffortLevels & caps) {
+    // The analyzer tries a fixed set of levels, so a name outside it is passed untried; when the
+    // template then raises and the level is not one it renders, the level is what it refused.
+    if (effort.empty() || !think || reasoning_effort_off(effort) || caps.levels.empty() || listed(caps.levels, effort))
+        return {};
+    return effort_message(effort, caps);
 }
 
 bool build_turn_inputs(common_chat_templates_inputs & inputs,
