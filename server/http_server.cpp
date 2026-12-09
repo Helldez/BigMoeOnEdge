@@ -82,6 +82,11 @@ namespace {
 
 constexpr const char * kDefaultHfEndpoint = "https://huggingface.co";
 constexpr int kHfSearchLimit = 20; // repositories a search answers with: a screen's worth
+// Lone files of a listing read for their split keys when a set of it is missing a shard (hf_repo.h):
+// one small request each, so a bound, past what a repository puts beside its models.
+constexpr size_t kHfStandInReads = 16;
+// Ways one set may be completed, each listed as a model of its own: a choice of a few, not a matrix.
+constexpr size_t kHfStandInWays = 8;
 
 // The server's workers. A request holds one for its whole life: an event stream for as long as a UI
 // is open, a chat turn while it runs and while it waits its place in line. Those are bounded
@@ -1071,6 +1076,11 @@ bool list_hf_models(App & app, httplib::Response & res, const HfRequest & r, std
         send_error(res, 404, r.ref.repo + ": " + err, "not_found");
         return false;
     }
+    const std::vector<HfFile> candidates = hf_stand_in_candidates(models, kHfStandInReads);
+    if (!candidates.empty())
+        complete_split_sets(
+            models, read_split_parts(*app.net, app.opt.hf_endpoint, r.ref, candidates, r.token, app.scratch_dir),
+            kHfStandInWays);
     return true;
 }
 

@@ -45,6 +45,9 @@ GgufHeaderFacts probe_gguf_header(const char * model_path) {
     h.n_vocab = info.n_vocab;
     h.vocab_hash = info.vocab_hash;
     h.name = info.name;
+    h.split_no = info.split_no;
+    h.split_count = info.split_count;
+    h.split_tensors = info.split_tensors;
     return h;
 }
 
