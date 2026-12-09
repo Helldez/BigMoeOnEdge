@@ -424,6 +424,26 @@ std::string snippet_text(const json & c, const ConnectFacts & f) {
     return fill_template(out, f, false);
 }
 
+// The command that starts the agent on this server: the catalog's, filled in. {{file}} is the first
+// file Connect writes for it, as a path on this computer: an agent that reads a settings file of
+// its own is started with it, and the person's own settings stay its default.
+std::string start_text(const json & c, const ConnectFacts & f) {
+    std::string text = fill_template(c.value("start", ""), f, false);
+    if (text.find("{{file}}") != std::string::npos) {
+        std::string path;
+        const json files = c.value("files", json::array());
+        if (!files.empty() && files[0].is_object()) {
+            const std::string windows = files[0].value("path_windows", "");
+            const std::string raw = f.windows && !windows.empty() ? windows : files[0].value("path", "");
+            // From another device there is no home here to expand: the path reads as the catalog's.
+            path = f.home.empty() ? raw : expand_home(raw, f.home);
+        }
+        if (path.find(' ') != std::string::npos) path = '"' + path + '"';
+        replace_all(text, "{{file}}", path);
+    }
+    return text;
+}
+
 Connections::Connections(json catalog, std::string record_file)
     : catalog_(std::move(catalog)), record_file_(std::move(record_file)) {}
 
@@ -466,7 +486,7 @@ json Connections::list(const ConnectFacts & facts, bool local) const {
                      {"about", c.value("about", "")},
                      {"how", fill_template(c.value("how", ""), facts, false)},
                      {"snippet", snippet_text(c, facts)},
-                     {"start", c.value("start", "")},
+                     {"start", start_text(c, facts)},
                      {"install", c.value("install", "")},
                      {"writable", false},
                      {"installed", nullptr},

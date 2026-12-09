@@ -6,7 +6,7 @@
       "id": "claude-code",
       "name": "Claude Code",
       "about": "Anthropic's coding agent, in the terminal.",
-      "start": "claude",
+      "start": "claude --settings {{file}}",
       "install": "https://code.claude.com/docs/en/setup",
       "find": [
         "~/.claude",
@@ -37,7 +37,7 @@
       ],
       "files": [
         {
-          "path": "~/.claude/settings.json",
+          "path": "~/.claude/bmoe.json",
           "format": "json",
           "set": [
             {
@@ -100,7 +100,7 @@
           ]
         }
       ],
-      "how": "Claude Code speaks the Anthropic Messages API, which this server serves. Set these in the shell you start it from.",
+      "how": "Claude Code speaks the Anthropic Messages API, which this server serves. Connect writes this server's settings to a file of their own, ~/.claude/bmoe.json, and only a session started with them uses it: every other Claude Code session keeps its own settings. To set it up by hand, set these in the shell you start it from.",
       "snippet": "export ANTHROPIC_BASE_URL={{origin}}\nexport ANTHROPIC_AUTH_TOKEN={{api_key}}\nexport ANTHROPIC_MODEL={{model}}\nexport ANTHROPIC_DEFAULT_HAIKU_MODEL={{model}}\nexport CLAUDE_CODE_SUBAGENT_MODEL={{model}}\nexport CLAUDE_CODE_MAX_CONTEXT_TOKENS={{context}}\nclaude",
       "acp": {
         "command": [
@@ -117,7 +117,7 @@
       "id": "codex",
       "name": "Codex CLI",
       "about": "OpenAI's coding agent, in the terminal.",
-      "start": "codex",
+      "start": "codex -p bmoe",
       "install": "https://developers.openai.com/codex/cli",
       "key_ref": "BMOE_API_KEY",
       "find": [
@@ -128,7 +128,7 @@
       ],
       "files": [
         {
-          "path": "~/.codex/config.toml",
+          "path": "~/.codex/bmoe.config.toml",
           "format": "toml",
           "set": [
             {
@@ -164,8 +164,8 @@
           ]
         }
       ],
-      "how": "Codex CLI speaks the OpenAI Responses API. Add this to ~/.codex/config.toml (the top-level keys before any table).",
-      "snippet": "model_provider = \"bmoe\"\nmodel = \"{{model}}\"\nmodel_context_window = {{context}}\n\n[model_providers.bmoe]\nname = \"BigMoeOnEdge\"\nbase_url = \"{{base_url}}\"\nwire_api = \"responses\"\nenv_key = \"{{api_key_ref}}\"\n",
+      "how": "Codex CLI speaks the OpenAI Responses API. Connect writes a profile of its own, ~/.codex/bmoe.config.toml, that codex -p bmoe layers on your config: codex alone keeps its own model.",
+      "snippet": "# ~/.codex/bmoe.config.toml, then start with: codex -p bmoe\nmodel_provider = \"bmoe\"\nmodel = \"{{model}}\"\nmodel_context_window = {{context}}\n\n[model_providers.bmoe]\nname = \"BigMoeOnEdge\"\nbase_url = \"{{base_url}}\"\nwire_api = \"responses\"\nenv_key = \"{{api_key_ref}}\"\n",
       "acp": {
         "command": [
           "npx",
@@ -181,7 +181,7 @@
       "id": "opencode",
       "name": "OpenCode",
       "about": "An open-source coding agent, in the terminal.",
-      "start": "opencode",
+      "start": "opencode --model bmoe/local",
       "install": "https://opencode.ai/docs/",
       "key_ref": "{env:BMOE_API_KEY}",
       "find": [
@@ -208,7 +208,7 @@
                   "apiKey": "{{api_key}}"
                 },
                 "models": {
-                  "{{model}}": {
+                  "local": {
                     "name": "{{model}}",
                     "limit": {
                       "context": "{{context}}",
@@ -217,18 +217,12 @@
                   }
                 }
               }
-            },
-            {
-              "key": [
-                "model"
-              ],
-              "value": "bmoe/{{model}}"
             }
           ]
         }
       ],
-      "how": "Adds this server as an OpenAI-compatible provider in OpenCode's global config, ~/.config/opencode/opencode.json.",
-      "snippet": "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"model\": \"bmoe/{{model}}\",\n  \"provider\": {\n    \"bmoe\": {\n      \"npm\": \"@ai-sdk/openai-compatible\",\n      \"name\": \"BigMoeOnEdge\",\n      \"options\": { \"baseURL\": \"{{base_url}}\", \"apiKey\": \"{{api_key}}\" },\n      \"models\": { \"{{model}}\": { \"name\": \"{{model}}\", \"limit\": { \"context\": {{context}}, \"output\": {{max_output}} } } }\n    }\n  }\n}\n",
+      "how": "Adds this server as an OpenAI-compatible provider in OpenCode's global config, ~/.config/opencode/opencode.json, without changing its default model: start it with this server's model, or pick BigMoeOnEdge in its model list.",
+      "snippet": "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"provider\": {\n    \"bmoe\": {\n      \"npm\": \"@ai-sdk/openai-compatible\",\n      \"name\": \"BigMoeOnEdge\",\n      \"options\": { \"baseURL\": \"{{base_url}}\", \"apiKey\": \"{{api_key}}\" },\n      \"models\": { \"local\": { \"name\": \"{{model}}\", \"limit\": { \"context\": {{context}}, \"output\": {{max_output}} } } }\n    }\n  }\n}\n",
       "acp": {
         "command": [
           "opencode",
@@ -243,7 +237,7 @@
       "id": "pi",
       "name": "Pi",
       "about": "A minimal coding agent, in the terminal.",
-      "start": "pi",
+      "start": "pi --model bmoe/local",
       "install": "https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent",
       "key_ref": "$BMOE_API_KEY",
       "find": [
@@ -269,7 +263,7 @@
                 "apiKey": "{{api_key}}",
                 "models": [
                   {
-                    "id": "{{model}}",
+                    "id": "local",
                     "name": "{{model}}",
                     "reasoning": "{{reasoning}}",
                     "input": "{{input}}",
@@ -286,28 +280,10 @@
               }
             }
           ]
-        },
-        {
-          "path": "~/.pi/agent/settings.json",
-          "format": "json",
-          "set": [
-            {
-              "key": [
-                "defaultProvider"
-              ],
-              "value": "bmoe"
-            },
-            {
-              "key": [
-                "defaultModel"
-              ],
-              "value": "{{model}}"
-            }
-          ]
         }
       ],
-      "how": "Adds this server as a provider in ~/.pi/agent/models.json and makes it Pi's default in ~/.pi/agent/settings.json.",
-      "snippet": "// ~/.pi/agent/models.json\n{\n  \"providers\": {\n    \"bmoe\": {\n      \"baseUrl\": \"{{base_url}}\",\n      \"api\": \"openai-completions\",\n      \"apiKey\": \"{{api_key}}\",\n      \"models\": [{ \"id\": \"{{model}}\", \"contextWindow\": {{context}}, \"maxTokens\": {{max_output}} }]\n    }\n  }\n}\n// ~/.pi/agent/settings.json\n{ \"defaultProvider\": \"bmoe\", \"defaultModel\": \"{{model}}\" }\n",
+      "how": "Adds this server as a provider in ~/.pi/agent/models.json, without changing Pi's default: start it with this server's model.",
+      "snippet": "// ~/.pi/agent/models.json\n{\n  \"providers\": {\n    \"bmoe\": {\n      \"baseUrl\": \"{{base_url}}\",\n      \"api\": \"openai-completions\",\n      \"apiKey\": \"{{api_key}}\",\n      \"models\": [{ \"id\": \"local\", \"name\": \"{{model}}\", \"contextWindow\": {{context}}, \"maxTokens\": {{max_output}} }]\n    }\n  }\n}\n",
       "acp": {
         "command": [
           "npx",
@@ -324,7 +300,7 @@
       "id": "oh-my-pi",
       "name": "Oh My Pi",
       "about": "A coding agent built on Pi, in the terminal.",
-      "start": "omp",
+      "start": "omp --model bmoe/local",
       "install": "https://github.com/can1357/oh-my-pi",
       "key_ref": "BMOE_API_KEY",
       "find": [
@@ -350,7 +326,7 @@
                 "apiKey": "{{api_key_ref}}",
                 "models": [
                   {
-                    "id": "{{model}}",
+                    "id": "local",
                     "name": "{{model}}",
                     "reasoning": "{{reasoning}}",
                     "input": "{{input}}",
@@ -367,29 +343,16 @@
               }
             }
           ]
-        },
-        {
-          "path": "~/.omp/agent/config.yml",
-          "format": "yaml",
-          "set": [
-            {
-              "key": [
-                "modelRoles",
-                "default"
-              ],
-              "value": "bmoe/{{model}}"
-            }
-          ]
         }
       ],
-      "how": "Adds this server as a provider in ~/.omp/agent/models.yml and makes it the default model in ~/.omp/agent/config.yml.",
-      "snippet": "# ~/.omp/agent/models.yml\nproviders:\n  bmoe:\n    baseUrl: {{base_url}}\n    api: openai-completions\n    auth: {{auth_none}}\n    apiKey: {{api_key_ref}}\n    models:\n      - id: {{model}}\n        contextWindow: {{context}}\n        maxTokens: {{max_output}}\n# ~/.omp/agent/config.yml\nmodelRoles:\n  default: bmoe/{{model}}\n"
+      "how": "Adds this server as a provider in ~/.omp/agent/models.yml, without changing the default model: start it with this server's model.",
+      "snippet": "# ~/.omp/agent/models.yml\nproviders:\n  bmoe:\n    baseUrl: {{base_url}}\n    api: openai-completions\n    auth: {{auth_none}}\n    apiKey: {{api_key_ref}}\n    models:\n      - id: local\n        name: {{model}}\n        contextWindow: {{context}}\n        maxTokens: {{max_output}}\n"
     },
     {
       "id": "cline",
       "name": "Cline",
       "about": "Cline's coding agent, in the terminal.",
-      "start": "cline",
+      "start": "cline -P bmoe -m local",
       "install": "https://docs.cline.bot/cline-cli/overview",
       "find": [
         "~/.cline"
@@ -417,12 +380,12 @@
                 "provider": {
                   "name": "BigMoeOnEdge",
                   "baseUrl": "{{base_url}}",
-                  "defaultModelId": "{{model}}",
+                  "defaultModelId": "local",
                   "protocol": "openai-chat"
                 },
                 "models": {
-                  "{{model}}": {
-                    "id": "{{model}}",
+                  "local": {
+                    "id": "local",
                     "name": "{{model}}",
                     "contextWindow": "{{context}}",
                     "maxTokens": "{{max_output}}",
@@ -452,31 +415,25 @@
               "value": {
                 "settings": {
                   "provider": "bmoe",
-                  "model": "{{model}}",
+                  "model": "local",
                   "baseUrl": "{{base_url}}",
                   "apiKey": "{{api_key}}"
                 },
                 "updatedAt": "{{connected_at}}",
                 "tokenSource": "manual"
               }
-            },
-            {
-              "key": [
-                "lastUsedProvider"
-              ],
-              "value": "bmoe"
             }
           ]
         }
       ],
-      "how": "Cline reads an OpenAI-compatible provider: add this server with its CLI.",
+      "how": "Cline reads an OpenAI-compatible provider. Connect adds this server to Cline's providers without making it the one Cline uses last: start it with this server's model.",
       "snippet": "cline auth -p openai-compatible -k {{api_key}} -m {{model}} -b {{base_url}}\n"
     },
     {
       "id": "hermes",
       "name": "Hermes Agent",
       "about": "Nous Research's agent, in the terminal.",
-      "start": "hermes",
+      "start": "hermes chat --provider custom --base-url {{base_url}} --model local",
       "install": "https://github.com/NousResearch/hermes-agent",
       "key_ref": "BMOE_API_KEY",
       "find": [
@@ -502,39 +459,25 @@
                 "api": "{{base_url}}",
                 "key_env": "{{api_key_ref}}",
                 "transport": "chat_completions",
-                "default_model": "{{model}}",
+                "default_model": "local",
                 "models": {
-                  "{{model}}": {
+                  "local": {
                     "context_length": "{{context}}"
                   }
                 }
               }
-            },
-            {
-              "key": [
-                "model",
-                "provider"
-              ],
-              "value": "custom:bmoe"
-            },
-            {
-              "key": [
-                "model",
-                "default"
-              ],
-              "value": "{{model}}"
             }
           ]
         }
       ],
-      "how": "Adds this server as a named provider in ~/.hermes/config.yaml and makes it the default model.",
-      "snippet": "providers:\n  bmoe:\n    name: BigMoeOnEdge\n    api: {{base_url}}\n    key_env: {{api_key_ref}}\n    transport: chat_completions\n    default_model: {{model}}\n    models:\n      {{model}}:\n        context_length: {{context}}\nmodel:\n  provider: custom:bmoe\n  default: {{model}}\n"
+      "how": "Adds this server as a named provider in ~/.hermes/config.yaml, without changing the default model: start a chat with this server's model, or switch to it in a session with /model custom:bmoe:local.",
+      "snippet": "providers:\n  bmoe:\n    name: BigMoeOnEdge\n    api: {{base_url}}\n    key_env: {{api_key_ref}}\n    transport: chat_completions\n    default_model: local\n    models:\n      local:\n        context_length: {{context}}\n"
     },
     {
       "id": "openclaw",
       "name": "OpenClaw",
       "about": "A personal agent that runs on your computer.",
-      "start": "openclaw",
+      "start": "openclaw --profile bmoe tui --local",
       "install": "https://github.com/openclaw/openclaw",
       "key_ref": "${BMOE_API_KEY}",
       "find": [
@@ -545,7 +488,7 @@
       ],
       "files": [
         {
-          "path": "~/.openclaw/openclaw.json",
+          "path": "~/.openclaw-bmoe/openclaw.json",
           "format": "json",
           "set": [
             {
@@ -561,7 +504,7 @@
                 "apiKey": "{{api_key_ref}}",
                 "models": [
                   {
-                    "id": "{{model}}",
+                    "id": "local",
                     "name": "{{model}}",
                     "reasoning": "{{reasoning}}",
                     "input": "{{input}}",
@@ -589,8 +532,8 @@
           ]
         }
       ],
-      "how": "Adds this server as a provider in ~/.openclaw/openclaw.json and makes it the default model.",
-      "snippet": "{\n  models: { providers: { bmoe: {\n    baseUrl: \"{{base_url}}\", api: \"openai-completions\",\n    auth: \"{{auth_none}}\",\n    apiKey: \"{{api_key_ref}}\",\n    models: [{ id: \"{{model}}\", name: \"{{model}}\", contextWindow: {{context}}, maxTokens: {{max_output}} }],\n  } } },\n  agents: { defaults: { model: { primary: \"bmoe/{{model}}\" } } },\n}\n"
+      "how": "Writes this server as the model of an OpenClaw profile of its own, ~/.openclaw-bmoe, so your own OpenClaw keeps its model: start it with that profile.",
+      "snippet": "// ~/.openclaw-bmoe/openclaw.json, then start with: openclaw --profile bmoe tui --local\n{\n  models: { providers: { bmoe: {\n    baseUrl: \"{{base_url}}\", api: \"openai-completions\",\n    auth: \"{{auth_none}}\",\n    apiKey: \"{{api_key_ref}}\",\n    models: [{ id: \"local\", name: \"{{model}}\", contextWindow: {{context}}, maxTokens: {{max_output}} }],\n  } } },\n  agents: { defaults: { model: { primary: \"bmoe/local\" } } },\n}\n"
     },
     {
       "id": "openai-sdk",

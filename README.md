@@ -196,8 +196,9 @@ env_key = "BMOE_API_KEY"   # export BMOE_API_KEY=local
 </details>
 
 The quickest way is one button: under **Server & apps**, press **Connect** on Claude Code, Codex CLI,
-OpenCode, Pi, Oh My Pi, Cline, Hermes Agent or OpenClaw. Only the settings that point the agent at
-this engine change, they follow the model you load, and **Disconnect** puts them back as they were.
+OpenCode, Pi, Oh My Pi, Cline, Hermes Agent or OpenClaw. Your other sessions of the agent keep their own model: it
+is started on this engine with the command the card shows, follows the model you load, and
+**Disconnect** puts its settings back as they were.
 On a server with no screen, `bmoe-server connect <agent>` does the same. Opened from another device,
 the page shows each agent's settings with this computer's address, to copy there
 ([docs/agent.md](docs/agent.md#connecting-other-apps)).

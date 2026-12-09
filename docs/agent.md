@@ -246,6 +246,16 @@ and YAML (block mappings). A file it cannot read is refused with the reason and 
 change to several files is all or none. The first Connect keeps a copy of each file it changes
 (`<file>.bmoe-backup-<UTC time>`).
 
+**Never the agent's default.** Connect adds this server beside what the agent already uses and
+never makes it the agent's default: the person's other sessions, on a cloud account or another
+server, keep their model. Where an agent reads a settings file of its own, Connect writes one
+(Claude Code's `~/.claude/bmoe.json`, read with `claude --settings`; a Codex profile,
+`~/.codex/bmoe.config.toml`, read with `codex -p bmoe`; an OpenClaw profile under `~/.openclaw-bmoe`);
+elsewhere it adds a provider, `bmoe`, and nothing that picks it. Each entry's `start` is the
+command that uses this server, shown on the page once connected: `{{file}}` in it is the first file
+Connect writes, as a path on this computer, and the model it names is `local`, a fixed id, since the
+server answers with whatever model it has loaded, so the command stays right across loads.
+
 **What Disconnect gives back.** What each key held before is kept in the server's own record,
 `<data>/connections.json`. Disconnect puts that back, removes what Connect added (the levels it
 made too, and a file it created) and leaves a key the person changed since as they set it: theirs,

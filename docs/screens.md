@@ -581,8 +581,10 @@ server can serve, with the exact settings for this server ([agent.md](agent.md#c
   (they follow each load) and whether other devices can reach the engine (on the desktop, a link
   to Serve on the network). Then one card per coding agent found on the computer, with its state
   (Not connected, Connected, Connected out of date, Connected changed by you) and one action:
-  **Connect**, or **Disconnect** (with **Update** when out of date). After Connect, the card says
-  the agent now uses this engine until disconnected, the command that starts it with Copy, and
+  **Connect**, or **Disconnect** (with **Update** when out of date). Connect never makes this
+  engine the agent's default: while connected, the card shows the command that starts the agent on
+  it, with Copy (`claude --settings ...`, `codex -p bmoe`, `pi --model bmoe/local`, ...), and the
+  person's other sessions of the agent keep their own model. After Connect, the card says so and
   where the copy of each changed file is kept; after Disconnect, that its settings are back and
   which ones it kept because the person changed them. A key note says where the engine's key is
   read from, never the key. Folded: **What Connect changes** (the files) and **Set it up by hand**

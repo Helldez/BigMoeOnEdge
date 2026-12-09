@@ -188,6 +188,12 @@
                 {/if}
               </div>
 
+              {#if c.state !== 'off' && c.start && o?.kind !== 'on'}
+                <!-- Connect never makes this engine the agent's default: this command is how it is used. -->
+                <p class="start small">{t('connect.done.start')} <code>{c.start}</code>
+                  <button type="button" class="small" onclick={() => copy(`${c.id}:start`, c.start)}><Icon name={copied === `${c.id}:start` ? 'check' : 'copy'} size={12} />{copied === `${c.id}:start` ? t('action.copied') : t('action.copy')}</button>
+                </p>
+              {/if}
               {#if c.key_env}<p class="small note"><Icon name="key" size={14} />{t('connect.key.env', { env: c.key_env, name: c.name })}</p>{/if}
               {#if c.needs_key}<p class="small note warn"><Icon name="key" size={14} />{t('connect.key.needs', { name: c.name })}</p>{/if}
 
@@ -413,6 +419,13 @@
   }
   .result .start {
     color: var(--text);
+  }
+  .start {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s2);
+    margin: var(--s2) 0 0;
   }
   .files {
     list-style: none;

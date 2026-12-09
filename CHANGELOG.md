@@ -195,6 +195,15 @@ Semantic Versioning.
 
 ### Fixed
 
+- **Connect no longer makes this engine every session's model.** It wrote the agent's default
+  settings: Claude Code's `~/.claude/settings.json`, Codex's top-level model, the default model of
+  OpenCode, Pi, Oh My Pi, Cline, Hermes and OpenClaw. So every session of the agent, the person's
+  cloud sessions too, went to this engine, and stopped answering when it stopped or the request did
+  not fit its context. Connect now adds this server beside what the agent uses and starts it on a
+  command of its own: `claude --settings ~/.claude/bmoe.json`, `codex -p bmoe`, `opencode --model
+  bmoe/local`, `pi --model bmoe/local`, `omp --model bmoe/local`, `cline -P bmoe -m local`,
+  `hermes chat --provider custom ...`, `openclaw --profile bmoe tui --local`, shown on the card while
+  connected ([agent.md](docs/agent.md#connecting-other-apps)).
 - **A task that could not do everything says so on Tasks.** A scheduled run whose steps were refused
   for want of an approval ended `done`, and the model's answer could claim the work anyway ("I've
   created note.txt"), so the list read as a success. It now ends `needs_approval` with how many
