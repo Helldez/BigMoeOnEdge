@@ -167,6 +167,8 @@ void probe_devices(HardwareProfile & h) {
 
             ComputeDevice d;
             d.name = props.name ? props.name : "";
+            const char * reg_name = ggml_backend_reg_name(reg);
+            d.backend = reg_name ? reg_name : "";
             d.description = props.description ? props.description : "";
             d.physical_id = props.device_id ? props.device_id : "";
             d.memory_free = props.memory_free;
@@ -430,8 +432,9 @@ void probe_device_memory(HardwareProfile & hw) {
         // is installed and what the system counts can hold all of them, and only in the whole
         // buffers the backend allocates, its largest of this device's type (detail::private_memory).
         ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
+        const uint64_t block = buft ? (uint64_t) ggml_backend_buft_get_max_size(buft) : 0;
+        d.buffer_max_bytes = block;
         if (d.reads_host_memory()) {
-            const uint64_t block = buft ? (uint64_t) ggml_backend_buft_get_max_size(buft) : 0;
             const detail::DeviceLocalMemory own =
                 detail::private_memory(native.local, hw.memory_installed, hw.memory_total, block);
             d.private_memory_total = own.total;

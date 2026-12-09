@@ -29,6 +29,14 @@ final class PlanTests: XCTestCase {
          "explain": "..."}
         """#
 
+    /// A measurement stopped on request is read as cancelled, never as a plan to draw.
+    func testAStoppedMeasurementIsCancelledNotAPlan() throws {
+        let stopped = PlanResult(try JSON(parsing: #"{"available":true,"cancelled":true,"declined":true,"decline_reason":"the measurement was stopped"}"#))
+        XCTAssertTrue(stopped.available && stopped.cancelled)
+        XCTAssertFalse(PlanResult(try JSON(parsing: #"{"available":true,"decisions":[]}"#)).cancelled)
+        XCTAssertEqual(StatusWords.stopped(.load), "The load was stopped. Load a model again from Models when you want one.")
+    }
+
     func testTheDocumentedPlanReadsWhole() throws {
         let p = PlanResult(try JSON(parsing: Self.sample))
         XCTAssertTrue(p.available)
@@ -123,5 +131,31 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(PlanProgress(try JSON(parsing: #"{"step":"model","index":1,"count":7}"#))?.label, "model")
         XCTAssertNil(PlanProgress(try JSON(parsing: #"{"step":"done"}"#)))
         XCTAssertNil(PlanProgress(try JSON(parsing: #"{}"#)))
+    }
+
+    func testTheMachinesPartsCarryTheirPicturesTheStorageRateAndTheModelsSize() throws {
+        let p = PlanResult(try JSON(parsing: #"""
+            {"available": true, "model_facts": {"file_bytes": 9234567890},
+             "host": {"memory_total": 12000000000, "storage_mibs": 3719.0,
+                      "memory_picture": {"src": "devices/memory.svg", "alt": "A memory module"},
+                      "storage_picture": {"src": "devices/storage.svg", "alt": "An M.2 drive"}},
+             "devices": [{"name": "HTP0", "description": "Hexagon", "kind": "card", "backend": "HTP", "status": "used",
+                          "picture": {"src": "devices/npu.svg", "alt": "A neural processing unit"}},
+                         {"name": "CPU", "kind": "cpu", "status": "unused"}]}
+            """#))
+        XCTAssertEqual(p.modelFileBytes, 9_234_567_890)
+        XCTAssertEqual(p.host?.memoryPicture?.name, "memory")
+        XCTAssertEqual(p.host?.storagePicture?.name, "storage")
+        XCTAssertEqual(p.figures.storageGbs ?? 0, 3.9, accuracy: 0.05)
+        XCTAssertEqual(p.devices[0].picture?.name, "npu")
+        XCTAssertEqual(p.devices[0].picture?.alt, "A neural processing unit")
+        XCTAssertEqual(p.devices[0].kind, "card")
+        XCTAssertNil(p.devices[1].picture)
+        // A server without the machine's facts: no rate, no pictures, no size.
+        let bare = PlanResult(try JSON(parsing: #"{"available": true, "host": {"storage_mibs": 0}}"#))
+        XCTAssertNil(bare.figures.storageGbs)
+        XCTAssertNil(bare.host?.storagePicture)
+        XCTAssertEqual(bare.modelFileBytes, 0)
+        XCTAssertNil(PlanResult(try JSON(parsing: #"{"available": true}"#)).host)
     }
 }

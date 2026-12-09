@@ -3,9 +3,8 @@
   // editable and sent again from there; the model's as sanitised Markdown with its reasoning folded
   // above and the turn's figures under; a notice as a line that says why something did not happen.
   import Icon from '../Icon.svelte';
-  import { copyText } from '../../lib/clipboard';
+  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
   import Markdown from './Markdown.svelte';
-  import LiveLine from './LiveLine.svelte';
   import TurnFigures from './TurnFigures.svelte';
   import type { AssistantItem, NoticeItem, UserItem } from '../../lib/agent';
   import { agent } from '../../stores/agent.svelte';
@@ -21,7 +20,7 @@
     try {
       await copyText(text);
       copied = true;
-      setTimeout(() => (copied = false), 1500);
+      setTimeout(() => (copied = false), COPIED_FEEDBACK_MS);
     } catch {
       copied = false;
     }
@@ -86,19 +85,19 @@
       </details>
     {/if}
     {#if item.text}
-      <Markdown text={item.text} />
+      <div class="answer" class:writing={item.streaming}><Markdown text={item.text} /></div>
     {:else if item.streaming && !item.reasoning}
       <p class="muted waiting"><span class="skeleton bar"></span>{t('message.reading')}</p>
     {/if}
-    {#if item.streaming && last && agent.route === 'local'}<LiveLine />{/if}
+    {#if !item.streaming && item.text && agent.metrics[item.id]}
+      <!-- How it ran: closed, only the way in; the figures are behind it, never under the answer. -->
+      <TurnFigures summary={agent.metrics[item.id].summary} nCtx={agent.metrics[item.id].nCtx} />
+    {/if}
     {#if !item.streaming && item.text}
       <div class="foot">
         <button type="button" class="ghost small" onclick={() => copy(item.text)}><Icon name={copied ? 'check' : 'copy'} size={15} />{copied ? t('action.copied') : t('action.copy')}</button>
         {#if last}
           <button type="button" class="ghost small" disabled={agent.running} onclick={() => agent.regenerate()}><Icon name="refresh" size={15} />{t('message.regenerate')}</button>
-        {/if}
-        {#if agent.metrics[item.id]}
-          <TurnFigures summary={agent.metrics[item.id].summary} nCtx={agent.metrics[item.id].nCtx} />
         {/if}
       </div>
     {/if}
@@ -134,12 +133,13 @@
     border-radius: var(--radius);
     border: 1px solid var(--line);
   }
-  /* The person's words in ink, the model's on a white sheet: who said what at a glance. */
+  /* The person's words on the bubble's colour, the model's on the ground itself: who said what at a
+     glance, with no box around an answer. */
   .bubble {
-    background: var(--shell-hi);
-    color: var(--on-shell);
-    border-radius: var(--radius) var(--radius) 3px var(--radius);
-    padding: var(--s2) var(--s3);
+    background: var(--bubble);
+    color: var(--on-bubble);
+    border-radius: var(--radius);
+    padding: var(--s3) var(--s4);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -174,15 +174,35 @@
   .assistant {
     max-width: 100%;
     min-width: 0;
-    background: var(--surface);
-    border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
-    padding: var(--s4) var(--s5) var(--s2);
+  }
+  /* While the answer is written, its end carries the compute colour: the words are being made
+     here, now, by the part the sidebar's Compute meter shows busy. Gone once the answer is done. */
+  .writing :global(.md > :last-child)::after {
+    content: '';
+    display: inline-block;
+    width: 0.5em;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -0.125em;
+    border-radius: 1px;
+    background: var(--series-3);
+    box-shadow: 0 0 0 1px var(--shadow);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .writing :global(.md > :last-child)::after {
+      animation: tick 1s steps(2, jump-none) infinite;
+    }
+    @keyframes tick {
+      from {
+        opacity: 1;
+      }
+      to {
+        opacity: 0.25;
+      }
+    }
   }
   .thinking {
     margin-bottom: var(--s3);
-    border-left: 2px solid var(--line);
-    padding-left: var(--s3);
   }
   .thinking summary {
     display: inline-flex;
@@ -212,16 +232,18 @@
     height: 0.5rem;
     min-height: 0.5rem;
   }
+  /* The answer's actions and figures: one quiet line of small words under it, nothing boxed. */
   .foot {
     display: flex;
     align-items: center;
-    gap: var(--s1);
+    gap: 0 var(--s1);
     flex-wrap: wrap;
-    margin-top: var(--s2);
+    margin: var(--s1) 0 0 calc(-1 * var(--s2));
   }
   .foot button {
     color: var(--muted);
     font-weight: 500;
+    font-size: 0.8125rem;
   }
   .notice {
     display: flex;

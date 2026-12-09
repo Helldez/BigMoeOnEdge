@@ -142,6 +142,13 @@ and writes a directory the converter reads like the checkpoint:
     python3 scripts/convert-mtp-head.py mtp-src --like model-00001-of-00002.gguf --outfile head.gguf
     bmoe-cli -m model.gguf --auto --mtp --mtp-head head.gguf
 
+With `--auto` and without `--mtp`, the file is the head paired with the model: the plan weighs drafting
+with it beside no draft, across loads, the way it weighs a head inside the model, and arms it only where
+it decodes faster ([hardware-planning.md](hardware-planning.md)). Before 0.52.1 `--auto --mtp-head FILE`
+without `--mtp` was refused.
+
+    bmoe-cli -m model.gguf --auto --mtp-head head.gguf
+
 `convert-mtp-head.py` runs `convert_hf_to_gguf.py --mtp` unchanged but for one fact it takes from the
 model file the head will draft for: the tokenizer's pre-tokenizer name. The converter recognises a
 pre-tokenizer by hashing what it does to a fixed text, and a tokenizer newer than its table stops the
@@ -256,7 +263,12 @@ from that and are easy to get wrong:
 
 - The capture warm-up has to run on the **draft** context too. The MTP graph is only ever built by a
   decode there, so a warm-up on the target alone never harvests the head's expert tensors, and they
-  would stay mmap-resident — the fault storm streaming exists to avoid.
+  would stay mmap-resident — the fault storm streaming exists to avoid. What it decodes is then
+  dropped from **both** contexts by the warm-up itself (`capture_warmup`), whoever asked for it: a
+  draft context left holding the warm-up's position 0 refuses the first prefill, which starts at 0
+  again, and the first turn of a conversation does not rewind the draft context (there is no earlier
+  turn to rewind to). That turn failed and the server closed the session; `--auto` asks for a capture
+  on every model it has no routing record for yet (`record_unstreamed`), streamed or not.
 - Prefill goes through the driver as well. The draft context's KV must reach the last prompt
   position or the first draft is conditioned on a state that never saw the prompt.
 

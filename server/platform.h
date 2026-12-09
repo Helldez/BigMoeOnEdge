@@ -89,6 +89,10 @@ std::vector<std::string> lan_addresses();
 // "Android", "iOS"), so it writes commands for the shell it will get.
 const char * os_name();
 
+// Whether a per-user settings file lives where Windows puts it (%APPDATA% and the like), so a catalog
+// entry's `path_windows` is the one meant here.
+bool windows_paths();
+
 // Whether the agent may start a command here. False on Android and iOS: an app there may not start
 // arbitrary programs (iOS forbids it; Android has no shell a person's tools live in), so run_command
 // is not offered at all rather than offered and refused.

@@ -33,7 +33,7 @@ class DecideTest {
         assertEquals(1, r.best)
         assertEquals(0.85, r.scores[1].prob, 1e-9)
         assertEquals(0.0, r.scores[2].prob, 0.0)
-        assertEquals("prefill 1.3s (30 tok, 20 reused) · context kept 48 MiB", r.metrics)
+        assertEquals("prefill 1.3s (30 tok, 20 reused), context kept 48 MiB", r.metrics)
         assertTrue(!r.cancelled)
     }
 

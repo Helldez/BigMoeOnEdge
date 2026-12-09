@@ -77,7 +77,7 @@ struct DataURLThumbnail: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.surface2)
+            RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(Palette.surface2)
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
@@ -85,7 +85,7 @@ struct DataURLThumbnail: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Grid.small, style: .continuous))
         .task(id: dataURL) {
             let url = dataURL
             let pixels = side * UIScreen.main.scale

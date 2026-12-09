@@ -4,6 +4,12 @@ import io.bigmoeonedge.app.data.Conversation
 import io.bigmoeonedge.app.data.ConversationStore
 import io.bigmoeonedge.app.engine.ChatMessage
 import io.bigmoeonedge.app.engine.ParamSpec
+import io.bigmoeonedge.app.engine.PlanDecision
+import io.bigmoeonedge.app.engine.automaticNow
+import io.bigmoeonedge.app.engine.choiceOf
+import io.bigmoeonedge.app.engine.withBackend
+import io.bigmoeonedge.app.engine.multiSelected
+import io.bigmoeonedge.app.engine.multiValue
 import io.bigmoeonedge.app.engine.paramValueFromText
 import io.bigmoeonedge.app.engine.paramValueText
 import org.json.JSONArray
@@ -53,6 +59,68 @@ class ParamsAndConversationsTest {
         val groups = ParamSpec.grouped(specs)
         assertEquals(listOf("Early", "Late", "Unordered"), groups.map { it.first })
         assertEquals(listOf("a", "c"), groups[1].second.map { it.key })
+    }
+
+    @Test
+    fun aDeviceRowOffersAutomaticAndNamesWhatItComesTo() {
+        val row = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"prefill-device","label":"Reading your message","type":"choice","group":"devices",
+                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--prefill-device",
+                    "choices":[{"value":"cpu","label":"Processor"},{"value":"NPU0","label":"The NPU"}],
+                    "automatic":true,"automatic_label":"Automatic","default":""}""",
+            ),
+        )
+        assertTrue(row.automatic)
+        assertEquals("Automatic", row.automaticLabel)
+        assertEquals("The NPU", automaticNow(row, "NPU0", null))
+        val planned = PlanDecision(knob = "prefill-device", value = "NPU0", source = "measured", reason = "")
+        assertEquals("The NPU", automaticNow(row, "", planned))
+        assertEquals("", automaticNow(row, "", null))
+        // A table without the field offers no Automatic.
+        assertTrue(ParamSpec.parse(table).none { it.automatic })
+    }
+
+    @Test
+    fun cardsTickedTogetherReadAndStoreAsTheirNames() {
+        val row = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"devices","label":"Writing the answer","type":"choice","group":"devices",
+                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--devices",
+                    "choices":[{"value":"GPU0","label":"Card (1)"},{"value":"GPU1","label":"Card (2)"}],
+                    "automatic":true,"automatic_label":"Automatic","multiple":true,
+                    "empty_value":"cpu","empty_label":"Processor only","default":"auto"}""",
+            ),
+        )
+        assertTrue(row.multiple)
+        assertEquals(listOf("GPU0", "GPU1"), multiSelected(row, "all"))
+        assertEquals(listOf("GPU1"), multiSelected(row, "GPU1"))
+        assertEquals(emptyList<String>(), multiSelected(row, "cpu"))
+        assertEquals("GPU0,GPU1", multiValue(row, listOf("GPU1", "GPU0")))
+        assertEquals("cpu", multiValue(row, emptyList()))
+        assertEquals("Card (1), Card (2)", automaticNow(row, "GPU0,GPU1", null))
+        assertEquals("Processor only", automaticNow(row, "cpu", null))
+    }
+
+    @Test
+    fun aCardTwoBackendsDriveIsOneChoiceAndThePlanSaysWhoRunsIt() {
+        val row = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"devices","label":"Writing the answer","type":"choice","group":"devices",
+                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--devices",
+                    "choices":[{"value":"A0","label":"Card (1)","backends":[{"value":"A0","label":"One"},{"value":"B0","label":"Two"}]},
+                               {"value":"A1","label":"Card (2)","verdict":{"badge":"Wrong results","why":"It did not match."}}],
+                    "automatic":true,"multiple":true,"empty_value":"cpu","empty_label":"Processor only","default":"auto"}""",
+            ),
+        )
+        assertEquals(listOf("A0" to "One", "B0" to "Two"), row.choiceBackends["A0"])
+        assertEquals("Wrong results" to "It did not match.", row.choiceVerdicts["A1"])
+        assertEquals("A0", choiceOf(row, "B0"))
+        assertEquals(listOf("B0", "A1"), multiSelected(row, "B0,A1"))
+        assertEquals("B0,A1", multiValue(row, withBackend(row, listOf("A0", "A1"), "A0", "B0")))
+        assertEquals("Card (1)", automaticNow(row, "B0", null))
+        val planned = PlanDecision(knob = "devices", value = "auto", source = "derived", reason = "", nowText = "Card (1), Card (2)")
+        assertEquals("Card (1), Card (2)", automaticNow(row, "cpu", planned))
     }
 
     @Test

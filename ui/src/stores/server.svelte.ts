@@ -34,6 +34,8 @@ class ServerStore {
   everConnected = $state(false);
   metrics = $state<LiveMetrics>(emptyMetrics());
   lastDone = $state<DoneSummary | null>(null);
+  /** Turns finished since this page opened: each is a measurement the model checks are priced by. */
+  turnsDone = $state(0);
   /** The stage a measurement is in, null when none runs (a `done` stage clears it). */
   planProgress = $state<PlanProgress | null>(null);
   /** The load under way: the seconds the server reported and when; a screen counts on from them. */
@@ -47,6 +49,12 @@ class ServerStore {
   planError = $state('');
   /** A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic. */
   measuring = $state(false);
+  /** Stop was asked for the measurement or load under way; cleared once the engine has settled. */
+  stopping = $state(false);
+  /** What the last Stop ended, said like a failed load but not as an error, until the next starts. */
+  stopped = $state<'' | 'load' | 'measure'>('');
+  /** What Stop was asked of, until the engine says how it ended. */
+  private stopAsked: '' | 'load' | 'measure' = '';
   downloads = $state<Record<string, DownloadEvent>>({});
   /** Bumped when a download ends, so the Models page knows to refresh its list. */
   downloadsFinished = $state(0);
@@ -54,6 +62,8 @@ class ServerStore {
   authRequired = $state(false);
 
   ready = $derived(this.info?.state === 'ready' && this.info.model !== null);
+  /** Something Stop can end runs: a measurement (this page's, with or without a model) or a load. */
+  stoppable = $derived(this.measuring || this.info?.state === 'planning' || this.info?.state === 'loading');
 
   private stream: AbortController | null = null;
   private listeners = new Set<(ev: SseEvent) => void>();
@@ -119,13 +129,49 @@ class ServerStore {
     if (this.measuring) return;
     this.measuring = true;
     this.planError = '';
+    this.stopped = '';
+    let cancelled = false;
     try {
-      this.plan = await api.plan('measure');
+      const p = await api.plan('measure');
+      // A stopped measurement kept nothing: the plan shown stays the one held before it.
+      cancelled = p.available && !!p.cancelled;
+      if (!cancelled) this.plan = p;
     } catch (e) {
       this.planError = e instanceof Error ? e.message : String(e);
     } finally {
       this.measuring = false;
+      this.planProgress = null;
+      this.settleStop(cancelled);
     }
+  }
+
+  /**
+   * Stop the measurement or the load under way (`POST /api/cancel`, which reaches both): the engine
+   * ends it at its next boundary and goes back to where it was, and the screens say it was stopped.
+   */
+  async stopLoad(): Promise<void> {
+    if (this.stopping || !this.stoppable) return;
+    this.stopping = true;
+    this.stopAsked = this.measuring && this.info?.state !== 'loading' ? 'measure' : 'load';
+    try {
+      await api.cancel();
+    } catch {
+      // Not reached: the next state says whether anything stopped, and Stop can be pressed again.
+      this.stopAsked = '';
+      this.stopping = false;
+    }
+  }
+
+  dismissStopped(): void {
+    this.stopped = '';
+  }
+
+  /** The work Stop was asked of has ended: said as stopped only where it ended without its result. */
+  private settleStop(byStop: boolean): void {
+    if (!this.stopAsked) return;
+    if (byStop) this.stopped = this.stopAsked;
+    this.stopAsked = '';
+    this.stopping = false;
   }
 
   async loadConfig(): Promise<void> {
@@ -198,6 +244,7 @@ class ServerStore {
       case 'done':
         this.onJson<DoneSummary>(ev, isDoneSummary, (d) => {
           this.lastDone = d;
+          this.turnsDone++;
           // A finished turn is a new measurement beside the plan the model runs with.
           if (this.info?.model) this.refreshPlan();
         });
@@ -235,6 +282,12 @@ class ServerStore {
   private onInfo(d: Info): void {
     const before = this.info;
     this.info = d;
+    const busy = (s?: string) => s === 'planning' || s === 'loading';
+    // A load or measurement that begins clears what the last Stop said; one that ends after a Stop
+    // ended by it where the engine is empty again (a load that won the race opens as usual). A
+    // measurement this page asked for settles when its answer comes (measurePlan).
+    if (busy(d.state) && !busy(before?.state)) this.stopped = '';
+    else if (!busy(d.state) && !this.measuring) this.settleStop(d.state === 'empty');
     if (d.state === 'planning' || d.state === 'loading') {
       // The server's count where it gives one; an older server's load counts from its first event.
       if (typeof d.load_elapsed_s === 'number') this.loadBase = { elapsed: d.load_elapsed_s, at: Date.now() };

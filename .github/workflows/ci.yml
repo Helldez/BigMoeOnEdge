@@ -195,6 +195,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      # Every UI's palettes, mark and faces are written from design/ by scripts/design.py: a colour
+      # changed by hand in one UI, or design/ changed without running the script, fails here.
+      # fontTools draws the wordmark files; pinned so the outlines never move on their own.
+      - name: Design files match design/
+        run: |
+          python3 -m pip install fonttools==4.60.2
+          python3 scripts/design.py --check
       - name: Web UI unit tests
         run: cd ui && npm ci && npm test
       # svelte-check type-checks the components and the TypeScript the unit tests do not reach; the

@@ -62,8 +62,8 @@ struct SetupView: View {
 
     private var head: some View {
         VStack(spacing: Grid.s) {
-            SealedLogo(size: 64).padding(.bottom, Grid.s)
-            Text("A private AI on this phone").font(.ui(24, bold: true)).foregroundStyle(Palette.text)
+            SealedLogo(mood: StatusWords.say(.of(engine: engine)).mood).padding(.bottom, Grid.s)
+            Text("A private AI on this phone").font(.display(24)).foregroundStyle(Palette.text)
                 .accessibilityAddTraits(.isHeader)
             Text("Big models run here, and nothing you write leaves this phone. Setting up is one download.")
                 .font(.ui(16)).foregroundStyle(Palette.muted)
@@ -104,7 +104,7 @@ struct SetupView: View {
 
     @ViewBuilder
     private func pickStep(_ chosen: CatalogEntry) -> some View {
-        Text("Pick a model").font(.ui(18, bold: true)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text("Pick a model").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         // Said before the list, with the two ways around it as buttons: the list is a suggestion,
         // and a gguf the person already has must not hide under the sheet.
         Text("Any gguf model runs here. Use one you already have, find another, or start from a suggestion.")
@@ -157,8 +157,8 @@ struct SetupView: View {
             .multilineTextAlignment(.leading)
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).fill(selected ? Palette.accentTint : Palette.surface))
-            .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(selected ? Palette.accentTint : Palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous)
                 .strokeBorder(selected ? Palette.accent : Palette.line, lineWidth: selected ? 2 : Grid.line))
             .contentShape(Rectangle())
         }
@@ -211,7 +211,7 @@ struct SetupView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).strokeBorder(Palette.line, lineWidth: Grid.line))
+        .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).strokeBorder(Palette.line, lineWidth: Grid.line))
     }
 
     @ViewBuilder
@@ -219,7 +219,7 @@ struct SetupView: View {
         let p = engine.downloads[e.id]
         let total = (p?.total ?? 0) > 0 ? p!.total : e.bytes
         let got = p?.received ?? 0
-        Text("Downloading \(e.title)").font(.ui(18, bold: true)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text("Downloading \(e.title)").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         Meter(fraction: total > 0 ? Double(got) / Double(total) : 0, height: 10)
         if p?.checking == true {
             Text("Checking the file against the catalog's SHA-256…").font(.ui(14)).foregroundStyle(Palette.muted)
@@ -228,7 +228,7 @@ struct SetupView: View {
                 .font(.figure(14)).foregroundStyle(Palette.text)
             if let left = ETA.secondsLeft(samples, total: total) {
                 (Text("\(ETA.human(left)) left").font(.ui(15, bold: true)).foregroundColor(Palette.text)
-                    + Text(ETA.rate(samples).map { " · \(ByteText.gb(Int64($0)))/s" } ?? "").font(.ui(15)).foregroundColor(Palette.muted))
+                    + Text(ETA.rate(samples).map { ", \(ByteText.gb(Int64($0)))/s" } ?? "").font(.ui(15)).foregroundColor(Palette.muted))
             } else {
                 Text("Measuring the speed…").font(.ui(15)).foregroundStyle(Palette.muted)
             }
@@ -241,7 +241,7 @@ struct SetupView: View {
     @ViewBuilder
     private func pausedStep(_ e: CatalogEntry) -> some View {
         let got = row?.partialBytes ?? engine.partials[e.id] ?? 0
-        Text("Download of \(e.title) paused").font(.ui(18, bold: true)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text("Download of \(e.title) paused").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         Meter(fraction: e.bytes > 0 ? min(1, Double(got) / Double(e.bytes)) : 0, height: 10)
         Text("What is already here stays; it goes on from there.")
             .font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
@@ -262,13 +262,22 @@ struct SetupView: View {
 
     @ViewBuilder
     private func startStep(_ e: CatalogEntry) -> some View {
-        Text("Getting \(e.title) ready").font(.ui(18, bold: true)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text("Getting \(e.title) ready").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         Text("The engine measures this phone once, then loads the model. The conversation opens by itself.")
             .font(.ui(15)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
         if let why = loadError {
             Banner(text: why, color: Palette.err)
             Button("Try again") {
                 actionError = nil
+                started = false
+                startIfReady()
+            }
+            .buttonStyle(.appPrimary)
+        } else if started, !engine.loading, engine.stopped == .load {
+            // Stopped: said, and started again only on a tap.
+            Banner(text: StatusWords.stopped(.load), color: Palette.muted)
+            Button(StatusWords.startAgain) {
+                engine.dismissStopped()
                 started = false
                 startIfReady()
             }
@@ -327,7 +336,8 @@ struct SetupView: View {
     /// Step 3 starts by itself: the downloaded model is loaded, once per visit, never over a load
     /// already running.
     private func startIfReady() {
-        guard step == 3, !started, !engine.loading, actionError == nil, row?.state == .onDevice, let path = row?.local?.path
+        guard step == 3, !started, !engine.loading, actionError == nil, engine.stopped == nil, row?.state == .onDevice,
+              let path = row?.local?.path
         else { return }
         started = true
         nav.setupEntry = nav.setupEntry ?? chosen?.id
@@ -366,8 +376,8 @@ struct StepsIndicator: View {
                         Circle().fill(Palette.ok)
                         Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.surface)
                     } else if n == current {
-                        Circle().fill(Palette.primary)
-                        Text("\(n)").font(.ui(13, bold: true)).foregroundStyle(Palette.onPrimary)
+                        Circle().fill(Palette.accentFill)
+                        Text("\(n)").font(.ui(13, bold: true)).foregroundStyle(Palette.onAccent)
                     } else {
                         Circle().strokeBorder(Palette.lineStrong, lineWidth: Grid.line)
                         Text("\(n)").font(.ui(13)).foregroundStyle(Palette.muted)
@@ -388,7 +398,7 @@ struct Skeleton: View {
     var body: some View {
         TimelineView(.animation(paused: still)) { tl in
             let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            Capsule().fill(Palette.surface2)
+            RoundedRectangle(cornerRadius: Grid.small).fill(Palette.surface2)
                 .opacity(still ? 1 : 0.55 + 0.45 * (0.5 + 0.5 * cos(2 * .pi * phase)))
         }
         .frame(height: 10)

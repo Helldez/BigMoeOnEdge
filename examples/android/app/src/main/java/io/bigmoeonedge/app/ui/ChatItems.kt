@@ -71,7 +71,7 @@ private fun UserMessage(item: ChatItem, editable: Boolean) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Box {
             Surface(
-                color = tokens.shellHi, contentColor = tokens.onShell, shape = BubbleCorner,
+                color = tokens.bubble, contentColor = tokens.onBubble, shape = BubbleCorner,
                 modifier = Modifier.widthIn(max = 320.dp).clip(BubbleCorner).combinedClickable(onClick = {}, onLongClick = { menu = true }),
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -80,7 +80,7 @@ private fun UserMessage(item: ChatItem, editable: Boolean) {
                             item.images.forEach { src -> ImageThumb(src, MessageThumb) }
                         }
                     }
-                    if (item.text.isNotEmpty()) Text(item.text, style = MaterialTheme.typography.bodyLarge, color = tokens.onShell)
+                    if (item.text.isNotEmpty()) Text(item.text, style = MaterialTheme.typography.bodyLarge, color = tokens.onBubble)
                 }
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -119,14 +119,14 @@ private fun UserMessage(item: ChatItem, editable: Boolean) {
 }
 
 /**
- * The model's answer on a white sheet, full width, its thinking folded above it; Copy, and Answer
+ * The model's answer on a sheet, full width, its thinking folded above it; Copy, and Answer
  * again on the last one; then one quiet line of how it ran (`tg … · pp …`), live while it streams,
  * which opens to every figure in plain words.
  */
 @Composable
 private fun AssistantMessage(item: ChatItem, answerAgain: Boolean, enabled: Boolean, figures: TurnSummary?, expectedTokS: Double?, nav: ChatNav?) {
     val clipboard = LocalClipboardManager.current
-    Surface(color = tokens.surface, shape = SheetCorner, shadowElevation = SheetElevation, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = tokens.surface, shape = SheetCorner, border = sheetBorder, modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (item.reasoning.isNotEmpty()) ReasoningBlock(item.reasoning, openWhileStreaming = item.streaming && item.text.isEmpty())
             if (item.text.isNotEmpty()) SelectionContainer { ChatMarkdown(item.text) }
@@ -163,7 +163,7 @@ private fun LiveRate() {
     }.collectAsStateWithLifecycle(0.0)
     if (live <= 0) return
     Text(
-        TurnFigures.live(live), style = FigureStyle, fontWeight = LabelWeight, color = tokens.muted,
+        TurnFigures.live(live), style = FigureStyle, color = tokens.muted,
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
@@ -181,7 +181,7 @@ private fun TurnFiguresView(figures: TurnSummary, expectedTokS: Double?, nav: Ch
             modifier = Modifier.clip(Corner).clickable(onClickLabel = Words.FIGURES_OPEN) { open = !open }
                 .heightIn(min = 32.dp).padding(horizontal = 8.dp),
         ) {
-            Text(TurnFigures.line(figures.summary), style = FigureStyle, fontWeight = LabelWeight, color = tokens.muted)
+            Text(TurnFigures.line(figures.summary), style = FigureStyle, color = tokens.muted)
             Icon(
                 if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = Words.FIGURES_OPEN,
                 tint = tokens.muted, modifier = Modifier.padding(start = 4.dp).size(18.dp),
@@ -189,7 +189,7 @@ private fun TurnFiguresView(figures: TurnSummary, expectedTokS: Double?, nav: Ch
         }
         if (open) {
             Surface(
-                color = tokens.surface, shape = SheetCorner, border = BorderStroke(1.dp, tokens.line), shadowElevation = 1.dp,
+                color = tokens.surface, shape = SheetCorner, border = BorderStroke(1.dp, tokens.line),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -223,7 +223,7 @@ private fun TurnFiguresView(figures: TurnSummary, expectedTokS: Double?, nav: Ch
 private fun ReasoningBlock(reasoning: String, openWhileStreaming: Boolean) {
     var expanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val open = expanded ?: openWhileStreaming
-    Surface(color = tokens.surface2, shape = Corner, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = tokens.surface2, shape = SmallCorner, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).animateContentSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -250,7 +250,7 @@ private fun NoticeRow(item: ChatItem) {
         "warn" -> tokens.warn to tokens.warnTint
         else -> tokens.muted to tokens.surface2
     }
-    Surface(color = bg, shape = Corner, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = bg, shape = SmallCorner, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             Icon(if (item.level == "info" || item.level.isEmpty()) Icons.Filled.Info else Icons.Filled.Warning, null, tint = fg, modifier = Modifier.size(16.dp).padding(top = 2.dp))
             Text(item.text, style = MaterialTheme.typography.bodySmall, color = tokens.text)

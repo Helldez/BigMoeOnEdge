@@ -1,10 +1,11 @@
 import BmoeKit
 import SwiftUI
 
-/// Plan (docs/screens.md): what the hardware planner measured on this device and what it decided
-/// for the chosen model, read top down as the web UI and the Android app read it: the verdict and
-/// its three figures, Apply and Measure again, where the memory goes, what each device does, the
-/// decisions grouped, the command. One layout for every machine and the same one on every
+/// Machine (docs/screens.md, the plan): what the hardware planner measured on this device and what
+/// it decided for the chosen model, read top down as the Android app reads it: the verdict; Measure
+/// again and Apply; the machine as the model moves through it on the mat (storage, memory, the
+/// devices in use, each on its picture's plate in its role's colour, and the speed, large), the
+/// devices left out folded under it; the choices grouped; the command. One layout for every machine and the same one on every
 /// front-end: each block is a list of whatever the plan holds, and every word in it is the
 /// server's; a code beside a word only picks a colour. The plan itself lives in the engine, which
 /// reads it again when a session opens and when a turn ends, so this screen only draws it.
@@ -84,7 +85,7 @@ struct PlanView: View {
                 lastApplied // the error is in the banner above
             } else if p.none {
                 VStack(alignment: .leading, spacing: Grid.s) {
-                    Text("Not measured yet.").font(.ui(22, bold: true)).foregroundStyle(Palette.text)
+                    Text("Not measured yet.").font(.display(22)).foregroundStyle(Palette.text)
                     Text("Measure this device for \(target ?? "the chosen model"). The probes read "
                         + "storage and run a matmul on every device; on a phone that takes a while.")
                         .font(.ui(15)).foregroundStyle(Palette.muted)
@@ -134,24 +135,18 @@ struct PlanView: View {
     private func planBody(_ p: PlanResult) -> some View {
         if !p.warning.isEmpty { Banner(text: p.warning) }
         summary(p)
-        if !p.pools.isEmpty {
-            SectionTitle("Memory")
-            VStack(alignment: .leading, spacing: Grid.l) { ForEach(p.pools.indices, id: \.self) { PoolBar(pool: p.pools[$0]) } }
-                .card()
-        }
-        if !p.devices.isEmpty {
-            SectionTitle("Devices")
-            VStack(alignment: .leading, spacing: Grid.m) {
-                let scale = max(1, p.devices.map(\.promptRatio).max() ?? 1)
-                ForEach(p.devices.indices, id: \.self) { DeviceRow(device: p.devices[$0], scale: scale) }
-                if !p.devicesNoneText.isEmpty {
-                    Text(p.devicesNoneText).font(.ui(12)).foregroundStyle(Palette.muted)
-                }
-            }
-            .card()
-        }
-        SectionTitle("Decisions")
-        PlanDecisions(decisions: p.decisions, openSetting: nav.openSetting)
+        actions(p)
+        // The machine as the model moves through it, top to bottom, on the mat: storage, memory, the
+        // devices that compute, the speed. The devices the run leaves out fold below it.
+        MachineMat(plan: p)
+        let others = p.devices.filter { $0.status != "used" }
+        if !others.isEmpty { OtherDevices(devices: others) }
+        WhyThisPlan(plan: p)
+        hits(p.figures)
+        SectionTitle(ScreenWords.choices)
+        Text(ScreenWords.choicesHint)
+            .font(.ui(13)).foregroundStyle(Palette.muted)
+        PlanDecisions(decisions: p.decisions, openSetting: nav.openSetting, editable: true)
         if !p.args.isEmpty { Fold(title: "Command") { CommandText(text: p.reproduceLine) } }
         // The planner's whole account is copied for a bug report, not shown: every line of it has
         // a worded twin on this screen.
@@ -166,9 +161,9 @@ struct PlanView: View {
         Link("How the planner decides", destination: Self.planningDoc).font(.ui(12)).foregroundStyle(Palette.accentInk)
     }
 
+    /// The verdict in a sentence, above the mat whose last part is the speed.
     private func summary(_ p: PlanResult) -> some View {
-        let f = p.figures
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Grid.s) {
             if engine.loading {
                 // While a model loads, the plan the server holds is the previous session's.
                 Text("Loading the model; the plan of this load shows once the session opens. Below: the previous plan.")
@@ -180,32 +175,47 @@ struct PlanView: View {
                 Badge(text: "The last plan measured")
             }
             Text(p.sentence.isEmpty ? "Regime: \(p.regime)" : p.sentence)
-                .font(.ui(22, bold: true)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
-            if !p.machine.isEmpty { Text(p.machine).font(.ui(12)).foregroundStyle(Palette.muted) }
+                .font(.ui(17)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            if !p.machine.isEmpty { Text(p.machine).font(.ui(13)).foregroundStyle(Palette.muted) }
             if p.streamingDeclined, !p.declineReason.isEmpty {
                 Text(p.declineReason).font(.ui(12)).foregroundStyle(Palette.warn)
-            }
-            if !p.lanes.isEmpty {
-                // Which device computes the prompt and which the tokens, in one line.
-                lanesText(p.lanes).font(.ui(15)).fixedSize(horizontal: false, vertical: true)
             }
             if !p.notApplicable.isEmpty {
                 Text("Decided, but not a setting this app can hold: " + p.notApplicable.joined(separator: "; "))
                     .font(.ui(12)).foregroundStyle(Palette.warn)
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Grid.s, alignment: .top), GridItem(.flexible(), alignment: .top)],
-                      alignment: .leading, spacing: Grid.s)
-            {
-                speedTile(p, f)
-                if let shown = f.measuredHitPct ?? f.creditedHitPct { hitsTile(f, shown) }
-                if let held = f.heldBytes, let cap = f.capBytes { memoryTile(held, cap) }
+        }
+    }
+
+    /// The cache hit rate: measured with a mark at the credited one, or the credited one alone.
+    @ViewBuilder
+    private func hits(_ f: PlanResult.Figures) -> some View {
+        if let shown = f.measuredHitPct ?? f.creditedHitPct {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Cache hits").font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text)
+                    Spacer()
+                    Text(String(format: "%.0f%%", shown) + (f.measuredHitPct != nil ? " measured" : " credited"))
+                        .font(.figure(14)).foregroundStyle(Palette.text)
+                }
+                Meter(fraction: shown / 100, color: Palette.memory, mark: f.measuredHitPct != nil ? f.creditedHitPct.map { $0 / 100 } : nil)
+                if f.measuredHitPct != nil, let credited = f.creditedHitPct {
+                    Text(String(format: "The mark is the %.0f%% the plan credited", credited))
+                        .font(.ui(12)).foregroundStyle(Palette.muted)
+                }
             }
+        }
+    }
+
+    /// Measure again and Apply, side by side, and what Apply changed.
+    private func actions(_ p: PlanResult) -> some View {
+        VStack(alignment: .leading, spacing: Grid.s) {
             HStack(spacing: Grid.s) {
-                Button(applying ? "Applying…" : "Apply plan") { Task { await apply() } }
-                    .buttonStyle(.appPrimary).disabled(applying || measuring)
                 measureButton(primary: false)
+                Button(applying ? ScreenWords.applying : ScreenWords.applyPlan) { Task { await apply() } }
+                    .buttonStyle(.appPrimary).disabled(applying || measuring)
             }
-            Text("Values you set yourself are never changed.").font(.ui(12)).foregroundStyle(Palette.muted)
+            Text(ScreenWords.applyHelp).font(.ui(12)).foregroundStyle(Palette.muted)
             if let applied { appliedList(applied) }
             if engine.config?.reloadRequired == true, engine.ready {
                 HStack(spacing: Grid.s) {
@@ -214,16 +224,6 @@ struct PlanView: View {
                 }
             }
         }
-        .card()
-    }
-
-    private func lanesText(_ lanes: [PlanResult.Lane]) -> Text {
-        var t = Text("")
-        for (i, l) in lanes.enumerated() {
-            if i > 0 { t = t + Text("   ") }
-            t = t + Text(l.label + " ").foregroundColor(Palette.muted) + Text(l.on.joined(separator: " + ")).foregroundColor(Palette.accentInk)
-        }
-        return t
     }
 
     /// What Apply changed, each row a way to its setting.
@@ -251,51 +251,6 @@ struct PlanView: View {
         }
     }
 
-    private func speedTile(_ p: PlanResult, _ f: PlanResult.Figures) -> some View {
-        Tile {
-            Text("Tokens").font(.ui(12)).foregroundStyle(Palette.muted)
-            if let m = f.measuredTokS {
-                Figure(value: Self.number(m), label: "tok/s measured")
-                if let c = f.speedCheck {
-                    // The server's words: a percentage while close, a ratio once far apart.
-                    HStack(spacing: 4) {
-                        Badge(text: c.badge, color: c.ok ? Palette.ok : Palette.warn)
-                        Text(c.against).font(.ui(12)).foregroundStyle(Palette.muted)
-                    }
-                } else if let e = f.expectedTokS {
-                    Text("\(Self.number(e)) tok/s expected under this plan").font(.ui(12)).foregroundStyle(Palette.muted)
-                }
-            } else if let e = f.expectedTokS {
-                Figure(value: Self.number(e), label: "tok/s expected")
-                Text(p.fromLastLoad ? "Measured after the first answer" : "Measured after a load")
-                    .font(.ui(12)).foregroundStyle(Palette.muted)
-            } else {
-                Text("No prediction").font(.ui(12)).foregroundStyle(Palette.muted)
-            }
-        }
-    }
-
-    private func hitsTile(_ f: PlanResult.Figures, _ shown: Double) -> some View {
-        Tile {
-            Text("Cache hits").font(.ui(12)).foregroundStyle(Palette.muted)
-            Figure(value: String(format: "%.0f%%", shown), label: f.measuredHitPct != nil ? "measured" : "credited")
-            Meter(fraction: shown / 100, height: 10, mark: f.measuredHitPct != nil ? f.creditedHitPct.map { $0 / 100 } : nil)
-            if f.measuredHitPct != nil, let credited = f.creditedHitPct {
-                Text(String(format: "The mark is the %.0f%% the plan credited", credited))
-                    .font(.ui(12)).foregroundStyle(Palette.muted)
-            }
-        }
-    }
-
-    private func memoryTile(_ held: Int64, _ cap: Int64) -> some View {
-        Tile {
-            Text("Memory").font(.ui(12)).foregroundStyle(Palette.muted)
-            Figure(value: Bytes.label(held), label: "held")
-            Meter(fraction: Double(held) / Double(cap), height: 10)
-            Text("Of the \(Bytes.label(cap)) it may hold").font(.ui(12)).foregroundStyle(Palette.muted)
-        }
-    }
-
     private func measure() async {
         failure = nil
         applied = nil
@@ -307,7 +262,8 @@ struct PlanView: View {
         applied = nil
         let before = engine.config?.values ?? [:]
         do {
-            try await engine.applyPlan()
+            // Applying is using: the server loads the plan's model when it needs to.
+            try await engine.applyPlan(load: true)
             applied = AppliedChange.between(before, engine.config?.values ?? [:], params: engine.params)
         } catch {
             failure = error.localizedDescription
@@ -316,19 +272,6 @@ struct PlanView: View {
     }
 
     static func number(_ v: Double) -> String { String(format: "%.1f", v) }
-}
-
-/// A tile inside a card: the page colour, the edge, a figure and its words.
-private struct Tile<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) { content }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.bg))
-            .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).strokeBorder(Palette.line, lineWidth: Grid.line))
-    }
 }
 
 /// The command line that reproduces the plan, copyable, for a bug report.
@@ -348,90 +291,400 @@ private struct CommandText: View {
     }
 }
 
-/// One memory pool as one bar: every row held for the run, then what is free, against the larger of
-/// what the process may hold and the sum. A row held in turn with the cache is a sentence, not a
-/// segment; a segment's colour is its position.
-private struct PoolBar: View {
-    let pool: PlanResult.Pool
-    static func colour(_ i: Int) -> Color { Palette.series[i % Palette.series.count] }
+/// The plates the machine's parts lie on and where the connectors run: down the plates' middle.
+private enum MatSize {
+    static let plate = CGSize(width: 96, height: 64)
+    static let smallPlate = CGSize(width: 56, height: 38)
+    static let corner: CGFloat = 6
+}
+
+/// The cutting mat the machine's parts lie on, as the web UI draws it (ui/src/app.css, `.mat`): a
+/// hairline every 16 points, a firmer one every 80, ruler ticks along the top and the left, all in
+/// the line colour, so the mat holds in every palette.
+private struct MatGrid: View {
+    var body: some View {
+        Canvas { ctx, size in
+            func lines(major: Bool) -> Path {
+                var p = Path()
+                var x: CGFloat = 0
+                while x <= size.width {
+                    if (Int(x) % 80 == 0) == major { p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height)) }
+                    x += 16
+                }
+                var y: CGFloat = 0
+                while y <= size.height {
+                    if (Int(y) % 80 == 0) == major { p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)) }
+                    y += 16
+                }
+                return p
+            }
+            var ticks = Path()
+            var x: CGFloat = 0
+            while x <= size.width {
+                ticks.move(to: CGPoint(x: x, y: 0)); ticks.addLine(to: CGPoint(x: x, y: Int(x) % 80 == 0 ? 10 : 5))
+                x += 16
+            }
+            var y: CGFloat = 0
+            while y <= size.height {
+                ticks.move(to: CGPoint(x: 0, y: y)); ticks.addLine(to: CGPoint(x: Int(y) % 80 == 0 ? 10 : 5, y: y))
+                y += 16
+            }
+            ctx.stroke(lines(major: false), with: .color(Palette.line.opacity(0.55)), lineWidth: 0.5)
+            ctx.stroke(lines(major: true), with: .color(Palette.line), lineWidth: 1)
+            ctx.stroke(ticks, with: .color(Palette.line), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Words on the mat sit on a wash of the ground, so the grid does not run through them.
+private extension View {
+    func onMat() -> some View { padding(.horizontal, 2).background(Palette.bg.opacity(0.8)) }
+}
+
+/// A part's picture on its plate: the drawing in the text's ink, or an empty plate for a picture
+/// this app does not carry (a photograph, a drawing added after this build).
+private struct Plate: View {
+    let picture: PlanResult.Picture?
+    var size = MatSize.plate
+    var faded = false
 
     var body: some View {
-        let held = pool.rows.filter { !$0.inTurn }
-        let sum = held.reduce(Int64(0)) { $0 + $1.bytes }
-        let whole = max(1, max(pool.capBytes, sum))
-        let free = whole - sum
-        VStack(alignment: .leading, spacing: Grid.s) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(pool.label + (pool.estimated ? " (an even share of the devices' sum)" : ""))
-                    .font(.ui(15)).foregroundStyle(Palette.text)
-                Spacer()
-                if pool.capBytes > 0 {
-                    Text("of " + Bytes.label(pool.capBytes)).font(.ui(13)).foregroundStyle(Palette.muted)
-                }
+        let shape = RoundedRectangle(cornerRadius: 3)
+        Canvas { ctx, box in
+            guard let name = picture?.name, let d = DevicePictures.all[name] else { return }
+            let inset = box.insetBy(fraction: 0.06)
+            let s = min(inset.width / d.box.width, inset.height / d.box.height)
+            ctx.translateBy(x: inset.minX + (inset.width - d.box.width * s) / 2 - d.box.minX * s,
+                            y: inset.minY + (inset.height - d.box.height * s) / 2 - d.box.minY * s)
+            ctx.scaleBy(x: s, y: s)
+            ctx.fill(d.fill, with: .color(Palette.text))
+            ctx.stroke(d.stroke, with: .color(Palette.text),
+                       style: StrokeStyle(lineWidth: d.lineWidth, lineCap: d.lineCap, lineJoin: .miter))
+        }
+        .opacity(faded ? 0.6 : 1)
+        .frame(width: size.width, height: size.height)
+        .background(shape.fill(Palette.surface))
+        .overlay(shape.stroke(Palette.lineStrong, lineWidth: 1))
+        .accessibilityElement()
+        .accessibilityLabel(picture?.alt ?? "")
+        .accessibilityHidden(picture?.alt.isEmpty ?? true)
+    }
+}
+
+private extension CGSize {
+    func insetBy(fraction f: CGFloat) -> CGRect {
+        CGRect(origin: .zero, size: self).insetBy(dx: width * f, dy: height * f)
+    }
+}
+
+/// A role's key: its colour with an edge, so a light one still holds its square on the paper.
+private struct RoleKey: View {
+    let colour: Color
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1).fill(colour).frame(width: 10, height: 10)
+            .overlay(RoundedRectangle(cornerRadius: 1).stroke(Palette.shadow.opacity(0.3), lineWidth: 1))
+    }
+}
+
+/// Storage, then memory, then every device the run uses, then the speed, on the mat, joined by
+/// connectors in the colour of the part they leave. Each part keeps its role's colour
+/// (docs/design.md): storage, memory, compute.
+private struct MachineMat: View {
+    let plan: PlanResult
+    @State private var memoryOpen = false
+
+    var body: some View {
+        let p = plan
+        let f = p.figures
+        let hostAt = p.pools.firstIndex { $0.name == "host" } ?? (p.pools.isEmpty ? nil : 0)
+        let pool = hostAt.map { p.pools[$0] }
+        let held = f.heldBytes.map { Bytes.label($0) }
+        let used = p.devices.filter { $0.status == "used" }
+        VStack(alignment: .leading, spacing: 0) {
+            MatPart(colour: Palette.storage, picture: p.host?.storagePicture, title: "Storage",
+                    figure: f.storageGbs.map { String(format: "%.1f", $0) }, unit: "GB/s",
+                    sub: p.modelFileBytes > 0 ? "Holds the model, \(Bytes.label(p.modelFileBytes))" : "Holds the model") {}
+            MatConnector(colour: Palette.storage,
+                         caption: p.streamingDeclined ? "The model is read from here once, as it loads."
+                             : "The parts of the model not in memory are read from here while it writes.")
+            MatPart(colour: Palette.memory, picture: p.host?.memoryPicture,
+                    title: pool.map { $0.capBytes > 0 ? "Memory, \(Bytes.label($0.capBytes))" : $0.label } ?? "Memory",
+                    figure: held.map { String($0.split(separator: " ").first ?? "") },
+                    unit: held.map { "\($0.split(separator: " ").last ?? "") held" } ?? "",
+                    sub: pool?.estimated == true ? "An even share of the devices' sum" : "",
+                    open: p.pools.isEmpty ? nil : $memoryOpen)
+            {
+                if let pool { PoolBar(pool: pool) }
             }
-            GeometryReader { g in
-                HStack(spacing: 0) {
-                    ForEach(held.indices, id: \.self) { i in
-                        Rectangle().fill(Self.colour(i))
-                            .frame(width: g.size.width * Double(held[i].bytes) / Double(whole))
+            // What the memory holds, row by row, on a tap: closed, the bar says enough.
+            if memoryOpen, !p.pools.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let pool { PoolRows(pool: pool) }
+                    ForEach(p.pools.indices.filter { $0 != hostAt }, id: \.self) { i in
+                        let other = p.pools[i]
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(other.label + (other.estimated ? " (an even share of the devices' sum)" : ""))
+                                    .font(.ui(14)).foregroundStyle(Palette.text)
+                                Spacer()
+                                if other.capBytes > 0 {
+                                    Text("of " + Bytes.label(other.capBytes)).font(.ui(13)).foregroundStyle(Palette.muted)
+                                }
+                            }
+                            PoolBar(pool: other)
+                            PoolRows(pool: other)
+                        }
                     }
-                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 3).fill(Palette.surface.opacity(0.92)))
+                .padding(.top, 8)
             }
-            .frame(height: 24)
-            .background(Palette.surface2)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            ForEach(held.indices, id: \.self) { i in
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3).fill(Self.colour(i)).frame(width: 12, height: 12)
-                    Text(held[i].label).font(.ui(15)).foregroundStyle(Palette.text)
-                    Spacer()
-                    if held[i].locked { Badge(text: "locked") }
-                    Text(Bytes.label(held[i].bytes)).font(.ui(14)).foregroundStyle(Palette.text)
+            if used.isEmpty {
+                if !p.devicesNoneText.isEmpty {
+                    Text(p.devicesNoneText).font(.ui(12)).foregroundStyle(Palette.muted).onMat().padding(.top, 8)
                 }
-            }
-            if free > 0 {
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3).strokeBorder(Palette.line, lineWidth: Grid.line).frame(width: 12, height: 12)
-                    Text("Free").font(.ui(15)).foregroundStyle(Palette.text)
-                    Spacer()
-                    Text(Bytes.label(free)).font(.ui(14)).foregroundStyle(Palette.text)
+                MatConnector(colour: Palette.memory)
+            } else {
+                MatConnector(colour: Palette.memory,
+                             caption: p.lanes.map { "\($0.label) on \($0.on.joined(separator: " and "))" }.joined(separator: ", "))
+                ForEach(used.indices, id: \.self) { i in
+                    let d = used[i]
+                    if i > 0 { MatConnector(colour: Palette.memory) }
+                    MatPart(colour: Palette.compute, picture: d.picture, title: d.description.isEmpty ? d.name : d.description,
+                            note: !d.description.isEmpty && d.description != d.name ? d.name : "")
+                    {
+                        if !d.badge.isEmpty { JobBadge(text: d.badge) }
+                        if !d.rateText.isEmpty { Text(d.rateText).font(.ui(12)).foregroundStyle(Palette.text).onMat() }
+                        if !d.why.isEmpty {
+                            Text(d.why).font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true).onMat()
+                        }
+                    }
                 }
+                MatConnector(colour: Palette.compute)
             }
-            ForEach(pool.rows.filter(\.inTurn).indices, id: \.self) { i in
-                let r = pool.rows.filter(\.inTurn)[i]
-                Text("\(r.label): \(Bytes.label(r.bytes)) borrowed from the expert cache while a prompt runs, given back after.")
-                    .font(.ui(12)).foregroundStyle(Palette.muted)
+            MatSpeed(figures: f, fromLastLoad: p.fromLastLoad)
+        }
+        .padding(.horizontal, 14).padding(.top, 16).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MatGrid())
+        .background(Palette.bg)
+        .clipShape(RoundedRectangle(cornerRadius: MatSize.corner))
+        .overlay(RoundedRectangle(cornerRadius: MatSize.corner).stroke(Palette.lineStrong, lineWidth: 1))
+    }
+}
+
+/// One part of the machine on the mat: its picture on a plate, then its role's key and name, the
+/// one figure it is known by set large with its unit small, a line, and what it holds. With `open`
+/// it opens on a tap, which a chevron says.
+private struct MatPart<Content: View>: View {
+    let colour: Color
+    let picture: PlanResult.Picture?
+    let title: String
+    var note = ""
+    var figure: String?
+    var unit = ""
+    var sub = ""
+    var open: Binding<Bool>?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let row = HStack(alignment: .top, spacing: 12) {
+            Plate(picture: picture)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 6) {
+                    RoleKey(colour: colour)
+                    // foregroundColor: a Text joined to a Text keeps its colour only that way before iOS 17.
+                    (Text(title).font(.ui(15, weight: .bold)).foregroundColor(Palette.text)
+                        + Text(note.isEmpty ? "" : "  \(note)").font(.ui(13)).foregroundColor(Palette.muted))
+                        .onMat()
+                    if let open {
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.down").font(.caption.bold())
+                            .rotationEffect(.degrees(open.wrappedValue ? 180 : 0))
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                if let figure {
+                    HStack(alignment: .lastTextBaseline, spacing: 4) {
+                        Text(figure).font(.display(26, weight: 800)).monospacedDigit().foregroundStyle(Palette.text)
+                        if !unit.isEmpty { Text(unit).font(.ui(13)).foregroundStyle(Palette.muted) }
+                    }
+                    .onMat()
+                }
+                if !sub.isEmpty { Text(sub).font(.ui(12)).foregroundStyle(Palette.muted).onMat() }
+                content
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let open {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { open.wrappedValue.toggle() }
+            } label: { row.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint(open.wrappedValue ? "Hides what the memory holds" : "Shows what the memory holds")
+        } else {
+            row
         }
     }
 }
 
-/// A device the plan saw: its prompt rate as a bar scaled to the fastest, its badge in the server's
-/// words coloured by its role alone, and why.
-private struct DeviceRow: View {
-    let device: PlanResult.Device
-    let scale: Double
+/// The line from one part down to the next, under the plates' middle, in the colour of the part it
+/// leaves, with what moves along it.
+private struct MatConnector: View {
+    let colour: Color
+    var caption = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: Grid.s) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name).font(.ui(16, bold: true)).foregroundStyle(Palette.text)
-                    if !device.description.isEmpty, device.description != device.name {
-                        Text(device.description).font(.ui(12)).foregroundStyle(Palette.muted)
-                    }
-                }
-                Spacer()
-                Badge(text: device.badge, color: colour)
+        HStack(alignment: .center, spacing: 12) {
+            RoundedRectangle(cornerRadius: 2).fill(colour).frame(width: 4).frame(width: MatSize.plate.width)
+            if !caption.isEmpty {
+                Text(caption).font(.ui(12, weight: .semibold)).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true).onMat().padding(.vertical, 6)
             }
-            Meter(fraction: device.promptRatio > 0 ? max(0.02, device.promptRatio / scale) : 0,
-                  color: device.status == "used" ? Palette.accent : Palette.muted, height: 10)
-            if !device.rateText.isEmpty { Text(device.rateText).font(.ui(13)).foregroundStyle(Palette.text) }
-            if !device.why.isEmpty { Text(device.why).font(.ui(12)).foregroundStyle(Palette.muted) }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 30)
+    }
+}
+
+/// A job the device does in this run: the compute key and its words in ink, not a state's colour
+/// (the web UI's `job` badge).
+private struct JobBadge: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 1).fill(Palette.compute).frame(width: 8, height: 8)
+            Text(text).font(.ui(12)).foregroundStyle(Palette.text)
+        }
+        .padding(.horizontal, 7).padding(.vertical, 2)
+        .background(RoundedRectangle(cornerRadius: 4).fill(Palette.surface2))
+    }
+}
+
+/// The figure the screen is about, at the mat's foot: tokens a second, measured once the model
+/// answered, else expected, with the server's words comparing the two.
+private struct MatSpeed: View {
+    let figures: PlanResult.Figures
+    let fromLastLoad: Bool
+
+    var body: some View {
+        let f = figures
+        if let rate = f.measuredTokS ?? f.expectedTokS {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .lastTextBaseline, spacing: 12) {
+                    Readout(value: PlanView.number(rate), size: 60)
+                    Text(f.measuredTokS != nil ? "tokens a second\non the last answer" : "tokens a second,\nexpected")
+                        .font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true).onMat()
+                }
+                if f.measuredTokS != nil, let c = f.speedCheck {
+                    // The server's words: a percentage while close, a ratio once far apart.
+                    HStack(spacing: 6) {
+                        Badge(text: c.badge, color: c.ok ? Palette.ok : Palette.warn)
+                        Text(c.against).font(.ui(13)).foregroundStyle(Palette.muted).onMat()
+                    }
+                } else if f.measuredTokS != nil, let e = f.expectedTokS {
+                    Text("\(PlanView.number(e)) tokens a second expected under this plan").font(.ui(13)).foregroundStyle(Palette.muted).onMat()
+                } else {
+                    Text(fromLastLoad ? "Measured after the first answer" : "Measured after a load")
+                        .font(.ui(13)).foregroundStyle(Palette.muted).onMat()
+                }
+            }
+        } else {
+            Text("No speed yet: it shows here once the model answers.").font(.ui(13)).foregroundStyle(Palette.muted).onMat()
         }
     }
+}
 
+/// The one measured figure in the dot-matrix face (docs/design.md, "Type"). The face draws a point
+/// as a five-dot cross that reads as a plus, so the point is one cell of the matrix on the digits'
+/// bottom row, as the web UI's Readout draws it; read whole by VoiceOver.
+private struct Readout: View {
+    let value: String
+    let size: CGFloat
+
+    var body: some View {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        HStack(alignment: .lastTextBaseline, spacing: 0) {
+            ForEach(parts.indices, id: \.self) { i in
+                if i > 0 {
+                    Rectangle().fill(Palette.text).frame(width: size * 0.085, height: size * 0.085)
+                        .padding(.horizontal, size * 0.06)
+                        .alignmentGuide(.lastTextBaseline) { $0[.bottom] }
+                }
+                Text(parts[i]).font(.readout(size)).monospacedDigit().foregroundStyle(Palette.text).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(value)
+    }
+}
+
+/// The devices the run leaves out, folded under the mat: each its plate, faded, its words and its
+/// badge; why on a tap.
+private struct OtherDevices: View {
+    let devices: [PlanResult.Device]
+    @State private var open = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: MatSize.corner)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { open.toggle() }
+            } label: {
+                HStack(spacing: Grid.s) {
+                    Text("Other devices").font(.ui(15, weight: .bold)).foregroundStyle(Palette.text)
+                    Spacer()
+                    Text("\(devices.count) not used").font(.ui(13)).foregroundStyle(Palette.muted)
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                        .rotationEffect(.degrees(open ? 180 : 0)).foregroundStyle(Palette.muted)
+                }
+                .padding(.horizontal, 14).frame(minHeight: 48).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                ForEach(devices.indices, id: \.self) { i in
+                    Rectangle().fill(Palette.line).frame(height: 1)
+                    OtherDeviceRow(device: devices[i])
+                }
+            }
+        }
+        .background(shape.fill(Palette.surface))
+        .overlay(shape.stroke(Palette.lineStrong, lineWidth: 1))
+    }
+}
+
+private struct OtherDeviceRow: View {
+    let device: PlanResult.Device
+    @State private var why = false
+
+    var body: some View {
+        let d = device
+        let line = [d.description != d.name ? d.description : "", d.rateText].filter { !$0.isEmpty }.joined(separator: ", ")
+        Button { why.toggle() } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Plate(picture: d.picture, size: MatSize.smallPlate, faded: true).opacity(0.75)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(d.name).font(.ui(14, weight: .bold)).foregroundStyle(Palette.text)
+                        if !line.isEmpty { Text(line).font(.ui(12)).foregroundStyle(Palette.muted) }
+                    }
+                    Spacer(minLength: Grid.s)
+                    if !d.badge.isEmpty { Badge(text: d.badge, color: colour) }
+                }
+                if why, !d.why.isEmpty {
+                    Text(d.why).font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(d.why.isEmpty)
+    }
+
+    /// A badge's colour, from the device's state alone; its words are the server's.
     private var colour: Color {
         switch device.status {
         case "used": return Palette.ok
@@ -441,25 +694,128 @@ private struct DeviceRow: View {
     }
 }
 
+/// One memory pool as one bar: every row held for the run a run in memory's colour, parted by a
+/// gap, then what is free, against the larger of what the process may hold and the sum. Memory
+/// keeps one colour: the parts are told apart by their gaps and their rows (on a tap), not by hue.
+private struct PoolBar: View {
+    let pool: PlanResult.Pool
+
+    var body: some View {
+        let held = pool.rows.filter { !$0.inTurn }
+        let sum = held.reduce(Int64(0)) { $0 + $1.bytes }
+        let whole = max(1, max(pool.capBytes, sum))
+        let free = whole - sum
+        GeometryReader { g in
+            let gaps = CGFloat(max(0, held.count - (free > 0 ? 0 : 1))) * 2
+            let room = max(0, g.size.width - gaps)
+            HStack(spacing: 2) {
+                ForEach(held.indices, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1).fill(Palette.memory)
+                        .frame(width: room * Double(held[i].bytes) / Double(whole))
+                }
+                if free > 0 { RoundedRectangle(cornerRadius: 1).fill(Palette.surface2) }
+            }
+        }
+        .frame(height: 10)
+        .padding(.top, 4)
+    }
+}
+
+/// A pool's rows: what each holds, locked or not, what stays free, and what a prompt borrows.
+private struct PoolRows: View {
+    let pool: PlanResult.Pool
+
+    var body: some View {
+        let held = pool.rows.filter { !$0.inTurn }
+        let sum = held.reduce(Int64(0)) { $0 + $1.bytes }
+        let free = max(pool.capBytes, sum) - sum
+        let lent = pool.rows.filter(\.inTurn)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(held.indices, id: \.self) { i in
+                if i > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
+                HStack(spacing: Grid.s) {
+                    Text(held[i].label).font(.ui(13)).foregroundStyle(Palette.text)
+                    if held[i].locked { Badge(text: "locked") }
+                    Spacer()
+                    Text(Bytes.label(held[i].bytes)).font(.mono(13)).foregroundStyle(Palette.text)
+                }
+            }
+            if free > 0 {
+                if !held.isEmpty { Rectangle().fill(Palette.line).frame(height: 1) }
+                HStack(spacing: Grid.s) {
+                    Text("Free").font(.ui(13)).foregroundStyle(Palette.muted)
+                    Spacer()
+                    Text(Bytes.label(free)).font(.mono(13)).foregroundStyle(Palette.muted)
+                }
+            }
+            ForEach(lent.indices, id: \.self) { i in
+                Text("\(lent[i].label): \(Bytes.label(lent[i].bytes)) borrowed from the expert cache while a prompt runs, given back after.")
+                    .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 /// The three groups: the settings the plan decided, open; the ones it left and the notes, folded,
 /// each with a count and a line on what it holds.
+/// Why the plan is what it is, in the order the planner reasons (the web UI's "Why this plan"): the
+/// memory free, the model against it, and what follows. Each line is the server's own words; the
+/// speed that comes of it is the mat's last part, just above.
+private struct WhyThisPlan: View {
+    let plan: PlanResult
+
+    var body: some View {
+        let regime = plan.decisions.first { $0.knob == "regime" }
+        Fold(title: ScreenWords.whyPlan, open: true) {
+            VStack(alignment: .leading, spacing: Grid.s) {
+                if let h = plan.host, h.memoryTotal > 0 {
+                    step(ScreenWords.storyMemory, "\(Bytes.label(h.holdable)) of \(Bytes.label(h.memoryTotal))", h.text)
+                    arrow
+                }
+                if plan.modelFileBytes > 0 {
+                    step(ScreenWords.storyModel, Bytes.label(plan.modelFileBytes), plan.modelSizeText)
+                    arrow
+                }
+                step(ScreenWords.storySo, plan.sentence.isEmpty ? plan.regime : plan.sentence, regime?.brief ?? "")
+            }
+        }
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.down").font(.caption).foregroundStyle(Palette.muted)
+    }
+
+    private func step(_ title: String, _ figure: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.ui(12)).foregroundStyle(Palette.muted)
+            Text(figure).font(.figure(16, weight: .semibold)).foregroundStyle(Palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if !text.isEmpty {
+                Text(text).font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct PlanDecisions: View {
     let decisions: [PlanDecision]
     /// Settings, landed on the row of a knob.
     var openSetting: (String) -> Void
+    /// A choice is changed where it is read, with the row Settings draws for it.
+    var editable = false
 
     var body: some View {
         let g = PlanDecision.grouped(decisions)
         if !g.set.isEmpty {
-            Fold(title: "Set by the plan · \(g.set.count)", open: true) { rows(g.set) }
+            Fold(title: "Set by the plan", count: g.set.count, open: true) { rows(g.set) }
         }
         if !g.kept.isEmpty {
-            Fold(title: "Left as is · \(g.kept.count)", hint: "Settings the plan looked at and left as they were.") {
+            Fold(title: "Left as is", count: g.kept.count, hint: "Settings the plan looked at and left as they were.") {
                 rows(g.kept)
             }
         }
         if !g.notes.isEmpty {
-            Fold(title: "Notes · \(g.notes.count)", hint: "What the plan measured and weighed. None of these is a setting.") {
+            Fold(title: "Notes", count: g.notes.count, hint: "What the plan measured and weighed. None of these is a setting.") {
                 rows(g.notes)
             }
         }
@@ -468,7 +824,7 @@ struct PlanDecisions: View {
     // Keyed by position: a knob can carry several decisions (a note topic can recur).
     private func rows(_ list: [PlanDecision]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(list.indices, id: \.self) { DecisionRow(decision: list[$0], openSetting: openSetting) }
+            ForEach(list.indices, id: \.self) { DecisionRow(decision: list[$0], openSetting: openSetting, editable: editable) }
         }
     }
 }
@@ -476,25 +832,38 @@ struct PlanDecisions: View {
 /// One decision: its label, value and source; on a tap the one-line brief, the full reason behind
 /// Why, and the way to the setting.
 private struct DecisionRow: View {
+    @EnvironmentObject private var engine: Engine
     let decision: PlanDecision
     var openSetting: (String) -> Void
+    var editable = false
     @State private var open = false
     @State private var why = false
+    @State private var failure: String?
+
+    /// The parameter table's editable row for this decision's knob, nil where there is none.
+    private var spec: ParamSpec? {
+        guard editable, decision.group != "notes" else { return nil }
+        return engine.params.first { $0.key == decision.knob && $0.kind != .path && !$0.groupReadOnly }
+    }
 
     var body: some View {
         let d = decision
         VStack(alignment: .leading, spacing: 6) {
             Button { open.toggle() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2.bold())
-                        .foregroundStyle(Palette.muted).frame(width: 12)
-                    Text(d.title).font(.ui(15)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                HStack(alignment: .center, spacing: Grid.s) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(d.title).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                        Text(Self.sourceWords(d.source)).font(.ui(12))
+                            .foregroundStyle(d.source == "unprobed" ? Palette.warn : Palette.muted)
+                    }
                     Spacer(minLength: Grid.s)
                     if !d.shownValue.isEmpty {
-                        Text(d.shownValue).font(.ui(15, bold: true)).foregroundStyle(Palette.accentInk)
+                        Text(d.shownValue).font(.figure(15, weight: .semibold)).foregroundStyle(Palette.text)
                             .multilineTextAlignment(.trailing)
                     }
-                    Badge(text: d.source, color: Self.sourceColor(d.source))
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                        .foregroundStyle(Palette.muted)
                 }
                 .contentShape(Rectangle())
             }
@@ -505,7 +874,11 @@ private struct DecisionRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if !d.brief.isEmpty, d.brief != d.reason, !d.reason.isEmpty {
                         Button { why.toggle() } label: {
-                            Text(why ? "Why  ▾" : "Why  ▸").font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk)
+                            HStack(spacing: 4) {
+                                Text("Why").font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk)
+                                Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(Palette.accentInk)
+                                    .rotationEffect(.degrees(why ? 180 : 0))
+                            }
                         }
                         .buttonStyle(.plain)
                         if why {
@@ -513,23 +886,31 @@ private struct DecisionRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    // The setting itself: its card and fold opened, the field focused.
-                    if !d.label.isEmpty, d.group != "notes" {
+                    // The setting itself, here: a choice changed where it is read. A knob the table has
+                    // no editable row for still opens Settings, its card and fold opened.
+                    if let spec {
+                        ParamRow(spec: spec, decision: d,
+                                 needsReload: engine.config?.reloadKeys.contains(spec.key) == true,
+                                 onError: { failure = $0 })
+                        if let failure { Text(failure).font(.ui(12)).foregroundStyle(Palette.err) }
+                    } else if !d.label.isEmpty, d.group != "notes" {
                         Button("Open \(d.title) in Settings") { openSetting(d.knob) }.buttonStyle(.appSecondary)
                     }
                 }
-                .padding(.leading, 20)
             }
         }
         .padding(.vertical, Grid.s)
     }
 
-    static func sourceColor(_ s: String) -> Color {
+    /// Where a value came from, in words (the web UI's Machine words).
+    static func sourceWords(_ s: String) -> String {
         switch s {
-        case "measured": return Palette.ok
-        case "operator": return Palette.warn
-        case "unprobed": return Palette.err
-        default: return Palette.muted
+        case "measured": return "Measured here"
+        case "derived": return "Worked out"
+        case "policy": return "Rule"
+        case "operator": return "Your setting"
+        case "unprobed": return "Not measured yet"
+        default: return s
         }
     }
 }
@@ -543,7 +924,7 @@ struct PlanProgressCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Measuring this device").font(.ui(18, bold: true)).foregroundStyle(Palette.text)
+            Text("Measuring this device").font(.display(18)).foregroundStyle(Palette.text)
             Meter(fraction: progress?.fraction ?? 0, height: 10)
             ForEach(done, id: \.self) { step(state: "done", colour: Palette.ok, label: $0) }
             if let p = progress {

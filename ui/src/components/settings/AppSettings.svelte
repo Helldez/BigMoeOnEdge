@@ -21,7 +21,7 @@
   }
 </script>
 
-<section class="card section" aria-labelledby="app-title">
+<section class="section" aria-labelledby="app-title">
   <h2 id="app-title">{t('settings.app')}</h2>
   {#if desktopState.info}<p class="muted small">{t('app.version', { version: desktopState.info.version, target: desktopState.info.target })}</p>{/if}
   <div class="setting">

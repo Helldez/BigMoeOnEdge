@@ -646,7 +646,11 @@ struct PrefillDeviceConfig {
     // float32 and keeps that scratch: 1940 MiB on a 248k vocabulary at load, outside every budget.
     // As many rows as stay under that, for the most statistics a narrow product allows.
     static constexpr int verify_rows = 31;
-    static constexpr float verify_min_agree = 0.9f; // rows whose top token must match the host's
+    // Rows whose top token must match the host's. A broken device lands far below it (a fused output
+    // left unwritten: 0 of 31; a phone GPU's half-precision prefill: noise); a backend that only rounds
+    // differently lands above it. Hexagon 2.0's NPU, coherent text and the same answers as the host on
+    // long prompts, agreed on 87-94% of rows, which a 90% bar refused at random from load to load.
+    static constexpr double verify_min_agree = 0.8; // a double: 0.8f is above 0.8, and eight rows in ten would fail it
 
     // How many layers of streamed experts the device holds at once (with moe.enabled). Two reads a
     // layer while the one before it computes; one reads each layer at its own routing node, with

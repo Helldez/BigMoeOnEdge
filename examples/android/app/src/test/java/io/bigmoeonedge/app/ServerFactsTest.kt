@@ -116,10 +116,10 @@ class ServerFactsTest {
         // A key the table does not know is still shown, under its own name.
         assertEquals(Triple("newer_knob", "newer_knob", "7"), rows.last())
         // The identity names what changes the reply and is off its default, and nothing else.
-        assertEquals("q.gguf · streamed · Drop cold experts 0.25", Csv(emptyList(), emptyList(), emptyList(), info).label(g))
+        assertEquals("q.gguf, streamed, Drop cold experts 0.25", Csv(emptyList(), emptyList(), emptyList(), info).label(g))
         // A file recorded before the app wrote its own preamble names the same fact moe_stream.
         val older = linkedMapOf("model" to "q.gguf", "moe_stream" to "0")
-        assertEquals("q.gguf · mmap baseline", Csv(emptyList(), emptyList(), emptyList(), older).label(g))
+        assertEquals("q.gguf, mmap baseline", Csv(emptyList(), emptyList(), emptyList(), older).label(g))
     }
 
     @Test
@@ -135,7 +135,7 @@ class ServerFactsTest {
                 "# bmoe_metrics v=app engine=1 model=Qwen3.gguf\nstep,wall_ms,turn\n1,10,1\n" +
                     "# summary turn=1 tokens=1 tok/s=1.45\n# summary turn=2 tok/s=0.75 tokens=1\n",
             )
-            assertEquals("Q · 1.45→0.75 t/s", runTitle(csv))
+            assertEquals("Q, 1.45→0.75 t/s", runTitle(csv))
         } finally {
             csv.delete()
         }

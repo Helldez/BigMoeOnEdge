@@ -161,11 +161,11 @@ const char * regime_name(Regime r) {
     return "?";
 }
 
-LayerSlots layer_slots(int32_t n_gpu_layers, uint32_t n_layer) {
+LayerSlots layer_slots(int32_t n_gpu_layers, const ModelProfile & m) {
     LayerSlots s;
-    s.n_layer = n_layer;
-    const uint32_t slots = n_layer + 1;
-    s.on_device = n_gpu_layers < 0 ? slots : std::min<uint32_t>((uint32_t) n_gpu_layers, slots);
+    s.n_layer = m.n_layer;
+    s.n_head = m.n_mtp_layer;
+    s.on_device = n_gpu_layers < 0 ? s.count() : std::min<uint32_t>((uint32_t) n_gpu_layers, s.count());
     return s;
 }
 
@@ -522,16 +522,18 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         out.budget = on_devices + spare_sum;
         return out;
     }
-    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m.n_layer);
-    const uint32_t slots = m.n_layer + 1;
+    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m);
+    const uint32_t slots = ls.count();
     const auto is_moe = [&](uint32_t il) {
         return m.moe_layers.empty() || std::find(m.moe_layers.begin(), m.moe_layers.end(), il) != m.moe_layers.end();
     };
     const auto experts_home = [&](uint32_t il) {
         return std::find(pl.host_expert_layers.begin(), pl.host_expert_layers.end(), il) != pl.host_expert_layers.end();
     };
+    // `tail` is the slots past the blocks a card holds (the head's and the output's): they stay
+    // where the fitter put them, so a new split gives them back to the same card.
     struct Card {
-        uint32_t layers = 0, whole = 0, output = 0;
+        uint32_t layers = 0, whole = 0, tail = 0;
         uint64_t spare = 0;
         double room = 0.0;
     };
@@ -542,8 +544,8 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         for (const auto & sp : pl.device_spare)
             if (sp.first == pl.device_split[i].first) c.spare = sp.second;
         for (uint32_t k = 0; k < pl.device_split[i].second && at < slots; ++k, ++at) {
-            if (at == m.n_layer) {
-                c.output = 1;
+            if (at >= m.n_layer) {
+                ++c.tail;
                 continue;
             }
             ++c.layers;
@@ -661,8 +663,7 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         out.resplit = true;
         out.split.clear();
         for (size_t i = 0; i < cards.size(); ++i)
-            if (even[i] + cards[i].output > 0)
-                out.split.emplace_back(pl.device_split[i].first, even[i] + cards[i].output);
+            if (even[i] + cards[i].tail > 0) out.split.emplace_back(pl.device_split[i].first, even[i] + cards[i].tail);
     }
     return out;
 }
@@ -869,8 +870,9 @@ SideCost side_at(double tokens_per_second, int failed_opens) {
 }
 
 // ── what a draft takes on the device its target runs on ──
-// The drafts this model has, as the sides of one decision: its own head, read from its file, and a
-// draft model the front-end paired with it (ModelProfile::drafter). The engine never looks for a
+// The drafts this model has, as the sides of one decision: its own head, read from its file or in a file
+// of its own the front-end paired with it (ModelProfile::mtp_head_file), and a draft model the front-end
+// paired with it (ModelProfile::drafter). The engine never looks for a
 // draft file; the rules ask which drafts there are and never name a kind.
 struct DraftOption {
     DraftSource source = DraftSource::none;
@@ -883,7 +885,7 @@ struct DraftOption {
 };
 std::vector<DraftOption> draft_options(const ModelProfile & m) {
     std::vector<DraftOption> out;
-    if (m.has_mtp)
+    if (m.has_mtp || !m.mtp_head_file.path.empty())
         out.push_back({DraftSource::mtp, KnobTrialConfig::spec_side_head, m.knobs.spec_tps, m.knobs.spec_unviable,
                        m.knobs.spec_prompt_tps, m.knobs.spec_prompt_at, "its own MTP head"});
     if (!m.drafter.path.empty())
@@ -969,13 +971,13 @@ void choose_device_tier(Planning & s) {
     // The dense part of every layer must already be on the devices: it is read by every token, so it
     // has the first claim on the fast memory, and the fitter gives it that claim before any expert.
     // A layer whose dense part is left on the host would cross to reach a cache on the device.
-    // llama.cpp counts n_layer + 1 slots, the output last, and fills the devices from the top, so
-    // every block is there only from n_layer + 1: at n_layer the first block is still the host's,
-    // which is the count choose_graph_width calls short too.
-    if ((uint32_t) pl.n_gpu_layers <= m.n_layer) {
+    // llama.cpp fills its slots (LayerSlots) from the top, the output first, so the first block is
+    // the last to reach a device, which is the count choose_graph_width calls short too.
+    const LayerSlots every = layer_slots(pl.n_gpu_layers, m);
+    if (!every.every_block_on_device()) {
         s.note("device-cache-mb", "0", Source::Derived,
                "Not every layer's dense part fits on the device: no cache of experts there.",
-               "the capacity fitter put " + u64s((uint64_t) pl.n_gpu_layers) + " of " + u64s(m.n_layer + 1) +
+               "the capacity fitter put " + u64s((uint64_t) every.on_device) + " of " + u64s(every.count()) +
                    " layers on the devices, so some dense parts are on the host, and a cache would leave them there");
         return;
     }
@@ -1390,8 +1392,8 @@ void price_layers_home(Planning & s) {
     if (s.p.config.moe.device_cache_mb > 0) return; // the device tier keeps every layer on the device
 
     // The device slots, top down as llama.cpp fills them: the layers and, last, the output.
-    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m.n_layer);
-    const uint32_t slots = m.n_layer + 1, ngl = ls.on_device;
+    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m);
+    const uint32_t slots = ls.count(), ngl = ls.on_device;
     std::vector<std::pair<std::string, uint32_t>> split = pl.device_split;
     if (split.empty()) {
         for (const ComputeDevice & d : s.hw.devices)
@@ -1407,6 +1409,7 @@ void price_layers_home(Planning & s) {
     struct Part {
         const ComputeDevice * dev = nullptr;
         uint32_t dense_only = 0, whole = 0;
+        uint32_t head = 0; // the head's slots: they stay where they are
         bool output = false;
     };
     std::vector<Part> parts;
@@ -1416,8 +1419,10 @@ void price_layers_home(Planning & s) {
         for (const ComputeDevice & d : s.hw.devices)
             if (!d.is_cpu && d.name == e.first) q.dev = &d;
         for (uint32_t k = 0; k < e.second && at < slots; ++k, ++at) {
-            if (at == m.n_layer)
+            if (at == ls.output_slot())
                 q.output = true;
+            else if (at >= m.n_layer)
+                ++q.head;
             else if (is_moe(at) && experts_home(at))
                 ++q.dense_only;
             else
@@ -1485,7 +1490,7 @@ void price_layers_home(Planning & s) {
     std::string refused = layer_bound == 0 || dense_home == 0 ? "the size of the file's layers is unknown" : "";
     uint32_t whole_total = 0;
     for (const Part & q : parts) {
-        const uint32_t keep = q.whole + (q.output ? 1 : 0);
+        const uint32_t keep = q.whole + q.head + (q.output ? 1 : 0);
         whole_total += keep;
         if (keep == 0 || !refused.empty()) continue;
         const uint64_t bound = (uint64_t) q.whole * layer_bound + (q.output ? m.group(WeightGroup::Output).bytes : 0) +
@@ -1505,7 +1510,7 @@ void price_layers_home(Planning & s) {
     w.device_split.clear();
     if (!pl.device_split.empty())
         for (const Part & q : parts) {
-            const uint32_t keep = q.whole + (q.output ? 1 : 0);
+            const uint32_t keep = q.whole + q.head + (q.output ? 1 : 0);
             if (keep && q.dev) w.device_split.emplace_back(q.dev->name, keep);
         }
     // Below the devices' slots every block is the host's, experts and all, so no override is needed,
@@ -2143,8 +2148,9 @@ Regime residency_regime(Planning & s) {
     // refaulted a page at a time under whatever else the machine is doing. The bar is a policy ratio
     // rather than a measurement, and the reason it can be this crude is that the error is asymmetric
     // by two orders of magnitude: streaming a model that would have fitted costs some reads, while
-    // residency on a model that does not is 0.1 tok/s against 5.0. Until the headroom probe exists,
-    // the cheap side of that asymmetry is the right default, and a caller who disagrees drops --auto.
+    // residency on a model that does not is 0.1 tok/s against 5.0. The bar is a fifth of the model
+    // beyond the margin (PlannerPolicy::fits_air_ratio): enough to keep a model that fits only just
+    // off residency, not so much that a machine with room to spare streams.
     s.air = s.usable > s.held_all() ? s.usable - s.held_all() : 0;
     // The pass that plans the model as held whole (whole_room) is asked what that plan is, not
     // whether to make it: the plan that streams was made first and is what it is weighed against.
@@ -2492,7 +2498,7 @@ void choose_shared_device(Planning & s, uint64_t resident) {
     std::snprintf(measured, sizeof(measured), "%.2f tok/s on %s against %.2f on the CPU", on, dev.name.c_str(), off);
 
     const auto on_device = [&](Source src, const std::string & brief, const std::string & reason) {
-        const int layers = (int) s.model.n_layer + 1; // every block and the output head
+        const int layers = (int) layer_slots(-1, s.model).count(); // every slot
         c.n_gpu_layers = layers;
         c.buft_overrides.clear();
         c.device_split.assign(1, {dev.name, layers});
@@ -2926,12 +2932,13 @@ void calibrate_decode_cost(Planning & s) {
     const int threads = planned_decode_threads(s);
     // dt:plan.decode-cost
     if (mk.decode_gpu_layers != c.n_gpu_layers || (mk.decode_device_cache_mb > 0) != (c.moe.device_cache_mb > 0)) {
+        const auto layers = [](int n) { return n < 0 ? std::string("every layer") : u64s((uint64_t) n) + " layers"; };
         s.note("decode-cost", "probed", Source::Derived,
                "Decode is priced from the probes: the decode measured here ran with another device placement.",
-               "an earlier load measured this decode with " + u64s((uint64_t) mk.decode_gpu_layers) +
-                   " layers on devices and " + (mk.decode_device_cache_mb > 0 ? std::string("a") : std::string("no")) +
-                   " device expert cache, and this plan places " + u64s((uint64_t) std::max(0, c.n_gpu_layers)) +
-                   " layers with " + (c.moe.device_cache_mb > 0 ? "a" : "no") +
+               "an earlier load measured this decode with " + layers(mk.decode_gpu_layers) + " on devices and " +
+                   (mk.decode_device_cache_mb > 0 ? std::string("a") : std::string("no")) +
+                   " device expert cache, and this plan places " + layers(c.n_gpu_layers) + " with " +
+                   (c.moe.device_cache_mb > 0 ? "a" : "no") +
                    " device cache: a figure measured under another placement does not answer for this one");
         return;
     }
@@ -3132,7 +3139,15 @@ struct PrefillSurvey {
 
 PrefillSurvey survey_prefill(const HardwareProfile & hw, const MeasuredKnobs & knobs) {
     PrefillSurvey v;
-    for (const ComputeDevice & d : hw.devices) {
+    // A card's other backends too: a prefill device is handed to llama.cpp by name, and runs on the
+    // backend named, whichever one drives the card's layers.
+    std::vector<const ComputeDevice *> all;
+    for (const ComputeDevice & d : hw.devices)
+        all.push_back(&d);
+    for (const ComputeDevice & d : hw.other_backends)
+        all.push_back(&d);
+    for (const ComputeDevice * dp : all) {
+        const ComputeDevice & d = *dp;
         if (d.is_cpu) continue;
         ++v.n_accel;
         if (d.usable == Tri::No) { // it did not survive being probed: nothing to weigh
@@ -3447,8 +3462,9 @@ Allocation plan_prefill(Planning & s, AllocationInputs & ai) {
         // find that device's facts and for nothing else; one the profile does not know is charged
         // as if it shared the pool, which is the safe reading.
         const ComputeDevice * dev = nullptr;
-        for (const ComputeDevice & d : hw.devices)
-            if (!d.is_cpu && d.name == p.config.prefill.device) dev = &d;
+        for (const auto * list : {&hw.devices, &hw.other_backends})
+            for (const ComputeDevice & d : *list)
+                if (!d.is_cpu && d.name == p.config.prefill.device) dev = &d;
         charge_prefill(s, dev, ai, p.config.prefill.slots, p.config.prefill.slots_on_demand);
         Allocation alloc = allocate(hw, s.host_model, ai, s.pol);
         s.note("prefill-device", p.config.prefill.device, Source::Operator,
@@ -3667,6 +3683,25 @@ void charge_caller_cache(Planning & s) {
                    u64s(mib(l.holdable_cap)) + " MiB this process may hold: charged as asked");
 }
 
+// A cache the caller sized is also what the token is priced with: the allocation the rules ranked holds
+// the cache they would have chosen, and a prediction made with it is the speed of a run that does not
+// exist. Priced again with that size as the cache's bound; only the prediction moves (the seconds, the
+// bound, the hits credited and the cache they are priced at), the ledger stays the one
+// charge_caller_cache charged. A size above what the budget can fund is priced at what it funds: the
+// ledger then says the run is over what it may hold.
+void price_caller_cache(Planning & s, const AllocationInputs & ai) {
+    if (!s.req.is_pinned("cache-mb")) return;
+    const uint64_t asked = (uint64_t) std::max(0, s.p.config.moe.cache_mb) << 20;
+    AllocationInputs at = ai;
+    at.cache_ceiling_bytes = std::max<uint64_t>(asked, 1); // 0 is "no bound"; a cache turned off is bound to nothing
+    const Allocation priced = allocate(s.hw, s.host_model, at, s.pol);
+    Allocation & a = s.p.allocation;
+    a.seconds_per_token = priced.seconds_per_token;
+    a.seconds_worst_case = priced.seconds_worst_case;
+    a.cache_hit_credited = priced.cache_hit_credited;
+    a.cache_bytes = priced.cache_bytes;
+}
+
 // The ledger as charged, a row at a time, and the cost model's own notes.
 void note_ledger(Planning & s, const Allocation & alloc) {
     const Ledger & ledger = s.p.allocation.ledger;
@@ -3782,6 +3817,13 @@ bool size_cache(Planning & s, const Allocation & alloc) {
         price_unstreamed(p.allocation);
         s.note("moe-stream", "off", Source::Unprobed, "Not streamed: the experts' sizes could not be read.",
                "expert slice size unknown");
+        return false;
+    }
+    // Streaming the caller turned off stays off: the run maps the whole file, and the plan prices that
+    // run, not the stream it would have chosen.
+    if (s.req.is_pinned("moe-stream") && !p.config.moe.enabled) {
+        s.decline("you turned streaming off, so the whole file is read through the mapping");
+        price_unstreamed(p.allocation);
         return false;
     }
     // A budget under the floor takes the CACHE away, not the stream. The two were one decision here,
@@ -4641,6 +4683,7 @@ Plan plan_once(const RunConfig & base,
     settle_mapped_tables(s, alloc);
     settle_cache_lock(s, alloc);
     charge_caller_cache(s);
+    price_caller_cache(s, ai);
     note_ledger(s, alloc);
     note_hit_curve(s, alloc);
     if (!size_cache(s, alloc)) return p;
@@ -4793,7 +4836,7 @@ Plan shared_device_cache(Plan p,
     }
     Plan q = p;
     RunConfig & c = q.config;
-    const int layers = (int) m.n_layer + 1; // every block and the output head
+    const int layers = (int) layer_slots(-1, m).count(); // every slot
     c.n_gpu_layers = layers;
     c.device_split.assign(1, {dev->name, layers});
     c.buft_overrides = projected.all_expert_patterns;
@@ -4818,14 +4861,23 @@ Plan shared_device_cache(Plan p,
     // nothing; and on this side every pass re-reads each expert the cache does not hold, so a pass fewer is that read
     // fewer. Measured on a 16 GB laptop, Qwen3.6-35B, 2959-token prompt: 215 tok/s in 1024-token passes, 390 in one
     // pass, the decode's cache unchanged.
+    //
+    // The lend binds the cache inside the device's compute buffer, past what small batches use there, so
+    // the two have to be one buffer. A backend that allocates its compute buffer in pieces smaller than
+    // that keeps the cache in memory of its own beside it, and a pass widened on the lend then holds
+    // both: on a 12 GB phone a 2.2 GiB cache beside a 2.8 GiB compute buffer for 4096-token passes, a
+    // backend whose largest buffer is 512 MiB, took the memory from under the system. A size not read
+    // is not one the lend can be shown to fit.
+    const uint32_t now = (uint32_t) p.config.graph_width();
+    const uint64_t small_bytes = projected.at_width(now).device_compute_bytes;
+    const bool lend_fits = dev->buffer_max_bytes > 0 && small_bytes + cache_bytes <= dev->buffer_max_bytes;
     uint32_t lent_width = 0;
-    if (!req.is_pinned("device-cache-lend")) c.moe.device_cache_lend = true;
+    if (!req.is_pinned("device-cache-lend")) c.moe.device_cache_lend = lend_fits;
     if (c.moe.device_cache_lend && !req.is_pinned("ubatch") && projected.compute_width > 0) {
         auto buffers = [&](uint32_t w) {
             const Placement at = projected.at_width(w);
             return at.raw_host_compute_bytes + at.device_compute_bytes; // one pool: the device reads host memory
         };
-        const uint32_t now = (uint32_t) p.config.graph_width();
         const uint64_t room = buffers(now) + cache_bytes;
         const uint32_t w = narrowed_width(projected.compute_width, now, [&](uint32_t x) { return buffers(x) > room; });
         if (w > now) {
@@ -4849,23 +4901,30 @@ Plan shared_device_cache(Plan p,
     d.source = sized_by_caller ? Source::Operator : mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
               " cache in this memory filled from the file.";
-    d.reason = (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) +
-               weighed + (sized_by_caller ? std::string() : ", past " + margin) +
-               "; the streaming plan's expert cache becomes the device's (the same memory)" +
-               (own > 0 ? ", with " + u64s(mib(own)) + " MiB of " + dev->name +
-                              "'s own memory beside it, which the host does not count"
+    d.reason =
+        (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) + weighed +
+        (sized_by_caller ? std::string() : ", past " + margin) +
+        "; the streaming plan's expert cache becomes the device's (the same memory)" +
+        (own > 0 ? ", with " + u64s(mib(own)) + " MiB of " + dev->name +
+                       "'s own memory beside it, which the host does not count"
+                 : std::string()) +
+        ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " + u64s(m.n_expert_used) +
+        " experts per token read ahead; where the device cannot open the model the session reopens as "
+        "the stream" +
+        (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
+        (!c.moe.device_cache_lend && !lend_fits
+             ? "; a prompt does not borrow the cache's memory: the cache and the small batches' buffers (" +
+                   u64s(mib(cache_bytes + small_bytes)) + " MiB) are not one buffer " + dev->name + " allocates (" +
+                   (dev->buffer_max_bytes ? u64s(mib(dev->buffer_max_bytes)) + " MiB at most"
+                                          : std::string("its size unread")) +
+                   "), so the cache is held beside the compute buffer and the passes keep their width"
+             : std::string()) +
+        (lent_width > 0 ? "; a prompt borrows the cache's memory for passes " + u64s(lent_width) +
+                              " tokens wide, re-reading the experts it misses once per pass"
                         : std::string()) +
-               ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " +
-               u64s(m.n_expert_used) +
-               " experts per token read ahead; where the device cannot open the model the session reopens as "
-               "the stream" +
-               (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
-               (lent_width > 0 ? "; a prompt borrows the cache's memory for passes " + u64s(lent_width) +
-                                     " tokens wide, re-reading the experts it misses once per pass"
-                               : std::string()) +
-               (confirmed ? "; its answers for this model matched the cores' on this machine"
-                          : "; the load compares its answers for this model with the cores' before it serves, and "
-                            "reopens as the stream where they differ");
+        (confirmed ? "; its answers for this model matched the cores' on this machine"
+                   : "; the load compares its answers for this model with the cores' before it serves, and "
+                     "reopens as the stream where they differ");
     q.decisions.push_back(d);
     return q;
 }
@@ -5192,7 +5251,7 @@ std::vector<uint32_t> expert_layers_on(const Planning & s, const std::string & d
     const ModelProfile & m = s.model;
     std::vector<uint32_t> out;
     if (!pl.fitted || pl.n_gpu_layers == 0 || !m.is_moe) return out;
-    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m.n_layer);
+    const LayerSlots ls = layer_slots(pl.n_gpu_layers, m);
     std::vector<std::pair<std::string, uint32_t>> split = pl.device_split;
     if (split.empty()) {
         size_t own = 0;
@@ -5209,7 +5268,7 @@ std::vector<uint32_t> expert_layers_on(const Planning & s, const std::string & d
     };
     uint32_t at = ls.first_device_slot();
     for (const auto & e : split)
-        for (uint32_t k = 0; k < e.second && at < m.n_layer + 1; ++k, ++at)
+        for (uint32_t k = 0; k < e.second && at < ls.count(); ++k, ++at)
             if (e.first == dev && at < m.n_layer && is_moe(at) && !home(at)) out.push_back(at);
     return out;
 }
@@ -5244,8 +5303,10 @@ void place_draft_file(Planning & s) {
     const auto on_host = [&](const std::string & why) {
         s.note(knob.param, "false", Source::Derived, "The " + what + " drafts on the host.", why);
     };
-    const uint64_t weights =
-        m.draft_file_bytes > 0 ? m.draft_file_bytes : (c.spec.is_drafter() ? m.drafter.bytes : (uint64_t) 0);
+    const uint64_t weights = m.draft_file_bytes > 0 ? m.draft_file_bytes
+                             : c.spec.is_drafter()  ? m.drafter.bytes
+                             : c.spec.is_mtp()      ? m.mtp_head_file.bytes
+                                                    : (uint64_t) 0;
     if (weights == 0) return on_host("the file's size is unknown");
     std::vector<const ComputeDevice *> devs = draft_devices(s.hw);
     if (device_pinned) // the caller named the device: it is the only one weighed
@@ -5450,7 +5511,9 @@ void choose_spec(Plan & p,
     // and that plan asked: asked again here on the uncredited curve, a draft it priced out would be
     // weighed on a different hit rate.
     if (!m.hit_curve.credited() && m.is_moe && m.expert_bytes > 0 && m.token_cycle_bytes > 0) return;
-    for (const char * knob : {"spec", "mtp-head", "trial-spec"})
+    // A typed mtp-head is not a pin here: without spec=mtp it is the head file the front-end paired
+    // (plan_on_facts), and with it spec is pinned.
+    for (const char * knob : {"spec", "trial-spec"})
         if (req.is_pinned(knob)) return;
     for (const Decision & x : p.decisions)
         if (x.knob == "spec") return; // a plan made again from this one already asked
@@ -5541,6 +5604,22 @@ void choose_spec(Plan & p,
                 a.config.spec.draft_max = d;
                 uint64_t file_weights = 0;
                 StepRates at = rates;
+                // A head in a file of its own is placed by the plan made again with it armed (place_draft_file),
+                // as a draft model off a card's cache is.
+                if (head && !m.mtp_head_file.path.empty()) {
+                    a.config.spec.mtp_head = m.mtp_head_file.path;
+                    RunConfig armed = base;
+                    armed.spec = a.config.spec;
+                    armed.spec.mtp_head_on_devices = false;
+                    auto q = std::make_shared<Plan>(plan_run_placed(armed, hw, m, projected, req, pol));
+                    if (q->config.spec.is_mtp() && !names_side(q->config.trial) &&
+                        q->config.trial.answer_device.empty()) {
+                        a.config = q->config;
+                        a.replanned = q;
+                        at = step_rates(a.config, hw, m);
+                        if (!at.ok) at = rates;
+                    }
+                }
                 if (drafter) {
                     a.config.spec.drafter_file = m.drafter.path;
                     if (home >= 0) a.config.spec.drafter_on_devices = home == 1;
@@ -5943,6 +6022,24 @@ void cap_failed_width(Plan & p, const ModelProfile & model, const PlanRequest & 
 
 } // namespace
 
+void one_trial_a_load(KnobTrialConfig & t) {
+    bool timed = false;
+    for (int * side : {&t.device_tier, &t.width_side, &t.shared_device_side, &t.spec_side, &t.staging_side}) {
+        if (*side < 0) continue;
+        if (timed) *side = -1;
+        timed = true;
+    }
+}
+
+void one_trial_a_load(RunConfig & c) {
+    one_trial_a_load(c.trial);
+    if (c.fallback) {
+        RunConfig f = *c.fallback;
+        one_trial_a_load(f);
+        c.fallback = std::make_shared<const RunConfig>(std::move(f));
+    }
+}
+
 Plan plan_run(const RunConfig & base,
               const HardwareProfile & hw,
               const ModelProfile & model,
@@ -5951,14 +6048,23 @@ Plan plan_run(const RunConfig & base,
               const PlannerPolicy & pol) {
     Plan p = plan_run_placed(base, hw, model, projected, req, pol);
     cap_failed_width(p, model, req);
-    // A rule after the staging one may have started a trial of its own: one side is timed per load, and
-    // the copy's then waits for a load that times nothing else.
-    KnobTrialConfig & t = p.config.trial;
-    if (t.staging_side >= 0 && (t.device_tier >= 0 || t.width_side >= 0 || t.shared_device_side >= 0))
-        t.staging_side = -1;
-    choose_cache_warm(p, hw, model, req, pol);
-    choose_spec(p, base, hw, model, projected, req, pol);
+    // The rules after the placement weigh one device per card too, as plan_run_placed's did.
+    const HardwareProfile one_per_card =
+        req.is_pinned("device-list") || req.is_pinned("devices")
+            ? hw
+            : one_backend_per_card(hw, choose_backends(hw, (double) pol.min_backend_win));
+    // A rule after the staging one may have started a trial of its own: settled before the draft's rule,
+    // which arms its side only on a configuration validate() accepts, and again on what is handed over.
+    one_trial_a_load(p.config);
+    choose_cache_warm(p, one_per_card, model, req, pol);
+    choose_spec(p, base, one_per_card, model, projected, req, pol);
+    // dt:plan.staging.drafting
+    // A draft armed after the copy's rule (choose_spec decides last): a load that drafts keeps no rate
+    // for the copy's side (record_side_rate), so the copy's trial would be armed again on every load and
+    // never close. The load serves the side the copy's rule chose and times nothing for it.
+    if (p.config.spec.enabled()) p.config.trial.staging_side = -1;
     choose_record_unstreamed(p, model, req);
+    one_trial_a_load(p.config);
     return p;
 }
 
@@ -5985,8 +6091,10 @@ Plan plan_run_placed(const RunConfig & base,
     if (req.is_pinned("device-list") || req.is_pinned("devices"))
         return plan_from(base, hw, model, projected, req, pol, nullptr);
     const BackendChoice choice = choose_backends(hw, (double) pol.min_backend_win);
-    if (choice.left_out.empty()) return plan_from(base, hw, model, projected, req, pol, nullptr);
-    Plan p = plan_from(base, without_left_out(hw, choice), model, projected, req, pol, nullptr);
+    // Every rule sees one device per card, whichever backend drives it (#806).
+    if (choice.left_out.empty())
+        return plan_from(base, one_backend_per_card(hw, choice), model, projected, req, pol, nullptr);
+    Plan p = plan_from(base, one_backend_per_card(hw, choice), model, projected, req, pol, nullptr);
     p.config.device_list = choice.keep;
     Decision d;
     d.knob = "device-list";

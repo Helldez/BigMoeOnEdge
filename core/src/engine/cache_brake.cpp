@@ -28,4 +28,12 @@ size_t CacheBrake::braked(size_t budget, size_t floor) {
     return std::max(budget / 2, floor);
 }
 
+size_t CacheBrake::fitted(size_t budget, size_t resident, uint64_t available, uint64_t margin, size_t floor) {
+    if (available == 0 || budget <= floor) return budget;
+    const uint64_t room = available > margin ? available - margin : 0;
+    const uint64_t fits = (uint64_t) resident + room;
+    if (fits >= (uint64_t) budget) return budget;
+    return std::max((size_t) fits, floor);
+}
+
 } // namespace bmoe

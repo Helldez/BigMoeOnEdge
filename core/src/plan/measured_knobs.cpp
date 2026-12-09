@@ -480,7 +480,7 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             r.threads < 0 || r.width_narrow < 0 || !(r.usage_gen_tokens >= 0.0) ||
             !(r.usage_long_prompt_tokens >= 0.0) || r.usage_requests < 0 || r.width_held < -1 || r.width_held > 1 ||
             !(r.decode_compute_s >= 0.0) || r.decode_threads < 0 || !(r.decode_hit >= -1.0 && r.decode_hit <= 1.0) ||
-            !(r.decode_cache_mib >= 0.0) || r.decode_gpu_layers < 0 || r.decode_device_cache_mb < 0 ||
+            !(r.decode_cache_mib >= 0.0) || r.decode_gpu_layers < -1 || r.decode_device_cache_mb < 0 ||
             r.mix_requests < 0 || !(r.mix_gen_tokens >= 0.0) || !(r.mix_wide_prompt_tokens >= 0.0) ||
             !(r.host_prefill_tps >= 0.0) || r.warm_experts < 0 || !(r.warm_s >= 0.0) ||
             !(r.spec_accept >= 0.0 && r.spec_accept <= 1.0) || !(r.drafter_accept >= 0.0 && r.drafter_accept <= 1.0) ||

@@ -17,53 +17,65 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README_zh.md">中文</a> · <a href="README_ja.md">日本語</a> · <a href="README_es.md">Español</a> · <a href="README_fr.md">Français</a> · <a href="README_it.md">Italiano</a></p>
 
-Esta es una traducción; el README en inglés es la referencia y puede ser más reciente.
 
 Ejecuta modelos Mixture-of-Experts más grandes que la memoria de tu dispositivo. El motor mantiene en
 memoria los pesos que necesita cada token y los expertos más usados, y lee el resto de la flash cuando el
-modelo los pide. Un solo motor para teléfonos, portátiles y GPU de escritorio y de centro de datos, en
-Android, iOS, macOS, Windows y Linux: mide la máquina y el modelo y se configura solo. Construido sobre
-llama.cpp.
+modelo los pide. Funciona con el hardware que ya tienes, desde un teléfono hasta una GPU de centro de datos: solo la CPU, una GPU
+integrada, una NPU, o una o varias tarjetas gráficas de cualquier fabricante, en Android, iOS, macOS, Windows y Linux. Está construido sobre llama.cpp.
 
 <table align="center">
 <tr>
-<td align="center" width="50%"><img src="https://github.com/user-attachments/assets/7967bed2-6094-489f-bd60-05b0b1980102" width="220" alt="Qwen3.6-35B-A3B generando una respuesta en un teléfono Android de 12 GB, en tiempo real."></td>
-<td align="center" width="50%"><img src="https://github.com/user-attachments/assets/26760326-2ef5-4b4a-950d-581c99e58206" width="220" alt="La app de iPhone en un iPhone de 12 GB con Qwen3.6-35B-A3B cargado: un chat sobre una imagen, el plan, los modelos y los ajustes, en tiempo real."></td>
+<td align="center" width="25%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/phone-dark.png">
+    <img src="docs/assets/screens/phone-light.png" width="190" alt="El plan en un teléfono Android de 12 GB con Qwen3.6-35B-A3B: los expertos llegan en streaming desde la flash con una caché de 4,2 GiB, la Hexagon NPU lee el prompt y la CPU escribe la respuesta.">
+  </picture>
+</td>
+<td align="center" width="75%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="600" alt="Pantalla Machine en un portátil Apple silicon de 16 GB con Qwen3.6-35B-A3B Q4_K_M: los expertos llegan en streaming desde la flash con una caché de 6,5 GiB, el prompt en la GPU y los tokens en la CPU.">
+  </picture>
+</td>
 </tr>
 <tr>
-<td align="center">Teléfono Android de 12 GB<br>Qwen3.6-35B-A3B · 5-6 tok/s</td>
-<td align="center">iPhone de 12 GB<br>Qwen3.6-35B-A3B · 6 tok/s</td>
-</tr>
-<tr>
-<td align="center" colspan="2"><img src="https://github.com/user-attachments/assets/0e1fd1d2-4976-4ecf-a56f-fee60f5dff74" width="620" alt="Qwen3.6-35B-A3B generando una respuesta en la app de escritorio en un portátil Apple silicon de 16 GB, en tiempo real, a 21 tok/s."></td>
-</tr>
-<tr>
-<td align="center" colspan="2">Portátil Apple silicon de 16 GB<br>Qwen3.6-35B-A3B · 18-24 tok/s</td>
+<td align="center">Teléfono Android de 12 GB, Qwen3.6-35B-A3B</td>
+<td align="center">Portátil Apple silicon de 16 GB, Qwen3.6-35B-A3B</td>
 </tr>
 </table>
 
-Qwen3.6-35B-A3B, más grande que la memoria de cada dispositivo; funciona cualquier modelo MoE en
-GGUF, con cualquier cuantización. Velocidades por máquina y versión: [Rendimiento](#rendimiento).
+<table align="center">
+<tr>
+<td align="center" width="50%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
+    <img src="docs/assets/screens/desktop-gpu-light.png" width="400" alt="Pantalla Machine en un equipo de escritorio con una tarjeta NVIDIA de 12 GB y una CPU de 8 núcleos, Qwen3.6-35B-A3B: la tarjeta guarda 14 capas y lee el prompt, la CPU calcula el resto con la caché de expertos y los expertos llegan en streaming desde el disco.">
+  </picture>
+</td>
+<td align="center" width="50%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/two-gpus-dark.png">
+    <img src="docs/assets/screens/two-gpus-light.png" width="400" alt="Pantalla Machine en un equipo de escritorio con dos tarjetas NVIDIA de 16 GB y 64 GB de RAM, Qwen3.8-Flash-Next 125B: cada tarjeta guarda la mitad de las capas y los expertos más usados, y la CPU calcula desde la caché en RAM los expertos que las tarjetas no tienen.">
+  </picture>
+</td>
+</tr>
+<tr>
+<td align="center">Una tarjeta de 12 GB, Qwen3.6-35B-A3B</td>
+<td align="center">Dos tarjetas de 16 GB, Qwen3.8-Flash-Next 125B</td>
+</tr>
+</table>
 
-**El agente en un portátil de 2021, sin GPU**: el prompt viral de la pagoda de vóxeles al agente integrado en un ThinkPad con 16 GB de RAM, solo CPU, y Qwen3.6-35B-A3B Q4_K_M. 988 líneas a 2,3 tok/s y luego la página en la vista previa de la app; las partes aceleradas se indican en pantalla.
-
-<p align="center"><img src="https://github.com/user-attachments/assets/1da744d4-dd98-4d14-a76e-50bdf0d9aec4" width="640" alt="El agente integrado escribe un jardín con una pagoda de vóxeles en un solo archivo HTML en un ThinkPad de 2021 con 15 GB de RAM y sin GPU dedicada; después, la página gira en la vista previa de la app."></p>
+<p align="center"><sub>El plan que el motor traza para cada máquina. El portátil es una captura; el teléfono y los equipos de escritorio son
+vistas de diseño con cifras de ejemplo. Las velocidades medidas están en <a href="#rendimiento">Rendimiento</a>.</sub></p>
 
 ## Qué hace
 
-- **Ejecuta modelos que no caben.** Un modelo MoE usa unos pocos expertos por token. El motor mantiene en
-  memoria los pesos que necesita cada token y los expertos más usados, y lee el resto de la flash. La salida
-  es la misma que con el modelo entero en memoria; los tests lo comprueban.
-- **Se configura solo.** `--auto` mide la máquina y el modelo y elige el tamaño de la caché, los hilos y qué
-  dispositivo hace qué. La pantalla Plan muestra cada decisión y su motivo.
-- **Cualquier GGUF MoE.** Todo lo que carga llama.cpp, en cualquier cuantización. Sin código por modelo.
-- **Todos los backends.** CPU, Metal, CUDA, HIP, Vulkan, OpenCL y la Hexagon NPU. En una tarjeta gráfica,
-  los expertos más usados se quedan en su VRAM.
-- **Apps y un servidor.** Una app de escritorio, apps para el teléfono y un servidor compatible con OpenAI y
-  Anthropic para agentes de programación, y un agente propio en la app de escritorio.
-- **Ve imágenes.** Pon junto al modelo su archivo de proyector (`mmproj`) y el servidor lee imágenes en
-  todas las API; la CLI con `--mmproj` e `--image`. Cualquier modelo de visión que conozca la biblioteca de
-  proyectores de llama.cpp, en cualquier cuantización, en todos los backends.
+Puedes cargar cualquier GGUF MoE que cargue llama.cpp, en cualquier cuantización; el motor no tiene código por modelo.
+Sus respuestas coinciden con las del modelo entero en memoria, y los tests comparan ambas byte a byte.
+
+Lo usas como app de escritorio o de teléfono, o como `bmoe-server`, que habla las API de OpenAI y Anthropic para que
+los agentes de programación puedan conectarse. La app también tiene un agente propio, y lee imágenes cuando añades
+el archivo de proyector del modelo.
 
 ## Plataformas
 
@@ -72,7 +84,7 @@ GGUF, con cualquier cuantización. Velocidades por máquina y versión: [Rendimi
 | Motor y CLI | arm64 | arm64 (dentro de la app) | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | App | app nativa (APK) | app nativa, beta en TestFlight | app de escritorio (`.dmg`) | app de escritorio (instalador) | app de escritorio (AppImage) |
 | Aceleradores | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan; OpenCL y Hexagon NPU en arm64 | CUDA, HIP (AMD ROCm), Vulkan |
-| Probado en | un teléfono de 12 GB | iPhone de 12 GB | un portátil de 16 GB | un portátil de 16 GB; portátiles y equipos de escritorio NVIDIA en informes de usuarios | tarjetas NVIDIA alquiladas de 8 a 96 GB, una tarjeta AMD de 192 GB (ROCm) |
+| Probado en | un teléfono de 12 GB | iPhone de 12 GB | un portátil de 16 GB | un portátil de 16 GB; portátiles y equipos de escritorio NVIDIA en informes de usuarios | tarjetas NVIDIA alquiladas de 4 a 96 GB, de una o dos a la vez, un equipo GB10 (aarch64), una tarjeta AMD de 192 GB (ROCm) |
 
 Qué está medido, publicado o aún pendiente en cada una: [docs/platforms.md](docs/platforms.md).
 
@@ -84,16 +96,15 @@ Qué está medido, publicado o aún pendiente en cada una: [docs/platforms.md](d
 | iPhone | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Mac | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
 | Windows | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| Solo CPU | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Solo CPU | ✅ | ✅ | modo CPU + SSD | ❌ | ❌ | ✅ | ❌ |
 | NVIDIA | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | AMD | ✅ ROCm, también MI300X | ✅ | Radeon RX, Strix Halo | R9700, Ryzen AI MAX+ | Strix Halo | Vulkan | ✅ |
 | Modelos | cualquier GGUF MoE | cualquier GGUF | una lista; tu propio archivo desde 0.2.23 | una lista | sus propios GGUF | formato propio; GGUF por importación | familias listadas |
-| Expertos más allá de la RAM | en streaming desde la flash | caché de páginas del SO | repartidos al SSD por su planificador | en streaming desde SSD (DeepSeek V4.1) | en streaming desde SSD | en streaming desde el disco | en RAM |
+| Expertos más allá de la RAM | en streaming desde la flash, en caché en RAM y VRAM | caché de páginas del SO; lectura del disco tras su caché de expertos en GPU | repartidos al SSD por su planificador | en streaming desde SSD (DeepSeek V4.1) | en streaming desde SSD | en streaming desde el disco | en RAM |
 | Se configura solo | ✅ `--auto`, a partir de mediciones | `--fit` | elige el modelo según la memoria | un perfil por conjunto de GPU | presupuesto de la caché de expertos | `coli setup`, `coli tune` | ❌ |
 
-En qué funciona cada motor y las velocidades que publica cada uno, comprobado el 2026-11-28:
-[docs/comparison.md](docs/comparison.md). Frente a ellos en la misma máquina:
-[Rendimiento](#rendimiento).
+Comprobado el 2026-12-09 en las páginas de cada proyecto. En qué funciona cada uno, las velocidades que
+publica y las ejecuciones en la misma máquina: [docs/comparison.md](docs/comparison.md).
 
 ## Instalación
 
@@ -110,7 +121,7 @@ Desde la [última versión](https://github.com/Helldez/BigMoeOnEdge/releases/lat
   Experimental.
 
 Abre la app y elige un modelo en **Models**. Una tarjeta NVIDIA o AMD obtiene su backend desde
-**Settings** ([docs/desktop-app.md](docs/desktop-app.md)).
+**Settings › Graphics and updates** ([desktop-app.md](docs/desktop-app.md)).
 
 Solo las herramientas de línea de comandos (`bmoe-cli`, `bmoe-server`):
 
@@ -131,17 +142,9 @@ bmoe-server -m model.gguf -c 32768                         # the server and its 
 ```
 
 El servidor habla la API de OpenAI (`/v1/chat/completions`, `/v1/responses`) y la de Anthropic
-(`/v1/messages`), con streaming, llamadas a herramientas y razonamiento. Añade `--host 0.0.0.0 --api-key KEY`
-para dar servicio a otras máquinas. Referencia: [docs/server-api.md](docs/server-api.md).
-
-En una máquina que queda encendida, regístralo en su lugar como servicio de tu sesión: arranca con la
-máquina, vuelve con su modelo y lo recarga cuando una petición no encuentra ninguno cargado
-([ejecutar como servicio](docs/server-api.md#running-as-a-service)).
-
-```bash
-bmoe-server service install --host 0.0.0.0 -m model.gguf -c 65536   # systemd, launchd or Task Scheduler
-bmoe-server service status
-```
+(`/v1/messages`), con streaming, llamadas a herramientas, razonamiento e imágenes. `--host 0.0.0.0 --api-key KEY`
+da servicio a otras máquinas; `bmoe-server service install` lo mantiene en marcha como servicio de tu sesión
+([server-api.md](docs/server-api.md)).
 
 ```python
 from openai import OpenAI
@@ -151,168 +154,93 @@ reply = client.chat.completions.create(model="local", messages=[{"role": "user",
 print(reply.choices[0].message.content)
 ```
 
-**Los agentes de programación** necesitan un contexto grande: varias veces el tamaño de su primera petición.
-32768 basta para opencode, 65536 para Claude Code
-([dimensionar el contexto](docs/server-api.md#sizing-the-context-for-a-client)).
+Para usar un agente de programación, abre **Server & apps** y pulsa **Connect**: configura Claude Code,
+Codex CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent u OpenClaw para este motor y deja en paz el modelo
+por defecto del agente. **Disconnect** restaura su configuración. En un servidor sin pantalla,
+`bmoe-server connect <agent>` hace lo mismo ([agent.md](docs/agent.md#connecting-other-apps)). Los agentes
+necesitan un contexto grande: 32768 basta para OpenCode, 65536 para Claude Code.
 
-<details>
-<summary>Configuración de opencode, Claude Code y Codex CLI</summary>
-
-```jsonc
-// opencode, ~/.config/opencode/opencode.json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "bmoe": {
-      "npm": "@ai-sdk/openai-compatible",
-      "options": { "baseURL": "http://127.0.0.1:8765/v1", "apiKey": "local" },
-      "models": { "<model id from /v1/models>": { "limit": { "context": 32768, "output": 8192 } } }
-    }
-  },
-  "model": "bmoe/<model id from /v1/models>"
-}
-```
-
-```bash
-# Claude Code
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8765
-export ANTHROPIC_API_KEY=local
-export ANTHROPIC_MODEL=<model id from /v1/models>
-export ANTHROPIC_DEFAULT_HAIKU_MODEL=$ANTHROPIC_MODEL
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536
-claude
-```
-
-```toml
-# Codex CLI, ~/.codex/config.toml
-model = "<model id from /v1/models>"
-model_provider = "bmoe"
-
-[model_providers.bmoe]
-name = "bmoe"
-base_url = "http://127.0.0.1:8765/v1"
-wire_api = "responses"
-env_key = "BMOE_API_KEY"   # export BMOE_API_KEY=local
-```
-
-</details>
-
-En **Connect apps**, la app escribe la configuración de opencode y Codex CLI y muestra la de
-Claude Code.
-
-**El agente.** La app de escritorio tiene su propio agente: trabaja en una carpeta que eliges, lee y edita
-archivos y ejecuta comandos, y pregunta antes de cambiar nada salvo que se lo permitas. Una conversación
-también la puede llevar OpenCode, Claude Code, Codex o Pi. Consulta [docs/agent.md](docs/agent.md).
+El agente propio de la app trabaja en una carpeta que eliges: lee y edita archivos y ejecuta comandos, y
+pregunta antes de cambiar nada salvo que se lo permitas ([agent.md](docs/agent.md)).
 
 ## Cómo funciona
 
 Para cada token, el router de cada capa elige unos pocos expertos. El motor los busca en hasta tres
 niveles, cada uno una caché del de abajo:
 
-- **VRAM**, en una tarjeta gráfica: los pesos que lee cada token y los expertos más usados.
-- **RAM**: una caché de expertos. Sin tarjeta gráfica, también los pesos que lee cada token.
-- **Flash** (el disco): el modelo entero.
+- VRAM, en una GPU con memoria propia: los pesos que lee cada token y los expertos más usados.
+- RAM: una caché de expertos, y los pesos que lee cada token cuando no hay una GPU así.
+- Flash: el modelo entero, leído en su sitio. El motor nunca escribe en ella, así que no desgasta el disco.
 
-Un experto que falta en la VRAM se copia desde la RAM; uno que falta en la RAM se lee de la flash. En un
-teléfono o un Mac con Apple silicon la GPU usa la misma RAM que la CPU, así que hay dos niveles. Un modelo
-que cabe en la tarjeta se ejecuta entero en ella. El streaming solo lee, así que no desgasta el disco.
-
-El motor usa la API pública de llama.cpp, así que sus cuantizaciones, tokenizadores y plantillas de chat
-funcionan sin cambios, y una actualización es un bump del submódulo. Qué tensores son expertos se lee del
-archivo ([docs/which-models-stream.md](docs/which-models-stream.md)). Diseño:
-[docs/architecture.md](docs/architecture.md).
+Una GPU integrada comparte la RAM con la CPU, así que hay dos niveles; un modelo que cabe en la memoria
+propia de una GPU se ejecuta entero en ella. El motor usa la API pública de llama.cpp, así que sus cuantizaciones,
+tokenizadores y plantillas de chat funcionan sin cambios, y qué tensores son expertos se lee del archivo
+([which-models-stream.md](docs/which-models-stream.md), [architecture.md](docs/architecture.md)).
 
 ## El planificador
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/98e6de3e-e27d-482d-bff1-26fc66074af4" width="820" alt="La pantalla Plan en un portátil Apple silicon de 16 GB con Qwen3.6-35B-A3B Q4_K_M: los expertos llegan de la flash con una caché de 6.6 GiB, el prompt corre en la GPU y los tokens en la CPU, 23.9 tok/s y 94% de aciertos medidos, y adónde va la memoria.">
-</p>
-
-El planificador lee la cabecera del modelo y mide la máquina: memoria, velocidad del almacenamiento, cada
-CPU, GPU y NPU. Sus reglas no nombran ningún dispositivo ni plataforma, así que un teléfono y un equipo de
-escritorio reciben planes distintos del mismo código. Los valores que fijas tú se respetan. Consulta
-[docs/hardware-planning.md](docs/hardware-planning.md).
-
-<p align="center">
-  <img src="docs/assets/diagrams/plan-es.png" width="820" alt="El planificador: la máquina y el modelo entran en el plan; el plan decide dónde va cada peso (VRAM, RAM o flash), qué dispositivo lee el prompt y cuál genera los tokens, y el tamaño de las cachés y los hilos; se mide la primera respuesta y lo más rápido se guarda para la próxima carga.">
-</p>
+Con `--auto`, el planificador lee la cabecera del modelo y mide la máquina: memoria, velocidad del almacenamiento, cada
+CPU, GPU y NPU. A partir de ahí decide dónde vive cada peso, qué dispositivo lee el prompt y cuál escribe la respuesta,
+el tamaño de las cachés y los hilos. Mide el tiempo de la primera respuesta y guarda lo que fue más rápido para la próxima carga.
+Sus reglas no nombran ningún dispositivo ni plataforma, así que un teléfono y un equipo de escritorio reciben
+planes distintos del mismo código, y respeta cualquier valor que fijes tú. La pantalla **Machine** muestra cada
+decisión y su motivo ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## Rendimiento
 
-Decodificación en tokens por segundo, `--auto`, un solo flujo. Un rango es la variación entre ejecuciones.
+Decodificación en tokens por segundo, `--auto`, un solo flujo; un rango abarca de prosa a código, o entre ejecuciones.
 
-**Medido en 0.50** ([bench-data](docs/bench-data/2026-11-25-release-0.50/README.md)):
-
-| Hardware | Memoria | Modelo | En disco | Expertos desde | Decodificación tok/s |
+| Máquina | Memoria | Modelo | En disco | Expertos desde | Decodificación tok/s |
 |---|---|---|---:|---|---:|
-| **GPU de escritorio** (NVIDIA) | 24 GB + 23 GB RAM | Qwen3.6-35B-A3B | 21 GB | GPU | 156 |
-|  |  | Qwen3.8-Flash-Next 125B | 66 GB | flash, caché en GPU | 16-19 |
-|  |  | Inkling 2 Mini | 17 GB | GPU | 61 |
-| **GPU de escritorio** (NVIDIA) | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM, caché en GPU | 99-102 |
-|  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM, caché en GPU | 45-51 |
-
-**En camino**, en pull requests abiertas que aún no se han publicado. Son borradores: las cifras pueden cambiar, y hoy una instalación no las da.
-
-| Hardware | Modelo | Antes | Con la PR | PR |
-|---|---|---:|---:|---|
-| Portátil Apple silicon, 16 GB | Qwen3.8-Flash-Next 125B | 7-9 | 14 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Portátil Apple silicon, 16 GB | Qwen3.6-35B-A3B | 18-24 | 28-29 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| GPU de escritorio (NVIDIA), 12 GB | Qwen3.6-35B-A3B | 52 | 59 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Portátil Apple silicon, 16 GB | Qwen3.6-35B-A3B, código, con un modelo borrador | 24 | 38 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749), [#755](https://github.com/Helldez/BigMoeOnEdge/pull/755) |
-| Portátil Apple silicon, 16 GB | Qwen3.6-35B-A3B, lectura de un prompt de 3k tokens | 215 | 367 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749) |
-
-**Versiones anteriores**, que se mantienen hasta que una prueba de versión las vuelva a medir:
-
-| Hardware | Memoria | Modelo | En disco | Expertos desde | Decodificación tok/s |
-|---|---|---|---:|---|---:|
-| **Teléfono Android** | 12 GB | DeepSeek V4 Flash 284B | 91 GB | flash | 1 |
+| **Teléfono Android** | 12 GB | Qwen3.6-35B-A3B | 21 GB | flash | 5-6 |
 |  |  | Qwen3.8-Flash-Next 125B | 80 GB | flash | 2-4 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | flash | 5-6 |
+|  |  | DeepSeek V4 Flash 284B | 91 GB | flash | 1 |
 | **iPhone** | 12 GB | Qwen3.6-35B-A3B | 21 GB | flash | 6 |
-| **Portátil Apple silicon** | 16 GB | Qwen3.8-Flash-Next 125B | 76 GB | flash | 7-9 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | flash | 18-24 |
+| **Portátil Apple silicon** | 16 GB | Qwen3.6-35B-A3B | 21 GB | flash | 18-24 |
+|  |  | Qwen3.8-Flash-Next 125B | 62 GB | flash, caché en GPU | 14 |
 | **Portátil Windows** | 16 GB | Qwen3.6-35B-A3B | 21 GB | flash | 5 |
-| **GPU de escritorio** (NVIDIA) | 12 GB + 128 GB RAM | Qwen3.8-Flash-Next 125B | 84 GB | RAM, caché en GPU | 16-17 |
-| **GPU de escritorio** (NVIDIA) | 16 GB + 32 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | flash, caché en GPU | 19-21 |
-| **GPU de escritorio** (NVIDIA) | 24 GB + 96 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | RAM, caché en GPU | 70 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | GPU | 217 |
-| **GPU de escritorio** (NVIDIA) | 24 GB + 62 GB RAM | Qwen3.6-35B-A3B | 21 GB | GPU | 154 |
-|  | 12 GB de ellos libres | Qwen3.6-35B-A3B | 21 GB | RAM, caché en GPU | 59-67 |
+| **RTX 5090** | 32 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 239-307 |
+| **RTX 4090** | 24 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 168-225 |
+| **RTX 3090** | 24 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 126-172 |
+|  |  | Inkling 2 Mini | 18 GB | GPU | 87 |
+| **RTX 5070 Ti** | 16 GB + 125 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, caché en GPU | 111-114 |
+| **RTX 5070** | 12 GB + 126 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, caché en GPU | 91-92 |
+| **RTX 3060** | 12 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, caché en GPU | 55 |
+| **2 × RTX 3060** | 2 × 12 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 76-100 |
+| **2 × RTX 3070** | 2 × 8 GB + 503 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, caché en GPU | 59-60 |
+| **GTX 1650** | 4 GB + 62 GB RAM | Qwen4-35B-A3B 3-bit | 25 GB | RAM | 9-13 |
+| **NVIDIA, 24 GB** | 24 GB + 96 GB RAM | Qwen3.6-35B-A3B | 21 GB | GPU | 217 |
+|  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM, caché en GPU | 70 |
 |  |  | Gemma 4 26B-A4B | 17 GB | GPU | 114 |
-|  |  | Laguna XS 2.1 33B | 20 GB | GPU | 93-94 |
-| **GPU de escritorio** (NVIDIA) | 8 GB + 31 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | flash, caché en GPU | 16 |
-|  |  | Qwen3.6-35B-A3B | 21 GB | RAM, caché en GPU | 37-44 |
-| **Dos GPU de escritorio** (NVIDIA) | 2 × 16 GB + 60 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | RAM, caché en GPU | 41-48 |
+|  | 24 GB + 23 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | flash, caché en GPU | 16-19 |
+| **NVIDIA, 16 GB** | 16 GB + 32 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | flash, caché en GPU | 19-21 |
+| **NVIDIA, 12 GB** | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM, caché en GPU | 99-102 |
+|  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM, caché en GPU | 45-51 |
+| **NVIDIA, 8 GB** | 8 GB + 31 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM, caché en GPU | 37-44 |
+|  |  | Qwen3.8-Flash-Next 125B | 66 GB | flash, caché en GPU | 16 |
+| **2 × NVIDIA, 16 GB** | 2 × 16 GB + 60 GB RAM | Qwen3.8-Flash-Next 125B | 66 GB | RAM, caché en GPU | 41-48 |
 |  |  | DeepSeek V4 Flash 284B | 91 GB | flash, caché en GPU | 5 |
-| **GPU de centro de datos** (AMD, ROCm) | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
+| **Equipo GB10** (clase DGX Spark) | 128 GB compartidos | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
+| **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-
-**Frente a otros motores, misma máquina y mismo archivo.** Con Qwen3.6-35B-A3B este motor va por delante:
-55 tok/s frente a los 41 de Strata en una tarjeta de 12 GB (0.45), 154 frente a los 123 de Lucebox en una de
-24 GB (0.41). Con Qwen3.8-Flash-Next Strata es de dos a tres veces más rápido: 23 frente a 45 en una tarjeta
-de 12 GB, 16 frente a 49 en una de 8 GB (0.45). Todas las ejecuciones:
-[docs/comparison.md](docs/comparison.md#same-machine-same-file).
-
-Método y todas las ejecuciones: [docs/benchmarks.md](docs/benchmarks.md). Para añadir tu máquina, ejecuta
-`scripts/bench-report.sh model.gguf` y abre un
-[informe de benchmark](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml).
+Método: [benchmarks.md](docs/benchmarks.md); ejecuciones contra otros motores en la misma máquina: [comparison.md](docs/comparison.md#same-machine-same-file). Para añadir tu máquina, ejecuta `scripts/bench-report.sh model.gguf`
+y abre un [informe de benchmark](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml).
 
 ## Compilar desde el código fuente
 
 ```bash
 git clone --recursive https://github.com/Helldez/BigMoeOnEdge.git
 cd BigMoeOnEdge
-cd ui && npm ci && npm run build && cd ..
-scripts/build-host.sh
+cd ui && npm ci && npm run build && cd ..     # Node 22.12 or newer
+scripts/build-host.sh                          # add -DGGML_CUDA=ON, -DGGML_VULKAN=ON, ...
 build/bin/bmoe-server --open
 ```
 
-Un backend de llama.cpp es una opción de CMake que se pasa tal cual: `scripts/build-host.sh -DGGML_VULKAN=ON`
-(o `-DGGML_CUDA=ON`). Tests: `cd build && ctest --output-on-failure` (requiere `python3` con `gguf`). Android:
-`scripts/build-android.ps1`, y luego el APK en [examples/android](examples/android). En el propio teléfono,
-en Termux: `pkg install git cmake clang make nodejs-lts`, y luego los pasos de arriba con
-`scripts/build-host.sh -DBMOE_BACKEND_MODULES=OFF`, una sola biblioteca de CPU para los núcleos de ese
-teléfono en lugar de un módulo por nivel de conjunto de instrucciones. Más: [CONTRIBUTING.md](CONTRIBUTING.md).
+Tests: `cd build && ctest --output-on-failure` (requiere `python3` con `gguf`). Android:
+`scripts/build-android.ps1`, y luego el APK en [examples/android](examples/android); en Termux en el
+propio teléfono, `pkg install git cmake clang make nodejs-lts`, y luego los pasos de arriba con
+`scripts/build-host.sh -DBMOE_BACKEND_MODULES=OFF`. Más en
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentación
 

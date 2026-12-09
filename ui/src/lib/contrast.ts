@@ -1,5 +1,5 @@
 // WCAG 2 contrast, for the palette check (docs/design.md, "Contrast"). Pure: the test feeds it the
-// tokens it reads out of app.css.
+// tokens it reads out of palettes.css.
 
 /** A `#rrggbb` (or `#rgb`) colour's relative luminance, per WCAG 2.x. */
 export function luminance(hex: string): number {

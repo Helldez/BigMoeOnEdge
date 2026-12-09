@@ -58,6 +58,10 @@ struct ComputeDevice {
     // plan arms a device by.
     std::string name;
     std::string description; //
+    // The registry the device came from, by its own name (ggml_backend_reg_name: "CUDA", "Vulkan",
+    // "Metal", ...): which backend drives it, as the backend declares it. Shown to a person beside
+    // the device, never read by a rule.
+    std::string backend;
     // Which physical device this is, as the backend reports it (ggml_backend_dev_props::device_id:
     // the PCI bus id for a PCI device), empty when the backend does not say. Two backends that
     // drive the same card - CUDA and Vulkan on one NVIDIA board, HIP and Vulkan on one AMD board -
@@ -121,6 +125,11 @@ struct ComputeDevice {
     // What of it is free when it was read, in the whole buffers the backend allocates there: what a
     // device can actually put in it, and so the only part any rule credits.
     uint64_t private_memory_free = 0;
+    // The largest single buffer this device's backend allocates (its buffer type's max size, as ggml
+    // reports it). What must be one buffer fits only under it: the expert cache a prompt's passes
+    // borrow is bound inside the compute buffer, and a backend that allocates its compute buffer in
+    // smaller pieces keeps that cache in memory of its own beside them. 0 where it was not read.
+    uint64_t buffer_max_bytes = 0;
 
     // Whether the buffers this device allocates are held reclaim-exempt, and so come out of the
     // same total the dense set and the expert cache are locked against. Where they are, a device
@@ -432,6 +441,12 @@ struct HardwareProfile {
     double gate_gemv_int8_us = 0.0;
 
     std::vector<ComputeDevice> devices;
+    // The other backends of a card a device in `devices` already drives (the same physical_id), set
+    // apart by the planner before its rules run (one_backend_per_card, bmoe/backend_choice.h):
+    // llama.cpp runs one backend per card, so a rule that weighed both counted the card twice. Only
+    // the prefill device, which llama.cpp is handed by name and which then runs on its own, still
+    // looks here. Empty in a profile the probes return.
+    std::vector<ComputeDevice> other_backends;
 
     // What this BUILD could see, which bounds what the machine appears to have. A backend that was
     // not compiled in and was not found beside the executable enumerates no device, so an empty

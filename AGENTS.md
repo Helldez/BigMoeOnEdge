@@ -57,9 +57,12 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   passed through, never read.
   The init systems are the one other adapter (`service_manager.cpp`): which one answers is asked of
   the machine, and what it is handed is rendered by a pure function (`service_spec.cpp`). The agent (`docs/agent.md`) is the server's too: `agent*.{h,cpp}`,
-  `provider_protocol`, `connect`; its bundled skills are `skills/`.
+  `provider_protocol`, `connect` (with `config_edit`, the in-place settings editor Connect writes
+  through); its bundled skills are `skills/`.
 - `ui/`: the web UI (Svelte + TypeScript). Settings are rendered from `GET /api/params`: never
-  name an engine parameter in the UI. `catalog/models.json`: the model catalog, as data;
+  name an engine parameter in the UI. `design/`: the look (palettes, the mark, the faces) once;
+  `scripts/design.py` writes every UI's files from it (`docs/design.md`): never hand-edit those. `catalog/models.json`: the model catalog, as data;
+  `catalog/sources.json`: the publishers and rules the server discovers more models by, as data;
   `catalog/clients.json`: the apps the server can connect, as data.
 - `third_party/llama.cpp` — the pinned submodule: upstream plus the commits on the fork branch hard
   rule 1 describes (`docs/seam.md`): the expert-ready hook `--overlap` needs, the Hexagon backend's
@@ -82,7 +85,8 @@ scripts/build-host.sh
 cd build && ctest --output-on-failure         # byte-identity gates (needs python3 + gguf)
 ```
 
-Desktop app: `cd ui && npm ci && npm test && npm run build`, then the CMake build above stages
+Desktop app (Node 22.12+, the floor of `ui/package.json`'s `engines` and what CI pins):
+`cd ui && npm ci && npm test && npm run build`, then the CMake build above stages
 `ui/dist` and the catalog beside `build/bin/bmoe-server` (run it, open `http://127.0.0.1:8765/`).
 
 Android CLI: `pwsh scripts/build-android.ps1` (needs the NDK), then build the APK in

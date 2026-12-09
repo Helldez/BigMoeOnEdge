@@ -83,7 +83,7 @@ public enum Setup {
         var parts: [String] = []
         if ramMiB > 0 { parts.append("\(Int((Double(ramMiB) / 1024).rounded())) GiB of memory") }
         if threads > 0 { parts.append("\(threads) processor threads") }
-        return (parts + gpus.filter { !$0.isEmpty }).joined(separator: " · ")
+        return (parts + gpus.filter { !$0.isEmpty }).joined(separator: ", ")
     }
 
     /// The questions an empty conversation offers once a model can answer: each sent as it is.

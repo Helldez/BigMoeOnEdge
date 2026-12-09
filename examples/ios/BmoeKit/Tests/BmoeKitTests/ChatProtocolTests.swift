@@ -66,13 +66,13 @@ final class ChatProtocolTests: XCTestCase {
              "mtp_decodes":0,"mtp_drafted":0,"loop_overhead_s_tok":0.0}
             """#)
         XCTAssertEqual(ChatProtocol.turnMetrics(s, nCtx: 4096, cancelled: false),
-                       "decode 3.1 tok/s (42 tok) · prefill 13.6 tok/s (17 tok, 1.3 s) · ctx 59/4096 · cache 81%")
+                       "decode 3.1 tok/s (42 tok), prefill 13.6 tok/s (17 tok, 1.3 s), ctx 59/4096, cache 81%")
         if case var .object(o) = s {
             o["prefill_tps"] = nil
             s = .object(o)
         }
         XCTAssertTrue(ChatProtocol.turnMetrics(s, nCtx: 0, cancelled: false).contains("prefill 13.5 tok/s (17 tok, 1.3 s)"))
-        XCTAssertTrue(ChatProtocol.turnMetrics(s, nCtx: 0, cancelled: true).hasSuffix("· stopped"))
+        XCTAssertTrue(ChatProtocol.turnMetrics(s, nCtx: 0, cancelled: true).hasSuffix(", stopped"))
     }
 
     func testAPIErrorReadsTheBody() {

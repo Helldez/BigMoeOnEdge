@@ -61,7 +61,7 @@ object Decide {
             if (reused > 0) append(String.format(Locale.US, ", %d reused", reused))
             append(")")
             val stateMib = o.optDouble("prefix_state_mib", 0.0)
-            if (stateMib > 0) append(String.format(Locale.US, " · context kept %.0f MiB", stateMib))
+            if (stateMib > 0) append(String.format(Locale.US, ", context kept %.0f MiB", stateMib))
         }
         return Result(scores, o.optInt("best", -1), metrics, o.optBoolean("cancelled"))
     }

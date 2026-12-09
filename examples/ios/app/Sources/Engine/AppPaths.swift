@@ -16,6 +16,8 @@ struct AppPaths {
     let downloads: URL
     /// The catalog the server lists, shipped inside the app.
     let catalog: URL?
+    /// The publishers the server discovers models from (`GET /api/discover`), shipped inside the app.
+    let sources: URL?
 
     static let current: AppPaths = {
         let fm = FileManager.default
@@ -24,7 +26,8 @@ struct AppPaths {
         let paths = AppPaths(
             documents: documents, data: support, conversations: support.appendingPathComponent("conversations"),
             metrics: documents.appendingPathComponent("Metrics"), downloads: support.appendingPathComponent("downloads"),
-            catalog: Bundle.main.url(forResource: "models", withExtension: "json"))
+            catalog: Bundle.main.url(forResource: "models", withExtension: "json"),
+            sources: Bundle.main.url(forResource: "sources", withExtension: "json"))
         for dir in [paths.documents, paths.data, paths.metrics, paths.downloads] {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }

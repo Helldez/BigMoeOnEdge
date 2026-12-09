@@ -6,14 +6,15 @@ import SwiftUI
 @MainActor
 final class Navigator: ObservableObject {
     enum Screen: String, CaseIterable, Identifiable {
-        case chat = "Chat", models = "Models", plan = "Plan", settings = "Settings"
+        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Machine").
+        case chat = "Chat", plan = "Machine", models = "Models", settings = "Settings"
         var id: String { rawValue }
 
         var icon: String {
             switch self {
             case .chat: return "bubble.left.and.bubble.right"
             case .models: return "shippingbox"
-            case .plan: return "cpu"
+            case .plan: return "speedometer" // the gauge the web sidebar shows for Machine
             case .settings: return "slider.horizontal.3"
             }
         }
@@ -29,6 +30,8 @@ final class Navigator: ObservableObject {
     @Published var setupDismissed = false
     /// The first run is what the Models screen shows now: its bar says "Get started".
     @Published var setupShowing = false
+    /// Settings' Appearance card is open: kept here, since choosing a palette redraws every screen.
+    @Published var appearanceOpen = false
     /// Whether the first screen was chosen yet: a first visit with nothing on the device opens on
     /// Models instead of an empty Chat, and only the first.
     var startChosen = false
@@ -68,7 +71,7 @@ struct RootView: View {
                     .toolbar {
                         ToolbarItem(placement: .principal) {
                             Text(s == .models && nav.setupShowing ? "Get started" : s.rawValue)
-                                .font(.ui(17, weight: .semibold)).foregroundStyle(Palette.onShell)
+                                .font(.display(19)).foregroundStyle(Palette.onShell)
                         }
                     }
                     .navigationBarTitleDisplayMode(.inline)
@@ -80,7 +83,10 @@ struct RootView: View {
             }
         }
         .tint(Palette.accent)
-        .preferredColorScheme(preferences.theme.colorScheme)
+        // Two palettes of one scheme resolve under the same traits, so nothing would tell UIKit or
+        // SwiftUI to draw again: a new choice draws the screens anew instead.
+        .id(preferences.theme)
+        .preferredColorScheme(ThemeChoices.colorScheme(preferences.theme))
         .onAppear { applyTheme() }
         .onChange(of: preferences.theme) { _ in applyTheme() }
         // A first visit with nothing on the device opens on Models: there is nothing to chat with.
@@ -101,32 +107,32 @@ struct RootView: View {
         }
     }
 
-    /// The theme on the windows too: the bars are UIKit and resolve the palette's dynamic colours
-    /// from the window's style, and a scheme SwiftUI forced is not always handed back to the
-    /// system by `preferredColorScheme(nil)` alone.
+    /// The theme on the windows too: the bars are UIKit and resolve the palette's tokens from the
+    /// window's style, and a scheme SwiftUI forced is not always handed back to the system by
+    /// `preferredColorScheme(nil)` alone.
     private func applyTheme() {
-        let style = preferences.theme.interfaceStyle
+        let style = ThemeChoices.interfaceStyle(preferences.theme)
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             for window in scene.windows { window.overrideUserInterfaceStyle = style }
         }
     }
 
-    /// The bars in the palette, with Hanken Grotesk for their words: UIKit's appearance, which
-    /// SwiftUI's bars read. The top bar is the shell's ink with its words in on-shell (every
-    /// navigation bar, the sheets' too); the tab bar a sheet with a 1-point line over it.
+    /// The bars in the palette, titles in the display face and the tabs in the small capitals:
+    /// UIKit's appearance, which SwiftUI's bars read. The top bar is the shell with its words in
+    /// on-shell (every navigation bar, the sheets' too); the tab bar a sheet with a hairline over it.
     private static func styleBars() {
         let nav = UINavigationBarAppearance()
         nav.configureWithOpaqueBackground()
         nav.backgroundColor = UIColor(Palette.shell)
         nav.shadowColor = .clear
-        nav.titleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.ui(17, weight: .semibold)]
-        nav.largeTitleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.ui(32, weight: .bold)]
+        nav.titleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.face(.display, 19)]
+        nav.largeTitleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.face(.display, 32)]
         let plain = UIBarButtonItemAppearance()
-        plain.normal.titleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.ui(17)]
+        plain.normal.titleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.face(.text, 17)]
         nav.buttonAppearance = plain
         nav.backButtonAppearance = plain
         let done = UIBarButtonItemAppearance()
-        done.normal.titleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.ui(17, weight: .semibold)]
+        done.normal.titleTextAttributes = [.foregroundColor: UIColor(Palette.onShell), .font: UIFont.face(.text, 17, weight: .bold)]
         nav.doneButtonAppearance = done
         UINavigationBar.appearance().standardAppearance = nav
         UINavigationBar.appearance().scrollEdgeAppearance = nav
@@ -138,7 +144,7 @@ struct RootView: View {
         tab.backgroundColor = UIColor(Palette.surface)
         tab.shadowColor = UIColor(Palette.line)
         let item = UITabBarItemAppearance()
-        let font = UIFont.ui(11, weight: .medium)
+        let font = UIFont.face(.caps, 12)
         item.normal.titleTextAttributes = [.font: font, .foregroundColor: UIColor(Palette.muted)]
         item.normal.iconColor = UIColor(Palette.muted)
         item.selected.titleTextAttributes = [.font: font, .foregroundColor: UIColor(Palette.accentInk)]
@@ -156,8 +162,9 @@ extension View {
     func shellBar() -> some View { modifier(ShellBar()) }
 }
 
-/// The bar is told it is dark so its status bar and controls are light; the shell is then fixed to
-/// the screen's own scheme, or the bar would resolve the dark scheme's shell in the light one.
+/// The bar is told the screen's own scheme, which is the palette's (a dark palette's shell is dark,
+/// a light one's light), so its status bar and controls read on it; the shell is fixed to that
+/// scheme as well, so the bar never resolves another palette's shell.
 private struct ShellBar: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
@@ -165,7 +172,7 @@ private struct ShellBar: ViewModifier {
         content
             .toolbarBackground(Palette.resolved(Palette.shell, scheme), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarColorScheme(scheme, for: .navigationBar)
     }
 }
 
@@ -173,7 +180,9 @@ private struct ShellBar: ViewModifier {
 /// an engine unreachable, connecting, planning, loading, failed or without a model, a download
 /// under way, a context too small for the clients the server serves, and an answer the screen does
 /// not show (a network client's, or the open conversation's while another screen is up), with Stop,
-/// the only way to end it from there. Otherwise nothing: a model ready, or writing an answer the
+/// the only way to end it from there. A measurement or a load under way has Stop too
+/// (`Engine.stopLoad`), and what Stop ended is said here, not as an error, until it is dismissed or
+/// the next one starts. Otherwise nothing: a model ready, or writing an answer the
 /// composer shows with its own Stop, is not a strip over the screen (the web UI's notices, one rule
 /// on every UI).
 struct StatusLine: View {
@@ -191,7 +200,25 @@ struct StatusLine: View {
     private var needed: Bool { stateLine || ctxWarning != nil }
 
     /// The first row: the engine's words, an unseen answer's Stop, or a running download.
-    private var stateLine: Bool { !engineFine || unseen || Library.downloadSummary(engine.downloads) != nil }
+    private var stateLine: Bool {
+        !engineFine || unseen || measuringOnly || stoppedWords != nil || Library.downloadSummary(engine.downloads) != nil
+    }
+
+    /// A measurement asked for on Machine, with a model loaded or not: it loads nothing after.
+    private var measuringOnly: Bool { engine.measuring && engine.info?.state != .loading }
+
+    /// What the last Stop ended, while nothing else is under way to say instead.
+    private var stoppedWords: String? {
+        guard let s = engine.stopped, !engine.stoppable, engine.info?.state != .error else { return nil }
+        return StatusWords.stopped(s)
+    }
+
+    /// The words of the first row: a measurement or a Stop's outcome before the engine's own state.
+    private func words(_ said: (text: String, mood: StatusWords.Mood)) -> String {
+        if measuringOnly { return StatusWords.measuringPlan }
+        if let stoppedWords { return stoppedWords }
+        return engineFine ? "Writing an answer" : said.text
+    }
 
     /// The engine writes an answer this screen does not show.
     private var unseen: Bool { engine.generating && !(nav.screen == .chat && chat.running) }
@@ -210,10 +237,11 @@ struct StatusLine: View {
             // A ready engine has no words to add: only the download or the warning brought the line.
             if stateLine {
                 HStack(spacing: 10) {
-                    if !engineFine || unseen {
+                    if !engineFine || unseen || measuringOnly || stoppedWords != nil {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(engineFine ? "Writing an answer" : said.text).font(.ui(14, weight: .semibold))
-                                .foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted).lineLimit(1)
+                            Text(words(said)).font(.ui(14, weight: .semibold))
+                                .foregroundStyle(said.mood == .alert && stoppedWords == nil ? Palette.warn : Palette.muted)
+                                .lineLimit(stoppedWords == nil ? 1 : 3)
                             if let detail { Text(detail).font(.ui(12)).foregroundStyle(Palette.muted).lineLimit(2) }
                         }
                         .accessibilityElement(children: .combine)
@@ -270,6 +298,11 @@ struct StatusLine: View {
     private var action: some View {
         if !engine.serverUp {
             Button("Start") { engine.start() }.buttonStyle(.appSecondary)
+        } else if engine.stoppable {
+            Button(engine.stopping ? StatusWords.stopping : StatusWords.stop) { Task { await engine.stopLoad() } }
+                .buttonStyle(.appSecondary).disabled(engine.stopping)
+        } else if stoppedWords != nil {
+            Button("OK") { engine.dismissStopped() }.buttonStyle(.appSecondary)
         } else if unseen {
             Button("Stop") { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
         } else if let s = engine.info?.state, s == .empty || s == .error, nav.screen != .models {

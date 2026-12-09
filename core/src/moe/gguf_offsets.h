@@ -34,6 +34,9 @@ struct GgufOffsets {
     // what turns an embedding table from a residency cost into a per-token demand. Filled from the
     // same parse as everything else rather than from a second one.
     std::unordered_map<std::string, uint64_t> rows_by_name;
+    // tensor name -> its element count (the product of its extents): a model's parameters, which
+    // say how large it is whatever its quantisation does to its bytes.
+    std::unordered_map<std::string, uint64_t> elems_by_name;
     // Every tensor's name with the third extent of a 3-D one (0 for any other rank): the two facts
     // that tell a routed expert weight from everything else in the file (bmoe/expert_layout.h),
     // read off the same parse.
@@ -84,6 +87,12 @@ struct GgufModelInfo {
     // `general.name`: the base model the conversion wrote this file from. A model and the companion
     // files of the same conversion (its projector) carry the same one, which is how they are paired.
     std::string name;
+    // Which file of a split set this is, by the keys gguf-split writes into every file of one:
+    // `split.no` (0-based), `split.count` and `split.tensors.count` (the set's tensors, the same in
+    // every file of it). -1 / 0 / 0 for a file that is not part of a split.
+    int split_no = -1;
+    int split_count = 0;
+    int split_tensors = 0;
     bool ok = false;
 };
 

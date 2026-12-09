@@ -69,15 +69,17 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
         }
     }
 
-    fun list() = run("list") {
+    // `target` is what to list: the field's text on Find, a result's id when one is opened. Opening a
+    // result keeps the search's results and the field's text, so Back returns to them as they were.
+    fun list(target: String = repo, fromResults: Boolean = false) = run("list") {
         facts = null
         added = ""
-        hits = null
-        val r = Engine.hfModels(repo, token).getOrElse { e ->
+        if (!fromResults) hits = null
+        val r = Engine.hfModels(target, token).getOrElse { e ->
             // Not a repository: a name to search for, and the repositories found are offered instead.
             if (e !is ApiException || e.code != ApiException.CODE_NOT_A_REPO) throw e
             models = null
-            hits = Engine.hfSearch(repo, token).getOrThrow().repos
+            hits = Engine.hfSearch(target, token).getOrThrow().repos
             return@run
         }
         models = r.models
@@ -88,6 +90,15 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
             r.models.size == 1 -> r.models[0].name
             else -> ""
         }
+    }
+
+    // From a repository opened out of the results, back to the results.
+    fun back() {
+        models = null
+        listed = ""
+        selected = ""
+        facts = null
+        added = ""
     }
 
     fun inspect() = run("inspect") { facts = Engine.hfInspect(listed, selected, token).getOrThrow() }
@@ -102,7 +113,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
 
     val step = hfStep(listed = models != null || hits != null, chosen = chosen != null, checked = facts != null, added = added.isNotEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("From Hugging Face", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        // Titled by the screen that places it ("Search any model on Hugging Face", first on Models).
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             HF_STEPS.forEachIndexed { i, label ->
                 val colour = when {
@@ -153,7 +164,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
         }
         if (error.isNotEmpty()) Text(error, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
 
-        hits?.let { found ->
+        hits?.takeIf { models == null }?.let { found ->
             if (found.isEmpty()) {
                 Text("No repository with gguf files matches \"$repo\".", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
@@ -161,7 +172,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .selectable(selected = false, onClick = { repo = h.id; list() })
+                            .selectable(selected = false, onClick = { list(h.id, fromResults = true) })
                             .padding(vertical = 4.dp),
                     ) {
                         Text(h.id, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -170,7 +181,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                                 "${h.downloads} downloads", "${h.likes} likes",
                                 FileRole.isoDate(h.modified).takeIf { it.isNotEmpty() }?.let { "updated $it" },
                                 if (h.gated) "gated: needs a token" else null,
-                            ).joinToString(" · "),
+                            ).joinToString(", "),
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -179,6 +190,14 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
         }
 
         models?.let { list ->
+            if (hits != null) {
+                // The repository on a line of its own and the button under it: side by side, a long
+                // id wrapped into the button's height and ran under it on a phone.
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(listed, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    OutlinedButton(shape = Corner, onClick = { back() }) { Text("Back to the results") }
+                }
+            }
             if (list.isEmpty()) {
                 Text("No gguf files in $listed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
@@ -202,7 +221,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                                     "~${gbLabel(m.bytes)}",
                                     if (m.count > 1) "${m.count} shards" else null,
                                     if (!m.complete) "incomplete" else null,
-                                ).joinToString(" · "),
+                                ).joinToString(", "),
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -213,7 +232,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                     TextButton(shape = Corner, onClick = { companionsOpen = !companionsOpen }, contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Text(
                             "${companions.size} companion ${if (companions.size == 1) "file" else "files"} (projectors, draft heads, going by their names; Check reads the header)" +
-                                if (companionsOpen) "" else " · show",
+                                if (companionsOpen) "" else ", show",
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

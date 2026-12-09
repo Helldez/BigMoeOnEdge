@@ -4,6 +4,580 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.53.1] - 2026-12-07
+
+### Fixed
+
+- **A repository that keeps one shard of its models once, under another name, downloads them whole.**
+  `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` ships every build as `<build>-00001-of-00002.gguf` and its
+  second file, the n-gram table every build shares, once as `ngram/...-BF16.gguf` and `ngram/...-Q8_0.gguf`,
+  for the reader to link under the shard's name. The listing grouped shards by name only, so every build
+  was "incomplete" and could not be downloaded, and inspecting one said "runs here without streaming".
+  When a set is missing a shard, the server now reads the header of the repository's lone gguf files
+  (one small request each): gguf-split writes `split.no` and `split.count` into every file of a set, and
+  a file that declares itself the missing one completes it. Each way of completing a set is listed as a
+  model of its own ("IQ3_XXS + Q8_0"), and the stand-in is downloaded under the shard's name, so the load
+  and the models folder see an ordinary split set. No name, architecture or repository is known to the
+  rule, and every UI gets it from `POST /api/hf/models` ([server-api.md](docs/server-api.md#post-apihfmodels)) (#854).
+- **"Back to the results" no longer covers a long repository id on a phone.** The id has a line of its
+  own and the button goes under it, on the desktop, Android and iOS alike (#854).
+## [0.53.1] - 2026-12-09
+
+### Documentation
+
+- **What a start that binds its port and never answers can indicate.** [backends.md](docs/backends.md)
+  gains a troubleshooting section: a compute backend module whose load never returns — the port is
+  bound first, so every request waits and the log stays silent, and the first place to look is a
+  driver's initialization. The known case is the AMD driver's `VK_LAYER_AMD_switchable_graphics`
+  implicit layer on a machine with an AMD integrated GPU beside an NVIDIA card, whose manifest
+  documents the `DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1` switch: set for the user, every new
+  start carries it, and the NVIDIA card works through Vulkan as before (#862).
+
+## [0.54.0] - 2026-12-07
+
+### Changed
+
+- **Codex CLI is set up without profiles.** Its current config no longer reads a top-level
+  `profile`, so Connect sets `model`, `model_provider` and the provider table instead. The marked block
+  that earlier versions wrote is taken out on the first Connect.
+- **A new look on every UI: the bench, an instrument for the machine.** The web UI, the desktop
+  app and the Android and iOS apps take one look: aluminium-grey paper and black ink (near-black by
+  night) inside a black bezel, ink for every action and the selection, and colour only where it
+  means something. The machine's three parts keep one colour on every screen: storage blue, memory
+  cyan, compute yellow; the light yellow is drawn with an ink edge, never bare on paper. One face,
+  Onest (OFL), sets every word and figure; JetBrains Mono is kept for code, paths and keys; Doto
+  (OFL), a dot-matrix face, sets the one measured speed a view shows large, its point drawn as one
+  cell of the matrix. On the web UI every corner is a key's 4 px, Send is a square ink key
+  (outlined when there is nothing to send), a region has one filled key, the machine's parts lie on
+  a cutting mat (a hairline grid with ruler ticks; behind a conversation only its fine lines show),
+  a sidebar meter is a row of cells and a chart point a square key. No label is set in tracked capitals and
+  no line is joined with middle dots. Settings, Appearance offers **Mist** (light), **Ink** (dark)
+  or **System**, the default; a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
+  of words and ground meets WCAG AA, checked by the web UI's contrast test.
+- **The mark, redrawn.** The chip as a key: one filled square with two uneven eyes cut out of it,
+  the left one larger, and four square pins. The top left pin is storage's blue and the bottom
+  right one compute's yellow, the flow the engine is; the rest is the ground's ink. Its colours
+  are read from the palettes, so the mark writes none of its own. The wordmark is "bigmoe" in
+  Onest ExtraBold. The app icon is the mark on flat ink, its body white (Android 13's themed
+  icons get a one-colour layer); the tab icon, the desktop apps' icons and the README's logo are
+  redrawn from it.
+- **Moe, the engine's state.** The mark is also the mascot: its eyes say whether the engine is
+  ready, working (glancing aside, breathing), in trouble or asleep, drawn from the mark's own data
+  on every UI. It stands beside the words that say the state: the engine card at the foot of the
+  sidebar, the phone's top bar, the welcome of an empty conversation and the first run. It
+  replaces the hand-drawn sticker.
+- **The sidebar leads to the machine.** The screens are one column under New conversation, the
+  machine first, then models, skills, tasks, connected apps and settings; the conversations follow,
+  and the engine card closes the column. An empty conversation reads from the left: who answers,
+  the question, and things to try as rows.
+- **Device choices are named with a comma.** A device row of the parameter table reads
+  "NVIDIA GeForce RTX 3060 (1), CUDA" (`GET /api/params`), as every other list in the UIs does.
+- **The settings to copy by hand for an agent are the ones Connect writes.** Each agent's snippet
+  was a second, hand-written copy of its settings in the catalog, and some had drifted (Claude
+  Code's named one model where Connect sets four; Pi's lacked fields Connect writes). The server now
+  makes the snippet from the same catalog keys, file by file, with the command that starts it; only
+  apps without files keep a written snippet. The environment variable of the key is named once
+  (`{{key_env}}`), and a login file may name its `format`.
+- **One source for what is repeated in the server.** The protocol paths a client is told
+  (`api_paths.h`) are the ones the routes register; one atomic file writer serves every file the
+  server keeps; the address a network client is given comes from one helper; Connect's states and
+  the event stream's keep-alive are named constants; the JSON, TOML and YAML editors of Connect are
+  one file each behind `config_edit.h`.
+- **One dictionary per app for the Machine and Settings words** (Android `Words.kt`, iOS
+  `ScreenWords.swift`), and on the web UI one copy-feedback delay, one source for the server's
+  model, key and address on Connect, and no server flag named on it.
+
+### Added
+
+- **One button connects a coding agent, and one gives its settings back** (#849). Under **Server
+  & apps**, **Connect** points Claude Code, Codex CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent or
+  OpenClaw at this engine, and **Disconnect** puts its settings back as they were. Connect changes
+  only the keys it owns in each settings file, in place: comments, order and every other setting stay
+  as written (JSON with comments and JSON5, TOML, YAML). What each key held is kept in
+  `<data>/connections.json`; a setting changed by hand since is left as it is. Connect then Disconnect
+  gives every file back byte for byte, checked for every agent in the catalog. Each agent is told the
+  loaded model, its context, the most an answer asks for, and whether it reads images and reasons;
+  when another model loads, connected agents follow it. The server's key is never written: an agent
+  reads it from `BMOE_API_KEY`, or the page says to add it by hand. An agent signed in to its own
+  account keeps that sign-in. A settings file that is a link (a dotfiles checkout) is written through
+  the link, which stays a link, and a file rewritten keeps its permissions, so one only its owner reads
+  stays so. The agents are data (`catalog/clients.json`), so a new one is an entry.
+- **The Server & apps page is clear about where the settings go.** On the computer that runs the engine,
+  it says which model connected agents use and whether other devices can reach the engine. Agents
+  found on the computer come first, each with its state and one action; the ones not installed are
+  a short list with where to get them. Opened from another device, it says Connect changes settings
+  only on the engine's computer. It then shows each agent's settings to copy, already with the
+  address that device reaches the engine at (`GET /api/connect` now answers anywhere; Connect and
+  Disconnect stay local only).
+- **`bmoe-server connect`**: list, connect (`connect <agent>`) and disconnect (`connect <agent> --off`)
+  from a terminal, through the running server. A server with no screen is set up over SSH the same way.
+- **Stop on a measurement or a load, on every UI (#696).** While the engine measures (an auto
+  load's planning, or Measure on Machine, with a model loaded or not) or loads, the status line of
+  the web UI, the desktop app and the Android and iOS apps has Stop, which sends `POST /api/cancel`
+  (#752). The button reads "Stopping…" until the engine settles; then the line says what was
+  stopped, like a failed load but not as an error, and the plan shown stays the one held before.
+  The first run's start step says the same and offers Load it again instead of starting by itself.
+  `POST /api/session/load` answers a stopped load with `code: "stopped"`, so no UI shows it as a
+  failure, and a measurement alone is said as such instead of "measuring, then loading".
+- **`design/`, the look written once** (`docs/design.md`). `palettes.json` holds every palette's
+  tokens, `logo.json` the mark, `fonts.json` and `design/fonts/` the faces and their licences.
+  `scripts/design.py` writes each UI's files from them: the web UI's `palettes.css`, `fonts.css`,
+  `lib/palettes.ts` and `lib/logo.ts`, the Android app's `Palettes.kt`, `Fonts.kt`, `Wordmark.kt`
+  and drawables, the iOS app's `Palettes.swift`, `Fonts.swift`, `LogoMark.swift` and font list, and
+  `docs/assets/logo/`; `design/mascot/` holds the mascot's faces, copied to each UI. No UI writes a colour, a family or the mark by hand; a palette added to the
+  JSON is offered everywhere. CI runs `scripts/design.py --check`.
+- **Machine: the plan, shown as the machine it runs on, every decision yours to change** (web UI
+  and desktop app; [screens.md](docs/screens.md#machine-the-plan)). The Plan screen becomes
+  **Machine**, read top to bottom as a chain: the free memory, the model (its size, its parameters
+  and those each word uses), the plan's verdict and the speed, then two bars on one ruler, the
+  machine's memory as the plan fills it and the model's file split into what stays in memory and
+  what is read from storage. Under it, the machine as plates: the storage with its measured rate,
+  the memory with what the plan holds there, and every device with a drawing of its kind, what it
+  does and why. Then the
+  plan's decisions as numbered steps, a wizard: Change opens the setting's own control and the
+  planner prices each value as it is set, before anything is kept: speed against the automatic
+  plan, memory against what is free, a warning for a setting that changes the answers, and the
+  settings it moves around it. Keep this makes it yours, Back to automatic gives it back. Then the
+  recent runs, expected against measured.
+- **A model advisor on Models and on the first run.** Each catalog model checked against this
+  machine before any download: whether it fits (the server's verdict), its size in words, and, once
+  the machine has been measured, the words a second the plan prices it at here. Ordered for a
+  balance of the two, for the best answers or for speed, with a chart of speed against size.
+- **`POST /api/plan/try`, `GET /api/runs`, and a plan that says what it stands on**
+  ([server-api.md](docs/server-api.md#post-apiplantry)). A change is priced by the planner's own
+  rules on the facts already measured, with its effects in words. `GET /api/plan` adds `host` (the
+  machine's memory and storage), `model_facts` (the model's size and parameter counts), each
+  device's `kind`, `backend` and `picture`, and `weights` on the memory rows that hold the model;
+  `POST /api/models/inspect` and `/api/hf/inspect` add the model's parameters (`size_text`) and,
+  once the machine is measured, `estimate`. Device pictures are data, `catalog/devices.json`: a
+  new card's picture is a row and a file.
+- **The machine's parts drawn in one line.** A storage drive, a memory module, a card, a processor,
+  a chip that shares its memory and an NPU, each a drawing with one 2 px line and no maker's mark,
+  shown in the scheme's ink (`ui/public/devices/`, chosen by `catalog/devices.json`). A row may
+  still name a photograph, shown with its credit: `scripts/device-photo.py` fetches one from
+  Wikimedia Commons, refuses any licence but CC0, public domain, CC BY and CC BY-SA, strips its
+  metadata, scales it and writes its credit ([server-api.md](docs/server-api.md#get-apiplan)).
+- **Machine on the phone, drawn as on the desktop** (Android and iOS apps;
+  [screens.md](docs/screens.md#on-a-phone-the-android-and-ios-apps)). The machine lies on the same
+  cutting mat, top to bottom: the storage with its read rate, the memory with what the plan holds
+  and its bar (its rows open on a tap), the devices the run uses, each on its picture's plate in its
+  role's colour, joined by connectors in the colour of the part they leave, and the speed at the
+  foot in the dot-matrix face. The devices the run leaves out fold under the mat with their badges.
+  The drawings are the web UI's, generated as each app's own vectors by `scripts/design.py`
+  (Android VectorDrawables, iOS SwiftUI paths); the apps hand the server `catalog/devices.json`
+  beside the catalog, so a plan names the pictures there too.
+- **The welcome is the machine, and an answer carries no figure under it** (web UI). An empty
+  conversation opens on a strip of the machine's parts, wired as on the Machine screen, with the
+  last answer's speed; the model is named without its file's quant and shard tags. While an answer
+  is written its end ticks in the compute yellow; its figures (speed, the time split by role, the
+  prompt's reading) sit behind a closed "How it ran". The Models table measures every model's size
+  on one ruler and keeps each row's action in view.
+- **A list offers no model squeezed below 2 bits a weight, and no dense model past memory.** The bits
+  are the routed experts' for a MoE (the profile now carries their parameters, `expert_params`), so a
+  quantization that keeps the shared layers wide and the experts at 1.5 bits is judged by the
+  experts; the floor holds where the same model is offered at 2 bits or more, so a model made at 1
+  bit stays. A dense model is offered only where its whole file fits in what the process may hold
+  (`verdict.offered`, `offered_why`; [server-api.md](docs/server-api.md#post-apimodelsinspect)). The
+  web, Android and iOS lists leave such a model out, not behind "Show more".
+- **Models found with nobody editing a list: `GET /api/discover`**
+  ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
+  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community), that only a model
+  released by the account that made it is offered (`originals_only`: read from the base_model tags,
+  the quantized repository's and its base model's own, so a fine-tune, an uncensored re-release or
+  someone else's re-upload is never offered, and a new maker needs no list), how recent (`max_age_days`,
+  182, half a year: a model whose original was released longer ago is left out, read from its page's creation
+  date) and how much of the site to ask, as data: repositories
+  per publisher and their order, the list's length, the tasks kept; it names no quantization and no
+  size. One model quantized by several publishers is offered once. The server asks Hugging Face what they hold now, keeps
+  each repository as one family (every complete model in it named as the repository is, its
+  quantization aside, so a draft head or another model kept beside them is not a variant and a
+  repository none of whose files bear its name offers none; files pinned to the commit it was
+  listed at), and keeps the answer in memory and in the data folder
+  (`discovered-models.json`): a request is answered at once from what is kept, a list older than
+  six hours is refreshed in the background (a `discover` event says when), and offline the last
+  answer stays. Which variant a machine is offered is decided on that machine by
+  `POST /api/models/inspect` with the family's id: one header read, each variant priced on it scaled
+  to its size, then the largest that answers at a reader's pace here (8 words a second, one server
+  constant for every machine, phones included), else the fastest that runs, else, before any
+  measurement, the largest that runs; the pick is confirmed on its own header and steps down when
+  that check moves it out. Every check now carries `verdict.runs_here` and `verdict.good_here`, and
+  the UI orders by them with no pace of its own. The picked variant is added with `POST /api/hf/add`. `--sources PATH` names another file. The web UI's Models table
+  lists the models found after the catalog's, each as its picked variant with its fit and speed,
+  leaves out a model another one beats on speed, parameters and bits each at once, and Get adds the
+  picked variant and downloads it; the Android and iOS apps ship the sources file beside the catalog.
+
+- **This computer is a server, said where apps are connected: `GET /api/serving`.** The sidebar's
+  Connect apps is now **Server & apps**, and the screen opens on what the engine serves: the base
+  URL to copy, the protocols it speaks (OpenAI-compatible, Anthropic Messages, llama-server), the
+  model a request gets and whether a key is asked, then, in the desktop app, Serve on the network
+  itself. The protocols are the server's to say ([server-api.md](docs/server-api.md#serving)), never
+  a list in a UI. The phones' Serve on the network card says what it is for while folded.
+- **A model in a folder you added can be deleted.** Delete reached only the models folder, so a
+  library kept in a folder of its own (another app's, an earlier download) showed no Delete at all.
+  `DELETE /api/models/local/<name>?dir=<folder>` now deletes from a folder the person added on
+  Models; a folder the server was launched with (`--scan-dir`) stays the operator's and is not
+  offered ([server-api.md](docs/server-api.md#models)).
+- **Your models first, and the ones you use at the top of them.** Models opens on the person's own
+  models, then the search and the advisor. A list longer than five folds to the models loaded
+  lately (the server keeps the last six it loaded, `recent` on `GET /api/models`), with the loaded
+  model and any download still arriving never folded away; Show all opens the rest.
+- **Add a folder of models, said where it is asked.** The button opened a panel at the foot of the
+  page, under a long list, with no word on what it does: it read as broken. It is now a dialog in
+  place that says what a folder does (listed and loaded where it is, nothing copied or written),
+  takes the folder (the system's picker in the desktop app, a path in a browser) and says how many
+  models it found there.
+- **The models list is checked from the start.** Each model's check (fit, verdict, the speed once the
+  machine is measured) starts in the background when the app opens, not when Models is first opened,
+  so a long list is priced by the time someone looks at it.
+- **Why this plan, in view.** On the web UI the chain from free memory to the model to the plan and
+  its speed sits under the machine, no longer behind a third tab. The Android and iOS Machine
+  screens show the same chain, each line the server's own words (`host.holdable`, `host.text`,
+  `model_facts.size_text`).
+- **A choice changed where it is read, on the phone.** On the Android and iOS Machine screens a
+  choice opened on a tap holds the same control Settings draws for it, from the parameter table, so
+  one value is changed without a trip to Settings; a choice the table has no row for still opens
+  Settings.
+
+### Documentation
+
+- **The README, shorter and in the new look.** The recordings of the old apps give way to the plan
+  the engine draws on four machines: This machine as it is on a 16 GB laptop, and design previews with
+  example figures for a 12 GB phone and two desktops (`docs/assets/screens/phone-*.png`,
+  `desktop-gpu-*.png`, `two-gpus-*.png`) until the new recordings. The planner's diagram and the
+  arcade picture are gone, and the same-machine figures live in comparison.md alone. The speed table is one
+  table by machine with the newest figure for each, no release named: the Qwen4-35B-A3B and Inkling 2
+  Mini runs on rented cards from a GTX 1650 to an RTX 5090
+  ([bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)), the 16 GB laptop's 14 tok/s on
+  Qwen3.8-Flash-Next and the GB10 box. How it compares is checked again on 2026-12-09: llama.cpp reads
+  experts beyond RAM from disk behind its GPU expert cache (b13024), Strata lists Qwen4 and Ling and
+  has a CPU + SSD mode, and [comparison.md](docs/comparison.md) gains the Qwen4 runs against Strata
+  on five cards. Install, use and build are condensed; the hand-written agent settings give way to
+  Connect. Every translation follows.
+
+### Fixed
+
+- **A finished answer no longer reads as still writing for 15 seconds** in the desktop app on macOS,
+  Safari and on iOS. WebKit's fetch stream can hold the last chunk of a burst until more bytes come,
+  so the answer's end (done, the state, the conversation idle) waited for the next ping: the caret
+  kept blinking, Stop stayed and the model card said it was writing. The event stream now follows a
+  burst, once 50 ms pass with nothing after it, with an empty comment, and the end arrives at once.
+- **The busy mark breathes slower and shallower** (2.4 s to 75% instead of 1.6 s to 55%), on its own
+  layer: the deep, quick fade read as flicker in the model card while a model loaded.
+
+- **Connect no longer makes this engine every session's model.** It wrote the agent's default
+  settings: Claude Code's `~/.claude/settings.json`, Codex's top-level model, the default model of
+  OpenCode, Pi, Oh My Pi, Cline, Hermes and OpenClaw. So every session of the agent, the person's
+  cloud sessions too, went to this engine, and stopped answering when it stopped or the request did
+  not fit its context. Connect now adds this server beside what the agent uses and starts it on a
+  command of its own: `claude --settings ~/.claude/bmoe.json`, `codex -p bmoe`, `opencode --model
+  bmoe/local`, `pi --model bmoe/local`, `omp --model bmoe/local`, `cline -P bmoe -m local`,
+  `hermes chat --provider custom ...`, `openclaw --profile bmoe tui --local`, shown on the card while
+  connected ([agent.md](docs/agent.md#connecting-other-apps)).
+- **A task that could not do everything says so on Tasks.** A scheduled run whose steps were refused
+  for want of an approval ended `done`, and the model's answer could claim the work anyway ("I've
+  created note.txt"), so the list read as a success. It now ends `needs_approval` with how many
+  steps were left undone (`last_run.denied`, [agent.md](docs/agent.md)), and Tasks says so in the
+  warning colour, with Full access in Edit as the way to let it do more; each outcome reads in
+  words, not as the server's code.
+- **Apply plan loads the model.** It saved the plan's values and loaded nothing unless the same model
+  was open and needed a reload, so on a machine with nothing loaded it seemed to do nothing. On the
+  web UI, the desktop app and the Android and iOS apps it now loads the plan's model on them, or
+  reloads it when a value it takes at load moved. Whether a load is needed is decided once, by the
+  server (`POST /api/plan/apply` with `{"load": true}`), instead of by each UI; a second tap on the
+  Android app while it applies is ignored, as on the others.
+- **`bmoe-server connect` finds a server that moved off its port.** It takes `--port-file FILE`, as
+  the desktop and the apps do, and its default address is the server's own default, not a copy.
+- **One list of models to get: For this computer.** Models showed the catalog's models twice, as a
+  Suggested list under the person's own and again as rows of For this computer; the Suggested list
+  and the first visit's suggestion buttons are gone. Size against speed says the picked model's
+  verdict under its chart, with the figures behind it folded under How this was worked out.
+- **An agent going round a loop is stopped in a few rounds, not thirty.** A small model alternated a
+  search that worked with a read that failed, so the repeated-failure rule (three in a row) never
+  fired and the run spent all 30 rounds. The same call, name and arguments alike, asked a fifth
+  time in one message now stops the run with a notice, whatever it answered
+  ([agent.md](docs/agent.md)).
+- **The first run's pictures of this computer's parts load.** Their address was relative, and set in
+  a stylesheet it was read against the stylesheet's folder: every picture answered 404 and the
+  plates stood empty.
+- **The sidebar no longer lights up white under the pointer in the light scheme.** The sidebar is
+  night in both schemes, but its rows (the engine card, a conversation, a screen) took the page's
+  hover colour, a day colour in Mist: the row went near-white under its white words. The sidebar's
+  hover is now its own raised tone, and the engine card answers a press.
+- **Cancel and unload reach model loading and planning, not only generation (#746).** A load
+  borrows a stop flag through llama.cpp's public progress callback, including native placement
+  fallbacks and a separate MTP head. Opening also checks between its stages. Planning checks
+  between measurement stages; an in-flight probe or driver call must finish before that boundary.
+  A stopped load drops even a session that finished opening and leaves `state: empty`, without
+  a model error to clear. A cancelled auto-plan is not applied and cannot start a delayed load.
+  Each admitted measurement/load keeps its own stop state through the handoff, so a cancellation
+  after `loading` is announced cannot be reset, and the next measurement or load starts clean.
+  A cancelled fallback cannot commit its settings or device-failure record. Cancellation and
+  result acceptance are ordered: results already accepted before cancel are not rolled back.
+  By @comeback01 (#752).
+- **Measured on the real server, not the mock: what the redesign had left broken.** The drawings of
+  the machine's parts loaded from `assets/devices/` and were not found, so every plate was empty:
+  a drawing is now addressed from the page. Apply plan saved the plan and left the open model as it
+  was; a value the model only takes at load now reloads it, and a setting the plan clears reads
+  "not set" instead of a blank. A model with no routed experts had no speed ("Measure first" on a
+  measured machine), so it was never good here: it is now priced from the host's measured dense
+  rate. For this computer shows the models good here, with the rest behind one button, one row per
+  model however many entries offer it, the smaller first before any measurement, and checks four at
+  a time; a list checked before the first load is checked again once the load has measured the
+  machine (it showed every row as slow). The Machine screen no longer offers Measure, Measure again
+  or Apply with no model chosen (measuring needs one): it sends to Models. Another screen opens at
+  its top, the size-against-speed chart stands beside the table on a laptop's window, and no empty
+  grey chart is drawn while the checks run. Each row names its quantization and the bits a weight it
+  comes to beside its size. Speeds read in tokens a second everywhere (tok/s), the unit the engine
+  measures and the plan prices, never "words". The search of any model on Hugging Face is first on
+  the Models screen.
+- **The list's speeds are this computer's, set right by its own answers.** The rules priced a
+  streamed model on a 16 GB Mac at more than twice what it answered at (35.9 against 15.0 tok/s):
+  each run now records what the list priced its model at, and every estimate is multiplied by the
+  median of measured over priced on this machine's runs (`estimate.calibration`, the same regime's
+  where there are any), so the variant a family offers and what is good here follow what the machine
+  does. Each priced check is kept in the data folder, so after a restart the list still has its
+  speeds before anything is measured again (`estimate.kept`), and what was read from each model's
+  header is kept there too (the probes' facts, about 2 KB a model, not the header's megabytes), so
+  checking the list again after a restart reads nothing from the network (18 s for six models on a
+  Mac, then under 0.1 s). A load or an answer that reprices the list asks every model again but keeps
+  showing its last answer meanwhile, instead of turning the whole list back to "checking"; and the
+  Android bar draws the mark in the bar's own ink, so the light theme no longer shows it black on black
+  ([server-api.md](docs/server-api.md#post-apimodelsinspect)).
+- **The Android and iOS apps choose a model the same way: "For this phone".** The Models screen
+  opens on the Hugging Face search, then the list the web shows, with only what a phone needs:
+  the balanced order, the rows another beats or repeats hidden, the ones good here first and the
+  rest behind one button, each row with its quantization, bits a weight, size, fit, speed in tok/s
+  and one action (Get on a discovered model adds the variant picked for this phone), and a tap for
+  the server's sentence and how the speed was set. The rules are one port each of the web's, with
+  its tests; the separate Suggested list is gone, its entries are rows of this one.
+- **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
+  its value but the plan priced the cache it would have chosen; it now prices the budget the run
+  gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says
+  why it declined streaming ([hardware-planning.md](docs/hardware-planning.md#the-plan-is-a-value)).
+
+### Removed
+
+- Hanken Grotesk, the pixel-chip logo, the Letterhead palette and the gold hairline under the
+  welcome's mark (`docs/design.md` describes what replaced them).
+## [0.53.0] - 2026-12-06
+
+### Changed
+
+- **Settings say where the model runs, with the machine's own devices.** A new first card, **Where it
+  runs**, holds two rows: **Reading your message** (the prefill device, until now an experimental text
+  field that took a backend's name) and **Writing the answer** (until now "Compute devices",
+  `auto | all | CPU only`, which left the NPU on: choosing CPU only there did not turn the prompt's
+  device off). Each lists this machine's devices as the server's backends declare them, Processor
+  first, and **Automatic** above them, which is no value: choosing it removes yours and the plan
+  decides, and it says what it comes to now ("Automatic (now: ...)"). With two or more cards the answer's
+  row ticks any of them; a card two backends drive (CUDA and Vulkan on one board) is listed once, by
+  the first registered, and two cards of one model are numbered, "(1)", "(2)". Every device is named as it
+  declares itself: the processor by its own brand string ("Processor only: Apple M5"), each card with
+  its backend ("NVIDIA GeForce RTX 3060 (1) · CUDA"); a card two backends drive is one entry with a
+  picker for its backend, and a backend that declares no physical id (#421) stays an entry of its own.
+  Where the plan found a device unusable or giving wrong results, its words go beside that choice.
+  The prompt's "no device" reads "Same as writing the answer" (cards that hold layers read the prompt),
+  and Automatic says who reads it now, from the plan's lanes (`now_text`). Same on the desktop, Android
+  and iOS, built from `GET /api/params` (`automatic`, `automatic_label`, choices from the devices:
+  [server-api.md](docs/server-api.md#get-apiparams)). `--devices` also takes device names, which run
+  on those devices only, as `--device-list` does, and `--prefill-device cpu` is no prefill device and
+  keeps `--auto` from arming one ([settings.md](docs/settings.md#where-it-runs)).
+
+## [0.52.3] - 2026-12-06
+
+### Changed
+
+- **A device is kept when it picks the CPU's next token in 80% of the compared positions, down from 90%.**
+  One bar for every device, for the prefill device's confirmation and the answer check alike. A phone NPU
+  on llama.cpp's Hexagon 2.0 agrees on 87-94%, so a 90% bar kept or refused it at random from load to
+  load. On the test phone its prefill gave the same answers as the CPU's on long prompts, 3.4-4x faster.
+  A broken device stays far below the new bar (0 of 31 with the fusion bug above). A device that decodes
+  is still chosen only where it is faster.
+
+### Fixed
+
+- **A model with a multi-token-prediction head loads on two or more cards again.** llama.cpp counts the
+  head's block as a slot between the model's blocks and its output, whether it loads the head or not,
+  and its capacity fitter puts that slot on the output's card. Wherever `--auto` redraws the layers over
+  several cards (the device tier of the expert cache, bringing split layers home), the new split was
+  walked over the blocks and the output alone, so it placed one slot fewer than the layer count it was
+  loaded with and the load was refused ("Layers per device places 41 layers but Layers on a device is
+  42"). Seen with Qwen4-35B-A3B on two 12 GB cards on 0.52.0 and 0.52.2. The plan now counts the head's
+  slots, from the file, as llama.cpp does, and "every slot" on a model with a head includes them
+  ([hardware-planning.md](docs/hardware-planning.md)).
+- **The first message to a model drafting with its MTP head or a draft model no longer fails and
+  unloads it.** Since 0.51.0, `--auto` records the routing of a model it holds whole and has no routing
+  record for yet, which opens the session with a capture warm-up; with a draft armed that warm-up also
+  decodes position 0 in the draft context, and only the target's KV was discarded after it. The first
+  turn of a conversation then started its prefill at a position the draft context already held:
+  llama.cpp refused it, the request ended with "MTP draft context failed to process the prefill batch",
+  and the server closed the session. Seen on a 24 GB card with Qwen4-35B-A3B and Qwen3.6-35B-A3B on
+  0.51.2, 0.52.0 and 0.52.2, and not on 0.50.1. The warm-up now drops what it decoded from
+  both contexts itself, whichever step asked for it ([mtp.md](docs/mtp.md)).
+- **A phone's NPU computes the prefill again.** Since 0.52.0 the Hexagon backend (llama.cpp's Hexagon 2.0)
+  fuses an `rms_norm` into the matmul that reads it and drops the norm's output once no other node of the
+  graph it was handed reads it. The device prefill hands it a layer in parts (the engine stops at each
+  layer's routing), so the expert matmuls after the routing read a norm that was never written. The check
+  before every prefill caught it (the NPU matched the CPU on 0 of 31 positions) and the prompt ran on the
+  CPU instead. The fork's Hexagon backend now keeps an output that a later part of
+  the graph reads, by the use counts the whole graph already carries ([seam.md](docs/seam.md)).
+- **A phone no longer freezes when the plan moves the expert cache to its NPU.** The plan lent that cache
+  to a prompt's passes and widened them into its memory, but a cache can only be lent inside the device's
+  compute buffer, and a backend that allocates in pieces smaller than the cache (the NPU's are 512 MiB)
+  keeps it beside that buffer instead. On a 12 GB phone the 4096-token passes' 2.8 GiB buffer then sat
+  beside a 2.2 GiB cache with 2.7 GiB available, and the phone froze and rebooted (0.52.0; likely #830
+  too). The hardware probe now reads each device's largest buffer, and the plan lends the cache only where
+  it fits in one ([hardware-planning.md](docs/hardware-planning.md)).
+
+## [0.52.2] - 2026-12-06
+
+### Changed
+
+- **`--auto` holds a model resident with a fifth of it to spare, not the whole of it again.** Where the
+  system takes pages back cheaply (macOS, and Linux with zram), a model that fits was held resident only
+  with as much memory again left beside it (`fits_air_ratio` 1.0); otherwise its experts streamed from
+  storage. That bar grew with the model rather than with what the machine may take back, so any model
+  holding more than half of what the process may hold streamed: a 21 GB model on a 31 GB Linux laptop
+  ran from storage with an expert cache nearly as large as its experts
+  ([field-reports.md](docs/field-reports.md)). The bar is now a fifth of the model beyond the margin the
+  budget already keeps, which still streams a model that fits only just, the case the rule guards
+  ([hardware-planning.md](docs/hardware-planning.md)). The same bar weighs moving a model held whole onto
+  a device that shares the host's memory, so that move is asked of more models too; the load still times
+  both sides and keeps the faster.
+
+### Fixed
+
+- **A KV cache type a device cannot write no longer ends the engine at load.** On a phone with the
+  Snapdragon NPU, a `q4_0` KV cache aborted every load at the plan's placement step (exit 134), with
+  `--devices cpu` too: the capacity fitter, handed no device list on a run pinned to the cores, took
+  every registered device and put the cache on the NPU, whose backend writes F32, F16 and Q8_0 rows
+  only, and the scheduler aborted on the first `SET_ROWS`. A run pinned to the cores is now fitted on
+  the cores alone, and where a device the load may put a layer on cannot write the cache's rows in its
+  types (asked of the backend, as the expert matmuls are), the KV cache and the attention over it stay
+  on the host, in the plan's fit and in the session alike, and the log says which device refused. No
+  device or type is named in the rule. Since at least 0.50.1 ([field-reports.md](docs/field-reports.md)).
+  (#831, #829)
+
+- **The Android app keeps the engine's log, so a model that never loads can still be reported.** The app held
+  only the server's last lines in memory, to show when it exits, and the metrics CSV is written once a model
+  has loaded: a phone that rebooted while loading a model (#830) left nothing to attach. Every line the
+  server writes is now also kept in a file, with the previous start's beside it, and Metrics has a **Share**
+  for both.
+
+- **A load short of host memory no longer shrinks the device cache to nothing** (#806, from #759). On a
+  Windows laptop with a 12 GB card and 32 GB of RAM, a 128K context ended with ~500 MiB free after
+  ~40 retries that cut the device cache from 5870 MiB to 1 MiB, and the first request failed in the
+  CUDA backend. Three changes:
+  - Every rule of the plan sees a card once. Where one card shows up as two devices (CUDA and
+    Vulkan on NVIDIA, HIP and Vulkan on AMD) and the first registered drives it, the second stayed
+    in the plan's view though llama.cpp never runs it. It was named for the experts' host copy
+    (#759: a Vulkan view of the CUDA card). Two placement rules also skipped any machine like that,
+    because they ask for a single card with memory of its own. The plan now sets those backends
+    apart (`one_backend_per_card`, `bmoe/backend_choice.h`); only the prefill device, which
+    llama.cpp is handed by name, still weighs them.
+  - Where the system refuses allocations it cannot commit (Windows, Linux in strict overcommit), the
+    copy is made only if it leaves room for the device cache and 1 GiB for the run
+    (`pio::mem_commit_left_bytes`). The device cache counts too where the card's memory is measured
+    to count against the commit limit.
+  - When the host refuses a context, the session first lets go of the copy and then narrows the graph,
+    keeping the device cache as planned. A refusal counts as the host's only where there is a commit
+    limit and the card had the free room the context needed. Everywhere else the retries run in the
+    order they had before.
+  A load that times the copy's side and makes no copy no longer records the mapping's rate as the
+  copy's.
+
+- **On Linux, a streamed model no longer holds its experts twice.** Where the model files are smaller than
+  the RAM, llama.cpp still reads them ahead at load, and on Linux that maps every page into the process,
+  where no page-cache advice can drop them while the mapping lives (an MTP head, a table left mapped or a
+  card holding layers keeps it). The experts then sat in memory twice, in the mapping and in the cache, and
+  under pressure the kernel dropped the cache, the copy the run reads: on a 48 GB desktop with a 12 GB card,
+  Qwen4-35B-A3B UD-Q5_K_XL held 33.8 GB of mapping, kept 7 GB of a planned 19.5 GB cache and re-read ~24 GB
+  from the drive for every 200-token answer, at 4.0-4.5 tok/s. Once the streamer has taken the experts over,
+  their pages leave the mapping, and the file's cached copy of them goes too where reads bypass it
+  (`expert pages: N MiB of the model's mapping handed back` in the log). Nothing reads those pages there
+  after the rebind; a device cache uploads from the streamer's tensors
+  ([field-reports.md](docs/field-reports.md)). (#837)
+
+- **An uncapped `--auto` no longer fills the cache past free memory in its first prompt.** The plan sized the
+  expert cache from what was free before the model opened, which then took 1.5 to 2.1 GB more than it priced.
+  The first prompt filled the cache past free memory before the brake, which reads decoded tokens, could act:
+  on Windows, where the cache is ordinary memory the system cannot drop (the offer #528 added stays off
+  there), the run stopped with no token. Once the session is open, the cache is now fitted to what is free
+  less the plan's minimum margin (`cache fit` in the log), on every platform: a cache the kernel may drop
+  only gives memory back once the system is already under pressure, and how a system behaves on the way
+  there is not something to count on (a phone that rebooted while loading, #830, is being looked at). On an x86
+  laptop the fitted run decoded at the speed of the same cache set by hand (3.46 against 3.23 tok/s); the
+  CLI's `mode:` line reports the budget the run ended with
+  ([pressure.md](docs/pressure.md#the-cache-is-fitted-to-what-is-free-at-open)). (#817)
+
+- **The UI build says which Node it needs.** Vite 8's floor is Node 22.12, and CI pinned 22 all along, but the
+  only place that said so was the workflow file: a build on Ubuntu 24.04, whose 18.19 has no
+  `node:util.styleText`, stopped inside Vite's bundler with a `SyntaxError` that named no version
+  ([#815](https://github.com/Helldez/BigMoeOnEdge/issues/815)). `ui/package.json` now declares
+  `"engines": { "node": ">=22.12" }`, and every build guide (the README and its translations,
+  CONTRIBUTING, AGENTS.md, `ui/README.md`) names Node 22 up front. By @Kishlay-notabot (#834).
+
+## [0.52.1] - 2026-12-05
+
+### Fixed
+
+- **The catalog's Qwen4-35B-A3B download works again.** It failed at once with a 404: hours after 0.52.0
+  shipped, `ggml-org` renamed the repository the catalog named to `ggml-org/Qwen4-35B-A3B-GGUF-old` and
+  published a new, split conversion under the old name, which does not hold the commit the catalog pins. The
+  catalog now names the same commit in the renamed repository: the same file, size and SHA-256
+  ([field-reports.md](docs/field-reports.md)). (#826)
+
+- **A model held whole on its devices keeps what `--auto` measured on it.** A load that measured the decode's
+  own cost (#540) wrote the layer count it ran at, which is -1, every layer, where the plan holds the model
+  whole on a card; the next load refused the whole record as out of range and planned as on a first load. So
+  on such a card every other load started the measurements over: on a rented 24 GB card Qwen4-35B-A3B
+  offered its MTP head alternated draft, no draft, draft for five loads, and the same refusal shows in the
+  logs of Qwen3.6-35B there. Every-layer counts are now read back. Since 0.41.0. (#821)
+
+- **`--auto` weighs an MTP head kept in a file of its own.** A model whose file ships without its MTP head
+  (Qwen4-35B-A3B's head is a separate GGUF) could be planned with its head only by pinning the draft
+  (`--auto --mtp --mtp-head FILE`): `--auto --mtp-head FILE` alone was refused at the config check
+  ("`--mtp-head` ... needs `--mtp`"), and the server, whose settings name the file the same way, did not load
+  the model at start. An `--mtp-head` without `--mtp` is now the head paired with the model
+  (`ModelProfile::mtp_head_file`): the plan weighs it beside no draft across loads, as it weighs a head inside
+  the model, places it where `plan.draft-home` would put a draft file, and names the file only where it arms
+  it. On a rented 24 GB card Qwen4 with its head pinned decoded 109 tok/s against 131 without (41% of the
+  drafts accepted): where a load measures it slower, the plan leaves it off
+  ([mtp.md](docs/mtp.md#a-head-in-a-file-of-its-own---mtp-head)). (#819)
+
+- **A model `--auto` planned on an earlier load's measurements opens again.** Each decision fixed across
+  loads (the device tier, the graph width, a shared-memory device, a draft, the experts' copy) times one
+  side a load, and `validate()` refuses two at once. Where the plan narrowed the graph, the `--auto`
+  sequence placed it again at that width and carried the first plan's width trial over the second plan,
+  which had armed the copy's: the load was refused at its config check (`--trial-expert-host-buffer and
+  ... one at a time`) before it timed anything, so it recorded nothing, and every later load was given the
+  same two. Since 0.51, on every front-end, from the second load of a model on a card too small for its
+  widest graph. What a plan hands a load is now settled once, its fallback too (`one_trial_a_load`): the
+  side armed first in `validate()`'s order is timed and every later one waits for a load that times
+  nothing before it. A test plans every state those decisions can be in, through the sequence that plans
+  again, and requires every load to open.
+
+- **A plan that drafts no longer keeps the experts' copy trial open forever.** The draft is decided after
+  the rule that times the experts' host copy against the mapping, and a load that drafts keeps no rate
+  for the copy's side, so a model whose loads had settled on drafting (its MTP head on a card with a
+  device expert cache) armed the copy's trial again on every load and never decided it. The load now
+  serves the side the copy's rule chose and times nothing for it. Found by planning recorded machines
+  as bmoe-server does, load after load (`bmoe-planlab`, #591): a rented 16 GB card with Qwen3.6-35B.
+
+- **The composer shrinks back after a message is sent.** The field's growth was measured in a
+  render effect, before Svelte wrote a bound value into the field: clearing the text on Send (or on
+  Choose) measured the message that was still there and kept its height, and a refused message coming
+  back collapsed the field to one line. The measurement now waits for the field to hold the new text,
+  so it shrinks to one line on Send and stays tall when a refused message is restored. A window
+  resize re-applies the cap in the same place. By @Kishlay-notabot (#832).
+
+- **Hugging Face search keeps its results, and sits at the top of Models.** Opening a repository from a
+  search threw the results away and put the repository's id in the field, so looking at another one meant
+  typing the search again. Now the results stay: "Back to the results" returns to the same list, the field
+  still holding the search, on the web UI and on Android, as the iPhone app already did. And once a model is
+  on the device, Get another model, the Hugging Face field, comes first on Models, above Your models, instead
+  of after the list and the suggestions; the direct link and the file import stay at the bottom. On every UI
+  ([screens.md](docs/screens.md)).
 ## [0.53.0] - 2026-12-04
 
 ### Added
@@ -1189,7 +1763,7 @@ allows (hard rule 1), by decision for this release; each is a candidate to upstr
   peak of 37.4 GiB, the copy made in 8 s, decode 24.0 / 20.8 tok/s where 0.42.0 without the copy
   did 19.2 / 17.1. And a copy larger than the system can give is no longer handed to the backend to
   allocate as pinned memory: the cache uploads from the mapping instead, and the log says so
-  ([field-reports.md](docs/field-reports.md)).
+  ([field-reports.md](docs/field-reports.md)). (#826)
 - **A read of an expert that fails ends the run in every read mode** (the serial path, which is
   the default). Without `--overlap` a failed read (a storage error, a shard cut
   short, a drive removed) returned to a caller that dropped the result: the entry was already
@@ -1883,7 +2457,6 @@ Everything in 0.45.1, which stayed a pre-release, and the fix below.
   7-13% because an op of every decoded token went to the DSP, and with Gemma 4 26B-A4B the load never
   finished: the plan armed the NPU wherever there was room (a 4096 context, for one), and the DSP
   never returned from the first layer.
-
 
 ## [0.42.0] - 2026-11-12
 

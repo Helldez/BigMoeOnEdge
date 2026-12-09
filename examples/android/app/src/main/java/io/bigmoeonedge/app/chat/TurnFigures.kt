@@ -39,7 +39,7 @@ object TurnFigures {
     fun line(s: JSONObject): String {
         val tg = live(s.optDouble("tok_s", 0.0))
         val pp = prefillRate(s)
-        return if (pp > 0) "$tg · pp ${String.format(US, "%.0f", pp)} tok/s" else tg
+        return if (pp > 0) "$tg, pp ${String.format(US, "%.0f", pp)} tok/s" else tg
     }
 
     /**
@@ -107,7 +107,7 @@ object TurnFigures {
         val expected = if (expectedTokS != null && expectedTokS > 0) ", plan expected ${f1(expectedTokS)}" else ""
         out += TurnFigure("speed", Words.SPEED, "${f1(tokS)} tok/s$expected", Words.SPEED_HINT)
         val shares = timeShares(s)
-        if (shares.isNotEmpty()) out += TurnFigure("time", Words.TIME, shares.joinToString(" · ", transform = ::shareText), Words.TIME_HINT)
+        if (shares.isNotEmpty()) out += TurnFigure("time", Words.TIME, shares.joinToString(", ", transform = ::shareText), Words.TIME_HINT)
         val hit = s.optDouble("cache_hit_pct", -1.0)
         if (hit >= 0) out += TurnFigure("cache", Words.CACHE, "${hit.roundToLong()} of every 100 parts", Words.CACHE_HINT)
         val prefillS = s.optDouble("prefill_s", 0.0)

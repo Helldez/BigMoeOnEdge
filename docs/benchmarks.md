@@ -547,6 +547,12 @@ On another rented 24 GB card of that generation (an 8-core desktop CPU, 62 GB of
   prompt reached its first token in 4.7 s (6,025 tok/s);
 - Laguna XS 2.1 33B Q4_K_M decoded at **93**.
 
+From 2026-12-04 to 2026-12-07 Qwen4-35B-A3B (UD-IQ3_XXS, 28.7 GB) and Inkling 2 Mini ran with `--auto`
+on rented boxes from a GTX 1650 to an RTX 5090, one card or two: 239-307 tok/s whole on a 5090, 55 from
+RAM behind a GPU cache on a 3060, 76-100 over two 3060s, against Strata on five of the cards
+([comparison.md](comparison.md#same-machine-same-file),
+[bench-data/2026-12-06-rented-qwen4](bench-data/2026-12-06-rented-qwen4/README.md)).
+
 On 2026-11-13 a rented 12 GB card (RTX 3060 class, a 15-core quota of a Zen 2 server CPU, 47 GB of
 RAM) ran the 0.42.0 release with `--auto` on Qwen3.6-35B-A3B UD-Q4_K_XL (Unsloth, with its MTP head):
 **40-44** tok/s over four loads, **57-65** with `--mtp`; Strata on the same box and file decoded at

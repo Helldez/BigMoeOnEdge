@@ -1,8 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { copyText } from '../../lib/clipboard';
+  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
   import ParamField from './ParamField.svelte';
-  import { api } from '../../lib/api';
+  import { api, isStopped } from '../../lib/api';
   import { commandLine } from '../../lib/format';
   import { decisionsByKnob, planDecisions } from '../../lib/plan';
   import { advancedCards, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
@@ -68,7 +68,7 @@
     } catch {
       copied = 'failed';
     }
-    setTimeout(() => (copied = copied === 'ok' ? 'idle' : copied), 2000);
+    setTimeout(() => (copied = copied === 'ok' ? 'idle' : copied), COPIED_FEEDBACK_MS);
   }
 
   async function reload() {
@@ -77,7 +77,7 @@
     try {
       await api.load();
     } catch (e) {
-      reloadError = e instanceof Error ? e.message : String(e);
+      if (!isStopped(e)) reloadError = e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -133,11 +133,11 @@
 {/if}
 
 {#if !server.params || !config}
-  <div class="skel" aria-hidden="true">{#each [0, 1, 2] as i (i)}<span class="skeleton card-skel"></span>{/each}</div>
+  <div class="skel" aria-hidden="true">{#each [0, 1, 2, 3] as i (i)}<span class="skeleton card-skel"></span>{/each}</div>
 {:else}
   {#if mine.length > 0}
     <details
-      class="card group mine"
+      class="group mine"
       open={openCards[MINE] === true}
       ontoggle={(e) => (openCards = { ...openCards, [MINE]: (e.currentTarget as HTMLDetailsElement).open })}
     >
@@ -161,7 +161,7 @@
   {/if}
   {#each cards as c (c.group)}
     <details
-      class="card group"
+      class="group"
       open={openCards[c.group] === true}
       ontoggle={(e) => (openCards = { ...openCards, [c.group]: (e.currentTarget as HTMLDetailsElement).open })}
     >
@@ -196,7 +196,7 @@
       </summary>
       {#each advanced as c (c.group)}
         <details
-          class="card group"
+          class="group"
           open={openCards[adv(c.group)] === true}
           ontoggle={(e) => (openCards = { ...openCards, [adv(c.group)]: (e.currentTarget as HTMLDetailsElement).open })}
         >
@@ -233,61 +233,62 @@
   .lead {
     flex-basis: 100%;
     margin: 0 0 var(--s2);
+    max-width: 44rem;
   }
   .saving {
     margin-right: auto;
     font-size: 0.8125rem;
   }
+  /* The groups are folds on the ground, one hairline between them, each opening onto its rows: no
+     sheet around them, so a row is never a box in a box. */
   .group {
-    margin-bottom: var(--s3);
+    border-top: var(--edge) solid var(--line);
   }
-  .group > summary {
-    cursor: pointer;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--s1) var(--s3);
-  }
-  .advanced {
-    margin-top: var(--s5);
-  }
+  .group > summary,
   .advanced > summary {
     cursor: pointer;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: var(--s1) var(--s3);
-    padding: var(--s2) 0;
-    border-top: var(--edge) solid var(--line);
+    gap: 2px var(--s3);
+    padding: var(--s4) 0;
   }
-  .advanced > summary .title {
-    flex: 1;
-  }
-  .advanced > summary::after {
-    order: 1;
-    align-self: center;
-  }
-  .advanced[open] > summary {
-    margin-bottom: var(--s3);
+  .group > summary:hover .title,
+  .advanced > summary:hover .title {
+    color: var(--accent-ink);
   }
   .group[open] > summary {
-    margin-bottom: var(--s2);
+    padding-bottom: var(--s1);
+  }
+  .group[open] {
+    padding-bottom: var(--s2);
+  }
+  .advanced {
+    margin-top: var(--s6);
+  }
+  .advanced > summary {
+    padding-top: 0;
+  }
+  .advanced .group:first-of-type {
+    border-top: var(--edge) solid var(--line);
   }
   .title {
+    flex: 1;
     font-size: 1.0625rem;
     font-weight: 650;
+  }
+  .advanced > summary .title {
+    font-size: 1.125rem;
   }
   .ghelp {
     flex-basis: 100%;
     font-size: 0.8125rem;
     order: 2;
   }
-  /* The card's title takes the row, the count and the opening chevron (app.css) sit at its end,
-     the help line under them. */
-  .group > summary .title {
-    flex: 1;
-  }
-  .group > summary::after {
+  /* The title takes the row, the count and the opening chevron (app.css) sit at its end, the help
+     line under them. */
+  .group > summary::after,
+  .advanced > summary::after {
     order: 1;
     align-self: center;
   }
@@ -304,7 +305,7 @@
     gap: var(--s3);
   }
   .card-skel {
-    height: 7rem;
-    border-radius: var(--radius);
+    height: 4rem;
+    border-radius: var(--radius-sm);
   }
 </style>

@@ -48,19 +48,21 @@
     }
   }
 
-  function list() {
+  // `target` is what to list: the field's text on Find, a result's id when one is opened. Opening a
+  // result keeps the search's results and the field's text, so Back returns to them as they were.
+  function list(target = repo, fromResults = false) {
     run('list', async () => {
       facts = null;
       added = '';
-      hits = null;
+      if (!fromResults) hits = null;
       let r;
       try {
-        r = await api.hfModels(repo, token || undefined);
+        r = await api.hfModels(target, token || undefined);
       } catch (e) {
         // Not a repository: a name to search for, and the repositories found are offered instead.
         if (!(e instanceof ApiError) || e.code !== CODE_NOT_A_REPO) throw e;
         models = null;
-        hits = (await api.hfSearch(repo, token || undefined)).repos;
+        hits = (await api.hfSearch(target, token || undefined)).repos;
         return;
       }
       models = r.models;
@@ -87,8 +89,16 @@
   }
 
   function pick(hit: HfRepoHit) {
-    repo = hit.id;
-    list();
+    list(hit.id, true);
+  }
+
+  // From a repository opened out of the results, back to the results.
+  function back() {
+    models = null;
+    listed = '';
+    selected = '';
+    facts = null;
+    added = '';
   }
 
   function choose(name: string) {
@@ -132,7 +142,7 @@
   {/if}
   {#if error}<p class="banner error" role="alert">{t('hf.failed', { error })}</p>{/if}
 
-  {#if hits}
+  {#if hits && !models}
     {#if hits.length === 0}
       <p class="muted">{t('hf.noMatch')} <code>{repo}</code></p>
     {:else}
@@ -140,7 +150,7 @@
         {#each hits as h (h.id)}
           <li>
             <button type="button" class="link" onclick={() => pick(h)}>{h.id}</button>
-            <span class="muted">{t('hf.hit.stats', { downloads: formatNum(h.downloads, 0), likes: formatNum(h.likes, 0) })}{#if isoDate(h.modified)} · {t('hf.hit.updated', { date: isoDate(h.modified) })}{/if}</span>
+            <span class="muted">{t('hf.hit.stats', { downloads: formatNum(h.downloads, 0), likes: formatNum(h.likes, 0) })}{#if isoDate(h.modified)}, {t('hf.hit.updated', { date: isoDate(h.modified) })}{/if}</span>
             {#if h.gated}<span class="badge warn" title={t('hf.gated.title')}>{t('hf.gated')}</span>{/if}
           </li>
         {/each}
@@ -149,6 +159,12 @@
   {/if}
 
   {#if models}
+    {#if hits}
+      <div class="opened">
+        <code>{listed}</code>
+        <button type="button" onclick={back}>{t('hf.back')}</button>
+      </div>
+    {/if}
     {#if models.length === 0}
       <p class="muted">{t('hf.noFiles')} <code>{listed}</code></p>
     {:else}
@@ -230,7 +246,7 @@
 
 <style>
   .hf h3 {
-    margin: 0 0 0.3rem;
+    margin: 0 0 var(--s2);
     font-size: 1rem;
   }
   .steps {
@@ -242,18 +258,27 @@
     margin: 0 0 0.5rem;
     font-size: 0.85rem;
   }
+  /* Where the search is: plain words along the top, the current one in ink. */
   .steps li {
-    padding: 0.1rem 0.5rem;
-    border: 1px solid var(--line);
     color: var(--muted);
   }
-  .steps li.done {
-    color: var(--text);
+  .steps li + li {
+    margin-left: var(--s3);
   }
   .steps li.current {
     color: var(--text);
-    font-weight: 600;
-    border-color: var(--accent);
+    font-weight: 650;
+  }
+  /* The repository on a line of its own and the button under it, as on every UI. */
+  .opened {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    align-items: flex-start;
+    margin-top: 0.75rem;
+  }
+  .opened code {
+    overflow-wrap: anywhere;
   }
   .headline {
     font-weight: 600;

@@ -1402,7 +1402,9 @@ int main(int argc, char ** argv) {
             if (cfg.moe.cache_auto)
                 std::snprintf(cache, sizeof(cache), "cache auto");
             else if (cfg.moe.cache_mb > 0)
-                std::snprintf(cache, sizeof(cache), "cache %d MiB", cfg.moe.cache_mb);
+                // The budget the run ended with, which a cache fitted at open or braked is under the plan's.
+                std::snprintf(cache, sizeof(cache), "cache %d MiB",
+                              s.cache_budget_mib > 0 ? (int) s.cache_budget_mib : cfg.moe.cache_mb);
             else
                 std::snprintf(cache, sizeof(cache), "cache off");
             std::printf("mode: expert streaming, %s, dense %s%s\n", cache, dense, cfg.moe.overlap ? ", overlap" : "");

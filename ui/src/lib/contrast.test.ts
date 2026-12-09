@@ -1,9 +1,10 @@
-import css from '../app.css?raw';
+import css from '../palettes.css?raw';
 import { describe, expect, it } from 'vitest';
 import { AA_LARGE, AA_TEXT, contrastRatio, readTokens } from './contrast';
+import { PALETTES, SYSTEM_PALETTE } from './palettes';
 
-
-const themes = { light: readTokens(css, 'light'), dark: readTokens(css, 'dark') };
+// Every palette design/palettes.json defines, as scripts/design.py wrote it into palettes.css.
+const themes = Object.fromEntries(PALETTES.map((p) => [p.id, readTokens(css, p.id)]));
 
 // Every pair the UI draws words on: [foreground, background].
 const TEXT: [string, string][] = [
@@ -17,6 +18,8 @@ const TEXT: [string, string][] = [
   ['on-shell-muted', 'shell'],
   ['on-shell', 'shell-hi'],
   ['on-shell-muted', 'shell-hi'],
+  // The person's own message.
+  ['on-bubble', 'bubble'],
   ['surface', 'err'],
   ...(['ok', 'warn', 'err'] as const).flatMap((c): [string, string][] => [
     [c, `${c}-tint`],
@@ -37,7 +40,12 @@ const UI: [string, string][] = [
   // The primary button's edge against the sheet and the ground.
   ['accent-edge', 'surface'],
   ['accent-edge', 'bg'],
-  ...[1, 2, 3, 4, 5, 6].map((i): [string, string] => [`series-${i}`, 'surface']),
+  ...[1, 2, 4, 5, 6].map((i): [string, string] => [`series-${i}`, 'surface']),
+  // The compute yellow is a mark never left bare on the sheet: a key with an ink edge, a wire over
+  // an ink casing (both the shadow token, the scheme's darkest ink; docs/design.md, "Colour"). So it
+  // is held against that ink, and against the shell where the meters draw it alone.
+  ['series-3', 'shadow'],
+  ['series-3', 'shell'],
 ];
 
 describe('palette contrast (WCAG AA)', () => {
@@ -52,12 +60,14 @@ describe('palette contrast (WCAG AA)', () => {
     });
   }
 
-  it('the dark tokens for the system and for the person agree', () => {
-    expect(readTokens(css, 'dark-system')).toEqual(themes.dark);
+  it("the system's light and dark are the palettes it names", () => {
+    expect(readTokens(css, 'system-light')).toEqual(themes[SYSTEM_PALETTE.light]);
+    expect(readTokens(css, 'system-dark')).toEqual(themes[SYSTEM_PALETTE.dark]);
   });
 
-  it('both themes define the same tokens', () => {
-    expect(Object.keys(themes.dark).sort()).toEqual(Object.keys(themes.light).sort());
+  it('every palette defines the same tokens', () => {
+    const keys = Object.keys(themes[PALETTES[0].id]).sort();
+    for (const p of PALETTES) expect(Object.keys(themes[p.id]).sort(), p.id).toEqual(keys);
   });
 });
 

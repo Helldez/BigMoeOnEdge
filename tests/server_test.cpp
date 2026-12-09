@@ -30,6 +30,7 @@
 #include "client_watch.h"
 #include "cpu_thermal.h"
 #include "decide_protocol.h"
+#include "device_pictures.h"
 #include "download_policy.h"
 #include "event_bus.h"
 #include "hf_repo.h"
@@ -39,6 +40,11 @@
 #include "llama_compat.h"
 #include "text_completion.h"
 #include "model_delete.h"
+#include "model_discover.h"
+#include "run_log.h"
+#include "header_facts.h"
+#include "model_inspect.h"
+#include "model_pick.h"
 #include "model_files.h"
 #include "openai_chat.h"
 #include "openai_responses.h"
@@ -60,6 +66,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <limits>
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -2116,6 +2123,50 @@ static void hf_tests() {
     check(models[1].name == "Qwen3.6-35B-A3B-Q4_K_M.gguf" && models[1].quant == "Q4_K_M" && models[1].complete() &&
               models[1].bytes == 20419565568ull,
           "hf: a lone file is a complete model of one");
+    // A set whose missing shard is kept once under another name, which its header declares.
+    {
+        const json shared = json::parse(R"([
+          {"type":"file","path":"M-IQ3_XXS-00001-of-00002.gguf","size":1000},
+          {"type":"file","path":"M-IQ2_S-00001-of-00002.gguf","size":900},
+          {"type":"file","path":"ngram/M-ngram-BF16.gguf","size":400},
+          {"type":"file","path":"ngram/M-ngram-Q8_0.gguf","size":200},
+          {"type":"file","path":"mmproj-M-BF16.gguf","size":50}
+        ])");
+        std::vector<HfModel> ms;
+        check(parse_hf_tree(shared, ms, err) && ms.size() == 5, "hf: shared shard listing parses");
+        const std::vector<HfFile> cands = hf_stand_in_candidates(ms, 16);
+        check(cands.size() == 3, "hf: with a set missing a shard, every lone file is a candidate");
+        check(hf_stand_in_candidates(models, 16).size() == 3 &&
+                  hf_stand_in_candidates(std::vector<HfModel>{models[1]}, 16).empty(),
+              "hf: a listing with no incomplete set reads no header");
+        std::vector<HfSplitPart> parts;
+        for (const HfFile & f : cands)
+            if (f.path.rfind("ngram/", 0) == 0) parts.push_back({f, 1, 2}); // the projector declares no split
+        complete_split_sets(ms, parts, 8);
+        std::vector<std::string> names;
+        for (const HfModel & m : ms)
+            names.push_back(m.name);
+        check(ms.size() == 5 && std::find(names.begin(), names.end(), "ngram/M-ngram-BF16.gguf") == names.end(),
+              "hf: each set completed both ways, the stand-ins no longer listed as models");
+        const auto it = std::find_if(ms.begin(), ms.end(), [](const HfModel & m) {
+            return m.name == "M-IQ3_XXS-00001-of-00002.gguf+ngram/M-ngram-Q8_0.gguf";
+        });
+        check(it != ms.end() && it->complete() && it->bytes == 1200 && it->files.size() == 2 &&
+                  hf_file_name(it->files[1]) == "M-IQ3_XXS-00002-of-00002.gguf" && it->quant == "IQ3_XXS + Q8_0",
+              "hf: the stand-in is saved as the missing shard");
+        if (it != ms.end()) {
+            const CatalogEntry ce = hf_catalog_entry("https://huggingface.co", r, *it);
+            check(ce.title == "M-IQ3_XXS" && ce.files.size() == 2 &&
+                      ce.files[0].name == "M-IQ3_XXS-00001-of-00002.gguf" &&
+                      ce.files[1].name == "M-IQ3_XXS-00002-of-00002.gguf" &&
+                      ce.files[1].url.find("/ngram/M-ngram-Q8_0.gguf") != std::string::npos,
+                  "hf: its catalog entry downloads the stand-in under the shard's name");
+        }
+        std::vector<HfModel> other;
+        parse_hf_tree(shared, other, err);
+        complete_split_sets(other, {{cands[0], 2, 3}}, 8);
+        check(other.size() == 5 && !other[0].complete(), "hf: a part of another split shape completes nothing");
+    }
     std::vector<HfModel> none;
     check(!parse_hf_tree(json{{"error", "Repository not found"}}, none, err) && err == "Repository not found" &&
               none.empty(),
@@ -3359,6 +3410,561 @@ static void client_watch_tests() {
     }
 }
 
+// The device pictures are data: the shipped table loads whole, a specific row wins over the fallback,
+// and a row that would leave the UI's folder is refused.
+// Models discovered at the publishers catalog/sources.json names (model_discover.h): the sources as
+// data, the URL each publisher is listed by, the model a repository's listing gives, and the kept
+// list, against a fake site and a fake clock. No network.
+// A header's facts, kept and read back, are the facts: every field the probes fill, at a value no
+// default has, comes back the same; a file another shape refuses.
+void header_facts_tests() {
+    RemoteHeader r;
+    r.ok = true;
+    GgufHeaderFacts & h = r.header;
+    h.arch = "a";
+    h.n_expert = 2;
+    h.n_expert_used = 3;
+    h.type = "model";
+    h.n_block = 4;
+    h.n_nextn = 5;
+    h.reads_target = true;
+    h.n_target_layers = 6;
+    h.target_layer_max = 7;
+    h.n_embd = 8;
+    h.n_vocab = 9;
+    h.vocab_hash = 0xfedcba9876543210ull;
+    h.name = "n";
+    h.ok = true;
+    ModelProfile & m = r.model;
+    m.arch = "b";
+    m.is_moe = true;
+    m.n_layer = 11;
+    m.n_block = 12;
+    m.n_moe_layer = 13;
+    m.moe_layers = {1, 2};
+    m.n_expert = 14;
+    m.n_expert_used = 15;
+    m.n_swa = 16;
+    m.n_embd = 17;
+    m.n_vocab = 18;
+    m.n_expert_projections = 19;
+    m.file_bytes = 20;
+    m.n_params = 21;
+    m.n_params_active = 22;
+    m.expert_bytes = 23;
+    m.expert_params = 39;
+    m.dense_bytes = 24;
+    m.largest_dense_tensor = 25;
+    m.draft_file_bytes = 26;
+    m.mtp_block_bytes = 27;
+    m.n_mtp_layer = 28;
+    m.projector_bytes = 29;
+    m.embedding_tensors = {"e"};
+    m.expert_file = "x";
+    m.largest_expert_layer_bytes = 30;
+    m.largest_layer_dense_bytes = 31;
+    m.layer_dense_bytes = {32, 33};
+    for (int g = 0; g < (int) WeightGroup::count; ++g)
+        m.groups[g] = {40ull + g, 50ull + g, g % 2 == 0, g % 2 == 1};
+    m.expert_slice_bytes = 34;
+    m.token_cycle_bytes = 35;
+    m.expert_type_id = 36;
+    m.expert_type_ids = {37};
+    m.tied_output_head = true;
+    m.has_mtp = true;
+    m.draft_context_bytes = 38;
+    m.ok = true;
+    m.error = "none";
+    const json kept = header_facts_json(r);
+    RemoteHeader back;
+    check(header_facts_from(json::parse(kept.dump()), back), "facts: a kept header reads back");
+    check(header_facts_json(back) == kept, "facts: every field comes back as it was kept");
+    check(back.header.vocab_hash == h.vocab_hash && back.model.groups[1].streamable &&
+              back.model.layer_dense_bytes[1] == 33,
+          "facts: a 64-bit hash, a group and a per-layer list come back whole");
+    json broken = kept;
+    broken["model"].erase("token_cycle_bytes");
+    check(!header_facts_from(broken, back), "facts: a file missing a field is not read, the header is");
+}
+
+static void calibration_tests() {
+    RunLog log;
+    check(log.calibration("") == 0.0, "calibration: nothing measured, nothing set right");
+    const auto run = [&log](const std::string & path, const std::string & regime, double predicted, double measured,
+                            int tokens) {
+        log.begin({{"path", path}, {"regime", regime}, {"priced_tok_s", predicted}});
+        log.measured(path, {{"s_per_token", 1.0 / measured}, {"tokens", tokens}});
+    };
+    run("a", "streamed", 20.0, 14.0, 200);
+    run("b", "streamed", 10.0, 7.0, 200);
+    run("c", "held", 40.0, 40.0, 200);
+    run("d", "held", 40.0, 4.0, 5);
+    check(std::abs(log.calibration("streamed") - 0.7) < 1e-9,
+          "calibration: measured over predicted, from the runs of the same regime");
+    check(std::abs(log.calibration("held") - 1.0) < 1e-9, "calibration: a turn too short to time is not counted");
+    check(std::abs(log.calibration("other") - 0.7) < 1e-9,
+          "calibration: a regime never run takes the median of every run");
+    run("e", "held", 40.0, 1.0, 200);
+    run("f", "held", 40.0, 1.0, 200);
+    check(log.calibration("held") == 0.25, "calibration: bounded, so odd turns do not reprice every model at will");
+}
+
+static void discover_tests() {
+    std::string err;
+    std::vector<std::string> warnings;
+    DiscoverSources src;
+    {
+        std::ifstream in(BMOE_SOURCES_PATH, std::ios::binary);
+        check(in.good(), "discover: catalog/sources.json is readable");
+        check(parse_discover_sources(json::parse(in), src, warnings, err) && !src.publishers.empty() &&
+                  warnings.empty(),
+              "discover: the shipped sources parse cleanly: " + err);
+    }
+    check(!parse_discover_sources(json{{"version", 2}}, src, warnings, err), "discover: another version is refused");
+    check(!parse_discover_sources(json::parse(R"({"version":1,"rules":{},"publishers":[]})"), src, warnings, err),
+          "discover: no publisher is refused");
+    warnings.clear();
+    check(parse_discover_sources(json::parse(R"({"version":1,"publishers":[{"author":"a"}]})"), src, warnings, err) &&
+              warnings.empty(),
+          "discover: sources need no choice of model, only publishers");
+    check(parse_discover_sources(json::parse(R"({"version":1,
+            "rules":{"quants":["q4_k_m"],"repos_per_publisher":999,"sort":"down&loads","min_gib":1.5},
+            "publishers":[{"author":"good"},{"author":"../bad"},{"author":"good"},{"author":"two","repos":3,"sort":"likes"}]})"),
+                                 src, warnings, err) &&
+              src.publishers.size() == 2 && src.publishers[1].repos == 3 && src.publishers[1].sort == "likes" &&
+              src.rules.repos_per_publisher == 8 && src.rules.sort == "downloads" && warnings.size() == 3,
+          "discover: a bad author, a duplicate, a count out of bounds and a sort that is not a field name are "
+          "dropped with warnings, the rest kept, and the old choices of quantization and size ignored");
+
+    check(hf_author_url("https://huggingface.co", "ggml-org", "downloads", 8) ==
+              "https://huggingface.co/api/models?author=ggml-org&filter=gguf&sort=downloads&direction=-1&limit=8"
+              "&expand%5B%5D=downloads&expand%5B%5D=likes&expand%5B%5D=lastModified&expand%5B%5D=gated"
+              "&expand%5B%5D=sha&expand%5B%5D=pipeline_tag&expand%5B%5D=tags",
+          "discover: a publisher's listing URL asks for the commit, the task and the tags with the other fields");
+
+    // A repository is one family: every complete model of it, ascending by size.
+    DiscoverRules rules;
+    rules.originals_only = false;
+    const auto model = [](const std::string & name, uint64_t bytes, int count = 1, int have = 1) {
+        HfModel m;
+        m.name = name;
+        m.quant = quant_from_name(name);
+        m.count = count;
+        for (int i = 0; i < have; ++i)
+            m.files.push_back({name, bytes / (uint64_t) have, "", ""});
+        m.bytes = bytes;
+        m.role = file_role_name(file_role_hint(name));
+        return m;
+    };
+    {
+        const std::vector<HfModel> fam =
+            family_variants({model("x-Q8_0.gguf", 500), model("mmproj-x-F16.gguf", 50), model("x-Q2_K.gguf", 200),
+                             model("x-Q4_K_M-00001-of-00002.gguf", 600, 2, 1), model("x-IQ4_XS.gguf", 300)});
+        check(fam.size() == 3 && fam[0].name == "x-Q2_K.gguf" && fam[1].name == "x-IQ4_XS.gguf" &&
+                  fam[2].name == "x-Q8_0.gguf",
+              "discover: a family keeps every complete model by size, no companion and no split set with shards "
+              "missing");
+    }
+    {
+        const std::vector<HfModel> fam =
+            family_variants({model("gpt-oss-20b-MXFP4.gguf", 500), model("eagle3-gpt-oss-20b-BF16.gguf", 50),
+                             model("gpt-oss-20b-F16.gguf", 900)},
+                            "acme/gpt-oss-20b-GGUF");
+        check(fam.size() == 2 && fam[0].name == "gpt-oss-20b-MXFP4.gguf" && fam[1].name == "gpt-oss-20b-F16.gguf",
+              "discover: a family is the files named as its repository; another model beside them is not a variant");
+        check(family_variants({model("ggml-model-f16.gguf", 500)}, "acme/models-moved").empty(),
+              "discover: a repository none of whose files bear its name offers no family");
+        check(family_variants({model("Qwen4-35B-A3B-UD-Q4_K_XL.gguf", 500)}, "acme/Qwen4-35B-A3B-GGUF").size() == 1,
+              "discover: the repository's name matches its files whatever the case and the -GGUF it carries");
+    }
+
+    HfRepoHit hit;
+    hit.sha = "abc";
+    rules.pipeline_tags = {"text-generation"};
+    check(discover_hit_wanted(hit, rules), "discover: a repository that names no task is kept");
+    hit.pipeline_tag = "feature-extraction";
+    check(!discover_hit_wanted(hit, rules), "discover: a repository for another task is skipped");
+    hit.pipeline_tag = "text-generation";
+    hit.gated = true;
+    check(!discover_hit_wanted(hit, rules), "discover: a gated repository is skipped (no token here)");
+    hit.gated = false;
+    hit.sha.clear();
+    check(!discover_hit_wanted(hit, rules), "discover: a repository without a commit is skipped");
+    hit.sha = "abc";
+    rules.originals_only = true;
+    check(!discover_hit_wanted(hit, rules),
+          "discover: with originals only, a repository that names no base model is skipped (no maker known)");
+    hit.base_model = "Qwen/Qwen4-35B-A3B";
+    check(discover_hit_wanted(hit, rules), "discover: one that names its base model is kept for its lineage");
+    hit.base_model.clear();
+    rules.originals_only = false;
+    check(parents_of(json::parse(R"(["base_model:Qwen/Q-Base","base_model:finetune:Qwen/Q-Base",
+                                    "base_model:merge:A/x","base_model:quantized:B/y","license:apache-2.0"])")) ==
+              std::vector<std::string>({"A/x", "Qwen/Q-Base"}),
+          "discover: a model's parents are every base it was made from, its quantization aside");
+    check(parents_of(json::parse(R"(["transformers"])")).empty() &&
+              hf_model_tags_url("https://hub.test", "Qwen/Q") ==
+                  "https://hub.test/api/models/Qwen/Q?expand%5B%5D=tags&expand%5B%5D=createdAt",
+          "discover: a model trained from nothing has no parent; its tags are asked of its own page");
+    check(base_model_of(
+              json::parse(R"(["gguf","base_model:Qwen/Qwen4-35B-A3B","base_model:quantized:Qwen/Qwen4-35B-A3B"])")) ==
+              "Qwen/Qwen4-35B-A3B",
+          "discover: the base model is the one the repository was quantized from");
+    check(base_model_of(json::parse(R"(["base_model:A/x","base_model:B/y"])")).empty() &&
+              base_model_of(json::parse(R"(["base_model:finetune:A/x"])")).empty() &&
+              base_model_of(json::parse(R"(["base_model:A/x"])")) == "A/x",
+          "discover: a merge of several bases names none; a single plain base is the base");
+
+    // A fake site: two publishers, one of whose repositories cannot be listed, and a third not there.
+    struct FakeHub : HttpFetch {
+        std::map<std::string, std::string> pages;
+        int gets = 0;
+        bool get(const std::string & url,
+                 uint64_t,
+                 uint64_t,
+                 const std::string &,
+                 std::string & body,
+                 std::string & error) override {
+            ++gets;
+            const auto it = pages.find(url);
+            if (it == pages.end()) {
+                error = "HTTP 404";
+                return false;
+            }
+            body = it->second;
+            return true;
+        }
+    };
+    const std::string ep = "https://hub.test";
+    const std::string sha_a = "1111111111111111111111111111111111111111";
+    const std::string sha_b = "2222222222222222222222222222222222222222";
+    const std::string sha_c = "3333333333333333333333333333333333333333";
+    FakeHub hub;
+    hub.pages[hf_author_url(ep, "alpha", "downloads", 4)] =
+        R"([{"id":"alpha/Big-MoE-GGUF","downloads":900,"likes":10,"lastModified":"2026-11-01T00:00:00.000Z","gated":false,"sha":")" +
+        sha_a + R"(","pipeline_tag":"text-generation"},
+            {"id":"alpha/Embed-GGUF","downloads":800,"gated":false,"sha":"aa","pipeline_tag":"feature-extraction"},
+            {"id":"alpha/Gated-GGUF","downloads":700,"gated":"manual","sha":"bb"},
+            {"id":"alpha/Broken-GGUF","downloads":600,"gated":false,"sha":")" +
+        sha_c + R"("}])";
+    hub.pages[ep + "/api/models/alpha/Big-MoE-GGUF/tree/" + sha_a + "?recursive=true"] = R"([
+        {"type":"file","path":"Big-MoE-Q8_0.gguf","size":4000},
+        {"type":"file","path":"Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf","size":1000,
+         "lfs":{"oid":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":1000}},
+        {"type":"file","path":"Q4_K_M/Big-MoE-Q4_K_M-00002-of-00002.gguf","size":1000}])";
+    hub.pages[hf_author_url(ep, "beta", "likes", 4)] =
+        R"([{"id":"beta/Small-GGUF","downloads":50,"gated":false,"sha":")" + sha_b + R"("}])";
+    hub.pages[ep + "/api/models/beta/Small-GGUF/tree/" + sha_b + "?recursive=true"] =
+        R"([{"type":"file","path":"Small-Q4_K_M.gguf","size":300},{"type":"file","path":"README.md","size":1}])";
+    DiscoverSources s2;
+    s2.rules.repos_per_publisher = 4;
+    s2.rules.pipeline_tags = {"text-generation"};
+    s2.rules.originals_only = false;
+    s2.publishers = {{"alpha", 0, ""}, {"beta", 0, "likes"}, {"gamma", 0, ""}};
+    std::atomic<bool> stop{false};
+    std::vector<std::string> errors;
+    std::vector<DiscoveredModel> found = discover_models(hub, ep, s2, stop, errors);
+    check(found.size() == 2 && found[0].repo == "alpha/Big-MoE-GGUF" && found[1].repo == "beta/Small-GGUF" &&
+              found[0].revision == sha_a && found[0].variants.size() == 2 &&
+              found[0].variants[0].name == "Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf" &&
+              found[0].variants[0].bytes == 2000 && found[0].variants[1].name == "Big-MoE-Q8_0.gguf" &&
+              found[0].downloads == 900 && found[0].publisher == "alpha",
+          "discover: each wanted repository gives its family, every variant, at the commit it was listed at");
+    check(errors.size() == 2 && hub.gets == 6,
+          "discover: a repository and a publisher that could not be read are named, the embedding and gated "
+          "repositories never listed");
+    const CatalogEntry de = discovered_entry(ep, found[0], found[0].variants[0]);
+    check(de.id == "hf:alpha/Big-MoE-GGUF/Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf" && de.files.size() == 2 &&
+              de.files[0].url == ep + "/alpha/Big-MoE-GGUF/resolve/" + sha_a +
+                                     "/Q4_K_M/Big-MoE-Q4_K_M-00001-of-00002.gguf?download=true" &&
+              de.files[0].sha256.size() == 64 && de.quant == "Q4_K_M",
+          "discover: the entry has the id /api/hf/add gives it, and its files are pinned to the commit");
+    const json dj = discovered_json(ep, found[0]);
+    check(dj["id"] == "hf:alpha/Big-MoE-GGUF" && dj["bytes"] == 2000 && dj["revision"] == sha_a &&
+              dj["files"].size() == 2 && dj["publisher"] == "alpha" && dj["variants"].size() == 2 &&
+              dj["variants"][0]["id"] == de.id && dj["variants"][1]["quant"] == "Q8_0",
+          "discover: the answer's object is the family, its shown variant's entry, every variant and where it "
+          "came from");
+    s2.rules.max_entries = 1;
+    found = discover_models(hub, ep, s2, stop, errors);
+    check(found.size() == 1 && found[0].publisher == "alpha", "discover: the list is capped at max_entries");
+    s2.rules.max_entries = 32;
+
+    // The same release from two publishers is one family, the first publisher's.
+    FakeHub hub2;
+    const std::string tree = R"([{"type":"file","path":"Big-MoE-Q4_K_M.gguf","size":1000}])";
+    hub2.pages[hf_author_url(ep, "alpha", "downloads", 4)] = R"([{"id":"alpha/Big-MoE-GGUF","gated":false,"sha":")" +
+                                                             sha_a +
+                                                             R"(","tags":["base_model:quantized:Maker/Big-MoE"]}])";
+    hub2.pages[hf_author_url(ep, "beta", "likes", 4)] =
+        R"([{"id":"beta/Big-MoE-GGUF","gated":false,"sha":")" + sha_b +
+        R"(","tags":["base_model:quantized:maker/Big-MoE"]},{"id":"beta/Fork-GGUF","gated":false,"sha":")" + sha_c +
+        R"(","tags":["base_model:quantized:Other/Fork"]},{"id":"beta/Lost-GGUF","gated":false,"sha":")" + sha_c +
+        R"(","tags":["base_model:quantized:Gone/Model"]}])";
+    // The lineage: Maker's model is a fine-tune of Maker's base, trained from nothing; Other's is a
+    // fine-tune of Maker's model (an uncensored re-release, say); Gone's page cannot be read.
+    hub2.pages[hf_model_tags_url(ep, "Maker/Big-MoE")] =
+        R"({"tags":["base_model:finetune:Maker/Big-MoE-Base"],"createdAt":"2026-10-01T00:00:00.000Z"})";
+    hub2.pages[hf_model_tags_url(ep, "Maker/Big-MoE-Base")] = R"({"tags":["transformers"]})";
+    hub2.pages[hf_model_tags_url(ep, "Other/Fork")] = R"({"tags":["base_model:finetune:Maker/Big-MoE"]})";
+    hub2.pages[ep + "/api/models/alpha/Big-MoE-GGUF/tree/" + sha_a + "?recursive=true"] = tree;
+    hub2.pages[ep + "/api/models/beta/Big-MoE-GGUF/tree/" + sha_b + "?recursive=true"] = tree;
+    DiscoverSources s3;
+    s3.rules.repos_per_publisher = 4;
+    s3.publishers = {{"alpha", 0, ""}, {"beta", 0, "likes"}};
+    errors.clear();
+    const std::vector<DiscoveredModel> once = discover_models(hub2, ep, s3, stop, errors);
+    check(once.size() == 1 && once[0].repo == "alpha/Big-MoE-GGUF",
+          "discover: one family per base model, the first publisher's; a fork of a model made by someone else is "
+          "never listed");
+    check(errors.size() == 1 && errors[0].rfind("Gone/Model: ", 0) == 0,
+          "discover: a base model whose page cannot be read is named, and its repository left out");
+    check(parse_site_time("2026-10-01T00:00:00.000Z") == 1790812800 && parse_site_time("1970-01-01T00:00:00Z") == 0 &&
+              parse_site_time("not a date") == 0,
+          "discover: the site's dates read as Unix seconds");
+    s3.rules.max_age_days = 30;
+    errors.clear();
+    check(discover_models(hub2, ep, s3, stop, errors, parse_site_time("2026-10-20T00:00:00Z")).size() == 1 &&
+              discover_models(hub2, ep, s3, stop, errors, parse_site_time("2026-12-20T00:00:00Z")).empty(),
+          "discover: a model released longer ago than max_age_days is left out, a recent one kept");
+    s3.rules.max_age_days = 0;
+
+    DiscoveredModel back;
+    check(discovered_from_record(discovered_record(found[0]), back) && back.variants.size() == 2 &&
+              back.variants[0].name == found[0].variants[0].name && back.variants[0].bytes == 2000 &&
+              back.variants[0].files.size() == 2 && back.revision == sha_a && back.variants[0].quant == "Q4_K_M",
+          "discover: a kept record reads back as the family it was");
+    json bad = discovered_record(found[0]);
+    bad["variants"][0]["files"][0]["path"] = "../../etc/x.gguf";
+    check(!discovered_from_record(bad, back), "discover: a kept record whose path climbs out is refused");
+
+    // The kept list: answered from memory, refreshed when stale, kept on disk across starts.
+    s2.rules.max_entries = 32;
+    const fs::path cache = fs::temp_directory_path() / ("bmoe-discover-test-" + std::to_string(std::rand()) + ".json");
+    std::time_t t = 1000000;
+    const auto clock = [&t] { return t; };
+    {
+        Discovery d(hub, ep, cache.u8string(), {}, clock);
+        check(!d.snapshot(false).configured, "discover: no sources, nothing is discovered");
+        d.configure(s2);
+        d.refresh_now();
+        const Discovery::Snapshot s = d.snapshot(false);
+        check(s.models.size() == 2 && !s.stale && !s.refreshing && s.fetched_at == t && s.error.empty(),
+              "discover: a refresh is the answer, fresh");
+        CatalogEntry e;
+        check(d.entry(de.id, e) && e.files.size() == 2 && !d.entry("hf:nope/x.gguf", e),
+              "discover: a discovered variant's entry is found by its id, for the header check");
+        DiscoveredModel f;
+        check(d.family("hf:alpha/Big-MoE-GGUF", f) && f.variants.size() == 2 && !d.family(de.id, f),
+              "discover: a family is found by its own id, which is no variant's");
+    }
+    check(fs::exists(cache), "discover: the answer is kept in the data folder");
+    FakeHub offline;
+    {
+        Discovery d(offline, ep, cache.u8string(), {}, clock);
+        d.configure(s2);
+        Discovery::Snapshot s = d.snapshot(false);
+        check(s.models.size() == 2 && !s.stale && !s.refreshing && offline.gets == 0,
+              "discover: the kept answer is there at the next start, with nothing asked of the network");
+        t += kDiscoverTtlSeconds;
+        d.refresh_now();
+        s = d.snapshot(false);
+        check(s.models.size() == 2 && !s.error.empty(),
+              "discover: offline, a refresh keeps the last answer and says why it found nothing");
+        check(s.stale && !s.refreshing, "discover: stale, but a failure this recent is not retried at once");
+        t += kDiscoverRetrySeconds;
+        s = d.snapshot(false);
+        check(s.stale && s.refreshing, "discover: stale and past the retry wait, a refresh starts in the background");
+        d.cancel();
+        check(d.snapshot(false).models.size() == 2, "discover: the list stands while and after it refreshes");
+    }
+    {
+        DiscoverSources other = s2;
+        other.publishers.pop_back();
+        Discovery d(offline, ep, cache.u8string(), {}, clock);
+        d.configure(other);
+        const Discovery::Snapshot s = d.snapshot(false);
+        check(s.models.size() == 2 && s.stale, "discover: an answer kept for other sources is shown but stale");
+        d.cancel();
+    }
+    std::error_code ec;
+    fs::remove(cache, ec);
+}
+
+// Which variant of a family is offered here (model_pick.h): the rule over the checks alone, and the
+// profile a variant is priced on before its own header is read.
+static void model_pick_tests() {
+    const auto vc = [](uint64_t bytes, bool runs, bool priced = false, double tok_s = 0) {
+        VariantCheck c;
+        c.bytes = bytes;
+        c.runs = runs;
+        c.priced = priced;
+        c.tok_s = tok_s;
+        return c;
+    };
+    check(kReadingTokS == 8.0, "pick: the reader's pace is one constant");
+    {
+        ModelProfile w;
+        w.ok = w.is_moe = true;
+        w.n_params = 100;
+        w.expert_params = 100;
+        w.expert_bytes = 20; // 100 expert parameters in 20 bytes
+        w.file_bytes = 60;
+        check(std::fabs(weight_bits(w) - 1.6) < 1e-9, "offer: a MoE's bits are its experts', not the file's");
+        w.is_moe = false;
+        check(std::fabs(weight_bits(w) - 4.8) < 1e-9, "offer: a dense model's are the whole file's");
+    }
+    check(offer_here(4.5, true, false, 20ull << 30, 8ull << 30).ok, "offer: a MoE past memory is offered (it streams)");
+    check(!offer_here(1.6, true, false, 10ull << 30, 64ull << 30).ok &&
+              offer_here(1.6, true, false, 10ull << 30, 64ull << 30).why.find("1.6 bits") != std::string::npos,
+          "offer: fewer than two bits a weight is not, and says so");
+    check(offer_here(2.0, true, false, 1, 0).ok && offer_here(0, true, false, 1, 0).ok &&
+              offer_here(1.1, false, false, 1, 0).ok,
+          "offer: two bits is, bits unknown pass, and a model made below two bits (no floor) passes");
+    check(!offer_here(4.5, true, true, 9ull << 30, 8ull << 30).ok &&
+              offer_here(4.5, true, true, 7ull << 30, 8ull << 30).ok && offer_here(4.5, true, true, 9ull << 30, 0).ok,
+          "offer: a dense model only where it fits what the process may hold; a budget unknown passes");
+    check(pick_variant({vc(1, true, true, 30), vc(2, true, true, 12), vc(3, true, true, 6), vc(4, false)}) == 1,
+          "pick: the largest variant at a reader's pace is taken");
+    check(pick_variant({vc(1, true, true, 5), vc(2, true, true, 3), vc(3, false)}) == 0,
+          "pick: none at a reader's pace, the fastest that runs is taken");
+    check(pick_variant({vc(1, true), vc(2, true), vc(3, false)}) == 1,
+          "pick: a machine not measured yet takes the largest that runs and fits the disk");
+    check(pick_variant({vc(1, false), vc(2, false)}) == -1, "pick: nothing that runs, nothing is picked");
+    check(pick_variant({}) == -1, "pick: an empty family picks nothing");
+
+    // The estimates say the largest is good; its own header says it is not: the pick steps down, and the
+    // next is confirmed in turn.
+    std::vector<VariantCheck> est = {vc(1, true, true, 20), vc(2, true, true, 10), vc(3, true, true, 9)};
+    std::vector<size_t> asked;
+    int confirmed = 0;
+    bool failed = false;
+    int i = pick_confirmed(
+        est,
+        [&](size_t k, VariantCheck & c) {
+            asked.push_back(k);
+            if (k == 2) c.tok_s = 7;
+            if (k == 1) c.runs = false;
+            return true;
+        },
+        confirmed, failed);
+    check(i == 0 && !failed && confirmed == 3 && asked == std::vector<size_t>{2, 1, 0},
+          "pick: a confirmation that fails the rule steps to the next smaller and confirms it");
+    asked.clear();
+    i = pick_confirmed(
+        est,
+        [&](size_t k, VariantCheck &) {
+            asked.push_back(k);
+            return true;
+        },
+        confirmed, failed);
+    check(i == 2 && confirmed == 1 && asked.size() == 1, "pick: a confirmed pick ends with one header read");
+    i = pick_confirmed(est, [](size_t, VariantCheck &) { return false; }, confirmed, failed);
+    check(i == -1 && failed, "pick: a header that cannot be read is an error, not a pick");
+    int calls = 0;
+    i = pick_confirmed(
+        {vc(1, true, true, 9), vc(2, true, true, 9), vc(3, true, true, 9), vc(4, true, true, 9)},
+        [&](size_t, VariantCheck & c) {
+            ++calls;
+            c.runs = false;
+            return true;
+        },
+        confirmed, failed);
+    check(i == -1 && calls == 4, "pick: the confirmations are bounded by the family's size");
+
+    ModelProfile m;
+    m.ok = true;
+    m.file_bytes = 1000;
+    m.dense_bytes = 200;
+    m.expert_bytes = 800;
+    m.token_cycle_bytes = 100;
+    m.n_params = 42;
+    m.layer_dense_bytes = {10, 20};
+    m.groups[0].bytes = 400;
+    m.groups[0].bytes_per_token = 40;
+    const ModelProfile h = scaled_profile(m, 0.5);
+    check(h.file_bytes == 500 && h.dense_bytes == 100 && h.expert_bytes == 400 && h.token_cycle_bytes == 50 &&
+              h.layer_dense_bytes[1] == 10 && h.groups[0].bytes == 200 && h.groups[0].bytes_per_token == 20 &&
+              h.n_params == 42,
+          "pick: a variant's profile is the header's bytes scaled to its size, its parameters kept");
+}
+
+static void device_picture_tests() {
+    std::ifstream f(BMOE_DEVICES_PATH);
+    check(f.good(), "catalog/devices.json is readable");
+    const json catalog = json::parse(f, nullptr, false);
+    DevicePictures pics;
+    const std::vector<std::string> warnings = pics.load(catalog);
+    check(warnings.empty(), "every shipped picture row loads");
+    const auto id_of = [&](const char * kind, const char * desc, const char * backend = "") {
+        const json p = pics.find(kind, desc, "", backend);
+        return p.is_object() ? p.value("src", std::string()) : std::string();
+    };
+    // Every shipped picture is a drawing of the kind of part; the NPU is told by its backend.
+    check(id_of("card", "NVIDIA GeForce RTX 4070") == "devices/card.svg", "a card");
+    check(id_of("cpu", "AMD Ryzen 7 7700X 8-Core Processor") == "devices/cpu.svg", "a processor");
+    check(id_of("shared", "Apple M2") == "devices/shared.svg", "a chip that shares its memory");
+    check(id_of("shared", "Hexagon", "HTP") == "devices/npu.svg", "an NPU by its backend");
+    check(id_of("storage", "") == "devices/storage.svg", "the machine's storage");
+    check(id_of("memory", "") == "devices/memory.svg", "the machine's memory");
+
+    // A row's pattern, and the first match winning, on a table of its own: the specific row before
+    // its kind's fallback, a photograph with its credit.
+    DevicePictures rules;
+    const json table = {
+        {"pictures", json::array({{{"id", "rtx"},
+                                   {"match", {{"kind", "card"}, {"description", "RTX 40\\d\\d"}}},
+                                   {"src", "devices/rtx.jpg"},
+                                   {"credit", "Someone"}},
+                                  {{"id", "card"}, {"match", {{"kind", "card"}}}, {"src", "devices/card.svg"}}})}};
+    check(rules.load(table).empty() && rules.size() == 2, "a table of two rows loads");
+    const json rtx = rules.find("card", "NVIDIA GeForce RTX 4070");
+    check(rtx.value("src", std::string()) == "devices/rtx.jpg" && rtx.value("credit", std::string()) == "Someone",
+          "the specific row wins, with its credit");
+    check(rules.find("card", "Some card nobody listed").value("src", std::string()) == "devices/card.svg",
+          "an unknown card falls back");
+    check(rules.find("cpu", "AMD Ryzen").is_null(), "no row for a kind, no picture");
+
+    DevicePictures bad;
+    const json rows = {
+        {"pictures", json::array({{{"id", "up"}, {"src", "../etc/passwd"}},
+                                  {{"id", "abs"}, {"src", "/abs.png"}},
+                                  {{"id", "re"}, {"src", "x.png"}, {"match", {{"description", "("}}}}})}};
+    check(bad.load(rows).size() == 3 && bad.size() == 0, "unsafe or broken rows are refused, each said");
+
+    json body = {{"devices", json::array({{{"name", "CUDA0"}, {"kind", "card"}, {"description", "RTX 5090"}}})},
+                 {"host", json::object()}};
+    pics.decorate(body);
+    check(body["devices"][0]["picture"].value("src", "") == "devices/card.svg", "decorate names the device's picture");
+    check(body["host"].contains("memory_picture") && body["host"].contains("storage_picture"),
+          "and the machine's parts");
+}
+
+// A tried change, said in a person's words: the speed from the plan's own price, the memory against
+// what is free, and the settings the rules moved around it.
+static void plan_effect_tests() {
+    const auto body = [](double s, uint64_t held, const char * cache) {
+        return json{
+            {"predicted", {{"s_per_token", s}}},
+            {"memory", {{"pools", json::array({{{"name", "host"}, {"held_bytes", held}, {"cap_bytes", 8ull << 30}}})}}},
+            {"decisions", json::array({{{"knob", "cache-mb"}, {"group", "set"}, {"value", cache}},
+                                       {{"knob", "ubatch"}, {"group", "set"}, {"value", "512"}}})}};
+    };
+    const json base = body(0.05, 6ull << 30, "5000");
+    json e = plan_effects(base, body(0.1, 3ull << 30, "1500"), {"cache-mb"});
+    check(e.size() == 2 && e[0]["code"] == "speed" && e[0]["tone"] == "warn" &&
+              e[0]["text"].get<std::string>().find("50% slower") != std::string::npos,
+          "half the rate is 50% slower");
+    check(e[1]["code"] == "memory" && e[1]["tone"] == "ok", "fits");
+    e = plan_effects(base, body(0.05, 9ull << 30, "12000"), {"cache-mb"});
+    check(e[0]["tone"] == "ok" && e[1]["tone"] == "err", "same speed, over the memory");
+    json moved = body(0.05, 6ull << 30, "5000");
+    moved["decisions"][1]["value"] = "256";
+    e = plan_effects(base, moved, {"threads"});
+    check(e.back()["code"] == "moved" && e.back()["moved"][0]["knob"] == "ubatch",
+          "a setting the rules moved is named");
+}
+
 int main() {
     thermal_tests();
     service_tests();
@@ -3380,6 +3986,12 @@ int main() {
     decide_tests();
     model_files_tests();
     hf_tests();
+    calibration_tests();
+    header_facts_tests();
+    discover_tests();
+    model_pick_tests();
+    device_picture_tests();
+    plan_effect_tests();
     plan_view_tests();
     catalog_tests();
     download_tests();

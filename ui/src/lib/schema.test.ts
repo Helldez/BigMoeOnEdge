@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTOMATIC,
   advancedCards,
+  automaticNow,
+  automaticSelection,
+  choiceOf,
+  withBackend,
+  multiSelected,
+  multiValue,
   differsFromPlan,
   helpParts,
   inForm,
@@ -208,3 +215,124 @@ describe('helpParts', () => {
   });
 });
 
+
+describe('automatic choices', () => {
+  const devices: ParamSpec = {
+    key: 'prefill-device',
+    label: 'Reading your message',
+    type: 'choice',
+    group: 'devices',
+    group_label: 'Where it runs',
+    level: 'advanced',
+    scope: 'session',
+    help: '',
+    flag: '--prefill-device',
+    default: 'cpu',
+    automatic: true,
+    automatic_label: 'Automatic',
+    choices: [
+      { value: 'cpu', label: 'Processor' },
+      { value: 'NPU0', label: 'The NPU' },
+    ],
+  };
+
+  it('is selected until the person sets a value', () => {
+    expect(automaticSelection(false, 'NPU0')).toBe(AUTOMATIC);
+    expect(automaticSelection(true, 'cpu')).toBe('cpu');
+  });
+
+  it('names what Automatic comes to by the row\'s own labels', () => {
+    expect(automaticNow(devices, 'NPU0', undefined)).toBe('The NPU');
+    const planned: PlanDecision = { knob: 'prefill-device', value: 'NPU0', source: 'measured', reason: '' };
+    expect(automaticNow(devices, '', planned)).toBe('The NPU');
+    expect(automaticNow(devices, '', { ...planned, value: 'off', value_text: 'off' })).toBe('off');
+    expect(automaticNow(devices, '', undefined)).toBe('');
+  });
+});
+
+describe('cards ticked together', () => {
+  const cards: ParamSpec = {
+    key: 'devices',
+    label: 'Writing the answer',
+    type: 'choice',
+    group: 'devices',
+    group_label: 'Where it runs',
+    level: 'advanced',
+    scope: 'session',
+    help: '',
+    flag: '--devices',
+    default: 'auto',
+    automatic: true,
+    automatic_label: 'Automatic',
+    multiple: true,
+    empty_value: 'cpu',
+    empty_label: 'Processor only',
+    choices: [
+      { value: 'GPU0', label: 'Card (1)' },
+      { value: 'GPU1', label: 'Card (2)' },
+    ],
+  };
+
+  it('reads a value as the cards it holds', () => {
+    expect(multiSelected(cards, 'GPU1')).toEqual(['GPU1']);
+    expect(multiSelected(cards, 'GPU0,GPU1')).toEqual(['GPU0', 'GPU1']);
+    expect(multiSelected(cards, 'all')).toEqual(['GPU0', 'GPU1']);
+    expect(multiSelected(cards, 'cpu')).toEqual([]);
+    expect(multiSelected(cards, 'auto')).toEqual([]);
+  });
+
+  it('stores the ticked cards in the row\'s order, the empty value with none', () => {
+    expect(multiValue(cards, ['GPU1', 'GPU0'])).toBe('GPU0,GPU1');
+    expect(multiValue(cards, ['GPU1'])).toBe('GPU1');
+    expect(multiValue(cards, [])).toBe('cpu');
+    expect(multiSelected(cards, multiValue(cards, ['GPU1']))).toEqual(['GPU1']);
+  });
+
+  it('names what Automatic comes to by the cards\' labels', () => {
+    expect(automaticNow(cards, 'GPU0,GPU1', undefined)).toBe('Card (1), Card (2)');
+    expect(automaticNow(cards, 'cpu', undefined)).toBe('Processor only');
+    expect(automaticNow(cards, 'auto', { knob: 'devices', value: 'cpu only', source: 'derived', reason: '', value_text: 'cpu only' })).toBe('cpu only');
+  });
+});
+
+describe('a card two backends drive', () => {
+  const cards: ParamSpec = {
+    key: 'devices',
+    label: 'Writing the answer',
+    type: 'choice',
+    group: 'devices',
+    group_label: 'Where it runs',
+    level: 'advanced',
+    scope: 'session',
+    help: '',
+    flag: '--devices',
+    default: 'auto',
+    automatic: true,
+    multiple: true,
+    empty_value: 'cpu',
+    empty_label: 'Processor only',
+    choices: [
+      { value: 'A0', label: 'Card (1)', backends: [{ value: 'A0', label: 'One' }, { value: 'B0', label: 'Two' }] },
+      { value: 'A1', label: 'Card (2)', verdict: { badge: 'Wrong results', why: 'It did not match.' } },
+    ],
+  };
+
+  it('is one choice whichever backend the value names', () => {
+    expect(choiceOf(cards, 'B0')?.label).toBe('Card (1)');
+    expect(choiceOf(cards, 'A1')?.label).toBe('Card (2)');
+    expect(choiceOf(cards, 'C9')).toBeUndefined();
+  });
+
+  it('ticks and stores the backend in force, one per card', () => {
+    expect(multiSelected(cards, 'B0,A1')).toEqual(['B0', 'A1']);
+    expect(multiValue(cards, ['A1', 'B0'])).toBe('B0,A1');
+    const moved = withBackend(cards, ['A0', 'A1'], cards.choices![0], 'B0');
+    expect(multiValue(cards, moved)).toBe('B0,A1');
+    expect(automaticNow(cards, 'B0', undefined)).toBe('Card (1)');
+  });
+
+  it('says who the plan runs it on before anything else', () => {
+    const d: PlanDecision = { knob: 'prefill-device', value: 'off', source: 'derived', reason: '', now_text: 'Card (1), Card (2)' };
+    expect(automaticNow(cards, 'cpu', d)).toBe('Card (1), Card (2)');
+  });
+});

@@ -1,5 +1,11 @@
 package io.bigmoeonedge.app
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.SolidColor
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,7 +56,7 @@ import io.bigmoeonedge.app.ui.SettingsScreen
 import io.bigmoeonedge.app.ui.rememberImeVisible
 
 /**
- * The app: four screens in the bar over the one engine (chat, models, plan, settings), plus metrics,
+ * The app: four screens in the bar over the one engine (chat, machine, models, settings), plus metrics,
  * opened from Settings once its recording is on; each a client of bmoe-server on loopback. The server starts
  * with the app (plain chat: `--chat-only`) and stays up in a foreground service; the model it
  * holds is loaded from Models.
@@ -71,18 +76,32 @@ class MainActivity : ComponentActivity() {
         Engine.start(this)
         setContent {
             val theme by AppPrefs.theme(this).collectAsStateWithLifecycle()
-            BmoeTheme(dark = AppPrefs.darkFor(theme, isSystemInDarkTheme())) {
+            BmoeTheme(AppPrefs.paletteFor(theme, isSystemInDarkTheme())) {
                 Surface(color = MaterialTheme.colorScheme.background) { Root() }
             }
         }
     }
 }
 
+/**
+ * Machine's mark: the gauge the web UI's sidebar shows for it (ui/src/components/Icon.svelte, `gauge`),
+ * drawn from the same paths with a stroke weighted to sit beside the bar's filled icons.
+ */
+private val MachineIcon: ImageVector = ImageVector.Builder("machine", 24.dp, 24.dp, 24f, 24f).apply {
+    listOf("M4 16a8 8 0 1 1 16 0", "M12 16l3.5-5", "M4 16h2", "M18 16h2").forEach {
+        addPath(
+            addPathNodes(it), fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+        )
+    }
+}.build()
+
 /** A screen and the bar item that shows it as current: Metrics has no item of its own, it sits under Settings. */
 private enum class Screen(val label: String, val icon: ImageVector?) {
     CHAT("Chat", Icons.Filled.Email),
+    /** The plan, shown as the machine it runs on (docs/screens.md, "Machine"). */
+    PLAN("Machine", MachineIcon),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
-    PLAN("Plan", Icons.Filled.Info),
     SETTINGS("Settings", Icons.Filled.Settings),
     METRICS("Metrics", null),
     /** The first run: getting a first model onto the phone. Under Models, where it would otherwise be found. */

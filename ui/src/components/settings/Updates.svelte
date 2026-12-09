@@ -40,7 +40,7 @@
   }
 </script>
 
-<section class="card section" aria-labelledby="updates-title">
+<section class="section" aria-labelledby="updates-title">
   <h2 id="updates-title">{t('updates.title')}</h2>
   <div class="setting">
     <div class="what">

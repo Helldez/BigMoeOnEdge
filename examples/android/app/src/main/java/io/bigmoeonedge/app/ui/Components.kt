@@ -7,7 +7,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import io.bigmoeonedge.app.data.Tone
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,16 +66,16 @@ fun toneColor(t: Tone): Color = when (t) {
 /** A small label on its colour's tint: a state, a source, a role. */
 @Composable
 fun Chip(text: String, colour: Color) {
-    Surface(color = tintFor(colour), shape = MaterialTheme.shapes.extraSmall) {
+    Surface(color = tintFor(colour), shape = Corner) {
         Text(
-            text, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = colour, maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            text, fontSize = 12.sp, fontFamily = CapsFont, color = colour, maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }
 
 /**
- * A card: a sheet on the desk, lifted by a soft shadow with no frame. One place, so every box on
+ * A card: a sheet on the desk, flat and framed by a hairline. One place, so every box on
  * every screen has the same corner and elevation.
  */
 @Composable
@@ -84,7 +83,7 @@ fun BmoeCard(modifier: Modifier = Modifier, padding: Dp = 16.dp, colour: Color =
     Surface(
         color = colour,
         shape = SheetCorner,
-        shadowElevation = SheetElevation,
+        border = sheetBorder,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)

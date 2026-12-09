@@ -1,8 +1,10 @@
 <script lang="ts">
-  // The left column (docs/screens.md, "Layout"): the mark, New conversation, search, the
-  // conversations by workspace and by date, and at the foot the loaded model and the way to every
-  // other screen. Folded, it is a rail of icons; on a phone, a drawer.
+  // The left column (docs/screens.md, "Layout"): the mark, New conversation, search, the way to
+  // every other screen, the conversations by workspace and by date, and at the foot the engine:
+  // the loaded model and what it is doing. Folded, it is a rail of icons; on a phone, a drawer.
   import Icon, { type IconName } from './Icon.svelte';
+  import Logo from './Logo.svelte';
+  import { WORDMARK } from '../lib/logo';
   import ModelCard from './ModelCard.svelte';
   import { timeMs, type ConversationSummary } from '../lib/agent';
   import { groupConversations } from '../lib/items';
@@ -26,17 +28,15 @@
   });
   let groups = $derived(groupConversations(agent.conversations, agent.workspaces, now, query));
 
-  // Tasks has its entry over the conversations, where they appear; the folded rail has no list, so
-  // there it joins the screens. The last of an odd count spans the row (Connect apps, the longest).
+  // The screens, the machine first: it is what the app is about. One column, open or folded.
   const NAV: { route: Route; icon: IconName; key: string }[] = [
-    { route: 'models', icon: 'box', key: 'nav.models' },
     { route: 'plan', icon: 'gauge', key: 'nav.plan' },
+    { route: 'models', icon: 'box', key: 'nav.models' },
     { route: 'skills', icon: 'spark', key: 'nav.skills' },
-    { route: 'settings', icon: 'gear', key: 'nav.settings' },
     { route: 'tasks', icon: 'clock', key: 'nav.tasks' },
     { route: 'connect', icon: 'plug', key: 'nav.connect' },
+    { route: 'settings', icon: 'gear', key: 'nav.settings' },
   ];
-  let nav = $derived(collapsed ? NAV : NAV.filter((n) => n.route !== 'tasks'));
 
   function newConversation() {
     agent.newConversation();
@@ -75,8 +75,8 @@
 <nav class="side" class:collapsed aria-label={t('nav.label')}>
   <div class="brand-row">
     <a class="brand" href="#/chat" onclick={onNavigate} aria-label={t('app.name')}>
-      <img src="/logo.svg" alt="" width="24" height="24" />
-      {#if !collapsed}<span>{t('app.name')}</span>{/if}
+      <span class="mark"><Logo size={24} /></span>
+      {#if !collapsed}<span>{WORDMARK.name}</span>{/if}
     </a>
     {#if !drawer}
       <button
@@ -110,12 +110,19 @@
     {/if}
   </div>
 
+  <ul class="nav" class:rail={collapsed}>
+    {#each NAV as n (n.route)}
+      <li>
+        <a href={href(n.route)} onclick={onNavigate} aria-current={router.route === n.route ? 'page' : undefined} title={collapsed ? t(n.key) : undefined}>
+          <Icon name={n.icon} size={18} />
+          {#if collapsed}<span class="visually-hidden">{t(n.key)}</span>{:else}<span>{t(n.key)}</span>{/if}
+        </a>
+      </li>
+    {/each}
+  </ul>
+
   {#if !collapsed}
     <div class="list" role="list" aria-label={t('conversation.list')}>
-      <a class="entry tasks" href={href('tasks')} onclick={onNavigate} aria-current={router.route === 'tasks' ? 'page' : undefined}>
-        <Icon name="clock" size={16} />
-        <span>{t('nav.tasks')}</span>
-      </a>
       {#if agent.listState === 'loading'}
         {#each [0, 1, 2, 3] as i (i)}<span class="skeleton row-skel"></span>{/each}
       {:else if agent.listState === 'unavailable'}
@@ -148,7 +155,7 @@
                 <a class="entry" href="#/chat/{encodeURIComponent(c.id)}" onclick={onNavigate} aria-current={isOpen(c.id) ? 'page' : undefined}>
                   <span class="title">{c.title || t('conversation.untitled')}</span>
                   {#if c.state === 'running'}
-                    <span class="dot info" title={t('state.running')}></span><span class="visually-hidden">{t('state.running')}</span>
+                    <span class="writing" title={t('state.running')}></span><span class="visually-hidden">{t('state.running')}</span>
                   {:else if c.state === 'waiting'}
                     <span class="badge warn">{t('state.waiting')}</span>
                   {:else if c.state === 'error'}
@@ -178,32 +185,29 @@
 
   <div class="foot">
     <ModelCard compact={collapsed} {onNavigate} />
-    <ul class="nav" class:rail={collapsed}>
-      {#each nav as n (n.route)}
-        <li>
-          <a href={href(n.route)} onclick={onNavigate} aria-current={router.route === n.route ? 'page' : undefined} title={collapsed ? t(n.key) : undefined}>
-            <Icon name={n.icon} size={18} />
-            {#if collapsed}<span class="visually-hidden">{t(n.key)}</span>{:else}<span>{t(n.key)}</span>{/if}
-          </a>
-        </li>
-      {/each}
-    </ul>
   </div>
 </nav>
 
 <style>
-  /* The ink shell (docs/design.md, "Letterhead"). Everything inside reads its colours from the
-     shell, so the shared tokens are redefined for it here. */
+  /* The shell (docs/design.md, "The shell"). Everything inside reads its colours from the shell,
+     so the shared tokens are redefined for it here: the shell is night in both schemes, so its
+     one filled action is the shell's own light ink, and the logo and the focus ring are too. */
   .side {
     --text: var(--on-shell);
     --muted: var(--on-shell-muted);
-    --hover: rgb(255 255 255 / 0.1);
     --line: var(--shell-2);
     --bg: var(--shell-2);
     --surface: var(--shell);
     --accent-tint: var(--shell-hi);
+    /* The page's hover is a day colour in the light scheme: under the shell's light ink it read as
+       a white block. The shell's own raised tone stands in, in both schemes. */
+    --hover: var(--shell-hi);
     --accent-ink: var(--on-shell);
-    --focus: var(--seal);
+    --accent-fill: var(--on-shell);
+    --accent-fill-hover: var(--on-shell-muted);
+    --on-accent: var(--shell);
+    --logo-line: var(--on-shell);
+    --focus: var(--on-shell);
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -233,11 +237,13 @@
     min-width: 0;
     color: var(--text);
     text-decoration: none;
-    font-weight: 900;
-    font-size: 1.05rem;
+    /* The wordmark: the name in the display face at its heaviest cut (design/logo.json). */
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: 1.2rem;
+    letter-spacing: -0.03em;
   }
-  .brand img {
-    image-rendering: pixelated;
+  .brand .mark {
     flex: none;
   }
   .actions {
@@ -248,23 +254,24 @@
   .collapsed .actions {
     align-items: center;
   }
+  /* New conversation is the rail's one filled action. */
+  /* One filled key in the panel, the place you are (below): New conversation is an outlined key. */
   .new {
     justify-content: flex-start;
     background: transparent;
-    border-color: rgb(255 255 255 / 0.25);
+    border-color: var(--on-shell-muted);
     color: var(--on-shell);
-    box-shadow: none;
   }
   .new:hover:not(:disabled) {
-    background: var(--hover);
+    background: var(--shell-hi);
   }
   .search {
     display: flex;
     align-items: center;
     gap: var(--s2);
     padding: 0 var(--s3);
-    border: var(--edge) solid var(--line);
-    border-radius: var(--radius);
+    border: var(--edge) solid var(--line-strong);
+    border-radius: var(--pill);
     background: var(--bg);
     color: var(--muted);
   }
@@ -298,6 +305,8 @@
     gap: 2px;
   }
   .group-title {
+    overflow-wrap: break-word;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--s1);
@@ -336,22 +345,33 @@
     text-decoration: none;
     font-size: 0.875rem;
   }
-  .entry.tasks {
-    flex: none;
-    color: var(--muted);
-    font-weight: 550;
-  }
-  .entry.tasks:hover,
-  .entry.tasks[aria-current='page'] {
-    background: var(--hover);
-    color: var(--text);
-  }
   .title {
     flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* A conversation being written carries the mark the answer's end does: the compute colour. */
+  .writing {
+    flex: none;
+    width: 0.4375rem;
+    height: 0.875rem;
+    border-radius: 1px;
+    background: var(--series-3);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .writing {
+      animation: tick 1s steps(2, jump-none) infinite;
+    }
+    @keyframes tick {
+      from {
+        opacity: 1;
+      }
+      to {
+        opacity: 0.25;
+      }
+    }
   }
   .when {
     font-size: 0.75rem;
@@ -401,17 +421,14 @@
   .nav {
     list-style: none;
     margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    padding: 0 0 var(--s2);
+    display: flex;
+    flex-direction: column;
     gap: 2px;
-  }
-  .nav:not(.rail) li:last-child:nth-child(odd) {
-    grid-column: span 2;
+    border-bottom: var(--edge) solid var(--line);
   }
   .nav.rail {
-    grid-template-columns: 1fr;
-    justify-items: center;
+    align-items: center;
   }
   .nav a {
     display: flex;
@@ -422,8 +439,8 @@
     border-radius: var(--radius);
     color: var(--muted);
     text-decoration: none;
-    font-size: 0.8125rem;
-    font-weight: 550;
+    font-size: 0.9375rem;
+    font-weight: 500;
   }
   .nav.rail a {
     width: 2.25rem;
@@ -435,8 +452,9 @@
     color: var(--text);
   }
   .nav a[aria-current='page'] {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
+    background: var(--on-shell);
+    color: var(--shell);
+    font-weight: 600;
   }
   @media (pointer: coarse) {
     .row-actions {

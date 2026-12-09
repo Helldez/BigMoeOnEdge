@@ -1,0 +1,102 @@
+{
+  "about": "The palettes of every UI (docs/design.md), the bench: aluminium-grey paper and black ink in the light one, near-black in the dark one, both under a black bezel shell, with ink as the one accent: actions and selection are ink, and colour is kept for what carries meaning. series-1..3 are the machine's three roles, the same on every screen: storage (what streams, blue), memory (what is held, cyan), compute (what works, yellow, which the seal shares). The light yellow is a mark, never text: it is drawn with an ink edge (a key) or over an ink casing (a wire). The one place a colour is written: scripts/design.py generates the web, Android and iOS files from it.",
+  "system": {
+    "light": "mist",
+    "dark": "ink"
+  },
+  "default": "system",
+  "palettes": [
+    {
+      "id": "ink",
+      "scheme": "dark",
+      "tokens": {
+        "bg": "#0C0C0C",
+        "surface": "#161616",
+        "surface-2": "#1F1F1F",
+        "hover": "#232323",
+        "line": "#3A3A38",
+        "line-strong": "#7A7A75",
+        "text": "#EDEDE8",
+        "muted": "#A3A39D",
+        "accent": "#EDEDE8",
+        "accent-ink": "#EDEDE8",
+        "accent-tint": "#262626",
+        "accent-fill": "#EDEDE8",
+        "accent-fill-hover": "#FFFFFF",
+        "accent-edge": "#EDEDE8",
+        "on-accent": "#0C0C0C",
+        "focus": "#EDEDE8",
+        "ok": "#6BD586",
+        "ok-tint": "#12261B",
+        "warn": "#FA9947",
+        "warn-tint": "#2A1E10",
+        "err": "#F17873",
+        "err-tint": "#2C1517",
+        "code-bg": "#111111",
+        "shell": "#050505",
+        "shell-2": "#000000",
+        "shell-hi": "#1E1E1E",
+        "on-shell": "#F2F2EE",
+        "on-shell-muted": "#A8A8A2",
+        "bubble": "#262626",
+        "on-bubble": "#EDEDE8",
+        "seal": "#F2B705",
+        "shadow": "#000000",
+        "series": [
+          "#5B8BFF",
+          "#3FD0E6",
+          "#F2B705",
+          "#7A7A75",
+          "#7A7A75",
+          "#A3A39D"
+        ]
+      }
+    },
+    {
+      "id": "mist",
+      "scheme": "light",
+      "tokens": {
+        "bg": "#E9E9E5",
+        "surface": "#F5F5F2",
+        "surface-2": "#DEDED9",
+        "hover": "#E1E1DC",
+        "line": "#C9C9C3",
+        "line-strong": "#6F6F6A",
+        "text": "#111111",
+        "muted": "#585854",
+        "accent": "#111111",
+        "accent-ink": "#111111",
+        "accent-tint": "#DADAD4",
+        "accent-fill": "#111111",
+        "accent-fill-hover": "#2A2A2A",
+        "accent-edge": "#111111",
+        "on-accent": "#F5F5F2",
+        "focus": "#111111",
+        "ok": "#1A6E35",
+        "ok-tint": "#D9EDDD",
+        "warn": "#954700",
+        "warn-tint": "#F6E3CC",
+        "err": "#B3261E",
+        "err-tint": "#F5DAD7",
+        "code-bg": "#DEDED9",
+        "shell": "#111111",
+        "shell-2": "#0A0A0A",
+        "shell-hi": "#262626",
+        "on-shell": "#F2F2EE",
+        "on-shell-muted": "#A8A8A2",
+        "bubble": "#DEDED9",
+        "on-bubble": "#111111",
+        "seal": "#F2B705",
+        "shadow": "#111111",
+        "series": [
+          "#2450D6",
+          "#00879C",
+          "#E3A600",
+          "#6F6F6A",
+          "#6F6F6A",
+          "#585854"
+        ]
+      }
+    }
+  ]
+}

@@ -176,21 +176,25 @@
     display: flex;
     flex-direction: column;
     margin: 0 var(--s3) var(--s3);
+    /* The file is a sheet on the desk: flat, edged by a hairline. */
     background: var(--surface);
-    border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
   }
   .full .body {
     margin: 0;
+    border: none;
     border-radius: 0;
-    box-shadow: none;
   }
   iframe {
     flex: 1;
     width: 100%;
     border: none;
-    /* A page's own canvas: what a browser draws behind a page that sets no background. */
-    background: #ffffff;
+    /* A page's own canvas: an iframe is transparent, and a page the agent wrote that sets no
+       background expects the white a browser draws behind it (black words on it by default), on
+       every palette. The one colour here that is not the UI's: it belongs to the file. */
+    --file-canvas: white;
+    background: var(--file-canvas);
   }
   .image {
     flex: 1;
@@ -203,7 +207,7 @@
     max-width: 100%;
     max-height: 100%;
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-sm);
+    border: var(--edge) solid var(--line);
   }
   .doc {
     padding: var(--s4) var(--s5);
