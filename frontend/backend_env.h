@@ -31,4 +31,7 @@ std::vector<BackendDefault> backend_defaults(const std::string & data_dir);
 // any child process is started, so a device-probe child inherits them.
 void prepare_compute_backends(const std::string & data_dir);
 
+// ggml's optional explicit module, forwarded to the loader to keep the same registration order.
+std::string explicit_backend_module();
+
 } // namespace bmoe::frontend

@@ -327,12 +327,12 @@ Q4_K_M at 42-47 tok/s on a rented P100, where the 0.43.1 pack's probe aborted.
 
 ## When a backend module never finishes loading
 
-A start that binds its port and then never answers, its log silent past the start's own warnings,
-can indicate a compute backend module whose load did not return: the port is bound before the
-modules load (`server/server_run.cpp`), the hang sits in the module's own initialization — a
-driver's, in the known case — and it happens before the first line a start prints once its backends
-are up (only a port fallback or a stale pack warns earlier), which is why the log stays silent. A
-connect succeeds, the port is the server's; every request then waits with no answer for as long as
+A start that binds its port and then never answers can indicate a compute backend module whose load
+did not return. The port is bound before the modules load (`server/server_run.cpp`). The startup log
+names each pack module before its preload, each bundled variant before its exports are read, and
+each selected module before registration. Registration logs its result and elapsed time. If the
+start stops during one of these steps, the last line identifies the module and what it was doing.
+A connect succeeds, the port is the server's; every request then waits with no answer for as long as
 the process lives. A port genuinely in use is a different failure: another process holds it, and the
 start moves to the next free port under `--port-fallback` and says so, or else says it cannot listen
 and ends.
@@ -358,5 +358,7 @@ route to the same card that does not go through Vulkan at all. Renaming a module
 to `ggml-vulkan.dll.off`) is the heavier escape: it disables the backend rather than the driver's
 fault, on every machine the folder is copied to, and the next install puts it back.
 
-Until the start says where it stopped itself — the per-module load lines and the start-time probe
-of #862 — an empty log beside a bound port is the signature to read.
+On releases before the per-module log lines, a log silent past early warnings was itself the
+signature. The start-time probe in #862 is the next step: skip a module that does not finish and
+say why. An explicit `GGML_BACKEND_PATH` still registers after the bundled modules and before
+installed packs.

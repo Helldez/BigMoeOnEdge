@@ -559,6 +559,15 @@ static void access_tests() {
 }
 
 static void module_tests() {
+    const BackendVariant best = choose_backend_module({{"first", 4}, {"best", 12}, {"last", 6}}, "base");
+    check(best.file == "best" && best.score == 12, "modules: the highest positive score wins");
+    const BackendVariant tie = choose_backend_module({{"first", 12}, {"tie", 12}}, "base");
+    check(tie.file == "first", "modules: equal scores keep the first variant");
+    const std::vector<BackendVariant> unsupported{{"first", 0}, {"last", 0}};
+    const BackendVariant fallback = choose_backend_module(unsupported, "base");
+    check(fallback.file == "base" && fallback.score == 0, "modules: zero scores select the base");
+    check(choose_backend_module(unsupported, "").file.empty(), "modules: zero scores without a base load nothing");
+
 #if defined(_WIN32)
     const std::string pre = "ggml-", ext = ".dll";
 #else
