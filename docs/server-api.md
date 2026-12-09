@@ -184,10 +184,11 @@ other software, or other people, on that machine or on a network it was told to 
   busy wait in a queue of 64; past that the server closes the next one at once.
 - The agent's routes that reach this computer's files, processes or secrets answer only to a
   connection from loopback, whatever `--host` and whatever key: listing, adding or removing a
-  workspace, listing the skills, the tasks, the providers or the clients to connect, a
+  workspace, listing the skills, the tasks or the providers, a
   message or an edit in a conversation that has a workspace or a provider route, a workspace
   file's preview, an approval, writing or switching a skill, creating, changing or running a task,
-  saving a provider, writing a client's settings. A conversation with a workspace or a provider
+  saving a provider, connecting or disconnecting a coding agent (`GET /api/connect` answers anywhere,
+  with settings to type by hand on the client's own device). A conversation with a workspace or a provider
   route is not listed, read, changed, deleted or stopped from the network, and its events (and
   every `task` event) reach loopback streams only; nor may the network give a conversation a
   workspace, a provider route or `full` access. From the network they get `403` with
@@ -1034,7 +1035,7 @@ current generation.
 | 404 | `not_found` | no such conversation, workspace, skill, task, provider or client; an approval for an item that is not waiting |
 | 409 | `busy` | a message, an edit, a delete, or a change of workspace or route while the conversation runs; a task run while it runs |
 | 409 | `exists` | `POST /api/skills` with the name of one of the person's skills |
-| 409 | `conflict` | `POST /api/connect/<id>` with no model loaded, or a settings file the server will not overwrite (JSON that does not parse, an unclosed block) |
+| 409 | `conflict` | `POST`/`DELETE /api/connect/<id>` with an agent's settings file the server cannot read (it is not touched) |
 | 413 | `too_large` | a preview of a file over 16 MiB |
 | 503 | `stopping` | a message while the server stops |
 

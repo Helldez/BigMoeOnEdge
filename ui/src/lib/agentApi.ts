@@ -3,8 +3,9 @@ import { auth } from './auth';
 import { failed, request } from './api';
 import {
   isBackends,
-  isConnectClient,
+  isConnectList,
   isServing,
+  isConnectResult,
   isConversation,
   isConversationList,
   isConversationSummary,
@@ -16,9 +17,10 @@ import {
   isUpdateInfo,
   isWorkspace,
   type Backends,
-  type ConnectClient,
+  type ConnectList,
   type Serving,
-  type ConnectWritten,
+  type ConnectResult,
+  type DisconnectResult,
   type Conversation,
   type ConversationSummary,
   type Item,
@@ -134,9 +136,10 @@ export const agentApi = {
   deleteProvider: (id: string) => request<unknown>('DELETE', `api/providers/${seg(id)}`),
 
   serving: () => request<Serving>('GET', 'api/serving', undefined, isServing),
-  connect: () => request<ConnectClient[]>('GET', 'api/connect', undefined, isListOf<ConnectClient>(isConnectClient)),
-  writeConnect: (id: string) =>
-    request<ConnectWritten>('POST', `api/connect/${seg(id)}`, undefined, (v): v is ConnectWritten => isObject(v) && typeof v.file === 'string'),
+  connections: () => request<ConnectList>('GET', 'api/connect', undefined, isConnectList),
+  connect: (id: string) => request<ConnectResult>('POST', `api/connect/${seg(id)}`, {}, isConnectResult),
+  disconnect: (id: string) =>
+    request<DisconnectResult>('DELETE', `api/connect/${seg(id)}`, undefined, (v): v is DisconnectResult => isObject(v) && Array.isArray(v.files) && Array.isArray(v.kept)),
 
   /** With `refresh`, the server reads the release feed from the network first (the first run does). */
   backends: (refresh = false) => request<Backends>('GET', refresh ? 'api/backends?refresh=1' : 'api/backends', undefined, isBackends),

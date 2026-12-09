@@ -57,7 +57,8 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   passed through, never read.
   The init systems are the one other adapter (`service_manager.cpp`): which one answers is asked of
   the machine, and what it is handed is rendered by a pure function (`service_spec.cpp`). The agent (`docs/agent.md`) is the server's too: `agent*.{h,cpp}`,
-  `provider_protocol`, `connect`; its bundled skills are `skills/`.
+  `provider_protocol`, `connect` (with `config_edit`, the in-place settings editor Connect writes
+  through); its bundled skills are `skills/`.
 - `ui/`: the web UI (Svelte + TypeScript). Settings are rendered from `GET /api/params`: never
   name an engine parameter in the UI. `design/`: the look (palettes, the mark, the faces) once;
   `scripts/design.py` writes every UI's files from it (`docs/design.md`): never hand-edit those. `catalog/models.json`: the model catalog, as data;

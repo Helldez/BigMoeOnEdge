@@ -39,9 +39,11 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 command classifier, diffs, globs, the workspace tools that read, edits), agent_skills,
                 agent_schedule (a task's next run), agent_store (conversations, workspaces, tasks,
                 providers and their keys, on disk), provider_protocol (an OpenAI-compatible
-                service's request and streamed answer), connect (a client's settings, written with a
-                backup, and the catalog's coding agents), json_rpc (the JSON-RPC line wire the
-                Agent Client Protocol and MCP speak, over a transport a test replaces), mcp (the
+                service's request and streamed answer), connect (Connect and Disconnect: a coding
+                agent's own keys in its settings, edited in place by config_edit and given back,
+                and the catalog's coding agents), connect_command (`bmoe-server connect`),
+                json_rpc (the JSON-RPC line wire the Agent Client Protocol and MCP speak, over a
+                transport a test replaces), mcp (the
                 MCP servers: config, lazy start, their tools and calls),
                 feed (the signed release feed: Ed25519 over Monocypher, its shape held to its rules),
                 backend_packs (which packs apply, where installed ones live, which archives may be

@@ -177,10 +177,13 @@ const tasks = [
 
 const providers = [{ id: 'p1', name: 'Example Cloud', base_url: 'https://api.example.com/v1', models: ['example-large', 'example-small'], has_key: true }];
 
-const connect = [
-  { id: 'agent-cli', name: 'A coding agent (CLI)', how: 'Point its OpenAI-compatible endpoint at this server.', snippet: '{\n  "baseURL": "http://127.0.0.1:8765/v1",\n  "model": "local"\n}', file: '~/.config/agent/settings.json', writable: true },
-  { id: 'editor', name: 'An editor extension', how: 'Paste these settings in the extension.', snippet: 'endpoint = http://127.0.0.1:8765/v1\nmodel = local', file: null, writable: false },
+// Connect apps (docs/agent.md): two agents on this computer, one connected, and an app set up by hand.
+const connectClients = [
+  { id: 'agent-cli', name: 'A coding agent', kind: 'agent', about: 'A coding agent, in the terminal.', how: 'Add this provider to its settings.', snippet: '{\n  "baseURL": "http://127.0.0.1:8765/v1",\n  "model": "local"\n}', start: 'agent', install: 'https://example.com/agent', writable: true, installed: true, state: 'off', outdated: false, needs_key: false, key_env: null, files: ['/home/me/.config/agent/settings.json'] },
+  { id: 'other-cli', name: 'Another agent', kind: 'agent', about: 'Another coding agent.', how: 'Add this provider to its config.', snippet: 'model = "local"', start: 'other', install: 'https://example.com/other', writable: true, installed: false, state: 'off', outdated: false, needs_key: false, key_env: null, files: ['/home/me/.other/config.toml'] },
+  { id: 'editor', name: 'An editor extension', kind: 'app', about: 'An extension in your editor.', how: 'Paste these settings in the extension.', snippet: 'endpoint = http://127.0.0.1:8765/v1\nmodel = local', start: '', install: '', writable: false, installed: null, state: 'off', outdated: false, needs_key: false, key_env: null, files: [] },
 ];
+const connectList = () => ({ local: true, home: true, key: false, model: 'model.gguf', network: false, clients: connectClients });
 
 const PARAMS = [
   { key: 'ctx-size', label: 'Context size', type: 'int', group: 'context', group_label: 'Context', group_help: 'How much text the model holds at once.', group_order: 1, level: 'basic', scope: 'session', help: 'Tokens the model holds at once. More takes memory from the expert cache.', flag: '--ctx-size', default: 4096, min: 256, max: 262144, unit: 'tokens', typical: { min: 4096, max: 32768 } },
@@ -590,8 +593,14 @@ async function handle(req: Req, res: Res, next: () => void) {
   }
   if (p === '/api/providers' && m === 'GET') return send(res, 200, providers);
   if (parts[0] === 'providers') return send(res, 200, {});
-  if (p === '/api/connect') return send(res, 200, connect);
-  if (parts[0] === 'connect') return send(res, 200, { file: '/home/me/.config/agent/settings.json', backup: '/home/me/.config/agent/settings.json.bak' });
+  if (p === '/api/connect') return send(res, 200, connectList());
+  if (parts[0] === 'connect') {
+    const c = connectClients.find((x) => x.id === parts[1]);
+    if (!c || !c.writable) return send(res, c ? 400 : 404, { error: 'not an agent Connect can set up' });
+    c.state = m === 'DELETE' ? 'off' : 'connected';
+    if (m === 'DELETE') return send(res, 200, { state: 'off', files: c.files, kept: [] });
+    return send(res, 200, { state: 'connected', files: c.files.map((f) => ({ path: f, backup: `${f}.bmoe-backup`, changed: true })), skipped: [] });
+  }
   if (p === '/api/backends') return send(res, 200, BACKENDS);
   // A pack install: progress over three seconds, then installed.
   if (p.startsWith('/api/backends/') && p.endsWith('/install') && m === 'POST') {
