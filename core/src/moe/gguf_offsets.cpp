@@ -124,6 +124,11 @@ void fill_model_info(const gguf_context * gctx, GgufModelInfo & out) {
             mix(gguf_get_arr_str(gctx, tokens, i));
         out.vocab_hash = h;
     }
+    out.split_count = meta_int(gctx, "split.count", 0);
+    if (out.split_count > 0) {
+        out.split_no = meta_int(gctx, "split.no", -1);
+        out.split_tensors = meta_int(gctx, "split.tensors.count", 0);
+    }
     out.ok = true;
 }
 

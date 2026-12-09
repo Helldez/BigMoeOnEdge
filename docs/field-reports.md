@@ -121,6 +121,20 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Hugging Face: every build of a repository is "incomplete", or "runs here without streaming" (#854)
+
+- **Seen on** 0.53.0, the phone app, `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`.
+- **How to recognise it.** Each model of the repository is listed as `2 shards · incomplete` with
+  Download off ("Shards are missing from the repository"), and checking one says "Runs here without
+  streaming", `plain mmap`, `cannot read gguf: .../tmp/inspect-1/...`.
+- **Cause.** Confirmed on the repository: its builds' second file is one table they all share, kept once
+  under another name (`ngram/...`) for the reader to link as the shard. The listing grouped shards by
+  name only.
+- **Fixed in** 0.53.1: the server reads the split keys of the repository's lone files and completes a
+  set with the one that declares itself its missing shard.
+- **Workaround.** Download the build and one table by hand, save the table as
+  `<build>-00002-of-00002.gguf` beside it, and open it from the models folder.
+
 ### Android, Snapdragon NPU: a 35B model freezes and reboots the phone at load (0.52.0; possibly #830)
 
 - **Seen on** 0.52.0, a 12 GB phone with a Snapdragon NPU, Qwen3.6-35B-A3B Q4_K_M streamed with `--auto`,

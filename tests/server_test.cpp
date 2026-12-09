@@ -2034,6 +2034,50 @@ static void hf_tests() {
     check(models[1].name == "Qwen3.6-35B-A3B-Q4_K_M.gguf" && models[1].quant == "Q4_K_M" && models[1].complete() &&
               models[1].bytes == 20419565568ull,
           "hf: a lone file is a complete model of one");
+    // A set whose missing shard is kept once under another name, which its header declares.
+    {
+        const json shared = json::parse(R"([
+          {"type":"file","path":"M-IQ3_XXS-00001-of-00002.gguf","size":1000},
+          {"type":"file","path":"M-IQ2_S-00001-of-00002.gguf","size":900},
+          {"type":"file","path":"ngram/M-ngram-BF16.gguf","size":400},
+          {"type":"file","path":"ngram/M-ngram-Q8_0.gguf","size":200},
+          {"type":"file","path":"mmproj-M-BF16.gguf","size":50}
+        ])");
+        std::vector<HfModel> ms;
+        check(parse_hf_tree(shared, ms, err) && ms.size() == 5, "hf: shared shard listing parses");
+        const std::vector<HfFile> cands = hf_stand_in_candidates(ms, 16);
+        check(cands.size() == 3, "hf: with a set missing a shard, every lone file is a candidate");
+        check(hf_stand_in_candidates(models, 16).size() == 3 &&
+                  hf_stand_in_candidates(std::vector<HfModel>{models[1]}, 16).empty(),
+              "hf: a listing with no incomplete set reads no header");
+        std::vector<HfSplitPart> parts;
+        for (const HfFile & f : cands)
+            if (f.path.rfind("ngram/", 0) == 0) parts.push_back({f, 1, 2}); // the projector declares no split
+        complete_split_sets(ms, parts, 8);
+        std::vector<std::string> names;
+        for (const HfModel & m : ms)
+            names.push_back(m.name);
+        check(ms.size() == 5 && std::find(names.begin(), names.end(), "ngram/M-ngram-BF16.gguf") == names.end(),
+              "hf: each set completed both ways, the stand-ins no longer listed as models");
+        const auto it = std::find_if(ms.begin(), ms.end(), [](const HfModel & m) {
+            return m.name == "M-IQ3_XXS-00001-of-00002.gguf+ngram/M-ngram-Q8_0.gguf";
+        });
+        check(it != ms.end() && it->complete() && it->bytes == 1200 && it->files.size() == 2 &&
+                  hf_file_name(it->files[1]) == "M-IQ3_XXS-00002-of-00002.gguf" && it->quant == "IQ3_XXS + Q8_0",
+              "hf: the stand-in is saved as the missing shard");
+        if (it != ms.end()) {
+            const CatalogEntry ce = hf_catalog_entry("https://huggingface.co", r, *it);
+            check(ce.title == "M-IQ3_XXS" && ce.files.size() == 2 &&
+                      ce.files[0].name == "M-IQ3_XXS-00001-of-00002.gguf" &&
+                      ce.files[1].name == "M-IQ3_XXS-00002-of-00002.gguf" &&
+                      ce.files[1].url.find("/ngram/M-ngram-Q8_0.gguf") != std::string::npos,
+                  "hf: its catalog entry downloads the stand-in under the shard's name");
+        }
+        std::vector<HfModel> other;
+        parse_hf_tree(shared, other, err);
+        complete_split_sets(other, {{cands[0], 2, 3}}, 8);
+        check(other.size() == 5 && !other[0].complete(), "hf: a part of another split shape completes nothing");
+    }
     std::vector<HfModel> none;
     check(!parse_hf_tree(json{{"error", "Repository not found"}}, none, err) && err == "Repository not found" &&
               none.empty(),

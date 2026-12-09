@@ -252,6 +252,89 @@ bool parse_hf_tree(const json & tree, std::vector<HfModel> & out, std::string & 
     return true;
 }
 
+std::string hf_file_name(const HfFile & f) {
+    return f.save_as.empty() ? base_name(f.path) : f.save_as;
+}
+
+std::vector<HfFile> hf_stand_in_candidates(const std::vector<HfModel> & models, size_t max) {
+    std::vector<HfFile> out;
+    const bool wanted = std::any_of(models.begin(), models.end(), [](const HfModel & m) { return !m.complete(); });
+    if (!wanted) return out;
+    for (const HfModel & m : models) {
+        if (out.size() >= max) break;
+        ShardName sh;
+        if (m.count == 1 && m.files.size() == 1 && !parse_shard_name(base_name(m.name), sh)) out.push_back(m.files[0]);
+    }
+    return out;
+}
+
+void complete_split_sets(std::vector<HfModel> & models, const std::vector<HfSplitPart> & parts, size_t max_ways) {
+    std::vector<HfModel> out;
+    std::vector<std::string> used;
+    for (const HfModel & m : models) {
+        ShardName first;
+        if (m.complete() || !parse_shard_name(base_name(m.name), first)) {
+            out.push_back(m);
+            continue;
+        }
+        // The set's files by index, and for each index it lacks, the parts that declare it.
+        std::map<int, HfFile> have;
+        for (const HfFile & f : m.files) {
+            ShardName sh;
+            if (parse_shard_name(base_name(f.path), sh)) have[sh.index] = f;
+        }
+        std::vector<std::pair<int, std::vector<const HfSplitPart *>>> missing;
+        bool completable = true;
+        for (int k = 1; k <= m.count && completable; ++k) {
+            if (have.count(k)) continue;
+            std::vector<const HfSplitPart *> by;
+            for (const HfSplitPart & p : parts)
+                if (p.split_count == m.count && p.split_no == k - 1) by.push_back(&p);
+            completable = !by.empty();
+            missing.push_back({k, by});
+        }
+        if (!completable || missing.empty()) {
+            out.push_back(m);
+            continue;
+        }
+        // Every way of completing it, in the parts' order, as an odometer over the missing shards.
+        std::vector<size_t> pick(missing.size(), 0);
+        for (size_t ways = 0; ways < max_ways; ++ways) {
+            HfModel v = m;
+            std::map<int, HfFile> files = have;
+            for (size_t i = 0; i < missing.size(); ++i) {
+                const HfSplitPart & p = *missing[i].second[pick[i]];
+                HfFile f = p.file;
+                f.save_as = shard_file_name(first.stem, missing[i].first, m.count);
+                files[missing[i].first] = f;
+                v.name += "+" + p.file.path;
+                const std::string q = quant_from_name(p.file.path);
+                if (!q.empty() && q != v.quant) v.quant += (v.quant.empty() ? "" : " + ") + q;
+                used.push_back(p.file.path);
+            }
+            v.files.clear();
+            v.bytes = 0;
+            for (auto & kv : files) {
+                v.files.push_back(kv.second);
+                v.bytes += kv.second.bytes;
+            }
+            out.push_back(std::move(v));
+            size_t i = 0;
+            while (i < pick.size() && ++pick[i] == missing[i].second.size())
+                pick[i++] = 0;
+            if (i == pick.size()) break;
+        }
+    }
+    // A part that completed a set is a shard of it, not a model of its own.
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [&](const HfModel & m) {
+                                 return m.count == 1 && m.files.size() == 1 &&
+                                        std::find(used.begin(), used.end(), m.files[0].path) != used.end();
+                             }),
+              out.end());
+    models = std::move(out);
+}
+
 namespace {
 
 // RFC 3986: the unreserved characters as they are, every other byte as %XX.
@@ -323,7 +406,7 @@ bool is_hf_catalog_id(const std::string & id) {
 CatalogEntry hf_catalog_entry(const std::string & endpoint, const HfRef & ref, const HfModel & model) {
     CatalogEntry e;
     e.id = "hf:" + ref.repo + "/" + model.name;
-    std::string title = base_name(model.name);
+    std::string title = base_name(model.files.empty() ? model.name : model.files.front().path);
     ShardName sh;
     if (parse_shard_name(title, sh))
         title = sh.stem;
@@ -333,7 +416,7 @@ CatalogEntry hf_catalog_entry(const std::string & endpoint, const HfRef & ref, c
     e.quant = model.quant;
     e.blurb = "From Hugging Face: " + ref.repo + (ref.revision == "main" ? "" : " at " + ref.revision);
     for (const HfFile & f : model.files)
-        e.files.push_back({base_name(f.path), hf_resolve_url(endpoint, ref, f.path), f.bytes, f.sha256});
+        e.files.push_back({hf_file_name(f), hf_resolve_url(endpoint, ref, f.path), f.bytes, f.sha256});
     return e;
 }
 
