@@ -4,6 +4,7 @@ import { failed, request } from './api';
 import {
   isBackends,
   isConnectClient,
+  isServing,
   isConversation,
   isConversationList,
   isConversationSummary,
@@ -16,6 +17,7 @@ import {
   isWorkspace,
   type Backends,
   type ConnectClient,
+  type Serving,
   type ConnectWritten,
   type Conversation,
   type ConversationSummary,
@@ -131,6 +133,7 @@ export const agentApi = {
   updateProvider: (id: string, p: ProviderDraft) => request<unknown>('PUT', `api/providers/${seg(id)}`, p),
   deleteProvider: (id: string) => request<unknown>('DELETE', `api/providers/${seg(id)}`),
 
+  serving: () => request<Serving>('GET', 'api/serving', undefined, isServing),
   connect: () => request<ConnectClient[]>('GET', 'api/connect', undefined, isListOf<ConnectClient>(isConnectClient)),
   writeConnect: (id: string) =>
     request<ConnectWritten>('POST', `api/connect/${seg(id)}`, undefined, (v): v is ConnectWritten => isObject(v) && typeof v.file === 'string'),

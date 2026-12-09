@@ -616,6 +616,7 @@ struct App {
             }
         }
         runs.begin(std::move(e));
+        store.note_loaded(requested.model_path);
     }
 
     // The network, for reading a repository (http_fetch.h), and where its bytes in flight go.
@@ -710,6 +711,11 @@ struct App {
             {"models_dir_at_launch", !opt.models_dir.empty()},
             {"launch_scan_dirs", launch_scans},
             {"chosen_scan_dirs", chosen_scans}};
+        // The models loaded here, newest first (paths as the listing spells them).
+        json recent = json::array();
+        for (const std::string & p : store.recent_models())
+            recent.push_back(fs::u8path(p).generic_u8string());
+        o["recent"] = recent;
         return o;
     }
 
@@ -1869,7 +1875,11 @@ void register_routes(httplib::Server & svr, App & app) {
         std::lock_guard<std::mutex> load(app.load_m);
         const std::string loaded = app.host.loaded_or_loading() ? app.host.model_path() : "";
         uint64_t freed = 0;
-        const ModelLibrary::DownloadRefusal r = app.lib.delete_model(req.matches[1].str(), loaded, freed);
+        // `dir`: a folder the person added (Models, "Where models are kept"), whose models are theirs
+        // to delete as well; a folder the launch named is the operator's and is not offered.
+        const std::string root = req.has_param("dir") ? req.get_param_value("dir") : "";
+        const ModelLibrary::DownloadRefusal r =
+            app.lib.delete_model(req.matches[1].str(), root, app.store.model_folders().scan_dirs, loaded, freed);
         if (r.status) return send_error(res, r.status, r.error, r.status == 409 ? "in_use" : "");
         send_json(res, json{{"ok", true}, {"freed", freed}});
         if (app.forget_missing_model()) app.publish_config();

@@ -151,8 +151,9 @@ other software, or other people, on that machine or on a network it was told to 
   held to https on every redirect, and the link becomes a catalog entry downloaded like the others.
 - Deleting a model (`DELETE /api/models/local/<name>`) is for a local client only, and takes the
   name the listing gives (`<folder>/<file>` or `<file>`), never a path: the server deletes the files
-  its own scan of the models directory groups under that name, a split set whole. Never a file in a
-  scan directory, never the model loaded or loading (`409`), never a file a running download is
+  its own scan of the models directory groups under that name, a split set whole. A folder the
+  person added on Models (`?dir=`, one of `chosen_scan_dirs`) is theirs to delete from too; never a
+  file in a folder the server was launched with (`--scan-dir`), never the model loaded or loading (`409`), never a file a running download is
   writing (`409`); a link is removed as the link, its target kept.
 - Some routes answer only a client whose connection comes from this machine, whatever `--host`
   and the key say: they install software, read the network on the person's behalf, or change
@@ -993,6 +994,13 @@ the loaded model's tokenizer (the count [`/tokenize`](#llama-server-compatibilit
 no model ready or on a provider route). A client of `/v1/chat/completions`, `/v1/messages`
 (`system`) or `/v1/responses` (`instructions`) sends its own, which reaches the model as written.
 
+<a id="serving"></a>**What this server serves.** `GET /api/serving` answers `{origin, base_url,
+key_required, model, apis}`: where the server answers, the OpenAI-style base URL (`<origin>/v1`),
+whether a client must send the API key, the model a request gets ("" with none loaded), and each
+protocol it speaks as `{id, label, path}` (OpenAI-compatible at `/v1`, Anthropic Messages at
+`/v1/messages`, [llama-server](#llama-server-compatibility) at `/completion`). A UI shows this
+instead of a list of its own; the clients set up for it are `GET /api/connect`.
+
 **Runs.** `POST /api/conversations/<id>/messages` (`text`, optional `images` and `think`) answers
 `202 {item}` as soon as the person's item is stored. `think` turns the model's reasoning on or off for
 this message; absent, the `think` parameter decides: off unless the person turned it on (the API
@@ -1090,6 +1098,7 @@ a UI shows "flash" from them without knowing whether the session overlaps.
   "scan_dirs": [],
   "folders": {"default_models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models", "chosen_models_dir": "",
               "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": []},
+  "recent": ["C:/Users/me/AppData/Local/BigMoeOnEdge/models/Qwen3-30B-A3B-Q4_K_M.gguf"],
   "local": [{"name": "Qwen3-30B-A3B-Q4_K_M.gguf", "path": "...", "dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
              "folder": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
              "role": "model", "streamable": true, "complete": true}],
@@ -1101,6 +1110,9 @@ a UI shows "flash" from them without knowing whether the session overlaps.
                "note": ""}]
 }
 ```
+
+`recent` is the models loaded here, newest first, at most six, by path (kept in `settings.json`, one
+small write a load): what a folded list shows first.
 
 `local` lists every gguf in the models directory, then in each directory given with `--scan-dir
 PATH` (repeatable; `scan_dirs` lists them), in that order: a split set once, by its first shard, with
@@ -1281,14 +1293,16 @@ first).
 
 ### `DELETE /api/models/local/<name>`
 
-Deletes a model from the models directory, named as `GET /api/models` lists it: `<folder>/<name>`
+Deletes a model from the models directory, or with `?dir=<folder>` from a folder the person added
+(one of `folders.chosen_scan_dirs`, matched as the same folder, never used as spelled), named as `GET /api/models` lists it: `<folder>/<name>`
 for one in a folder directly inside the directory, `<name>` otherwise, with `name` the first file
 (shard 1 of a split set). Every file the scan groups under it goes, and the folder with them once it
 is empty: `{"ok": true, "freed": <bytes>}`. A symbolic link is removed as the link. A set goes
 whole or not at all: every file is first renamed aside, and one that cannot be (a file held open on
 Windows) puts the others back, deletes nothing and answers `500` naming it. `400` for a name
-that is not one (a separator, `..`, a drive), `404` when the models directory has no such model (a
-scan directory's models are loaded in place and never deleted here), `409` with `code: "in_use"`
+that is not one (a separator, `..`, a drive), `403` for a `dir` that is not a folder the person
+added (a folder the launch named, `--scan-dir`, is the operator's and is never deleted from),
+`404` when the folder has no such model, `409` with `code: "in_use"`
 while it is loaded or loading (unload it first) or while a running download writes one of its
 files, `403` with `code: "local_only"` from a client whose connection is not loopback. When the
 deleted model was the saved `model` setting, that setting is forgotten too and a `config` event says

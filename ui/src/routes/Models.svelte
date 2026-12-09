@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import HuggingFace from '../components/models/HuggingFace.svelte';
   import ModelAdvisor from '../components/advisor/ModelAdvisor.svelte';
+  import AddFolder from '../components/models/AddFolder.svelte';
   import ModelFolders from '../components/models/ModelFolders.svelte';
   import UrlImport from '../components/models/UrlImport.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
@@ -9,7 +10,7 @@
   import StreamingBadge from '../components/StreamingBadge.svelte';
   import { api, isStopped } from '../lib/api';
   import { formatBytes, resumeLabel } from '../lib/format';
-  import { libraryRows, type LibraryRow, type RowState } from '../lib/library';
+  import { deleteTarget, foldedRows, libraryRows, type LibraryRow, type RowState } from '../lib/library';
   import { router } from '../stores/router.svelte';
   import { href } from '../lib/route';
   import { roleLabel, splitByRole } from '../lib/roles';
@@ -31,6 +32,11 @@
   let localGroups = $derived(splitByRole(data?.local ?? []));
   let rows = $derived(data ? libraryRows(data, localGroups.models, server.downloads, loadedPath) : []);
   let yours = $derived(rows.filter((r) => !r.suggested));
+  // A long list of the person's own models folds to the ones in use lately (foldedRows): opened
+  // on asking, and kept as the person left it while the page is open.
+  let showAll = $state(false);
+  let folded = $derived(foldedRows(yours, data?.recent ?? []));
+  let shownYours = $derived(showAll || !folded ? yours : folded);
   let suggested = $derived(rows.filter((r) => r.suggested));
   // Nothing here and nothing coming: the screen is the three steps to a first model.
   let empty = $derived(!!data && yours.length === 0 && localGroups.companions.length === 0);
@@ -151,7 +157,7 @@
     }
     confirming = '';
     act(`del:${row.key}`, async () => {
-      await api.deleteModel(name);
+      await api.deleteModel(name, row.deleteDir);
       if (row.entry) server.forgetDownload(row.entry.id);
       await refresh();
     });
@@ -198,15 +204,11 @@
   };
   import { t, tp } from '../lib/text';
 
-  // "Already have models?": the folders section opened on adding one, from the first-model card or
-  // a link (`#/models/add-folder`, the first-run setup's).
-  let whereOpen = $state(false);
-  let whereEl: HTMLDetailsElement | undefined = $state();
-  let addNow = $state(0);
+  // "Already have models?": a dialog where the person asked, from the page's head, the first-model
+  // card, the folders below, or a link (`#/models/add-folder`, the first-run setup's).
+  let folderOpen = $state(false);
   function addFolder() {
-    whereOpen = true;
-    addNow++;
-    queueMicrotask(() => whereEl?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    folderOpen = true;
   }
   // The catalog row the panel beside the table speaks of: the one picked, else the loaded one.
   let pickedId = $state('');
@@ -369,6 +371,47 @@
 
 {#if data}
   {#if !empty}
+    <!-- The files on this computer. -->
+    <section class="block" aria-labelledby="yours-title">
+    <h2 id="yours-title">{t('models.yours')}{#if folded && !showAll}<span class="muted sub">{t('models.yours.recent')}</span>{/if}</h2>
+    <ul class="rows" aria-label={t('models.yours')}>
+      {#each shownYours as r (r.key)}{@render row(r)}{/each}
+    </ul>
+    {#if folded}
+      <button type="button" class="link fold" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>
+        {showAll ? t('models.yours.fewer') : tp('models.yours.all', yours.length)}
+      </button>
+    {/if}
+    {#if localGroups.companions.length}
+      <details class="companions">
+        <summary class="muted">{tp('models.companions', localGroups.companions.length)}</summary>
+        <ul>
+          {#each localGroups.companions as m (m.path)}
+            {@const del = deleteTarget(m, data)}
+            <li>
+              <span class="name">{m.name}</span>
+              <span class="badge">{roleLabel(m.role ?? '')}</span>
+              <span class="muted">{formatBytes(m.bytes)}{m.arch ? `, ${m.arch}` : ''}{m.folder ? `, ${t('models.in')} ${m.folder}` : ''}</span>
+              {#if del}
+                <button type="button" class="danger small" disabled={pending[`del:${m.path}`]} onclick={() => deleteModel({ key: m.path, title: m.name, local: m, entry: null, state: 'on_disk', suggested: false, deleteName: del.name, deleteDir: del.dir })}>
+                  {confirming === m.path ? t('action.delete') : t('models.deleteAsk')}<span class="visually-hidden"> {m.name}</span>
+                </button>
+                {#if confirming === m.path}<button type="button" class="small" onclick={() => (confirming = '')}>{t('action.keep')}</button>{/if}
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
+    {#if suggested.length}
+      <h3 class="suggested-title">{t('models.suggested')}</h3>
+      <ul class="rows" aria-label={t('models.suggested.label')}>
+        {#each suggested as r (r.key)}{@render row(r)}{/each}
+      </ul>
+    {/if}
+    </section>
+  {/if}
+  {#if !empty}
     <!-- Any model on the site, first on the page: the list below is what this computer is offered,
          never all there is. -->
     <section class="block search" aria-labelledby="another-title">
@@ -423,48 +466,13 @@
         <UrlImport onAdded={added} />
       </details>
     </section>
-  {:else}
-    <!-- The files on this computer. -->
-    <section class="block" aria-labelledby="yours-title">
-    <h2 id="yours-title">{t('models.yours')}</h2>
-    <ul class="rows" aria-label={t('models.yours')}>
-      {#each yours as r (r.key)}{@render row(r)}{/each}
-    </ul>
-    {#if localGroups.companions.length}
-      <details class="companions">
-        <summary class="muted">{tp('models.companions', localGroups.companions.length)}</summary>
-        <ul>
-          {#each localGroups.companions as m (m.path)}
-            {@const name = m.dir === data.models_dir ? (m.folder ? `${m.folder}/${m.name}` : m.name) : ''}
-            <li>
-              <span class="name">{m.name}</span>
-              <span class="badge">{roleLabel(m.role ?? '')}</span>
-              <span class="muted">{formatBytes(m.bytes)}{m.arch ? `, ${m.arch}` : ''}{m.folder ? `, ${t('models.in')} ${m.folder}` : ''}</span>
-              {#if name}
-                <button type="button" class="danger small" disabled={pending[`del:${m.path}`]} onclick={() => deleteModel({ key: m.path, title: m.name, local: m, entry: null, state: 'on_disk', suggested: false, deleteName: name })}>
-                  {confirming === m.path ? t('action.delete') : t('models.deleteAsk')}<span class="visually-hidden"> {m.name}</span>
-                </button>
-                {#if confirming === m.path}<button type="button" class="small" onclick={() => (confirming = '')}>{t('action.keep')}</button>{/if}
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </details>
-    {/if}
-    {#if suggested.length}
-      <h3 class="suggested-title">{t('models.suggested')}</h3>
-      <ul class="rows" aria-label={t('models.suggested.label')}>
-        {#each suggested as r (r.key)}{@render row(r)}{/each}
-      </ul>
-    {/if}
-    </section>
-
   {/if}
 
-  <details class="where" bind:open={whereOpen} bind:this={whereEl}>
+  <details class="where">
     <summary class="muted">{t('models.where')}</summary>
-    <ModelFolders {data} onChanged={(next) => (data = next)} {addNow} />
+    <ModelFolders {data} onChanged={(next) => (data = next)} onAdd={addFolder} />
   </details>
+  <AddFolder bind:open={folderOpen} {data} onChanged={(next) => (data = next)} />
 {:else if !error}
   <div class="skel" aria-hidden="true">{#each [0, 1, 2] as i (i)}<span class="skeleton"></span>{/each}</div>
 {/if}
@@ -627,5 +635,13 @@
   }
   .where {
     margin-top: var(--s6);
+  }
+  .fold {
+    margin-top: var(--s2);
+  }
+  .sub {
+    margin-left: var(--s2);
+    font-weight: 400;
+    font-size: 0.875rem;
   }
 </style>

@@ -21,6 +21,12 @@ struct ConnectFacts {
 // `catalog` is the parsed clients.json; an entry missing its id, name or snippet is left out.
 json connect_list(const json & catalog, const ConnectFacts & facts);
 
+// What this server serves to other apps, for a screen that says so (GET /api/serving): where it
+// answers (`base_url`, the OpenAI-style `/v1` under the origin), whether a key is asked, the model a
+// request gets, and each protocol it speaks as {id, label, path}. The protocols are this server's
+// own routes, said here once beside the clients that use them.
+json serving_facts(const ConnectFacts & facts);
+
 // The catalog's coding agents a conversation may use over the Agent Client Protocol: the entries
 // with an `acp` whose command is a non-empty list of strings, as {id, name, acp: {command, needs}}
 // (`needs` defaults to the command's program).

@@ -617,6 +617,8 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         f.home = d.home;
         return f;
     };
+    svr.Get("/api/serving",
+            [facts](const httplib::Request &, httplib::Response & res) { send_json(res, serving_facts(facts())); });
     svr.Get("/api/connect", [&d, facts](const httplib::Request &, httplib::Response & res) {
         send_json(res, connect_list(d.clients, facts()));
     });

@@ -205,6 +205,9 @@ public struct PlanResult: Equatable, Sendable {
         public let storageMibs: Double
         public let memoryPicture: Picture?
         public let storagePicture: Picture?
+        /// What a model may hold of the memory now (`holdable`), and the server's sentence about it.
+        public var holdable: Int64 = 0
+        public var text: String = ""
     }
 
     public let available: Bool
@@ -243,6 +246,8 @@ public struct PlanResult: Equatable, Sendable {
     public let host: Host?
     /// The model file's size (`model_facts.file_bytes`), 0 when the plan does not say.
     public let modelFileBytes: Int64
+    /// The model in words (`model_facts.size_text`): parameters, how many a token uses, bits each.
+    public let modelSizeText: String
 
     public init(_ j: JSON) {
         available = j["available"].bool(or: false)
@@ -294,8 +299,10 @@ public struct PlanResult: Equatable, Sendable {
         let h = j["host"]
         host = h.object == nil ? nil
             : Host(memoryTotal: h["memory_total"].int64(or: 0), storageMibs: h["storage_mibs"].double(or: 0),
-                   memoryPicture: Picture(h["memory_picture"]), storagePicture: Picture(h["storage_picture"]))
+                   memoryPicture: Picture(h["memory_picture"]), storagePicture: Picture(h["storage_picture"]),
+                   holdable: h["holdable"].int64(or: 0), text: h["text"].string(or: ""))
         modelFileBytes = j["model_facts"]["file_bytes"].int64(or: 0)
+        modelSizeText = j["model_facts"]["size_text"].string(or: "")
     }
 
     /// The command line that reproduces the plan, for a bug report.

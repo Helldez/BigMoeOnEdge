@@ -94,6 +94,27 @@ std::string fill_template(const std::string & text, const ConnectFacts & f, bool
     return s;
 }
 
+json serving_facts(const ConnectFacts & facts) {
+    // The protocols the routes of http_server.cpp answer (docs/server-api.md): OpenAI's chat and
+    // responses, Anthropic's messages, and llama-server's own endpoints, each at its path.
+    struct Served {
+        const char *id, *label, *path;
+    };
+    static constexpr Served k_served[] = {
+        {"openai", "OpenAI-compatible", "/v1"},
+        {"anthropic", "Anthropic Messages", "/v1/messages"},
+        {"llama-server", "llama-server", "/completion"},
+    };
+    json apis = json::array();
+    for (const Served & s : k_served)
+        apis.push_back({{"id", s.id}, {"label", s.label}, {"path", s.path}});
+    return json{{"origin", facts.origin},
+                {"base_url", facts.origin + "/v1"},
+                {"key_required", facts.has_key},
+                {"model", facts.model},
+                {"apis", apis}};
+}
+
 json connect_list(const json & catalog, const ConnectFacts & facts) {
     json out = json::array();
     if (!catalog.is_object() || !catalog.contains("clients") || !catalog["clients"].is_array()) return out;

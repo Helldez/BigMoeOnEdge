@@ -4,7 +4,7 @@ Every UI of this project (the web UI the desktop app and the server show, the An
 app) is a client of the same `bmoe-server` API ([server-api.md](server-api.md), the agent's routes in
 [agent.md](agent.md)) and shows the same screens: conversations, Machine (the plan), Models and Settings (with
 Metrics inside it), and a first-run setup; the desktop's conversations are the agent's, with Skills, Tasks and
-Connect apps beside them, and the phone apps are chat apps
+Server & apps beside them, and the phone apps are chat apps
 ([below](#the-phone-apps-chat-not-the-agent)). This page says what each screen shows, what a
 person can do on it, and what every state means, so the three toolkits render
 the same thing their own way. It describes behaviour, not pixels: a phone puts the navigation in a
@@ -27,7 +27,7 @@ dictionary lacks fails its tests.
 
 - **The sidebar** (on a phone, a drawer behind a menu button in the top bar): the mark and the name;
   New conversation, the column's one filled button; a search over conversation titles; the way to
-  every other screen, one column, the machine first: Machine, Models, Skills, Tasks, Connect apps,
+  every other screen, one column, the machine first: Machine, Models, Skills, Tasks, Server & apps,
   Settings; the conversations the server holds, each
   workspace's together under its folder name, then the plain chats by date (today, yesterday, the
   previous 7 and 30 days, older), each row with its title, when it was last updated, and its state
@@ -272,9 +272,16 @@ and processor threads in one line over them and no graphics step: they carry the
 ## Models
 
 What it is: which model to run on this machine, what is on the device, and how to get another.
-Under the title, one button, Add a folder, and one line on what the screen holds. Then, top to
-bottom: the search of any model on Hugging Face (first, so the list below never reads as all there
-is), the models for this computer, your models, and where models live.
+Under the title, one button, Add a folder of models, and one line on what the screen holds. Then,
+top to bottom: your models, the search of any model on Hugging Face (so the list after it never
+reads as all there is), the models for this computer, and where models live.
+
+- **Add a folder of models** opens a dialog in place: what a folder does (its models are listed and
+  loaded where they are; nothing is copied or written there), the folder (the system's picker in
+  the desktop app, a path typed in a browser), and then how many models the server found in it, or
+  that it found none and the folder stays listed. The same dialog answers "Already have models?"
+  on the first-model card, Add a folder under Where models live, and the link
+  `#/models/add-folder`.
 
 - **For this computer: the models, set against this machine**, first after the search. The
   Android and iOS apps show it as "For this phone" with only what a phone needs: the same rows in
@@ -325,7 +332,10 @@ is), the models for this computer, your models, and where models live.
   server's sentence for it, its size in words (`model.size_text`), what the estimate covers, the
   catalog's line on it; and a note that more parameters and more bits each usually mean better
   answers, a rule of thumb, not a score.
-- **Your models: one sheet.** What the server lists (`GET /api/models`): the models on the device
+- **Your models: one sheet, first.** A list longer than five folds to five rows: the loaded model
+  and any still arriving or incomplete, never folded away, then the ones loaded lately, newest first
+  (`recent`), then the list from the top; "Loaded lately" beside the title says so, and Show all
+  opens the rest for as long as the screen is open. What the server lists (`GET /api/models`): the models on the device
   (`local`) and the catalog's entries, merged by file, so a model the catalog downloaded is one row,
   not a file row and a catalog row. The rows sit on one sheet, a hairline between them. A row shows
   the name, its quantisation, its state, how it runs (streams from disk, or runs mapped where this
@@ -378,7 +388,9 @@ is), the models for this computer, your models, and where models live.
   split set), which the server makes a catalog entry downloaded like the others
   (`POST /api/models/url`); on the phone, also a file picked from the device and imported.
 - **Where models live**, folded at the foot: the models directory and the scan directories listed,
-  and adding a folder.
+  and Add a folder, which opens the dialog above. Delete is offered for a model in the models
+  directory and in a folder the person added; a folder the server was launched with is the
+  operator's and its models are never deleted from here.
 - **Loading.** A load started here ends in the conversation once the model is ready (not after a
   failure); while it runs the screen shows the measuring stages, and the one banner over every
   screen says what is happening and for how many seconds. A model loaded from outside the listed
@@ -448,7 +460,8 @@ server beside a code a UI colours by.
   [server-api.md](server-api.md#get-apiplan)). The parts and their flows lie on the cutting mat
   ([design.md](design.md#geometry)), the compute flows yellow over an ink casing, and the speed is
   the view's one readout.
-- **The plan in detail**, three tabs under the stage:
+- **Why this plan**, under the stage, always in view: the planner's reasoning in its order (below).
+- **The plan in detail**, two tabs under it:
   - **Choices.** The plan's decisions that are parameters, as table rows in the plan's order (those
     a settings form offers first, the deeper ones folded with their count), under the columns
     Decision, Value, Comes from: the setting's label with the decision's brief under it, its value in
@@ -467,14 +480,14 @@ server beside a code a UI colours by.
   - **Last runs.** The runs this server made (`GET /api/runs`), newest first, as a table: the model
     and when, Automatic or By hand with the settings the person changed, the speed expected and the
     speed measured, with the difference as a share.
-  - **Why this plan.** The planner's reasoning in its order: the memory this machine has free, of
-    its total, in the server's sentence (`host.text`); the model (`model_facts`: its file size and
-    what its parameters are); what follows from the two (`summary.sentence`, with the regime's
-    reason); and the speed, measured or expected, with `speed_check`. Under it, two bars on one
-    ruler: the machine's whole memory (what the system and other apps hold, each row the plan holds
-    in steps of the memory colour, what stays free) and the model's file (the part kept in memory
-    and the part left on storage, read as it writes), with a mark where the memory ends, so a model
-    larger than the memory reads as longer than it; a legend names and sizes every part.
+- **Why this plan**, what it holds: the memory this machine has free, of
+  its total, in the server's sentence (`host.text`); the model (`model_facts`: its file size and
+  what its parameters are); what follows from the two (`summary.sentence`, with the regime's
+  reason); and the speed, measured or expected, with `speed_check`. Under it, two bars on one
+  ruler: the machine's whole memory (what the system and other apps hold, each row the plan holds
+  in steps of the memory colour, what stays free) and the model's file (the part kept in memory
+  and the part left on storage, read as it writes), with a mark where the memory ends, so a model
+  larger than the memory reads as longer than it; a legend names and sizes every part.
 - **For developers**, folded: what was decided but no setting can hold, the command line, Copy
   diagnostic (the command and the planner's whole account, `explain`, on the clipboard for a bug
   report; the account is not shown, every line of it has a worded twin on the screen) and the link
@@ -521,7 +534,12 @@ server's, beside a code the app reads for a colour.
 - **Choices**: the decisions as rows, "Set by the plan" open on a sheet with hairlines between the
   rows, "Left as is" and "Notes" folded with their counts. A row shows the setting's label, where
   its value came from, and the value; a tap opens the brief, the full reason behind Why, and the way
-  to the setting in Settings. The phone apps have no priced editor: a change is made in Settings.
+  to the setting's own control, the row Settings draws for it from the parameter table, so a value
+  is changed in place and kept as the person's (a choice with no row in the table still leads to
+  Settings). The phone apps have no priced editor: a change applies at the next load as in Settings.
+- **Why this plan**, after the other devices: the free memory of the whole (`host.holdable`,
+  `host.text`), the model (its size and `model_facts.size_text`), and what follows (the plan's
+  sentence with the regime's brief), as a chain; the speed is the mat's foot, just above.
 - **The command**, folded, Copy diagnostic and the link to how the planner decides. With nothing
   loaded and no plan to show, the decisions the configuration carries from the last applied plan.
 
@@ -548,9 +566,13 @@ a line on what each mode means with nobody there to approve) and the model. The 
 back in words as it is set, and a schedule that cannot run says what is missing. Runs update the
 list live (`task` events).
 
-## Connect apps
+## Server & apps
 
-What it is: the coding agents and apps the server can serve, with the exact settings for this
+What it is: the engine as a server any app may use, said first, then the coding agents and apps on
+this computer the server can set up. The head (`GET /api/serving`): the base URL with Copy, the
+protocols it speaks as the server names them (OpenAI-compatible, Anthropic Messages,
+llama-server), the model a request gets and whether a key is asked; in the desktop app, Serve on
+the network itself, the same card as in Settings. Then the clients, with the exact settings for this
 server ([agent.md](agent.md#connecting-other-apps)). One card per client: how to connect it, the
 settings file when there is one, the snippet with Copy, and, where the server may write the file,
 Write settings, asked once, then the file written and the backup kept beside it.
@@ -684,7 +706,7 @@ a phone is not an agent; the agent is the desktop's. What that leaves out of the
 only that:
 
 - **No agent.** No workspaces, mode, model route or providers in the composer; no tool calls,
-  approvals or file preview in the transcript; no Skills, Tasks or Connect apps screens,
+  approvals or file preview in the transcript; no Skills, Tasks or Server & apps screens,
   and no notification of a run. The conversation list is by date, its rows marked while they are
   being answered or after an error.
 - **Messages as above.** The person's text with Copy and Edit and send again (on a long press),

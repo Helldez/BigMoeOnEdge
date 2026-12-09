@@ -11,11 +11,11 @@
   import type { ModelsResponse } from '../../lib/types';
   import { t } from '../../lib/text';
 
-  // `addNow`: bumped by the page to start adding a folder from elsewhere ("Already have models?").
-  let { data, onChanged, addNow = 0 }: { data: ModelsResponse; onChanged: (next: ModelsResponse) => void; addNow?: number } = $props();
+  // `onAdd`: adding a folder of models is the page's dialog (AddFolder), said in one place.
+  let { data, onChanged, onAdd }: { data: ModelsResponse; onChanged: (next: ModelsResponse) => void; onAdd: () => void } = $props();
 
   let folders = $derived(data.folders);
-  let typing = $state<'' | 'models' | 'scan'>('');
+  let typing = $state<'' | 'models'>('');
   let typed = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -34,36 +34,25 @@
     }
   }
 
-  async function choose(which: 'models' | 'scan') {
+  async function choose(which: 'models') {
     if (!isDesktop()) {
       typing = which;
       typed = '';
       return;
     }
     const path = await desktop.pickFolder();
-    if (path) await apply(which, path);
+    if (path) await save({ models_dir: path });
   }
 
-  function apply(which: 'models' | 'scan', path: string) {
-    if (which === 'models') return save({ models_dir: path });
-    return save({ scan_dirs: [...(folders?.chosen_scan_dirs ?? []), path] });
-  }
+
 
   function removeScan(path: string) {
     return save({ scan_dirs: (folders?.chosen_scan_dirs ?? []).filter((d) => d !== path) });
   }
 
-  let seenAdd = 0;
-  $effect(() => {
-    if (addNow > seenAdd) {
-      seenAdd = addNow;
-      choose('scan');
-    }
-  });
-
   function submitTyped(e: SubmitEvent) {
     e.preventDefault();
-    if (typing && typed.trim()) apply(typing, typed.trim());
+    if (typing && typed.trim()) save({ models_dir: typed.trim() });
   }
 </script>
 
@@ -99,7 +88,7 @@
         </li>
       {/each}
     </ul>
-    <button type="button" disabled={busy} onclick={() => choose('scan')}>{t('folders.add')}</button>
+    <button type="button" disabled={busy} onclick={onAdd}>{t('folders.add')}</button>
 
     {#if typing}
       <form class="row" onsubmit={submitTyped}>
@@ -107,11 +96,11 @@
         <input
           autofocus
           bind:value={typed}
-          placeholder={typing === 'models' ? t('folders.path.models') : t('folders.path.scan')}
-          aria-label={typing === 'models' ? t('folders.path.models') : t('folders.path.scan')}
+          placeholder={t('folders.path.models')}
+          aria-label={t('folders.path.models')}
           autocomplete="off"
         />
-        <button type="submit" class="primary" disabled={!typed.trim() || busy}>{typing === 'models' ? t('folders.use') : t('folders.addOne')}</button>
+        <button type="submit" class="primary" disabled={!typed.trim() || busy}>{t('folders.use')}</button>
         <button type="button" onclick={() => (typing = '')}>{t('action.cancel')}</button>
       </form>
     {/if}

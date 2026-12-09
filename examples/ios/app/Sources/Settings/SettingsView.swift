@@ -593,6 +593,12 @@ struct ShareSection: View {
                        detail: !on ? "Off" : starting ? "On, starting" : urls.first.map { "On, \($0)" } ?? "On, not on a network",
                        detailColor: on && urls.isEmpty && !starting ? Palette.warn : Palette.muted,
                        open: $open)
+            // Said while folded too: that this phone is a server other devices and apps may use is
+            // the card's point, not a detail behind it.
+            if !open {
+                Text("Your computer and other devices can use this phone's model, as an OpenAI-compatible server.")
+                    .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
             if open {
                 Toggle(isOn: Binding(get: { preferences.shareOnNetwork }, set: {
                     preferences.shareOnNetwork = $0

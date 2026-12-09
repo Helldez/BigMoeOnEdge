@@ -165,8 +165,12 @@ export const api = {
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),
   /** Delete a model from the models folder, named as the listing names it (`folder/name`), never a path. */
-  deleteModel: (name: string) =>
-    request<unknown>('DELETE', `api/models/local/${name.split('/').map(encodeURIComponent).join('/')}`),
+  /** `dir`: "" for the models folder, else the added folder the name is in (`deleteTarget`). */
+  deleteModel: (name: string, dir = '') =>
+    request<unknown>(
+      'DELETE',
+      `api/models/local/${name.split('/').map(encodeURIComponent).join('/')}${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`,
+    ),
   /** The plan in force, or the last one held (`cached`, never a measurement); `measure` runs the
    *  planner's probes again instead. */
   plan: (mode: 'cached' | 'measure' = 'cached') =>

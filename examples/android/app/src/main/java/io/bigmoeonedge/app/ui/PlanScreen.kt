@@ -42,6 +42,8 @@ import io.bigmoeonedge.app.engine.PlanDevice
 import io.bigmoeonedge.app.engine.PlanPool
 import io.bigmoeonedge.app.engine.PlanProgress
 import io.bigmoeonedge.app.engine.PlanPicture
+import io.bigmoeonedge.app.engine.ConfigState
+import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.PlanResult
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -93,6 +95,17 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
 
     val cfg = engine.config
     val plan = engine.plan
+    // A choice is changed where it is read, with the row Settings draws for it (from the parameter
+    // table): no trip to Settings for one value.
+    val editor = remember(engine.params, cfg) {
+        val params = engine.params
+        if (params == null || cfg == null) null
+        else DecisionEditor(
+            params, cfg,
+            set = { k, v -> scope.launch { Engine.setConfig(mapOf(k to v)).onFailure { snackbar.showSnackbar(it.message ?: "not saved") } } },
+            reset = { k -> scope.launch { Engine.setConfig(emptyMap(), listOf(k)).onFailure { snackbar.showSnackbar(it.message ?: "not reset") } } },
+        )
+    }
     val busy = engine.measuring
     val planner = engine.info?.plannerAvailable ?: true
     // A plan is for the model a load opens: chosen on Models, which the table marks as a read-only group.
@@ -181,6 +194,7 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                     onMeasure = { measure() },
                     reloadNeeded = engine.ready && cfg?.reloadRequired == true,
                     onOpenSetting = onOpenSetting,
+                    editor = editor,
                     onCopied = { scope.launch { snackbar.showSnackbar("Copied: the command and the planner's account") } },
                 )
             }
@@ -190,7 +204,7 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
             if (engine.info?.model == null && carried.isNotEmpty() && (p == null || p.none || p.error.isNotEmpty() || !p.available)) {
                 Text("Decisions from the last applied plan", style = MaterialTheme.typography.titleMedium)
                 Hint("What the settings carry now; Measure shows the plan in full.")
-                Decisions(carried, onOpenSetting)
+                Decisions(carried, onOpenSetting, editor)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -233,6 +247,7 @@ private fun PlanBody(
     onMeasure: () -> Unit,
     reloadNeeded: Boolean,
     onOpenSetting: (String) -> Unit,
+    editor: DecisionEditor?,
     onCopied: () -> Unit,
 ) {
     if (p.warning.isNotEmpty()) Text(p.warning, fontSize = 13.sp, color = MaterialTheme.colorScheme.tertiary)
@@ -275,6 +290,7 @@ private fun PlanBody(
     // devices that compute, the speed. The devices the run leaves out fold below it.
     MachineMat(p, f)
     OtherDevices(p.devices.filter { it.status != "used" })
+    WhyThisPlan(p)
 
     HitsLine(f)
     if (p.notApplicable.isNotEmpty()) {
@@ -282,7 +298,8 @@ private fun PlanBody(
     }
 
     Text("Choices", style = MaterialTheme.typography.titleMedium)
-    Decisions(p.decisions, onOpenSetting)
+    Hint("Tap a choice to change it here. Values you set are kept over the plan's.")
+    Decisions(p.decisions, onOpenSetting, editor)
 
     if (p.args.isNotEmpty()) Folded("Command") {
         SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = MonoFont, fontSize = 11.sp) }
@@ -670,23 +687,60 @@ private fun MemoryRows(pool: PlanPool) {
 }
 
 /** The three groups: the settings the plan decided, open; the ones it left and the notes, folded. */
+/** What a choice needs to be changed in place: the table's rows, the configuration, and the two writes. */
+private class DecisionEditor(
+    val params: List<ParamSpec>,
+    val cfg: ConfigState,
+    val set: (key: String, value: Any?) -> Unit,
+    val reset: (key: String) -> Unit,
+)
+
+/**
+ * Why the plan is what it is, in the order the planner reasons (the web UI's "Why this plan"): the
+ * memory free, the model against it, and what follows. Each line is the server's own words; the
+ * speed that comes of it is the mat's last part, just above.
+ */
 @Composable
-private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit) {
+private fun WhyThisPlan(p: PlanResult) {
+    val host = p.host
+    val regime = p.decisions.firstOrNull { it.knob == "regime" }
+    Tile {
+        GroupTitle("Why this plan", null)
+        if (host != null && host.memoryTotal > 0) {
+            WhyStep("Free memory", "${bytesLabel(host.holdable)} of ${bytesLabel(host.memoryTotal)}", host.text)
+        }
+        if (p.modelFileBytes > 0) WhyStep("The model", bytesLabel(p.modelFileBytes), p.modelSizeText)
+        WhyStep("So", p.sentence.ifEmpty { p.regime }, regime?.brief.orEmpty(), last = true)
+    }
+}
+
+@Composable
+private fun WhyStep(title: String, figure: String, text: String, last: Boolean = false) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(figure, style = if (last) MaterialTheme.typography.bodyLarge else FigureStyle, fontWeight = FontWeight.SemiBold)
+        if (text.isNotEmpty()) Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (!last) Text("↓", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit, editor: DecisionEditor?) {
     val by = all.groupBy { it.group.ifEmpty { "set" } }
     by["set"]?.let { rows ->
         Tile {
             GroupTitle("Set by the plan", rows.size)
             rows.forEachIndexed { i, d ->
                 if (i > 0) HorizontalDivider(color = tokens.line)
-                DecisionRow(d, onOpenSetting)
+                DecisionRow(d, onOpenSetting, editor)
             }
         }
     }
     by["kept"]?.let { rows ->
-        Folded("Left as is", "Settings the plan looked at and left as they were.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
+        Folded("Left as is", "Settings the plan looked at and left as they were.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting, editor) } }
     }
     by["notes"]?.let { rows ->
-        Folded("Notes", "What the plan measured and weighed. None of these is a setting.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
+        Folded("Notes", "What the plan measured and weighed. None of these is a setting.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting, null) } }
     }
 }
 
@@ -710,7 +764,7 @@ private fun Chevron(open: Boolean) {
 
 /** One choice: its label, where its value came from, the value; on a tap the brief, the full reason behind Why, and the setting. */
 @Composable
-private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit) {
+private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor: DecisionEditor?) {
     var open by remember { mutableStateOf(false) }
     var why by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -733,7 +787,15 @@ private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit) {
                     }
                     if (why) Text(d.reason, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (d.label.isNotEmpty() && d.group != "notes") {
+                // The row Settings draws for this knob, here: a choice changed where it is read. A knob
+                // the table has no editable row for still links to Settings.
+                val spec = editor?.params?.firstOrNull { it.key == d.knob && it.type != "path" && !it.groupReadOnly }
+                if (spec != null && d.group != "notes") {
+                    ParamRow(
+                        spec, editor.cfg, d, readOnly = false, landing = false,
+                        onSet = { editor.set(spec.key, it) }, onReset = { editor.reset(spec.key) },
+                    )
+                } else if (d.label.isNotEmpty() && d.group != "notes") {
                     Text("${d.label} in Settings", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onOpenSetting(d.knob) })
                 }
             }

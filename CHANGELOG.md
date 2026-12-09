@@ -138,8 +138,44 @@ Semantic Versioning.
   leaves out a model another one beats on speed, parameters and bits each at once, and Get adds the
   picked variant and downloads it; the Android and iOS apps ship the sources file beside the catalog.
 
+- **This computer is a server, said where apps are connected: `GET /api/serving`.** The sidebar's
+  Connect apps is now **Server & apps**, and the screen opens on what the engine serves: the base
+  URL to copy, the protocols it speaks (OpenAI-compatible, Anthropic Messages, llama-server), the
+  model a request gets and whether a key is asked, then, in the desktop app, Serve on the network
+  itself. The protocols are the server's to say ([server-api.md](docs/server-api.md#serving)), never
+  a list in a UI. The phones' Serve on the network card says what it is for while folded.
+- **A model in a folder you added can be deleted.** Delete reached only the models folder, so a
+  library kept in a folder of its own (another app's, an earlier download) showed no Delete at all.
+  `DELETE /api/models/local/<name>?dir=<folder>` now deletes from a folder the person added on
+  Models; a folder the server was launched with (`--scan-dir`) stays the operator's and is not
+  offered ([server-api.md](docs/server-api.md#models)).
+- **Your models first, and the ones you use at the top of them.** Models opens on the person's own
+  models, then the search and the advisor. A list longer than five folds to the models loaded
+  lately (the server keeps the last six it loaded, `recent` on `GET /api/models`), with the loaded
+  model and any download still arriving never folded away; Show all opens the rest.
+- **Add a folder of models, said where it is asked.** The button opened a panel at the foot of the
+  page, under a long list, with no word on what it does: it read as broken. It is now a dialog in
+  place that says what a folder does (listed and loaded where it is, nothing copied or written),
+  takes the folder (the system's picker in the desktop app, a path in a browser) and says how many
+  models it found there.
+- **The models list is checked from the start.** Each model's check (fit, verdict, the speed once the
+  machine is measured) starts in the background when the app opens, not when Models is first opened,
+  so a long list is priced by the time someone looks at it.
+- **Why this plan, in view.** On the web UI the chain from free memory to the model to the plan and
+  its speed sits under the machine, no longer behind a third tab. The Android and iOS Machine
+  screens show the same chain, each line the server's own words (`host.holdable`, `host.text`,
+  `model_facts.size_text`).
+- **A choice changed where it is read, on the phone.** On the Android and iOS Machine screens a
+  choice opened on a tap holds the same control Settings draws for it, from the parameter table, so
+  one value is changed without a trip to Settings; a choice the table has no row for still opens
+  Settings.
+
 ### Fixed
 
+- **The sidebar no longer lights up white under the pointer in the light scheme.** The sidebar is
+  night in both schemes, but its rows (the engine card, a conversation, a screen) took the page's
+  hover colour, a day colour in Mist: the row went near-white under its white words. The sidebar's
+  hover is now its own raised tone, and the engine card answers a press.
 - **Cancel and unload reach model loading and planning, not only generation (#746).** A load
   borrows a stop flag through llama.cpp's public progress callback, including native placement
   fallbacks and a separate MTP head. Opening also checks between its stages. Planning checks

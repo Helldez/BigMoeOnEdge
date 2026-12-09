@@ -28,8 +28,23 @@ export interface LibraryRow {
   /** The catalog's suggestion, nothing of it here and nothing started: listed after the others. */
   suggested: boolean;
   /** The listing's own name for the model (`folder/name`), for a delete; null when the server
-   *  would not delete it (a scan directory's model, loaded in place, or nothing on disk). */
+   *  would not delete it (a folder the launch named, or nothing on disk). */
   deleteName: string | null;
+  /** The folder the name is in, for the delete: "" for the models folder, else a folder the person
+   *  added. */
+  deleteDir: string;
+}
+
+/** Where a model on disk may be deleted from: the models folder, or a folder the person added
+ *  (never one the server was launched with). Null when neither. */
+export function deleteTarget(
+  m: LocalModel,
+  data: Pick<ModelsResponse, 'models_dir' | 'folders'>,
+): { name: string; dir: string } | null {
+  const name = m.folder ? `${m.folder}/${m.name}` : m.name;
+  if (m.dir === data.models_dir) return { name, dir: '' };
+  if (data.folders?.chosen_scan_dirs.includes(m.dir)) return { name, dir: m.dir };
+  return null;
 }
 
 /** A running download, as the events report it or, before the first event, as the listing does. */
@@ -70,7 +85,7 @@ export function sameModelOnDisk(entryFile: string, local: readonly LocalModel[])
 }
 
 export function libraryRows(
-  data: Pick<ModelsResponse, 'models_dir' | 'catalog'>,
+  data: Pick<ModelsResponse, 'models_dir' | 'catalog' | 'folders'>,
   local: readonly LocalModel[],
   downloads: Readonly<Record<string, DownloadEvent>>,
   loadedPath: string | null,
@@ -86,6 +101,7 @@ export function libraryRows(
     else if (entry && isDownloading(entry, dl)) state = 'downloading';
     else if (!m.complete) state = entry?.partial ? 'partial' : 'incomplete';
     else state = 'on_disk';
+    const del = deleteTarget(m, data);
     rows.push({
       key: m.path,
       title: entry?.title ?? m.name,
@@ -93,7 +109,8 @@ export function libraryRows(
       entry,
       state,
       suggested: false,
-      deleteName: m.dir === data.models_dir ? (m.folder ? `${m.folder}/${m.name}` : m.name) : null,
+      deleteName: del?.name ?? null,
+      deleteDir: del?.dir ?? '',
     });
   }
   const started: LibraryRow[] = [];
@@ -109,12 +126,38 @@ export function libraryRows(
       state,
       suggested: state === 'available' && !e.added,
       deleteName: null,
+      deleteDir: '',
     };
     // A suggestion this machine already has under another name is not offered again.
     if (row.suggested && sameModelOnDisk(e.file, local)) continue;
     (row.suggested ? suggested : started).push(row);
   }
   return [...rows, ...started, ...suggested];
+}
+
+/** How many of the person's models a folded list shows: past this many, the list folds. */
+export const FOLDED_ROWS = 5;
+
+/**
+ * The rows a long list of the person's own models folds to: the loaded one, any still arriving or
+ * incomplete (never hidden), then the ones loaded lately in the order `recent` gives (newest first),
+ * filled from the top of the list up to FOLDED_ROWS. Null when the list is short enough to show
+ * whole.
+ */
+export function foldedRows(rows: readonly LibraryRow[], recent: readonly string[]): LibraryRow[] | null {
+  if (rows.length <= FOLDED_ROWS) return null;
+  const busy = rows.filter((r) => r.state !== 'on_disk' && r.state !== 'available');
+  const rank = (r: LibraryRow) => {
+    const i = r.local ? recent.indexOf(r.local.path) : -1;
+    return i < 0 ? recent.length : i;
+  };
+  const rest = rows
+    .filter((r) => !busy.includes(r))
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i)
+    .map((x) => x.r);
+  const shown = [...busy, ...rest.slice(0, Math.max(0, FOLDED_ROWS - busy.length))];
+  return shown.length < rows.length ? shown : null;
 }
 
 export interface DownloadSummary {

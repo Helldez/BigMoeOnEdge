@@ -314,6 +314,18 @@ export const isWorkspace = (v: unknown): v is Workspace => isObject(v) && isStr(
 export const isSkill = (v: unknown): v is Skill => isObject(v) && isStr(v.name);
 export const isTask = (v: unknown): v is Task => isObject(v) && isStr(v.id) && isObject(v.schedule);
 export const isProvider = (v: unknown): v is Provider => isObject(v) && isStr(v.id) && Array.isArray(v.models);
+/** What the server serves to other apps (`GET /api/serving`): where, with a key or not, and how. */
+export interface Serving {
+  origin: string;
+  /** The OpenAI-style base URL, `<origin>/v1`. */
+  base_url: string;
+  key_required: boolean;
+  /** The loaded model's name, "" with none. */
+  model: string;
+  apis: { id: string; label: string; path: string }[];
+}
+export const isServing = (v: unknown): v is Serving => isObject(v) && isStr(v.base_url) && Array.isArray(v.apis);
+
 export const isConnectClient = (v: unknown): v is ConnectClient => isObject(v) && isStr(v.id) && isStr(v.snippet);
 export const isBackends = (v: unknown): v is Backends => isObject(v) && Array.isArray(v.packs);
 export const isUpdateInfo = (v: unknown): v is UpdateInfo => isObject(v) && typeof v.available === 'boolean';

@@ -98,7 +98,9 @@
     setTimeout(() => (diag = diag === 'ok' ? 'idle' : diag), 2000);
   }
   // The plan in detail, one view at a time: the choices to change, the runs it made, its reasons.
-  const TABS = ['choices', 'runs', 'why'] as const;
+  // Why the plan is what it is reads under the board, never behind a tab: the tabs are what a
+  // person does next with it.
+  const TABS = ['choices', 'runs'] as const;
   let tab = $state<(typeof TABS)[number]>('choices');
   function tabKey(e: KeyboardEvent) {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -214,6 +216,14 @@
 
     <DeviceBoard plan={avail} />
 
+    <section class="why" aria-labelledby="why-title">
+      <h2 id="why-title">{t('machine.tab.why')}</h2>
+      <MachineStory plan={avail} />
+      {#if avail.host}
+        <div class="card band"><MemoryBand plan={avail} /></div>
+      {/if}
+    </section>
+
     <div class="tabs" role="tablist" aria-label={t('machine.tabs')}>
       {#each TABS as k (k)}
         <button
@@ -235,12 +245,6 @@
     </div>
     <div class="panel" role="tabpanel" tabindex="0" id="mpanel-runs" aria-labelledby="mtab-runs" hidden={tab !== 'runs'}>
       <RecentRuns />
-    </div>
-    <div class="panel why" role="tabpanel" tabindex="0" id="mpanel-why" aria-labelledby="mtab-why" hidden={tab !== 'why'}>
-      <MachineStory plan={avail} />
-      {#if avail.host}
-        <div class="card band"><MemoryBand plan={avail} /></div>
-      {/if}
     </div>
 
     <details class="dev">
@@ -366,11 +370,15 @@
   .panel {
     padding-top: var(--s2);
   }
-  .panel.why {
+  .why {
     display: flex;
     flex-direction: column;
     gap: var(--s4);
-    padding-top: var(--s4);
+    margin-top: var(--s5);
+  }
+  .why h2 {
+    margin: 0;
+    font-size: 1.125rem;
   }
   /* A panel not shown stays mounted (an open change keeps its draft) but takes no room. */
   .panel[hidden] {

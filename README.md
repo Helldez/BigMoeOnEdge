@@ -195,7 +195,7 @@ env_key = "BMOE_API_KEY"   # export BMOE_API_KEY=local
 
 </details>
 
-Under **Connect apps**, the app writes the settings for opencode and Codex CLI and shows the ones for
+Under **Server & apps**, the app writes the settings for opencode and Codex CLI and shows the ones for
 Claude Code.
 
 **The agent.** The desktop app has its own agent: it works in a folder you choose, reads and edits
