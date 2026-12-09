@@ -24,6 +24,27 @@
 
 <table align="center">
 <tr>
+<td align="center" width="25%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/phone-dark.png">
+    <img src="docs/assets/screens/phone-light.png" width="190" alt="一部 12 GB Android 手机上运行 Qwen3.6-35B-A3B 的方案：专家以 4.2 GiB 缓存从闪存流式读取，Hexagon NPU 读取提示词，CPU 写出回答。">
+  </picture>
+</td>
+<td align="center" width="75%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="600" alt="一台 16 GB Apple-silicon 笔记本上运行 Qwen3.6-35B-A3B Q4_K_M 的 This machine 界面：专家以 6.5 GiB 缓存从闪存流式读取，提示词在 GPU 上处理，token 在 CPU 上生成。">
+  </picture>
+</td>
+</tr>
+<tr>
+<td align="center">12 GB Android 手机，Qwen3.6-35B-A3B</td>
+<td align="center">16 GB Apple-silicon 笔记本，Qwen3.6-35B-A3B</td>
+</tr>
+</table>
+
+<table align="center">
+<tr>
 <td align="center" width="50%" valign="middle">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
@@ -43,7 +64,7 @@
 </tr>
 </table>
 
-<p align="center"><sub>引擎为每台机器绘制的方案，显示在桌面应用中。设计预览，数字为示例；
+<p align="center"><sub>引擎为每台机器绘制的方案。笔记本是截图；手机和台式机是设计预览，数字为示例。
 实测速度见<a href="#性能">性能</a>。</sub></p>
 
 ## 功能
@@ -155,13 +176,6 @@ Oh My Pi、Cline、Hermes Agent 或 OpenClaw，并且不改动该智能体的默
 
 ## 规划器
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
-    <img src="docs/assets/screens/machine-light.png" width="820" alt="一台 16 GB Apple-silicon 笔记本上运行 Qwen3.6-35B-A3B Q4_K_M 的 This machine 界面：专家以 6.5 GiB 缓存从闪存流式读取，提示词在 GPU 上处理，token 在 CPU 上生成，以及内存的去向。">
-  </picture>
-</p>
-
 规划器读取模型的文件头并测量机器：内存、存储速度、每个 CPU、GPU 和 NPU。它决定每个权重放在哪里、哪个设备读取提示词、
 哪个设备写出回答，以及缓存大小和线程数；第一个回答会被测量，更快的设置保存下来供下次加载使用。
 其规则不指定任何设备或平台，因此同一份代码会为手机和台式机给出不同的方案，你自己设定的值会被保留
@@ -204,14 +218,7 @@ Oh My Pi、Cline、Hermes Agent 或 OpenClaw，并且不改动该智能体的默
 | **GB10 主机**（DGX Spark 级） | 128 GB 共享 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-在同一台机器、同一个文件上，本引擎在 Qwen3.6-35B-A3B 上领先：12 GB 显卡上 55 tok/s 对 Strata 的 41，
-24 GB 显卡上 154 对 Lucebox 的 123。Strata 在 Qwen4-35B-A3B 上领先（RTX 5090 上 297-328 对本引擎的 239-307，
-RTX 3060 上 78-87 对 55），在 Qwen3.8-Flash-Next 上也领先（12 GB 显卡上 45 对 23，GB10 主机上 46-50 对 37-40）。
-每次运行：
-[comparison.md](docs/comparison.md#same-machine-same-file) 和
-[bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)。
-
-方法：[benchmarks.md](docs/benchmarks.md)。如需添加你的机器，请运行 `scripts/bench-report.sh model.gguf`
+方法：[benchmarks.md](docs/benchmarks.md)；与其他引擎在同一台机器上的对比运行：[comparison.md](docs/comparison.md#same-machine-same-file)。如需添加你的机器，请运行 `scripts/bench-report.sh model.gguf`
 并提交一份[基准测试报告](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml)。
 
 ## 从源码构建

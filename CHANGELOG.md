@@ -210,9 +210,10 @@ Semantic Versioning.
 ### Documentation
 
 - **The README, shorter and in the new look.** The recordings of the old apps give way to the plan
-  the engine draws on two desktops (`docs/assets/screens/desktop-gpu-*.png`, `two-gpus-*.png`),
-  design previews with example figures until the new recordings; the planner keeps This machine as it
-  is on a 16 GB laptop, without the diagram, and the arcade picture is gone. The speed table is one
+  the engine draws on four machines: This machine as it is on a 16 GB laptop, and design previews with
+  example figures for a 12 GB phone and two desktops (`docs/assets/screens/phone-*.png`,
+  `desktop-gpu-*.png`, `two-gpus-*.png`) until the new recordings. The planner's diagram and the
+  arcade picture are gone, and the same-machine figures live in comparison.md alone. The speed table is one
   table by machine with the newest figure for each, no release named: the Qwen4-35B-A3B and Inkling 2
   Mini runs on rented cards from a GTX 1650 to an RTX 5090
   ([bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)), the 16 GB laptop's 14 tok/s on

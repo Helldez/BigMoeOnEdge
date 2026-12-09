@@ -25,6 +25,27 @@ Android, iOS, macOS, Windows y Linux, y está construido sobre llama.cpp.
 
 <table align="center">
 <tr>
+<td align="center" width="25%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/phone-dark.png">
+    <img src="docs/assets/screens/phone-light.png" width="190" alt="El plan en un teléfono Android de 12 GB con Qwen3.6-35B-A3B: los expertos llegan en streaming desde la flash con una caché de 4,2 GiB, la Hexagon NPU lee el prompt y la CPU escribe la respuesta.">
+  </picture>
+</td>
+<td align="center" width="75%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="600" alt="Pantalla Machine en un portátil Apple silicon de 16 GB con Qwen3.6-35B-A3B Q4_K_M: los expertos llegan en streaming desde la flash con una caché de 6,5 GiB, el prompt en la GPU y los tokens en la CPU.">
+  </picture>
+</td>
+</tr>
+<tr>
+<td align="center">Teléfono Android de 12 GB, Qwen3.6-35B-A3B</td>
+<td align="center">Portátil Apple silicon de 16 GB, Qwen3.6-35B-A3B</td>
+</tr>
+</table>
+
+<table align="center">
+<tr>
 <td align="center" width="50%" valign="middle">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
@@ -44,8 +65,8 @@ Android, iOS, macOS, Windows y Linux, y está construido sobre llama.cpp.
 </tr>
 </table>
 
-<p align="center"><sub>El plan que el motor traza para cada máquina, en la app de escritorio. Vistas de diseño con cifras de ejemplo;
-las velocidades medidas están en <a href="#rendimiento">Rendimiento</a>.</sub></p>
+<p align="center"><sub>El plan que el motor traza para cada máquina. El portátil es una captura; el teléfono y los equipos de escritorio son
+vistas de diseño con cifras de ejemplo. Las velocidades medidas están en <a href="#rendimiento">Rendimiento</a>.</sub></p>
 
 ## Qué hace
 
@@ -162,13 +183,6 @@ tokenizadores y plantillas de chat funcionan sin cambios, y qué tensores son ex
 
 ## El planificador
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
-    <img src="docs/assets/screens/machine-light.png" width="820" alt="Pantalla Machine en un portátil Apple silicon de 16 GB con Qwen3.6-35B-A3B Q4_K_M: los expertos llegan en streaming desde la flash con una caché de 6,5 GiB, el prompt en la GPU y los tokens en la CPU, y adónde va la memoria.">
-  </picture>
-</p>
-
 El planificador lee la cabecera del modelo y mide la máquina: memoria, velocidad del almacenamiento, cada
 CPU, GPU y NPU. Decide dónde vive cada peso, qué dispositivo lee el prompt y cuál escribe la respuesta, y
 el tamaño de las cachés y los hilos; se mide la primera respuesta y lo más rápido se guarda para la próxima carga.
@@ -213,15 +227,7 @@ Decodificación en tokens por segundo, `--auto`, un solo flujo; un rango abarca 
 | **Equipo GB10** (clase DGX Spark) | 128 GB compartidos | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-Con los dos motores en la misma máquina y el mismo archivo, este motor va por delante en Qwen3.6-35B-A3B:
-55 tok/s frente a los 41 de Strata en una tarjeta de 12 GB, 154 frente a los 123 de Lucebox en una de 24 GB.
-Strata va por delante en Qwen4-35B-A3B (297-328 frente a los 239-307 de este motor en una RTX 5090, 78-87
-frente a 55 en una RTX 3060) y en Qwen3.8-Flash-Next (45 frente a 23 en una tarjeta de 12 GB, 46-50 frente
-a 37-40 en un equipo GB10). Todas las ejecuciones:
-[comparison.md](docs/comparison.md#same-machine-same-file) y
-[bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md).
-
-Método: [benchmarks.md](docs/benchmarks.md). Para añadir tu máquina, ejecuta `scripts/bench-report.sh model.gguf`
+Método: [benchmarks.md](docs/benchmarks.md); ejecuciones contra otros motores en la misma máquina: [comparison.md](docs/comparison.md#same-machine-same-file). Para añadir tu máquina, ejecuta `scripts/bench-report.sh model.gguf`
 y abre un [informe de benchmark](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml).
 
 ## Compilar desde el código fuente

@@ -26,6 +26,27 @@ GPU de centre de données, sur Android, iOS, macOS, Windows et Linux, et il est 
 
 <table align="center">
 <tr>
+<td align="center" width="25%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/phone-dark.png">
+    <img src="docs/assets/screens/phone-light.png" width="190" alt="Le plan sur un téléphone Android de 12 GB avec Qwen3.6-35B-A3B : les experts arrivent en streaming depuis la flash avec un cache de 4,2 GiB, le NPU Hexagon lit le prompt et le CPU écrit la réponse.">
+  </picture>
+</td>
+<td align="center" width="75%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="600" alt="L'écran Machine sur un portable Apple silicon de 16 GB avec Qwen3.6-35B-A3B Q4_K_M : les experts arrivent en streaming depuis la flash avec un cache de 6,5 GiB, le prompt sur le GPU et les tokens sur le CPU.">
+  </picture>
+</td>
+</tr>
+<tr>
+<td align="center">Téléphone Android de 12 GB, Qwen3.6-35B-A3B</td>
+<td align="center">Portable Apple silicon de 16 GB, Qwen3.6-35B-A3B</td>
+</tr>
+</table>
+
+<table align="center">
+<tr>
 <td align="center" width="50%" valign="middle">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
@@ -45,8 +66,8 @@ GPU de centre de données, sur Android, iOS, macOS, Windows et Linux, et il est 
 </tr>
 </table>
 
-<p align="center"><sub>Le plan que le moteur établit pour chaque machine, dans l'application de bureau. Aperçus de conception avec des chiffres d'exemple ;
-les vitesses mesurées sont sous <a href="#performances">Performances</a>.</sub></p>
+<p align="center"><sub>Le plan que le moteur établit pour chaque machine. Le portable est une capture ; le téléphone et les ordinateurs de bureau sont
+des aperçus de conception avec des chiffres d'exemple. Les vitesses mesurées sont sous <a href="#performances">Performances</a>.</sub></p>
 
 ## Ce qu'il fait
 
@@ -165,13 +186,6 @@ experts sont identifiés depuis le fichier
 
 ## Le planificateur
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
-    <img src="docs/assets/screens/machine-light.png" width="820" alt="L'écran Machine sur un portable Apple silicon de 16 GB avec Qwen3.6-35B-A3B Q4_K_M : les experts arrivent en streaming depuis la flash avec un cache de 6.5 GiB, le prompt sur le GPU et les tokens sur le CPU, et où va la mémoire.">
-  </picture>
-</p>
-
 Le planificateur lit l'en-tête du modèle et mesure la machine : mémoire, vitesse du stockage, chaque CPU,
 GPU et NPU. Il décide où vit chaque poids, quel appareil lit le prompt et lequel écrit la réponse, ainsi que
 la taille des caches et les threads ; la première réponse est mesurée et ce qui est plus rapide est gardé
@@ -216,15 +230,7 @@ Décodage en tokens par seconde, `--auto`, un seul flux ; une plage va de la pro
 | **Machine GB10** (classe DGX Spark) | 128 GB partagés | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-Avec les deux moteurs sur la même machine et le même fichier, ce moteur est devant sur Qwen3.6-35B-A3B :
-55 tok/s contre 41 pour Strata sur une carte de 12 GB, 154 contre 123 pour Lucebox sur une de 24 GB.
-Strata est devant sur Qwen4-35B-A3B (297-328 contre 239-307 pour ce moteur sur une RTX 5090, 78-87 contre 55
-sur une RTX 3060) et sur Qwen3.8-Flash-Next (45 contre 23 sur une carte de 12 GB, 46-50 contre 37-40 sur une
-machine GB10). Toutes les exécutions :
-[comparison.md](docs/comparison.md#same-machine-same-file) et
-[bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md).
-
-Méthode : [benchmarks.md](docs/benchmarks.md). Pour ajouter votre machine, lancez
+Méthode : [benchmarks.md](docs/benchmarks.md) ; exécutions contre d'autres moteurs sur la même machine : [comparison.md](docs/comparison.md#same-machine-same-file). Pour ajouter votre machine, lancez
 `scripts/bench-report.sh model.gguf` et ouvrez un
 [rapport de benchmark](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml).
 

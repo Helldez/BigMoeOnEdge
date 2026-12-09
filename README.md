@@ -24,6 +24,27 @@ Linux, and is built on llama.cpp.
 
 <table align="center">
 <tr>
+<td align="center" width="25%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/phone-dark.png">
+    <img src="docs/assets/screens/phone-light.png" width="190" alt="The plan on a 12 GB Android phone with Qwen3.6-35B-A3B: experts stream from flash with a 4.2 GiB cache, the Hexagon NPU reads the prompt and the CPU writes the answer.">
+  </picture>
+</td>
+<td align="center" width="75%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="600" alt="This machine on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.5 GiB cache, the prompt on the GPU and the tokens on the CPU.">
+  </picture>
+</td>
+</tr>
+<tr>
+<td align="center">12 GB Android phone, Qwen3.6-35B-A3B</td>
+<td align="center">16 GB Apple-silicon laptop, Qwen3.6-35B-A3B</td>
+</tr>
+</table>
+
+<table align="center">
+<tr>
 <td align="center" width="50%" valign="middle">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
@@ -43,8 +64,8 @@ Linux, and is built on llama.cpp.
 </tr>
 </table>
 
-<p align="center"><sub>The plan the engine draws for each machine, in the desktop app. Design previews with example figures;
-measured speeds are under <a href="#performance">Performance</a>.</sub></p>
+<p align="center"><sub>The plan the engine draws for each machine. The laptop is a capture; the phone and the desktops are
+design previews with example figures. Measured speeds are under <a href="#performance">Performance</a>.</sub></p>
 
 ## What it does
 
@@ -161,13 +182,6 @@ chat templates work unchanged, and which tensors are experts is read from the fi
 
 ## The planner
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
-    <img src="docs/assets/screens/machine-light.png" width="820" alt="This machine on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.5 GiB cache, the prompt on the GPU and the tokens on the CPU, and where the memory goes.">
-  </picture>
-</p>
-
 The planner reads the model's header and measures the machine: memory, storage speed, each CPU, GPU and
 NPU. It decides where each weight lives, which device reads the prompt and which writes the answer, and
 the cache sizes and threads; the first answer is measured and what is faster is kept for the next load.
@@ -211,15 +225,9 @@ Decode in tokens per second, `--auto`, one stream; a range spans prose to code, 
 | **GB10 box** (DGX Spark class) | 128 GB shared | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-With both engines on the same machine and the same file, this engine is ahead on Qwen3.6-35B-A3B:
-55 tok/s to Strata's 41 on a 12 GB card, 154 to Lucebox's 123 on a 24 GB one. Strata is ahead on
-Qwen4-35B-A3B (297-328 to this engine's 239-307 on an RTX 5090, 78-87 to 55 on an RTX 3060) and on
-Qwen3.8-Flash-Next (45 to 23 on a 12 GB card, 46-50 to 37-40 on a GB10 box). Every run:
-[comparison.md](docs/comparison.md#same-machine-same-file) and
-[bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md).
-
-Method: [benchmarks.md](docs/benchmarks.md). To add your machine, run `scripts/bench-report.sh model.gguf`
-and open a [benchmark report](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml).
+Method: [benchmarks.md](docs/benchmarks.md); runs against other engines on the same machine:
+[comparison.md](docs/comparison.md#same-machine-same-file). To add your machine, run
+`scripts/bench-report.sh model.gguf` and open a [benchmark report](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml).
 
 ## Build from source
 

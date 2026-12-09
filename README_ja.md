@@ -24,6 +24,27 @@ Android、iOS、macOS、Windows、Linux に対応します。llama.cpp の上に
 
 <table align="center">
 <tr>
+<td align="center" width="25%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/phone-dark.png">
+    <img src="docs/assets/screens/phone-light.png" width="190" alt="12 GB の Android スマートフォンで Qwen3.6-35B-A3B を実行したときのプラン：エキスパートは 4.2 GiB のキャッシュを使ってフラッシュからストリーミングされ、Hexagon NPU がプロンプトを読み、CPU が回答を書きます。">
+  </picture>
+</td>
+<td align="center" width="75%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="600" alt="16 GB の Apple silicon ノート PC で Qwen3.6-35B-A3B Q4_K_M を実行したときの Machine 画面：エキスパートは 6.5 GiB のキャッシュを使ってフラッシュからストリーミングされ、プロンプトは GPU、トークンは CPU で処理されます。">
+  </picture>
+</td>
+</tr>
+<tr>
+<td align="center">12 GB Android スマートフォン、Qwen3.6-35B-A3B</td>
+<td align="center">16 GB Apple silicon ノート PC、Qwen3.6-35B-A3B</td>
+</tr>
+</table>
+
+<table align="center">
+<tr>
 <td align="center" width="50%" valign="middle">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
@@ -43,8 +64,8 @@ Android、iOS、macOS、Windows、Linux に対応します。llama.cpp の上に
 </tr>
 </table>
 
-<p align="center"><sub>デスクトップアプリで、エンジンが各マシンに対して描くプラン。数値は例を示すデザインプレビューです。
-計測した速度は<a href="#パフォーマンス">パフォーマンス</a>にあります。</sub></p>
+<p align="center"><sub>エンジンが各マシンに対して描くプラン。ノート PC はキャプチャで、スマートフォンとデスクトップは
+数値が例のデザインプレビューです。計測した速度は<a href="#パフォーマンス">パフォーマンス</a>にあります。</sub></p>
 
 ## できること
 
@@ -159,13 +180,6 @@ OpenCode は 32768 で足り、Claude Code は 65536 です。
 
 ## プランナー
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
-    <img src="docs/assets/screens/machine-light.png" width="820" alt="16 GB の Apple silicon ノート PC で Qwen3.6-35B-A3B Q4_K_M を実行したときの Machine 画面：エキスパートは 6.5 GiB のキャッシュを使ってフラッシュからストリーミングされ、プロンプトは GPU、トークンは CPU で処理され、メモリの使い道も表示されます。">
-  </picture>
-</p>
-
 プランナーはモデルのヘッダーを読み、マシンを計測します：メモリ、ストレージ速度、各 CPU・GPU・NPU。各重みの置き場所、
 プロンプトを読むデバイスと回答を書くデバイス、キャッシュサイズとスレッド数を決めます。最初の回答を計測し、
 速い方を次回の読み込みのために保存します。そのルールは特定のデバイスやプラットフォームを名指ししないため、
@@ -209,14 +223,7 @@ OpenCode は 32768 で足り、Claude Code は 65536 です。
 | **GB10 マシン**（DGX Spark クラス） | 128 GB 共有 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD、ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-同じマシンで同じファイルを使った場合、Qwen3.6-35B-A3B ではこのエンジンが上回ります：12 GB のカードで Strata の 41 に対して 55 tok/s、
-24 GB のカードで Lucebox の 123 に対して 154。Qwen4-35B-A3B では Strata が上回り（RTX 5090 で 297-328 に対してこのエンジンは 239-307、
-RTX 3060 で 78-87 に対して 55）、Qwen3.8-Flash-Next でも Strata が上回ります（12 GB のカードで 45 に対して 23、
-GB10 マシンで 46-50 に対して 37-40）。すべての実行結果：
-[comparison.md](docs/comparison.md#same-machine-same-file)、
-[bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md)。
-
-計測方法：[benchmarks.md](docs/benchmarks.md)。自分のマシンを追加するには、`scripts/bench-report.sh model.gguf` を実行して
+計測方法：[benchmarks.md](docs/benchmarks.md)、同じマシンでの他のエンジンとの比較実行：[comparison.md](docs/comparison.md#same-machine-same-file)。自分のマシンを追加するには、`scripts/bench-report.sh model.gguf` を実行して
 [ベンチマークレポート](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml)を作成してください。
 
 ## ソースからのビルド

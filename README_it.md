@@ -26,6 +26,27 @@ Linux, ed è costruito su llama.cpp.
 
 <table align="center">
 <tr>
+<td align="center" width="25%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/phone-dark.png">
+    <img src="docs/assets/screens/phone-light.png" width="190" alt="Il piano su un telefono Android da 12 GB con Qwen3.6-35B-A3B: gli esperti arrivano in streaming dalla flash con una cache da 4,2 GiB, la Hexagon NPU legge il prompt e la CPU scrive la risposta.">
+  </picture>
+</td>
+<td align="center" width="75%" valign="middle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="600" alt="La schermata Machine su un portatile Apple silicon da 16 GB con Qwen3.6-35B-A3B Q4_K_M: gli esperti arrivano in streaming dalla flash con una cache da 6,5 GiB, il prompt sulla GPU e i token sulla CPU.">
+  </picture>
+</td>
+</tr>
+<tr>
+<td align="center">Telefono Android da 12 GB, Qwen3.6-35B-A3B</td>
+<td align="center">Portatile Apple silicon da 16 GB, Qwen3.6-35B-A3B</td>
+</tr>
+</table>
+
+<table align="center">
+<tr>
 <td align="center" width="50%" valign="middle">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/desktop-gpu-dark.png">
@@ -45,8 +66,8 @@ Linux, ed è costruito su llama.cpp.
 </tr>
 </table>
 
-<p align="center"><sub>Il piano che il motore disegna per ogni macchina, nell'app desktop. Anteprime di design con cifre di esempio;
-le velocità misurate sono in <a href="#prestazioni">Prestazioni</a>.</sub></p>
+<p align="center"><sub>Il piano che il motore disegna per ogni macchina. Il portatile è una cattura; il telefono e i desktop sono
+anteprime di design con cifre di esempio. Le velocità misurate sono in <a href="#prestazioni">Prestazioni</a>.</sub></p>
 
 ## Cosa fa
 
@@ -164,13 +185,6 @@ viene letto dal file ([which-models-stream.md](docs/which-models-stream.md),
 
 ## Il planner
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
-    <img src="docs/assets/screens/machine-light.png" width="820" alt="La schermata Machine su un portatile Apple silicon da 16 GB con Qwen3.6-35B-A3B Q4_K_M: gli esperti arrivano in streaming dalla flash con una cache da 6.5 GiB, il prompt sulla GPU e i token sulla CPU, e dove va la memoria.">
-  </picture>
-</p>
-
 Il planner legge l'header del modello e misura la macchina: memoria, velocità dello storage, ogni CPU, GPU
 e NPU. Decide dove vive ogni peso, quale dispositivo legge il prompt e quale scrive la risposta, e le
 dimensioni delle cache e i thread; la prima risposta viene misurata e ciò che è più veloce resta per il
@@ -215,15 +229,7 @@ Decodifica in token al secondo, `--auto`, un solo flusso; un intervallo copre da
 | **Macchina GB10** (classe DGX Spark) | 128 GB condivisi | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 | **AMD, ROCm** | 192 GB | Qwen3.8-Flash-Next 125B | 66 GB | GPU | 53 |
 
-Con i due motori sulla stessa macchina e sullo stesso file, questo motore è avanti su Qwen3.6-35B-A3B:
-55 tok/s contro i 41 di Strata su una scheda da 12 GB, 154 contro i 123 di Lucebox su una da 24 GB.
-Strata è avanti su Qwen4-35B-A3B (297-328 contro i 239-307 di questo motore su una RTX 5090, 78-87 contro 55
-su una RTX 3060) e su Qwen3.8-Flash-Next (45 contro 23 su una scheda da 12 GB, 46-50 contro 37-40 su una
-macchina GB10). Tutti i run:
-[comparison.md](docs/comparison.md#same-machine-same-file) e
-[bench-data](docs/bench-data/2026-12-06-rented-qwen4/README.md).
-
-Metodo: [benchmarks.md](docs/benchmarks.md). Per aggiungere la tua macchina, esegui `scripts/bench-report.sh model.gguf`
+Metodo: [benchmarks.md](docs/benchmarks.md); run contro altri motori sulla stessa macchina: [comparison.md](docs/comparison.md#same-machine-same-file). Per aggiungere la tua macchina, esegui `scripts/bench-report.sh model.gguf`
 e apri un [benchmark report](https://github.com/Helldez/BigMoeOnEdge/issues/new?template=benchmark-report.yml).
 
 ## Compilare dai sorgenti
