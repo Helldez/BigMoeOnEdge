@@ -23,6 +23,7 @@
 #else
 #include <fcntl.h>
 #include <unistd.h>
+#include <dlfcn.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -1173,6 +1174,21 @@ bool can_run_self() {
     return !self_path().empty();
 }
 
+ModuleFacts probe_module(const std::string & path) {
+    // The brief load ggml's own variant choice performs (ggml-backend-reg.cpp: load_best): the
+    // module's code resolves, its exports are read, the handle is dropped again. A module's
+    // dependencies resolve as ggml's own load resolves them, from the folder the release put them
+    // in (the executable's directory is on the default search path).
+    ModuleFacts f;
+    const HMODULE h = LoadLibraryW(fs::u8path(path).wstring().c_str());
+    if (!h) return f;
+    f.loaded = true;
+    f.backend_init = GetProcAddress(h, "ggml_backend_init") != nullptr;
+    using score_fn = int (*)(void);
+    if (const auto fn = (score_fn) GetProcAddress(h, "ggml_backend_score")) f.score = fn();
+    FreeLibrary(h);
+    return f;
+}
 namespace {
 // One argument, quoted the way the C runtime of the child reads it back: a quote is escaped, and
 // backslashes are literal except the run that precedes a quote or the end, which is doubled.
@@ -1321,6 +1337,21 @@ bool can_run_self() {
 #else
     return !self_path().empty();
 #endif
+}
+
+ModuleFacts probe_module(const std::string & path) {
+    // The brief load ggml's own variant choice performs (ggml-backend-reg.cpp: load_best): the
+    // module's code resolves, its exports are read, the handle is dropped again. Local and lazy,
+    // so nothing of the backend runs but the score function itself.
+    ModuleFacts f;
+    void * h = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (!h) return f;
+    f.loaded = true;
+    f.backend_init = dlsym(h, "ggml_backend_init") != nullptr;
+    using score_fn = int (*)(void);
+    if (const auto fn = (score_fn) dlsym(h, "ggml_backend_score")) f.score = fn();
+    dlclose(h);
+    return f;
 }
 
 ChildResult run_self(const std::vector<std::string> & args, double timeout_seconds, std::string * out) {

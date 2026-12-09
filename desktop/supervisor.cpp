@@ -67,6 +67,7 @@ bool ServerSupervisor::start(const ServerLaunch & launch,
     std::unique_lock<std::mutex> lk(m_);
     std::error_code ec;
     port = 0;
+    stuck_after_bind = false;
     // A port file left by an earlier run would send the window to whatever holds that port now.
     fs::remove(fs::u8path(port_file), ec);
     fs::create_directories(fs::u8path(log_path_).parent_path(), ec);
@@ -128,9 +129,20 @@ bool ServerSupervisor::start(const ServerLaunch & launch,
         if (port > 0 && serving(port)) return true;
         std::this_thread::sleep_for(kPollInterval);
     }
-    err = (port > 0 ? "bmoe-server did not answer on port " + std::to_string(port)
-                    : std::string("bmoe-server did not say which port it took")) +
-          " in " + std::to_string(kServerStartTimeout.count()) + " s";
+    if (port > 0) {
+        // The port file is written once the socket is bound, before any backend loads, so a port
+        // known while the process lives is a start stopped partway through — a compute backend
+        // module whose load did not return stops one here. The log's end says how far it got, and
+        // an empty log is itself the clue: a start stopped before its first line. The port is not
+        // the thing to point at.
+        stuck_after_bind = true;
+        err = "bmoe-server took its port but did not finish starting in " +
+              std::to_string(kServerStartTimeout.count()) +
+              " s. A start stopped this way is a compute backend module that did not finish loading.\n" +
+              log_tail(log_path_);
+    } else {
+        err = "bmoe-server did not say which port it took in " + std::to_string(kServerStartTimeout.count()) + " s";
+    }
     return false;
 }
 

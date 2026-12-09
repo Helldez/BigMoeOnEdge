@@ -196,12 +196,16 @@ private:
             server_launch((exe / os::kServerExecutable).u8string(), os::resources_dir(), opt_.data_dir, prefs().port,
                           port_path_, server::platform::current_pid(), network ? key_path_ : "", opt_.server_args);
         int port = 0;
-        if (!sup_.start(launch, port_path_, port, err)) {
-            if (!quitting_)
-                show_error("The engine's server did not start",
-                           err +
-                               "\nIf its port is in use, choose another in Settings or close what uses it.\nIts log: " +
-                               log_path_);
+        bool stuck_after_bind = false;
+        if (!sup_.start(launch, port_path_, port, err, stuck_after_bind)) {
+            if (!quitting_) {
+                // A start that took its port but never answered is not about the port: the advice
+                // to pick another one would point at the wrong thing.
+                const std::string advice =
+                    stuck_after_bind ? ""
+                                     : "If its port is in use, choose another in Settings or close what uses it.\n";
+                show_error("The engine's server did not start", err + "\n" + advice + "Its log: " + log_path_);
+            }
             return;
         }
         // The server moved past a port in use: said once, so a client set up for the old one is
