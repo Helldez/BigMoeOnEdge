@@ -5,7 +5,8 @@
   // settings to copy, already with the server's address as that device reaches it: nothing on this
   // device can be changed from a server elsewhere.
   import { onMount } from 'svelte';
-  import { copyText } from '../lib/clipboard';
+  import { COPIED_FEEDBACK_MS, copyText } from '../lib/clipboard';
+  import { href } from '../lib/route';
   import Icon from '../components/Icon.svelte';
   import Network from '../components/settings/Network.svelte';
   import { desktopState } from '../stores/desktop.svelte';
@@ -31,9 +32,12 @@
   const here = $derived(canConnect ? agents.filter((c) => c.installed !== false || c.state !== 'off') : agents);
   const missing = $derived(canConnect ? agents.filter((c) => c.installed === false && c.state === 'off') : []);
   const apps = $derived(list ? list.clients.filter((c) => c.kind !== 'agent') : []);
-  const origin = typeof location !== 'undefined' ? location.origin : '';
   // What this server serves, said first: the engine is a server any app may use, not only this window.
+  // It is also the one source of the loaded model, the key and the address the page names, so no two
+  // lines of one render can disagree.
   let serving = $state<Serving | null>(null);
+  // How the server is served on the network, for a page open where it can only be reached locally.
+  const NETWORK_DOC = 'https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/server-api.md#security-model';
 
   async function load() {
     try {
@@ -48,21 +52,12 @@
     agentApi.serving().then((s) => (serving = s), () => {});
   });
 
-  async function copyUrl(url: string) {
-    try {
-      await copyText(url);
-      copied = url;
-      setTimeout(() => (copied = copied === url ? '' : copied), 1500);
-    } catch {
-      // The address stays selectable on the page.
-    }
-  }
-
+  // `key` names the button that says it copied; the text stays selectable on the page if this fails.
   async function copy(key: string, text: string) {
     try {
       await copyText(text);
       copied = key;
-      setTimeout(() => (copied = copied === key ? '' : copied), 1500);
+      setTimeout(() => (copied = copied === key ? '' : copied), COPIED_FEEDBACK_MS);
     } catch {
       copied = '';
     }
@@ -92,6 +87,12 @@
   const isBusy = (c: ConnectClient, a: string) => busy?.id === c.id && busy.action === a;
 </script>
 
+{#snippet startLine(c: ConnectClient)}
+  <p class="start small">{t('connect.done.start')} <code>{c.start}</code>
+    <button type="button" class="small" onclick={() => copy(`${c.id}:start`, c.start)}><Icon name={copied === `${c.id}:start` ? 'check' : 'copy'} size={12} />{copied === `${c.id}:start` ? t('action.copied') : t('action.copy')}</button>
+  </p>
+{/snippet}
+
 {#snippet snippetBox(c: ConnectClient)}
   <p class="muted small">{c.how}</p>
   <div class="snippet">
@@ -113,7 +114,7 @@
       <div class="url">
         <span class="muted small">{t('serving.base')}</span>
         <code>{serving.base_url}</code>
-        <button type="button" class="small" onclick={() => copyUrl(serving!.base_url)}><Icon name={copied === serving.base_url ? 'check' : 'copy'} size={14} />{copied === serving.base_url ? t('action.copied') : t('action.copy')}</button>
+        <button type="button" class="small" onclick={() => copy('base', serving!.base_url)}><Icon name={copied === 'base' ? 'check' : 'copy'} size={14} />{copied === 'base' ? t('action.copied') : t('action.copy')}</button>
       </div>
       <ul class="apis" aria-label={t('serving.speaks')}>
         {#each serving.apis as a (a.id)}<li><span class="badge">{a.label}</span> <code class="small">{a.path}</code></li>{/each}
@@ -140,20 +141,21 @@
         <Icon name="globe" size={20} />
         <div>
           <strong>{t('connect.remote.title')}</strong>
-          <p>{t('connect.remote.body', { origin })}</p>
-          {#if list.key}<p>{t('connect.remote.key')}</p>{/if}
+          <p>{t('connect.remote.body', { origin: serving?.origin ?? '' })}</p>
+          {#if serving?.key_required}<p>{t('connect.remote.key')}</p>{/if}
         </div>
       </div>
     {:else if !list.home}
       <p class="banner info" role="note"><Icon name="info" size={18} />{t('connect.nohome')}</p>
     {:else}
       <div class="facts small">
-        <p><Icon name="box" size={16} /><span>{list.model ? t('connect.model', { model: list.model }) : t('connect.model.none')}</span></p>
+        {#if serving}<p><Icon name="box" size={16} /><span>{serving.model ? t('connect.model', { model: serving.model }) : t('connect.model.none')}</span></p>{/if}
         <p>
           <Icon name={list.network ? 'globe' : 'lock'} size={16} />
           <span>{#if list.network}{t('connect.network')}
-          {:else if desktopState.present}{t('connect.local.desktop', { setting: t('network.title') })} <a href="#/settings">{t('nav.settings')}</a>.
-          {:else}{t('connect.local')}{/if}</span>
+          {:else if desktopState.present && serving}{t('connect.local.above', { setting: t('network.title') })}
+          {:else if desktopState.present}{t('connect.local.desktop', { setting: t('network.title') })} <a href={href('settings')}>{t('nav.settings')}</a>.
+          {:else}{t('connect.local')} <a href={NETWORK_DOC} target="_blank" rel="noopener noreferrer">{t('connect.local.doc')}</a>{/if}</span>
         </p>
       </div>
     {/if}
@@ -190,9 +192,7 @@
 
               {#if c.state !== 'off' && c.start && o?.kind !== 'on'}
                 <!-- Connect never makes this engine the agent's default: this command is how it is used. -->
-                <p class="start small">{t('connect.done.start')} <code>{c.start}</code>
-                  <button type="button" class="small" onclick={() => copy(`${c.id}:start`, c.start)}><Icon name={copied === `${c.id}:start` ? 'check' : 'copy'} size={12} />{copied === `${c.id}:start` ? t('action.copied') : t('action.copy')}</button>
-                </p>
+                {@render startLine(c)}
               {/if}
               {#if c.key_env}<p class="small note"><Icon name="key" size={14} />{t('connect.key.env', { env: c.key_env, name: c.name })}</p>{/if}
               {#if c.needs_key}<p class="small note warn"><Icon name="key" size={14} />{t('connect.key.needs', { name: c.name })}</p>{/if}
@@ -201,9 +201,7 @@
                 <div class="banner ok result" role="status">
                   <p><Icon name="check" size={16} />{t('connect.done', { name: c.name })}</p>
                   {#if c.start}
-                    <p class="start">{t('connect.done.start')} <code>{c.start}</code>
-                      <button type="button" class="small" onclick={() => copy(`${c.id}:start`, c.start)}><Icon name={copied === `${c.id}:start` ? 'check' : 'copy'} size={12} />{copied === `${c.id}:start` ? t('action.copied') : t('action.copy')}</button>
-                    </p>
+                    {@render startLine(c)}
                   {/if}
                   {#each o.r.files.filter((f) => f.backup) as f (f.path)}<p class="small">{t('connect.backup', { file: f.backup ?? '' })}</p>{/each}
                   {#each o.r.skipped.filter((s) => s.why === 'key') as s (s.file + s.key)}<p class="small">{t('connect.key.skipped', { file: s.file })}</p>{/each}

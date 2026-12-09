@@ -7,6 +7,7 @@
   import Dialog from '../Dialog.svelte';
   import { api } from '../../lib/api';
   import { desktop, isDesktop } from '../../lib/desktop';
+  import { isCompanion } from '../../lib/roles';
   import type { ModelsResponse } from '../../lib/types';
   import { t, tp } from '../../lib/text';
 
@@ -40,7 +41,7 @@
       const next = await api.setModelFolders({ scan_dirs: [...before, path] });
       onChanged(next);
       const dir = next.folders?.chosen_scan_dirs.find((d) => !before.has(d)) ?? path;
-      found = { dir, n: next.local.filter((m) => m.dir === dir && m.role !== 'projector').length };
+      found = { dir, n: next.local.filter((m) => m.dir === dir && !isCompanion(m.role)).length };
       typed = '';
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

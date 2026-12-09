@@ -3,7 +3,7 @@
   // behind a key, so another computer or a phone uses this engine as an OpenAI-compatible server.
   // The same card as the phones'; the app restarts its server on every change.
   import { desktopState } from '../../stores/desktop.svelte';
-  import { copyText } from '../../lib/clipboard';
+  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
   import { t } from '../../lib/text';
 
   let open = $state(false);
@@ -39,7 +39,7 @@
     try {
       await copyText(text);
       copied = text;
-      setTimeout(() => (copied = copied === text ? '' : copied), 2000);
+      setTimeout(() => (copied = copied === text ? '' : copied), COPIED_FEEDBACK_MS);
     } catch {
       // The text stays selectable on the page.
     }

@@ -341,6 +341,21 @@ function send(res: Res, status: number, data: unknown, type = 'application/json'
   res.end(typeof data === 'string' && type !== 'application/json' ? data : JSON.stringify(data));
 }
 
+// A load: measuring, then loading, then ready, a few seconds each.
+function startLoad(model?: string) {
+  engine.state = 'planning';
+  emit('state', info());
+  setTimeout(() => {
+    engine.state = 'loading';
+    emit('state', info());
+  }, 2500);
+  setTimeout(() => {
+    engine.state = 'ready';
+    engine.model = { ...MODEL, path: model ?? MODEL.path, name: (model ?? MODEL.path).split('/').pop() ?? MODEL.name };
+    emit('state', info());
+  }, 5000);
+}
+
 async function handle(req: Req, res: Res, next: () => void) {
   const url = new URL(req.url ?? '/', 'http://mock');
   const p = url.pathname;
@@ -401,21 +416,16 @@ async function handle(req: Req, res: Res, next: () => void) {
     }, 500);
     return send(res, 200, {});
   }
-  // A load: measuring, then loading, then ready, a few seconds each.
   if (p === '/api/session/load' && m === 'POST') {
     const { model } = (await body(req)) as { model?: string };
-    engine.state = 'planning';
-    emit('state', info());
-    setTimeout(() => {
-      engine.state = 'loading';
-      emit('state', info());
-    }, 2500);
-    setTimeout(() => {
-      engine.state = 'ready';
-      engine.model = { ...MODEL, path: model ?? MODEL.path, name: (model ?? MODEL.path).split('/').pop() ?? MODEL.name };
-      emit('state', info());
-    }, 5000);
+    startLoad(model);
     return send(res, 200, {});
+  }
+  // The plan's values taken; with `load`, the plan's model loads unless it is already open.
+  if (p === '/api/plan/apply' && m === 'POST') {
+    const { load } = (await body(req)) as { load?: boolean };
+    if (load && engine.model?.path !== PLAN_FIXTURE.model) startLoad(PLAN_FIXTURE.model);
+    return send(res, 200, CONFIG);
   }
   if (p === '/api/plan') return send(res, 200, PLAN_FIXTURE);
   // A tried change, priced: a smaller cache is slower, a larger one does not fit; anything else moves nothing.

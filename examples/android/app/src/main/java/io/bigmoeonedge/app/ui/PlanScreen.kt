@@ -62,6 +62,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import io.bigmoeonedge.app.chat.Words
 import io.bigmoeonedge.app.engine.planModelName
 import java.util.Locale
 
@@ -102,11 +103,13 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
         if (params == null || cfg == null) null
         else DecisionEditor(
             params, cfg,
-            set = { k, v -> scope.launch { Engine.setConfig(mapOf(k to v)).onFailure { snackbar.showSnackbar(it.message ?: "not saved") } } },
-            reset = { k -> scope.launch { Engine.setConfig(emptyMap(), listOf(k)).onFailure { snackbar.showSnackbar(it.message ?: "not reset") } } },
+            set = { k, v -> scope.launch { Engine.setConfig(mapOf(k to v)).onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_SAVED) } } },
+            reset = { k -> scope.launch { Engine.setConfig(emptyMap(), listOf(k)).onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_RESET) } } },
         )
     }
     val busy = engine.measuring
+    // Apply waits out the load it starts: a second tap meanwhile would apply and load again.
+    var applying by remember { mutableStateOf(false) }
     val planner = engine.info?.plannerAvailable ?: true
     // A plan is for the model a load opens: chosen on Models, which the table marks as a read-only group.
     val chosen = engine.info?.model != null || loadTargetChosen(engine.params, cfg)
@@ -178,19 +181,18 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                 }
                 else -> PlanBody(
                     p,
-                    canApply = !busy,
+                    canApply = !busy && !applying,
+                    applying = applying,
                     onApply = {
                         val before = engine.config?.values.orEmpty()
                         applied = null
+                        applying = true
                         scope.launch {
-                            Engine.applyPlan().onSuccess { c ->
+                            // Applying is using: the server loads the plan's model when it needs to.
+                            Engine.applyPlan(load = true).onSuccess { c ->
                                 applied = appliedChanges(before, c.values, engine.params.orEmpty())
-                                // Applying is using: the plan's model loads on it, or reloads when a
-                                // value it only takes at load moved.
-                                val open = engine.info?.model?.path.orEmpty()
-                                if (p.model.isNotEmpty() && (open != p.model || c.reloadRequired))
-                                    Engine.load(p.model).onFailure { snackbar.showSnackbar(it.message ?: "could not load") }
-                            }.onFailure { snackbar.showSnackbar(it.message ?: "could not apply") }
+                            }.onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_APPLIED) }
+                            applying = false
                         }
                     },
                     applied = applied,
@@ -245,6 +247,7 @@ private fun RetryLine(error: String, canMeasure: Boolean, onMeasure: () -> Unit)
 private fun PlanBody(
     p: PlanResult,
     canApply: Boolean,
+    applying: Boolean,
     onApply: () -> Unit,
     applied: List<AppliedChange>?,
     canMeasure: Boolean,
@@ -273,9 +276,11 @@ private fun PlanBody(
             OutlinedButton(shape = Corner, onClick = onMeasure, enabled = canMeasure, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(if (measuring) "Measuring..." else "Measure again")
             }
-            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Apply plan") }
+            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(if (applying) Words.APPLYING else Words.APPLY_PLAN)
+            }
         }
-        Text("Values you set yourself are never changed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Words.APPLY_HELP, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         applied?.let { changes ->
             if (changes.isEmpty()) {
                 Text("Plan applied: every setting already had the plan's value.", fontSize = 13.sp, color = okColor())
@@ -303,8 +308,8 @@ private fun PlanBody(
         Text("Decided, but not a setting this app can hold: ${p.notApplicable.joinToString("; ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
     }
 
-    Text("Choices", style = MaterialTheme.typography.titleMedium)
-    Hint("Tap a choice to change it here. Values you set are kept over the plan's.")
+    Text(Words.CHOICES, style = MaterialTheme.typography.titleMedium)
+    Hint(Words.CHOICES_HINT)
     Decisions(p.decisions, onOpenSetting, editor)
 
     if (p.args.isNotEmpty()) Folded("Command") {
@@ -711,12 +716,12 @@ private fun WhyThisPlan(p: PlanResult) {
     val host = p.host
     val regime = p.decisions.firstOrNull { it.knob == "regime" }
     Tile {
-        GroupTitle("Why this plan", null)
+        GroupTitle(Words.WHY_PLAN, null)
         if (host != null && host.memoryTotal > 0) {
-            WhyStep("Free memory", "${bytesLabel(host.holdable)} of ${bytesLabel(host.memoryTotal)}", host.text)
+            WhyStep(Words.STORY_MEMORY, "${bytesLabel(host.holdable)} of ${bytesLabel(host.memoryTotal)}", host.text)
         }
-        if (p.modelFileBytes > 0) WhyStep("The model", bytesLabel(p.modelFileBytes), p.modelSizeText)
-        WhyStep("So", p.sentence.ifEmpty { p.regime }, regime?.brief.orEmpty(), last = true)
+        if (p.modelFileBytes > 0) WhyStep(Words.STORY_MODEL, bytesLabel(p.modelFileBytes), p.modelSizeText)
+        WhyStep(Words.STORY_SO, p.sentence.ifEmpty { p.regime }, regime?.brief.orEmpty(), last = true)
     }
 }
 

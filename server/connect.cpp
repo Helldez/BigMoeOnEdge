@@ -1,5 +1,8 @@
 #include "connect.h"
 
+#include "api_paths.h"
+#include "atomic_file.h"
+
 #include "config_edit.h"
 #include "platform.h"
 
@@ -25,6 +28,9 @@ constexpr const char * kLegacyBlockEnd = "# <<< bmoe-server";
 // with the model it has, whatever the request names, and Connect writes the real name again when a
 // model is loaded (Connections::refresh).
 constexpr const char * kNoModel = "bmoe";
+// What a client sends as its key where the server asks for none: any value is accepted, and some
+// clients refuse an empty one.
+constexpr const char * kNoKey = "local";
 
 std::string escape(const std::string & v) {
     std::string out;
@@ -67,28 +73,6 @@ bool read_file(const std::string & path, std::string & out, bool & exists) {
     std::ostringstream ss;
     ss << in.rdbuf();
     out = ss.str();
-    return true;
-}
-
-bool write_file_atomic(const std::string & path, const std::string & text, std::string & err) {
-    std::error_code ec;
-    const fs::path p = fs::u8path(path);
-    fs::create_directories(p.parent_path(), ec);
-    const fs::path tmp = fs::u8path(path + ".bmoe-tmp");
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << text;
-        if (!out) {
-            err = "could not write " + tmp.u8string();
-            return false;
-        }
-    }
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        err = "could not replace " + path + ": " + ec.message();
-        return false;
-    }
     return true;
 }
 
@@ -157,7 +141,7 @@ json render(const json & v, const ConnectFacts & f, const std::string & key_ref)
     if (s == "{{api_key_ref}}") return f.has_key ? json(key_ref) : json(nullptr);
     if (s == "{{auth_none}}") return f.has_key ? json(nullptr) : json("none");
     if (s == "{{connected_at}}") return f.connected_at;
-    replace_all(s, "{{api_key}}", f.has_key ? key_ref : "local");
+    replace_all(s, "{{api_key}}", f.has_key ? key_ref : kNoKey);
     return fill_template(s, f, false);
 }
 
@@ -177,13 +161,16 @@ bool has_login(const json & c, const std::string & home) {
         if (!l.is_object()) continue;
         const std::string path = expand_home(l.value("file", ""), home);
         ConfigPath k;
-        if (path.empty() || !key_path(l.value("key", json()), k)) continue;
+        ConfigFormat fmt = ConfigFormat::Json; // a login file's `format`, as a settings file's; json by default
+        if (path.empty() || !key_path(l.value("key", json()), k) ||
+            !config_format_from_name(l.value("format", "json"), fmt))
+            continue;
         std::string text;
         bool exists = false;
         if (!read_file(path, text, exists) || !exists) continue;
         std::optional<json> v;
         std::string err;
-        if (config_get(ConfigFormat::Json, text, k, v, err) && v && !v->is_null() && !(v->is_string() && v->empty()) &&
+        if (config_get(fmt, text, k, v, err) && v && !v->is_null() && !(v->is_string() && v->empty()) &&
             !(v->is_object() && v->empty()))
             return true;
     }
@@ -219,14 +206,22 @@ ConnectFacts dated(const ConnectFacts & f, const json & rec) {
     return out;
 }
 
+// A catalog file's path on this computer, unexpanded: its `path_windows` where one is given and the
+// paths here are Windows', else its `path`.
+std::string catalog_path(const json & file, const ConnectFacts & f) {
+    const std::string windows = file.value("path_windows", "");
+    return f.windows && !windows.empty() ? windows : file.value("path", "");
+}
+
 bool plan_client(const json & c, const ConnectFacts & f, std::vector<WantedFile> & out, std::string & err) {
     out.clear();
     const bool login = has_login(c, f.home);
     const std::string key_ref = c.value("key_ref", "");
     for (const json & file : c.value("files", json::array())) {
         WantedFile w;
-        const std::string where = f.windows && file.contains("path_windows") ? "path_windows" : "path";
-        w.path = expand_home(file.value(where, ""), f.home);
+        // With no home here (a client on another device) the path stays the catalog's: shown, never written.
+        const std::string raw = catalog_path(file, f);
+        w.path = f.home.empty() ? raw : expand_home(raw, f.home);
         w.format_name = file.value("format", "");
         if (w.path.empty() || !config_format_from_name(w.format_name, w.format)) {
             err = "the catalog's entry names a file or format the server does not write";
@@ -308,26 +303,25 @@ struct FileState {
     bool readable = true;
 };
 
-// "connected" (every key holds what Connect wrote), "changed" (some key does not any more),
-// "off" (not connected).
+// The agent's state from its record and its files now (k_state_*).
 std::string record_state(const json & rec) {
-    if (!rec.is_object()) return "off";
+    if (!rec.is_object()) return k_state_off;
     for (const json & f : rec.value("files", json::array())) {
         ConfigFormat fmt;
-        if (!config_format_from_name(f.value("format", ""), fmt)) return "changed";
+        if (!config_format_from_name(f.value("format", ""), fmt)) return k_state_changed;
         std::string text;
         bool exists = false;
-        if (!read_file(f.value("path", ""), text, exists)) return "changed";
+        if (!read_file(f.value("path", ""), text, exists)) return k_state_changed;
         for (const json & k : f.value("keys", json::array())) {
             ConfigPath kp;
             std::optional<json> cur;
             std::string err;
             if (!key_path(k.value("key", json()), kp) || !config_get(fmt, text, kp, cur, err) || !cur ||
                 *cur != k.value("wrote", json()))
-                return "changed";
+                return k_state_changed;
         }
     }
-    return "connected";
+    return k_state_connected;
 }
 
 // Whether what Connect would write now differs from what it wrote (another model, context, login).
@@ -373,12 +367,12 @@ std::string fill_template(const std::string & text, const ConnectFacts & f, bool
     const auto v = [&](const std::string & s) { return quoted ? escape(s) : s; };
     std::string s = text;
     replace_all(s, "{{origin}}", v(f.origin));
-    replace_all(s, "{{base_url}}", v(f.origin + "/v1"));
+    replace_all(s, "{{base_url}}", v(f.origin + kOpenAiBasePath));
     replace_all(s, "{{model}}", v(f.model.empty() ? kNoModel : f.model));
     replace_all(s, "{{context}}", std::to_string(f.context));
     replace_all(s, "{{max_output}}", std::to_string(max_output(f)));
     // The key itself is never written into a snippet or a file: a client is told where it is.
-    replace_all(s, "{{api_key}}", v(f.has_key ? "<this server's API key>" : "local"));
+    replace_all(s, "{{api_key}}", v(f.has_key ? "<this server's API key>" : kNoKey));
     return s;
 }
 
@@ -389,15 +383,15 @@ json serving_facts(const ConnectFacts & facts) {
         const char *id, *label, *path;
     };
     static constexpr Served k_served[] = {
-        {"openai", "OpenAI-compatible", "/v1"},
-        {"anthropic", "Anthropic Messages", "/v1/messages"},
-        {"llama-server", "llama-server", "/completion"},
+        {"openai", "OpenAI-compatible", kOpenAiBasePath},
+        {"anthropic", "Anthropic Messages", kAnthropicMessagesPath},
+        {"llama-server", "llama-server", kLlamaCompletionPath},
     };
     json apis = json::array();
     for (const Served & s : k_served)
         apis.push_back({{"id", s.id}, {"label", s.label}, {"path", s.path}});
     return json{{"origin", facts.origin},
-                {"base_url", facts.origin + "/v1"},
+                {"base_url", facts.origin + kOpenAiBasePath},
                 {"key_required", facts.has_key},
                 {"model", facts.model},
                 {"apis", apis}};
@@ -424,28 +418,70 @@ std::string snippet_text(const json & c, const ConnectFacts & f) {
     return fill_template(out, f, false);
 }
 
-// The command that starts the agent on this server: the catalog's, filled in. {{file}} is the first
-// file Connect writes for it, as a path on this computer: an agent that reads a settings file of
-// its own is started with it, and the person's own settings stay its default.
-std::string start_text(const json & c, const ConnectFacts & f) {
-    std::string text = fill_template(c.value("start", ""), f, false);
-    if (text.find("{{file}}") != std::string::npos) {
-        std::string path;
-        const json files = c.value("files", json::array());
-        if (!files.empty() && files[0].is_object()) {
-            const std::string windows = files[0].value("path_windows", "");
-            const std::string raw = f.windows && !windows.empty() ? windows : files[0].value("path", "");
-            // From another device there is no home here to expand: the path reads as the catalog's.
-            path = f.home.empty() ? raw : expand_home(raw, f.home);
-        }
-        if (path.find(' ') != std::string::npos) path = '"' + path + '"';
-        replace_all(text, "{{file}}", path);
+// The first file Connect writes for an agent, as a path on this computer: an agent that reads a
+// settings file of its own is started with it, and the person's own settings stay its default. From
+// another device there is no home here to expand, and the path reads as the catalog's.
+std::string first_file_path(const json & c, const ConnectFacts & f) {
+    const json files = c.value("files", json::array());
+    if (files.empty() || !files[0].is_object()) return "";
+    const std::string raw = catalog_path(files[0], f);
+    return f.home.empty() ? raw : expand_home(raw, f.home);
+}
+
+// A catalog text filled in, {{file}} included (quoted where the path has a space, for a command).
+std::string with_file(const std::string & text, const json & c, const ConnectFacts & f, bool command) {
+    std::string out = fill_template(text, f, false);
+    if (out.find("{{file}}") != std::string::npos) {
+        std::string path = first_file_path(c, f);
+        if (command && path.find(' ') != std::string::npos) path = '"' + path + '"';
+        replace_all(out, "{{file}}", path);
     }
-    return text;
+    return out;
+}
+
+// What to copy to set an agent up by hand: each file Connect would write, as the keys it would set
+// make it from nothing, under a comment naming where it goes, then the command that starts the agent
+// on it. Built from the catalog's `set`, the one description of what an agent needs, so what Connect
+// writes and what a person copies cannot drift apart. A key the agent cannot read from its
+// environment is shown with a stand-in for the server's key, which is never written anywhere.
+std::string by_hand_text(const json & c, const ConnectFacts & f) {
+    std::vector<WantedFile> files;
+    std::string err;
+    if (!plan_client(c, f, files, err)) return "";
+    std::string out;
+    for (const WantedFile & w : files) {
+        std::string text;
+        for (const Wanted & k : w.keys) {
+            json v = k.value;
+            if (k.why == "key")
+                v = fill_template("{{api_key}}", f, false);
+            else if (!k.why.empty())
+                continue;
+            if (!config_set(w.format, text, k.key, v, err)) return "";
+        }
+        const char * comment = w.format == ConfigFormat::Json ? "// " : "# ";
+        out += comment + w.path + "\n" + text;
+        if (!text.empty() && text.back() != '\n') out += '\n';
+        out += '\n';
+    }
+    const std::string start = with_file(c.value("start", ""), c, f, true);
+    if (!start.empty()) out += "Then start it with: " + start + "\n";
+    return out;
 }
 
 Connections::Connections(json catalog, std::string record_file)
-    : catalog_(std::move(catalog)), record_file_(std::move(record_file)) {}
+    : catalog_(std::move(catalog)), record_file_(std::move(record_file)) {
+    // An entry's `key_ref` names the catalog's one `key_env` as {{key_env}}: settled here, once, so
+    // the variable's name is written in one place.
+    if (!catalog_.is_object() || !catalog_.value("clients", json()).is_array()) return;
+    const std::string env = catalog_.value("key_env", "");
+    for (json & c : catalog_["clients"])
+        if (c.is_object() && c.value("key_ref", json()).is_string()) {
+            std::string ref = c["key_ref"].get<std::string>();
+            replace_all(ref, "{{key_env}}", env);
+            c["key_ref"] = ref;
+        }
+}
 
 json Connections::load_record() const {
     json r;
@@ -462,7 +498,7 @@ json Connections::load_record() const {
 
 bool Connections::save_record(const json & record, std::string & err) const {
     if (record_file_.empty()) return true;
-    return write_file_atomic(record_file_, record.dump(2) + "\n", err);
+    return write_file_atomic(record_file_, record.dump(2) + "\n", false, err);
 }
 
 json Connections::list(const ConnectFacts & facts, bool local) const {
@@ -484,13 +520,13 @@ json Connections::list(const ConnectFacts & facts, bool local) const {
                      {"name", c.value("name", "")},
                      {"kind", agent ? "agent" : "app"},
                      {"about", c.value("about", "")},
-                     {"how", fill_template(c.value("how", ""), facts, false)},
-                     {"snippet", snippet_text(c, facts)},
-                     {"start", start_text(c, facts)},
+                     {"how", with_file(c.value("how", ""), c, facts, false)},
+                     {"snippet", agent ? by_hand_text(c, facts) : snippet_text(c, facts)},
+                     {"start", with_file(c.value("start", ""), c, facts, true)},
                      {"install", c.value("install", "")},
                      {"writable", false},
                      {"installed", nullptr},
-                     {"state", "off"},
+                     {"state", k_state_off},
                      {"outdated", false},
                      {"needs_key", false},
                      {"key_env", nullptr},
@@ -550,13 +586,13 @@ bool commit(std::vector<FileState> & files, bool backup, json & written, std::st
             fs::copy_file(fs::u8path(f.path), fs::u8path(saved), fs::copy_options::overwrite_existing, ec);
             if (ec) e = "could not back up " + f.path + ": " + ec.message();
         }
-        if (e.empty()) write_file_atomic(f.path, f.text, e);
+        if (e.empty()) write_file_atomic(f.path, f.text, false, e);
         if (!e.empty()) {
             // Put back the files written before this one: all of the change, or none of it.
             for (size_t j : done) {
                 std::string ignored;
                 if (files[j].existed) {
-                    write_file_atomic(files[j].path, files[j].before, ignored);
+                    write_file_atomic(files[j].path, files[j].before, false, ignored);
                 } else {
                     std::error_code ec;
                     fs::remove(fs::u8path(files[j].path), ec);
@@ -679,7 +715,7 @@ bool connect_locked(const json & catalog,
     record["clients"][id] = {{"connected", prev.is_object() ? prev.value("connected", (long long) std::time(nullptr))
                                                             : (long long) std::time(nullptr)},
                              {"files", rec_files}};
-    result = {{"state", "connected"}, {"files", written}, {"skipped", skipped}};
+    result = {{"state", k_state_connected}, {"files", written}, {"skipped", skipped}};
     return true;
 }
 
@@ -707,7 +743,7 @@ bool Connections::disconnect(
     err.clear();
     json record = load_record();
     const json rec = record["clients"].value(id, json());
-    result = {{"state", "off"}, {"files", json::array()}, {"kept", json::array()}};
+    result = {{"state", k_state_off}, {"files", json::array()}, {"kept", json::array()}};
     if (!rec.is_object()) {
         if (!find_entry(catalog_, id)) {
             status = 404;
@@ -785,7 +821,7 @@ std::vector<std::string> Connections::refresh(const ConnectFacts & facts) {
     for (const std::string & id : ids) {
         const json rec = record["clients"][id];
         const json * c = find_entry(catalog_, id);
-        if (!c || record_state(rec) != "connected") continue;
+        if (!c || record_state(rec) != k_state_connected) continue;
         std::vector<WantedFile> plan;
         std::string err;
         if (!plan_client(*c, dated(facts, rec), plan, err) || !record_outdated(rec, plan)) continue;

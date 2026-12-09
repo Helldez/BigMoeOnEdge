@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { copyText } from '../../lib/clipboard';
+  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
   import ParamField from './ParamField.svelte';
   import { api, isStopped } from '../../lib/api';
   import { commandLine } from '../../lib/format';
@@ -68,7 +68,7 @@
     } catch {
       copied = 'failed';
     }
-    setTimeout(() => (copied = copied === 'ok' ? 'idle' : copied), 2000);
+    setTimeout(() => (copied = copied === 'ok' ? 'idle' : copied), COPIED_FEEDBACK_MS);
   }
 
   async function reload() {

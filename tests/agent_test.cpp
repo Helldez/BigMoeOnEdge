@@ -1150,9 +1150,8 @@ static void connect_tests() {
              {"key": ["model"], "value": "{{model}}"}]},
            {"path": "~/.a/config.toml", "format": "toml", "set": [
              {"key": ["model_provider"], "value": "bmoe"},
-             {"key": ["providers", "bmoe"], "value": {"base_url": "{{base_url}}", "env_key": "{{api_key_ref}}"}}]}],
-         "snippet": "URL={{origin}}"},
-        {"id": "k", "name": "K", "key_ref": "$BMOE_API_KEY", "files": [
+             {"key": ["providers", "bmoe"], "value": {"base_url": "{{base_url}}", "env_key": "{{api_key_ref}}"}}]}]},
+        {"id": "k", "name": "K", "key_ref": "${{key_env}}", "files": [
            {"path": "~/.k/models.yml", "format": "yaml", "set": [
              {"key": ["providers", "bmoe"], "value": {"apiKey": "{{api_key}}", "auth": "{{auth_none}}",
                                                      "models": [{"id": "{{model}}", "input": "{{input}}"}]}}]}]},
@@ -1258,8 +1257,12 @@ static void connect_tests() {
     remote.home.clear();
     list = conn.list(remote, false);
     check(list["local"] == false && list["clients"][0]["writable"] == false && list["clients"][0]["files"].empty() &&
-              list["clients"][0]["snippet"] == "URL=http://192.168.1.5:8765",
-          "the network gets the settings with this server's address as it reaches it");
+              list["clients"][0]["snippet"].get<std::string>().find("// ~/.a/settings.json\n") == 0 &&
+              list["clients"][0]["snippet"].get<std::string>().find("\"URL\": \"http://192.168.1.5:8765\"") !=
+                  std::string::npos &&
+              list["clients"][0]["snippet"].get<std::string>().find("# ~/.a/config.toml\n") != std::string::npos,
+          "the network gets the settings Connect writes, with this server's address as it reaches it: " +
+              list["clients"][0]["snippet"].dump());
     check(!conn.connect("s", f, result, status, err) && status == 400, "an app with only a snippet is not written");
     check(!conn.connect("nope", f, result, status, err) && status == 404, "an unknown app is 404");
 }

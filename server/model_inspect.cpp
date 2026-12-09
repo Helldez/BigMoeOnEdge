@@ -1,5 +1,6 @@
 #include "model_inspect.h"
 
+#include "atomic_file.h"
 #include "model_files.h"
 #include "model_pick.h"
 #include "plan_view.h"
@@ -95,16 +96,8 @@ bool read_kept_facts(const fs::path & file, RemoteHeader & out) {
 void keep_facts(const fs::path & file, const RemoteHeader & h) {
     json j = header_facts_json(h);
     j["engine"] = version();
-    std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
-    const fs::path tmp = file.string() + ".part";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << j.dump();
-        if (!out) return;
-    }
-    fs::rename(tmp, file, ec);
-    if (ec) fs::remove(tmp, ec);
+    std::string err;
+    write_file_atomic(file.u8string(), j.dump(), false, err);
 }
 
 } // namespace

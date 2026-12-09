@@ -34,6 +34,12 @@ struct ConnectFacts {
     std::function<bool(const std::string &)> has_program;
 };
 
+// An agent's Connect state in GET /api/connect and the connect/disconnect answers (docs/agent.md):
+// every key Connect wrote still holds it, some key was changed since, or not connected.
+inline constexpr const char * k_state_connected = "connected";
+inline constexpr const char * k_state_changed = "changed";
+inline constexpr const char * k_state_off = "off";
+
 // The most an agent is told to ask for in one answer: a long answer within the context, short of
 // the whole of it, which would leave no room for the conversation itself.
 inline constexpr int k_connect_max_output = 32768;

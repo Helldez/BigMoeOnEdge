@@ -6,7 +6,7 @@
   // list of whatever the plan holds. The plan itself lives in the server store, which reads it
   // again when a session opens and when a turn ends, so this page only draws it.
   import { onMount } from 'svelte';
-  import { copyText } from '../lib/clipboard';
+  import { COPIED_FEEDBACK_MS, copyText } from '../lib/clipboard';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
   import MachineStory from '../components/machine/MachineStory.svelte';
@@ -36,13 +36,11 @@
     error = '';
     const before = { ...(server.config?.values ?? {}) };
     try {
-      const cfg = await api.applyPlan();
+      // Applying is using: the plan's model runs on it now. Whether that needs a load (nothing open,
+      // another model open, a value taken only at load moved) is the server's decision.
+      const cfg = await api.applyPlan({ load: true });
       server.setConfig(cfg);
       applied = appliedChanges(before, cfg.values, server.params ?? []);
-      // Applying is using: the plan's model runs on it now. Nothing open, or another model open,
-      // loads the plan's model; the same model reloads when a value it only takes at load moved.
-      const open = server.info?.model?.path ?? '';
-      if (modelPath && (open !== modelPath || cfg.reload_required)) await api.load(modelPath);
     } catch (e) {
       if (!isStopped(e)) error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -96,7 +94,7 @@
     } catch {
       diag = 'failed';
     }
-    setTimeout(() => (diag = diag === 'ok' ? 'idle' : diag), 2000);
+    setTimeout(() => (diag = diag === 'ok' ? 'idle' : diag), COPIED_FEEDBACK_MS);
   }
   // The plan in detail, one view at a time: the choices to change, the runs it made, its reasons.
   // Why the plan is what it is reads under the board, never behind a tab: the tabs are what a
@@ -218,7 +216,7 @@
     <DeviceBoard plan={avail} />
 
     <section class="why" aria-labelledby="why-title">
-      <h2 id="why-title">{t('machine.tab.why')}</h2>
+      <h2 id="why-title">{t('machine.why')}</h2>
       <MachineStory plan={avail} />
       {#if avail.host}
         <div class="card band"><MemoryBand plan={avail} /></div>

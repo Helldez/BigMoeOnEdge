@@ -1,7 +1,10 @@
 #include "connect_command.h"
 
 #include "access.h"
+#include "connect.h"
 #include "json_util.h"
+#include "listen_port.h"
+#include "server.h"
 
 #include <cpp-httplib/httplib.h>
 
@@ -12,32 +15,36 @@ namespace bmoe::server {
 
 namespace {
 
-// Where the server listens when started without --port, which is where this looks unless told.
-constexpr const char * kDefaultServer = "http://127.0.0.1:8765";
+// Where the server listens when started without --host and --port (server.h), which is where this
+// looks unless told: by --server, or by the port file the launcher had the server write.
+std::string default_server(int port) {
+    return "http://" + std::string(kDefaultHost) + ":" + std::to_string(port);
+}
 
 void usage() {
-    std::printf("usage: bmoe-server connect [<agent> [--off]] [--server URL] [--api-key-file FILE]\n"
+    std::printf("usage: bmoe-server connect [<agent> [--off]] [--server URL | --port-file FILE] [--api-key-file FILE]\n"
                 "  (no agent)   list the coding agents and whether each is connected\n"
                 "  <agent>      write its settings so it uses this server's model\n"
                 "  <agent> --off  give its settings back as they were\n"
                 "  --server     the running server on this computer (default %s)\n"
+                "  --port-file  the port file the server wrote (--port-file), for a server on another port\n"
                 "  --api-key-file  the server's key, when it was started with one\n",
-                kDefaultServer);
+                default_server(kDefaultPort).c_str());
 }
 
 std::string state_text(const json & c) {
     if (c.value("kind", "") != "agent") return "set up by hand";
     if (c.value("installed", json()) == false) return "not installed";
-    const std::string s = c.value("state", "off");
-    if (s == "connected") return c.value("outdated", false) ? "connected (out of date)" : "connected";
-    if (s == "changed") return "connected, changed by hand since";
+    const std::string s = c.value("state", k_state_off);
+    if (s == k_state_connected) return c.value("outdated", false) ? "connected (out of date)" : "connected";
+    if (s == k_state_changed) return "connected, changed by hand since";
     return "not connected";
 }
 
 } // namespace
 
 int run_connect_command(int argc, char ** argv) {
-    std::string agent, server = kDefaultServer, key_file;
+    std::string agent, server, port_file, key_file;
     bool off = false;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
@@ -46,8 +53,8 @@ int run_connect_command(int argc, char ** argv) {
             return 0;
         } else if (a == "--off") {
             off = true;
-        } else if ((a == "--server" || a == "--api-key-file") && i + 1 < argc) {
-            (a == "--server" ? server : key_file) = argv[++i];
+        } else if ((a == "--server" || a == "--api-key-file" || a == "--port-file") && i + 1 < argc) {
+            (a == "--server" ? server : a == "--port-file" ? port_file : key_file) = argv[++i];
         } else if (!a.empty() && a[0] != '-' && agent.empty()) {
             agent = a;
         } else {
@@ -55,6 +62,15 @@ int run_connect_command(int argc, char ** argv) {
             return 2;
         }
     }
+    if (server.empty() && !port_file.empty()) {
+        const int port = read_port_file(port_file);
+        if (port == 0) {
+            std::fprintf(stderr, "bmoe-server connect: no port in %s: is the server running?\n", port_file.c_str());
+            return 1;
+        }
+        server = default_server(port);
+    }
+    if (server.empty()) server = default_server(kDefaultPort);
     std::string key, err;
     if (!key_file.empty() && !read_api_key_file(key_file, key, err)) {
         std::fprintf(stderr, "bmoe-server connect: %s\n", err.c_str());

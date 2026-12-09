@@ -49,6 +49,12 @@ describe('api', () => {
     expect(calls[4].init.body).toBe('{"model":"m.gguf"}');
   });
 
+  it('sends the wish to load with the plan as its body', async () => {
+    stub();
+    await api.applyPlan({ load: true });
+    expect(calls[0].init.body).toBe('{"load":true}');
+  });
+
   it('sends a read as a plain GET', async () => {
     stub();
     await api.info();

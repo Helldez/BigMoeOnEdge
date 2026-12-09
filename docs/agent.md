@@ -277,11 +277,14 @@ not written while that sign-in is there (`when: no_login`), and the result says 
 only there (a loopback client, with a home folder: a phone has none). Any other client gets the
 same list as settings to type by hand: each `snippet` already carries the server's address as
 that client reached it (the request's `Host`), so a laptop on the network copies settings that
-work from the laptop. `network` says whether other devices can reach the server at all.
+work from the laptop. An agent's snippet is made from the same catalog keys Connect writes (each
+file, under a comment naming where it goes, then the command that starts it), so the two cannot
+disagree; only an app without files (an SDK, a web UI) has a snippet written in the catalog. `network` says whether other devices can reach the server at all.
 
 **From a terminal.** `bmoe-server connect` lists the agents and their state, `bmoe-server connect
 <id>` connects one and `bmoe-server connect <id> --off` disconnects it, through the running server
-on this computer (`--server URL`, `--api-key-file FILE` when it has a key): a server with no screen
+on this computer (`--server URL`, or `--port-file FILE` for a server started with `--port-file`
+that may have moved off its port; `--api-key-file FILE` when it has a key): a server with no screen
 is set up over SSH the same way.
 
 ## Other agents

@@ -143,8 +143,8 @@ struct PlanView: View {
         if !others.isEmpty { OtherDevices(devices: others) }
         WhyThisPlan(plan: p)
         hits(p.figures)
-        SectionTitle("Choices")
-        Text("Tap a choice to change it here. Values you set are kept over the plan's.")
+        SectionTitle(ScreenWords.choices)
+        Text(ScreenWords.choicesHint)
             .font(.ui(13)).foregroundStyle(Palette.muted)
         PlanDecisions(decisions: p.decisions, openSetting: nav.openSetting, editable: true)
         if !p.args.isEmpty { Fold(title: "Command") { CommandText(text: p.reproduceLine) } }
@@ -212,10 +212,10 @@ struct PlanView: View {
         VStack(alignment: .leading, spacing: Grid.s) {
             HStack(spacing: Grid.s) {
                 measureButton(primary: false)
-                Button(applying ? "Applying…" : "Apply plan") { Task { await apply() } }
+                Button(applying ? ScreenWords.applying : ScreenWords.applyPlan) { Task { await apply() } }
                     .buttonStyle(.appPrimary).disabled(applying || measuring)
             }
-            Text("Values you set yourself are never changed.").font(.ui(12)).foregroundStyle(Palette.muted)
+            Text(ScreenWords.applyHelp).font(.ui(12)).foregroundStyle(Palette.muted)
             if let applied { appliedList(applied) }
             if engine.config?.reloadRequired == true, engine.ready {
                 HStack(spacing: Grid.s) {
@@ -262,14 +262,9 @@ struct PlanView: View {
         applied = nil
         let before = engine.config?.values ?? [:]
         do {
-            try await engine.applyPlan()
+            // Applying is using: the server loads the plan's model when it needs to.
+            try await engine.applyPlan(load: true)
             applied = AppliedChange.between(before, engine.config?.values ?? [:], params: engine.params)
-            // Applying is using: the plan's model loads on it, or reloads when a value it only takes
-            // at load moved.
-            if let model = plan?.model, !model.isEmpty,
-               engine.info?.model?.path != model || engine.config?.reloadRequired == true {
-                try await engine.load(model)
-            }
         } catch {
             failure = error.localizedDescription
         }
@@ -771,17 +766,17 @@ private struct WhyThisPlan: View {
 
     var body: some View {
         let regime = plan.decisions.first { $0.knob == "regime" }
-        Fold(title: "Why this plan", open: true) {
+        Fold(title: ScreenWords.whyPlan, open: true) {
             VStack(alignment: .leading, spacing: Grid.s) {
                 if let h = plan.host, h.memoryTotal > 0 {
-                    step("Free memory", "\(Bytes.label(h.holdable)) of \(Bytes.label(h.memoryTotal))", h.text)
+                    step(ScreenWords.storyMemory, "\(Bytes.label(h.holdable)) of \(Bytes.label(h.memoryTotal))", h.text)
                     arrow
                 }
                 if plan.modelFileBytes > 0 {
-                    step("The model", Bytes.label(plan.modelFileBytes), plan.modelSizeText)
+                    step(ScreenWords.storyModel, Bytes.label(plan.modelFileBytes), plan.modelSizeText)
                     arrow
                 }
-                step("So", plan.sentence.isEmpty ? plan.regime : plan.sentence, regime?.brief ?? "")
+                step(ScreenWords.storySo, plan.sentence.isEmpty ? plan.regime : plan.sentence, regime?.brief ?? "")
             }
         }
     }

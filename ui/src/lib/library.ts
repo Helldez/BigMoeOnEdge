@@ -47,6 +47,33 @@ export function deleteTarget(
   return null;
 }
 
+/** The row of a file on disk: its delete target read from the listing, the title the entry's when
+ *  one made it. */
+function diskRow(
+  m: LocalModel,
+  data: Pick<ModelsResponse, 'models_dir' | 'folders'>,
+  entry: CatalogEntry | null,
+  state: RowState,
+): LibraryRow {
+  const del = deleteTarget(m, data);
+  return {
+    key: m.path,
+    title: entry?.title ?? m.name,
+    local: m,
+    entry,
+    state,
+    suggested: false,
+    deleteName: del?.name ?? null,
+    deleteDir: del?.dir ?? '',
+  };
+}
+
+/** A companion file (a projector, a draft head) as a row, so it is deleted the way a model is; it is
+ *  never one of `libraryRows`. */
+export function companionRow(m: LocalModel, data: Pick<ModelsResponse, 'models_dir' | 'folders'>): LibraryRow {
+  return diskRow(m, data, null, 'on_disk');
+}
+
 /** A running download, as the events report it or, before the first event, as the listing does. */
 export function isDownloading(entry: CatalogEntry, dl: DownloadEvent | undefined): boolean {
   return dl ? dl.state === 'running' : entry.status === 'downloading';
@@ -101,17 +128,7 @@ export function libraryRows(
     else if (entry && isDownloading(entry, dl)) state = 'downloading';
     else if (!m.complete) state = entry?.partial ? 'partial' : 'incomplete';
     else state = 'on_disk';
-    const del = deleteTarget(m, data);
-    rows.push({
-      key: m.path,
-      title: entry?.title ?? m.name,
-      local: m,
-      entry,
-      state,
-      suggested: false,
-      deleteName: del?.name ?? null,
-      deleteDir: del?.dir ?? '',
-    });
+    rows.push(diskRow(m, data, entry, state));
   }
   const started: LibraryRow[] = [];
   const suggested: LibraryRow[] = [];

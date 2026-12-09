@@ -1712,6 +1712,13 @@ the decisions so `GET /api/config` returns them under `plan`. Returns the config
 made from the configuration without the plan layer (defaults, launch flags, the person's values),
 so its `values` are complete on their own and replace the previous plan whole.
 
+With a body `{"load": true}` it also puts the plan to use, and the server decides whether that needs
+a load: the plan's model is loaded when no model or another model is open, or reloaded when a value
+taken only at load moved (the config's `reload_required`). The answer then comes after the load, as
+`POST /api/load`'s does, and a load stopped meanwhile answers `400` with code `stopped` (the plan
+is applied all the same). Without a body, or with `load` false, nothing is loaded. Every client
+asks for `load`, so this rule is written once, here.
+
 The plan layer belongs to the model it was made for. Its values are placement for that one file on
 this machine: layer counts, tensor overrides, a device split, a cache budget. While the settings
 name another model, the layer is left out of the config and `plan` is `null`, with Auto on or off.

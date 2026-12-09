@@ -1,5 +1,7 @@
 #include "settings_store.h"
 
+#include "atomic_file.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -253,17 +255,9 @@ void SettingsStore::save_locked() const {
         doc["model_folders"] = {{"models_dir", folders_.models_dir}, {"scan_dirs", folders_.scan_dirs}};
     if (!recent_.empty()) doc["recent_models"] = recent_;
 
-    // Write-then-rename, so a crash mid-write leaves the previous file rather than half of one.
-    std::error_code ec;
-    const fs::path p = fs::u8path(path_);
-    fs::create_directories(p.parent_path(), ec);
-    const fs::path tmp = p.string() + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) return;
-        out << doc.dump(2) << "\n";
-    }
-    fs::rename(tmp, p, ec);
+    // Best effort, like every save here: a file that cannot be written keeps the previous one.
+    std::string err;
+    write_file_atomic(path_, doc.dump(2) + "\n", false, err);
 }
 
 } // namespace bmoe::server

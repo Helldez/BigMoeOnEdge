@@ -10,7 +10,7 @@
   import StreamingBadge from '../components/StreamingBadge.svelte';
   import { api, isStopped } from '../lib/api';
   import { formatBytes, resumeLabel } from '../lib/format';
-  import { deleteTarget, foldedRows, libraryRows, type LibraryRow, type RowState } from '../lib/library';
+  import { companionRow, foldedRows, libraryRows, type LibraryRow, type RowState } from '../lib/library';
   import { router } from '../stores/router.svelte';
   import { href } from '../lib/route';
   import { roleLabel, splitByRole } from '../lib/roles';
@@ -386,13 +386,13 @@
         <summary class="muted">{tp('models.companions', localGroups.companions.length)}</summary>
         <ul>
           {#each localGroups.companions as m (m.path)}
-            {@const del = deleteTarget(m, data)}
+            {@const cr = companionRow(m, data)}
             <li>
               <span class="name">{m.name}</span>
               <span class="badge">{roleLabel(m.role ?? '')}</span>
               <span class="muted">{formatBytes(m.bytes)}{m.arch ? `, ${m.arch}` : ''}{m.folder ? `, ${t('models.in')} ${m.folder}` : ''}</span>
-              {#if del}
-                <button type="button" class="danger small" disabled={pending[`del:${m.path}`]} onclick={() => deleteModel({ key: m.path, title: m.name, local: m, entry: null, state: 'on_disk', suggested: false, deleteName: del.name, deleteDir: del.dir })}>
+              {#if cr.deleteName}
+                <button type="button" class="danger small" disabled={pending[`del:${m.path}`]} onclick={() => deleteModel(cr)}>
                   {confirming === m.path ? t('action.delete') : t('models.deleteAsk')}<span class="visually-hidden"> {m.name}</span>
                 </button>
                 {#if confirming === m.path}<button type="button" class="small" onclick={() => (confirming = '')}>{t('action.keep')}</button>{/if}

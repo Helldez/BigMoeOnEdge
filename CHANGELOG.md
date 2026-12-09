@@ -43,6 +43,20 @@ Semantic Versioning.
   the question, and things to try as rows.
 - **Device choices are named with a comma.** A device row of the parameter table reads
   "NVIDIA GeForce RTX 3060 (1), CUDA" (`GET /api/params`), as every other list in the UIs does.
+- **The settings to copy by hand for an agent are the ones Connect writes.** Each agent's snippet
+  was a second, hand-written copy of its settings in the catalog, and some had drifted (Claude
+  Code's named one model where Connect sets four; Pi's lacked fields Connect writes). The server now
+  makes the snippet from the same catalog keys, file by file, with the command that starts it; only
+  apps without files keep a written snippet. The environment variable of the key is named once
+  (`{{key_env}}`), and a login file may name its `format`.
+- **One source for what is repeated in the server.** The protocol paths a client is told
+  (`api_paths.h`) are the ones the routes register; one atomic file writer serves every file the
+  server keeps; the address a network client is given comes from one helper; Connect's states and
+  the event stream's keep-alive are named constants; the JSON, TOML and YAML editors of Connect are
+  one file each behind `config_edit.h`.
+- **One dictionary per app for the Machine and Settings words** (Android `Words.kt`, iOS
+  `ScreenWords.swift`), and on the web UI one copy-feedback delay, one source for the server's
+  model, key and address on Connect, and no server flag named on it.
 
 ### Added
 
@@ -230,7 +244,11 @@ Semantic Versioning.
 - **Apply plan loads the model.** It saved the plan's values and loaded nothing unless the same model
   was open and needed a reload, so on a machine with nothing loaded it seemed to do nothing. On the
   web UI, the desktop app and the Android and iOS apps it now loads the plan's model on them, or
-  reloads it when a value it takes at load moved.
+  reloads it when a value it takes at load moved. Whether a load is needed is decided once, by the
+  server (`POST /api/plan/apply` with `{"load": true}`), instead of by each UI; a second tap on the
+  Android app while it applies is ignored, as on the others.
+- **`bmoe-server connect` finds a server that moved off its port.** It takes `--port-file FILE`, as
+  the desktop and the apps do, and its default address is the server's own default, not a copy.
 - **One list of models to get: For this computer.** Models showed the catalog's models twice, as a
   Suggested list under the person's own and again as rows of For this computer; the Suggested list
   and the first visit's suggestion buttons are gone. Size against speed says the picked model's

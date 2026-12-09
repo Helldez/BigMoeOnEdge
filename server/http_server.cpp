@@ -14,6 +14,7 @@
 #include "client_watch.h"
 #include "cpu_thermal.h"
 #include "anthropic_messages.h"
+#include "api_paths.h"
 #include "connect.h"
 #include "connect_command.h"
 #include "decide_protocol.h"
@@ -112,6 +113,8 @@ constexpr std::chrono::seconds kEventLivenessPoll{1};
 // without this a finished answer read as still writing until the next ping, 15 s later.
 constexpr std::chrono::milliseconds kEventBurstSettle{50};
 constexpr const char * kEventNudge = ":\n\n";
+// The keep-alive an idle stream gets: an SSE comment, which every client skips.
+constexpr const char * kSsePing = ": ping\n\n";
 // How often a server started by an app (--parent-pid) looks for it.
 constexpr std::chrono::seconds kParentPollInterval{1};
 // A client that vanishes without closing (a phone that drops off Wi-Fi) is invisible to the checks
@@ -625,7 +628,6 @@ struct App {
             }
         }
         runs.begin(std::move(e));
-        store.note_loaded(requested.model_path);
     }
 
     // The network, for reading a repository (http_fetch.h), and where its bytes in flight go.
@@ -1494,7 +1496,7 @@ void register_routes(httplib::Server & svr, App & app) {
             // that fails while another client's turn runs stops nothing of that turn.
             const auto closed = [&sink] { return !sink.is_writable(); };
             StreamKeepalive out_stream([&sink](const std::string & f) { return sink.write(f.data(), f.size()); },
-                                       ": ping\n\n", kEventPingInterval, closed, kEventLivenessPoll);
+                                       kSsePing, kEventPingInterval, closed, kEventLivenessPoll);
             auto write = [&](const std::string & frame) { out_stream.write(frame); };
             auto chunk = [&](const json & delta, const json & finish, const json & extra) {
                 json c = chunk_json(meta, delta, finish);
@@ -1643,7 +1645,7 @@ void register_routes(httplib::Server & svr, App & app) {
                 // A client that left stops this turn, its prefill included (stream_keepalive.h).
                 const auto closed = [&sink] { return !sink.is_writable(); };
                 StreamKeepalive out_stream([&sink](const std::string & f) { return sink.write(f.data(), f.size()); },
-                                           ": ping\n\n", kEventPingInterval, closed, kEventLivenessPoll);
+                                           kSsePing, kEventPingInterval, closed, kEventLivenessPoll);
                 const auto write = [&](const json & j) { out_stream.write("data: " + dump(j) + "\n\n"); };
                 // The text is the generation as written, so each token's text extends the last one's.
                 // A piece goes out once it is whole UTF-8; the answer's end sends whatever is left,
@@ -1684,13 +1686,13 @@ void register_routes(httplib::Server & svr, App & app) {
             });
         };
     };
-    svr.Post("/completion", text_completion(CompletionDialect::Llama));
+    svr.Post(kLlamaCompletionPath, text_completion(CompletionDialect::Llama));
     svr.Post("/completions", text_completion(CompletionDialect::Llama));
     svr.Post("/v1/completions", text_completion(CompletionDialect::OpenAi));
 
     // The Anthropic Messages API, for Claude Code (anthropic_messages.h). The request names a model;
     // the loaded one answers, as on the chat endpoint.
-    svr.Post("/v1/messages", [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(kAnthropicMessagesPath, [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         AnthropicRequest ar;
@@ -1732,7 +1734,7 @@ void register_routes(httplib::Server & svr, App & app) {
         meta.id = "resp_" + std::to_string(++app.chat_seq);
         meta.created = (long long) std::time(nullptr);
         meta.model = app.host.model_name();
-        agent_turn<ResponsesStream>(app, req, res, rr.turn, rr.stream, meta, response_json, std::string(": ping\n\n"));
+        agent_turn<ResponsesStream>(app, req, res, rr.turn, rr.stream, meta, response_json, std::string(kSsePing));
     });
 
     // A decision: which of a list of choices the model would answer next, from one prefill and no
@@ -1781,7 +1783,7 @@ void register_routes(httplib::Server & svr, App & app) {
                     } else if (frame.empty()) {
                         if (!sink.is_writable()) break;
                         if (std::chrono::steady_clock::now() - last_write < kEventPingInterval) continue;
-                        frame = ": ping\n\n";
+                        frame = kSsePing;
                     } else {
                         nudge = true;
                     }
@@ -2174,7 +2176,13 @@ void register_routes(httplib::Server & svr, App & app) {
         send_json(res, json{{"runs", app.runs.list()}});
     });
 
-    svr.Post("/api/plan/apply", [&](const httplib::Request &, httplib::Response & res) {
+    svr.Post("/api/plan/apply", [&](const httplib::Request & req, httplib::Response & res) {
+        // `{"load": true}` also opens the model on the plan: the one place that decides whether
+        // applying needs a load, for every UI (the plan's model is not the open one, or a value the
+        // plan set takes effect only at load).
+        json body = json::object();
+        if (!req.body.empty() && !parse_body(req, res, body)) return;
+        const bool load = body.contains("load") && body["load"].is_boolean() && body["load"].get<bool>();
         if (!planner_available())
             return send_error(res, 409, "this build does not include the automatic hardware planner");
         PlanOutcome p;
@@ -2185,8 +2193,15 @@ void register_routes(httplib::Server & svr, App & app) {
         if (!p.ok || p.body.value("model", "") != app.store.config().model_path)
             return send_error(res, 409, "compute a plan for the current model first (GET /api/plan)");
         app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
-        send_json(res, app.config_object());
+        json cfg = app.config_object();
         app.publish_config();
+        if (load && (app.host.model_path() != app.store.config().model_path || cfg.value("reload_required", false))) {
+            const std::string err = app.load_current();
+            if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);
+            if (!err.empty()) return send_error(res, 400, err);
+            cfg = app.config_object();
+        }
+        send_json(res, cfg);
     });
 
     // ── backend packs and updates (update_service.h; local clients only, access.h) ──
@@ -2581,9 +2596,11 @@ int run(int argc, char ** argv, const Embedding & embedding) {
         std::make_unique<Connections>(app.agent_routes.clients, (fs::u8path(data_dir) / "connections.json").u8string());
     app.agent_routes.connections = app.connections.get();
     app.agent_routes.configured_ctx = [&app] { return app.store.config().n_ctx; };
-    // A model loaded: the agents Connect set up ask for it, at its context, from now on.
+    // A model loaded: it joins the recent models (a load that failed or was stopped never does), and
+    // the agents Connect set up ask for it, at its context, from now on.
     app.host.set_ready_sink([&app] {
         if (app.closing) return;
+        app.store.note_loaded(app.host.model_path());
         const std::vector<std::string> ids = app.connections->refresh(local_connect_facts(app.agent_routes));
         for (const std::string & id : ids)
             log_printf(LogLevel::Info, "connect: %s now asks for the loaded model", id.c_str());

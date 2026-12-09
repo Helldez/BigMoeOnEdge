@@ -15,7 +15,8 @@
   let { data, onChanged, onAdd }: { data: ModelsResponse; onChanged: (next: ModelsResponse) => void; onAdd: () => void } = $props();
 
   let folders = $derived(data.folders);
-  let typing = $state<'' | 'models'>('');
+  // In a browser the new models folder is typed: true while that form is open.
+  let typing = $state(false);
   let typed = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -25,7 +26,7 @@
     error = '';
     try {
       onChanged(await api.setModelFolders(change));
-      typing = '';
+      typing = false;
       typed = '';
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -34,17 +35,15 @@
     }
   }
 
-  async function choose(which: 'models') {
+  async function chooseModelsDir() {
     if (!isDesktop()) {
-      typing = which;
+      typing = true;
       typed = '';
       return;
     }
     const path = await desktop.pickFolder();
     if (path) await save({ models_dir: path });
   }
-
-
 
   function removeScan(path: string) {
     return save({ scan_dirs: (folders?.chosen_scan_dirs ?? []).filter((d) => d !== path) });
@@ -62,7 +61,7 @@
   </p>
   {#if folders && !folders.models_dir_at_launch}
     <div class="actions">
-      <button type="button" disabled={busy} onclick={() => choose('models')}>{t('folders.change')}</button>
+      <button type="button" disabled={busy} onclick={chooseModelsDir}>{t('folders.change')}</button>
       {#if folders.chosen_models_dir}
         <button type="button" disabled={busy} onclick={() => save({ models_dir: '' })}>{t('folders.default')}</button>
       {/if}
@@ -101,7 +100,7 @@
           autocomplete="off"
         />
         <button type="submit" class="primary" disabled={!typed.trim() || busy}>{t('folders.use')}</button>
-        <button type="button" onclick={() => (typing = '')}>{t('action.cancel')}</button>
+        <button type="button" onclick={() => (typing = false)}>{t('action.cancel')}</button>
       </form>
     {/if}
   {:else if data.scan_dirs?.length}

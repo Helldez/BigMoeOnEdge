@@ -529,6 +529,7 @@ export const en = {
   'tasks.outcome.error': 'failed',
   'tasks.outcome.stopped': 'stopped',
   'tasks.needsApproval': 'Last run left {n} step(s) undone: they needed an approval, and nobody is there to give it. Open the run to see what, or let the task do more with Full access in Edit.',
+  'tasks.needsApproval.some': 'Last run left steps undone: they needed an approval, and nobody is there to give it. Open the run to see what, or let the task do more with Full access in Edit.',
   'tasks.openRun': 'Open',
   'tasks.runNow': 'Run now',
   'tasks.title': 'Name',
@@ -620,7 +621,9 @@ export const en = {
   'connect.remote.key': 'This engine asks for a key: use the one you were given where the settings say so.',
   'connect.nohome': 'This device keeps no coding agents. Copy the settings below into an agent on another computer.',
   'connect.network': 'Other devices on your network can use this engine too: open this page on them to get their settings, already with this computer\'s address.',
-  'connect.local': 'Only this computer can reach this engine. To use it from other devices, start the server with --host and --api-key-file.',
+  'connect.local': 'Only this computer can reach this engine. To use it from other devices, serve it on the network with a key:',
+  'connect.local.doc': 'how to serve on the network',
+  'connect.local.above': 'Only this computer can reach this engine. To use it from other devices, turn on {setting} above.',
   'connect.local.desktop': 'Only this computer can reach this engine. To use it from other devices, turn on {setting} in',
 
   // First run.
@@ -976,7 +979,7 @@ export const en = {
   'machine.tabs': 'The plan in detail',
   'machine.tab.choices': 'Choices',
   'machine.tab.runs': 'Last runs',
-  'machine.tab.why': 'Why this plan',
+  'machine.why': 'Why this plan',
   'machine.col.decision': 'Decision',
   'machine.col.value': 'Value',
   'machine.col.source': 'Comes from',

@@ -175,7 +175,9 @@ export const api = {
    *  planner's probes again instead. */
   plan: (mode: 'cached' | 'measure' = 'cached') =>
     request<Plan>('GET', mode === 'measure' ? 'api/plan?measure=1' : 'api/plan?cached=1', undefined, isPlan),
-  applyPlan: () => request<Config>('POST', 'api/plan/apply', undefined, isConfig),
+  /** Takes the plan's values; `load` asks the server to load (or reload) the plan's model when it
+   *  decides that is needed. A load stopped meanwhile answers 400 `stopped`, as `load` does. */
+  applyPlan: (opts?: { load?: boolean }) => request<Config>('POST', 'api/plan/apply', opts, isConfig),
   /** The plan again with `values` tried (null: back to the plan), and what that does; nothing is kept. */
   tryPlan: (values: Record<string, ParamValue | null>) =>
     request<PlanTry>('POST', 'api/plan/try', { values }, (v): v is PlanTry => isPlan(v) && Array.isArray((v as PlanTry).effects)),

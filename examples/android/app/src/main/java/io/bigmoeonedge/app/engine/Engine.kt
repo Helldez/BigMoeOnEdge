@@ -913,8 +913,25 @@ object Engine {
         }
     }
 
-    suspend fun applyPlan(): Result<ConfigState> = withContext(Dispatchers.IO) {
-        catching { ConfigState.of(api.applyPlan()).also { c -> _state.update { it.copy(config = c) } } }
+    /**
+     * The plan into the settings; with [load], the model opened on it when the server says it must be.
+     * A load the person stopped is no failure (the status line says so): the plan was applied, and
+     * the configuration is read again to show it.
+     */
+    suspend fun applyPlan(load: Boolean = false): Result<ConfigState> = withContext(Dispatchers.IO) {
+        catching {
+            if (load) {
+                cancelIdleUnload()
+                _state.update { it.copy(crashNote = null) }
+            }
+            val raw = try {
+                api.applyPlan(load)
+            } catch (e: ApiException) {
+                if (!load || e.code != ApiException.CODE_STOPPED) throw e
+                api.config()
+            }
+            ConfigState.of(raw).also { c -> _state.update { it.copy(config = c) } }
+        }
     }
 
     // ── a model from a Hugging Face repository (data/HfRepo.kt) ──

@@ -3,7 +3,7 @@ package io.bigmoeonedge.app.chat
 /**
  * The words of the conversation's status line, its welcome, the figures under an answer and the
  * theme setting: the web UI's (ui/src/lib/text/en.ts, keys `buddy.*`, `conversation.welcome*`,
- * `figure.*` and `settings.theme*`), kept in one place so the three UIs say the same thing. Where the web says "this computer" the phone says
+ * `figure.*` and `settings.theme*`, and the plan screen's `plan.apply*` and `machine.story.*`), kept in one place so the three UIs say the same thing. Where the web says "this computer" the phone says
  * "this phone"; the welcome drops the folder clause, since a phone has no workspaces.
  */
 object Words {
@@ -60,6 +60,27 @@ object Words {
     const val FIGURES_OPEN = "How it ran"
     const val TO_PLAN = "See the plan"
     const val TO_METRICS = "All figures"
+
+    /** The plan screen's Apply and its line (web `plan.apply`, `plan.apply.help`). */
+    const val APPLY_PLAN = "Apply plan"
+    const val APPLYING = "Applying…"
+    const val APPLY_HELP = "Loads the model on this plan. Values you set yourself are never changed."
+    /** The plan's choices, each changed where it is read. */
+    const val CHOICES = "Choices"
+    const val CHOICES_HINT = "Tap a choice to change it here. Values you set are kept over the plan's."
+    /** Why the plan is what it is, step by step (web `machine.tab.why`, `machine.story.*`). */
+    const val WHY_PLAN = "Why this plan"
+    const val STORY_MEMORY = "Free memory"
+    const val STORY_MODEL = "The model"
+    const val STORY_SO = "So"
+    /** What a failed call says when the server gave no message of its own. */
+    const val NOT_SAVED = "Saving failed; your change is not applied yet. Try again."
+    const val NOT_RESET = "The reset failed. Try again."
+    const val NOT_APPLIED = "The plan could not be applied. Try again."
+
+    /** The network card's point, said while folded too. */
+    const val SERVE_NETWORK = "Serve on the network"
+    const val SERVE_NETWORK_LEAD = "Your computer and other devices can use this phone's model, as an OpenAI-compatible server."
 
     const val THEME = "Theme"
     const val THEME_SYSTEM = "System"
