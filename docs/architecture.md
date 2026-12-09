@@ -26,8 +26,10 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 server_seams (what a test puts in place of the engine and the planner),
                 settings_store, event_bus, json_util,
                 model_files (which gguf names make one model, the one-level folder scan, and what a
-                file is for by its header: model, projector, draft), plan_view (the plan as the Plan
-                screen draws it, every word included), download_policy (which download failures
+                file is for by its header: model, projector, draft), plan_view (the plan as the Machine
+                screen draws it, every word included, and a tried change's effects in words),
+                device_pictures (which picture shows a device: rules read from catalog/devices.json),
+                run_log (the last runs, expected against measured), download_policy (which download failures
                 are retried and when, what a resume needs on disk, where a .part may be deleted,
                 what a catalog file's name, URL and digest may be, the protocols curl may use),
                 sha256 (the digest a finished download is checked against),
@@ -50,8 +52,11 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 may keep a worker team per calling thread, as ggml's OpenMP CPU backend does);
                 engine_host: the one Session, loads, the turn line, over the HostedSession seam
                 (hosted_session.h) its test drives with a scripted session; model_library: files, catalog,
-                downloads; planner_adapter: /api/plan;
+                downloads; planner_adapter: /api/plan, a change tried against it (/api/plan/try), a
+                model priced before download;
                 hf_repo (a Hugging Face repository as a source of models, pure rules),
+                model_discover (models found at the publishers catalog/sources.json names, kept
+                and refreshed in the background: GET /api/discover),
                 model_inspect (a model's gguf header read before download, against this machine),
                 request_sampling (the sampling fields every protocol may carry, read once),
                 decide_protocol (the decide request and answer at the server's edge, docs/decide.md),
@@ -72,8 +77,11 @@ desktop/        bmoe-desktop (docs/desktop-app.md): the native window over the s
                 update file), and os.h with one file per system (os_macos.mm, os_windows.cpp,
                 os_linux.cpp): tray, notifications, folder dialog, close-to-tray, one instance
 ui/             the web UI (Svelte + TypeScript); settings rendered from the parameter table
+design/         the look, once: palettes.json, logo.json, fonts.json and the font files; scripts/
+                design.py writes every UI's palettes, mark and faces from it (docs/design.md)
 catalog/        models.json: the curated model catalog, as data; clients.json: the apps the server can
-                serve and their settings (GET /api/connect)
+                serve and their settings (GET /api/connect); devices.json: the pictures a device is
+                shown with, a drawing of its kind (ui/public/devices/)
 skills/         the agent's bundled skills (SKILL.md each), staged beside bmoe-server
 packaging/      the installers release-host builds from the staged app folder: macos/
                 BigMoeOnEdge.app (bmoe-desktop its main executable) and its .dmg, windows/ the Inno

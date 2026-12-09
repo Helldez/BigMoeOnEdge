@@ -157,8 +157,15 @@ struct ModelProfile {
     // Everything below EXCLUDES the multi-token-prediction block. llama.cpp marks its tensors
     // TENSOR_SKIP and does not load them at all unless --mtp asks, experts and dense alike, so
     // counting them overstates what the run holds — measured at ~850 MiB on one model.
-    uint64_t file_bytes = 0;           // the whole model, every shard
+    uint64_t file_bytes = 0; // the whole model, every shard
+    // Its parameters (tensor elements, an MTP block excluded), and those one token computes with: every
+    // one outside the routed experts and the embedding tables (a token reads a row of those)
+    // plus the routed share of the experts. Never read by a rule: they say
+    // how large a model is to a person comparing models, whatever its quantisation did to its bytes.
+    uint64_t n_params = 0;
+    uint64_t n_params_active = 0;
     uint64_t expert_bytes = 0;         // every routed-expert tensor
+    uint64_t expert_params = 0;        // their parameters: with expert_bytes, the bits a weight they are kept at
     uint64_t dense_bytes = 0;          // everything else: embeddings, attention, norms, head
     uint64_t largest_dense_tensor = 0; // the one a residency policy may not be able to hold
     // The draft file's size, where the run names one (SpecConfig::draft_file: the MTP head's file or

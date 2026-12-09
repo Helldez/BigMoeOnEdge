@@ -10,10 +10,12 @@
 #include "json_util.h"
 
 #include "bmoe/hardware_profile.h"
+#include "bmoe/model_profile.h"
 #include "bmoe/plan.h"
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace bmoe::server {
 
@@ -39,6 +41,23 @@ HeldPlan held_plan(const PlanRead & r);
 // summary, predicted (decode as priced, the hit rate it credited, the nothing-resident bound),
 // memory, devices, devices_none and devices_none_text, as one object to merge into /api/plan.
 json plan_view(const HardwareProfile & hw, const Plan & plan);
+
+// The model as a person compares it: its size, and its parameters (all of them, and those one token
+// computes with) with the bits each takes in this file, in `size_text`.
+json model_view(const ModelProfile & m);
+std::string params_count_text(uint64_t n); // "35B", "4.5B", "600M"; "" for 0
+double bits_per_weight(uint64_t n_params, uint64_t file_bytes);
+std::string params_text(uint64_t n_params, uint64_t n_active, uint64_t file_bytes);
+
+// What a change to the plan does, against the plan it changes (`base`), as a list a UI shows as it
+// is: each `{code, tone, text}` - `speed` (the cost model's figure for each, with `before` and
+// `after` in tokens per second), `memory` (the tried plan's ledger against what may be held, each
+// device too), `quality` (a key in `changed_keys` that changes the answers) and `moved` (the
+// decisions the rules took again around the change, each with `before` and `after`). `tone` is
+// `ok`, `warn`, `err` or "", a code for a colour. Both plans are /api/plan bodies.
+constexpr double k_same_speed = 0.03;   // closer than this reads "about the same"
+constexpr double k_memory_tight = 0.92; // a plan holding more of what may be held leaves little room
+json plan_effects(const json & base, const json & tried, const std::vector<std::string> & changed_keys);
 
 // The machine's devices as a settings form names them (bmoe/params.h, ParamDevice).
 std::vector<ParamDevice> param_devices(const HardwareProfile & hw);

@@ -34,6 +34,9 @@ struct GgufOffsets {
     // what turns an embedding table from a residency cost into a per-token demand. Filled from the
     // same parse as everything else rather than from a second one.
     std::unordered_map<std::string, uint64_t> rows_by_name;
+    // tensor name -> its element count (the product of its extents): a model's parameters, which
+    // say how large it is whatever its quantisation does to its bytes.
+    std::unordered_map<std::string, uint64_t> elems_by_name;
     // Every tensor's name with the third extent of a 3-D one (0 for any other rank): the two facts
     // that tell a routed expert weight from everything else in the file (bmoe/expert_layout.h),
     // read off the same parse.

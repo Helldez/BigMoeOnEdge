@@ -21,7 +21,7 @@ cmake_minimum_required(VERSION 3.21)
 # --version, and the run-parameter preamble of every metrics CSV), so a committed benchmark file
 # says which engine produced it. Keep it in step with CHANGELOG.md and the app's versionName:
 # scripts/check-version.sh compares the three, in CI and against the tag before a release builds.
-project(bigmoeonedge VERSION 0.53.1 LANGUAGES CXX)
+project(bigmoeonedge VERSION 0.54.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -278,7 +278,7 @@ if(BMOE_HAVE_LLAMA AND NOT IOS AND (TARGET bmoe-cli OR TARGET bmoe-server))
                 PATTERN "ui" EXCLUDE PATTERN "catalog" EXCLUDE PATTERN "skills" EXCLUDE)
     endif()
     if(TARGET bmoe-server)
-        install(FILES catalog/models.json catalog/clients.json DESTINATION ${CMAKE_INSTALL_BINDIR}/catalog COMPONENT bmoe)
+        install(FILES catalog/models.json catalog/clients.json catalog/devices.json catalog/sources.json DESTINATION ${CMAKE_INSTALL_BINDIR}/catalog COMPONENT bmoe)
         # The agent's bundled skills (docs/agent.md), found beside the server like the catalog.
         install(DIRECTORY skills/ DESTINATION ${CMAKE_INSTALL_BINDIR}/skills COMPONENT bmoe)
         # The web UI is built outside CMake (cd ui && npm ci && npm run build); installed when built.

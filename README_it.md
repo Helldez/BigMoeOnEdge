@@ -333,3 +333,5 @@ da SSD su Apple silicon.
 
 Apache-2.0 ([LICENSE](LICENSE)). I binari e le app includono anche llama.cpp, ggml e altre librerie
 sotto MIT, BSD, Apache-2.0 e SIL OFL 1.1: [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
+<p align="center"><img src="docs/assets/big-moe-vs-oom.png" width="360" alt="Big Moe contro OOM, uno scontro arcade: il chip lancia un esperto contro l'errore di memoria esaurita."></p>

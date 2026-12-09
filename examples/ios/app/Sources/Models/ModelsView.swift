@@ -3,12 +3,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Models (docs/screens.md): what is on this device, how to get a model onto it, and which one is
-/// loaded. One list, "Your models", where the files the server lists and the catalog's entries are
-/// merged by file (`Library.rows`), each row in one state with one primary action; a guided way to
-/// add to it; and nothing else. The server says what every file is; the app moves the bytes.
+/// loaded. In that order of need: the search of Hugging Face first (the list below is what this
+/// phone is offered, never all there is); "For this phone", the catalog's models and the ones the
+/// server discovered, each checked against this device and ordered as the web UI's advisor orders
+/// them (`Advisor`); then "Your models", where the files the server lists and the catalog's entries
+/// are merged by file (`Library.rows`), each row in one state with one primary action. The server
+/// says what every file is and how it runs here; the app moves the bytes.
 struct ModelsView: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var nav: Navigator
+    @EnvironmentObject private var advisor: AdvisorStore
+    /// The advisor row opened to its detail, nil when none is.
+    @State private var opened: String?
+    /// The rows that would be slow or not fit here are shown too.
+    @State private var showAll = false
     @State private var failure: String?
     @State private var importing = false
     @State private var busy: Set<String> = []
@@ -63,15 +71,13 @@ struct ModelsView: View {
                         firstModel(suggested)
                     } else {
                         // Finding a model is what a person comes here for once they have one: first, above the list.
-                        SectionTitle("Get another model")
+                        SectionTitle("Search any model on Hugging Face")
                         HuggingFaceSection(onAdded: follow)
+                        // The catalog's suggestions are in this list, set against this phone.
+                        forThisPhone(rows)
                         SectionTitle("Your models", trailing: "\(yours.count)")
                         ForEach(yours) { r in row(r).id(r.id) }
                         if !companions.isEmpty { companionFold(companions) }
-                        if !suggested.isEmpty {
-                            SectionTitle("Suggested")
-                            ForEach(suggested) { r in row(r).id(r.id) }
-                        }
                         otherModel
                     }
                     whereModelsLive
@@ -81,8 +87,20 @@ struct ModelsView: View {
             // A download that lands moves from the catalog's row to the file's: follow it there.
             .onChange(of: rows.map(\.id)) { _ in scroll(proxy, self.rows) }
         }
-        .refreshable { await engine.refreshModels() }
-        .task { await engine.refreshModels() }
+        .refreshable {
+            await engine.refreshModels()
+            await advisor.discover(engine: engine)
+        }
+        .task {
+            await engine.refreshModels()
+            await advisor.discover(engine: engine)
+        }
+        // Speeds are priced from the device's measurement and set right by the answers it timed: a
+        // new measurement (the first load measures) or a finished answer asks again.
+        .onAppear { advisor.measuredAs(measurementKey, ids: offeredIDs, engine: engine) }
+        .onChange(of: measurementKey) { advisor.measuredAs($0, ids: offeredIDs, engine: engine) }
+        .onChange(of: offeredIDs) { advisor.want($0, engine: engine) }
+        .onChange(of: engine.discoveries) { _ in Task { await advisor.discover(engine: engine) } }
         .onAppear { nav.setupShowing = setup }
         .onChange(of: setup) { nav.setupShowing = $0 }
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data, .data]) { result in
@@ -102,6 +120,156 @@ struct ModelsView: View {
     }
 
     private func follow(_ id: String) { followed = id }
+
+    // MARK: for this phone
+
+    /// What the answers were priced with: the plan the server holds and the answers timed since.
+    private var measurementKey: String {
+        guard let p = engine.plan, p.available, !p.none else { return "" }
+        return "\(p.model)|\(engine.turnsDone)"
+    }
+
+    /// The families found at the server's sources that the catalog does not already offer.
+    private var found: [Advisor.Found] { Advisor.Found.notIn(engine.models.catalog, advisor.discovered) }
+
+    /// Every model offered: the catalog's, then the found ones.
+    private var offeredIDs: [String] { engine.models.catalog.map(\.id) + found.map(\.id) }
+
+    @ViewBuilder
+    private func forThisPhone(_ library: [Library.Row]) -> some View {
+        let found = self.found
+        let entries = engine.models.catalog.map { Advisor.Row(id: $0.id, title: $0.title, quant: $0.quant, bytes: $0.bytes, check: advisor.check($0.id)) }
+            + found.map { Advisor.Row(id: $0.id, title: $0.title, quant: $0.quant, bytes: $0.bytes, check: advisor.check($0.id)) }
+        if !entries.isEmpty {
+            let list = Advisor.list(entries)
+            let shown = showAll ? list.all : list.good
+            let hidden = list.all.count - list.good.count
+            let byEntry = Dictionary(library.compactMap { r in r.entry.map { ($0.id, r) } }, uniquingKeysWith: { a, _ in a })
+            let foundByID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            SectionTitle("For this phone")
+            Text("Each model checked against this phone before any download: whether it fits, how fast it would answer here, and how large it is.")
+                .font(.ui(13)).foregroundStyle(Palette.muted)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, r in
+                    if i > 0 { Divider().overlay(Palette.line) }
+                    advisorRow(r, library: byEntry[r.id], found: foundByID[r.id])
+                }
+            }
+            .card(padding: Grid.s)
+            if hidden > 0 || showAll {
+                Button(showAll ? "Show only the ones good here" : "Show \(hidden) more that would be slow or not fit here") {
+                    withAnimation { showAll.toggle() }
+                }
+                .buttonStyle(.appSecondary)
+            }
+        }
+    }
+
+    private func advisorRow(_ r: Advisor.Row, library: Library.Row?, found: Advisor.Found?) -> some View {
+        let state = advisor.checks[r.id]
+        let isOpen = opened == r.id
+        return VStack(alignment: .leading, spacing: Grid.s) {
+            HStack(alignment: .center, spacing: Grid.s) {
+                Button {
+                    withAnimation { opened = isOpen ? nil : r.id }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.name).font(.ui(16, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(r.detail).font(.figure(13)).foregroundStyle(Palette.muted)
+                        HStack(spacing: 6) {
+                            if let c = r.check {
+                                Text(Advisor.Fit(c).word).foregroundStyle(r.tone == "err" ? Palette.err : Palette.text)
+                            } else if case .failed = state {
+                                Text("Not checked").foregroundStyle(Palette.muted)
+                            } else {
+                                ProgressView().controlSize(.mini).tint(Palette.muted)
+                            }
+                            if let speed = r.speedText {
+                                Text("·").foregroundStyle(Palette.muted)
+                                Text(speed).foregroundStyle(r.tokS != nil ? Palette.text : Palette.muted)
+                            }
+                        }
+                        .font(.ui(13))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(isOpen ? "Hides what the server said" : "Shows what the server said about it here")
+                advisorAction(r, library: library, found: found)
+            }
+            if isOpen { advisorDetail(r, state) }
+            // A download that failed before a byte landed leaves no row in Your models: its failure
+            // is said beside the Get that started it.
+            if let e = library?.entry, library?.local == nil, case let .failed(why) = engine.downloads[e.id]?.state {
+                Banner(text: why, color: Palette.err) {
+                    Button("Dismiss") { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
+                }
+            }
+        }
+        .padding(.vertical, Grid.s)
+    }
+
+    /// What the server said about it here, as it said it.
+    @ViewBuilder
+    private func advisorDetail(_ r: Advisor.Row, _ state: CheckState?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch state {
+            case let .done(c):
+                Text(c.sentence).font(.ui(15)).foregroundStyle(FitTone(tone: c.tone) == .err ? Palette.err : Palette.text)
+                ForEach(Advisor.notes(c), id: \.self) { Text($0).font(.ui(13)).foregroundStyle(Palette.muted) }
+            case .failed:
+                Text("Could not be checked now.").font(.ui(13)).foregroundStyle(Palette.muted)
+            default:
+                Text("Checking it against this phone…").font(.ui(13)).foregroundStyle(Palette.muted)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The row's one action, by the state the library gives its entry: what Your models offers in full.
+    @ViewBuilder
+    private func advisorAction(_ r: Advisor.Row, library: Library.Row?, found: Advisor.Found?) -> some View {
+        if let found {
+            Button("Get") { getFound(found, check: r.check) }
+                .buttonStyle(.appPrimary)
+                .disabled(busy.contains("dl:\(found.id)") || !engine.serverUp)
+                .accessibilityLabel("Get \(r.name), \(ByteText.gb(r.bytes))")
+        } else if let library, let e = library.entry {
+            switch library.state {
+            case .loaded:
+                Text("Loaded").font(.ui(13)).foregroundStyle(Palette.ok)
+            case .onDevice:
+                if let m = library.local {
+                    Button("Load") { run("load:\(m.path)") { try await engine.load(m.path) } }
+                        .buttonStyle(.appSecondary)
+                        .disabled(engine.loading || !engine.serverUp || busy.contains("load:\(m.path)"))
+                } else {
+                    Text("On this device").font(.ui(13)).foregroundStyle(Palette.muted)
+                }
+            case .downloading:
+                let p = engine.downloads[e.id]
+                Text(p.map { $0.total > 0 ? "\(Int($0.fraction * 100))%" : "Downloading" } ?? "Downloading")
+                    .font(.figure(13)).foregroundStyle(Palette.accent)
+            case .partial:
+                Button("Resume") { download(e) }.buttonStyle(.appPrimary)
+            case .available, .incomplete:
+                Button("Get") { download(e) }.buttonStyle(.appPrimary)
+                    .accessibilityLabel("Get \(r.name), \(ByteText.gb(e.bytes))")
+            }
+        }
+    }
+
+    /// A found family is added as the variant its check picked for this phone (the variant shown
+    /// before the check answers), then downloaded like any other entry.
+    private func getFound(_ f: Advisor.Found, check: ModelCheck?) {
+        let add = f.addRequest(check)
+        run("dl:\(f.id)") {
+            let id = try await engine.hfAdd(add.repo, name: add.name, token: "")
+            follow(id)
+        }
+    }
 
     /// The first run takes the screen while the phone has no model and none is coming, and keeps
     /// it from its Download until the conversation opens; Skip or More models leave it.
@@ -133,7 +301,7 @@ struct ModelsView: View {
     /// With nothing on the device and nothing coming: the three steps to a first model.
     private func firstModel(_ suggested: [Library.Row]) -> some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            Text("Get your first model").font(.ui(22, bold: true)).foregroundStyle(Palette.text)
+            Text("Get your first model").font(.display(22)).foregroundStyle(Palette.text)
             VStack(alignment: .leading, spacing: 6) {
                 step(1, "Find a model", "search by name, or paste a repository.")
                 step(2, "Check it fits here", "the server reads its header and sets it against this device, before any download.")
@@ -189,7 +357,7 @@ struct ModelsView: View {
         let (label, colour) = stateText(r.state)
         let meta = metaLine(r)
         return VStack(alignment: .leading, spacing: Grid.s) {
-            Text(r.title).font(.ui(17, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+            Text(r.title).font(.display(18)).foregroundStyle(Palette.text).lineLimit(2)
             HStack(spacing: 6) {
                 if let q = e?.quant, !q.isEmpty { Badge(text: q) }
                 Badge(text: label, color: colour)
@@ -230,7 +398,7 @@ struct ModelsView: View {
         } else if let e = r.entry {
             parts = [ByteText.gb(e.bytes), e.note, e.file]
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -302,7 +470,7 @@ struct ModelsView: View {
                         Badge(text: FileRole.label(m.role))
                     }
                     Text([ByteText.gb(m.bytes), m.arch, m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
-                        .joined(separator: " · "))
+                        .joined(separator: ", "))
                         .font(.ui(13)).foregroundStyle(Palette.muted)
                     if let name = Library.deleteName(m, modelsDir: engine.models.modelsDir) {
                         Button("Delete…") { confirmDelete = PendingDelete(name: name, title: m.name, files: m.files.count, bytes: m.bytes) }
@@ -445,7 +613,7 @@ struct HuggingFaceSection: View {
                 SecureField("Token for a gated or private repository", text: $token)
                     .font(.code)
                     .padding(10)
-                    .box(lifted: false)
+                    .box()
                 Text("Used for these requests and kept nowhere.").font(.ui(12)).foregroundStyle(Palette.muted)
             }
             if let failure { Banner(text: failure, color: Palette.err) }
@@ -467,10 +635,10 @@ struct HuggingFaceSection: View {
                         Spacer()
                         if r.gated { Badge(text: "gated", color: Palette.warn) }
                         let updated = FileRole.isoDate(r.modified)
-                        Text(updated.isEmpty ? "\(r.downloads)↓" : "\(r.downloads)↓ · \(updated)").font(.ui(13)).foregroundStyle(Palette.muted)
+                        Text(updated.isEmpty ? "\(r.downloads)↓" : "\(r.downloads)↓, \(updated)").font(.ui(13)).foregroundStyle(Palette.muted)
                     }
                     .padding(10)
-                    .box(lifted: false)
+                    .box()
                 }
             }
         }
@@ -530,7 +698,7 @@ struct HuggingFaceSection: View {
                         .multilineTextAlignment(.leading)
                     HStack(spacing: 6) {
                         Text([m.quant, ByteText.gb(m.bytes), m.count > 1 ? "\(m.count) shards" : ""].filter { !$0.isEmpty }
-                            .joined(separator: " · "))
+                            .joined(separator: ", "))
                             .font(.ui(13)).foregroundStyle(Palette.muted)
                         if !m.complete { Badge(text: "incomplete", color: Palette.err) }
                     }
@@ -538,8 +706,8 @@ struct HuggingFaceSection: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(picked ? Palette.accentTint : .clear))
-            .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).strokeBorder(picked ? Palette.accent : Palette.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(picked ? Palette.accentTint : .clear))
+            .overlay(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).strokeBorder(picked ? Palette.accent : Palette.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -549,7 +717,7 @@ struct HuggingFaceSection: View {
     private func verdict(_ f: HFFacts, _ m: HFModel) -> some View {
         let tone = f.tone.color
         return VStack(alignment: .leading, spacing: Grid.s) {
-            Text(f.headline.isEmpty ? f.mode : f.headline).font(.ui(18, bold: true)).foregroundStyle(tone ?? Palette.text)
+            Text(f.headline.isEmpty ? f.mode : f.headline).font(.display(18)).foregroundStyle(tone ?? Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Grid.s) {
                 Badge(text: f.mode, color: tone ?? Palette.muted)
@@ -583,7 +751,7 @@ struct HuggingFaceSection: View {
             }
         }
         .padding(12)
-        .box(fill: Palette.bg, edge: tone ?? Palette.line, lifted: false)
+        .box(fill: Palette.bg, edge: tone ?? Palette.line)
         .fixedSize(horizontal: false, vertical: true)
     }
 

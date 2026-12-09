@@ -123,9 +123,9 @@
     {#if skills.length > 6}
       <input class="search" type="search" placeholder={t('skills.search')} aria-label={t('skills.search')} bind:value={query} />
     {/if}
-    <ul class="list">
+    <ul class="list sheet">
       {#each shown as s (s.name)}
-        <li class="card skill" class:off={!s.enabled}>
+        <li class="skill" class:off={!s.enabled}>
           <div class="what">
             <div class="row">
               <strong>{s.title || s.name}</strong>
@@ -197,6 +197,19 @@
     flex-direction: column;
     gap: var(--s2);
   }
+  /* One sheet, a hairline between its rows: a list reads as a table, not as a stack of cards. */
+  .list.sheet {
+    gap: 0;
+    background: var(--surface);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
+  }
+  .sheet > .skill {
+    padding: var(--s4);
+  }
+  .sheet > .skill + .skill {
+    border-top: var(--edge) solid var(--line);
+  }
   .row-skel {
     height: 5rem;
     border-radius: var(--radius);
@@ -237,5 +250,14 @@
   }
   .empty-state :global(svg) {
     color: var(--accent);
+  }
+  /* A phone: the row's controls make one line under its words, the switch first. */
+  @media (max-width: 640px) {
+    .side {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      width: 100%;
+    }
   }
 </style>

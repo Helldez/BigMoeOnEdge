@@ -334,3 +334,5 @@ desde SSD en Apple silicon.
 
 Apache-2.0 ([LICENSE](LICENSE)). Los binarios y las apps también incluyen llama.cpp, ggml y otras
 bibliotecas bajo MIT, BSD, Apache-2.0 y SIL OFL 1.1: [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
+<p align="center"><img src="docs/assets/big-moe-vs-oom.png" width="360" alt="Big Moe contra OOM, un combate arcade: el chip lanza un experto contra el error de memoria agotada."></p>

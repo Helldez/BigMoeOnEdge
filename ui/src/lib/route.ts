@@ -30,3 +30,9 @@ export function parseTarget(hash: string): string {
 export function settingHref(key: string): string {
   return `${href('settings')}/${encodeURIComponent(key)}`;
 }
+
+/** A file the server serves (a device drawing), as an absolute URL: a relative `url()` given to CSS
+ *  through a custom property resolves against the stylesheet that reads it (`assets/`), not the page. */
+export function fileUrl(src: string): string {
+  return new URL(src, document.baseURI).href;
+}

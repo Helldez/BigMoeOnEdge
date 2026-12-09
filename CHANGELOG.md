@@ -33,6 +33,179 @@ Semantic Versioning.
   documents the `DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1` switch: set for the user, every new
   start carries it, and the NVIDIA card works through Vulkan as before (#862).
 
+## [0.54.0] - 2026-12-07
+
+### Changed
+
+- **A new look on every UI: the bench, an instrument for the machine.** The web UI, the desktop
+  app and the Android and iOS apps take one look: aluminium-grey paper and black ink (near-black by
+  night) inside a black bezel, ink for every action and the selection, and colour only where it
+  means something. The machine's three parts keep one colour on every screen: storage blue, memory
+  cyan, compute yellow; the light yellow is drawn with an ink edge, never bare on paper. One face,
+  Onest (OFL), sets every word and figure; JetBrains Mono is kept for code, paths and keys; Doto
+  (OFL), a dot-matrix face, sets the one measured speed a view shows large, its point drawn as one
+  cell of the matrix. On the web UI every corner is a key's 4 px, Send is a square ink key
+  (outlined when there is nothing to send), a region has one filled key, the machine's parts lie on
+  a cutting mat (a hairline grid with ruler ticks; behind a conversation only its fine lines show),
+  a sidebar meter is a row of cells and a chart point a square key. No label is set in tracked capitals and
+  no line is joined with middle dots. Settings, Appearance offers **Mist** (light), **Ink** (dark)
+  or **System**, the default; a choice stored as "light" or "dark" becomes Mist or Ink. Every pair
+  of words and ground meets WCAG AA, checked by the web UI's contrast test.
+- **The mark, redrawn.** The chip as a key: one filled square with two uneven eyes cut out of it,
+  the left one larger, and four square pins. The top left pin is storage's blue and the bottom
+  right one compute's yellow, the flow the engine is; the rest is the ground's ink. Its colours
+  are read from the palettes, so the mark writes none of its own. The wordmark is "bigmoe" in
+  Onest ExtraBold. The app icon is the mark on flat ink, its body white (Android 13's themed
+  icons get a one-colour layer); the tab icon, the desktop apps' icons and the README's logo are
+  redrawn from it.
+- **Moe, the engine's state.** The mark is also the mascot: its eyes say whether the engine is
+  ready, working (glancing aside, breathing), in trouble or asleep, drawn from the mark's own data
+  on every UI. It stands beside the words that say the state: the engine card at the foot of the
+  sidebar, the phone's top bar, the welcome of an empty conversation and the first run. It
+  replaces the hand-drawn sticker.
+- **The sidebar leads to the machine.** The screens are one column under New conversation, the
+  machine first, then models, skills, tasks, connected apps and settings; the conversations follow,
+  and the engine card closes the column. An empty conversation reads from the left: who answers,
+  the question, and things to try as rows.
+- **Device choices are named with a comma.** A device row of the parameter table reads
+  "NVIDIA GeForce RTX 3060 (1), CUDA" (`GET /api/params`), as every other list in the UIs does.
+
+### Added
+
+- **`design/`, the look written once** (`docs/design.md`). `palettes.json` holds every palette's
+  tokens, `logo.json` the mark, `fonts.json` and `design/fonts/` the faces and their licences.
+  `scripts/design.py` writes each UI's files from them: the web UI's `palettes.css`, `fonts.css`,
+  `lib/palettes.ts` and `lib/logo.ts`, the Android app's `Palettes.kt`, `Fonts.kt`, `Wordmark.kt`
+  and drawables, the iOS app's `Palettes.swift`, `Fonts.swift`, `LogoMark.swift` and font list, and
+  `docs/assets/logo/`; `design/mascot/` holds the mascot's faces, copied to each UI. No UI writes a colour, a family or the mark by hand; a palette added to the
+  JSON is offered everywhere. CI runs `scripts/design.py --check`.
+- **Machine: the plan, shown as the machine it runs on, every decision yours to change** (web UI
+  and desktop app; [screens.md](docs/screens.md#machine-the-plan)). The Plan screen becomes
+  **Machine**, read top to bottom as a chain: the free memory, the model (its size, its parameters
+  and those each word uses), the plan's verdict and the speed, then two bars on one ruler, the
+  machine's memory as the plan fills it and the model's file split into what stays in memory and
+  what is read from storage. Under it, the machine as plates: the storage with its measured rate,
+  the memory with what the plan holds there, and every device with a drawing of its kind, what it
+  does and why. Then the
+  plan's decisions as numbered steps, a wizard: Change opens the setting's own control and the
+  planner prices each value as it is set, before anything is kept: speed against the automatic
+  plan, memory against what is free, a warning for a setting that changes the answers, and the
+  settings it moves around it. Keep this makes it yours, Back to automatic gives it back. Then the
+  recent runs, expected against measured.
+- **A model advisor on Models and on the first run.** Each catalog model checked against this
+  machine before any download: whether it fits (the server's verdict), its size in words, and, once
+  the machine has been measured, the words a second the plan prices it at here. Ordered for a
+  balance of the two, for the best answers or for speed, with a chart of speed against size.
+- **`POST /api/plan/try`, `GET /api/runs`, and a plan that says what it stands on**
+  ([server-api.md](docs/server-api.md#post-apiplantry)). A change is priced by the planner's own
+  rules on the facts already measured, with its effects in words. `GET /api/plan` adds `host` (the
+  machine's memory and storage), `model_facts` (the model's size and parameter counts), each
+  device's `kind`, `backend` and `picture`, and `weights` on the memory rows that hold the model;
+  `POST /api/models/inspect` and `/api/hf/inspect` add the model's parameters (`size_text`) and,
+  once the machine is measured, `estimate`. Device pictures are data, `catalog/devices.json`: a
+  new card's picture is a row and a file.
+- **The machine's parts drawn in one line.** A storage drive, a memory module, a card, a processor,
+  a chip that shares its memory and an NPU, each a drawing with one 2 px line and no maker's mark,
+  shown in the scheme's ink (`ui/public/devices/`, chosen by `catalog/devices.json`). A row may
+  still name a photograph, shown with its credit: `scripts/device-photo.py` fetches one from
+  Wikimedia Commons, refuses any licence but CC0, public domain, CC BY and CC BY-SA, strips its
+  metadata, scales it and writes its credit ([server-api.md](docs/server-api.md#get-apiplan)).
+- **Machine on the phone, drawn as on the desktop** (Android and iOS apps;
+  [screens.md](docs/screens.md#on-a-phone-the-android-and-ios-apps)). The machine lies on the same
+  cutting mat, top to bottom: the storage with its read rate, the memory with what the plan holds
+  and its bar (its rows open on a tap), the devices the run uses, each on its picture's plate in its
+  role's colour, joined by connectors in the colour of the part they leave, and the speed at the
+  foot in the dot-matrix face. The devices the run leaves out fold under the mat with their badges.
+  The drawings are the web UI's, generated as each app's own vectors by `scripts/design.py`
+  (Android VectorDrawables, iOS SwiftUI paths); the apps hand the server `catalog/devices.json`
+  beside the catalog, so a plan names the pictures there too.
+- **The welcome is the machine, and an answer carries no figure under it** (web UI). An empty
+  conversation opens on a strip of the machine's parts, wired as on the Machine screen, with the
+  last answer's speed; the model is named without its file's quant and shard tags. While an answer
+  is written its end ticks in the compute yellow; its figures (speed, the time split by role, the
+  prompt's reading) sit behind a closed "How it ran". The Models table measures every model's size
+  on one ruler and keeps each row's action in view.
+- **A list offers no model squeezed below 2 bits a weight, and no dense model past memory.** The bits
+  are the routed experts' for a MoE (the profile now carries their parameters, `expert_params`), so a
+  quantization that keeps the shared layers wide and the experts at 1.5 bits is judged by the
+  experts; the floor holds where the same model is offered at 2 bits or more, so a model made at 1
+  bit stays. A dense model is offered only where its whole file fits in what the process may hold
+  (`verdict.offered`, `offered_why`; [server-api.md](docs/server-api.md#post-apimodelsinspect)). The
+  web, Android and iOS lists leave such a model out, not behind "Show more".
+- **Models found with nobody editing a list: `GET /api/discover`**
+  ([server-api.md](docs/server-api.md#get-apidiscover)). `catalog/sources.json` names the
+  publishers trusted for gguf (ggml-org, unsloth, bartowski, lmstudio-community), that only a model
+  released by the account that made it is offered (`originals_only`: read from the base_model tags,
+  the quantized repository's and its base model's own, so a fine-tune, an uncensored re-release or
+  someone else's re-upload is never offered, and a new maker needs no list), how recent (`max_age_days`,
+  182, half a year: a model whose original was released longer ago is left out, read from its page's creation
+  date) and how much of the site to ask, as data: repositories
+  per publisher and their order, the list's length, the tasks kept; it names no quantization and no
+  size. One model quantized by several publishers is offered once. The server asks Hugging Face what they hold now, keeps
+  each repository as one family (every complete model in it named as the repository is, its
+  quantization aside, so a draft head or another model kept beside them is not a variant and a
+  repository none of whose files bear its name offers none; files pinned to the commit it was
+  listed at), and keeps the answer in memory and in the data folder
+  (`discovered-models.json`): a request is answered at once from what is kept, a list older than
+  six hours is refreshed in the background (a `discover` event says when), and offline the last
+  answer stays. Which variant a machine is offered is decided on that machine by
+  `POST /api/models/inspect` with the family's id: one header read, each variant priced on it scaled
+  to its size, then the largest that answers at a reader's pace here (8 words a second, one server
+  constant for every machine, phones included), else the fastest that runs, else, before any
+  measurement, the largest that runs; the pick is confirmed on its own header and steps down when
+  that check moves it out. Every check now carries `verdict.runs_here` and `verdict.good_here`, and
+  the UI orders by them with no pace of its own. The picked variant is added with `POST /api/hf/add`. `--sources PATH` names another file. The web UI's Models table
+  lists the models found after the catalog's, each as its picked variant with its fit and speed,
+  leaves out a model another one beats on speed, parameters and bits each at once, and Get adds the
+  picked variant and downloads it; the Android and iOS apps ship the sources file beside the catalog.
+
+### Fixed
+
+- **Measured on the real server, not the mock: what the redesign had left broken.** The drawings of
+  the machine's parts loaded from `assets/devices/` and were not found, so every plate was empty:
+  a drawing is now addressed from the page. Apply plan saved the plan and left the open model as it
+  was; a value the model only takes at load now reloads it, and a setting the plan clears reads
+  "not set" instead of a blank. A model with no routed experts had no speed ("Measure first" on a
+  measured machine), so it was never good here: it is now priced from the host's measured dense
+  rate. For this computer shows the models good here, with the rest behind one button, one row per
+  model however many entries offer it, the smaller first before any measurement, and checks four at
+  a time; a list checked before the first load is checked again once the load has measured the
+  machine (it showed every row as slow). The Machine screen no longer offers Measure, Measure again
+  or Apply with no model chosen (measuring needs one): it sends to Models. Another screen opens at
+  its top, the size-against-speed chart stands beside the table on a laptop's window, and no empty
+  grey chart is drawn while the checks run. Each row names its quantization and the bits a weight it
+  comes to beside its size. Speeds read in tokens a second everywhere (tok/s), the unit the engine
+  measures and the plan prices, never "words". The search of any model on Hugging Face is first on
+  the Models screen.
+- **The list's speeds are this computer's, set right by its own answers.** The rules priced a
+  streamed model on a 16 GB Mac at more than twice what it answered at (35.9 against 15.0 tok/s):
+  each run now records what the list priced its model at, and every estimate is multiplied by the
+  median of measured over priced on this machine's runs (`estimate.calibration`, the same regime's
+  where there are any), so the variant a family offers and what is good here follow what the machine
+  does. Each priced check is kept in the data folder, so after a restart the list still has its
+  speeds before anything is measured again (`estimate.kept`), and what was read from each model's
+  header is kept there too (the probes' facts, about 2 KB a model, not the header's megabytes), so
+  checking the list again after a restart reads nothing from the network (18 s for six models on a
+  Mac, then under 0.1 s). A load or an answer that reprices the list asks every model again but keeps
+  showing its last answer meanwhile, instead of turning the whole list back to "checking"; and the
+  Android bar draws the mark in the bar's own ink, so the light theme no longer shows it black on black
+  ([server-api.md](docs/server-api.md#post-apimodelsinspect)).
+- **The Android and iOS apps choose a model the same way: "For this phone".** The Models screen
+  opens on the Hugging Face search, then the list the web shows, with only what a phone needs:
+  the balanced order, the rows another beats or repeats hidden, the ones good here first and the
+  rest behind one button, each row with its quantization, bits a weight, size, fit, speed in tok/s
+  and one action (Get on a discovered model adds the variant picked for this phone), and a tap for
+  the server's sentence and how the speed was set. The rules are one port each of the web's, with
+  its tests; the separate Suggested list is gone, its entries are rows of this one.
+- **A cache size or streaming set by hand is now what the plan prices.** A pinned `--cache-mb` kept
+  its value but the plan priced the cache it would have chosen; it now prices the budget the run
+  gets. `--moe-stream` pinned off is now honoured by the plan, which prices the mapped file and says
+  why it declined streaming ([hardware-planning.md](docs/hardware-planning.md#the-plan-is-a-value)).
+
+### Removed
+
+- Hanken Grotesk, the pixel-chip logo, the Letterhead palette and the gold hairline under the
+  welcome's mark (`docs/design.md` describes what replaced them).
 ## [0.53.0] - 2026-12-06
 
 ### Changed

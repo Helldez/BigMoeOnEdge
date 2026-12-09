@@ -1,0 +1,53 @@
+{
+  "about": "The pictures a plan's devices are shown with (GET /api/plan, each device's `picture`; docs/server-api.md). Data, not code: a picture for a new kind of part is a row here and a file under ui/public/devices/. A row matches on what it names - `kind` (cpu, card, shared, and memory and storage for the machine's own parts), `description` (a case-insensitive pattern on the device's description or name) and `backend` (a pattern on the backend that drives it) - and every field it names must match. The first matching row wins, so specific rows come first and a row with a kind alone is that kind's fallback. Every picture is a drawing of the kind of part, in one line, with no maker's mark: a UI draws it in its ink, so it holds in both schemes. A row may still name a photograph, which then carries its `credit`, `source` and `license` (only licences that allow redistribution: CC0, public domain, CC BY, CC BY-SA), fetched from Wikimedia Commons by scripts/device-photo.py.",
+  "pictures": [
+    {
+      "id": "npu",
+      "match": {
+        "backend": "hexagon|htp|qnn|npu|openvino"
+      },
+      "src": "devices/npu.svg",
+      "alt": "A neural processing unit"
+    },
+    {
+      "id": "cpu",
+      "match": {
+        "kind": "cpu"
+      },
+      "src": "devices/cpu.svg",
+      "alt": "The processor"
+    },
+    {
+      "id": "card",
+      "match": {
+        "kind": "card"
+      },
+      "src": "devices/card.svg",
+      "alt": "A graphics card"
+    },
+    {
+      "id": "shared",
+      "match": {
+        "kind": "shared"
+      },
+      "src": "devices/shared.svg",
+      "alt": "Graphics built into the processor's chip"
+    },
+    {
+      "id": "memory",
+      "match": {
+        "kind": "memory"
+      },
+      "src": "devices/memory.svg",
+      "alt": "A memory module"
+    },
+    {
+      "id": "storage",
+      "match": {
+        "kind": "storage"
+      },
+      "src": "devices/storage.svg",
+      "alt": "An M.2 drive"
+    }
+  ]
+}

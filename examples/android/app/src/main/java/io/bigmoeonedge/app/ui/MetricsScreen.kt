@@ -236,7 +236,7 @@ private fun FileList(
                     // match a shared file, and the stamp already carries the date.
                     val short = f.name.removePrefix("bmoe-").removeSuffix(".csv")
                     Text(
-                        "${stamp.format(Date(f.lastModified()))} · ${f.length() / 1024} KiB · $short",
+                        "${stamp.format(Date(f.lastModified()))}, ${f.length() / 1024} KiB, $short",
                         fontSize = 11.sp, maxLines = 1,
                     )
                 },
@@ -278,7 +278,7 @@ private fun CsvView(file: File, modifier: Modifier) {
                         Text(
                             PreambleFacts.all.filter { it.key != PreambleFacts.MODEL }
                                 .mapNotNull { f -> csv.info[f.key]?.let { "${f.label} ${glossary.value(f.key, it)}" } }
-                                .joinToString(" · "),
+                                .joinToString(", "),
                             fontSize = 11.sp,
                         )
                         // The lines above are a glance, not the record: they name a handful of
@@ -308,7 +308,7 @@ private fun CsvView(file: File, modifier: Modifier) {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     s.removePrefix("# summary ").replace(" ", "   "),
-                    fontFamily = CodeFont, fontSize = 11.sp,
+                    fontFamily = MonoFont, fontSize = 11.sp,
                     modifier = Modifier.padding(10.dp),
                 )
             }
@@ -316,7 +316,7 @@ private fun CsvView(file: File, modifier: Modifier) {
         }
         item {
             Text(
-                "${csv.rows.size} tokens · ${csv.header.size} columns · scroll sideways for all of them",
+                "${csv.rows.size} tokens, ${csv.header.size} columns, scroll sideways for all of them",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
@@ -344,7 +344,7 @@ private fun CsvView(file: File, modifier: Modifier) {
 private fun Cell(text: String, bold: Boolean = false) {
     Text(
         text,
-        fontFamily = CodeFont,
+        fontFamily = MonoFont,
         fontSize = 11.sp,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         maxLines = 1,
@@ -388,7 +388,7 @@ private fun CompareView(fa: File, fb: File, modifier: Modifier) {
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 metrics.forEach { m ->
                     DropdownMenuItem(
-                        text = { Text(m, fontFamily = CodeFont, fontSize = 13.sp) },
+                        text = { Text(m, fontFamily = MonoFont, fontSize = 13.sp) },
                         onClick = { metric = m; expanded = false },
                     )
                 }
@@ -424,7 +424,7 @@ private fun Legend(name: String, label: String, color: Color, series: List<Float
             // The configuration first, the file name second: which run this is matters more than
             // what it happens to be called.
             if (label.isNotEmpty()) Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            Text(name, fontFamily = CodeFont, fontSize = 10.sp, maxLines = 1,
+            Text(name, fontFamily = MonoFont, fontSize = 10.sp, maxLines = 1,
                  color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 if (vals.isEmpty()) "no data" else
@@ -480,7 +480,7 @@ private fun ConfigRows(rows: List<Triple<String, String, String>>, accent: Color
             Text(
                 value,
                 fontSize = 11.sp,
-                fontFamily = CodeFont,
+                fontFamily = MonoFont,
                 // A changed setting is the reason to be here; make it the thing the eye lands on.
                 fontWeight = if (isChanged) FontWeight.Bold else FontWeight.Normal,
                 color = if (isChanged) accent else MaterialTheme.colorScheme.onSurface,
@@ -587,7 +587,7 @@ private fun GlossaryView(modifier: Modifier) {
         items(MetricFields.all) { f ->
             Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(f.name, fontFamily = CodeFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(f.name, fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     BetterBadge(f.better)
                 }
                 Text(f.short, fontSize = 12.sp, fontWeight = FontWeight.Medium)
@@ -629,7 +629,7 @@ private fun GlossaryView(modifier: Modifier) {
 @Composable
 private fun GlossaryEntry(key: String, label: String, what: String) {
     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(key, fontFamily = CodeFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(key, fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         if (what.isNotEmpty()) Text(what, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -699,7 +699,7 @@ private fun CorrelateView(file: File, modifier: Modifier) {
                             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                 Checkbox(checked = c in chosen, onCheckedChange = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text(c, fontFamily = CodeFont, fontSize = 13.sp)
+                                Text(c, fontFamily = MonoFont, fontSize = 13.sp)
                             }
                         },
                         // Cap at the palette size: more lines than colours is not a chart, it is a knot.
@@ -726,7 +726,7 @@ private fun CorrelateView(file: File, modifier: Modifier) {
                 Canvas(Modifier.size(12.dp).padding(top = 3.dp)) { drawRect(palette[i % palette.size]) }
                 Column {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(name, fontFamily = CodeFont, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(name, fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         if (i == 0) Text("pivot", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                         else if (r != null) Text("r=${fmt(r)} ${corrWord(r)}", fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     }
@@ -839,7 +839,7 @@ private fun LiveCard() {
                 if (t.cacheHitPct >= 0) {
                     Text(String.format(loc, "${Words.CACHE} %.0f%%", t.cacheHitPct), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Now, of the parts each token needs" + if (t.cacheBudgetMib > 0) String.format(loc, " · cache %.0f MiB", t.cacheBudgetMib) else "",
+                        "Now, of the parts each token needs" + if (t.cacheBudgetMib > 0) String.format(loc, ", cache %.0f MiB", t.cacheBudgetMib) else "",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -859,21 +859,21 @@ private fun LiveCard() {
             }
             if (b.cpuBusyPct >= 0.0) {
                 val diag = String.format(loc, "CPU %.0f%% busy", b.cpuBusyPct) +
-                    if (b.faultsPerToken >= 0.0) String.format(loc, "  ·  %.0f faults/tok", b.faultsPerToken) else ""
+                    if (b.faultsPerToken >= 0.0) String.format(loc, ", %.0f faults/tok", b.faultsPerToken) else ""
                 Text(diag, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             engine.cpuTempC?.let { Text(String.format(loc, "CPU %.1f°C", it), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (done) {
                 val prefill = if (t.prefillTps > 0) String.format(loc, "prefill %.1f tok/s", t.prefillTps) else ""
                 val ttft = if (t.ttftS >= 0) String.format(loc, "TTFT %.2fs", t.ttftS) else ""
-                if (prefill.isNotEmpty() || ttft.isNotEmpty()) Text(listOf(prefill, ttft).filter { it.isNotEmpty() }.joinToString("   ·   "), fontSize = 13.sp)
+                if (prefill.isNotEmpty() || ttft.isNotEmpty()) Text(listOf(prefill, ttft).filter { it.isNotEmpty() }.joinToString(", "), fontSize = 13.sp)
                 val read = if (streamed && t.readMib >= 0) String.format(loc, "streamed %.0f MB", t.readMib) else ""
                 val cache = if (streamed && t.cacheResidentMib >= 0) String.format(loc, "cache %.0f/%.0f MiB", t.cacheResidentMib, t.cacheBudgetMib) else ""
-                if (read.isNotEmpty() || cache.isNotEmpty()) Text(listOf(read, cache).filter { it.isNotEmpty() }.joinToString("   ·   "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (read.isNotEmpty() || cache.isNotEmpty()) Text(listOf(read, cache).filter { it.isNotEmpty() }.joinToString(", "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 // The cache's own account, which a field report could only read from the command line.
                 val again = if (streamed && t.cacheBudgetMib > 0 && t.cacheRereadsPerTok >= 0) String.format(loc, "read again %.1f parts per token", t.cacheRereadsPerTok) else ""
                 val wait = if (streamed && t.readMib > 0 && t.avgFlashWaitMs >= 0) String.format(loc, "waiting for disk %.0f ms per token", t.avgFlashWaitMs) else ""
-                if (again.isNotEmpty() || wait.isNotEmpty()) Text(listOf(again, wait).filter { it.isNotEmpty() }.joinToString("   ·   "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (again.isNotEmpty() || wait.isNotEmpty()) Text(listOf(again, wait).filter { it.isNotEmpty() }.joinToString(", "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (t.mtpDecodes > 0 && t.mtpDrafted > 0) {
                     Text(
                         String.format(loc, "guessing: %d/%d kept (%.0f%%), %.2f tok per pass, %.2f tok/s real",

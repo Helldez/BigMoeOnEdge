@@ -127,6 +127,12 @@ public final class APIClient: @unchecked Sendable {
         ModelCheck(try await send("POST", "/api/models/inspect", .object(["id": .string(id)]), timeout: Self.slow))
     }
 
+    /// The models the server found at its sources (`GET /api/discover`), answered at once from what
+    /// it keeps; `refresh` asks it to look again in the background (a `discover` event says when).
+    public func discover(refresh: Bool = false) async throws -> [Advisor.Found] {
+        Advisor.Found.parse(try await get(refresh ? "/api/discover?refresh=1" : "/api/discover", timeout: Self.quick))
+    }
+
     /// Adds the model to the catalog; answers the new entry's id.
     public func hfAdd(repo: String, name: String, token: String) async throws -> String {
         try await send("POST", "/api/hf/add", HF.body(repo: repo, name: name, token: token), timeout: Self.slow)["id"]

@@ -234,7 +234,7 @@ export function runSummary(items: readonly Item[]): RunSummary {
 export type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
 /**
- * The run in one line: "Read 3 files, edited 2 files · +14 −3". The counts pick the plural form
+ * The run in one line: "Read 3 files, edited 2 files, +14 −3". The counts pick the plural form
  * (`<key>.one` / `<key>.other`); the first part is capitalised by the dictionary's own `.first` form.
  */
 export function summaryText(s: RunSummary, t: Translate): string {
@@ -256,7 +256,7 @@ export function summaryText(s: RunSummary, t: Translate): string {
     parts.push(t(`${key}.${parts.length === 0 ? 'first' : 'next'}.${form}`, { n }));
   }
   let line = parts.join(', ');
-  if (s.added > 0 || s.removed > 0) line += `${line ? ' · ' : ''}+${s.added} −${s.removed}`;
+  if (s.added > 0 || s.removed > 0) line += `${line ? ', ' : ''}+${s.added} −${s.removed}`;
   return line;
 }
 

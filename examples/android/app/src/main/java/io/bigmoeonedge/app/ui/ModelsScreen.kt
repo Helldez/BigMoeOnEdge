@@ -1,6 +1,5 @@
 package io.bigmoeonedge.app.ui
 
-import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
@@ -31,6 +30,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.data.CatalogEntry
+import io.bigmoeonedge.app.data.DiscoveredModel
+import io.bigmoeonedge.app.data.ModelCheck
+import io.bigmoeonedge.app.data.discoveredNotInCatalog
+import io.bigmoeonedge.app.data.offeredEntries
 import io.bigmoeonedge.app.data.FileRole
 import io.bigmoeonedge.app.data.LibraryRow
 import io.bigmoeonedge.app.data.ModelDownloader
@@ -40,6 +43,7 @@ import io.bigmoeonedge.app.data.SafImport
 import io.bigmoeonedge.app.data.gbLabel
 import io.bigmoeonedge.app.data.libraryRows
 import io.bigmoeonedge.app.data.resumeLabel
+import io.bigmoeonedge.app.engine.Advisor
 import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.LocalModel
 import kotlinx.coroutines.Dispatchers
@@ -53,11 +57,12 @@ import java.util.Locale
 private data class DeleteTarget(val title: String, val files: List<File>, val serverName: String?)
 
 /**
- * Models: one list of what is on the phone and what the catalog offers, merged by file
- * (docs/screens.md, "Models"; data/Library.kt), each row with its one state and primary action;
- * then the ways to add to it: a Hugging Face repository, a direct link, a file on the phone. The
- * server lists every place a model can sit; the app does the transfers. Loading is one tap; with
- * auto-plan on, the engine measures the phone and chooses the run before it loads.
+ * Models: first the search of Hugging Face; then "For this phone", the catalog and the models the
+ * server found at its sources, each checked against this phone (data/Advisor.kt, as the web UI's
+ * advisor); then the person's own models, merged with the catalog by file (docs/screens.md, "Models";
+ * data/Library.kt), each row with its one state and primary action; then a direct link or a file on
+ * the phone. The server lists every place a model can sit; the app does the transfers. Loading is one
+ * tap; with auto-plan on, the engine measures the phone and chooses the run before it loads.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,13 +135,51 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
     val (localModels, companions) = remember(models) { FileRole.split(models?.local.orEmpty()) { it.role } }
     val rows = remember(models, progress.keys, loadedPath) { models?.let { libraryRows(it, localModels, progress.keys, loadedPath) }.orEmpty() }
     val yours = rows.filter { !it.suggested }
-    val suggested = rows.filter { it.suggested }
     // A pasted link the app downloads by itself has no catalog entry: its transfer is shown on its own.
     val catalogNames = models?.catalog.orEmpty().flatMap { it.fileNames() }.toSet()
     val strays = progress.filterKeys { it !in catalogNames }
     // Nothing here and nothing coming: the screen is the three steps to a first model.
     val empty = models != null && yours.isEmpty() && companions.isEmpty() && strays.isEmpty()
     val canLoad = engine.serverUp && !engine.loading
+
+    // "For this phone": the catalog, then what the server found at its sources (asked again on its
+    // `discover` event), each checked by the server. Speeds are priced from the phone's measurement
+    // and set right by the answers it timed: a new measurement or a finished answer asks again.
+    val checks by Advisor.checks.collectAsStateWithLifecycle()
+    val discovered by Advisor.discovered.collectAsStateWithLifecycle()
+    LaunchedEffect(engine.serverUp, engine.discoverSeq) { if (engine.serverUp) Advisor.discover() }
+    val catalog = models?.catalog.orEmpty()
+    val found = remember(catalog, discovered) { discoveredNotInCatalog(catalog, discovered).associateBy { it.id } }
+    val offered = remember(catalog, discovered) { offeredEntries(catalog, discovered) }
+    val measuredKey = engine.plan?.takeIf { it.available && !it.none }?.let { "${it.model}|${engine.turnsDone}" }.orEmpty()
+    LaunchedEffect(measuredKey, offered, engine.serverUp) {
+        Advisor.measuredAs(measuredKey)
+        if (engine.serverUp) Advisor.want(offered.map { it.id })
+    }
+    val rowByEntry = remember(rows) { rows.filter { it.entry != null }.associateBy { it.entry!!.id } }
+    var getting by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // A found family is added as the variant its check picked for this phone (the one shown before the
+    // check answers), at the commit it was found at, then downloaded as every entry is.
+    fun getFound(m: DiscoveredModel, check: ModelCheck?) = scope.launch {
+        getting = getting + m.id
+        Engine.discoverAdd(m, check?.picked?.name ?: m.name)
+            .mapCatching { added(it) }
+            .onFailure { say("${m.title}: ${it.message ?: "download failed to start"}") }
+        getting = getting - m.id
+    }
+    val advisorAction: @Composable (String, ModelCheck?) -> Unit = { id, check ->
+        AdvisorAction(
+            row = rowByEntry[id],
+            entry = catalog.firstOrNull { it.id == id },
+            found = found[id],
+            busy = id in getting,
+            canLoad = canLoad,
+            progress = { e -> ModelDownloader.entryProgress(context, e, progress) },
+            onLoad = { path -> scope.launch { Engine.load(path).onFailure { say(it.message ?: "load failed") } } },
+            onDownload = { download(it) },
+            onGetFound = { m -> getFound(m, check) },
+        )
+    }
 
     fun askDelete(title: String, m: LocalModel, serverName: String?) {
         val files = m.files.map(::File)
@@ -179,7 +222,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                 val planning = engine.info?.state == "planning"
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text((if (planning) "Measuring this phone, then loading" else "Loading the model") + " · $elapsed s", fontSize = 13.sp)
+                    Text((if (planning) "Measuring this phone, then loading" else "Loading the model") + ", $elapsed s", fontSize = 13.sp)
                 }
                 if (planning) PlanProgressCard(engine.planProgress)
             }
@@ -221,7 +264,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             when {
                 models == null -> Text("Waiting for the engine…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 empty -> {
-                    Section("Get your first model")
+                    Section("Search any model on Hugging Face")
                     Steps(
                         listOf(
                             "Find a model: search by name, or paste a repository.",
@@ -230,23 +273,24 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                         ),
                     )
                     HuggingFaceSection(onAdded = added)
-                    if (suggested.isNotEmpty()) {
-                        Text("Or start from a suggestion", fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                        suggested.forEach { r ->
-                            val e = r.entry ?: return@forEach
-                            OutlinedButton(shape = Corner, onClick = { download(e) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Download ${e.title}" + (if (e.quant.isNotEmpty()) " (${e.quant})" else "") + ", ${gbLabel(e.bytes)}", maxLines = 2)
-                            }
-                        }
+                    if (offered.isNotEmpty()) {
+                        HorizontalDivider()
+                        Section("For this phone")
+                        AdvisorSection(offered, checks, advisorAction)
                     }
                     Text("Or a direct link to a gguf", fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     LinkImport(onAdded = { e -> startEntry(e) })
                     OutlinedButton(shape = Corner, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Or pick a gguf on the phone") }
                 }
                 else -> {
-                    // Finding a model is what a person comes here for once they have one: first, above the list.
-                    Section("Get another model")
+                    // Any model on the site, first: the list below is what this phone is offered, never all there is.
+                    Section("Search any model on Hugging Face")
                     HuggingFaceSection(onAdded = added)
+                    if (offered.isNotEmpty()) {
+                        HorizontalDivider()
+                        Section("For this phone")
+                        AdvisorSection(offered, checks, advisorAction)
+                    }
                     HorizontalDivider()
                     Section("Your models")
                     yours.forEach { rowView(it) }
@@ -257,10 +301,6 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                             CompanionRow(m, onDelete = m.takeIf { serverDeleteName(it, models.modelsDir) != null || ModelManager.canDelete(it.files.map(::File)) }
                                 ?.let { { askDelete(m.name, m, serverDeleteName(m, models.modelsDir)) } })
                         }
-                    }
-                    if (suggested.isNotEmpty()) {
-                        Section("Suggested")
-                        suggested.forEach { rowView(it) }
                     }
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -288,10 +328,10 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                 )
                 if (whereOpen) {
                     Hint("Downloads and imports land in this app's own storage, where streamed reads run fastest:")
-                    Text(m.modelsDir, fontFamily = CodeFont, fontSize = 11.sp)
+                    Text(m.modelsDir, fontFamily = MonoFont, fontSize = 11.sp)
                     if (m.scanDirs.isNotEmpty()) {
                         Hint("Also listed, and loaded in place:")
-                        m.scanDirs.forEach { Text(it, fontFamily = CodeFont, fontSize = 11.sp) }
+                        m.scanDirs.forEach { Text(it, fontFamily = MonoFont, fontSize = 11.sp) }
                     }
                     Hint(ModelManager.pushHint())
                 }
@@ -308,7 +348,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isLoaded) Text("This model is loaded. Unload it first.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                    t.files.forEach { f -> Text("${f.name}  ·  ${gbLabel(f.length())}", fontSize = 12.sp) }
+                    t.files.forEach { f -> Text("${f.name}, ${gbLabel(f.length())}", fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -396,7 +436,7 @@ private fun ModelRow(
     LaunchedEffect(followed, r.state) { if (followed) runCatching { bring.bringIntoView() } }
     val edge = if (followed || r.state == RowState.LOADED) tokens.accent else tokens.line
     Column(
-        Modifier.fillMaxWidth().bringIntoViewRequester(bring).shadow(1.dp, Corner).background(tokens.surface, Corner).border(1.dp, edge, Corner).padding(12.dp),
+        Modifier.fillMaxWidth().bringIntoViewRequester(bring).background(tokens.surface, SheetCorner).border(1.dp, edge, SheetCorner).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -417,7 +457,7 @@ private fun ModelRow(
                 m?.folder?.ifEmpty { null }?.let { "in $it" },
                 m?.dir?.takeIf { it.isNotEmpty() && it != modelsDir }?.let { "in $it" },
                 e?.added?.takeIf { it }?.let { "added" },
-            ).joinToString(" · "),
+            ).joinToString(", "),
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (m == null && e != null && e.blurb.isNotEmpty()) Text(e.blurb, fontSize = 12.sp)
@@ -454,13 +494,51 @@ private fun ModelRow(
     }
 }
 
+/**
+ * A row of "For this phone"'s one action, by the state the library gives its entry: Loaded, Load, the
+ * share downloaded, or Get (Resume for a stopped download). A found family's Get adds the variant
+ * the check picked, then downloads it.
+ */
+@Composable
+private fun AdvisorAction(
+    row: LibraryRow?,
+    entry: CatalogEntry?,
+    found: DiscoveredModel?,
+    busy: Boolean,
+    canLoad: Boolean,
+    progress: (CatalogEntry) -> ModelDownloader.Progress?,
+    onLoad: (String) -> Unit,
+    onDownload: (CatalogEntry) -> Unit,
+    onGetFound: (DiscoveredModel) -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val local = row?.local
+    when {
+        row?.state == RowState.LOADED -> Text("Loaded", fontSize = 13.sp, color = muted)
+        row?.state == RowState.ON_DEVICE && local != null ->
+            Button(shape = Corner, colors = primaryButtonColors(), onClick = { onLoad(local.path) }, enabled = canLoad) { Text("Load") }
+        row?.state == RowState.ON_DEVICE -> Text("On this phone", fontSize = 13.sp, color = muted)
+        row?.state == RowState.DOWNLOADING -> {
+            val p = entry?.let(progress)
+            Text(
+                if (p != null && p.totalBytes > 0) "${(100 * p.downloadedBytes / p.totalBytes).coerceIn(0, 100)}%" else "Downloading",
+                fontSize = 13.sp, color = muted,
+            )
+        }
+        found != null -> Button(shape = Corner, colors = primaryButtonColors(), onClick = { onGetFound(found) }, enabled = !busy) { Text("Get") }
+        entry != null -> Button(shape = Corner, colors = primaryButtonColors(), onClick = { onDownload(entry) }) {
+            Text(if (entry.partial) "Resume" else "Get")
+        }
+    }
+}
+
 /** A file that goes with a model and is not one (a projector, a draft head): what it is, and Delete. */
 @Composable
 private fun CompanionRow(m: LocalModel, onDelete: (() -> Unit)?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Hint(listOfNotNull(FileRole.label(m.role), gbLabel(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(" · "))
+            Hint(listOfNotNull(FileRole.label(m.role), gbLabel(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(", "))
         }
         if (onDelete != null) TextButton(shape = Corner, onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
     }

@@ -46,7 +46,7 @@
   }
 </script>
 
-<details class="card section" bind:open>
+<details class="section network" bind:open>
   <summary>
     <span class="title">{t('network.title')}</span>
     <span class="status" class:warn={on && addresses.length === 0} class:on={on && addresses.length > 0}>{status}</span>
@@ -86,8 +86,13 @@
 </details>
 
 <style>
+  .network {
+    border-bottom: var(--edge) solid var(--line);
+    padding-bottom: var(--s3);
+  }
   summary {
     cursor: pointer;
+    padding: var(--s2) 0;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;

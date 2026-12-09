@@ -28,6 +28,6 @@ describe('decide', () => {
     expect(s.map((x) => x.label)).toEqual(['A', 'B', 'C']);
     expect(s[1].prob).toBeCloseTo(0.85);
     expect(s[2].prob).toBe(0);
-    expect(decideMetrics(r)).toBe('prefill 1.3s (30 tok, 20 reused) · context kept 48 MiB');
+    expect(decideMetrics(r)).toBe('prefill 1.3s (30 tok, 20 reused), context kept 48 MiB');
   });
 });

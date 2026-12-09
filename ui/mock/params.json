@@ -1,0 +1,329 @@
+[
+ {
+  "key": "threads",
+  "label": "Compute threads",
+  "type": "int",
+  "group": "generation",
+  "group_label": "Generation",
+  "group_help": "The answer and what it is computed with: its length, thinking, the context and the threads.",
+  "group_order": 1,
+  "level": "basic",
+  "scope": "session",
+  "form": true,
+  "help": "Compute threads.",
+  "details": "The plan measures this machine and picks the count. Lower it to leave cores free for other apps.",
+  "flag": "--threads",
+  "short": "-t",
+  "min": 1,
+  "max": 256,
+  "typical": {
+   "min": 4,
+   "max": 8
+  },
+  "unit": "threads",
+  "default": 4
+ },
+ {
+  "key": "trial-threads",
+  "label": "Thread counts to measure",
+  "type": "text",
+  "group": "generation",
+  "group_label": "Generation",
+  "group_help": "The answer and what it is computed with: its length, thinking, the context and the threads.",
+  "group_order": 1,
+  "level": "experimental",
+  "scope": "session",
+  "form": false,
+  "help": "Decode thread counts to try against the compute threads on the first answer, one or two, comma-separated: decode windows alternate between them once the cache has settled, and one replaces the compute threads only if it decodes clearly faster. Changes no output; the plan sets it when the result is kept.",
+  "details": "Thread counts tried on the first answer; one is kept only if clearly faster. It never changes the answer.",
+  "flag": "--trial-threads",
+  "default": ""
+ },
+ {
+  "key": "moe-stream",
+  "label": "Expert streaming",
+  "type": "bool",
+  "group": "streaming",
+  "group_label": "Expert streaming",
+  "group_help": "How the routed experts are read from storage while a token is decoded.",
+  "group_order": 4,
+  "level": "basic",
+  "scope": "session",
+  "form": true,
+  "help": "Stream only the routed experts per token from flash. Off, the engine is plain llama.cpp on mmap: a baseline, not this engine.",
+  "details": "On, only the experts each token needs are read from storage, and the recent ones stay in RAM. Turn it off only for a model that fits in RAM with room to spare.",
+  "flag": "",
+  "switches": [
+   {
+    "flag": "--moe-stream",
+    "value": "true"
+   }
+  ],
+  "default": true
+ },
+ {
+  "key": "device-cache-mb",
+  "label": "Device expert cache",
+  "type": "int",
+  "group": "cache",
+  "group_label": "Expert cache",
+  "group_help": "The memory that keeps experts once read, so the next token need not read them again.",
+  "group_order": 6,
+  "level": "experimental",
+  "scope": "session",
+  "form": false,
+  "help": "Compute the streamed experts on the device the layers are on, from a cache of this many MiB in its memory. 0 is off. Needs the layers on that device and the experts kept on the host.",
+  "details": "Experimental: keeps experts in a graphics card's memory and computes them there. Needs layers on that device; 0 is off.",
+  "flag": "--device-cache-mb",
+  "min": 0,
+  "special": [
+   {
+    "value": 0,
+    "label": "off"
+   }
+  ],
+  "unit": "MiB",
+  "default": 0
+ },
+ {
+  "key": "io-threads",
+  "label": "Read lanes",
+  "type": "int",
+  "group": "streaming",
+  "group_label": "Expert streaming",
+  "group_help": "How the routed experts are read from storage while a token is decoded.",
+  "group_order": 4,
+  "level": "advanced",
+  "scope": "session",
+  "form": false,
+  "help": "Parallel expert-read lanes, including the calling thread. 1 is the serial baseline.",
+  "details": "Parallel expert reads from storage. The plan measures the storage and picks the fastest count.",
+  "flag": "--io-threads",
+  "min": 1,
+  "max": 8,
+  "typical": {
+   "min": 2,
+   "max": 8
+  },
+  "unit": "lanes",
+  "default": 4
+ },
+ {
+  "key": "o-direct",
+  "label": "Direct I/O",
+  "type": "bool",
+  "group": "streaming",
+  "group_label": "Expert streaming",
+  "group_help": "How the routed experts are read from storage while a token is decoded.",
+  "group_order": 4,
+  "level": "advanced",
+  "scope": "session",
+  "form": false,
+  "help": "Bypass the page cache for expert reads (O_DIRECT / FILE_FLAG_NO_BUFFERING).",
+  "details": "Reads experts past the system's file cache, so the same bytes are not held twice. The plan checks it reads correctly on this storage.",
+  "flag": "",
+  "switches": [
+   {
+    "flag": "--no-odirect",
+    "value": "false"
+   }
+  ],
+  "default": true
+ },
+ {
+  "key": "overlap",
+  "label": "Overlap I/O",
+  "type": "bool",
+  "group": "streaming",
+  "group_label": "Expert streaming",
+  "group_help": "How the routed experts are read from storage while a token is decoded.",
+  "group_order": 4,
+  "level": "advanced",
+  "scope": "session",
+  "form": false,
+  "help": "Overlap async expert reads with the FFN compute instead of blocking on them. Output is byte-identical. Needs the fork's expert-ready hook in this build.",
+  "details": "Reads the next experts while the current ones are computed. Same answer, often faster; the plan keeps it only where it measures faster, and turns it off where layers sit on a device without an expert cache there, since it keeps prompts on the cores.",
+  "flag": "",
+  "switches": [
+   {
+    "flag": "--overlap",
+    "value": "true"
+   },
+   {
+    "flag": "--no-overlap",
+    "value": "false"
+   }
+  ],
+  "default": true
+ },
+ {
+  "key": "release-mmap",
+  "label": "Unmap the file after load",
+  "type": "bool",
+  "group": "streaming",
+  "group_label": "Expert streaming",
+  "group_help": "How the routed experts are read from storage while a token is decoded.",
+  "group_order": 4,
+  "level": "advanced",
+  "scope": "session",
+  "form": false,
+  "help": "Unmap the model file after load once nothing reads through it. On Windows a live mapping serialises the streamer's concurrent reads. Needs dense weights anon or pinned.",
+  "details": "Drops the model file's mapping after load; it speeds up reads on Windows. Needs dense weights copied or pinned.",
+  "flag": "",
+  "switches": [
+   {
+    "flag": "--release-mmap",
+    "value": "true"
+   }
+  ],
+  "default": false
+ },
+ {
+  "key": "cache-mb",
+  "label": "Expert cache",
+  "type": "int",
+  "group": "cache",
+  "group_label": "Expert cache",
+  "group_help": "The memory that keeps experts once read, so the next token need not read them again.",
+  "group_order": 6,
+  "level": "basic",
+  "scope": "session",
+  "form": true,
+  "help": "LRU expert cache budget in MiB, or auto to size it from the free RAM once at load. 0 turns the cache off. A budget below 1500 MiB is smaller than one token's working set and thrashes.",
+  "details": "RAM that keeps experts once read: larger means fewer reads and faster tokens, up to the size of all the experts. It fills as experts are first used.",
+  "flag": "--cache-mb",
+  "min": 0,
+  "typical": {
+   "min": 1500,
+   "max": 8192
+  },
+  "special": [
+   {
+    "value": 0,
+    "label": "off"
+   }
+  ],
+  "unit": "MiB",
+  "accepts_auto": true,
+  "default": "auto"
+ },
+ {
+  "key": "dense-weights",
+  "label": "Dense weights",
+  "type": "choice",
+  "group": "memory",
+  "group_label": "Memory and residency",
+  "group_help": "Where the weights that are not experts live, and which devices hold layers.",
+  "group_order": 7,
+  "level": "advanced",
+  "scope": "session",
+  "form": false,
+  "help": "How the dense (non-expert) weights stay resident. mmap leaves them to the kernel; warm page-caches them at load (best when the model fits); anon reads them into our own buffers so a reclaim hits zram, not flash; pinned is anon in memory the kernel may not reclaim at all, where the platform has such a store (ahwb, its former name, is still accepted).",
+  "details": "How the parts every token uses stay in memory. Copied or pinned keeps them from being re-read from storage under memory pressure; pinned memory is taken from other apps.",
+  "flag": "--dense-weights",
+  "switches": [
+   {
+    "flag": "--no-warm-dense",
+    "value": "mmap",
+    "deprecated": true
+   },
+   {
+    "flag": "--dense-odirect",
+    "value": "anon",
+    "deprecated": true
+   }
+  ],
+  "choices": [
+   {
+    "value": "mmap",
+    "label": "mapped from the file"
+   },
+   {
+    "value": "warm",
+    "label": "mapped and read ahead"
+   },
+   {
+    "value": "anon",
+    "label": "copied into memory"
+   },
+   {
+    "value": "pinned",
+    "label": "pinned in memory"
+   }
+  ],
+  "default": "anon"
+ },
+ {
+  "key": "ubatch",
+  "label": "Batch width",
+  "type": "int",
+  "group": "memory",
+  "group_label": "Memory and residency",
+  "group_help": "Where the weights that are not experts live, and which devices hold layers.",
+  "group_order": 7,
+  "level": "advanced",
+  "scope": "session",
+  "form": false,
+  "help": "Widest graph computed at once (0 = as wide as the context, up to 8192; with --auto the plan chooses it from this machine's memory). Compute buffers are reserved for it, so a smaller value hands RAM back to the expert cache at the cost of prefill speed; decode is unaffected.",
+  "details": "Wider computes a long prompt faster but reserves memory taken from the expert cache. It does not change how fast the answer is written.",
+  "flag": "--ubatch",
+  "min": 0,
+  "max": 1048576,
+  "typical": {
+   "min": 512,
+   "max": 2048
+  },
+  "special": [
+   {
+    "value": 0,
+    "label": "as wide as the context, up to 8192"
+   }
+  ],
+  "unit": "tokens",
+  "default": 0
+ },
+ {
+  "key": "dense-mapped",
+  "label": "Tables left mapped",
+  "type": "text",
+  "group": "memory",
+  "group_label": "Memory and residency",
+  "group_help": "Where the weights that are not experts live, and which devices hold layers.",
+  "group_order": 7,
+  "level": "debug",
+  "scope": "session",
+  "form": false,
+  "help": "Dense tensors left memory-mapped whatever --dense-weights says, by name, separated by ';': the tables the graph only gathers rows from, which the hardware planner priced as not worth a resident copy. Set by the planner; empty leaves the dense set whole.",
+  "details": "Tables read only a few rows per token stay mapped from the file instead of copied, which saves gigabytes. Set by the plan.",
+  "flag": "--dense-mapped",
+  "default": ""
+ },
+ {
+  "key": "prefill-device",
+  "label": "Reading your message",
+  "type": "choice",
+  "group": "devices",
+  "group_label": "Where it runs",
+  "group_help": "Which parts of this machine read your message and write the answer.",
+  "group_order": 2,
+  "level": "advanced",
+  "scope": "session",
+  "form": true,
+  "help": "Run wide prefill graphs on this ggml device (e.g. HTP0, CUDA0) while decode stays on the CPU. With streaming the experts reach it through a two-layer arena. Not with row streaming; with speculation, a verify narrower than --prefill-min-tokens. Empty or cpu is no prefill device, and under --auto keeps the planner from arming one: the prompt then runs where the answer does - on a machine whose cards hold layers they read it, otherwise the processor does.",
+  "details": "An NPU or GPU that reads long prompts faster than the processor, while the answer is still written on the processor. It holds some memory of its own while it works, which the plan weighs; Automatic arms it only where it measured faster and giving the same results. Same as writing the answer gives the prompt no device of its own: where cards hold part of the model they read it, otherwise the processor does.",
+  "flag": "--prefill-device",
+  "choices": [
+   {
+    "value": "cpu",
+    "label": "Same as writing the answer"
+   },
+   {
+    "value": "CUDA0",
+    "label": "NVIDIA GeForce RTX 4070, CUDA"
+   }
+  ],
+  "automatic": true,
+  "automatic_label": "Automatic",
+  "default": "cpu"
+ }
+]

@@ -29,8 +29,11 @@
 #include "server_seams.h"
 #include "json_util.h"
 #include "listen_port.h"
+#include "model_discover.h"
 #include "model_inspect.h"
 #include "model_library.h"
+#include "device_pictures.h"
+#include "run_log.h"
 #include "plan_view.h"
 #include "planner_adapter.h"
 #include "platform.h"
@@ -164,8 +167,9 @@ struct Options {
     bool port_fallback = false; // --port-fallback: a taken port moves the server to the next free one
     std::string port_file;      // --port-file: where the port taken is written once bound
     std::string ui_dir, models_dir, data_dir, catalog;
-    std::string skills_dir;             // the agent's bundled skills; default skills/ beside this binary
-    std::string mcp_config;             // the MCP servers' config; default <data>/mcp.json
+    std::string sources;    // --sources: where models are discovered from; default sources.json beside the catalog
+    std::string skills_dir; // the agent's bundled skills; default skills/ beside this binary
+    std::string mcp_config; // the MCP servers' config; default <data>/mcp.json
     std::vector<std::string> scan_dirs; // more directories whose models are listed, never written
     std::vector<std::string> allow_origins;
     std::string api_key;
@@ -221,6 +225,8 @@ void print_usage(const char * argv0) {
                 "  --ui-dir PATH        the built web UI (default: ui/ beside this binary)\n"
                 "  --catalog PATH       the model catalog (default: catalog/models.json beside this binary);\n"
                 "                       the client catalog (clients.json) is read from the same folder\n"
+                "  --sources PATH       the publishers and rules models are discovered by (default:\n"
+                "                       sources.json beside the catalog; none there, nothing is discovered)\n"
                 "  --skills-dir PATH    the agent's bundled skills (default: skills/ beside this binary)\n"
                 "  --mcp-servers-config PATH\n"
                 "                       the MCP servers whose tools the agent offers, as {\"mcpServers\": ...}\n"
@@ -301,6 +307,8 @@ int parse_args(int argc, char ** argv, Options & o) {
             o.ui_dir = next();
         else if (a == "--catalog")
             o.catalog = next();
+        else if (a == "--sources")
+            o.sources = next();
         else if (a == "--skills-dir")
             o.skills_dir = next();
         else if (a == "--mcp-servers-config")
@@ -498,10 +506,131 @@ struct App {
     // measurement and must not replace it.
     PlanOutcome load_plan;
     std::atomic<uint64_t> plan_seq{0};
+    // The pictures a plan's devices are shown with (catalog/devices.json), and the runs this server
+    // made, for a person to set a plan beside (GET /api/runs).
+    DevicePictures pictures;
+    RunLog runs;
+
+    // The plan a change is tried against (POST /api/plan/try): the one the loaded model runs, else the
+    // last one measured, as long as it is for the model the settings name. Not ok when there is none.
+    PlanOutcome plan_to_change() {
+        const std::string model = store.config().model_path;
+        std::lock_guard<std::mutex> lk(plan_m);
+        const bool runs_load = load_plan.ok && (last_plan.seq == 0 || last_plan.seq == load_plan.seq);
+        const PlanOutcome & p = runs_load ? load_plan : last_plan;
+        if (p.ok && p.basis && p.body.value("model", "") == model) return p;
+        if (last_plan.ok && last_plan.basis && last_plan.body.value("model", "") == model) return last_plan;
+        return {};
+    }
+
+    // What the rules would make of a model on this machine, priced on the rates the last plan
+    // measured here (any model's: a machine's byte rates are its own). Empty before any measurement.
+    ModelEstimate model_estimate() {
+        std::shared_ptr<const PlanBasis> basis;
+        {
+            std::lock_guard<std::mutex> lk(plan_m);
+            basis = last_plan.basis ? last_plan.basis : load_plan.basis;
+        }
+        if (!basis) return {};
+        // The rules' price, set right by what this machine measured against what its plans expected
+        // (RunLog::calibration): the same factor the screens show, from runs here, never a constant.
+        return [basis, this](const ModelProfile & m) {
+            json o = estimate_model(m, basis->facts.hw);
+            if (!o.is_object() || !o.contains("tok_s")) return o;
+            const double k = runs.calibration(o.value("regime", ""));
+            if (k <= 0) return o;
+            const double planned = o["tok_s"].get<double>();
+            o["planned_tok_s"] = planned;
+            o["calibration"] = k;
+            o["tok_s"] = planned * k;
+            o["s_per_token"] = 1.0 / (planned * k);
+            o["text"] = "About " + decode_rate_text(planned * k) + " tokens a second here";
+            return o;
+        };
+    }
+
+    // Each model's last check that was priced (it carries a speed), kept in the data folder: after a
+    // restart, before anything was measured again, the list still says how fast each model was priced
+    // here, marked `estimate.kept`. A check priced again replaces it.
+    std::string checks_path;
+    std::mutex checks_m;
+    json kept_checks = json::object();
+
+    void load_kept_checks() {
+        std::ifstream in(fs::u8path(checks_path), std::ios::binary);
+        if (!in) return;
+        try {
+            json doc = json::parse(in);
+            if (doc.is_object() && doc.value("version", 0) == 1 && doc.contains("checks") && doc["checks"].is_object())
+                kept_checks = std::move(doc["checks"]);
+        } catch (const std::exception &) {
+            // A file that does not parse is a list not kept: the next priced check writes it again.
+        }
+    }
+    bool kept_check(const std::string & id, json & out) {
+        std::lock_guard<std::mutex> lk(checks_m);
+        if (!kept_checks.contains(id)) return false;
+        out = kept_checks[id];
+        out["estimate"]["kept"] = true;
+        return true;
+    }
+    void keep_check(const std::string & id, const json & facts) {
+        if (checks_path.empty() || !facts.contains("estimate") || !facts["estimate"].is_object() ||
+            !facts["estimate"].contains("tok_s"))
+            return;
+        std::lock_guard<std::mutex> lk(checks_m);
+        kept_checks[id] = facts;
+        std::string err;
+        agent::write_file_atomic(checks_path, json{{"version", 1}, {"checks", kept_checks}}.dump(), false, err);
+    }
+
+    // A run begins: what it is and how it was set up, kept for GET /api/runs.
+    void log_run_start(const RunConfig & requested) {
+        json changed = json::array();
+        for (const std::string & k : store.operator_keys()) {
+            const ParamDesc * d = find_param(k);
+            if (!d || k == "model") continue;
+            Decision dec;
+            dec.knob = k;
+            dec.value = d->get(requested);
+            changed.push_back({{"key", k}, {"label", d->label}, {"value_text", value_text(dec)}});
+        }
+        json e = {{"model", fs::u8path(requested.model_path).filename().u8string()},
+                  {"path", requested.model_path},
+                  {"started", (long long) std::time(nullptr)},
+                  {"auto", auto_plan()},
+                  {"changed", changed}};
+        {
+            std::lock_guard<std::mutex> lk(plan_m);
+            if (load_plan.ok && load_plan.body.value("model", "") == requested.model_path) {
+                const json summary = load_plan.body.value("summary", json::object());
+                if (summary.is_object()) e["sentence"] = summary.value("sentence", "");
+                e["regime"] = load_plan.body.value("regime", "");
+                // What the model list prices this model at (estimate_model): the run's answer is set
+                // beside the same price, so the factor it gives is the list's own error here.
+                if (load_plan.basis) {
+                    const json priced = estimate_model(load_plan.basis->facts.model, load_plan.basis->facts.hw);
+                    if (priced.is_object()) {
+                        e["priced_tok_s"] = priced.value("tok_s", 0.0);
+                        e["regime"] = priced.value("regime", "");
+                    }
+                }
+                const json predicted = load_plan.body.value("predicted", json::object());
+                const double s = predicted.is_object() ? predicted.value("s_per_token", 0.0) : 0.0;
+                e["predicted_tok_s"] = s > 0 ? 1.0 / s : 0.0;
+            }
+        }
+        runs.begin(std::move(e));
+    }
 
     // The network, for reading a repository (http_fetch.h), and where its bytes in flight go.
     std::unique_ptr<HttpFetch> net;
     std::string scratch_dir;
+    // The models found at the publishers catalog/sources.json names (model_discover.h). Declared
+    // after the network it reads through, so its refresh thread is joined while that still exists.
+    std::unique_ptr<Discovery> discovery;
+    // Headers of discovered families already read, so a family is weighed once per commit and run.
+    HeaderCache headers;
     // The release feed, backend packs and updates (update_service.h); made once the backends are
     // known.
     std::unique_ptr<UpdateService> updates;
@@ -734,6 +863,8 @@ struct App {
     // The caller holds load_m.
     std::string load_current_locked() {
         if (store.config().model_path.empty()) return "no model selected";
+        // What the run being replaced measured last, before its session goes.
+        runs.measured(host.model_path(), host.last_turn());
         // The planning flag is cleared after the load has been asked for, so the state goes from
         // planning straight to loading (or to the error) with no empty in between; made with the flag,
         // so whatever ends this early clears it too and no turn waits on it for ever.
@@ -793,6 +924,7 @@ struct App {
                     effective_config(store.config_with_plan(load_plan.fallback_values)));
         }
         mark_prefill_unconfirmed(effective);
+        log_run_start(requested);
         // dt:srv.load.with-other
         if (!other.ok) return host.load(effective, requested);
         return host.load(effective, requested, fallback_for(named, other));
@@ -1673,13 +1805,31 @@ void register_routes(httplib::Server & svr, App & app) {
         if (!body.contains("id") || !body["id"].is_string())
             return send_error(res, 400, "id must be a catalog id string", "invalid_request");
         CatalogEntry e;
-        if (!app.lib.entry(body["id"].get<std::string>(), e))
-            return send_error(res, 404, "no catalog entry has this id", "not_found");
+        const std::string id = body["id"].get<std::string>();
         json facts;
         std::string err;
-        if (!inspect_catalog_entry(*app.net, e, app.scratch_dir, app.lib.models_dir(), app.loaded_session(), facts,
-                                   err))
+        const ModelEstimate estimate = app.model_estimate();
+        if (!estimate && app.kept_check(id, facts)) return send_json(res, facts);
+        // A discovered family (GET /api/discover) is weighed on this machine (inspect_family): the answer
+        // is the picked variant's check, and `picked.id` is the entry a download or an add uses.
+        DiscoveredModel fam;
+        if (!app.lib.entry(id, e) && app.discovery && app.discovery->family(id, fam)) {
+            HfRef ref;
+            ref.repo = fam.repo;
+            ref.revision = fam.revision;
+            if (!inspect_family(*app.net, app.opt.hf_endpoint, ref, fam.variants, id, app.scratch_dir,
+                                app.lib.models_dir(), app.loaded_session(), app.headers, facts, err, estimate))
+                return send_error(res, 502, "could not read the header of " + fam.repo + ": " + err, "upstream");
+            app.keep_check(id, facts);
+            return send_json(res, facts);
+        }
+        // A variant of a discovered family is checked by the same id it will have once added.
+        if (!app.lib.entry(id, e) && !(app.discovery && app.discovery->entry(id, e)))
+            return send_error(res, 404, "no catalog entry has this id", "not_found");
+        if (!inspect_catalog_entry(*app.net, e, app.scratch_dir, app.lib.models_dir(), app.loaded_session(), facts, err,
+                                   estimate))
             return send_error(res, 502, "could not read the header of " + e.title + ": " + err, "upstream");
+        app.keep_check(id, facts);
         send_json(res, facts);
     });
 
@@ -1733,6 +1883,44 @@ void register_routes(httplib::Server & svr, App & app) {
         for (uint64_t n : sizes)
             total += n;
         send_json(res, json{{"id", e.id}, {"title", e.title}, {"quant", e.quant}, {"bytes", total}}, 201);
+    });
+
+    // Models found at the publishers catalog/sources.json names (model_discover.h): answered at once
+    // from what is kept, refreshed in the background when stale or when `?refresh=1` asks. A model the
+    // catalog already lists is left out. Each is a family (every variant of one repository), checked by
+    // POST /api/models/inspect with its id, which answers the variant this machine should take
+    // (`picked`); that variant is added by POST /api/hf/add with `repo` "<repo>/tree/<revision>" and its
+    // `name`.
+    svr.Get("/api/discover", [&](const httplib::Request & req, httplib::Response & res) {
+        if (!app.discovery) return send_json(res, json{{"configured", false}, {"models", json::array()}});
+        const Discovery::Snapshot s = app.discovery->snapshot(req.get_param_value("refresh") == "1");
+        std::set<std::string> listed;
+        const json lib = app.lib.list();
+        if (lib.contains("catalog") && lib["catalog"].is_array())
+            for (const json & c : lib["catalog"]) {
+                listed.insert(c.value("id", ""));
+                listed.insert("file:" + c.value("file", ""));
+            }
+        json models = json::array();
+        for (const DiscoveredModel & d : s.models) {
+            json j = discovered_json(app.opt.hf_endpoint, d);
+            // A family the catalog already offers one variant of is the catalog's.
+            bool known = false;
+            for (const HfModel & v : d.variants) {
+                const CatalogEntry ve = discovered_entry(app.opt.hf_endpoint, d, v);
+                if (listed.count(ve.id) || (!ve.files.empty() && listed.count("file:" + ve.files[0].name)))
+                    known = true;
+            }
+            if (known) continue;
+            models.push_back(std::move(j));
+        }
+        send_json(res, json{{"configured", s.configured},
+                            {"fetched_at", (long long) s.fetched_at},
+                            {"stale", s.stale},
+                            {"refreshing", s.refreshing},
+                            {"error", s.error},
+                            {"ttl_s", (long long) kDiscoverTtlSeconds},
+                            {"models", models}});
     });
 
     // ── a model from a Hugging Face repository (hf_repo.h, the helpers above register_routes) ──
@@ -1790,7 +1978,7 @@ void register_routes(httplib::Server & svr, App & app) {
         json facts;
         std::string err;
         if (!inspect_remote_model(*app.net, app.opt.hf_endpoint, r.ref, m, r.token, app.scratch_dir,
-                                  app.lib.models_dir(), app.loaded_session(), facts, err))
+                                  app.lib.models_dir(), app.loaded_session(), facts, err, app.model_estimate()))
             return send_error(res, 502, "could not read the header of " + m.name + ": " + err, "upstream");
         send_json(res, facts);
     });
@@ -1860,6 +2048,7 @@ void register_routes(httplib::Server & svr, App & app) {
                         if (!c.is_null()) body["speed_check"] = c;
                     }
                 }
+                app.pictures.decorate(body);
                 return send_json(res, body);
             }
         }
@@ -1874,6 +2063,7 @@ void register_routes(httplib::Server & svr, App & app) {
             if (!last.ok) return send_json(res, json{{"available", true}, {"none", true}});
             json body = last.body;
             body["cached"] = true;
+            app.pictures.decorate(body);
             return send_json(res, body);
         }
         if (app.host.generating())
@@ -1893,7 +2083,40 @@ void register_routes(httplib::Server & svr, App & app) {
             std::lock_guard<std::mutex> lk(app.plan_m);
             app.last_plan = std::move(p);
         }
+        app.pictures.decorate(body);
         send_json(res, body);
+    });
+
+    // A change to the plan, tried before it is kept: the rules run again on the facts the plan was made
+    // from, with the person's values pinned, and the answer says what the change does against it.
+    svr.Post("/api/plan/try", [&](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        const json values = body.value("values", json::object());
+        if (!values.is_object() || values.empty())
+            return send_error(res, 400, "values must name at least one parameter", "invalid_request");
+        const PlanOutcome base = app.plan_to_change();
+        if (!base.ok) return send_error(res, 409, "measure a plan for this model first (GET /api/plan)", "no_plan");
+        std::unique_lock<std::mutex> measuring(app.measure_m, std::try_to_lock);
+        if (!measuring) return send_error(res, 409, "busy: a plan is being measured");
+        std::string err;
+        const PlanOutcome tried = plan_with(base, values, err);
+        measuring.unlock();
+        if (!tried.ok) return send_error(res, 400, err, "invalid_value");
+        std::vector<std::string> keys;
+        for (auto it = values.begin(); it != values.end(); ++it)
+            if (!it->is_null()) keys.push_back(it.key());
+        json out = tried.body;
+        out["effects"] = plan_effects(base.body, tried.body, keys);
+        out["tried"] = values;
+        app.pictures.decorate(out);
+        send_json(res, out);
+    });
+
+    // The runs this server made, newest first (run_log.h), the running one with its last turn.
+    svr.Get("/api/runs", [&](const httplib::Request &, httplib::Response & res) {
+        app.runs.measured(app.host.model_path(), app.host.last_turn());
+        send_json(res, json{{"runs", app.runs.list()}});
     });
 
     svr.Post("/api/plan/apply", [&](const httplib::Request &, httplib::Response & res) {
@@ -2132,7 +2355,47 @@ int run(int argc, char ** argv, const Embedding & embedding) {
 
     const std::string routing_dir = frontend::records_dir(data_dir);
     App app(o, settings, models_dir, catalog, added, scratch, routing_dir, embedding);
+    {
+        // The publishers models are discovered from (catalog/sources.json, model_discover.h), and the
+        // last answer, kept in the data folder so the list is there offline.
+        app.discovery = std::make_unique<Discovery>(*app.net, o.hf_endpoint,
+                                                    (fs::u8path(data_dir) / "discovered-models.json").u8string(),
+                                                    [&app] { app.bus.publish("discover", json::object()); });
+        const fs::path path =
+            o.sources.empty() ? fs::u8path(catalog).parent_path() / "sources.json" : fs::u8path(o.sources);
+        std::error_code ec;
+        if (fs::exists(path, ec)) {
+            std::ifstream in(path, std::ios::binary);
+            try {
+                DiscoverSources src;
+                std::vector<std::string> warnings;
+                std::string err;
+                if (parse_discover_sources(json::parse(in), src, warnings, err)) {
+                    for (const std::string & w : app.discovery->configure(src))
+                        warnings.push_back(w);
+                } else {
+                    warnings.push_back(path.u8string() + ": " + err + "; no model is discovered");
+                }
+                for (const std::string & w : warnings)
+                    std::fprintf(stderr, "warning: %s\n", w.c_str());
+            } catch (const std::exception & e) {
+                std::fprintf(stderr, "warning: %s does not parse: %s\n", path.u8string().c_str(), e.what());
+            }
+        } else if (!o.sources.empty()) {
+            std::fprintf(stderr, "bmoe-server: --sources %s: no such file\n", o.sources.c_str());
+            return 2;
+        }
+    }
     app.default_models_dir = absolute((fs::u8path(data_dir) / "models").u8string());
+    app.checks_path = (fs::u8path(data_dir) / "model-checks.json").u8string();
+    {
+        // What an earlier build kept: each model's raw header bytes, megabytes a model. The facts
+        // read from them replace them, kilobytes a model.
+        std::error_code ec;
+        fs::remove_all(fs::u8path(data_dir) / "headers", ec);
+    }
+    keep_headers_in((fs::u8path(data_dir) / "model-facts").u8string());
+    app.load_kept_checks();
     for (const std::string & w : app.store.load())
         std::fprintf(stderr, "warning: %s\n", w.c_str());
     {
@@ -2185,6 +2448,19 @@ int run(int argc, char ** argv, const Embedding & embedding) {
                 app.agent_routes.clients = json::parse(in);
             } catch (const std::exception & e) {
                 std::fprintf(stderr, "warning: %s does not parse: %s\n", clients.u8string().c_str(), e.what());
+            }
+        }
+    }
+    {
+        // The pictures a plan's devices are shown with, beside the model catalog (device_pictures.h).
+        const fs::path pictures = fs::u8path(catalog).parent_path() / "devices.json";
+        std::ifstream in(pictures, std::ios::binary);
+        if (in) {
+            try {
+                for (const std::string & w : app.pictures.load(json::parse(in)))
+                    std::fprintf(stderr, "warning: %s\n", w.c_str());
+            } catch (const std::exception & e) {
+                std::fprintf(stderr, "warning: %s does not parse: %s\n", pictures.u8string().c_str(), e.what());
             }
         }
     }

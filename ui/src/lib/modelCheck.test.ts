@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkSentence, checkTone, mayDownload, type CheckState } from './modelCheck';
+import { checkSentence, checkTone, fitShare, mayDownload, type CheckState } from './modelCheck';
 import type { CatalogCheck } from './types';
 
 const check = (verdict: Partial<CatalogCheck['verdict']>): CatalogCheck =>
@@ -35,5 +35,17 @@ describe('modelCheck', () => {
     expect(mayDownload(done({}))).toBe(true);
     expect(mayDownload(done({ downloadable: false }))).toBe(false);
     expect(mayDownload({ state: 'failed', why: 'offline' })).toBe(true);
+  });
+  it('draws the fit from the server\'s codes and the budget its verdict used', () => {
+    const sized = (bytes: number, budget: number, fit: string): CatalogCheck =>
+      ({ ...check({ fit }), bytes, machine: { residency_budget: budget } }) as CatalogCheck;
+    expect(fitShare(sized(10, 20, 'fits'))).toMatchObject({ kind: 'whole', held: 1, streamedBytes: 0 });
+    expect(fitShare(sized(40, 10, 'fits'))).toMatchObject({ kind: 'streams', held: 0.25, heldBytes: 10, streamedBytes: 30 });
+    expect(fitShare(sized(40, 10, 'no_streaming')).kind).toBe('reads');
+    expect(fitShare(sized(40, 10, 'will_not_fit')).kind).toBe('tooLarge');
+    expect(fitShare(sized(40, 0, 'fits'))).toMatchObject({ kind: 'unknown', held: null });
+    expect(fitShare(sized(40, 10, 'no_disk')).kind).toBe('noDisk');
+    const loaded = { ...sized(40, 10, 'fits'), machine: { residency_budget: 10, budget_if_loaded: 40 } } as CatalogCheck;
+    expect(fitShare(loaded).kind).toBe('whole');
   });
 });

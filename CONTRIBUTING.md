@@ -52,6 +52,8 @@ there. Leak checking is Linux-only (macOS's ASan has none); on Linux add
 
 The web UI needs Node 22.12 or newer (Vite 8's floor; Ubuntu 24.04 ships 18.19, whose `node:util` has no
 `styleText`): `cd ui && npm ci && npm test && npm run check && npm run build`.
+A colour, the logo or a font is changed in `design/`, then `python3 scripts/design.py` writes it into
+every UI (the wordmark files need `pip install fonttools`); CI fails when the two disagree.
 
 ## Good first contributions
 

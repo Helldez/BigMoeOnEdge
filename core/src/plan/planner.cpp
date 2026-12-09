@@ -3683,6 +3683,25 @@ void charge_caller_cache(Planning & s) {
                    u64s(mib(l.holdable_cap)) + " MiB this process may hold: charged as asked");
 }
 
+// A cache the caller sized is also what the token is priced with: the allocation the rules ranked holds
+// the cache they would have chosen, and a prediction made with it is the speed of a run that does not
+// exist. Priced again with that size as the cache's bound; only the prediction moves (the seconds, the
+// bound, the hits credited and the cache they are priced at), the ledger stays the one
+// charge_caller_cache charged. A size above what the budget can fund is priced at what it funds: the
+// ledger then says the run is over what it may hold.
+void price_caller_cache(Planning & s, const AllocationInputs & ai) {
+    if (!s.req.is_pinned("cache-mb")) return;
+    const uint64_t asked = (uint64_t) std::max(0, s.p.config.moe.cache_mb) << 20;
+    AllocationInputs at = ai;
+    at.cache_ceiling_bytes = std::max<uint64_t>(asked, 1); // 0 is "no bound"; a cache turned off is bound to nothing
+    const Allocation priced = allocate(s.hw, s.host_model, at, s.pol);
+    Allocation & a = s.p.allocation;
+    a.seconds_per_token = priced.seconds_per_token;
+    a.seconds_worst_case = priced.seconds_worst_case;
+    a.cache_hit_credited = priced.cache_hit_credited;
+    a.cache_bytes = priced.cache_bytes;
+}
+
 // The ledger as charged, a row at a time, and the cost model's own notes.
 void note_ledger(Planning & s, const Allocation & alloc) {
     const Ledger & ledger = s.p.allocation.ledger;
@@ -3798,6 +3817,13 @@ bool size_cache(Planning & s, const Allocation & alloc) {
         price_unstreamed(p.allocation);
         s.note("moe-stream", "off", Source::Unprobed, "Not streamed: the experts' sizes could not be read.",
                "expert slice size unknown");
+        return false;
+    }
+    // Streaming the caller turned off stays off: the run maps the whole file, and the plan prices that
+    // run, not the stream it would have chosen.
+    if (s.req.is_pinned("moe-stream") && !p.config.moe.enabled) {
+        s.decline("you turned streaming off, so the whole file is read through the mapping");
+        price_unstreamed(p.allocation);
         return false;
     }
     // A budget under the floor takes the CACHE away, not the stream. The two were one decision here,
@@ -4657,6 +4683,7 @@ Plan plan_once(const RunConfig & base,
     settle_mapped_tables(s, alloc);
     settle_cache_lock(s, alloc);
     charge_caller_cache(s);
+    price_caller_cache(s, ai);
     note_ledger(s, alloc);
     note_hit_curve(s, alloc);
     if (!size_cache(s, alloc)) return p;

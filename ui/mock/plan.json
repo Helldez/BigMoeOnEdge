@@ -1,0 +1,538 @@
+{
+ "available": true,
+ "model": "/home/me/models/Example-MoE-30B-A3B-Q4_K_M.gguf",
+ "machine": "16 cores, 32 GiB, one graphics card",
+ "regime": "experts-stream",
+ "streaming_declined": false,
+ "decline_reason": "",
+ "decisions": [
+  {
+   "knob": "ubatch",
+   "label": "Batch width",
+   "group": "set",
+   "value": "1024",
+   "value_text": "1024 tokens",
+   "source": "policy",
+   "brief": "1024 tokens per pass; wider would take 8.4 GiB from the cache.",
+   "reason": "a graph as wide as the context (16384 tokens, its buffers priced by extending the 4289 MiB measured 8192 tokens wide at this context along the cost of a token of width measured there) would reserve 8579 MiB of compute buffers, more than 10% of the 8968 MiB this process may hold; at 1024 tokens it is 536 MiB. A prompt takes more passes and the expert cache keeps the rest: a prompt is paid once and a token every time. --ubatch sets it by hand"
+  },
+  {
+   "knob": "placement",
+   "label": "Layer placement",
+   "group": "notes",
+   "value": "none",
+   "value_text": "none",
+   "source": "derived",
+   "brief": "The fitter's placement is set aside: the device shares this memory.",
+   "reason": "the capacity fitter ran and its answer was set aside: the device it placed layers on reads this host's own memory, so 'what fits where' has one pool and no answer. Everything is on the host, which is what it already was, unless the model is held in memory whole and a measurement moves it (shared-device)"
+  },
+  {
+   "knob": "regime",
+   "label": "Streaming mode",
+   "group": "notes",
+   "value": "experts-stream",
+   "value_text": "experts stream",
+   "source": "derived",
+   "brief": "Experts stream from storage: the model needs 21.2 GiB, 7.9 GiB is usable.",
+   "reason": "on the host 22018 MiB (dense 3418, of which 272 MiB are embedding tables the run may leave mapped, weighed without) against 8071 MiB usable, which is the 8968 MiB this process may hold (as reported available, unmeasured) less a 896 MiB margin (reclaimed into compressed RAM)"
+  },
+  {
+   "knob": "extra-offload",
+   "label": "Further offload",
+   "group": "notes",
+   "value": "none",
+   "value_text": "none",
+   "source": "measured",
+   "brief": "Nothing to move to the device: it shares this memory and reads no faster.",
+   "reason": "every device here reads the host's own memory, so moving a weight onto one frees nothing: the capacity tier is inert. What is left is bandwidth, and here the device has no more of it (65 against 113 GiB/s), so there is nothing to win"
+  },
+  {
+   "knob": "experts",
+   "label": "Where experts live",
+   "group": "notes",
+   "value": "host",
+   "value_text": "host",
+   "source": "derived",
+   "brief": "Experts compute on the CPU, from memory the streamer controls.",
+   "reason": "a streamed expert must live in a host buffer whose pointer we may rebind onto the file's native layout"
+  },
+  {
+   "knob": "prefill-device",
+   "label": "Reading your message",
+   "group": "set",
+   "value": "CUDA0",
+   "value_text": "CUDA0",
+   "source": "measured",
+   "brief": "Prompts run on CUDA0, 9.6x faster than the CPU, same results.",
+   "reason": "computes this model's matmul 512 tokens wide at 9.6x the host's rate with the same result; its 312 MiB, plus 996 MiB of expert slots that take turns with the cache, fit with two expert slots, so a layer is read while the one before it computes, and the expert cache gives up 312 MiB for it. Decode stays on the host, and so does the prefill if the device cannot be set up at load. A device's arithmetic is not the host's to the last bit, so the text can differ from a host prefill's: pass an empty --prefill-device to keep the prefill on the host",
+   "now_text": "NVIDIA GeForce RTX 4070, CUDA"
+  },
+  {
+   "knob": "dense-weights",
+   "label": "Dense weights",
+   "group": "set",
+   "value": "pinned",
+   "value_text": "pinned in memory",
+   "source": "derived",
+   "brief": "Dense weights (1.5 GiB) are pinned, so memory pressure cannot take them.",
+   "reason": "anonymous memory here is reclaimed into compressed RAM, and the 1513 MiB dense set fits whole in the 8520 MiB this process may hold reclaim-exempt (up to 12451 MiB per buffer)"
+  },
+  {
+   "knob": "dense-mapped",
+   "label": "Tables left mapped",
+   "group": "set",
+   "value": "1 table(s)",
+   "value_text": "1 table(s)",
+   "source": "derived",
+   "brief": "The embedding tables (272 MiB) stay mapped: the graph gathers rows from them.",
+   "reason": "the allocation priced the embedding group as mmap (left mapped: the graph gathers rows from it, so a token reads a few KiB of it however large the table is, and residency would buy bytes nothing reads), and the pinned policy would otherwise copy its 272 MiB into memory the ledger did not charge"
+  },
+  {
+   "knob": "memory-ledger",
+   "label": "Memory use",
+   "group": "notes",
+   "value": "8712 MiB",
+   "value_text": "8.5 GiB",
+   "source": "derived",
+   "brief": "This run holds 8.5 GiB of the 8.5 GiB it may use.",
+   "reason": "held 8712 of 8712 MiB holdable, of which locked 1825 MiB of 8520 MiB lockable: context and compute 523, projector 585, context checkpoints 523, device 312 locked, dense 1513 locked, expert cache 5254, device slots 996 locked"
+  },
+  {
+   "knob": "storage-rate",
+   "label": "Storage speed",
+   "group": "notes",
+   "value": "6.2 GiB/s",
+   "value_text": "6.2 GiB/s",
+   "source": "derived",
+   "brief": "Experts load at 6.2 GiB/s, in 664 KiB reads, 4 at a time.",
+   "reason": "this model's expert slice is 664 KiB and at that request size this storage gives 6350 MiB/s over 4 lanes: the expert lane is priced there, not at the storage's peak"
+  },
+  {
+   "knob": "cache-floor",
+   "label": "Cache floor",
+   "group": "notes",
+   "value": "581 MiB",
+   "value_text": "581 MiB",
+   "source": "derived",
+   "brief": "The smallest cache that helps is 581 MiB, under the engine's usual 1.5 GiB minimum.",
+   "reason": "the engine's fixed cache guard (1500 MiB) is above this model's token cycle (581 MiB), so a budget between the two returns hits and needs force-cache to be accepted; the floor enforced here is the model's"
+  },
+  {
+   "knob": "cache-remainder",
+   "label": "Cache remainder",
+   "group": "notes",
+   "value": "641 MiB",
+   "value_text": "641 MiB",
+   "source": "derived",
+   "brief": "The cache also takes the 641 MiB nothing else wanted: idle RAM serves nothing.",
+   "reason": "this model's routing record prices the cache at 4613 MiB, where its curve stops rising; a record is a few hundred tokens, and a longer answer routes to experts it never saw, so the memory the ranking left unspent is the cache's too"
+  },
+  {
+   "knob": "shared-memory",
+   "label": "Shared memory",
+   "group": "notes",
+   "value": "-",
+   "value_text": "",
+   "source": "derived",
+   "brief": "Every device shares the CPU's memory: moving weights there frees nothing.",
+   "reason": "every device here reads the host's own memory, so moving a weight onto one frees nothing: the capacity tier is inert and only bandwidth was left to compare"
+  },
+  {
+   "knob": "cache-hits",
+   "label": "Cache hits",
+   "group": "notes",
+   "value": "90%",
+   "value_text": "90%",
+   "source": "policy",
+   "brief": "Cache hits are estimated at 90% until this model's own routing is recorded.",
+   "reason": "no routing record of this model, so the cache is credited the prior every model starts from: hits rise with the cache counted in token cycles (the bytes one token routes through), where the measured models agree, toward a ceiling the cold misses keep; 5.1 GiB is 9.0 token cycles here"
+  },
+  {
+   "knob": "moe-stream",
+   "label": "Expert streaming",
+   "group": "set",
+   "value": "on",
+   "value_text": "on",
+   "source": "derived",
+   "brief": "Experts stream from storage; everything else stays in memory.",
+   "reason": "the experts do not fit but the dense set does"
+  },
+  {
+   "knob": "cache-mb",
+   "label": "Expert cache",
+   "group": "set",
+   "value": "5254",
+   "value_text": "5.1 GiB",
+   "source": "derived",
+   "brief": "5.1 GiB: what the cache earns most with, after the dense weights.",
+   "reason": "what the cache is worth out of 8071 MiB usable, ranked against the resident groups by seconds saved per byte of RAM, with what none of them wanted added: 6767 MiB committed in total, of which 5254 MiB is cache, over a floor of 581 MiB"
+  },
+  {
+   "knob": "checkpoint-budget",
+   "label": "Checkpoint budget",
+   "group": "notes",
+   "value": "523 MiB",
+   "value_text": "523 MiB",
+   "source": "measured",
+   "brief": "Context checkpoints may take 523 MiB; that is kept out of the cache.",
+   "reason": "8 checkpoints (\"Context checkpoints\") of 65 MiB each, the part of the context that does not grow with its length (measured at two lengths), charged before the cache is sized: a chat run fills them as it goes, and memory the cache had already taken would have to come out of something else"
+  },
+  {
+   "knob": "io-threads",
+   "label": "Read lanes",
+   "group": "set",
+   "value": "4",
+   "value_text": "4 lanes",
+   "source": "measured",
+   "brief": "4 parallel reads: the fastest rate this storage gave.",
+   "reason": "the highest measured rate for this model's 664 KiB expert slice on this storage"
+  },
+  {
+   "knob": "o-direct",
+   "label": "Direct I/O",
+   "group": "set",
+   "value": "on",
+   "value_text": "on",
+   "source": "measured",
+   "brief": "Reads bypass the page cache: checked correct on this storage.",
+   "reason": "uncached reads return correct bytes on this path"
+  },
+  {
+   "knob": "release-mmap",
+   "label": "Unmap the file after load",
+   "group": "set",
+   "value": "off",
+   "value_text": "off",
+   "source": "derived",
+   "brief": "The model's file mapping stays: this run still reads from it.",
+   "reason": "this run keeps a live pointer into the mapping (a tied head, a draft block, a dense policy that stays mapped, or a table left mapped), so the mapping cannot be released whatever the storage does"
+  },
+  {
+   "knob": "lossy",
+   "label": "Output quality",
+   "group": "notes",
+   "value": "off",
+   "value_text": "off",
+   "source": "policy",
+   "brief": "Nothing that changes the output is turned on.",
+   "reason": "no quality budget was given, and a policy that changes the output must never arm itself"
+  },
+  {
+   "knob": "shared-pool",
+   "label": "Shared memory pool",
+   "group": "notes",
+   "value": "9291 MiB",
+   "value_text": "9.1 GiB",
+   "source": "derived",
+   "brief": "The 9.1 GiB meant for the device is counted against this same memory.",
+   "reason": "every device here reads this host's own memory, so what the fitter placed on one is in the same pool as what it left here and is charged to it: 9291 MiB added to the 2073 MiB host set before anything was sized, because the fitter counts the two as separate"
+  },
+  {
+   "knob": "placement-declined",
+   "label": "Placement declined",
+   "group": "notes",
+   "value": "9291 MiB",
+   "value_text": "9.1 GiB",
+   "source": "derived",
+   "brief": "Not applied: placing 9.1 GiB on the device would count this memory twice.",
+   "reason": "the capacity fitter would have placed 9291 MiB on a device whose memory is this host's own, counting it as separate from the 2073 MiB it left here - the same pool, twice. Acting on that overcommits the pool; charging it instead reads as a model twice its real size and declines a run that works. So the placement is quoted and not applied: using such a device is a bandwidth decision, not a capacity one"
+  },
+  {
+   "knob": "overlap",
+   "label": "Overlap I/O",
+   "group": "kept",
+   "value": "on",
+   "value_text": "on",
+   "source": "unprobed",
+   "brief": "On until the first answer measures it against off.",
+   "reason": "hiding compute behind the reads changes no output and has measured faster, but one machine is not a rule: the first real request alternates decode windows with it on and off once the cache has settled, and switches it only if the other setting decodes 10% faster; the next load starts from the verdict"
+  },
+  {
+   "knob": "threads",
+   "label": "Compute threads",
+   "group": "set",
+   "value": "8",
+   "value_text": "8 threads",
+   "source": "measured",
+   "brief": "8 threads: the fastest count measured on this model's format.",
+   "reason": "swept over the thread counts this machine has, on a matmul in this model's own quantized format, which is the material that matters: a sweep in F32 can pick a count the quantized kernels are much slower at"
+  },
+  {
+   "knob": "trial-threads",
+   "label": "Thread counts to measure",
+   "group": "set",
+   "value": "4",
+   "value_text": "4",
+   "source": "policy",
+   "brief": "The first answer measures 4 threads against 8.",
+   "reason": "the thread count changes no output and which one decodes fastest is this machine's answer, not a rule's: once the cache has settled the first real request alternates decode windows between 8 and 4 (where a slower class of core starts, every core, or half of them where all are alike), and switches only to a count 10% faster in the median of its rounds; the next load starts from the verdict; 10 is not tried: the sweep measured it short of 10% over 8 with every core to itself, and a decode's expert reads only take cores away"
+  },
+  {
+   "knob": "held-whole",
+   "label": "Held whole",
+   "group": "notes",
+   "value": "off",
+   "value_text": "off",
+   "source": "derived",
+   "brief": "Streamed: no device that shares this memory took the whole model (planned with 8.8 GiB available).",
+   "reason": "planned with 8968 MiB available of 16384 MiB, where the plan that streams the model may hold 8712 MiB; a device that reads this memory could run the whole model at no cost in capacity, but CUDA0: it needs the weights repacked into a layout of its own, and the model loads as mapped"
+  },
+  {
+   "knob": "device-cache-mb",
+   "label": "Device expert cache",
+   "group": "set",
+   "value": "0",
+   "value_text": "off",
+   "source": "derived",
+   "brief": "Streamed on the cores: on this machine that serves a request at least as fast as CUDA0 from a cache in this memory.",
+   "reason": "33.62 tok/s with every layer on CUDA0 from a 5.1 GiB cache filled in place (priced from the probed rates; 90% of a token's routed bytes served, the prior in token cycles every model without a record is credited; misses read at 6350 MiB/s on 4 lanes) against 33.87 streamed on the cores (the stream's own price), not past the other price"
+  }
+ ],
+ "values": {
+  "threads": 8,
+  "trial-threads": "4",
+  "trial-overlap": true,
+  "trial-device-cache": 0,
+  "cache-mb": 5254,
+  "dense-weights": "pinned",
+  "ubatch": 1024,
+  "dense-mapped": "token_embd.weight",
+  "prefill-device": "CUDA0",
+  "prefill-best-effort": true,
+  "prefill-slots-on-demand": true
+ },
+ "args": [
+  "--mmproj",
+  "/home/me/models/mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+  "--n-predict",
+  "0",
+  "--ctx-size",
+  "16384",
+  "--threads",
+  "8",
+  "--trial-threads",
+  "4",
+  "--chatml",
+  "--moe-stream",
+  "--overlap",
+  "--trial-overlap",
+  "--trial-device-cache",
+  "0",
+  "--cache-mb",
+  "5254",
+  "--dense-weights",
+  "pinned",
+  "--ubatch",
+  "1024",
+  "--dense-mapped",
+  "token_embd.weight",
+  "--prefill-device",
+  "CUDA0",
+  "--prefill-best-effort",
+  "--prefill-slots-on-demand",
+  "--decide"
+ ],
+ "not_applicable": [],
+ "explain": "",
+ "summary": {
+  "sentence": "Experts stream from flash, with a 5.1 GiB cache.",
+  "lanes": [
+   {
+    "phase": "prompt",
+    "label": "Prompt",
+    "on": [
+     "CUDA0"
+    ]
+   },
+   {
+    "phase": "tokens",
+    "label": "Tokens",
+    "on": [
+     "CPU",
+     "CUDA0"
+    ]
+   }
+  ]
+ },
+ "host": {
+  "memory_total": 34359738368,
+  "memory_installed": 34359738368,
+  "holdable": 20401094656,
+  "cores": 16,
+  "storage_mibs": 6800.0,
+  "text": "This computer has 32.0 GiB of memory; 19.0 GiB of it is free for a model now.",
+  "memory_picture": {"src": "devices/memory.svg", "alt": "A memory module"},
+  "storage_picture": {"src": "devices/storage.svg", "alt": "An M.2 drive"}
+ },
+ "predicted": {
+  "s_per_token": 0.0357,
+  "s_per_token_worst": 10.089932851015941,
+  "cache_hit_pct": 90.33684213373459
+ },
+ "memory": {
+  "pools": [
+   {
+    "name": "host",
+    "label": "This process",
+    "cap_bytes": 9136029696,
+    "lockable_cap_bytes": 8934241888,
+    "lockable_cap_known": true,
+    "cache_lock_unverified": false,
+    "held_bytes": 9135391968,
+    "locked_bytes": 1913791520,
+    "rows": [
+     {
+      "name": "context and compute",
+      "label": "Context and compute",
+      "bytes": 548996160,
+      "locked": false,
+      "in_turn": false,
+      "weights": false
+     },
+     {
+      "name": "projector",
+      "label": "Projector",
+      "bytes": 614194304,
+      "locked": false,
+      "in_turn": false,
+      "weights": false
+     },
+     {
+      "name": "context checkpoints",
+      "label": "Context checkpoints",
+      "bytes": 549191680,
+      "locked": false,
+      "in_turn": false,
+      "weights": false
+     },
+     {
+      "name": "device",
+      "label": "Device",
+      "bytes": 327236128,
+      "locked": true,
+      "in_turn": false,
+      "weights": false
+     },
+     {
+      "name": "dense",
+      "label": "Dense",
+      "bytes": 1586555392,
+      "locked": true,
+      "in_turn": false,
+      "weights": true
+     },
+     {
+      "name": "expert cache",
+      "label": "Expert cache",
+      "bytes": 5509218304,
+      "locked": false,
+      "in_turn": false,
+      "weights": true
+     },
+     {
+      "name": "device slots",
+      "label": "Device slots",
+      "bytes": 1044381696,
+      "locked": true,
+      "in_turn": true,
+      "weights": false
+     }
+    ]
+   },
+   {
+    "name": "CUDA0",
+    "label": "CUDA0",
+    "cap_bytes": 12878610432,
+    "lockable_cap_bytes": 0,
+    "held_bytes": 10737418240,
+    "locked_bytes": 0,
+    "estimated": false,
+    "rows": [
+     {
+      "name": "layers",
+      "label": "Layers",
+      "bytes": 9126805504,
+      "locked": false,
+      "in_turn": false,
+      "weights": true
+     },
+     {
+      "name": "context and compute",
+      "label": "Context and compute",
+      "bytes": 1610612736,
+      "locked": false,
+      "in_turn": false,
+      "weights": false
+     }
+    ]
+   }
+  ]
+ },
+ "devices": [
+  {
+   "name": "CUDA0",
+   "description": "NVIDIA GeForce RTX 4070",
+   "backend": "CUDA",
+   "kind": "card",
+   "cpu": false,
+   "own_memory": true,
+   "memory_total": 12878610432,
+   "prompt_ratio": 31,
+   "token_ratio": 4.2,
+   "rate_text": "31x the processor on a prompt",
+   "uses": [
+    "layers",
+    "prompt",
+    "tokens"
+   ],
+   "status": "used",
+   "badge": "Layers, prompt and tokens",
+   "why": "Holds 14 layers in its own memory and reads every prompt.",
+   "picture": {"src": "devices/card.svg", "alt": "A graphics card"}
+  },
+  {
+   "name": "CPU",
+   "description": "AMD Ryzen 7 7700X 8-Core Processor",
+   "backend": "CPU",
+   "kind": "cpu",
+   "cpu": true,
+   "own_memory": false,
+   "memory_total": 0,
+   "prompt_ratio": 1,
+   "token_ratio": 1,
+   "rate_text": "The reference",
+   "uses": [
+    "tokens"
+   ],
+   "status": "used",
+   "badge": "Tokens",
+   "why": "Computes the layers the card does not hold, with the expert cache.",
+   "picture": {"src": "devices/cpu.svg", "alt": "A processor"}
+  }
+ ],
+ "devices_none": "",
+ "devices_none_text": "",
+ "model_facts": {
+  "file_bytes": 21376133632,
+  "dense_bytes": 1872620032,
+  "expert_bytes": 19503513600,
+  "token_cycle_bytes": 609484800,
+  "is_moe": true,
+  "n_expert": 256,
+  "n_expert_used": 8,
+  "n_params": 34660610688,
+  "n_params_active": 3454988928,
+  "size_text": "35B parameters, 3.5B of them used for each token, 4.9 bits each"
+ },
+ "from_last_load": true,
+ "measured": {
+  "s_per_token": 0.034,
+  "cache_hit_pct": 88,
+  "tokens": 240
+ },
+ "speed_check": {
+  "badge": "+5%",
+  "against": "against the 28 expected",
+  "tone": "ok"
+ }
+}

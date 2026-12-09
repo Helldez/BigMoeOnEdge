@@ -15,7 +15,6 @@ struct SettingsView: View {
     @State private var openCards: Set<String> = []
     @State private var appOpen = false
     @State private var shareOpen = false
-    @State private var appearanceOpen = false
     @State private var mineOpen = false
     @State private var advancedOpen = false
     @State private var focusKey: String?
@@ -27,7 +26,7 @@ struct SettingsView: View {
             Page {
                 banners
                 ShareSection(open: $shareOpen)
-                AppearanceSection(open: $appearanceOpen)
+                AppearanceSection(open: $nav.appearanceOpen)
                 // While the engine is down (a sharing change restarts it) the rows stay where they are, so
                 // the page keeps its length and its scroll; a line above says why a change waits.
                 if !engine.serverUp || engine.params.isEmpty {
@@ -53,7 +52,7 @@ struct SettingsView: View {
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     HStack(spacing: Grid.s) {
-                        Text("Metrics").font(.ui(18, bold: true)).foregroundStyle(Palette.accentInk)
+                        Text("Metrics").font(.display(18)).foregroundStyle(Palette.accentInk)
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(Palette.muted)
                     }
@@ -117,7 +116,7 @@ struct SettingsView: View {
     /// cache, the reads) finds them all here.
     private func advancedSection(_ cards: [SettingsForm.Card]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            CardHeader(title: "Advanced settings · \(cards.reduce(0) { $0 + $1.rows.count })",
+            CardHeader(title: "Advanced settings, \(cards.reduce(0) { $0 + $1.rows.count })",
                        detail: "Everything else the engine lets you set, which the plan usually decides: the devices that "
                            + "run the prompt and the answer, the cache, the reads, and the experimental and debug options.",
                        open: $advancedOpen)
@@ -136,7 +135,7 @@ struct SettingsView: View {
                 if open { openCards.remove(id) } else { openCards.insert(id) }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
-                    Text(c.label).font(.ui(18, bold: true)).foregroundStyle(Palette.accentInk)
+                    Text(c.label).font(.display(18)).foregroundStyle(Palette.accentInk)
                     Spacer()
                     Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(Palette.muted)
                 }
@@ -154,7 +153,7 @@ struct SettingsView: View {
     /// Every value the person set, wherever its row sits in the table: one place to see and undo them.
     private func setByYouCard(_ specs: [ParamSpec]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            CardHeader(title: "Set by you · \(specs.count)", open: $mineOpen)
+            CardHeader(title: "Set by you, \(specs.count)", open: $mineOpen)
             if mineOpen { rows(specs, readOnly: false) }
         }
         .card(padding: 12)
@@ -255,7 +254,7 @@ struct ParamRow: View {
             }
             if let rejected {
                 // The limits appear only here, beside a value the server refused.
-                Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: ", "))
                     .font(.ui(12)).foregroundStyle(Palette.err)
             }
             help
@@ -407,7 +406,7 @@ struct ParamRow: View {
                     .onChange(of: focused) { f in if !f { commit() } }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).strokeBorder(focused ? Palette.accent : Palette.lineStrong, lineWidth: Grid.line))
+                    .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).strokeBorder(focused ? Palette.focus : Palette.lineStrong, lineWidth: Grid.line))
                 if let unit = spec.unit { Text(unit).font(.ui(14)).foregroundStyle(Palette.muted) }
                 // Tapping beside the field or leaving the screen keeps the focus, so Return and the
                 // focus alone could lose a typed value: the check saves it in one tap. Not a pause in
@@ -503,7 +502,7 @@ private struct CardHeader: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
-                    Text(title).font(.ui(18, bold: true)).foregroundStyle(Palette.accentInk)
+                    Text(title).font(.display(18)).foregroundStyle(Palette.accentInk)
                     Spacer()
                     Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(Palette.muted)
                 }
@@ -538,8 +537,8 @@ struct PortField: View {
                 .onChange(of: focused) { f in if !f { commit() } }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous)
-                    .strokeBorder(error != nil ? Palette.warn : focused ? Palette.accent : Palette.line, lineWidth: Grid.line))
+                .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous)
+                    .strokeBorder(error != nil ? Palette.warn : focused ? Palette.focus : Palette.line, lineWidth: Grid.line))
             if let hint = error ?? hint {
                 Text(hint).font(.ui(12)).foregroundStyle(error != nil ? Palette.warn : Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -591,7 +590,7 @@ struct ShareSection: View {
         let starting = on && engine.port == nil && !NetworkAddress.all().isEmpty
         VStack(alignment: .leading, spacing: Grid.m) {
             CardHeader(title: "Serve on the network",
-                       detail: !on ? "Off" : starting ? "On · starting" : urls.first.map { "On · \($0)" } ?? "On · not on a network",
+                       detail: !on ? "Off" : starting ? "On, starting" : urls.first.map { "On, \($0)" } ?? "On, not on a network",
                        detailColor: on && urls.isEmpty && !starting ? Palette.warn : Palette.muted,
                        open: $open)
             if open {
@@ -687,7 +686,7 @@ struct ShareSection: View {
     }
 }
 
-/// How the app looks: the theme, applied at once.
+/// How the app looks: System or one palette, each shown in its own colours, applied at once.
 struct AppearanceSection: View {
     @EnvironmentObject private var preferences: Preferences
     @Binding var open: Bool
@@ -698,15 +697,49 @@ struct AppearanceSection: View {
             if open {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Theme").foregroundStyle(Palette.text)
-                    Text("Follow the system, or always light or dark.").font(.ui(12)).foregroundStyle(Palette.muted)
-                    Picker("Theme", selection: $preferences.theme) {
-                        ForEach(Preferences.Theme.allCases) { Text($0.label).tag($0) }
+                    Text("System follows the device: \(ThemeChoices.label(Palettes.systemLight)) by day, "
+                        + "\(ThemeChoices.label(Palettes.systemDark)) by night.")
+                        .font(.ui(13)).foregroundStyle(Palette.muted)
+                    VStack(spacing: 0) {
+                        ForEach(ThemeChoices.app.choices, id: \.self) { c in row(c) }
                     }
-                    .pickerStyle(.segmented)
+                    .overlay(RoundedRectangle(cornerRadius: Grid.small).strokeBorder(Palette.line, lineWidth: Grid.line))
                 }
             }
         }
         .card(padding: 12)
+    }
+
+    private func row(_ choice: String) -> some View {
+        let chosen = preferences.theme == choice
+        return Button { preferences.theme = choice } label: {
+            HStack(spacing: 12) {
+                swatch(choice)
+                Text(ThemeChoices.label(choice)).font(.ui(16)).foregroundStyle(Palette.text)
+                Spacer()
+                if chosen { Image(systemName: "checkmark").foregroundStyle(Palette.accentInk) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(chosen ? Palette.accentTint : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    /// A palette's ground with its accent; System shows the two it moves between, split.
+    private func swatch(_ choice: String) -> some View {
+        let light = Palette.spec(choice, dark: false).tokens, dark = Palette.spec(choice, dark: true).tokens
+        return ZStack {
+            HStack(spacing: 0) {
+                Rectangle().fill(Color(Palette.uiColor(light.bg)))
+                Rectangle().fill(Color(Palette.uiColor(dark.bg)))
+            }
+            Rectangle().fill(Color(Palette.uiColor(dark.accent))).frame(width: 8, height: 8)
+        }
+        .frame(width: 28, height: 20)
+        .overlay(Rectangle().strokeBorder(Palette.lineStrong, lineWidth: Grid.line))
+        .accessibilityHidden(true)
     }
 }
 
@@ -722,7 +755,7 @@ struct UpdatesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            Text("Updates").font(.ui(18, bold: true)).foregroundStyle(Palette.accentInk)
+            Text("Updates").font(.display(18)).foregroundStyle(Palette.accentInk)
             HStack(spacing: Grid.s) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let i = info {

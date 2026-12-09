@@ -19,7 +19,7 @@ setting passed by hand is left alone.
 The first card a form shows: which parts of the machine read your message and write the answer.
 Each row lists the machine's own devices by the names they declare - the processor by its own
 ("Processor only: Apple M5"; "Processor" where it declares nothing more), each card by its
-description and its backend ("NVIDIA GeForce RTX 3060 (1) · CUDA") - and **Automatic** above them:
+description and its backend ("NVIDIA GeForce RTX 3060 (1), CUDA") - and **Automatic** above them:
 no value at all, so the plan decides (a form takes it as removing yours, and says who runs that phase
 now, by the plan's own lanes). A card that two backends drive (one physical id) is one entry with a
 small picker for its backend, starting on the one the plan keeps (else the first registered); a

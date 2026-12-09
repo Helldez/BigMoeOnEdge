@@ -43,6 +43,10 @@ final class Engine: ObservableObject {
     @Published private(set) var measuring = false
     /// The engine's last diagnostics (`log` events), newest last.
     @Published private(set) var log: [String] = []
+    /// Answers finished since launch: each is a timed run that sets the model list's speeds right.
+    @Published private(set) var turnsDone = 0
+    /// `discover` events since launch: the server's found models changed.
+    @Published private(set) var discoveries = 0
 
     let paths = AppPaths.current
     let preferences = Preferences()
@@ -307,6 +311,9 @@ final class Engine: ObservableObject {
             conversationEvents?("done", o)
             // A finished turn is a new measurement beside the plan the model runs with.
             if info?.model != nil { Task { await refreshPlan() } }
+            turnsDone += 1
+        case "discover":
+            discoveries += 1
         case "plan_progress":
             planProgress = PlanProgress(o)
         case "log":
@@ -424,6 +431,7 @@ final class Engine: ObservableObject {
         try await api.hfInspect(repo: repo, name: name, token: token)
     }
     func inspectEntry(_ id: String) async throws -> ModelCheck { try await api.inspectEntry(id: id) }
+    func discover() async throws -> [Advisor.Found] { try await api.discover() }
 
     /// Adds the model to the catalog and starts its download, as the other entries download;
     /// answers the entry's id, whose row the screen scrolls to.
@@ -475,15 +483,13 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(port, forKey: "BmoePort") }
     }
 
-    /// How the app looks: the system's light or dark, or always one of them. The web UI's choice.
-    enum Theme: String, CaseIterable, Identifiable {
-        case system, light, dark
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
-    }
-
-    @Published var theme: Theme {
-        didSet { defaults.set(theme.rawValue, forKey: "theme") }
+    /// How the app looks: "system" (the device's appearance picks the palette) or one palette's id,
+    /// as on the web UI. Only ever one of `ThemeChoices.app.choices`.
+    @Published var theme: String {
+        didSet {
+            defaults.set(theme, forKey: "theme")
+            Palette.choice = theme
+        }
     }
 
     /// Metrics: write a per-token CSV for every loaded model and show Metrics in Settings. Off until
@@ -496,6 +502,10 @@ final class Preferences: ObservableObject {
         shareOnNetwork = defaults.bool(forKey: "shareOnNetwork")
         port = ListenPort.chosen(String(defaults.integer(forKey: "BmoePort"))) ?? 0
         metricsCSV = defaults.object(forKey: "metricsCSV") as? Bool ?? false
-        theme = defaults.string(forKey: "theme").flatMap(Theme.init(rawValue:)) ?? .system
+        // Read back through the rule, which carries the old "light" and "dark" over to their
+        // palettes, and stored again so the old value is gone.
+        theme = ThemeChoices.app.restore(defaults.string(forKey: "theme"))
+        defaults.set(theme, forKey: "theme")
+        Palette.choice = theme
     }
 }

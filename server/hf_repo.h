@@ -109,6 +109,13 @@ struct HfRepoHit {
     uint64_t likes = 0;
     std::string modified; // the site's lastModified, as given
     bool gated = false;   // a token is needed to read it
+    // Asked for by hf_author_url only (absent from a search hit): the commit the repository is at,
+    // which a discovered model's files are pinned to, and the task the repository says it is for.
+    std::string sha;
+    std::string pipeline_tag;
+    // The model the repository's files are made from, "owner/name", read from its base_model tags
+    // (the one it is a quantization of, when it says so); empty when it names none or several.
+    std::string base_model;
 };
 
 // The search URL on `endpoint`: repositories with gguf files whose name matches `query`
@@ -116,9 +123,24 @@ struct HfRepoHit {
 // asked for by name: the site's listing leaves `lastModified` and `gated` out unless they are.
 std::string hf_search_url(const std::string & endpoint, const std::string & query, int limit);
 
+// The listing URL of one publisher's repositories with gguf files, sorted by `sort` (a field the
+// site sorts by: "downloads", "likes", "lastModified", "createdAt", "trendingScore"), the first
+// first, at most `limit`, each with the fields a hit carries plus its commit and its task.
+// `author` and `sort` are percent-encoded here, so a value from a data file cannot add a parameter.
+std::string
+hf_author_url(const std::string & endpoint, const std::string & author, const std::string & sort, int limit);
+
 // The repositories a search listing holds (the JSON array `/api/models?search=` answers). An
 // entry without an id is skipped. False with the reason when the JSON is not a listing.
 bool parse_hf_search(const json & hits, std::vector<HfRepoHit> & out, std::string & error);
+
+// The "owner/name" a repository's tags say it was made from (HfRepoHit::base_model).
+std::string base_model_of(const json & tags);
+// Every model a repository says it was made from (a fine-tune's, an adapter's, a merge's bases), its
+// quantization left aside: none for a model trained by its own account from nothing.
+std::vector<std::string> parents_of(const json & tags);
+// A model's own page on the site, with its tags (what parents_of reads) and when it was created.
+std::string hf_model_tags_url(const std::string & endpoint, const std::string & repo);
 
 // What the numbers mean on this machine, in one sentence each, from facts alone: no platform,
 // no name. `budget` is what this process may hold resident (0 when unknown), measured now.

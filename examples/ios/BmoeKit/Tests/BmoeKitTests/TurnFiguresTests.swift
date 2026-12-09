@@ -6,9 +6,9 @@ final class TurnFiguresTests: XCTestCase {
     private func summary(_ o: JSON) -> TurnSummary { TurnSummary(o) }
 
     func testTheLineIsTgThenPpAndPpIsLeftOutWhenUnknown() {
-        XCTAssertEqual(TurnFigures.line(summary(["tok_s": 12.43, "prefill_tps": 139.6])), "tg 12.4 tok/s · pp 140 tok/s")
+        XCTAssertEqual(TurnFigures.line(summary(["tok_s": 12.43, "prefill_tps": 139.6])), "tg 12.4 tok/s, pp 140 tok/s")
         // No rate from the server: the tokens over the seconds.
-        XCTAssertEqual(TurnFigures.line(summary(["tok_s": 9.0, "n_prompt": 126, "prefill_s": 0.9])), "tg 9.0 tok/s · pp 140 tok/s")
+        XCTAssertEqual(TurnFigures.line(summary(["tok_s": 9.0, "n_prompt": 126, "prefill_s": 0.9])), "tg 9.0 tok/s, pp 140 tok/s")
         XCTAssertEqual(TurnFigures.line(summary(["tok_s": 9.0])), "tg 9.0 tok/s")
         XCTAssertEqual(TurnFigures.liveLine(rate: 11.06), "tg 11.1 tok/s")
     }
@@ -41,7 +41,7 @@ final class TurnFiguresTests: XCTestCase {
         XCTAssertEqual(f.map(\.id), [.speed, .time, .cache, .prompt, .context])
         XCTAssertEqual(f[0].value, "10.0 tok/s, plan expected 13.9")
         XCTAssertEqual(f.first { $0.id == .time }?.value,
-                       "computing 70% · waiting for the disk 15% · managing the cache 2% · other 13%")
+                       "computing 70%, waiting for the disk 15%, managing the cache 2%, other 13%")
         XCTAssertEqual(f.first { $0.id == .time }?.label, "Where each token's time went")
         XCTAssertEqual(f.first { $0.id == .cache }?.value, "81 of every 100 parts")
         XCTAssertEqual(f.first { $0.id == .context }?.value, "900 of 16,384 tokens")
@@ -61,7 +61,7 @@ final class TurnFiguresTests: XCTestCase {
         let s = summary(with(web, ["tok_s": 93.9, "prefill_s": 0.17, "prefill_tps": 111.6, "n_prompt": 19, "n_past": 25,
                                    "cache_hit_pct": -1, "read_mib": 0, "compute_s_tok": .double(1 / 93.9),
                                    "flash_wait_s_tok": 0, "mgmt_s_tok": 0]))
-        XCTAssertEqual(TurnFigures.line(s), "tg 93.9 tok/s · pp 112 tok/s")
+        XCTAssertEqual(TurnFigures.line(s), "tg 93.9 tok/s, pp 112 tok/s")
         let f = TurnFigures.figures(s, nCtx: 16384, expectedTokS: nil)
         XCTAssertEqual(f.map(\.id), [.speed, .time, .prompt, .context])
         XCTAssertEqual(f.first { $0.id == .prompt }?.value, "111.6 tok/s, 19 tokens in 0.2 s")

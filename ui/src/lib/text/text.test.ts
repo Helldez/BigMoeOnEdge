@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MODES } from '../agent';
+import { THEMES } from '../theme';
 import { t, tp } from './index';
 import { en } from './en';
 
@@ -29,7 +30,7 @@ describe('text', () => {
       ...['empty', 'planning', 'loading', 'error'].map((s) => `status.${s}`),
       ...['chat', 'models', 'plan', 'settings', 'skills', 'tasks', 'connect', 'setup'].map((r) => `nav.${r}`),
       ...['general', 'providers', 'system', 'engine', 'metrics'].map((s) => `settings.section.${s}`),
-      ...['system', 'light', 'dark'].map((s) => `settings.theme.${s}`),
+      ...THEMES.map((s) => `settings.theme.${s}`),
       ...['bundled', 'user', 'workspace'].map((s) => `skills.source.${s}`),
       ...['once', 'interval', 'daily', 'weekly'].map((k) => `tasks.kind.${k}`),
       ...['you', 'plan', 'default'].map((s) => `param.source.${s}`),

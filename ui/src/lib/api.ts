@@ -6,6 +6,7 @@ import { parseChunk } from './chatStream';
 import {
   isConfig,
   isDecideResult,
+  isDiscoverResponse,
   isHfAdded,
   isCatalogCheck,
   isHfFacts,
@@ -23,6 +24,8 @@ import type {
   Config,
   ConfigUpdate,
   DecideResult,
+  DiscoveredModel,
+  DiscoverResponse,
   HfAdded,
   HfFacts,
   HfModelsResponse,
@@ -31,6 +34,9 @@ import type {
   ModelsResponse,
   ParamSpec,
   Plan,
+  PlanTry,
+  ParamValue,
+  RunEntry,
 } from './types';
 
 /** The code a full context is reported with: the fix is a new chat, and the screen says so. */
@@ -141,6 +147,13 @@ export const api = {
   /** The model as a catalog entry; the download is then `download(id)`. */
   hfAdd: (repo: string, name: string, token?: string) =>
     request<HfAdded>('POST', 'api/hf/add', token ? { repo, name, token } : { repo, name }, isHfAdded),
+  /** Models found at the publishers the server's sources name, answered from what it keeps; `refresh`
+   *  asks for a new look in the background. */
+  discover: (refresh = false) =>
+    request<DiscoverResponse>('GET', refresh ? 'api/discover?refresh=1' : 'api/discover', undefined, isDiscoverResponse),
+  /** A discovered model as a catalog entry, at the commit it was found at; the download is then `download(id)`. */
+  discoverAdd: (m: DiscoveredModel) =>
+    request<HfAdded>('POST', 'api/hf/add', { repo: `${m.repo}/tree/${m.revision}`, name: m.name }, isHfAdded),
   removeAdded: (id: string) => request<unknown>('DELETE', `api/hf/entry/${encodeURIComponent(id)}`),
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),
@@ -152,6 +165,13 @@ export const api = {
   plan: (mode: 'cached' | 'measure' = 'cached') =>
     request<Plan>('GET', mode === 'measure' ? 'api/plan?measure=1' : 'api/plan?cached=1', undefined, isPlan),
   applyPlan: () => request<Config>('POST', 'api/plan/apply', undefined, isConfig),
+  /** The plan again with `values` tried (null: back to the plan), and what that does; nothing is kept. */
+  tryPlan: (values: Record<string, ParamValue | null>) =>
+    request<PlanTry>('POST', 'api/plan/try', { values }, (v): v is PlanTry => isPlan(v) && Array.isArray((v as PlanTry).effects)),
+  /** The runs this server made, newest first. */
+  runs: () =>
+    request<{ runs: RunEntry[] }>('GET', 'api/runs', undefined, (v): v is { runs: RunEntry[] } =>
+      typeof v === 'object' && v !== null && Array.isArray((v as { runs?: unknown }).runs)),
   /** A decision: the model picks one of `choices` from a single prefill (docs/decide.md). */
   decide: (body: { prefix: string; suffix: string; choices: string[]; reuse_prefix?: boolean }) =>
     request<DecideResult>('POST', 'api/decide', body, isDecideResult),

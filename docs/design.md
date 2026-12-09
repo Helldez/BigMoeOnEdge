@@ -1,125 +1,202 @@
-# The visual language: Letterhead
+# The visual language
 
 One look for every UI of this project, native in each toolkit. [screens.md](screens.md) says what
-each UI shows; this page says how it looks. The look is a private studio's stationery: a deep ink
-shell, white sheets lifted off a pale ground, one sober sans-serif, and the project's logo, a 19 by
-19 pixel chip with cyan eyes (`docs/assets/logo/icon.svg`), as the mark beside the engine's state.
-It is written for ordinary people: the engine's figures are one tap away, never the default view.
+each UI shows; this page says how it looks. It is the bench: an instrument for a machine, laid
+on a workbench. Aluminium-grey paper and black ink (near-black by night), a black bezel around
+it, keys cut square, the machine's parts drawn in one line on a cutting mat, ink for every
+action, and colour only where it carries meaning. The machine has three parts that do the work
+(storage, memory, compute), and each keeps one colour on every screen and every platform:
+**storage blue, memory cyan, compute yellow**. One face, Onest, sets every word; a dot-matrix
+face, Doto, sets the one measured figure a view shows large. The character is the mark, a chip drawn in one stroke with two uneven eyes
+(`docs/assets/logo/icon.svg`), which is also **Moe**, the engine's state: its eyes say whether it
+is ready, working, in trouble or asleep. It is written for ordinary people: the engine's figures
+are one tap away, never the default view.
 
-## The palette: ink and paper
+The rules no screen breaks: no violet, no gradient, no label in tracked capitals, no strings joined
+with a middle dot, no card inside a card, no numbered circles over sections. A table comes before
+a grid of cards; a figure that matters is set large once, not repeated in a badge.
 
-Light and dark are both first-class. A UI follows the system's appearance and lets the person pick
-one in Settings (Appearance). Every value below is a token: no UI writes a colour that is not in
-this table.
+## One source: `design/`
 
-| Token | Light | Dark | What it is for |
-|---|---|---|---|
-| `bg` | `#F3F4F8` | `#10121F` | the desk: the page behind the sheets |
-| `surface` | `#FFFFFF` | `#191C30` | a sheet: an answer, a card, the composer, a dialog |
-| `surface-2` | `#ECEEF4` | `#20243C` | a quiet fill: a track, an inner box |
-| `hover` | `#E6E8F1` | `#272B47` | under the pointer |
-| `line` | `#DCDFEA` | `#2C3150` | dividers, 1 px |
-| `line-strong` | `#6E7396` | `#7D82A8` | the edge of a field or a switch's track: a control's outline must be seen (3:1) |
-| `text` | `#1B1F3A` | `#E8E9F4` | words |
-| `muted` | `#555A7C` | `#A9ADC9` | secondary words, labels, help, the engine's state in words |
-| `accent` | `#2F3A8F` | `#8E9BFF` | marks: a meter's fill, a selected edge |
-| `accent-ink` | `#2F3A8F` | `#AAB4FF` | the accent as words: links |
-| `accent-fill` | `#1B1F3A` | `#E8E9F4` | the one primary button of a view (Send, Apply plan): ink |
-| `accent-fill-hover` | `#2C3160` | `#FFFFFF` | the primary button under the pointer |
-| `accent-edge` | `#1B1F3A` | `#E8E9F4` | the primary button's edge |
-| `on-accent` | `#FFFFFF` | `#10121F` | words on `accent-fill` |
-| `accent-tint` | `#E6E8F4` | `#23284A` | an information banner, the selected item in a list |
-| `focus` | `#2F3A8F` | `#8E9BFF` | the keyboard focus ring, 2 px, 2 px off the control |
-| `shell` | `#1B1F3A` | `#0B0D18` | the sidebar and, on a phone, the top bar |
-| `shell-hi` | `#2C3160` | `#23284A` | the open conversation in the shell; the person's message |
-| `on-shell` | `#FFFFFF` | `#FFFFFF` | words on the shell |
-| `on-shell-muted` | `#C7CAE0` | `#B7BAD4` | secondary words on the shell |
-| `seal` | `#FFC53D` | `#FFC53D` | the logo's yellow, only as the rule under the logo on the welcome sheet |
-| `ok` | `#157A3C` | `#4ADE80` | ready, done, on disk, a measured value |
-| `ok-tint` | `#E6F4EA` | `#12261B` | behind `ok` words: a badge, a banner |
-| `warn` | `#9A4A00` | `#FBBF24` | waiting, a lever that changes the reply, a stop at a limit |
-| `warn-tint` | `#FFF1D6` | `#2A2111` | behind `warn` words |
-| `err` | `#B42318` | `#F87171` | an error, a destructive action |
-| `err-tint` | `#FDECEA` | `#2C1517` | behind `err` words |
-| `code-bg` | `#F3F4F8` | `#141729` | code blocks, inline code, a diff |
-| `series-1` … `series-6` | `#2F3A8F` `#0B8EA8` `#B87400` `#2E8B57` `#C2416E` `#6B6F88` | `#8E9BFF` `#21E6FF` `#FFC53D` `#4ADE80` `#FB7185` `#A7ABC4` | the parts of one whole, told apart by hue: the plan's memory pools, part *i* taking `series-(i mod 6 + 1)`; each one 3:1 on `surface` |
+Nothing about the look is written twice. `design/` holds it once, and `scripts/design.py` writes
+every UI's files from it; CI runs `scripts/design.py --check` and fails when a generated file and
+`design/` disagree.
 
-Shadows lift sheets instead of frames: `shadow-sm` (`0 1px 2px` at 8% of `text`), `shadow-md` (a
-sheet: `shadow-sm` plus `0 8px 24px` at 8%), `shadow-lg` (a dialog). In dark they are black at
-35-55%. A dialog's backdrop is `text` at 45% in light, black at 60% in dark.
+| Source | What it holds | What the script writes from it |
+|---|---|---|
+| `design/palettes.json` | every palette: its id, light or dark, its tokens; which palette the system's light and dark pick; the default | `ui/src/palettes.css`, `ui/src/lib/palettes.ts`, the Android app's `ui/Palettes.kt`, the iOS app's `Design/Palettes.swift` |
+| `design/logo.json` | the mark as rectangles on a 64 grid, which palette colour each of its three inks is, the eyes of each of the mascot's moods, the app icon's ground and size, the wordmark's word and face | `docs/assets/logo/*.svg` (the mascot's too), `ui/public/logo.svg`, `ui/src/lib/logo.ts`, the `--logo-*` inks in `ui/src/palettes.css`, the Android `ic_logo*.xml`, `mascot_*.xml`, launcher layers and `values/colors.xml`, the iOS `Design/LogoMark.swift` (and, through `make-icon.swift` over `app-icon.svg`, its icon) |
+| `design/fonts.json` + `design/fonts/` | the faces and the role each takes, with their licences | `ui/src/fonts.css` and `ui/public/fonts/`, the Android `ui/Fonts.kt` and `res/font/`, the iOS `Design/Fonts.swift`, `Resources/Fonts/` and the `UIAppFonts` list |
+| `ui/public/devices/*.svg` | the drawings of the machine's parts the server names in a plan's `picture` (one line, one ink; the web UI shows the files) | the Android `drawable/device_*.xml` and `ui/DevicePictures.kt` (name to drawable), the iOS `Design/DevicePictures.swift` (SwiftUI paths): the same lines, tinted with the text's ink |
+
+A palette added to `palettes.json` is offered by every UI after one run of the script; each UI names
+it in its own dictionary (the web UI's `settings.theme.<id>`), and the contrast test below checks it.
+No code names a palette, a colour or a family.
+
+## The palettes
+
+Two, each a full set of tokens: **Mist** (light) and **Ink** (dark). A person picks one in Settings
+(Appearance), or **System**, the default, which follows the device: Mist by day, Ink by night. A
+choice stored by an older UI as "light" or "dark" becomes Mist or Ink. Mist is aluminium-grey
+paper (`#E9E9E5`) with sheets a step lighter and black ink; Ink is near-black (`#0C0C0C`) with
+light ink; both sit inside the same black bezel, the shell. **Ink is the accent**: the primary
+button, the selection and links are the text colour, so nothing competes with the role colours. The values are
+in `design/palettes.json`, written from OKLCH; the tokens, and what each is for:
+
+| Token | What it is for |
+|---|---|
+| `bg` | the desk: the page behind the sheets |
+| `surface` | a sheet: an answer, a card, the composer, a dialog |
+| `surface-2` | a quiet fill: a track, an inner box |
+| `hover` | under the pointer |
+| `line` | dividers and a sheet's edge: a hairline |
+| `line-strong` | the edge of a field or a switch's track: a control's outline must be seen (3:1) |
+| `text` | words |
+| `muted` | secondary words, labels, help, the engine's state in words |
+| `accent` | marks: a meter's fill, a selected edge |
+| `accent-ink` | the accent as words: links, the open tab |
+| `accent-fill` / `accent-fill-hover` / `accent-edge` | the one primary button of a view (Send, Apply plan) |
+| `on-accent` | words on `accent-fill` |
+| `accent-tint` | an information banner, the selected item in a list |
+| `focus` | the keyboard focus ring, 2 px, 2 px off the control |
+| `shell` / `shell-2` / `shell-hi` | the sidebar (on a phone, the top bar and the drawer), its inner fills, the open conversation |
+| `on-shell` / `on-shell-muted` | words on the shell |
+| `bubble` / `on-bubble` | the person's own message |
+| `seal` | the compute yellow where the shell needs a colour of its own |
+| `ok` / `warn` / `err` and their `-tint` | ready or measured; waiting or a lever that changes the reply; an error or a destructive action; the tints behind their words |
+| `code-bg` | code blocks, inline code, a diff |
+| `series` (six) | the parts of one whole. The first three are the machine's roles and mean the same everywhere: `series-1` **storage** (what streams, blue), `series-2` **memory** (what is held, cyan), `series-3` **compute** (what works, yellow). `series-4..6` (greys) are for parts with no role. Each is 3:1 on `surface` except the compute yellow on Mist, which is a mark never left bare on paper: a key with an ink edge, a wire over an ink casing, a cell edged in ink, each in `shadow` |
+| `shadow` | the scheme's darkest ink: the edge a light mark is drawn with (a role's key, the casing under a wire), and the colour of shadows and of a dialog's backdrop, at the strengths the script sets for a light or a dark palette |
+
+The web UI also gets `--logo-line`, the mark's ink on that palette's ground (light or dark), from
+`design/logo.json`.
 
 ## Contrast
 
 Every pair of a word and what it sits on meets WCAG AA: **4.5:1** for body text, **3:1** for
 large text (18.5 px bold or 24 px), the edge of a control and a mark that carries meaning on its
-own. The web UI's test (`ui/src/lib/contrast.test.ts`) reads the tokens out of the stylesheet and
-fails the build when a pair it lists drops below its bar, in both themes, the shell's pairs
-included; a new pair a screen draws is added to that list in the same change. Colour never says
+own. The web UI's test (`ui/src/lib/contrast.test.ts`) reads every palette out of the generated
+`palettes.css` and fails the build when a pair it lists drops below its bar, on every palette, the
+shell's and the bubble's pairs included; a new pair a screen draws is added to that list in the
+same change. A palette that cannot meet a pair is changed in `design/palettes.json`, never excused. Colour never says
 something alone: a state has its words (and a dot or an icon beside them), a diff has its `+` and `−`.
 
 ## Type
 
-- **Hanken Grotesk** (SIL OFL 1.1, by The Hanken Grotesk Project Authors; bundled: the web UI's
-  `ui/public/fonts/HankenGrotesk-latin*.woff2`, its licence beside them) for every word: the
-  wordmark, titles, labels, buttons, messages. Weights 400 (body), 550 (buttons, badges), 600 to
-  650 (titles).
-- **JetBrains Mono** (SIL OFL 1.1, by The JetBrains Mono Project Authors; bundled as a variable
-  woff2) for anything a person may paste or a machine wrote: code, a command, a path, a key, a diff.
-- Sizes on a 15 px base: 24 (page title), 18 (section), 15 (body), 13 (help, captions, small
-  buttons), 12 (badges). Line height 1.5 for reading, 1.25 for titles.
-- **Tabular digits** for every figure the engine reports (a rate, a share, a size), so a value that
-  changes does not shift the words around it.
-- The person can set the text size (Settings, Appearance: 90 to 125%); every size above is
-  relative to it.
+Three families, all SIL OFL 1.1 and bundled with their licences (`design/fonts/`):
+
+- **Onest** (display 700 and 800; text 400, 500, 600, 700; caps 500 and 600): every word a person
+  reads, the figures and the wordmark "bigmoe" (800). Titles are bold with a tight tracking
+  (-0.02 to -0.03 em); a figure that is the point of a screen is set large in 700. Labels, table
+  heads and badges are the text face a step smaller, in sentence case and never tracked. Onest
+  has no italic: emphasis is weight.
+- **JetBrains Mono** (mono): only what a person may paste or a machine wrote: code, a command, a
+  path, a key, a diff.
+- **Doto** (readout, 800; a static cut of the variable face, Basic Latin only): a dot matrix, the
+  look of an instrument's display, for **one figure per view**, the one measured speed (the
+  welcome's strip, the Machine screen), at reading size only (40 px and up; `.readout`). Its own
+  point is a five-dot cross that reads as a plus, so the point is drawn as one cell of the matrix
+  (`ui/src/components/Readout.svelte`). Every other figure is Onest, tabular: dot-matrix figures
+  everywhere would be wallpaper, and would be another product's look.
+
+Sizes on a 16 px base: 32 to 40 (a screen's question or its one figure), 24 (page title), 18
+(section), 16 (body), 13 (help, captions, small buttons, table heads). Line height 1.5 for
+reading, 1.1 to 1.25 for titles.
+**Tabular digits** for every figure the engine reports, so a value that changes does not shift the
+words around it. The person can set the text size (Settings, Appearance: 90 to 125%); every size
+is relative to it.
 
 ## Geometry
 
 - A **4/8 px grid**: spacing is 4, 8, 12, 16, 24, 32.
-- **Corners**: 6 px on sheets (answers, cards, the preview), 10 px on controls (fields, buttons,
-  the composer, menus); **pills** for badges, switches and meters. The person's message is a
-  10 px bubble with a 3 px corner at its foot on the right.
-- **Sheets are lifted, not framed**: `surface` on `bg` with `shadow-md`; a 1 px `line` only where
-  rows inside a sheet need parting. A field's edge is `line-strong`; the focused control has a
-  2 px `focus` ring 2 px outside it, always visible from the keyboard.
+- **One corner, a key's 4 px**, on everything: a sheet, the person's message, a button, a chip,
+  a badge, a field, a switch and its knob. Send is a square ink key: filled when there is
+  something to send, outlined in ink when there is not, never a faded grey.
+- **One filled key per region**: in the sidebar the place you are (New conversation is outlined),
+  in a view its one primary action.
+- **The cutting mat**: a hairline grid in `line` (a fine line every 16 px, a firmer one every 80
+  px, ruler ticks along the top and the left; `.mat` in `ui/src/app.css`, drawn through masks in
+  `ui/public/mat/`, so it is a token's colour and never a gradient). The machine's parts lie on it,
+  framed in `line-strong` (the welcome's strip, the Machine screen's stage); behind a conversation
+  only its fine lines show (`.mat.quiet`), never anything more. Words never sit on the firm lines.
+- **The parts are drawn**, not photographed: a storage drive, a memory module, a card, a
+  processor, a chip that shares its memory, an NPU (`ui/public/devices/*.svg`, chosen by
+  `catalog/devices.json`), one 2 px line with square ends and no maker's mark, shown in the
+  scheme's ink on a `surface` plate.
+- **Meters are cells**: a sidebar meter is a row of 4 px cells, the track and its fill cut by one
+  mask, like an instrument's level.
+- **Flat**: a sheet is `surface` on `bg` with a 1 px `line` edge and no shadow;
+  only what floats over the page (a menu, a dialog, the preview over a narrow window) casts one.
+  A field's edge is `line-strong`; the chosen segment of a choice is edged in `line-strong` too; the focused control has a 2 px `focus` ring 2 px outside it,
+  always visible from the keyboard.
 - **Controls**: 36 px tall (28 px small); a phone layout keeps every touch target at 44 px or more.
-- Progress bars are 8 px pills: `surface-2` track, `accent` fill. A share the engine measures on the
-  Plan (found in memory, memory held, a device's rate) is a cell meter: see below.
-- Icons are 16 or 20 px line drawings with a 1.5 px stroke, round caps, drawn for this UI (the web
-  UI's are inline SVG in `ui/src/components/Icon.svelte`); a toolkit's own icons stand in on a
-  platform that has a standard set.
+- Progress bars are 8 px tracks: `surface-2` track, `accent` fill, or the role colour of what fills. A share the engine measures on
+  the Plan is a cell meter: see below.
+- Icons are 16 or 20 px line drawings with a 1.5 px stroke, drawn for this UI (the web UI's are
+  inline SVG in `ui/src/components/Icon.svelte`); a toolkit's own icons stand in on a platform that
+  has a standard set.
 
-## The logo and the engine's state
+## The logo
 
-The chip is the app icon, the tab icon and the mark in the shell: 24 px beside the wordmark
-"BigMoeOnEdge" in Hanken Grotesk 650. It is drawn on its pixel grid with crisp edges
-(`image-rendering: pixelated` where scaled) and is never recoloured, stretched, rounded or placed on
-a busy background. One more place carries it, and only this one:
+The mark is the chip as a key: one filled square on its 64 grid with the UI's own 4-unit corners,
+two uneven eyes cut out of it (the left one larger, **their centres level**), and four square pins,
+two above and two below. Two pins carry the flow the engine is: the **top left in storage's
+colour**, where the model comes in, the **bottom right in compute's**, where it comes out worked;
+the body and the other pins are the ground's ink. Its three inks are named in `design/logo.json`
+and read from the system palettes (`text`, `series-1`, `series-3`): `#111111`, `#2450D6`, `#E3A600`
+on a light ground, `#EDEDE8`, `#5B8BFF`, `#F2B705` on a dark one; on the web they are
+`--logo-line`, `--logo-storage`, `--logo-compute`. Drawn in one colour (a themed icon) every part takes
+that colour. It is never recoloured otherwise, stretched or put on a busy background. It is the
+sign in the shell, 24 to 32 px beside the wordmark "bigmoe" in Onest 800, and the tab icon; the
+horizontal logo (`docs/assets/logo/horizontal*.svg`) sets the word beside it as outlines, so it
+needs no font. Where an answer is awaited, the mark breathes (full to 45% over 1.4 s).
 
-- **The welcome**: on an empty conversation the chip at 64 to 96 px on a white sheet, with the
-  `seal` yellow as a 3 px rule under it, over the engine's state in a few plain words ("Private:
-  everything stays on this computer." with a model ready). While the engine works the chip fades
-  between full and 45% over 1.4 s; nothing else in the app moves on its own. Web:
-  `ui/src/components/ChipBuddy.svelte`. A conversation that has begun carries no strip of the
-  engine's state over it.
+## The app icon
+
+The mark at 62% of the side on flat ink `#111111` (`docs/assets/logo/app-icon.svg`): the body
+white, the two pins in their dark-ground colours. Each system rounds the square its own way.
+Android draws it as an adaptive icon (`drawable/ic_launcher_background.xml`), with a monochrome
+layer for themed icons; iOS renders its one PNG from `app-icon.svg` with
+`examples/ios/app/Resources/make-icon.swift`, and the desktop apps take that PNG. That ink is also
+the Android window's ground before the app draws.
+
+## The mascot
+
+There is no separate mascot: **Moe is the mark**, and it has four moods, one per state of the
+engine, told by the eyes cut out of the body alone (`moods` in `design/logo.json`):
+
+| Mood | When | Eyes |
+|---|---|---|
+| `idle` | a model is ready | as in the mark |
+| `busy` | waking, measuring, loading, writing | glancing right; the mark fades between full and 55% over 1.6 s |
+| `alert` | an error | both wide and equal |
+| `sleep` | no server, or no model loaded | closed: two short slits |
+
+Moe stands where a person looks for the engine's state, always beside the words that say it: the
+engine card at the foot of the sidebar (30 px), the phone's top bar (20 px), the welcome of an
+empty conversation and the first run (40 px). It is never decoration and never talks. Web:
+`ui/src/components/Moe.svelte` (the mark with the mood's eyes); Android: `StatusLogo.kt` (the
+`mascot_*` drawables); iOS: `Mascot` in `Design/Logo.swift`, drawn from `LogoMark.swift`.
 
 ## The engine's figures
 
-One quiet line under each finished answer, after its actions: `tg 12.4 tok/s · pp 140 tok/s`
-(the writing speed and the prompt-reading speed), in `muted`, tabular digits. It opens, as a
+One quiet line under each finished answer, after its actions: the writing speed and the
+prompt-reading speed in words, in `muted`, tabular digits. It opens, as a
 disclosure, to every figure of that answer with a line saying what it measures, the speed against
 what the plan expected, and the way to the Plan and to Metrics. While the answer streams the same
 place shows the live `tg`. Nothing else in a conversation shows a figure.
 
 ## The cell meter
 
-On the Plan and in Metrics a share the engine measures is counted in square cells, the logo's
-pixel grid: 20 cells in a row, 2 px apart, 1 px corners, `accent` for the cells filled, `surface-2`
+On the Plan and in Metrics a share the engine measures is counted in square cells: 20 cells in a row, 2 px apart, 1 px corners, `accent` for the cells filled, `surface-2`
 for the rest; a cell for a device the run does not use fills in `line-strong`. A reference value
 (what the plan credited) outlines its cell, 2 px in `text`. The figure is always written beside the
 cells. The plan's memory pools are cells too, 40 to a row, each part a run of cells in its series
-colour and the free part in `surface-2`; every part held keeps at least one cell. Web:
-`ui/src/components/CellMeter.svelte` (`role="meter"`, classes only) and `memoryCells` in
-`ui/src/lib/plan.ts`.
+colour and the free part in `surface-2`; every part held keeps at least one cell. The Android and
+iOS apps draw these. The web UI's Machine screen draws the memory instead as one continuous bar of
+the machine's whole memory with the model's file on the same ruler beside it
+(`ui/src/components/machine/MemoryBand.svelte`, `memoryBand` and `modelSpan` in
+`ui/src/lib/machine.ts`), since the point there is the model against the memory, not a share.
 
 ## Disclosures
 
@@ -129,30 +206,30 @@ triangle is never shown. A row that lays out its own summary draws the same chev
 ## The preview
 
 A file the agent made lies on the desk beside the conversation: the pane is `bg`, its name and
-actions on top, the file itself on a `surface` sheet with `shadow-md`; full screen, the sheet takes
+actions on top, the file itself on a `surface` sheet; full screen, the sheet takes
 the whole window without margin or shadow.
 
 ## Motion
 
 Short and functional: 120 ms for a hover or a toggle, 200 ms for a pane that opens or a bar that
-fills, eased out. Nothing moves on its own except what reports progress (the chip while the engine
-works, a skeleton's shimmer, a running tool's indicator). With the system's **reduced motion**
+fills, eased out. Nothing moves on its own except what reports progress (Moe while
+the engine works, a skeleton's shimmer, a running tool's indicator). With the system's **reduced motion**
 setting every transition and animation is cut to nothing.
 
 ## What each toolkit does with this
 
-- **Web**: the tokens are CSS custom properties on `:root` (`ui/src/app.css`), light by default,
-  dark under `prefers-color-scheme: dark` unless the person picked light, and dark whenever they
-  picked it (`data-theme` on `<html>`); the shell redefines the shared tokens for what sits on it.
-  The fonts are `@font-face` rules over the bundled files. No component library, no style attribute
-  (the server's Content-Security-Policy allows none).
-- **Android**: a Material 3 colour scheme from the same hex values (light and dark), a
-  `Typography` with Hanken Grotesk, the shell colour on the top bar and the drawer. Material's
-  ripple and elevation stay: a phone's touch feedback is what the toolkit is for.
-- **iOS**: the same hex values as colours that follow the system's appearance, Hanken Grotesk
-  registered from the app bundle, the logo drawn from `docs/assets/logo/icon.svg` itself
-  (`examples/ios/app/Sources/Design`). The system's bars and sheets stay, tinted with the shell.
+- **Web**: the tokens are CSS custom properties (`ui/src/palettes.css`, imported by `app.css`):
+  with no choice made the system's appearance picks Mist or Ink, a choice sets `data-theme` on
+  `<html>` to the palette's id. The faces are `@font-face` rules over the bundled files
+  (`ui/src/fonts.css`), the roles `--display`, `--ui`, `--caps`, `--mono`. No component library,
+  no style attribute (the server's Content-Security-Policy allows none).
+- **Android**: a Material 3 colour scheme mapped from the chosen palette's tokens, light or dark by
+  the palette, the status bar's icons to match; a `Typography` over the two families; the mark as
+  a vector drawable, the mascot as one per mood. Material's ripple stays: a phone's touch feedback is what the toolkit is for.
+- **iOS**: the chosen palette's tokens as SwiftUI colours, the faces registered from the app
+  bundle, the mark and the mascot drawn from `LogoMark.swift`. The system's bars and sheets stay, tinted with the
+  shell.
 
-What is not in the language: gradients (but a skeleton's shimmer), blur, glows, hard offset
-shadows, decorative animation, mascots that talk, and any colour that is not in the table. A screen
-that needs another colour has a layout problem.
+What is not in the language: gradients (but a skeleton's shimmer), blur, glows, decorative
+animation, a mascot that talks, a role colour used for anything but its role, and any colour that
+is not a token. A screen that needs another colour has a layout problem.

@@ -42,7 +42,7 @@ internal class Csv(
         val streamed = (info[PreambleFacts.STREAMING] ?: info[PreambleFacts.STREAMING_BEFORE])
             ?.let { if (it == "1") "streamed" else "mmap baseline" }
         val lossy = glossary.lossyChanged(info).map { (spec, v) -> "${spec.label} ${glossary.value(spec.key, v)}" }
-        return (listOfNotNull(info[PreambleFacts.MODEL], streamed) + lossy).joinToString(" · ")
+        return (listOfNotNull(info[PreambleFacts.MODEL], streamed) + lossy).joinToString(", ")
     }
 
     /**
@@ -84,7 +84,7 @@ internal class Csv(
 }
 
 /**
- * A short human name for a run: the model's initial and each turn's tok/s, e.g. "Q · 1.45→0.75 t/s"
+ * A short human name for a run: the model's initial and each turn's tok/s, e.g. "Q, 1.45→0.75 t/s"
  * for a two-turn Qwen session. Reads only the file's `#` lines. Empty when the file has no header
  * (a pre-preamble CSV), so the caller falls back to the filename.
  */
@@ -102,7 +102,7 @@ internal fun runTitle(file: File): String {
     val tps = lines.filter { it.startsWith("# summary") }
         .mapNotNull { summaryFields(it)["tok/s"]?.toFloatOrNull() }
     val tpsStr = if (tps.isEmpty()) "" else tps.joinToString("→") { fmt(it) } + " t/s"
-    return listOf(initial.toString(), tpsStr).filter { it.isNotEmpty() }.joinToString(" · ")
+    return listOf(initial.toString(), tpsStr).filter { it.isNotEmpty() }.joinToString(", ")
 }
 
 /**

@@ -18,21 +18,22 @@ struct AnswerMarkdown: View {
 }
 
 extension MarkdownUI.Theme {
-    /// docs/design.md in MarkdownUI's terms: Hanken Grotesk at the chat's 16 points, JetBrains Mono
-    /// for code on the second surface, headings in Hanken Grotesk Bold at the sizes the transcript used before, rules
-    /// and table borders in the line token.
+    /// docs/design.md in MarkdownUI's terms: the text face at the chat's 16 points, the mono face
+    /// for code on the code ground, headings in the display face at the sizes the transcript used
+    /// before, rules and table borders in the line token.
     static let answer = Theme()
         .text {
-            FontFamily(.custom(Typeface.ui))
+            FontFamily(.custom(Typeface.text))
             FontSize(16)
             ForegroundColor(Palette.text)
         }
         .code {
             FontFamily(.custom(Typeface.mono))
             FontSize(.em(0.875))
-            BackgroundColor(Palette.surface2)
+            BackgroundColor(Palette.codeBg)
         }
-        .strong { FontWeight(.semibold) }
+        .strong { FontWeight(.bold) }
+        .emphasis { FontStyle(.italic) }
         .link {
             ForegroundColor(Palette.accentInk)
             UnderlineStyle(.single)
@@ -78,7 +79,7 @@ extension MarkdownUI.Theme {
         .tableCell { configuration in
             configuration.label
                 .markdownTextStyle {
-                    if configuration.row == 0 { FontWeight(.semibold) }
+                    if configuration.row == 0 { FontWeight(.bold) }
                     BackgroundColor(nil)
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -95,7 +96,7 @@ extension MarkdownUI.Theme {
             .relativeLineSpacing(.em(0.125))
             .markdownMargin(top: Grid.s, bottom: Grid.s)
             .markdownTextStyle {
-                FontWeight(.bold)
+                FontFamily(.custom(Typeface.display))
                 FontSize(.em(scale))
             }
     }
@@ -139,7 +140,7 @@ private struct CodeBlockView: View {
                     .padding(12)
             }
         }
-        .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.surface2))
-        .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).stroke(Palette.line, lineWidth: Grid.line))
+        .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(Palette.codeBg))
+        .overlay(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).stroke(Palette.line, lineWidth: Grid.line))
     }
 }

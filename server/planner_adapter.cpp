@@ -5,6 +5,7 @@
 #include "bmoe/params.h"
 
 #include "bmoe/auto_plan.h"
+#include "bmoe/planner.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -14,6 +15,78 @@ namespace bmoe::server {
 
 bool planner_available() {
     return true;
+}
+
+static PlanOutcome outcome_of(const PlanBasis & b);
+
+PlanOutcome plan_with(const PlanOutcome & plan, const json & values, std::string & error) {
+    if (!plan.ok || !plan.basis) {
+        error = "no plan to change: measure one first";
+        return {};
+    }
+    if (!values.is_object()) {
+        error = "values must be an object of parameter keys";
+        return {};
+    }
+    auto basis = std::make_shared<PlanBasis>(*plan.basis);
+    std::vector<std::string> & pinned = basis->req.pinned;
+    const RunConfig defaults;
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        const ParamDesc * d = find_param(it.key());
+        if (!d) {
+            error = "no parameter is called " + it.key();
+            return {};
+        }
+        std::string v;
+        if (it->is_null()) {
+            v = d->get(defaults); // back to the plan: its default, decided again
+            pinned.erase(std::remove(pinned.begin(), pinned.end(), it.key()), pinned.end());
+        } else {
+            v = it->is_string() ? it->get<std::string>() : it->dump();
+            if (std::find(pinned.begin(), pinned.end(), it.key()) == pinned.end()) pinned.push_back(it.key());
+        }
+        std::string err;
+        if (!d->set(basis->cfg, v, err)) {
+            error = d->label + ": " + err;
+            return {};
+        }
+    }
+    basis->facts.plan = replan(basis->facts, basis->cfg, basis->req, basis->facts.model.knobs);
+    PlanOutcome o = outcome_of(*basis);
+    o.hardware = plan.hardware;
+    o.basis = std::move(basis);
+    return o;
+}
+
+json estimate_model(const ModelProfile & model, const HardwareProfile & hw) {
+    if (!model.ok) return nullptr;
+    RunConfig base;
+    base.model_path = "-"; // a plan is for one model; the rules read the profile, never the file
+    const Plan p = plan_run(base, hw, model, PlanRequest{});
+    bool devices = false;
+    for (const ComputeDevice & d : hw.devices)
+        if (!d.is_cpu && d.shares_host_memory == Tri::No && d.usable != Tri::No) devices = true;
+    json o = {{"regime", regime_name(p.regime)}, {"sentence", p.streaming_declined ? p.decline_reason : ""}};
+    double s = p.allocation.seconds_per_token;
+    // A model with no routed experts has no allocation to price: the engine runs it whole, so a token
+    // reads every group's per-token demand at the host's measured rate on dense weights. The same
+    // measured facts the allocation prices with, so a dense model and a MoE are set side by side.
+    if (s <= 0 && p.regime == Regime::NotMoe && hw.host_dense_rate() > 0) {
+        uint64_t per_token = 0;
+        for (const GroupDemand & g : model.groups)
+            per_token += g.bytes_per_token;
+        if (per_token > 0) s = (double) per_token / (1024.0 * 1024.0 * 1024.0) / hw.host_dense_rate();
+    }
+    if (s > 0) {
+        o["s_per_token"] = s;
+        o["tok_s"] = 1.0 / s;
+        o["text"] = "About " + decode_rate_text(1.0 / s) + " tokens a second here";
+    } else {
+        o["text"] = "";
+    }
+    o["scope"] = devices ? "host" : "machine";
+    if (devices) o["scope_text"] = "Priced on the processor alone: a graphics card can make it faster.";
+    return o;
 }
 
 int run_device_probe_child(const std::string & model_path, const std::string & device) {
@@ -26,8 +99,6 @@ int run_device_probe_child(const std::string & model_path, const std::string & d
     std::fflush(stdout);
     return 0;
 }
-
-static PlanOutcome outcome_of(const PlanBasis & b);
 
 PlanOutcome make_plan(const RunConfig & cfg,
                       const std::vector<std::string> & pinned,
@@ -131,6 +202,7 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
                   {"explain", plan.explain()}};
     // What a person reads first: the outcome, the memory, the devices (plan_view.h).
     o.body.update(plan_view(hw, plan));
+    o.body["model_facts"] = model_view(b.facts.model);
     return o;
 }
 

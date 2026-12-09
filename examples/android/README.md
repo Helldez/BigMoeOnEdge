@@ -6,7 +6,7 @@ storage, and hand the phone's hardware to any OpenAI-compatible client on the ne
 It is a client of `bmoe-server`, the same engine process the desktop runs
 ([docs/application-framework.md](../../docs/application-framework.md)). The APK carries the server
 as `libbmoe-server.so`; a foreground service starts it on loopback with the app's data directory,
-and its screens (Chat, Models, Plan, Settings, and Metrics from Settings) speak its HTTP API
+and its screens (Chat, Machine, Models, Settings, and Metrics from Settings) speak its HTTP API
 ([docs/server-api.md](../../docs/server-api.md)), exactly as the web UI does on a laptop. A process
 of its own is the crash boundary: a driver that ends the engine does not end the app.
 
@@ -93,14 +93,24 @@ vendor's, not Android's, so treat any figure as a per-device measurement.
 
 ## Getting a model onto the device
 
-The Models screen is one list, **Your models**: what the engine sees and what the catalog offers,
+The Models screen opens on **Search any model on Hugging Face** (below). Under it, **For this
+phone**: the catalog and the models the server found at its sources (`GET /api/discover`), each
+checked by the server against this phone before any download (`POST /api/models/inspect`, four at a
+time, asked again when the phone is measured anew and after each answer), in the web UI's balanced
+order, with a model another one beats on speed, size and bits a weight left out, and one row per
+model. The ones the server calls good here show (those that run, before the first measurement); the
+rest wait behind "Show N more that would be slow or not fit here". A row says the quantization, the
+bits a weight, the size, the fit and the speed ("After a first load" before any measurement), with
+one action (Get, Resume, Load, or Loaded); a found family's Get adds the variant the server picked
+for this phone, then downloads it. A tap opens the server's sentence for it, its size in words, and
+how its speed was set. Then **Your models**: what the engine sees and what the catalog offers,
 merged by file, so a model the catalog downloaded is one row (`docs/screens.md`, "Models"). Each row
 has one state and one action for it: Available (Download), Downloading (progress and Cancel),
 Partly downloaded (Resume, Delete partial), On this device (Load), Loaded (Reload, Unload, Go to
 Chat), Shards missing (Download, where an entry has the rest). Delete removes a model's files, a
 split set as a unit, after asking (the server deletes in its models directory, the app elsewhere
 where it may write); Forget takes an entry added from a repository or a link off the list and
-leaves its files. Catalog entries with nothing on the phone sit at the bottom as suggestions, and
+leaves its files. Catalog entries with nothing on the phone are offered in For this phone, and
 files that are not models (a projector, a draft head, by their headers) are listed apart with no
 Load. With nothing on the phone the screen is three steps (find, check it fits, download then
 load).
@@ -126,7 +136,8 @@ reads no gguf itself. Nothing below needs a storage permission except the last o
 1. **Built-in catalog** (both flavors): seven models from 5 GB to 300 GB, a small dense one that runs
    whole in memory up to MoE models whose experts stream, one tap each. The
    catalog is the project's one data file, `catalog/models.json`, shipped in the APK and read by
-   the server; the app does the transfers itself (a phone has no `curl` for the server to run), in
+   the server (with `catalog/sources.json` beside it, the publishers the server discovers more
+   models from); the app does the transfers itself (a phone has no `curl` for the server to run), in
    a foreground worker that survives the app being killed and resumes an interrupted transfer.
    Its notification shows the progress as the row does. A file whose catalog row names a `sha256`
    is checked against it before it becomes the model; a mismatch deletes the download and says so.
@@ -183,23 +194,29 @@ catalog's Q2_K build keeps about as much in memory (4357 MiB by its header), so 
 
 ## Loading, and the plan
 
-**Load** on the Models screen opens the model. With **Plan before every load** on (the Plan
-screen; on by default), the engine first measures the phone (storage read rate, what memory it can
+**Load** on the Models screen opens the model. With **Plan before every load** on (the Machine
+tab; on by default), the engine first measures the phone (storage read rate, what memory it can
 hold and lock, each compute device in a process of its own) and chooses the streaming settings for
-that model, then loads. The Plan screen first says which model it is for ("For <file name>": the
-planned model, else the one a load would open, with **Change** to Models), then leads with what the
-plan decided in one sentence, the
-machine, which device takes the prompt and which the tokens, and three figures: decode speed
-expected and, after the first answer, measured with the difference; the cache hit rate the plan
-credited and the one measured; and the memory held against what the process may hold. The app
-reads the plan when a session opens and when an answer ends, whichever screen is open, so the
-figures are there when you look. Apply and Measure again sit under them (an error at the top has
-its own Measure again); Apply lists the settings it changed, each a link to its row in Settings. Then where the
-memory goes, what each compute device does and why, and the decisions grouped, each with the fact
-behind it and a link to its setting. Copy diagnostic puts the command and the planner's whole
-account on the clipboard for a bug report. The screen shows which stage of the measurement is
-running; a value you set yourself in Settings is never overridden. With nothing loaded and no plan
-measured, it shows the decisions the settings carry from the last applied plan. A model is unloaded after ten
+that model, then loads. The Machine tab (the bar reads Chat, Machine, Models, Settings) first says
+which model the plan is for ("For <file name>": the planned model, else the one a load would open,
+with **Change** to Models), then reads top down (`docs/screens.md`, "Machine (the plan)"): the
+plan in one sentence and the machine in a line, then Measure again and Apply plan (an error at the
+top has its own Measure again; Apply lists the settings it changed, each a link to its row in
+Settings). Under them the machine as the web UI draws it, on the cutting mat, top to bottom: the
+storage with its read rate, the memory with what the plan holds and its bar (its rows open on a
+tap), the devices the run uses, each on its picture's plate (the server's pictures, drawn from
+the app's own vectors) in its role's colour and joined by connectors that say what moves between
+them (which device takes the prompt and which the tokens), and at the foot the answer speed in the
+dot-matrix face, measured after the first answer, else expected, with the difference from the
+plan. The devices the run leaves out fold under the mat, each with its badge; then the cache hit
+rate, measured against the one the plan credited. The app reads the plan when a session opens and
+when an answer ends, whichever screen is open, so the figures are there when you look. Then the
+**Choices**: the settings the plan set, as rows on one sheet, and the ones it left and its notes,
+folded; a row opens to the fact behind it and a link to its setting. Copy diagnostic puts the
+command and the planner's whole account on the clipboard for a bug report. The screen shows which
+stage of the measurement is running; a value you set yourself in Settings is never overridden.
+With nothing loaded and no plan measured, it shows the decisions the settings carry from the last
+applied plan. A model is unloaded after ten
 idle minutes to give the phone its memory back; the next message reloads it.
 
 The status line above the navigation bar, on every screen, shows only while there is something to
@@ -230,11 +247,11 @@ being answered; a row's menu renames or deletes it.
 - **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
   message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
   thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
-- **The welcome.** An empty conversation shows the logo on a sheet over a yellow rule, the same
+- **The welcome.** An empty conversation shows the mascot, its face the engine's mood, the same
   status words under it ("Private: everything stays on this phone." when all is ready), and "What
   shall we do?".
 - **The transcript.** Your messages on the right; long-press one to copy it or to edit it and send
-  it again (everything after it is dropped). The model's answers on white sheets, as GitHub-flavoured Markdown
+  it again (everything after it is dropped). The model's answers on sheets, as GitHub-flavoured Markdown
   (tables bordered and scrolling sideways when wide, drawn by multiplatform-markdown-renderer in
   the app's tokens; images are not loaded and HTML is not run; each code block under a bar with its
   language and Copy), its thinking folded above them, with Copy under each and **Answer again** under the last one, which sends the last question
@@ -243,7 +260,7 @@ being answered; a row's menu renames or deletes it.
   read at), live while it is written; tapping it opens each figure with what it measures (Answer
   speed against what the plan expected; where each token's time went, as whole shares that add up
   to 100%; Found in memory, as "81 of every 100 parts"; Reading the message; Context used; Guesses
-  kept) and links to the Plan and to Metrics. A notice says, in words, why
+  kept) and links to the plan (See the plan, on the Machine tab) and to Metrics. A notice says, in words, why
   something did not happen. Stop ends the answer.
 - **The composer.** The prompt, across the whole sheet, and under it the + and Send, or Stop while
   an answer is written, as on the web and iOS; the + holds **Image** and **Take a photo**, when the loaded model reads images (a projector file beside
@@ -258,14 +275,23 @@ them keeps nothing and the phone keeps its copy).
 
 ## The look
 
-"Letterhead", the web UI's language: words on white sheets (6 dp corners, lifted by a soft shadow,
-no frame) over a cool grey desk, controls with a 10 dp corner, the top bar and the drawer in the ink
-shell, and one ink primary button per screen (Send, Load, Apply plan). Light and dark follow the
-system or the setting. The colour values sit in one place, `ui/Theme.kt` (`LightTokens`,
-`DarkTokens`), mapped onto Material's colour roles. Text is set in Hanken Grotesk (one variable
-file) and code in JetBrains Mono, both bundled in `res/font` under the SIL Open Font License; the APK
-carries Hanken Grotesk's licence from `app/licenses/` and the others in `THIRD_PARTY_LICENSES`. The
-pixel logo is the one mark that keeps its own style.
+One look every UI shares (`docs/design.md`): a cool neutral ground with ink as the accent, and
+colour only where it carries meaning, above all the machine's three roles (storage amber, memory
+teal, compute blue); sheets framed by a hairline, 14 dp corners (9 dp on small parts),
+round-ended buttons, and one primary button per screen (Send, Load, Apply plan), in ink. Two palettes, Mist (light) and Ink (dark),
+chosen in Settings, or System, the default, which follows the phone. The colours, the mark, the
+mascot and the fonts come from one source, `design/` at the repository root, through
+`scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in
+`res/font`, their licences in `app/licenses/`, the mark's drawables (`ic_logo` in black for a light
+palette, `ic_logo_ink` for a dark one; `ic_launcher_foreground` and the themed icon's
+`ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's four moods
+(`drawable/mascot_*.xml`, each with its `_ink` twin for a dark palette), and the drawings of the
+machine's parts from the web UI's `ui/public/devices` (`drawable/device_*.xml`, named in
+`ui/DevicePictures.kt`); edit there, never the generated files. `ui/Theme.kt` maps the
+palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels,
+titles, figures and the wordmark are set in Onest, code and paths in JetBrains Mono, both bundled under
+the SIL Open Font License; the APK carries each font's licence from `app/licenses/`, beside
+`LICENSE` and `THIRD_PARTY_LICENSES`.
 
 ## Settings
 
@@ -285,7 +311,7 @@ from the plan, set by you); a value you set can be reset, or, where the plan dec
 another, replaced with **Use plan value**. **Reset all my values** removes yours after asking,
 leaving what the engine was launched with and the model. A number shows its unit, the name of a
 special value and the usual range. "Needs reload" marks only a row whose value differs from the
-loaded model's, and a banner offers the Reload. A link from the Plan screen or the context warning
+loaded model's, and a banner offers the Reload. A link from the Machine tab or the context warning
 lands on its row.
 
 **Serve on the network** is the first card on the page, folded like the rest, with its state in
@@ -322,8 +348,10 @@ for two pings is reconnected.
 
 An **Appearance** card follows **Serve on the network**, folded too:
 
-- **Theme**: System, Light or Dark (the web UI's three). System follows the phone; the choice
-  applies at once, status and navigation bars included.
+- **Theme**: System, then every palette (Mist, Ink), each with a swatch; System until one is
+  chosen. System follows the phone: Mist by day, Ink by night. The choice applies at once, status
+  and navigation bars included (their icons dark on Mist, light on Ink). A
+  Light or Dark stored by an earlier version becomes Mist or Ink.
 
 The engine cards come next, then a folded **This app** card with Stop and Start engine, and the
 **Metrics** entry, always there, which opens the Metrics screen; back returns to Settings.
@@ -337,8 +365,8 @@ the backend, and a device the plan found unusable or wrong carries the plan's wo
 choosing it removes yours, and the planner chooses, as before. It measures every compute device the
 build carries (the GPU through Vulkan or OpenCL, a Snapdragon's NPU through Hexagon, all three in
 the release APK) on the prefill's wide matmul and arms the fastest, for the prefill only; decode
-stays on the cores. Automatic says what it comes to now ("Automatic (now: ...)"), and the Plan
-screen says why. The app names no device: the list and its words are the server's. See
+stays on the cores. Automatic says what it comes to now ("Automatic (now: ...)"), and the Machine
+tab says why. The app names no device: the list and its words are the server's. See
 `../../docs/npu-prefill.md`.
 
 ## Metrics

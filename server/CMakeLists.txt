@@ -94,11 +94,15 @@ add_library(bmoe_server_core STATIC
     download_policy.cpp
     sha256.cpp
     hf_repo.cpp
+    model_discover.cpp
+    model_pick.cpp
+    header_facts.cpp
     url_entry.cpp
     curl_fetch.cpp
     model_delete.cpp
     settings_store.cpp
     plan_view.cpp
+    device_pictures.cpp
     agent_tools.cpp
     agent_skills.cpp
     agent_schedule.cpp
