@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.54.1] - 2026-12-10
+
+### Fixed
+
+- **A start's log says where it stopped loading a backend.** Every module beside the executable
+  loads on its own line now, printed before the load — a driver can stop a module's initialization
+  for as long as the process lives — and followed by what it registered and how long it took, so a
+  start that never finishes leaves the module it stopped at as its last line, where before it left
+  nothing at all (#862). The best of a backend's variants is still ggml's own choice, read through
+  the same score export and the same brief load, and the backends load in ggml's own pass order
+  with the CPU last, so what loads — and the order the devices register in — is what it was before;
+  the pass still honors an explicit `GGML_BACKEND_PATH` before the backend packs. The one read
+  that comes before a module's load lines (its exports) is logged too. The desktop app no longer
+  points a start that
+  took its port but never answered at its port: the port was free and the start began, it stopped
+  loading a backend, and its message says so and quotes the log's end.
+
 ## [0.54.0] - 2026-12-09
 
 ### Added

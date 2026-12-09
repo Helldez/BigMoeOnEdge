@@ -2,6 +2,7 @@
 // the wrong side of, deliberately: platform conditionals belong here and nowhere above.
 
 #include "bmoe/probe.h"
+#include "bmoe/log.h"
 
 #include "../io/platform_io.h"
 #include "../engine/llama_log.h"
@@ -14,6 +15,7 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <iterator>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -265,6 +267,65 @@ std::vector<std::string> files_in(const std::string & dir) {
 
 } // namespace
 
+namespace {
+
+// One module load, with the lines a start's log needs: what is being loaded, printed before the
+// load — a driver can stop a module's init for as long as the process lives (#862), and this is
+// the line such a start leaves as its last — then what came of it and how long it took.
+void load_module_logged(const std::string & path) {
+    const size_t slash = path.find_last_of("/\\");
+    const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+    log_printf(LogLevel::Info, "loading backend module %s ...", file.c_str());
+    const auto t0 = std::chrono::steady_clock::now();
+    const ggml_backend_reg_t reg = ggml_backend_load(path.c_str());
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+    if (reg)
+        log_printf(LogLevel::Info, "backend module %s registered %s in %lld ms", file.c_str(),
+                   ggml_backend_reg_name(reg), (long long) ms.count());
+    else
+        log_printf(LogLevel::Warn, "backend module %s did not register in %lld ms", file.c_str(),
+                   (long long) ms.count());
+}
+
+// A backend's module files of one folder, already probed: which file, and the variant score its
+// export returned. The module named after the backend alone (no variant in its name) is the
+// fallback ggml's own pass falls to when every variant scores 0.
+struct ModuleEntry {
+    std::string file;
+    int score = 0;
+};
+
+// One backend's best module, loaded: the variants' exported scores compared, the winner taken —
+// the choice ggml's own pass makes over the same folder (ggml-backend-reg.cpp: load_best), read
+// through the same exports. A variant scoring 0 is not supported here; none scoring means the
+// module named after the backend alone, and neither that nor a variant means ggml's pass would
+// have loaded nothing too.
+void load_backend_modules_of(const std::string & dir,
+                             const std::vector<ModuleEntry> & entries,
+                             const std::string & backend) {
+    const std::string base = std::string(kModulePrefix) + backend + kModuleExtension;
+    const ModuleEntry * best = nullptr;
+    size_t variants = 0;
+    bool have_base = false;
+    for (const ModuleEntry & e : entries) {
+        if (e.file == base) {
+            have_base = true;
+        } else {
+            ++variants; // files_in sorts, so a tie keeps the first: the choice is the same every start
+            if (!best || e.score > best->score) best = &e;
+        }
+    }
+    if (best && best->score <= 0) best = nullptr;
+    if (!best && !have_base) return;
+    const std::string winner = best ? best->file : base;
+    if (best)
+        log_printf(LogLevel::Info, "backend module choice for %s: %s (score %d) of %zu variants", backend.c_str(),
+                   winner.c_str(), best->score, variants);
+    load_module_logged((std::filesystem::u8path(dir) / std::filesystem::u8path(winner)).u8string());
+}
+
+} // namespace
+
 std::vector<std::string> extra_backend_modules(const std::string & exe_dir,
                                                const std::vector<std::string> & extra_dirs) {
     std::set<std::string> taken, beside_exe;
@@ -292,7 +353,7 @@ std::vector<std::string> extra_backend_modules(const std::string & exe_dir,
     return out;
 }
 
-void register_backends(const std::vector<std::string> & extra_dirs) {
+void register_backends(const std::vector<std::string> & extra_dirs, const std::string & explicit_module) {
     // Once: llama_backend_init() loads nothing when the registry is already filled, and a second
     // pass here would count the modules the first one loaded as linked in.
     if (g_backends_looked) return;
@@ -300,20 +361,43 @@ void register_backends(const std::vector<std::string> & extra_dirs) {
     // goes in here: loading the backends already logs, and so does every model load after it.
     detail::install_llama_log();
     // What the registry holds before anything is loaded is what came linked in (the CPU backend
-    // in a build that links it, nothing in one that loads it). Then the modules: ggml looks for
-    // libraries named after each backend, and left to itself it looks in the working directory
-    // too, which is wherever the process happened to be started from. Only the directory the
-    // executable is in is a place a release put files; a module it did not ship is not loaded.
+    // in a build that links it, nothing in one that loads it). Then the modules, one load at a
+    // time with its line before it — a driver can stop a module's init for as long as the process
+    // lives (#862), and the load it stopped is the one the log names. Left to itself ggml looks
+    // for libraries named after each backend in the working directory too, which is wherever the
+    // process happened to be started from; only the directory the executable is in is a place a
+    // release put files, and a module it did not ship is not loaded. Within that folder the
+    // choice is ggml's own: the best of a backend's variants by the score they export, the CPU's
+    // modules last.
     g_backends_linked = (uint32_t) ggml_backend_reg_count();
     const std::string self = pio::self_path();
     if (!self.empty()) {
         const size_t slash = self.find_last_of("/\\");
         const std::string dir = slash == std::string::npos ? std::string(".") : self.substr(0, slash);
-        ggml_backend_load_all_from_path(dir.c_str());
+        // Follow the pinned ggml pass (ggml-backend-reg.cpp). Device order is part of the
+        // planner's hardware fingerprint. Other module names need an explicit path or a pack.
+        static constexpr const char * pass_order[] = {"blas",   "zendnn",  "zdnn", "cann",     "cuda",   "hip",
+                                                      "hrx",    "metal",   "rpc",  "sycl",     "vulkan", "virtgpu",
+                                                      "opencl", "hexagon", "musa", "openvino", "cpu"};
+        std::map<std::string, std::vector<ModuleEntry>> by_backend;
+        for (const std::string & f : files_in(dir)) {
+            const std::string b = module_backend(f);
+            if (std::find(std::begin(pass_order), std::end(pass_order), b) == std::end(pass_order)) continue;
+            log_printf(LogLevel::Info, "reading backend module %s exports ...", f.c_str());
+            const pio::ModuleFacts facts =
+                pio::probe_module((std::filesystem::u8path(dir) / std::filesystem::u8path(f)).u8string());
+            if (!facts.loaded || !facts.backend_init) continue;
+            by_backend[b].push_back({f, facts.score}); // files_in sorts, so each list is sorted
+        }
+        for (const char * backend : pass_order) {
+            const auto modules = by_backend.find(backend);
+            if (modules != by_backend.end()) load_backend_modules_of(dir, modules->second, backend);
+        }
+        if (!explicit_module.empty()) load_module_logged(explicit_module);
         // Then the folders the front-end installed backends into, one module per backend the
         // executable's folder did not already supply, so no device is registered twice.
         for (const std::string & m : extra_backend_modules(dir, extra_dirs))
-            ggml_backend_load(m.c_str());
+            load_module_logged(m);
     } else {
         ggml_backend_load_all();
     }
