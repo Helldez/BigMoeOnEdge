@@ -1369,7 +1369,8 @@ std::vector<ParamDesc> build() {
                           "Draft a continuation, then verify it in one wider decode. mtp uses the model's own "
                           "prediction head (needs the nextn block); ngram looks the recent tokens up in the "
                           "prompt and the answer; drafter uses a draft model trained for this one, from "
-                          "--drafter-file. Needs greedy decoding.");
+                          "--drafter-file. A draft is kept only where it is the token that would have been "
+                          "chosen anyway, greedy or sampled.");
         d.form = true;
         d.type = ParamType::Choice;
         d.flag.clear();
@@ -1381,8 +1382,8 @@ std::vector<ParamDesc> build() {
                                   {DraftSource::mtp, {"mtp", "MTP head"}},
                                   {DraftSource::ngram, {"ngram", "n-gram lookup"}},
                                   {DraftSource::drafter, {"drafter", "Draft model"}}});
-        d.details = "Guesses a few tokens ahead and checks them in one pass; the answer does not change. Needs "
-                    "Temperature 0, and gains depend on the model.";
+        d.details = "Guesses a few tokens ahead and checks them in one pass; the answer does not change. Gains "
+                    "depend on the model, and shrink as the Temperature rises.";
         t.push_back(d);
     }
     {
@@ -1893,7 +1894,8 @@ const char * param_group_help(ParamGroup g) {
     case ParamGroup::Prefetch:
         return "Reading experts before a token asks for them.";
     case ParamGroup::Speculation:
-        return "Drafting tokens and verifying them in one decode; greedy verification keeps the output identical.";
+        return "Drafting tokens and verifying them in one decode; a draft is kept only where it is the token that "
+               "would have been chosen anyway.";
     case ParamGroup::Lossy:
         return "Faster at the cost of a different reply: each of these changes the output.";
     case ParamGroup::Diagnostics:

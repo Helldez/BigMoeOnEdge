@@ -1601,8 +1601,8 @@ is asked on the plan as it will serve, after every other rule, and only where:
 - the side keeps a verify's reads in memory (`verify_reads_held`): the model held whole, or a device
   expert cache that holds `1 + draft` token cycles (`token_cycle_bytes`), the most a verify's union can
   read, on a device that shares the host's memory or on a card with memory of its own;
-- the front-end keeps records, the session decodes greedily (`temp` 0), and `spec` and `trial-spec` are
-  not pinned.
+- the front-end keeps records, the session decodes greedily (`temp` 0, no penalty), and `spec` and
+  `trial-spec` are not pinned.
 
 **A draft's gain is the cache's.** A verify reads the union of its positions' experts, so what a draft
 buys depends on whether the cache holds that union. On a 16 GB laptop a draft model paid +56% on

@@ -486,8 +486,9 @@ enum class DraftSource {
 };
 
 // Self-speculative decoding: draft draft_max continuation tokens, then verify all of them in ONE
-// decode and accept the longest prefix whose argmax agrees with the draft. Nothing is approximated
-// and no weight is skipped, so this is a latency optimisation, not a quality trade.
+// decode and accept the longest prefix that agrees with what the target would have produced: its
+// argmax, or under a sampling chain a draw from that chain, one per emitted token. Nothing is
+// approximated and no weight is skipped, so this is a latency optimisation, not a quality trade.
 //
 // It is NOT byte-identical the way overlap and prefetch are, and must not be used in a byte-identity
 // gate. Verification evaluates 1 + draft_max positions in one batch, and a batched matmul is not

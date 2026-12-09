@@ -46,7 +46,9 @@
 //   G8  streaming + --drop-cold-experts, plumbing vs policy: an inert threshold drops nothing, the
 //       top-weighted expert is never dropped, and full strength survives a constantly evicting cache
 //   G13 the speculative decode loop, via the n-gram source on a prompt with nothing to match: it
-//       abstains, so every step takes the plain path and the output must be identical
+//       abstains, so every step takes the plain path and the output must be identical; greedy (a-c)
+//       and under a sampling chain (d-f): abstaining it draws exactly as plain does, and a top-k 1
+//       chain drafting verifies exactly as greedy drafting does
 //   G14 --route-ahead, in two halves: a horizon past every layer overrides nothing and must be
 //       identical, and a horizon of one must commit real routings and still generate, on the int8
 //       gate mirror and on the float gates alike
@@ -1452,6 +1454,73 @@ int main(int argc, char ** argv) {
         } else {
             std::printf("[PASS] G13c drafting ngram: %lld steps drafted, %d tokens in %lld decodes\n",
                         r.summary.drafted_steps, r.summary.n_generated, r.summary.mtp_decodes);
+        }
+    }
+
+    // G13d — the same loop under a sampling chain. Forced to abstain, the source checks no draft, so
+    // every token is drawn as the unspeculated run draws it: the same chain, the same seed, one draw
+    // per token, in the same order. The output must equal the sampled run without speculation
+    // EXACTLY, which holds the plumbing to the plain path: validate() lets the pair through, the loop
+    // draws from the session's chain, and nothing in the scaffolding draws on its own. The sampled
+    // reference must also differ from the greedy one, or the chain was never applied and the identity
+    // holds for the boring reason.
+    RunConfig sampled = stream0;
+    sampled.sampling.temp = 1.0f;
+    sampled.sampling.seed = 618;
+    std::string s_sampled, s_spec_sampled;
+    if (!gen(sampled, s_sampled, err)) {
+        std::fprintf(stderr, "sampled run failed: %s\n", err.c_str());
+        return 2;
+    }
+    RunConfig spec_sampled = spec_ngram;
+    spec_sampled.sampling = sampled.sampling;
+    if (!gen(spec_sampled, s_spec_sampled, err)) {
+        std::fprintf(stderr, "sampled ngram speculative run failed: %s\n", err.c_str());
+        return 2;
+    }
+    if (s_sampled == s_s0) {
+        std::printf("[FAIL] G13d the sampled reference equals the greedy one: the chain was not applied\n");
+        ++fails;
+    }
+    fails += check("G13d sampled ngram speculation (forced to abstain) == sampled streaming(cache off)", s_sampled,
+                   s_spec_sampled);
+
+    // G13e — the chain's verify path with drafting on, against a reference it must match exactly. A
+    // chain cut to one candidate (top-k 1) draws the argmax, but through everything a sampled verify
+    // does: each draft is checked against a draw, the draw that rejects one is carried as the next
+    // token, and a draw is never repeated from the same row. Its drafts are then G13c's, so are its
+    // verify batches and their logits, and so is every pick: the output must equal G13c's EXACTLY.
+    // The batched-verify caveat does not reach this identity, since both sides run the same batches.
+    // An exact logit tie could: argmax takes the lowest id, top-k's partial sort need not, so a tie in
+    // a verify row would show here as a difference without the verify path being wrong.
+    RunConfig spec_chain_live = spec_live;
+    spec_chain_live.sampling = sampled.sampling;
+    spec_chain_live.sampling.top_k = 1;
+    std::string s_spec_chain_live;
+    if (!gen(spec_chain_live, s_spec_chain_live, err)) {
+        std::fprintf(stderr, "top-k 1 drafting ngram run failed: %s\n", err.c_str());
+        return 2;
+    }
+    fails +=
+        check("G13e drafting ngram under a top-k 1 chain == drafting ngram greedy", s_spec_live, s_spec_chain_live);
+
+    // G13f — and a real draw with drafting on. Acceptance is the model's: a draft must now match a
+    // draw, and on a synthetic model at temperature 1 most do not, so unlike G13c no amortisation is
+    // required. The machinery must survive, drafting and generating. Whether this host's output still
+    // matched the unspeculated draw is printed, not gated (G13c's caveat).
+    RunConfig spec_sampled_live = spec_live;
+    spec_sampled_live.sampling = sampled.sampling;
+    {
+        RunResult r = run(spec_sampled_live);
+        if (!r || r.generated_text.empty() || r.summary.drafted_steps <= 0) {
+            std::printf("[FAIL] G13f sampled drafting ngram must draft and still generate (drafted=%lld tokens=%d)\n",
+                        r ? r.summary.drafted_steps : -1, r ? r.summary.n_generated : -1);
+            ++fails;
+        } else {
+            std::printf("[PASS] G13f sampled drafting ngram: %lld steps drafted, %lld of %lld drafts accepted, "
+                        "%d tokens in %lld decodes; output %s the unspeculated draw\n",
+                        r.summary.drafted_steps, r.summary.mtp_accepted, r.summary.mtp_drafted, r.summary.n_generated,
+                        r.summary.mtp_decodes, r.generated_text == s_sampled ? "equals" : "differs from");
         }
     }
 

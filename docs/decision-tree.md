@@ -566,8 +566,8 @@ flowchart TD
 - code: `server/request_sampling.cpp` · `parse_request_sampling`
 - condition: `if (any) turn.sampling = r;`
 - Only a request that sends a sampling field gets an override. The session applies it in
-  `req.sampler`; one that moves the choice turns the draft off for its conversation
-  (`req.sampled-spec-off`).
+  `req.sampler`, with a draft armed as well: its drafts are checked against the request's draws
+  (`req.accept`).
 
 #### `srv.stream.closed` — A streamed turn's connection reads closed: a keep-alive at once
 - parent: —
@@ -1544,6 +1544,7 @@ flowchart TD
 - code: `core/src/plan/planner.cpp` · `choose_spec`
 - condition: `if (all.empty() || !req.measure_knobs) return;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
+- condition: `if (armed.spec.enabled() && (armed.sampling.temp > 0.0f || armed.sampling.penalized())) {`
 - Asked by `plan_run` on the plan as it will serve. The model has a draft
   (`draft_options`: its own MTP head, inside the file or a paired file, `ModelProfile::mtp_head_file`,
   and a draft model the front-end paired with it, `ModelProfile::drafter`), the front-end keeps
@@ -1565,8 +1566,8 @@ flowchart TD
   draft is out.
 - Unpriced (a rate unmeasured) → the coarse bound, `verify_reads_held`: the model held whole, or a
   device expert cache of `1 + draft` token cycles. Streamed on the cores → no price and no draft.
-- An armed draft that `validate()` refuses (a sampling session, `temp` above 0) → off, and the plan
-  says why.
+- A session that samples (`temp` above 0, or a penalty) → no draft from the plan: under a chain a
+  draft is armed by `--spec`. An armed draft that `validate()` refuses → off. The plan says why.
 
 #### `plan.spec.sides` — Which draft, or none: lost, untimed, measured
 - parent: `plan.spec`
@@ -2484,7 +2485,6 @@ flowchart TD
     req_reuse_cut["<b>req.reuse.cut</b><br/>Cut the KV, or restore a checkpoint"]
     req_checkpoint_restore["<b>req.checkpoint.restore</b><br/>Which checkpoint can be restored"]
     req_media_spec_off["<b>req.media-spec-off</b><br/>An image in the conversation turns speculation off"]
-    req_sampled_spec_off["<b>req.sampled-spec-off</b><br/>A request that samples turns speculation off"]
     req_prefill_chunk["<b>req.prefill.chunk</b><br/>The prefill's pieces"]
     req_checkpoint_create["<b>req.checkpoint.create</b><br/>Where a checkpoint is taken"]
     req_prefill_place["<b>req.prefill.place</b><br/>This piece on the prefill device?"]
@@ -2534,8 +2534,7 @@ flowchart TD
     req_render -.-> req_tokenize
     req_tokenize -.-> req_reuse
     req_reuse -.-> req_media_spec_off
-    req_media_spec_off -.-> req_sampled_spec_off
-    req_sampled_spec_off -.-> req_prefill_chunk
+    req_media_spec_off -.-> req_prefill_chunk
     req_prefill_chunk -.-> req_trial_resume
     req_trial_resume -.-> req_sampler
     req_sampler -.-> req_reasoning_budget
@@ -2661,14 +2660,6 @@ flowchart TD
 - condition: `if (im.media_in_conversation && (spec_on || driver_on)) {`
 - Speculation stays off until the next new chat.
 
-#### `req.sampled-spec-off` — A request that samples turns speculation off
-- parent: —
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
-- condition: `if (im.sampled_in_conversation && (spec_on || driver_on)) {`
-- A request whose sampling can move the choice (temperature above 0, a penalty, a bias) marks the
-  conversation. Speculation is then off until the next new chat, as for an image: the draft context
-  misses the turn.
-
 #### `req.prefill.chunk` — The prefill's pieces
 - parent: —
 - code: `core/src/engine/session.cpp` · `Turn::prefill`
@@ -2727,11 +2718,7 @@ flowchart TD
 - parent: —
 - code: `core/src/engine/session.cpp` · `Turn::arm_sampler`
 - condition: `if (!req.sampling && !d.penalized()) return true;`
-- condition: `if (spec_on) return true;`
 - No override and no session penalty → the session's chain (`open.sampler`).
-- The turn drafts → greedy. It drafts only when the request asked nothing that moves the choice
-  (`req.sampled-spec-off`), so nothing is ignored. A session penalty never reaches it:
-  `cfg.validate` refuses one with speculation.
 - Otherwise → a chain of its own, the request's values over the session's. A session penalty
   (`--presence-penalty` and the rest) is only ever in this chain: the session's chain is never
   reset between the turns of a chat, so a penalty there would count every earlier conversation.
@@ -2797,8 +2784,12 @@ flowchart TD
 - when: decoded
 - code: `core/src/engine/session.cpp` · `Turn::accept`
 - condition: `if (want != im.draft_buf[i]) break;`
-- Each draft is accepted while it is the target's argmax and the grammar allows it. An EOG ends the
-  run, counted but not emitted.
+- Greedy (no chain) → each draft is accepted while it is the target's argmax and the grammar allows
+  it.
+- Under a sampling chain → each draft is accepted while it equals a draw from that chain at its row
+  (`Turn::draw_draft`, held to the grammar by `Turn::sample`), one draw per emitted token. The draw
+  that rejects a draft is the next token and is not drawn again.
+- An EOG ends the run, counted but not emitted.
 - After a partial accept → the target KV is cut after the accepted tokens.
 
 #### `req.stop-text` — A stop string in the answer
