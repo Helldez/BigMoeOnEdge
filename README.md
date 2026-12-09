@@ -70,7 +70,7 @@ quantization. Speeds by machine and release: [Performance](#performance).
 | Engine and CLI | arm64 | arm64 (in the app) | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | App | native app (APK) | native app, TestFlight beta | desktop app (`.dmg`) | desktop app (installer) | desktop app (AppImage) |
 | Accelerators | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan; OpenCL and Hexagon NPU on arm64 | CUDA, HIP (AMD ROCm), Vulkan |
-| Run on | a 12 GB phone | 12 GB iPhones | a 16 GB laptop | a 16 GB laptop; NVIDIA laptops and desktops in field reports | rented NVIDIA cards from 8 to 96 GB, a 192 GB AMD card (ROCm) |
+| Run on | a 12 GB phone | 12 GB iPhones | a 16 GB laptop | a 16 GB laptop; NVIDIA laptops and desktops in field reports | rented NVIDIA cards from 8 to 96 GB, a GB10 box (aarch64), a 192 GB AMD card (ROCm) |
 
 What is measured, shipped or still owed on each: [docs/platforms.md](docs/platforms.md).
 
@@ -228,7 +228,10 @@ unchanged, and an upgrade is a submodule bump. Which tensors are experts is read
 ## The planner
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/98e6de3e-e27d-482d-bff1-26fc66074af4" width="820" alt="The Plan screen on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.6 GiB cache, the prompt runs on the GPU and the tokens on the CPU, 23.9 tok/s and 94% cache hits measured, and where the memory goes.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="820" alt="This machine on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.5 GiB cache, the prompt on the GPU and the tokens on the CPU, 20 tok/s on the last answer, and where the memory goes.">
+  </picture>
 </p>
 
 The planner reads the model's header and measures the machine: memory, storage speed, each CPU, GPU
@@ -253,15 +256,12 @@ Decode in tokens per second, `--auto`, one stream. A range is the spread across 
 | **Desktop GPU** (NVIDIA) | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM, GPU cache | 99-102 |
 |  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM, GPU cache | 45-51 |
 
-**Coming**, in open pull requests not released yet. They are drafts: the figures can change, and an install does not give them today.
+**Measured on 0.51** ([changelog](CHANGELOG.md#0510---2026-11-30), [GB10 run](docs/bench-data/2026-11-29-gb10-strata/README.md)):
 
-| Hardware | Model | Before | With the PR | PR |
-|---|---|---:|---:|---|
-| Apple-silicon laptop, 16 GB | Qwen3.8-Flash-Next 125B | 7-9 | 14 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Apple-silicon laptop, 16 GB | Qwen3.6-35B-A3B | 18-24 | 28-29 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Desktop GPU (NVIDIA), 12 GB | Qwen3.6-35B-A3B | 52 | 59 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Apple-silicon laptop, 16 GB | Qwen3.6-35B-A3B, code, with a draft model | 24 | 38 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749), [#755](https://github.com/Helldez/BigMoeOnEdge/pull/755) |
-| Apple-silicon laptop, 16 GB | Qwen3.6-35B-A3B, reading a 3k-token prompt | 215 | 367 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749) |
+| Hardware | Memory | Model | On disk | Experts from | Decode tok/s |
+|---|---|---|---:|---|---:|
+| **Apple-silicon laptop** | 16 GB | Qwen3.8-Flash-Next 125B | 62 GB | flash, GPU cache | 13.6-13.9 |
+| **GB10 box** (NVIDIA, DGX Spark class) | 128 GB shared | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 
 **Earlier releases**, kept until a release test measures them again:
 
@@ -291,7 +291,7 @@ Decode in tokens per second, `--auto`, one stream. A range is the spread across 
 **Against other engines, same machine and file.** On Qwen3.6-35B-A3B this engine is ahead: 55 tok/s
 against Strata's 41 on a 12 GB card (0.45), 154 against Lucebox's 123 on a 24 GB one (0.41). On
 Qwen3.8-Flash-Next Strata is two to three times faster: 23 against 45 on a 12 GB card, 16 against 49
-on an 8 GB one (0.45). Every run: [docs/comparison.md](docs/comparison.md#same-machine-same-file).
+on an 8 GB one (0.45), 37-40 against 46-50 on a GB10 box (0.51). Every run: [docs/comparison.md](docs/comparison.md#same-machine-same-file).
 
 Method and every run: [docs/benchmarks.md](docs/benchmarks.md). To add your machine, run
 `scripts/bench-report.sh model.gguf` and open a

@@ -61,7 +61,7 @@ Qwen3.6-35B-A3B 大于每台设备的内存；任何 GGUF 格式的 MoE 模型�
 | 引擎与 CLI | arm64 | arm64（内置于应用中） | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | 应用 | 原生应用（APK） | 原生应用，TestFlight 测试版 | 桌面应用（`.dmg`） | 桌面应用（安装程序） | 桌面应用（AppImage） |
 | 加速器 | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan；arm64 上还有 OpenCL 和 Hexagon NPU | CUDA, HIP (AMD ROCm), Vulkan |
-| 运行设备 | 一台 12 GB 手机 | 12 GB iPhone | 一台 16 GB 笔记本 | 一台 16 GB 笔记本；用户反馈中的 NVIDIA 笔记本和台式机 | 租用的 8 到 96 GB NVIDIA 显卡，一块 192 GB AMD 显卡（ROCm） |
+| 运行设备 | 一台 12 GB 手机 | 12 GB iPhone | 一台 16 GB 笔记本 | 一台 16 GB 笔记本；用户反馈中的 NVIDIA 笔记本和台式机 | 租用的 8 到 96 GB NVIDIA 显卡，一台 GB10 主机（aarch64），一块 192 GB AMD 显卡（ROCm） |
 
 各平台已实测、已发布和仍待完成的内容：[docs/platforms.md](docs/platforms.md)。
 
@@ -207,7 +207,10 @@ RAM，因此只有两个层级。能装进显卡的模型会完整地在显卡�
 ## 规划器
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/98e6de3e-e27d-482d-bff1-26fc66074af4" width="820" alt="16 GB Apple silicon 笔记本上运行 Qwen3.6-35B-A3B Q4_K_M 的 Plan 界面：专家从闪存读取，配有 6.6 GiB 缓存，提示词在 GPU 上处理，token 在 CPU 上生成，实测 23.9 tok/s，缓存命中率 94%，以及内存的去向。">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="820" alt="This machine on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.5 GiB cache, the prompt on the GPU and the tokens on the CPU, 20 tok/s on the last answer, and where the memory goes.">
+  </picture>
 </p>
 
 规划器读取模型的文件头并测量机器：内存、存储速度、每个 CPU、GPU 和 NPU。其规则不指定任何设备或平台，
@@ -232,15 +235,12 @@ RAM，因此只有两个层级。能装进显卡的模型会完整地在显卡�
 | **桌面 GPU**（NVIDIA） | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM，GPU 缓存 | 99-102 |
 |  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM，GPU 缓存 | 45-51 |
 
-**即将推出**：来自尚未发布的开放 pull request。它们是草稿：数字可能变化，目前安装的版本还达不到。
+**在 0.51 上实测**（[changelog](CHANGELOG.md#0510---2026-11-30)，[GB10 运行](docs/bench-data/2026-11-29-gb10-strata/README.md)）：
 
-| 硬件 | 模型 | 之前 | 使用该 PR | PR |
-|---|---|---:|---:|---|
-| Apple 芯片笔记本，16 GB | Qwen3.8-Flash-Next 125B | 7-9 | 14 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Apple 芯片笔记本，16 GB | Qwen3.6-35B-A3B | 18-24 | 28-29 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| 桌面 GPU（NVIDIA），12 GB | Qwen3.6-35B-A3B | 52 | 59 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Apple 芯片笔记本，16 GB | Qwen3.6-35B-A3B，代码，配合草稿模型 | 24 | 38 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749), [#755](https://github.com/Helldez/BigMoeOnEdge/pull/755) |
-| Apple 芯片笔记本，16 GB | Qwen3.6-35B-A3B，读取 3k token 的提示 | 215 | 367 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749) |
+| 硬件 | 内存 | 模型 | 磁盘占用 | 专家读取自 | 解码 tok/s |
+|---|---|---|---:|---|---:|
+| **Apple silicon 笔记本** | 16 GB | Qwen3.8-Flash-Next 125B | 62 GB | 闪存，GPU 缓存 | 13.6-13.9 |
+| **GB10 主机**（NVIDIA，DGX Spark 级） | 128 GB 共享 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 
 **早期版本**，保留到发布测试重新测量为止：
 
@@ -269,7 +269,7 @@ RAM，因此只有两个层级。能装进显卡的模型会完整地在显卡�
 
 **与其他引擎对比，同一台机器、同一个文件。** 在 Qwen3.6-35B-A3B 上本引擎领先：12 GB 显卡上 55 tok/s
 对 Strata 的 41（0.45），24 GB 显卡上 154 对 Lucebox 的 123（0.41）。在 Qwen3.8-Flash-Next 上 Strata 快两到三倍：
-12 GB 显卡上 23 对 45，8 GB 显卡上 16 对 49（0.45）。每次运行：[docs/comparison.md](docs/comparison.md#same-machine-same-file)。
+12 GB 显卡上 23 对 45，8 GB 显卡上 16 对 49（0.45），GB10 主机上 37-40 对 46-50（0.51）。每次运行：[docs/comparison.md](docs/comparison.md#same-machine-same-file)。
 
 方法与每次运行：[docs/benchmarks.md](docs/benchmarks.md)。如需添加你的机器，请运行
 `scripts/bench-report.sh model.gguf` 并提交一份

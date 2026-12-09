@@ -193,6 +193,15 @@ Semantic Versioning.
   one value is changed without a trip to Settings; a choice the table has no row for still opens
   Settings.
 
+### Documentation
+
+- **README: the closed pull requests' rows are now measured figures.** "Coming" listed #741, #749
+  and #755, closed and shipped in 0.51; in their place the 0.51 measurements (Qwen3.8-Flash-Next on a
+  16 GB laptop, a GB10 box). The GB10 box joins the platforms and the same-machine line, and
+  [comparison.md](docs/comparison.md) reads 13.6-13.9 for the 16 GB laptop.
+  The planner's picture is now This machine as it is, in light and dark
+  (`docs/assets/screens/machine-*.png`). Every translation follows.
+
 ### Fixed
 
 - **A finished answer no longer reads as still writing for 15 seconds** in the desktop app on macOS,

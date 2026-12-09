@@ -74,7 +74,7 @@ fonctionne, quelle que soit sa quantification. Vitesses par machine et par versi
 | Moteur et CLI | arm64 | arm64 (dans l'application) | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | Application | application native (APK) | application native, bêta TestFlight | application de bureau (`.dmg`) | application de bureau (installateur) | application de bureau (AppImage) |
 | Accélérateurs | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan ; OpenCL et Hexagon NPU sur arm64 | CUDA, HIP (AMD ROCm), Vulkan |
-| Testé sur | un téléphone de 12 GB | des iPhone de 12 GB | un portable de 16 GB | un portable de 16 GB ; des portables et ordinateurs de bureau NVIDIA dans les rapports d'utilisateurs | des cartes NVIDIA louées de 8 à 96 GB, une carte AMD de 192 GB (ROCm) |
+| Testé sur | un téléphone de 12 GB | des iPhone de 12 GB | un portable de 16 GB | un portable de 16 GB ; des portables et ordinateurs de bureau NVIDIA dans les rapports d'utilisateurs | des cartes NVIDIA louées de 8 à 96 GB, une machine GB10 (aarch64), une carte AMD de 192 GB (ROCm) |
 
 Ce qui est mesuré, livré ou encore dû sur chacune : [docs/platforms.md](docs/platforms.md).
 
@@ -229,7 +229,10 @@ Conception : [docs/architecture.md](docs/architecture.md).
 ## Le planificateur
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/98e6de3e-e27d-482d-bff1-26fc66074af4" width="820" alt="L'écran Plan sur un portable Apple silicon de 16 GB avec Qwen3.6-35B-A3B Q4_K_M : les experts arrivent de la flash avec un cache de 6.6 GiB, le prompt tourne sur le GPU et les tokens sur le CPU, 23.9 tok/s et 94 % de succès de cache mesurés, et où va la mémoire.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="820" alt="This machine on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.5 GiB cache, the prompt on the GPU and the tokens on the CPU, 20 tok/s on the last answer, and where the memory goes.">
+  </picture>
 </p>
 
 Le planificateur lit l'en-tête du modèle et mesure la machine : mémoire, vitesse du stockage, chaque CPU,
@@ -255,15 +258,12 @@ Décodage en tokens par seconde, `--auto`, un seul flux. Une plage est l'écart 
 | **GPU de bureau** (NVIDIA) | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM, cache GPU | 99-102 |
 |  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM, cache GPU | 45-51 |
 
-**À venir**, dans des pull requests ouvertes et pas encore publiées. Ce sont des brouillons : les chiffres peuvent changer, et une installation ne les donne pas aujourd'hui.
+**Mesuré sur 0.51** ([changelog](CHANGELOG.md#0510---2026-11-30), [exécution sur GB10](docs/bench-data/2026-11-29-gb10-strata/README.md)) :
 
-| Matériel | Modèle | Avant | Avec la PR | PR |
-|---|---|---:|---:|---|
-| Portable Apple silicon, 16 GB | Qwen3.8-Flash-Next 125B | 7-9 | 14 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Portable Apple silicon, 16 GB | Qwen3.6-35B-A3B | 18-24 | 28-29 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| GPU de bureau (NVIDIA), 12 GB | Qwen3.6-35B-A3B | 52 | 59 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Portable Apple silicon, 16 GB | Qwen3.6-35B-A3B, code, avec un modèle de brouillon | 24 | 38 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749), [#755](https://github.com/Helldez/BigMoeOnEdge/pull/755) |
-| Portable Apple silicon, 16 GB | Qwen3.6-35B-A3B, lecture d'un prompt de 3k tokens | 215 | 367 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749) |
+| Matériel | Mémoire | Modèle | Sur disque | Experts depuis | Décodage tok/s |
+|---|---|---|---:|---|---:|
+| **Portable Apple silicon** | 16 GB | Qwen3.8-Flash-Next 125B | 62 GB | flash, cache GPU | 13.6-13.9 |
+| **Machine GB10** (NVIDIA, classe DGX Spark) | 128 GB partagés | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 
 **Versions précédentes**, conservées jusqu'à ce qu'un test de version les mesure à nouveau :
 
@@ -293,7 +293,7 @@ Décodage en tokens par seconde, `--auto`, un seul flux. Une plage est l'écart 
 **Face aux autres moteurs, même machine et même fichier.** Sur Qwen3.6-35B-A3B, ce moteur est devant :
 55 tok/s contre 41 pour Strata sur une carte de 12 GB (0.45), 154 contre 123 pour Lucebox sur une de 24 GB
 (0.41). Sur Qwen3.8-Flash-Next, Strata est deux à trois fois plus rapide : 23 contre 45 sur une carte de
-12 GB, 16 contre 49 sur une de 8 GB (0.45). Toutes les exécutions :
+12 GB, 16 contre 49 sur une de 8 GB (0.45), 37-40 contre 46-50 sur une machine GB10 (0.51). Toutes les exécutions :
 [docs/comparison.md](docs/comparison.md#same-machine-same-file).
 
 Méthode et toutes les exécutions : [docs/benchmarks.md](docs/benchmarks.md). Pour ajouter votre machine,

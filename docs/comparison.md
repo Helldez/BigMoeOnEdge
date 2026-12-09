@@ -61,7 +61,7 @@ The same-machine runs against Strata and Lucebox on this model are [below](#same
 | BigMoeOnEdge | 16 GB desktop GPU, 32 GB RAM | Q2_0 | 19-21 | | [README](../README.md#performance); Strata 50-66 and llama.cpp 17-19 on the same box ([bench-data](bench-data/2026-10-27-rented-16gb/README.md)) |
 | BigMoeOnEdge | two 16 GB desktop GPUs, 60 GB RAM | Q2_0 | 41-48 | | [README](../README.md#performance) |
 | BigMoeOnEdge | 8 GB desktop GPU, 31 GB RAM (streamed) | Q2_0 | 16 | | [README](../README.md#performance) |
-| BigMoeOnEdge | 16 GB Apple-silicon laptop | | 7-9 | | [README](../README.md#performance) |
+| BigMoeOnEdge 0.51 | 16 GB Apple-silicon laptop, experts in a cache on the GPU | Q2_0 | 13.6-13.9 | | [CHANGELOG](../CHANGELOG.md#0510---2026-11-30); 7-9 before, streamed to the cores |
 | BigMoeOnEdge | 12 GB Android phone | | 2-4 | | [README](../README.md#performance) |
 
 ### DeepSeek V4 and V4.1 Flash

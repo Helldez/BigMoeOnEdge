@@ -61,7 +61,7 @@ Qwen3.6-35B-A3B は、いずれのデバイスのメモリよりも大きいモ�
 | エンジンと CLI | arm64 | arm64（アプリ内） | Apple silicon | x86_64, arm64 | x86_64, aarch64 |
 | アプリ | ネイティブアプリ（APK） | ネイティブアプリ、TestFlight ベータ | デスクトップアプリ（`.dmg`） | デスクトップアプリ（インストーラー） | デスクトップアプリ（AppImage） |
 | アクセラレーター | Hexagon NPU, Vulkan, OpenCL | Metal | Metal | CUDA, Vulkan。arm64 では OpenCL と Hexagon NPU | CUDA, HIP (AMD ROCm), Vulkan |
-| 実行環境 | 12 GB スマートフォン | 12 GB iPhone | 16 GB ノート PC | 16 GB ノート PC。フィールドレポートでは NVIDIA のノート PC とデスクトップ | レンタルした 8〜96 GB の NVIDIA カード、192 GB の AMD カード（ROCm） |
+| 実行環境 | 12 GB スマートフォン | 12 GB iPhone | 16 GB ノート PC | 16 GB ノート PC。フィールドレポートでは NVIDIA のノート PC とデスクトップ | レンタルした 8〜96 GB の NVIDIA カード、GB10 マシン（aarch64）、192 GB の AMD カード（ROCm） |
 
 それぞれで計測済みのもの、提供済みのもの、まだ残っているもの：[docs/platforms.md](docs/platforms.md)。
 
@@ -203,7 +203,10 @@ Apple silicon の Mac では GPU が CPU と同じ RAM を使うため、階層�
 ## プランナー
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/98e6de3e-e27d-482d-bff1-26fc66074af4" width="820" alt="16 GB Apple silicon ノート PC で Qwen3.6-35B-A3B Q4_K_M を動かした Plan 画面：エキスパートは 6.6 GiB のキャッシュ付きでフラッシュから読み込まれ、プロンプトは GPU、トークンは CPU で処理。実測 23.9 tok/s、キャッシュヒット率 94%、メモリの内訳。">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/machine-dark.png">
+    <img src="docs/assets/screens/machine-light.png" width="820" alt="This machine on a 16 GB Apple-silicon laptop with Qwen3.6-35B-A3B Q4_K_M: experts stream from flash with a 6.5 GiB cache, the prompt on the GPU and the tokens on the CPU, 20 tok/s on the last answer, and where the memory goes.">
+  </picture>
 </p>
 
 プランナーはモデルのヘッダーを読み、マシンを計測します：メモリ、ストレージ速度、各 CPU・GPU・NPU。そのルールは
@@ -228,15 +231,12 @@ Apple silicon の Mac では GPU が CPU と同じ RAM を使うため、階層�
 | **デスクトップ GPU**（NVIDIA） | 12 GB + 61 GB RAM | Qwen3.6-35B-A3B | 21 GB | RAM、GPU キャッシュ | 99-102 |
 |  |  | Qwen3.8-Flash-Next 125B | 66 GB | RAM、GPU キャッシュ | 45-51 |
 
-**今後のリリース予定**：まだリリースされていないオープンなプルリクエストでの計測です。ドラフトのため数値は変わる可能性があり、現在のインストールではこの速度は出ません。
+**0.51 での計測**（[changelog](CHANGELOG.md#0510---2026-11-30)、[GB10 での実行](docs/bench-data/2026-11-29-gb10-strata/README.md)）：
 
-| ハードウェア | モデル | 適用前 | PR 適用時 | PR |
-|---|---|---:|---:|---|
-| Apple シリコンのノート PC、16 GB | Qwen3.8-Flash-Next 125B | 7-9 | 14 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Apple シリコンのノート PC、16 GB | Qwen3.6-35B-A3B | 18-24 | 28-29 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| デスクトップ GPU（NVIDIA）、12 GB | Qwen3.6-35B-A3B | 52 | 59 | [#741](https://github.com/Helldez/BigMoeOnEdge/pull/741) |
-| Apple シリコンのノート PC、16 GB | Qwen3.6-35B-A3B、コード、ドラフトモデル併用 | 24 | 38 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749), [#755](https://github.com/Helldez/BigMoeOnEdge/pull/755) |
-| Apple シリコンのノート PC、16 GB | Qwen3.6-35B-A3B、3k トークンのプロンプト読み込み | 215 | 367 | [#749](https://github.com/Helldez/BigMoeOnEdge/pull/749) |
+| ハードウェア | メモリ | モデル | ディスク上のサイズ | エキスパートの読み出し元 | デコード tok/s |
+|---|---|---|---:|---|---:|
+| **Apple silicon ノート PC** | 16 GB | Qwen3.8-Flash-Next 125B | 62 GB | フラッシュ、GPU キャッシュ | 13.6-13.9 |
+| **GB10 マシン**（NVIDIA、DGX Spark クラス） | 128 GB 共有 | Qwen3.8-Flash-Next 125B | 62 GB | GPU | 37-40 |
 
 **以前のリリース**（リリーステストで再計測されるまで掲載）：
 
@@ -265,7 +265,7 @@ Apple silicon の Mac では GPU が CPU と同じ RAM を使うため、階層�
 
 **他のエンジンとの比較（同じマシン、同じファイル）。** Qwen3.6-35B-A3B ではこのエンジンが上回ります：12 GB のカードで
 Strata の 41 に対して 55 tok/s（0.45）、24 GB のカードで Lucebox の 123 に対して 154（0.41）。Qwen3.8-Flash-Next では
-Strata が 2〜3 倍速く、12 GB のカードでこのエンジンの 23 に対して 45、8 GB のカードで 16 に対して 49 です（0.45）。すべての実行結果：
+Strata が 2〜3 倍速く、12 GB のカードでこのエンジンの 23 に対して 45、8 GB のカードで 16 に対して 49、GB10 マシンで 37-40 に対して 46-50 です（0.45、0.51）。すべての実行結果：
 [docs/comparison.md](docs/comparison.md#same-machine-same-file)。
 
 計測方法とすべての実行結果：[docs/benchmarks.md](docs/benchmarks.md)。自分のマシンを追加するには、
