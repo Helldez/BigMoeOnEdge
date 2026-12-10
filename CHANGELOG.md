@@ -23,6 +23,11 @@ Semantic Versioning.
 - **Machine no longer scrolls into a blank page.** In 0.55.0 the walk's hidden "about ..." labels
   for screen readers sat at their place in the flow with nothing to hold them, so the whole window
   grew past the app and scrolled into an empty grey page below it. They are pinned to a corner now.
+- **Machine's lines join the parts they link.** On Android and iOS each line started below a
+  part's words rather than at its picture, so it hung between the plates with a gap at both ends; the
+  line now leaves from the foot of the picture and meets the next one square. On a narrow window the
+  web UI and the desktop app ran the line to the speed straight across a device the run does not
+  use; it now goes round that device, down the mat's margin.
 
 ## [0.55.0] - 2026-12-10
 

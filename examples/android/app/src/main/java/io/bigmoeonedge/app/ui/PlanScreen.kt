@@ -407,6 +407,7 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
             Role.STORAGE, p.host?.storagePicture, "Storage",
             figure = f.storageGbs?.let { String.format(Locale.US, "%.1f", it) }, unit = "GB/s",
             sub = if (p.modelFileBytes > 0) "Holds the model, ${bytesLabel(p.modelFileBytes)}" else "Holds the model",
+            out = Role.STORAGE,
         )
         MatConnector(
             Role.STORAGE,
@@ -414,6 +415,7 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
             else "The parts of the model not in memory are read from here while it writes.",
         )
         val host = p.pools.firstOrNull { it.name == "host" } ?: p.pools.firstOrNull()
+        val used = p.devices.filter { it.status == "used" }
         var memoryOpen by remember { mutableStateOf(false) }
         val held = f.heldBytes?.let { bytesLabel(it) }
         MatPart(
@@ -423,6 +425,10 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
             sub = host?.takeIf { it.estimated }?.let { "An even share of the devices' sum" }.orEmpty(),
             open = if (p.pools.isNotEmpty()) memoryOpen else null,
             onClick = { memoryOpen = !memoryOpen },
+            // Opened, the memory's rows sit between this part and the next line, as the words say no
+            // device is used: the line starts below them.
+            out = if ((memoryOpen && p.pools.isNotEmpty()) ||
+                (used.isEmpty() && p.devicesNoneText.isNotEmpty())) null else Role.MEMORY,
         ) {
             if (host != null) MemoryBar(host)
         }
@@ -445,7 +451,6 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
                 }
             }
         }
-        val used = p.devices.filter { it.status == "used" }
         if (used.isNotEmpty()) {
             MatConnector(Role.MEMORY, p.lanes.joinToString(", ") { "${it.label} on ${it.on.joinToString(" and ")}" })
             used.forEachIndexed { i, d ->
@@ -453,6 +458,7 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
                 MatPart(
                     Role.COMPUTE, d.picture, d.description.ifEmpty { d.name },
                     note = d.name.takeIf { d.description.isNotEmpty() && it != d.description }.orEmpty(),
+                    out = if (i < used.lastIndex) Role.MEMORY else Role.COMPUTE,
                 ) {
                     if (d.badge.isNotEmpty()) JobBadge(d.badge)
                     if (d.rateText.isNotEmpty()) MatText(d.rateText, MaterialTheme.colorScheme.onSurface)
@@ -514,11 +520,17 @@ private fun MatPart(
     sub: String = "",
     open: Boolean? = null,
     onClick: () -> Unit = {},
+    out: Role? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val tap = if (open != null) Modifier.clickable(onClick = onClick) else Modifier
-    Row(Modifier.fillMaxWidth().then(tap), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Plate(picture, PlateWidth, PlateHeight)
+    // As tall as its words: the plate sits at the top, and the line it leaves by ([out]) runs from
+    // the plate's foot down the rest of the row, so it meets the connector below with no gap.
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(tap), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.width(PlateWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Plate(picture, PlateWidth, PlateHeight)
+            if (out != null) ConnectorBar(out, Modifier.weight(1f))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 RoleKey(role)
@@ -548,7 +560,7 @@ private fun MatPart(
 private fun MatConnector(from: Role, caption: String) {
     Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(PlateWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(roleColour(from)))
+            ConnectorBar(from, Modifier.fillMaxHeight())
         }
         if (caption.isNotEmpty()) {
             Text(
@@ -557,6 +569,12 @@ private fun MatConnector(from: Role, caption: String) {
             )
         }
     }
+}
+
+/** The line itself, square at both ends: a part's rail and the connector below it read as one line. */
+@Composable
+private fun ConnectorBar(role: Role, modifier: Modifier) {
+    Box(modifier.width(4.dp).background(roleColour(role)))
 }
 
 /** A job the device does in this run: the compute key and its words in ink, not a state's colour (the web UI's `job` badge). */
