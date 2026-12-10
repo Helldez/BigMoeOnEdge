@@ -169,6 +169,11 @@ struct Placement {
     // it fills by the expert rather than by the layer. Read off the same free figure the fitter
     // planned against, in the same call. Empty when nothing is placed.
     std::vector<std::pair<std::string, uint64_t>> device_spare;
+
+    // The room the fitter was told to leave free on every device it places on, beyond the
+    // projector's: what a plan leaves free on a device the fitter's projection does not place for,
+    // the same way. Zero where the fitter did not run.
+    uint64_t device_margin_bytes = 0;
 };
 
 } // namespace bmoe

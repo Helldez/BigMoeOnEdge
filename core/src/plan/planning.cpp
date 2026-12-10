@@ -126,6 +126,21 @@ const char * overflow_name(Overflow o) {
     }
     return "unprobed";
 }
+// The compute buffer a device reserves when the session arms it. The one the fitter projected for
+// THIS device: a device it never places layers on has none in the projection, and charging it the
+// others' - a GPU's 467 MiB charged to an NPU beside it on a phone - is memory the expert cache never
+// gets. One the profile does not know is charged the whole sum, the reading that cannot overcommit.
+// But a device the fitter never placed layers on is still handed a compute buffer when the session
+// arms it, for the same graph the host computes, as wide: the host's own projection at this width is
+// its size. Charged nothing, it was memory the plan never saw: on a 12 GB phone an NPU armed for a
+// 4096 context reserved 450 MiB of compute buffer beside a cache sized as if it had none, the process
+// was reclaimed down to a few MiB, and the load never finished.
+uint64_t compute_buffer_on(const Placement & pl, const ComputeDevice * dev) {
+    if (!dev) return pl.device_compute_bytes;
+    const uint64_t own = pl.device_compute_of(dev->name);
+    return own > 0 ? own : pl.raw_host_compute_bytes;
+}
+
 } // namespace plan_rules
 
 const char * source_name(Source s) {

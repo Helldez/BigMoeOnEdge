@@ -52,17 +52,7 @@ bool own_pool(const ComputeDevice * dev) {
 void charge_prefill(const Planning & s, const ComputeDevice * dev, AllocationInputs & in, int slots, bool on_demand) {
     if (own_pool(dev)) return;
     const uint64_t experts = prefill_expert_bytes(s.model, slots);
-    // The compute buffer is the one the fitter projected for THIS device. A device it never places
-    // layers on has none in the projection, and charging it the others' - a GPU's 467 MiB charged to
-    // an NPU beside it on a phone - is memory the expert cache never gets. One the profile does not
-    // know is charged the whole sum, the reading that cannot overcommit.
-    uint64_t compute = dev ? s.placement.device_compute_of(dev->name) : s.placement.device_compute_bytes;
-    // But a device the fitter never placed layers on is still handed a compute buffer when the session
-    // arms it, for the same graph the host computes, as wide: the host's own projection at this width
-    // is its size. Charged nothing, it was memory the plan never saw: on a 12 GB phone an NPU armed for
-    // a 4096 context reserved 450 MiB of compute buffer beside a cache sized as if it had none, the
-    // process was reclaimed down to a few MiB, and the load never finished.
-    if (dev && compute == 0) compute = s.placement.raw_host_compute_bytes;
+    const uint64_t compute = compute_buffer_on(s.placement, dev);
     const uint64_t rest = prefill_dense_bytes(s.model) + compute;
     in.device_bytes = on_demand ? rest : rest + experts;
     in.device_turn_bytes = on_demand ? experts : 0;

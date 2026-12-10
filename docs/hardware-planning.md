@@ -1501,6 +1501,18 @@ of the device's own, so the reserve holds part of it and the host's pool holds w
 held, no more. The stream behind it keeps its own cache. On a machine whose firmware gave the GPU
 96 GiB as one heap and whose system counts about 32, the cache is the stream's plus 95 GiB.
 
+The device has a bound of its own besides the host's pool: what its backend says it can still take
+(`memory_free`, as `ggml_backend_dev_memory` reports it, less the room the fitter leaves on every
+device: `device_bound`). Every layer computes there, so the weights the experts leave, the whole
+context and the compute buffer sit beside the cache, and the cache gets what is left of that bound
+beside them (`held_with_every_layer`). On a 16 GB unified-memory desktop the driver keeps a working set
+of 12.1 GiB; a cache sized from the host's 12.9 GiB available alone came to 8.8 GiB, the device then held
+70 MiB past its working set, every allocation was accepted and the first command buffer failed (#860).
+The bound is each backend's own figure, read the same way for all of them: a live working set or heap
+budget where the backend has one, a fixed total where it has only that, and nothing where it reports 0
+(such a device is held to the host's figures alone). Where what is left falls short of a token cycle,
+the stream stays and the plan says why.
+
 Measured on a 16 GB unified-memory laptop with Qwen3.8-Flash-Next Q2_0 (62 GB file, 32 GB of
 experts): the stream decoded at 3.6-6.3 tok/s and the device from a 5 GB cache at 13.6-13.9, the text
 identical; priced at 15.1. On a 12 GB phone the rule does not apply: its GPUs either do not
@@ -1830,7 +1842,10 @@ on its cores before.
 **Every move of a whole model onto such a device has the cores behind it.** Sharing the host's
 memory does not mean the device may allocate all of it: a driver can keep a ceiling of its own
 (an integrated GPU allowed 7.8 GiB of a 16 GB laptop's memory refused a 9.3 GiB model the plan held
-whole, and the load ended there). So a plan that moves a model onto the device, compared or already
+whole, and the load ended there). Where the backend states that ceiling, the plan reads it first: a
+device whose backend says it can take less than the model whole, its context and compute buffer, past
+the fitter's margin, is not a candidate (`device_bound`). A ceiling the backend does not state is met
+only by a load. So a plan that moves a model onto the device, compared or already
 confirmed, carries the same configuration on the cores as its other part (`back_with_cores`, one
 definition shared with the session: `held_on_cores`), unless it carries the streaming plan already.
 Where the device cannot open the model the session opens that part in the same load and keeps the

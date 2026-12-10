@@ -39,6 +39,9 @@ bool devices_share_host_memory(const HardwareProfile & hw);
 // Whether the caller set any of `knobs`. Every key a rule asks about is a parameter table key, by a
 // literal at the call (pinned, is_pinned, any_pinned), which planner_test checks against the table.
 bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs);
+// The compute buffer `dev` reserves when the session arms it (null: the whole projected sum); the
+// prefill charge and both shared-device rules read it.
+uint64_t compute_buffer_on(const Placement & pl, const ComputeDevice * dev);
 
 // The draft file a run names, as the one placement decision it carries: the field the plan sets, the
 // parameter it reports it under and what to call the file in a sentence. on_devices is null where the
