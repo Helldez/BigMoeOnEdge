@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [0.54.1] - 2026-12-09
+## [0.55.0] - 2026-12-10
 
 ### Fixed
 
@@ -22,6 +22,10 @@ Semantic Versioning.
   "Streaming declined: what is left on the host fits in this machine's residency budget; ..." as the
   page's title; it now reads "The whole model fits in memory: nothing streams.", and the planner's
   reason stays in `decline_reason` and the decisions.
+- **The list of what Apply changed reads as settings.** On the phone a long value squeezed its label
+  to a letter per line; the value now wraps in its own half (Android) or beside a label that keeps its
+  width (iOS). A switch reads on or off instead of true or false, and a setting that had no value says
+  "not set" instead of a blank, on every UI.
 - **Models no longer shows "Get your first model" with a model loaded.** A server started with `-m`
   on a file outside the model folders listed no model of its own and offered the first-model steps
   above the loaded one; the web UI, Android and iOS now skip them while a model is loaded.

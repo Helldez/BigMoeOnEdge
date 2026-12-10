@@ -117,6 +117,11 @@ class PlanAndContextTest {
         assertEquals("off", changes[2].to)
         // A key the table does not have is still listed, under its own name.
         assertEquals("later", changes[3].label)
+        // Unset says so, and a switch reads on or off, as on the web.
+        assertEquals("not set", changes[3].from)
+        val flag = appliedChanges(mapOf("flag" to false), mapOf("flag" to true), table).single()
+        assertEquals("off", flag.from)
+        assertEquals("on", flag.to)
     }
 
     @Test

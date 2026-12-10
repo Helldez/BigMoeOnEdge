@@ -33,6 +33,10 @@ describe('appliedChanges', () => {
   it('keeps a key the table does not have under its own name', () => {
     expect(appliedChanges({}, { other: 2 }, table)).toEqual([{ key: 'other', label: 'other', from: 'not set', to: '2' }]);
   });
+
+  it('says a switch as on or off, never as true or false', () => {
+    expect(appliedChanges({ flag: false }, { flag: true }, table)).toEqual([{ key: 'flag', label: 'flag', from: 'off', to: 'on' }]);
+  });
 });
 
 describe('diagnosticText', () => {

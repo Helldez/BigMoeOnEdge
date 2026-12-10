@@ -56,10 +56,12 @@ data class AppliedChange(val key: String, val label: String, val from: String, v
 
 /** A value as a person reads it: a special value by its name, a choice by its label, a number with its unit. */
 fun shownValue(spec: ParamSpec?, v: Any?): String {
-    if (v == null) return ""
+    // An empty value is the setting cleared to its default: said in words, not as a blank. Same rule as the web UI.
+    if (v == null || v == "") return "not set"
     val named = spec?.specialLabel(v)
     val choice = spec?.choices?.firstOrNull { it.first == paramValueText(v) }?.second
-    val text = named ?: choice ?: paramValueText(v)
+    // A switch reads on or off, as its toggle does, never as the wire's true or false.
+    val text = named ?: choice ?: if (v is Boolean) (if (v) "on" else "off") else paramValueText(v)
     return if (spec?.unit != null && v is Number && named == null) "$text ${spec.unit}" else text
 }
 
