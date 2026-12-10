@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Documentation
+- **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static
+  page in the bench's look, built from the same palettes, faces and drawings as the apps
+  ([site/README.md](site/README.md)). Its figure is the plan: pick a machine, a model and where the
+  prompt and the tokens run, and it draws the parts and gives the speed: a measured run as a range
+  from it to 1.5 times it, for the releases since, or the planner's estimate (`bmoe-planlab
+  simulate`, with its likely range). Sliders for memory, graphics card, expert cache and drive turn
+  it into a rough guide fitted on the measured runs, and a chart beside it places every catalog
+  model at those values. Below it: any machine, model and quantization; how it works in four steps;
+  what it has been used for, release by release; and the five platforms from the README. The new
+  `site` workflow builds and deploys it on every push to `main` that touches `site/` or the UI
+  files it copies.
+
 ## [0.55.1] - 2026-12-10
 
 ### Changed
