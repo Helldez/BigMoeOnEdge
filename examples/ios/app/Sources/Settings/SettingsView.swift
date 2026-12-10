@@ -4,8 +4,9 @@ import SwiftUI
 /// Settings (docs/screens.md): the engine tunables a form offers, rendered from the parameter
 /// table, and the few settings that are the app's own. "Set by you" first, every row holding a
 /// value the person set, then one card per group of the table, in its order, listing the other
-/// rows the table puts on a form; every card starts closed. Below them, Advanced settings: every
-/// other row a client may set, folded and cut into the same groups. A link (`Navigator.openSetting`)
+/// rows the table puts on a form; every card starts closed. Below them, a card that opens Machine,
+/// where the rows about how this machine runs the model live (`group_place: machine`), and Advanced
+/// settings: every other answer row a client may set, folded and cut into the same groups. A link (`Navigator.openSetting`)
 /// opens its row's card and lands on it. Each row appears once.
 struct SettingsView: View {
     @EnvironmentObject private var engine: Engine
@@ -35,10 +36,13 @@ struct SettingsView: View {
                         .font(.ui(15)).foregroundStyle(Palette.muted)
                 }
                 if !engine.params.isEmpty {
+                    Text(ScreenWords.engineLead).font(.ui(13)).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                     tools
                     let mine = SettingsForm.setByYou(engine.params, config: engine.config)
                     if !mine.isEmpty { setByYouCard(mine) }
                     ForEach(SettingsForm.cards(engine.params, setByYou: Set(mine.map(\.key)))) { c in card(c) }
+                    if engine.params.contains(where: \.onMachine) { machineCard }
                     let advanced = SettingsForm.advancedCards(engine.params, setByYou: Set(mine.map(\.key)))
                     if !advanced.isEmpty { advancedSection(advanced) }
                 }
@@ -111,14 +115,32 @@ struct SettingsView: View {
 
     // MARK: a card
 
-    /// Everything else a client may set, behind one fold and cut into the same groups: the plan sets
-    /// these, and a person who wants to choose (the devices that run the prompt and the answer, the
-    /// cache, the reads) finds them all here.
+    /// The way to Machine, where the rows about how this machine runs the model live, beside the plan
+    /// that chooses them.
+    private var machineCard: some View {
+        Button { nav.open(.plan) } label: {
+            VStack(alignment: .leading, spacing: Grid.s) {
+                Text(ScreenWords.onMachine).font(.display(18)).foregroundStyle(Palette.text)
+                Text(ScreenWords.onMachineHelp).font(.ui(12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                HStack(spacing: 4) {
+                    Text(ScreenWords.onMachineOpen).font(.ui(15, bold: true)).foregroundStyle(Palette.accentInk)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Palette.accentInk)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .card(padding: 12)
+    }
+
+    /// Everything else about the answer a client may set, behind one fold and cut into the same
+    /// groups: the experimental and debug rows among them.
     private func advancedSection(_ cards: [SettingsForm.Card]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
             CardHeader(title: "Advanced settings, \(cards.reduce(0) { $0 + $1.rows.count })",
-                       detail: "Everything else the engine lets you set, which the plan usually decides: the devices that "
-                           + "run the prompt and the answer, the cache, the reads, and the experimental and debug options.",
+                       detail: ScreenWords.advancedHelp,
                        open: $advancedOpen)
             if advancedOpen { ForEach(cards) { c in card(c, key: Self.advancedKey(c.group), showLevel: true) } }
         }
@@ -181,6 +203,11 @@ struct SettingsView: View {
         guard let key = nav.settingTarget, engine.config != nil,
               let spec = engine.params.first(where: { $0.key == key }) else { return }
         nav.settingTarget = nil
+        // A row about how this machine runs the model is on Machine, in its step.
+        if spec.onMachine {
+            nav.openMachineSetting(key)
+            return
+        }
         if SettingsForm.setByYou(engine.params, config: engine.config).contains(where: { $0.key == key }) {
             mineOpen = true
         } else if spec.form || spec.groupReadOnly {

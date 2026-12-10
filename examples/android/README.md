@@ -201,8 +201,8 @@ that model, then loads. The Machine tab (the bar reads Chat, Machine, Models, Se
 which model the plan is for ("For <file name>": the planned model, else the one a load would open,
 with **Change** to Models), then reads top down (`docs/screens.md`, "Machine (the plan)"): the
 plan in one sentence and the machine in a line, then Measure again and Apply plan (an error at the
-top has its own Measure again; Apply lists the settings it changed, each a link to its row in
-Settings). Under them the machine as the web UI draws it, on the cutting mat, top to bottom: the
+top has its own Measure again; Apply lists the settings it changed, each a link to its row on
+Machine or in Settings). Under them the machine as the web UI draws it, on the cutting mat, top to bottom: the
 storage with its read rate, the memory with what the plan holds and its bar (its rows open on a
 tap), the devices the run uses, each on its picture's plate (the server's pictures, drawn from
 the app's own vectors) in its role's colour and joined by connectors that say what moves between
@@ -211,8 +211,11 @@ dot-matrix face, measured after the first answer, else expected, with the differ
 plan. The devices the run leaves out fold under the mat, each with its badge; then the cache hit
 rate, measured against the one the plan credited. The app reads the plan when a session opens and
 when an answer ends, whichever screen is open, so the figures are there when you look. Then the
-**Choices**: the settings the plan set, as rows on one sheet, and the ones it left and its notes,
-folded; a row opens to the fact behind it and a link to its setting. Copy diagnostic puts the
+**Choices**: a walk through the phone's parts, one step per group of settings the plan decides
+(where it runs, streaming, the cache, memory, speculative decoding...), each with its part's
+picture, Back and Next. A step lists what the plan chose, then the group's other settings; a row
+opens to the fact behind it. Settings keeps what the answer is (length, thinking, context,
+sampling) and a card that opens Machine. Copy diagnostic puts the
 command and the planner's whole account on the clipboard for a bug report. The screen shows which
 stage of the measurement is running; a value you set yourself in Settings is never overridden.
 With nothing loaded and no plan measured, it shows the decisions the settings carry from the last

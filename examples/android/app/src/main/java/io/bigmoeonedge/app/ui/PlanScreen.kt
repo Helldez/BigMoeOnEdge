@@ -45,6 +45,15 @@ import io.bigmoeonedge.app.engine.PlanPicture
 import io.bigmoeonedge.app.engine.ConfigState
 import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.PlanResult
+import io.bigmoeonedge.app.engine.groupOfKey
+import io.bigmoeonedge.app.engine.machineGroups
+import io.bigmoeonedge.app.engine.MachineGroup
+import io.bigmoeonedge.app.engine.partPicture
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.drawBehind
@@ -77,7 +86,13 @@ import java.util.Locale
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Unit = {}, onOpenModels: () -> Unit = {}) {
+fun PlanScreen(
+    modifier: Modifier = Modifier,
+    onOpenSetting: (key: String) -> Unit = {},
+    onOpenModels: () -> Unit = {},
+    target: String = "",
+    onLanded: () -> Unit = {},
+) {
     val engine by Engine.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -203,6 +218,8 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                     reloadNeeded = engine.ready && cfg?.reloadRequired == true,
                     onOpenSetting = onOpenSetting,
                     editor = editor,
+                    target = target,
+                    onLanded = onLanded,
                     onCopied = { scope.launch { snackbar.showSnackbar("Copied: the command and the planner's account") } },
                 )
             }
@@ -257,6 +274,8 @@ private fun PlanBody(
     reloadNeeded: Boolean,
     onOpenSetting: (String) -> Unit,
     editor: DecisionEditor?,
+    target: String,
+    onLanded: () -> Unit,
     onCopied: () -> Unit,
 ) {
     if (p.warning.isNotEmpty()) Text(p.warning, fontSize = 13.sp, color = MaterialTheme.colorScheme.tertiary)
@@ -313,7 +332,13 @@ private fun PlanBody(
 
     Text(Words.CHOICES, style = MaterialTheme.typography.titleMedium)
     Hint(Words.CHOICES_HINT)
-    Decisions(p.decisions, onOpenSetting, editor)
+    val groups = remember(p.decisions, editor) {
+        editor?.let { e -> machineGroups(p.decisions, e.params, e.cfg.userKeys) }.orEmpty()
+    }
+    if (editor != null) MachineWalk(p, groups, editor, target, onLanded, onOpenSetting)
+    // What the walk does not hold: a decision outside the machine's groups, and the notes.
+    val walked = remember(groups) { groups.flatMap { g -> g.decisions.map { it.knob } }.toSet() }
+    Decisions(p.decisions.filter { it.knob !in walked }, onOpenSetting, editor)
 
     if (p.args.isNotEmpty()) Folded("Command") {
         SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = MonoFont, fontSize = 11.sp) }
@@ -778,8 +803,8 @@ private fun Chevron(open: Boolean) {
 
 /** One choice: its label, where its value came from, the value; on a tap the brief, the full reason behind Why, and the setting. */
 @Composable
-private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor: DecisionEditor?) {
-    var open by remember { mutableStateOf(false) }
+private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor: DecisionEditor?, landing: Boolean = false) {
+    var open by remember(landing) { mutableStateOf(landing) }
     var why by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -813,6 +838,135 @@ private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor
                     Text("${d.label} in Settings", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onOpenSetting(d.knob) })
                 }
             }
+        }
+    }
+}
+
+/**
+ * How this phone runs the model, as a walk through its parts (the web UI's Choices): one step per
+ * group the table places on the machine, each with its part's picture. A step shows the plan's
+ * decisions in it first, each changed where it is read as before, then the group's other settings,
+ * the deeper ones folded, and Back and Next naming the step on either side. A link to one of its
+ * settings ([target]) opens its step and lands on the row.
+ */
+@Composable
+private fun MachineWalk(
+    p: PlanResult,
+    groups: List<MachineGroup>,
+    ed: DecisionEditor,
+    target: String,
+    onLanded: () -> Unit,
+    onOpenSetting: (String) -> Unit,
+) {
+    if (groups.isEmpty()) return
+    var at by rememberSaveable { mutableStateOf(0) }
+    var landedOn by remember { mutableStateOf("") }
+    LaunchedEffect(target, groups) {
+        if (target.isEmpty()) return@LaunchedEffect
+        val i = groupOfKey(groups, target)
+        onLanded()
+        if (i >= 0) {
+            at = i
+            landedOn = target
+        }
+    }
+    val step = at.coerceIn(0, groups.size - 1)
+    val g = groups[step]
+    val decided = remember(ed.cfg.plan) { ed.cfg.plan.orEmpty().associateBy { it.knob } }
+    // One setting of the step, drawn as the Settings screen draws it.
+    val field: @Composable (ParamSpec, Boolean) -> Unit = { spec, showLevel ->
+        ParamRow(
+            spec, ed.cfg, decided[spec.key], readOnly = false, landing = spec.key == landedOn,
+            onSet = { ed.set(spec.key, it) }, onReset = { ed.reset(spec.key) }, showLevel = showLevel,
+        )
+    }
+
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).semantics { contentDescription = Words.PATH },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        groups.forEachIndexed { i, s ->
+            val on = i == step
+            Surface(
+                shape = Corner,
+                color = if (on) tokens.surface2 else tokens.surface,
+                border = BorderStroke(1.dp, if (on) tokens.accent else tokens.line),
+                modifier = Modifier.clickable { at = i },
+            ) {
+                Row(
+                    Modifier.heightIn(min = 44.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PartPlate(partPicture(p, s.part), 32.dp)
+                    Text("${i + 1}", style = FigureStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(s.label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                    if (s.yours > 0) Text(Words.stepYours(s.yours), fontSize = 11.sp, color = tokens.accent, maxLines = 1)
+                }
+            }
+        }
+    }
+    Tile {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PartPlate(partPicture(p, g.part), 56.dp)
+            Column(Modifier.weight(1f)) {
+                Text(Words.stepOf(step + 1, groups.size), style = FigureStyle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(g.label, style = MaterialTheme.typography.titleMedium)
+                if (g.help.isNotEmpty()) Text(g.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (g.decisions.isNotEmpty()) {
+            GroupTitle(Words.STEP_DECIDED, null)
+            g.decisions.forEachIndexed { i, d ->
+                if (i > 0) HorizontalDivider(color = tokens.line)
+                key(d.knob) { DecisionRow(d, onOpenSetting, ed, landing = d.knob == landedOn) }
+            }
+        }
+        if (g.rows.isNotEmpty()) {
+            GroupTitle(Words.STEP_SETTINGS, null)
+            g.rows.forEach { field(it, false) }
+        }
+        if (g.more.isNotEmpty()) {
+            var open by remember(g.group, landedOn) { mutableStateOf(g.more.any { it.key == landedOn }) }
+            Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { GroupTitle(Words.stepMore(g.more.size), null) }
+                Chevron(open)
+            }
+            if (open) g.more.forEach { field(it, true) }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (step > 0) {
+                OutlinedButton(shape = Corner, onClick = { at = step - 1 }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(Words.stepBack(groups[step - 1].label), maxLines = 2, textAlign = TextAlign.Center)
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (step < groups.size - 1) {
+                Button(shape = Corner, colors = primaryButtonColors(), onClick = { at = step + 1 }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(Words.stepNext(groups[step + 1].label), maxLines = 2, textAlign = TextAlign.Center)
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** A part's picture on a small plate, or a gear for a step about no one part (diagnostics). */
+@Composable
+private fun PartPlate(picture: PlanPicture?, size: Dp) {
+    if (picture != null && DevicePictures[picture.name] != null) {
+        Plate(picture, size, size)
+    } else {
+        Box(
+            Modifier.size(size).clip(PlateCorner).background(tokens.surface).border(1.dp, tokens.lineStrong, PlateCorner),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Settings, contentDescription = null,
+                tint = tokens.text, modifier = Modifier.size(size * 0.6f),
+            )
         }
     }
 }

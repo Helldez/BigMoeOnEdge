@@ -281,6 +281,43 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(SettingsForm.advancedCards(params, setByYou: ["probe"]).map(\.group), ["compute"])
     }
 
+    func testTheRowsAboutTheMachineLeaveSettings() throws {
+        let params = ParamSpec.parse(try JSON(parsing: #"""
+            [{"key":"a","group":"g1","level":"basic"},
+             {"key":"t","group":"g2","level":"basic","group_place":"machine"},
+             {"key":"u","group":"g2","level":"debug","group_place":"machine"}]
+            """#))
+        XCTAssertEqual((SettingsForm.cards(params) + SettingsForm.advancedCards(params)).flatMap { $0.rows.map(\.key) }, ["a"])
+        XCTAssertFalse(params[0].onMachine) // absent: the answer's
+        XCTAssertTrue(params[1].onMachine)
+    }
+
+    func testTheMachineWalksItsGroupsDecisionsFirstThenFormRowsThenTheDeeperOnes() throws {
+        let params = ParamSpec.parse(try JSON(parsing: #"""
+            [{"key":"think","group":"generation","group_place":"answer","level":"basic"},
+             {"key":"cache","group":"cache","group_label":"CACHE","group_place":"machine","group_part":"memory","group_order":6,"form":true,"level":"advanced"},
+             {"key":"threads","group":"devices","group_label":"DEVICES","group_place":"machine","group_part":"compute","group_order":2,"form":true,"level":"advanced"},
+             {"key":"devices","group":"devices","group_label":"DEVICES","group_place":"machine","group_order":2,"level":"advanced"},
+             {"key":"lanes","group":"devices","group_label":"DEVICES","group_place":"machine","group_order":2,"level":"experimental"},
+             {"key":"io","group":"devices","group_label":"DEVICES","group_place":"machine","group_order":2,"level":"experimental"},
+             {"key":"model","group":"model","group_read_only":true,"group_place":"machine","type":"path","level":"basic"}]
+            """#))
+        let decisions = [PlanDecision(knob: "devices", value: "auto", source: "derived", reason: "", group: "set"),
+                         PlanDecision(knob: "think", value: "on", source: "derived", reason: "", group: "set"),
+                         PlanDecision(knob: "found", value: "1", source: "measured", reason: "", group: "notes")]
+        let steps = MachineWalk.steps(decisions, params: params, userKeys: ["lanes"])
+        XCTAssertEqual(steps.map(\.group), ["devices", "cache"])
+        XCTAssertEqual(steps[0].part, "compute")
+        XCTAssertEqual(steps[0].decisions.map(\.knob), ["devices"])
+        XCTAssertEqual(steps[0].rows.map(\.key), ["threads", "lanes"])
+        XCTAssertEqual(steps[0].more.map(\.key), ["io"])
+        XCTAssertEqual(steps[0].yours, 1)
+        XCTAssertEqual(MachineWalk.stepOf(steps, key: "cache"), 1)
+        XCTAssertEqual(MachineWalk.stepOf(steps, key: "io"), 0)
+        XCTAssertNil(MachineWalk.stepOf(steps, key: "think"))
+        XCTAssertEqual(MachineWalk.outside(decisions, params: params, steps: steps).map(\.knob), ["think"])
+    }
+
     func testALoadTargetIsReadFromTheReadOnlyGroupNotByName() throws {
         let params = try table()
         let none = ConfigState(try JSON(parsing: #"{"values":{"model":""}}"#))

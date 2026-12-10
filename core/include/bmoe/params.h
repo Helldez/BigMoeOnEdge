@@ -207,6 +207,13 @@ bool param_group_read_only(ParamGroup g);
 // fast it comes. The plan never sets them, so a person is the only one who will: a form offers their
 // advanced rows too, unless a row opts out (the seed, which replays a run rather than choosing one).
 bool param_group_shapes_answer(ParamGroup g);
+// Where a front-end shows the group: "answer" for what the reply is (its length, thinking, sampling,
+// quality trades), set by the person in Settings; "machine" for how this machine runs it (devices,
+// streaming, cache, memory, speculation, diagnostics), shown beside the plan that decides it.
+const char * param_group_place(ParamGroup g);
+// The part of the machine a "machine" group is about, so a front-end shows that part's picture:
+// "compute", "memory" or "storage"; empty for a group about no one part (diagnostics, the answer).
+const char * param_group_part(ParamGroup g);
 const char * param_level_name(ParamLevel l);
 const char * param_scope_name(ParamScope s);
 

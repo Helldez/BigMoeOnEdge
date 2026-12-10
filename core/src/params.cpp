@@ -168,6 +168,11 @@ ParamDesc row(const char * key, const char * label, ParamGroup group, ParamLevel
     return d;
 }
 
+// The trial rows time a choice for the plan, which arms them: said once here, not on every row.
+std::string trial_help(const std::string & what) {
+    return what + " Set by the plan. Output unchanged.";
+}
+
 ParamDesc & bounds(ParamDesc & d, double lo, double hi, const char * unit = "") {
     d.bounded = true;
     d.min = lo;
@@ -236,43 +241,38 @@ std::vector<ParamDesc> build() {
     // ── model ────────────────────────────────────────────────────────────────────────
     {
         ParamDesc d = row("model", "Model file", G::Model, L::Basic,
-                          "The gguf to load. For a model split into shards, the first shard.");
+                          "The GGUF file to load. For a model split into several files, the first one.");
         d.type = ParamType::Path;
         d.short_flag = "-m";
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.model_path; });
-        d.details = "For a model split into several files, choose the first one. The Models screen sets this for you.";
+        d.details = "The Models screen sets this for you.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("mmproj", "Projector file", G::Model, L::Advanced,
-                          "The multimodal projector (an mmproj GGUF from the model's own conversion) that gives the "
-                          "model image input; a request may then carry images. Empty: text only.");
+                          "The projector file (an mmproj GGUF) that lets the model read images. Empty: text only.");
         d.type = ParamType::Path;
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.mmproj; });
-        d.details = "A vision model ships this as a separate file beside its weights (its name usually starts with "
-                    "mmproj). The server pairs it with the model on its own when both are in the same folder; "
-                    "set it here to choose another. Any quantization of either file works.";
+        d.details = "A vision model ships it beside its weights, usually with mmproj in its name. The server pairs the "
+                    "two when they share a folder, so set it only to choose another.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("image-max-tokens", "Image tokens", G::Model, L::Advanced,
-                          "Most tokens one image may take, for a projector whose count follows the image's size. "
-                          "0 = the projector's own cap.");
+                          "Most tokens one image may take. 0 uses the projector's own limit.");
         d.value_hint = "N";
         bounds(d, 0, RunConfig::tokens_max, "tokens");
         bind_int(d, [](RunConfig & c) -> int & { return c.image_max_tokens; });
-        d.details = "Every image token is prefilled like a prompt token, and a photo takes thousands at a projector's "
-                    "own cap: on a phone, where image tokens are prefilled on the CPU, that is minutes. A few hundred "
-                    "reads a scene or a page; the projector sizes the image down to fit. A projector with a fixed "
-                    "token count ignores this.";
+        d.details = "Each image token costs as much as a prompt token, and a photo at the projector's limit can take "
+                    "minutes on a phone. A few hundred tokens read a scene or a page.";
         t.push_back(d);
     }
 
     // ── generation ───────────────────────────────────────────────────────────────────
     {
-        ParamDesc d = row("n-predict", "Max tokens", G::Generation, L::Basic, "Tokens to generate per answer.");
+        ParamDesc d = row("n-predict", "Max tokens", G::Generation, L::Basic, "Most tokens in one answer.");
         d.short_flag = "-n";
         d.value_hint = "N";
         d.scope = ParamScope::Request;
@@ -280,68 +280,61 @@ std::vector<ParamDesc> build() {
         typical(d, usual::n_predict_lo, usual::n_predict_hi);
         special(d, "0", "as far as the context goes");
         bind_int(d, [](RunConfig & c) -> int & { return c.n_predict; });
-        d.details = "The longest an answer may be. 0 means as long as the context allows; a number cuts long answers, "
-                    "such as a long reasoning, short.";
+        d.details =
+            "0 lets an answer run until the context is full. A limit cuts long answers short, long reasoning included.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("think", "Thinking", G::Generation, L::Basic,
-                          "Render the chat template with reasoning enabled, so a reasoning model emits its "
-                          "thinking channel. Off (the default) suppresses reasoning at the source.");
+                          "Let a reasoning model think before it answers. Off by default.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--think", "true"}, {"--no-think", "false"}};
         d.scope = ParamScope::Request;
         bind_bool(d, [](RunConfig & c) -> bool & { return c.think; });
-        d.details = "On, a reasoning model thinks before answering: better on hard questions, but slower. Models "
-                    "without reasoning ignore it.";
+        d.details = "On is better on hard questions but slower. Models that do not reason ignore it.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("reasoning-effort", "Reasoning effort", G::Generation, L::Advanced,
-                          "How hard a reasoning model thinks, passed to the chat template as `reasoning_effort`. "
-                          "Templates that read it use it, others ignore it. Empty: the template's default. "
-                          "none or off turns thinking off; any other value turns it on.");
+                          "How hard a reasoning model thinks, such as low or high. Empty uses the model's default. "
+                          "none or off turns thinking off.");
         d.type = ParamType::Text;
         d.value_hint = "LEVEL";
         d.scope = ParamScope::Request;
         bind_string(d, [](RunConfig & c) -> std::string & { return c.reasoning_effort; });
-        d.details = "The levels are the model's own (low, medium, high and the like, as its card says). A model "
-                    "whose template reads no level thinks the same at any value; use the reasoning budget to "
-                    "bound how long it thinks instead.";
+        d.details = "Any level other than none or off turns thinking on. A model whose template has no levels ignores "
+                    "it, so use the reasoning budget there.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("reasoning-budget", "Reasoning budget", G::Generation, L::Advanced,
-                          "Most tokens a reasoning span may take before it is closed and the model answers. The "
-                          "span is the one the model's chat template declares. -1 = no limit, 0 = no reasoning "
-                          "tokens.");
+        ParamDesc d =
+            row("reasoning-budget", "Reasoning budget", G::Generation, L::Advanced,
+                "Most tokens a model may spend reasoning before it must answer. -1 is no limit, 0 no reasoning.");
         d.value_hint = "N";
         d.scope = ParamScope::Request;
         bounds(d, RunConfig::reasoning_budget_unlimited, RunConfig::tokens_max, "tokens");
         special(d, "-1", "no limit");
         special(d, "0", "no reasoning tokens");
         bind_int(d, [](RunConfig & c) -> int & { return c.reasoning_budget; });
-        d.details = "A thinking model can spend a whole answer's budget reasoning. A budget cuts the reasoning "
-                    "where it runs out and makes the model answer from what it has, which is faster and can be "
-                    "less careful. A model without a reasoning span ignores it.";
+        d.details = "A budget makes a thinking model answer sooner, sometimes less carefully. Models without a "
+                    "reasoning section ignore it.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("ctx-size", "Context", G::Generation, L::Basic,
-                          "Context size in tokens. The KV cache and the compute buffers are reserved for it, "
-                          "so a larger context takes RAM from the expert cache.");
+                          "How many tokens of the conversation the model keeps in view. A larger context takes RAM "
+                          "from the expert cache.");
         d.short_flag = "-c";
         d.value_hint = "N";
         bounds(d, 1, RunConfig::tokens_max, "tokens");
         typical(d, usual::ctx_lo, usual::ctx_hi);
         bind_int(d, [](RunConfig & c) -> int & { return c.n_ctx; });
-        d.details = "How much of the conversation the model keeps in view. Larger takes RAM from the expert cache; "
-                    "16384 suits chat, long agent sessions want 32768 or more.";
+        d.details = "16384 suits chat. Long agent sessions want 32768 or more.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("threads", "Compute threads", G::Generation, L::Basic, "Compute threads.");
+        ParamDesc d = row("threads", "Compute threads", G::Devices, L::Basic, "CPU threads that compute the answer.");
         d.short_flag = "-t";
         d.value_hint = "N";
         bounds(d, 1, RunConfig::threads_max, "threads");
@@ -351,24 +344,21 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("threads-batch", "Prefill threads", G::Generation, L::Advanced,
-                          "Threads for prefill, which is compute-bound and scales with cores, while a streamed "
-                          "decode mostly waits on flash. 0 = the same as the compute threads.");
+        ParamDesc d = row("threads-batch", "Prefill threads", G::Devices, L::Advanced,
+                          "CPU threads that read a prompt. 0 uses the same count as Compute threads.");
         d.value_hint = "N";
         bounds(d, 0, RunConfig::threads_max, "threads");
         typical(d, usual::threads_batch_lo, usual::threads_batch_hi);
         special(d, "0", "same as the compute threads");
         bind_int(d, [](RunConfig & c) -> int & { return c.n_threads_batch; });
-        d.details = "Reading a prompt is limited by compute, so more threads help here even when they do not help the "
-                    "answer. 0 uses Compute threads.";
+        d.details = "Reading a prompt is limited by compute, so more threads help here even when they do not speed up "
+                    "the answer.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("trial-threads", "Thread counts to measure", G::Generation, L::Experimental,
-                          "Decode thread counts to try against the compute threads on the first answer, one or two, "
-                          "comma-separated: decode windows alternate between them once the cache has settled, and "
-                          "one replaces the compute threads only if it decodes clearly faster. Changes no output; "
-                          "the plan sets it when the result is kept.");
+        ParamDesc d = row(
+            "trial-threads", "Thread counts to measure", G::Devices, L::Experimental,
+            trial_help("One or two thread counts, as N or N,M, to time against Compute threads on the first answer."));
         d.type = ParamType::Text;
         d.value_hint = "N[,M]";
         d.get = [](const RunConfig & c) {
@@ -394,23 +384,21 @@ std::vector<ParamDesc> build() {
             c.trial.threads = std::move(v);
             return true;
         };
-        d.details =
-            "Thread counts tried on the first answer; one is kept only if clearly faster. It never changes the answer.";
+        d.details = "A count replaces Compute threads only if it decodes clearly faster.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("trial-window", "Tokens per measured window", G::Generation, L::Debug,
-                          "Decoded tokens in each timed window of the knob measurement. Small values are for "
-                          "tests: a window of one token times one token's noise.");
+        ParamDesc d = row("trial-window", "Tokens per measured window", G::Diagnostics, L::Debug,
+                          "Tokens in each timed window of a measurement. Small values are for tests.");
         d.value_hint = "N";
         bounds(d, 1, KnobTrialConfig::window_tokens_max, "tokens");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.window_tokens; });
         t.push_back(d);
     }
     {
-        ParamDesc d = row("chatml", "Wrap in chat turns", G::Generation, L::Advanced,
-                          "Wrap the prompt in the model family's own chat turn. A chat front-end always "
-                          "sets it; off sends the prompt as raw text.");
+        ParamDesc d =
+            row("chatml", "Wrap in chat turns", G::Generation, L::Advanced,
+                "Wrap the prompt in the model's own chat format. Chat apps always turn it on. Off sends raw text.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--chatml", "true"}};
@@ -420,47 +408,47 @@ std::vector<ParamDesc> build() {
 
     // ── sampling ─────────────────────────────────────────────────────────────────────
     {
-        ParamDesc d = row("temp", "Temperature", G::Sampling, L::Basic,
-                          "Sampling temperature. 0 or below keeps greedy decoding (deterministic); above 0 "
-                          "enables the chain top-k -> top-p -> temperature.");
+        ParamDesc d = row(
+            "temp", "Temperature", G::Sampling, L::Basic,
+            "How random the answer is. 0 always picks the likeliest token. Above 0 samples, after top-k and top-p.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, 0.0, SamplingConfig::temp_max);
         typical(d, usual::temp_lo, usual::temp_hi);
         special(d, "0", "greedy");
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.temp; });
-        d.details = "0 gives the same answer every time and is needed for speculative drafts. 0.6 to 1.0 reads more "
+        d.details = "0 gives the same answer every time, and speculative drafts gain most there. 0.6 to 1.0 reads more "
                     "naturally and helps a model stuck repeating itself.";
         t.push_back(d);
     }
     {
-        ParamDesc d =
-            row("top-k", "Top-k", G::Sampling, L::Advanced, "Top-k cutoff when sampling (0 disables the stage).");
+        ParamDesc d = row("top-k", "Top-k", G::Sampling, L::Advanced,
+                          "When sampling, choose only among this many likeliest tokens. 0 turns it off.");
         d.value_hint = "N";
         bounds(d, 0, SamplingConfig::top_k_max, "candidates");
         typical(d, usual::top_k_lo, usual::top_k_hi);
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.sampling.top_k; });
-        d.details =
-            "With Temperature above 0, chooses only among this many likely tokens. 40 is common; 0 turns it off.";
+        d.details = "Applies only with Temperature above 0. 40 is common.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("top-p", "Top-p", G::Sampling, L::Advanced, "Nucleus cutoff in (0, 1] when sampling.");
+        ParamDesc d = row("top-p", "Top-p", G::Sampling, L::Advanced,
+                          "When sampling, choose only among the likeliest tokens that cover this share of probability. "
+                          "1 turns it off.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, 0.0, SamplingConfig::top_p_max);
         typical(d, usual::top_p_lo, usual::top_p_hi);
         special(d, "1", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.top_p; });
-        d.details = "With Temperature above 0, chooses only among the likeliest tokens covering this share. 0.95 is "
-                    "common; 1 turns it off.";
+        d.details = "Applies only with Temperature above 0. 0.95 is common.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("seed", "Seed", G::Sampling, L::Advanced,
-                          "RNG seed for sampling. " + std::to_string(SamplingConfig::seed_random) +
-                              " draws a random seed per run.");
+                          "Random seed for sampling. " + std::to_string(SamplingConfig::seed_random) +
+                              " draws a new seed each run.");
         // Picks which answer of the same distribution comes out, not how good it is: a value to
         // replay a run with, typed on a command line, not a choice a form asks a person to make.
         d.form = false;
@@ -474,35 +462,34 @@ std::vector<ParamDesc> build() {
             c.sampling.seed = (uint32_t) v;
             return true;
         };
-        d.details = "With Temperature above 0, the same seed gives the same answer again. The special value draws a "
-                    "new one each run.";
+        d.details = "With Temperature above 0, the same seed gives the same answer again.";
         t.push_back(d);
     }
     // The penalties a request may set (RequestSampling), as the defaults for one that sets none. No
     // typical range: the right one is the model's, from its card.
     {
-        ParamDesc d = row("presence-penalty", "Presence penalty", G::Sampling, L::Advanced,
-                          "Lowers each token already in the penalty window by this much, however often it "
-                          "appeared. 0 is off.");
+        ParamDesc d =
+            row("presence-penalty", "Presence penalty", G::Sampling, L::Advanced,
+                "Lowers the score of any token already in the penalty window, however often it appeared. 0 is off.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, -SamplingConfig::penalty_max, SamplingConfig::penalty_max);
         special(d, "0", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.presence_penalty; });
-        d.details = "Some model cards recommend one against a model repeating itself. It applies at any Temperature, "
-                    "to every request that sends no penalty of its own; a request's own value wins.";
+        d.details = "Some model cards recommend it against repetition. It works at any Temperature, for requests that "
+                    "send no penalty of their own.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("frequency-penalty", "Frequency penalty", G::Sampling, L::Advanced,
-                          "Lowers each token in the penalty window by this much for every time it appeared. 0 is off.");
+                          "Lowers a token's score more each time it appeared in the penalty window. 0 is off.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, -SamplingConfig::penalty_max, SamplingConfig::penalty_max);
         special(d, "0", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.frequency_penalty; });
-        d.details = "Like the presence penalty, but it grows with each repeat. It applies at any Temperature, to every "
-                    "request that sends no penalty of its own; a request's own value wins.";
+        d.details = "Like the presence penalty, but it grows with each repeat. It works at any Temperature, for "
+                    "requests that send no penalty of their own.";
         t.push_back(d);
     }
     {
@@ -513,9 +500,8 @@ std::vector<ParamDesc> build() {
         bounds(d, SamplingConfig::repeat_penalty_min, SamplingConfig::repeat_penalty_max);
         special(d, "1", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.repeat_penalty; });
-        d.details =
-            "llama.cpp's older penalty, which some model cards give instead of the presence penalty. It applies "
-            "at any Temperature, to every request that sends no penalty of its own; a request's own value wins.";
+        d.details = "llama.cpp's older penalty, which some model cards give instead of the presence penalty. It works "
+                    "at any Temperature, for requests that send no penalty of their own.";
         t.push_back(d);
     }
     {
@@ -527,42 +513,39 @@ std::vector<ParamDesc> build() {
         special(d, "0", "penalties off");
         bind_int(d, [](RunConfig & c) -> int & { return c.sampling.penalty_last_n; });
         d.details = std::to_string(SamplingConfig::penalty_last_n_default) +
-                    " is llama.cpp's default. A loop that repeats whole paragraphs is longer than that; the whole "
-                    "context catches it. A request that sends no window of its own uses this one.";
+                    " is llama.cpp's default. A loop of whole paragraphs needs the whole context, and requests that "
+                    "send no window use this one.";
         t.push_back(d);
     }
 
     // ── streaming ────────────────────────────────────────────────────────────────────
     {
-        ParamDesc d = row("moe-stream", "Expert streaming", G::Streaming, L::Basic,
-                          "Stream only the routed experts per token from flash. Off, the engine is plain "
-                          "llama.cpp on mmap: a baseline, not this engine.");
+        ParamDesc d = row(
+            "moe-stream", "Expert streaming", G::Streaming, L::Basic,
+            "Read only the experts each token needs from storage. Off runs plain llama.cpp on mmap, as a baseline.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--moe-stream", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.enabled; });
-        d.details = "On, only the experts each token needs are read from storage, and the recent ones stay in RAM. "
-                    "Turn it off only for a model that fits in RAM with room to spare.";
+        d.details = "On, only the experts each token needs are read from storage, and recent ones stay in RAM. Turn it "
+                    "off only for a model that fits in RAM with room to spare.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("device-cache-mb", "Device expert cache", G::Cache, L::Experimental,
-                          "Compute the streamed experts on the device the layers are on, from a cache "
-                          "of this many MiB in its memory. 0 is off. Needs the layers on that device and the experts "
-                          "kept on the host.");
+        ParamDesc d =
+            row("device-cache-mb", "Device expert cache", G::Cache, L::Experimental,
+                "Keep experts in a device's own memory, up to this many MiB, and compute them there. 0 is off.");
         d.value_hint = "N";
         at_least(d, 0, "MiB");
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_mb; });
-        d.details = "Experimental: keeps experts in a graphics card's memory and computes them there. Needs layers on "
-                    "that device; 0 is off.";
+        d.details = "Experimental. Needs the layers on that device and their experts kept on the host.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("device-cache-headroom-mb", "Device cache headroom", G::Cache, L::Experimental,
-                          "With a device expert cache: MiB its device keeps free beyond the buffers a context "
-                          "accounts for, for the memory the backend holds after a context is freed. Set by "
-                          "the hardware planner from what an earlier load measured.");
+        ParamDesc d =
+            row("device-cache-headroom-mb", "Device cache headroom", G::Cache, L::Experimental,
+                "MiB a device expert cache leaves free on its device for the backend's own use. Set by the plan.");
         d.value_hint = "N";
         at_least(d, 0, "MiB");
         special(d, "0", "nothing beyond the accounted buffers");
@@ -571,47 +554,40 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("expert-host-buffer", "Experts in a device's host memory", G::Cache, L::Experimental,
-                          "With a device expert cache over resident experts, keep a copy of the experts "
-                          "in this device's own host memory (its backend's), which it uploads from faster where it "
-                          "can lock it. Takes the experts' size in RAM again. Empty is off.");
+                          "Keep a copy of the experts in this device's host memory so cache misses upload faster. "
+                          "Takes their size in RAM again. Empty is off.");
         d.type = ParamType::Text;
         d.value_hint = "DEVICE";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.moe.expert_host_buffer; });
         t.push_back(d);
     }
     {
-        ParamDesc d = row("device-cache-cpu-share", "Device cache misses on the CPU", G::Cache, L::Experimental,
-                          "With a device expert cache, the share of its misses the CPU computes from the "
-                          "host's copy instead of uploading them to the device, once the cache is full. 0 uploads "
-                          "every miss; below 1 the cache keeps learning which experts are hot.");
+        ParamDesc d = row(
+            "device-cache-cpu-share", "Device cache misses on the CPU", G::Cache, L::Experimental,
+            "Share of a full device cache's misses the CPU computes instead of uploading them. 0 uploads every miss.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, 0.0, MoeStreamConfig::device_cache_cpu_share_max);
         special(d, "0", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.moe.device_cache_cpu_share; });
-        d.details = "Experimental: with a graphics card's expert cache, lets the processor compute part of the "
-                    "experts the card does not hold, instead of sending them over. 0 is off.";
+        d.details = "Experimental. Below 1 the cache keeps learning which experts are hot.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("device-cache-fill-lanes", "Device cache fill lanes", G::Cache, L::Experimental,
-                          "With a device expert cache in memory the host writes in place (unified "
-                          "memory), read its misses from the model file straight into the cache on this many "
-                          "lanes instead of copying them from the mapping. 0 copies.");
+                          "On shared memory, read device cache misses straight from the model file on this many lanes. "
+                          "0 copies them.");
         d.value_hint = "N";
         bounds(d, 0, MoeStreamConfig::io_threads_max, "lanes");
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_fill_lanes; });
-        d.details = "Experimental: on a machine whose graphics share the main memory, reads the experts the cache "
-                    "misses straight from the model file into it. 0 is off.";
+        d.details = "Experimental. For a machine whose graphics share the main memory.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("device-cache-fill-delay-us", "Device cache fill delay", G::Diagnostics, L::Debug,
-                          "debug: Every fill of the device expert cache started in the background (the "
-                          "read-ahead) fills its slot with ones and waits this many microseconds before it "
-                          "reads, so a lookup that reads a slot before its fill lands shows in the output. 0 is "
-                          "off; not for a real run.");
+                          "Tests only. Delays each background cache fill by this many microseconds to expose a read "
+                          "before it lands. 0 is off.");
         d.value_hint = "US";
         bounds(d, 0, MoeStreamConfig::device_cache_fill_delay_us_max, "us");
         special(d, "0", "off");
@@ -619,86 +595,74 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d =
-            row("device-cache-lend", "Device cache lent to prompts", G::Cache, L::Experimental,
-                "Keep the device expert cache in the compute buffer, past what the answer's "
-                "passes use, and lend it to a prompt's wide passes: the cache empties before each and refills "
-                "after. Needs a device cache and no misses on the CPU.");
+        ParamDesc d = row(
+            "device-cache-lend", "Device cache lent to prompts", G::Cache, L::Experimental,
+            "Lend the device expert cache's memory to long prompts. It empties before each prompt and refills after.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--device-cache-lend", "true"}, {"--no-device-cache-lend", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.device_cache_lend; });
-        d.details = "Experimental: the graphics card's expert cache and the room a long prompt needs share one "
-                    "piece of memory.";
+        d.details = "Experimental. Needs a device cache and no misses computed on the CPU.";
         t.push_back(d);
     }
     {
-        ParamDesc d =
-            row("device-cache-warm", "Device cache warmed at load", G::Cache, L::Experimental,
-                "Fill the device expert cache at load with the experts this model's own routing record "
-                "decoded most often, hottest first, so a short session does not upload them on first use. "
-                "Set by the hardware planner where the record says the cache's cold misses are first touches; "
-                "needs the record, which --auto reads.");
+        ParamDesc d = row("device-cache-warm", "Device cache warmed at load", G::Cache, L::Experimental,
+                          "Fill the device expert cache at load with the experts this model used most before. Needs "
+                          "the routing record.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--device-cache-warm", "true"}, {"--no-device-cache-warm", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.device_cache_warm; });
-        d.details = "Experimental: the graphics card's expert cache starts with what this model used most last "
-                    "time.";
+        d.details = "Experimental. The plan sets it where a short session would otherwise pay those first uploads.";
         t.push_back(d);
     }
     {
-        ParamDesc d =
-            row("device-cache-read-ahead", "Device cache read-ahead", G::Cache, L::Experimental,
-                "With a device expert cache, the experts per token of the next layer, "
-                "named by its router on this layer's input, that are brought into the cache while this "
-                "layer computes, for every batch the cache serves (a draft's verify batch too), where the host "
-                "writes the cache in place. 0 is off.");
+        ParamDesc d = row("device-cache-read-ahead", "Device cache read-ahead", G::Cache, L::Experimental,
+                          "With a device expert cache, fetch this many predicted experts per token for the next layer "
+                          "early. 0 is off.");
         d.value_hint = "N";
         bounds(d, 0, MoeStreamConfig::device_cache_read_ahead_max, "experts");
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_read_ahead; });
-        d.details = "Experimental: guesses the next layer's experts and fetches them early. 0 is off.";
+        d.details = "Experimental. Works only where the host writes the cache in place.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("io-threads", "Read lanes", G::Streaming, L::Advanced,
-                          "Parallel expert-read lanes, including the calling thread. 1 is the serial baseline.");
+                          "Parallel reads of experts from storage. 1 reads one at a time.");
         d.value_hint = "N";
         bounds(d, 1, MoeStreamConfig::io_threads_max, "lanes");
         typical(d, usual::io_threads_lo, usual::io_threads_hi);
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.io_threads; });
-        d.details = "Parallel expert reads from storage. The plan measures the storage and picks the fastest count.";
+        d.details = "The plan measures the storage and picks the fastest count.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("o-direct", "Direct I/O", G::Streaming, L::Advanced,
-                          "Bypass the page cache for expert reads (O_DIRECT / FILE_FLAG_NO_BUFFERING).");
+                          "Read experts past the system's file cache, so the same bytes are not held twice.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--no-odirect", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.o_direct; });
-        d.details = "Reads experts past the system's file cache, so the same bytes are not held twice. The plan checks "
-                    "it reads correctly on this storage.";
+        d.details = "The plan checks that it reads correctly on this storage.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("overlap", "Overlap I/O", G::Streaming, L::Advanced,
-                          "Overlap async expert reads with the FFN compute instead of blocking on them. "
-                          "Output is byte-identical. Needs the fork's expert-ready hook in this build.");
+        ParamDesc d = row(
+            "overlap", "Overlap I/O", G::Streaming, L::Advanced,
+            "Read the next experts while the current ones compute. Same answer. Needs this build's llama.cpp hook.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--overlap", "true"}, {"--no-overlap", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.overlap; });
-        d.details = "Reads the next experts while the current ones are computed. Same answer, often faster; the plan "
-                    "keeps it only where it measures faster, and turns it off where layers sit on a device without "
-                    "an expert cache there, since it keeps prompts on the cores.";
+        d.details = "Often faster. The plan keeps it only where it measures faster, and turns it off where a device "
+                    "holds layers without an expert cache.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("io-two-wave", "Start reads in two waves", G::Streaming, L::Experimental,
-                          "Publish a layer's first-projection reads before committing the rest, so the lanes "
-                          "start sooner. Needs overlap and the cache; pending the on-device A/B.");
+        ParamDesc d =
+            row("io-two-wave", "Start reads in two waves", G::Streaming, L::Experimental,
+                "Start a layer's first reads before the rest, so reading begins sooner. Needs overlap and the cache.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--io-two-wave", "true"}};
@@ -707,9 +671,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("trial-overlap", "Measure overlap", G::Streaming, L::Experimental,
-                          "Try the other overlap setting against this one on the first answer, in alternating "
-                          "decode windows, and keep it only if it decodes clearly faster. Changes no output; the "
-                          "plan sets it when the result is kept. Needs every layer on the host.");
+                          trial_help("Time the other overlap setting on the first answer and keep the faster. Needs "
+                                     "every layer on the host."));
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--trial-overlap", "true"}};
@@ -717,10 +680,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("trial-device-cache", "Measure the device tier", G::Cache, L::Experimental,
-                          "Time the decode of this load's side of the device tier, to be compared across loads: 1 "
-                          "with a device expert cache, 0 without one. -1 times neither. Changes no output; the plan "
-                          "sets it on a load that serves a side not yet measured on this machine.");
+        ParamDesc d =
+            row("trial-device-cache", "Measure the device tier", G::Cache, L::Experimental,
+                trial_help("Time decode with (1) or without (0) a device expert cache, to compare loads. -1 is off."));
         d.value_hint = "N";
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
@@ -728,12 +690,10 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("trial-shared-device", "Measure the shared-memory device", G::Memory, L::Experimental,
-                          "Time the decode of this load's side of where a model held in memory runs, on a machine "
-                          "whose device reads the host's own memory, to be compared across loads: 1 with every "
-                          "layer on the device (--gpu-layers and --device-split), 0 on the cores. -1 times neither. "
-                          "Changes no output; the plan sets it on a load that serves a side not yet measured on "
-                          "this machine.");
+        ParamDesc d =
+            row("trial-shared-device", "Measure the shared-memory device", G::Memory, L::Experimental,
+                trial_help(
+                    "On shared memory, time decode on the device (1) or the cores (0), to compare loads. -1 is off."));
         d.value_hint = "N";
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
@@ -741,13 +701,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("trial-spec", "Measure the draft", G::Speculation, L::Experimental,
-                          "Time the decode of this load's side of whether and with which draft the model drafts, "
-                          "where a verify's reads stay in memory (the model held whole, or a device expert cache "
-                          "that holds a verify), to be compared across loads: 1 with the model's own head "
-                          "(--mtp), 2 with a draft model (--drafter), 0 without a draft. -1 times none. Changes no "
-                          "output beyond what the draft itself does; the plan sets it on a load that serves a "
-                          "side not yet measured on this machine.");
+        ParamDesc d =
+            row("trial-spec", "Measure the draft", G::Speculation, L::Experimental,
+                trial_help("Time decode with the MTP head (1), a draft model (2) or no draft (0). -1 is off."));
         d.value_hint = "N";
         bounds(d, -1, KnobTrialConfig::spec_side_drafter, "side");
         special(d, "-1", "off");
@@ -755,11 +711,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("trial-expert-host-buffer", "Measure the experts' copy", G::Cache, L::Experimental,
-                          "Time the decode of this load's side of where the device expert cache's misses upload "
-                          "from, to be compared across loads: 1 with --expert-host-buffer, 0 without. -1 times "
-                          "neither. Changes no output; the plan sets it on a load that serves a side not yet "
-                          "measured on this machine.");
+        ParamDesc d =
+            row("trial-expert-host-buffer", "Measure the experts' copy", G::Cache, L::Experimental,
+                trial_help("Time decode with (1) or without (0) the experts' host copy, to compare loads. -1 is off."));
         d.value_hint = "N";
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
@@ -768,12 +722,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("trial-device-answer", "Check the device's answers", G::Memory, L::Experimental,
-                          "Before serving, compare this model's answers on the device its layers are on with the "
-                          "cores': a short fixed sequence decoded on both, and where the device does not pick the "
-                          "cores' next tokens the model is reopened on the cores. NAME is the device, the name the "
-                          "verdict is kept under for this model, machine and engine. Needs --gpu-layers above 0 and "
-                          "a model held in memory; the plan sets it on a load that moves a whole model onto a "
-                          "device whose answers for it were never compared here.");
+                          "Before serving, compare device NAME's tokens with the cores' and reopen on the cores if "
+                          "they differ. Set by the plan.");
         d.type = ParamType::Text;
         d.value_hint = "NAME";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.trial.answer_device; });
@@ -781,12 +731,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("trial-answer-mix", "Keep the faster side of the check", G::Memory, L::Experimental,
-                          "With --trial-device-answer: also time the two sides the check decodes, and serve from "
-                          "the one a request is shorter on, reopening on the cores where they are faster by the "
-                          "trial's margin. F is the prompt tokens a request brings per decoded token, which weighs "
-                          "a prompt-wide graph's time against a single token's. Below 0 nothing is weighed and a "
-                          "device whose answers match keeps the model. The plan sets it where no load has "
-                          "measured both sides on this machine.");
+                          "With the device check, time both sides and serve from the faster. F is prompt tokens per "
+                          "answer token. Set by the plan.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, -1.0, KnobTrialConfig::answer_prompt_per_token_max);
@@ -795,10 +741,10 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("trial-width", "Measure the graph width", G::Prefill, L::Experimental,
-                          "Time this load's side of the graph width, to be compared across loads: 1 the plan's own "
-                          "width, 0 the narrower --trial-width-narrow. Times the decode, and the prefill of prompts "
-                          "longer than the narrow width. -1 times neither. Changes no output; the plan sets it.");
+        ParamDesc d =
+            row("trial-width", "Measure the graph width", G::Prefill, L::Experimental,
+                trial_help(
+                    "Time decode and long prompts at the plan's width (1) or at --trial-width-narrow (0). -1 is off."));
         d.value_hint = "N";
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
@@ -807,10 +753,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("trial-width-narrow", "Narrow graph width compared", G::Prefill, L::Experimental,
-                          "The narrower graph width --trial-width compares with the plan's own, in tokens. Prompts "
-                          "longer than it are the ones whose prefill is timed. Set alone, it records the requests a "
-                          "load serves against it, timing nothing: the plan does so where it chose the width before "
-                          "any request was seen. 0 is none.");
+                          "The narrower width, in tokens, that --trial-width compares. Set alone, it only records "
+                          "requests. 0 is none. Set by the plan.");
         d.value_hint = "N";
         bounds(d, 0, RunConfig::tokens_max, "tokens");
         special(d, "0", "none");
@@ -819,25 +763,19 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("release-mmap", "Unmap the file after load", G::Streaming, L::Advanced,
-                          "Unmap the model file after load once nothing reads through it. On Windows a live "
-                          "mapping serialises the streamer's concurrent reads. Needs dense weights anon or "
-                          "pinned.");
+                          "Unmap the model file once nothing reads it after load. Needs dense weights anon or pinned.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--release-mmap", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.release_mmap; });
-        d.details = "Drops the model file's mapping after load; it speeds up reads on Windows. Needs dense weights "
-                    "copied or pinned.";
+        d.details = "Turn it on for Windows, where the open mapping slows parallel reads.";
         t.push_back(d);
     }
 
     // ── cache ────────────────────────────────────────────────────────────────────────
     {
         ParamDesc d = row("cache-mb", "Expert cache", G::Cache, L::Basic,
-                          "LRU expert cache budget in MiB, or auto to size it from the free RAM once at load. "
-                          "0 turns the cache off. A budget below " +
-                              std::to_string(MoeStreamConfig::cache_min_mb) +
-                              " MiB is smaller than one token's working set and thrashes.");
+                          "RAM that keeps experts once read, in MiB. auto sizes it from free RAM at load. 0 is off.");
         d.value_hint = "N|auto";
         d.accepts_auto = true;
         at_least(d, 0, "MiB");
@@ -863,13 +801,14 @@ std::vector<ParamDesc> build() {
             c.moe.cache_mb = (int) v;
             return true;
         };
-        d.details = "RAM that keeps experts once read: larger means fewer reads and faster tokens, up to the size of "
-                    "all the experts. It fills as experts are first used.";
+        d.details = "Larger means fewer reads and faster tokens, up to the size of all the experts. Below " +
+                    std::to_string(MoeStreamConfig::cache_min_mb) +
+                    " MiB it holds less than one token needs and only churns.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("cache-floor-mb", "Cache: RAM to leave", G::Cache, L::Advanced,
-                          "With the cache on auto: RAM to leave free for the rest of the system.");
+                          "With the cache on auto, the RAM in MiB to leave free for the rest of the system.");
         d.value_hint = "N";
         at_least(d, 0, "MiB");
         typical(d, usual::cache_floor_lo_mb, usual::cache_floor_hi_mb);
@@ -878,7 +817,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("cache-ceil-mb", "Cache: ceiling", G::Cache, L::Advanced,
-                          "Upper bound on a cache sized for you, by auto or by the plan (0 = no cap).");
+                          "Most MiB a cache sized by auto or by the plan may take. 0 is no cap.");
         d.value_hint = "N";
         at_least(d, 0, "MiB");
         special(d, "0", "no cap");
@@ -887,8 +826,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("routing-record", "Routing recorded for planning", G::Cache, L::Advanced,
-                          "Keep the experts this model routes for its first N tokens, so the next --auto plan "
-                          "sizes the cache on the hit rate this model really gets. Changes no output. 0 is off.");
+                          "Record which experts the first N tokens use, so the next --auto plan sizes the cache from "
+                          "them. 0 is off.");
         d.value_hint = "N";
         bounds(d, 0, MoeStreamConfig::routing_record_tokens_max, "tokens");
         special(d, "0", "off");
@@ -897,8 +836,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("record-unstreamed", "Record without streaming", G::Cache, L::Advanced,
-                          "Also record the routing of a run that does not stream, at one barrier per MoE layer "
-                          "per token until the record is full. --auto sets it where a choice waits on that record.");
+                          "Record the routing even when not streaming, at a small cost per token until the record is "
+                          "full. --auto sets it.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--record-unstreamed", "true"}};
@@ -909,11 +848,8 @@ std::vector<ParamDesc> build() {
     // ── memory ───────────────────────────────────────────────────────────────────────
     {
         ParamDesc d = row("dense-weights", "Dense weights", G::Memory, L::Advanced,
-                          "How the dense (non-expert) weights stay resident. mmap leaves them to the kernel; "
-                          "warm page-caches them at load (best when the model fits); anon reads them into "
-                          "our own buffers so a reclaim hits zram, not flash; pinned is anon in memory the "
-                          "kernel may not reclaim at all, where the platform has such a store (ahwb, its "
-                          "former name, is still accepted).");
+                          "How the non-expert weights stay in memory: mmap, warm (read ahead), anon (copied) or pinned "
+                          "(locked). ahwb still means pinned.");
         d.type = ParamType::Choice;
         d.value_hint = "mmap|warm|anon|pinned";
         d.switches = {{"--no-warm-dense", "mmap", true}, {"--dense-odirect", "anon", true}};
@@ -924,45 +860,41 @@ std::vector<ParamDesc> build() {
                         {M::Anonymous, {dense_weights_mode_name(M::Anonymous), "copied into memory"}},
                         {M::Pinned, {dense_weights_mode_name(M::Pinned), "pinned in memory"}}},
                        {{"ahwb", M::Pinned}});
-        d.details = "How the parts every token uses stay in memory. Copied or pinned keeps them from being re-read "
-                    "from storage under memory pressure; pinned memory is taken from other apps.";
+        d.details = "Warm suits a model that fits in RAM. Copied or pinned avoids re-reading from storage under memory "
+                    "pressure, and pinned memory is taken from other apps.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("ubatch", "Batch width", G::Memory, L::Advanced,
-                          "Widest graph computed at once (0 = as wide as the context, up to " +
+                          "Most tokens computed in one pass. 0 is the context size, up to " +
                               std::to_string(RunConfig::ubatch_auto_max) +
-                              "; with --auto the plan chooses it from this machine's memory). Compute buffers are "
-                              "reserved for it, so a smaller value hands RAM back to the expert cache at the cost "
-                              "of prefill speed; decode is unaffected.");
+                              ". Smaller gives RAM to the expert cache but reads prompts slower.");
         d.value_hint = "N";
         bounds(d, 0, RunConfig::tokens_max, "tokens");
         typical(d, usual::ubatch_lo, usual::ubatch_hi);
         special(d, "0", "as wide as the context, up to " + std::to_string(RunConfig::ubatch_auto_max));
         bind_int(d, [](RunConfig & c) -> int & { return c.n_ubatch; });
-        d.details = "Wider computes a long prompt faster but reserves memory taken from the expert cache. It does not "
-                    "change how fast the answer is written.";
+        d.details = "Wider reads long prompts faster but takes memory from the expert cache, and --auto picks it from "
+                    "this machine's memory. It does not change how fast the answer is written.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("ctx-checkpoints", "Context checkpoints", G::Memory, L::Advanced,
-                          "Copies of the context state that cannot be cut anywhere (a recurrent state, a "
-                          "sliding window), kept as llama.cpp's server keeps them. A follow-up whose prompt "
-                          "differs from the cached one inside that state restarts from the newest copy "
-                          "before the difference instead of from the beginning. Each takes memory; a model "
-                          "whose context cuts anywhere keeps none. 0 = off.");
+                          "Saved copies of the model's state, so an edited follow-up restarts near the edit instead of "
+                          "from the start. 0 is off.");
         d.value_hint = "N";
         bounds(d, 0, RunConfig::ctx_checkpoints_max, "checkpoints");
         typical(d, usual::ctx_checkpoints_lo, usual::ctx_checkpoints_hi);
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.ctx_checkpoints; });
+        d.details = "Only for models whose state cannot be cut anywhere, such as recurrent or sliding-window ones. "
+                    "Each copy takes memory.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("checkpoint-min-step", "Checkpoint spacing", G::Memory, L::Debug,
-                          "Least distance between two context checkpoints at the start of user messages, or "
-                          "inside a prompt whose template names no messages. The last user message and the "
-                          "end of every prompt get one regardless. 0 = no minimum.");
+                          "Fewest tokens between two context checkpoints. The last user message and every prompt's end "
+                          "always get one. 0 is no minimum.");
         d.value_hint = "N";
         bounds(d, 0, RunConfig::tokens_max, "tokens");
         typical(d, usual::checkpoint_step_lo, usual::checkpoint_step_hi);
@@ -972,8 +904,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("row-stream", "Row-stream tables", G::Memory, L::Advanced,
-                          "Serve dense tables the graph only gathers rows from (a token embedding) from "
-                          "flash instead of RAM. Which tables qualify comes from the graph, not a name list.");
+                          "Read lookup tables such as the token embedding from flash instead of RAM.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--row-stream", "true"}};
@@ -982,7 +913,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("row-stream-mb", "Row-stream window", G::Memory, L::Advanced,
-                          "Resident window for row-streamed tables.");
+                          "RAM in MiB kept for tables read from flash.");
         d.value_hint = "N";
         at_least(d, 0, "MiB");
         typical(d, usual::row_stream_lo_mb, usual::row_stream_hi_mb);
@@ -991,23 +922,21 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("gpu-layers", "Layers on a device", G::Memory, L::Advanced,
-                          "Layers stored on a compute device, counted from the top as llama.cpp fills them: "
-                          "their experts are resident there, not streamed. 0 keeps everything on the host. The "
-                          "hardware planner sets it from llama.cpp's own capacity fitter.");
+                          "Layers held on a compute device such as a graphics card, counted from the top. 0 keeps them "
+                          "all on the host.");
         d.form = true;
         d.value_hint = "N";
         bounds(d, 0, RunConfig::n_gpu_layers_max, "layers");
         special(d, "0", "all on the host");
         bind_int(d, [](RunConfig & c) -> int & { return c.n_gpu_layers; });
-        d.details = "Layers held and computed on a device with its own memory, such as a graphics card: much faster "
-                    "than streaming. The plan fills the device as far as it fits.";
+        d.details = "Much faster than streaming, since their experts stay on the device. The plan fills the device as "
+                    "far as it fits.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("dense-mapped", "Tables left mapped", G::Memory, L::Debug,
-                          "Dense tensors left memory-mapped whatever --dense-weights says, by name, separated by "
-                          "';': the tables the graph only gathers rows from, which the hardware planner priced as "
-                          "not worth a resident copy. Set by the planner; empty leaves the dense set whole.");
+        ParamDesc d = row(
+            "dense-mapped", "Tables left mapped", G::Memory, L::Debug,
+            "Dense tables left mapped from the file instead of copied, by name, separated by ';'. Set by the plan.");
         d.type = ParamType::Text;
         d.value_hint = "NAMES";
         d.get = [](const RunConfig & c) {
@@ -1026,15 +955,13 @@ std::vector<ParamDesc> build() {
             }
             return true;
         };
-        d.details = "Tables read only a few rows per token stay mapped from the file instead of copied, which saves "
-                    "gigabytes. Set by the plan.";
+        d.details = "Tables read only a few rows per token stay mapped, which saves gigabytes.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("tensor-overrides", "Tensor placement", G::Memory, L::Debug,
-                          "The per-tensor placement llama.cpp's capacity fitter wrote: regex patterns over tensor "
-                          "names, separated by ';', each kept on the host. Set by the hardware planner; empty "
-                          "leaves every tensor where the layer count puts it.");
+        ParamDesc d = row(
+            "tensor-overrides", "Tensor placement", G::Memory, L::Debug,
+            "Tensors kept on the host, as regex patterns separated by ';'. Set by the plan. Empty keeps none back.");
         d.type = ParamType::Text;
         d.value_hint = "PATTERNS";
         // One string for a list: ';' does not occur in the fitter's patterns, which are plain regexes.
@@ -1058,9 +985,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("device-split", "Layers per device", G::Memory, L::Debug,
-                          "How many of the layers on devices each device takes, as NAME:LAYERS pairs separated by "
-                          "',', in the order llama.cpp's capacity fitter listed the devices. Set by the hardware "
-                          "planner; empty leaves the split to llama.cpp, which divides by free memory.");
+                          "Layers each device takes, as NAME:LAYERS pairs separated by ','. Set by the plan. Empty "
+                          "splits by free memory.");
         d.type = ParamType::Text;
         d.value_hint = "NAME:N,...";
         d.get = [](const RunConfig & c) {
@@ -1092,9 +1018,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("device-list", "Device backends", G::Devices, L::Advanced,
-                          "The devices llama.cpp may use, by name, separated by ','. Where two backends drive "
-                          "one card (CUDA and Vulkan, HIP and Vulkan), --auto lists the one it measured faster; "
-                          "empty leaves the choice to llama.cpp, which keeps the first registered.");
+                          "Devices llama.cpp may use, by name, separated by ','. Where two backends drive one card, "
+                          "--auto lists the faster.");
         d.type = ParamType::Text;
         d.value_hint = "NAMES";
         d.get = [](const RunConfig & c) {
@@ -1116,13 +1041,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("devices", "Writing the answer", G::Devices, L::Advanced,
-                          "Which devices write the answer beside the CPU: auto, all, cpu, or devices by name "
-                          "separated by ','. auto gives llama.cpp every device when a layer is placed on one and "
-                          "the CPU alone otherwise: a device left registered but unused still takes graph nodes, "
-                          "each one a boundary crossing (with streaming and nothing placed, none: the experts' "
-                          "ops stay on the CPU). Names are all, on those devices only (--device-list). Reading "
-                          "the prompt is set separately (--prefill-device).");
+        ParamDesc d =
+            row("devices", "Writing the answer", G::Devices, L::Advanced,
+                "Devices that write the answer beside the CPU: auto, all, cpu, or device names separated by ','.");
         d.form = true;
         d.type = ParamType::Choice;
         d.value_hint = "auto|all|cpu|NAMES";
@@ -1168,20 +1089,16 @@ std::vector<ParamDesc> build() {
             c.device_list = std::move(names);
             return true;
         };
-        d.details = "Automatic uses a device only when the plan places part of the model on it. The processor "
-                    "alone leaves every other device idle; naming devices keeps the model to those.";
+        d.details = "Automatic uses a device only when the plan places part of the model on it. Processor only leaves "
+                    "other devices idle, and names keep the model to those devices.";
         t.push_back(d);
     }
 
     // ── prefill device ───────────────────────────────────────────────────────────────
     {
         ParamDesc d = row("prefill-device", "Reading your message", G::Devices, L::Advanced,
-                          "Run wide prefill graphs on this ggml device (e.g. HTP0, MTL0) while decode stays on "
-                          "the CPU. With streaming the experts reach it through a two-layer arena. Not with "
-                          "row streaming; with speculation, a verify narrower than --prefill-min-tokens. "
-                          "Empty or cpu is no prefill device, and under --auto keeps the planner from arming one: "
-                          "the prompt then runs where the answer does - on a machine whose cards hold layers "
-                          "they read it, otherwise the processor does.");
+                          "Device that reads long prompts, such as HTP0 or MTL0, while the CPU writes the answer. "
+                          "Empty or cpu is none.");
         d.form = true;
         d.type = ParamType::Text;
         d.value_hint = "D|cpu";
@@ -1196,17 +1113,14 @@ std::vector<ParamDesc> build() {
             c.prefill.device = lower == "cpu" ? std::string() : s;
             return true;
         };
-        d.details = "An NPU or GPU that reads long prompts faster than the processor, while the answer is still "
-                    "written on the processor. It holds some memory of its own while it works, which the "
-                    "plan weighs; Automatic arms it only where it measured faster and giving the same results. "
-                    "Same as writing the answer gives the prompt no device of its own: where cards hold part of "
-                    "the model they read it, otherwise the processor does.";
+        d.details = "An NPU or GPU can read long prompts much faster than the processor. Automatic arms one only where "
+                    "it measured faster with the same results, and cpu stops the plan from arming one.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("prefill-best-effort", "Prefill device is optional", G::Prefill, L::Experimental,
-                          "If the prefill device cannot be set up, run the prefill on the CPU instead of failing "
-                          "the load. --auto sets it when it chose the device itself.");
+                          "If the prefill device fails to start, read the prompt on the CPU instead of failing the "
+                          "load. --auto sets it.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--prefill-best-effort", "true"}};
@@ -1215,9 +1129,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("prefill-verify", "Confirm the prefill device", G::Prefill, L::Experimental,
-                          "Before keeping a prefill device, prefill a short fixed text on the CPU and on the "
-                          "device and keep the device only if it picks the same next token in nearly every "
-                          "position. Costs three short prefills at load.");
+                          "Before using a prefill device, check it picks the CPU's tokens on a short text. Costs three "
+                          "short prefills at load.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--prefill-verify", "true"}, {"--no-prefill-verify", "false"}};
@@ -1225,8 +1138,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("prefill-min-tokens", "Prefill device width", G::Prefill, L::Experimental,
-                          "Narrowest prefill piece sent to the prefill device; a shorter tail runs on the CPU.");
+        ParamDesc d =
+            row("prefill-min-tokens", "Prefill device width", G::Prefill, L::Experimental,
+                "Shortest prompt piece, in tokens, sent to the prefill device. A shorter tail runs on the CPU.");
         d.value_hint = "N";
         at_least(d, PrefillDeviceConfig::min_tokens_floor, "tokens");
         typical(d, PrefillDeviceConfig::min_tokens_floor, usual::prefill_min_tokens_hi);
@@ -1235,8 +1149,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("prefill-slots", "Prefill expert slots", G::Prefill, L::Experimental,
-                          "Layers of streamed experts the prefill device holds at once. 2 reads a layer while the "
-                          "previous one computes; 1 waits for each layer and needs a layer less of memory.");
+                          "Layers of experts the prefill device holds at once. 2 reads ahead while it computes. 1 "
+                          "saves a layer of memory.");
         d.value_hint = "N";
         bounds(d, PrefillDeviceConfig::slots_min, PrefillDeviceConfig::slots_max, "layers");
         bind_int(d, [](RunConfig & c) -> int & { return c.prefill.slots; });
@@ -1244,9 +1158,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("prefill-slots-on-demand", "Prefill slots share the cache", G::Prefill, L::Experimental,
-                          "Hold the prefill device's expert slots only during a prefill and give their memory to "
-                          "the expert cache the rest of the time. The cache keeps its full budget for decode; "
-                          "each prefill evicts what the slots need and sets them up again.");
+                          "Hold the prefill device's expert slots only while a prompt is read, and give their memory "
+                          "to the expert cache otherwise.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--prefill-slots-on-demand", "true"}};
@@ -1255,8 +1168,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("prefill-loaders", "Prefill loaders", G::Prefill, L::Experimental,
-                          "Threads that fill the prefill device's layer slots from flash, with streaming. "
-                          "Decode read lanes stay on the read-lane setting.");
+                          "Threads that load experts from flash for the prefill device. The answer uses Read lanes.");
         d.value_hint = "N";
         bounds(d, 1, PrefillDeviceConfig::load_threads_max, "threads");
         typical(d, usual::prefill_loaders_lo, usual::prefill_loaders_hi);
@@ -1264,10 +1176,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("prefill-routed", "Routed prefill reads", G::Prefill, L::Experimental,
-                          "With a prefill device and streaming: read only the experts each graph routes to "
-                          "(predicted from the previous graph and completed at each routing node) instead of "
-                          "every expert of every layer. Output is identical either way.");
+        ParamDesc d =
+            row("prefill-routed", "Routed prefill reads", G::Prefill, L::Experimental,
+                "With a prefill device, read only the experts each pass uses instead of all of them. Same output.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--prefill-routed", "true"}, {"--no-prefill-routed", "false"}};
@@ -1276,9 +1187,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("prefill-from-cache", "Prefill reads the cache", G::Prefill, L::Advanced,
-                          "With a prefill device and streaming: copy the experts the expert cache already "
-                          "holds from RAM instead of reading them from flash again. Output is identical "
-                          "either way.");
+                          "With a prefill device, copy experts the cache already holds from RAM instead of reading "
+                          "flash again. Same output.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--prefill-from-cache", "true"}, {"--no-prefill-from-cache", "false"}};
@@ -1286,9 +1196,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("prefill-routed-full", "Read a busy layer whole", G::Prefill, L::Experimental,
-                          "A layer routing more than this fraction of its experts gets the next layer read "
-                          "whole. In (0, 1].");
+        ParamDesc d =
+            row("prefill-routed-full", "Read a busy layer whole", G::Prefill, L::Experimental,
+                "Read the next layer whole once a layer uses more than this share of its experts, from 0 to 1.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, PrefillDeviceConfig::routed_full_frac_min, PrefillDeviceConfig::routed_full_frac_max);
@@ -1299,9 +1209,9 @@ std::vector<ParamDesc> build() {
 
     // ── decide ───────────────────────────────────────────────────────────────────────
     {
-        ParamDesc d = row("decide", "Decide requests", G::Generation, L::Advanced,
-                          "With --session: accept decide requests (pick one of a list of choices from a single "
-                          "prefill, no decode).");
+        ParamDesc d =
+            row("decide", "Decide requests", G::Generation, L::Advanced,
+                "With --session, accept decide requests, which pick one of several choices from a single prompt pass.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--decide", "true"}};
@@ -1309,9 +1219,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("decide-prefix-cache", "Decide prefix cache", G::Generation, L::Advanced,
-                          "With decide: keep the model state after a request's prefix and restore it when the "
-                          "next prefix extends it. auto turns it on where prefill cost scales with tokens.");
+        ParamDesc d = row(
+            "decide-prefix-cache", "Decide prefix cache", G::Generation, L::Advanced,
+            "With decide, reuse the state of a shared prompt start. auto turns it on where long prompts cost more.");
         d.type = ParamType::Choice;
         d.value_hint = "auto|on|off";
         bind_choice<PrefixCacheMode>(d, [](RunConfig & c) -> PrefixCacheMode & { return c.decide.prefix_cache; },
@@ -1322,8 +1232,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("decide-probe", "Decide probe", G::Diagnostics, L::Experimental,
-                          "With decide: append per decision the experts each layer routed and the answer read "
-                          "at every layer's exit (JSONL).");
+                          "With decide, append each decision's routing and per-layer answers to this JSONL file.");
         d.type = ParamType::Path;
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.decide.probe_path; });
@@ -1332,9 +1241,9 @@ std::vector<ParamDesc> build() {
 
     // ── prefetch ─────────────────────────────────────────────────────────────────────
     {
-        ParamDesc d = row("prefetch", "Temporal prefetch", G::Prefetch, L::Advanced,
-                          "Speculatively read the experts the previous token routed at the next K layers. "
-                          "Needs the cache. 0 is off.");
+        ParamDesc d =
+            row("prefetch", "Temporal prefetch", G::Prefetch, L::Advanced,
+                "Read ahead, for the next K layers, the experts the previous token used. Needs the cache. 0 is off.");
         d.value_hint = "K";
         bounds(d, 0, MoeStreamConfig::prefetch_layers_max, "layers");
         typical(d, usual::prefetch_lo, usual::prefetch_hi);
@@ -1344,8 +1253,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("predict-prefetch", "Predictive prefetch", G::Prefetch, L::Experimental,
-                          "Read the experts the next layer's gate predicts on this layer's input, and protect "
-                          "predicted residents from eviction. Needs the cache; excludes temporal prefetch.");
+                          "Read the experts the next layer is predicted to use, and keep them from eviction. Needs the "
+                          "cache. Not with Temporal prefetch.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--predict-prefetch", "true"}};
@@ -1353,8 +1262,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("predict-spec-max", "Predicted misses read", G::Prefetch, L::Experimental,
-                          "Predicted misses per layer the predictive prefetch may read (0 = retention only).");
+        ParamDesc d =
+            row("predict-spec-max", "Predicted misses read", G::Prefetch, L::Experimental,
+                "Most predicted experts per layer read ahead. 0 only protects predicted experts already cached.");
         d.value_hint = "N";
         bounds(d, 0, MoeStreamConfig::predict_spec_max_limit, "reads");
         typical(d, usual::predict_spec_lo, usual::predict_spec_hi);
@@ -1366,11 +1276,8 @@ std::vector<ParamDesc> build() {
     // ── speculation ──────────────────────────────────────────────────────────────────
     {
         ParamDesc d = row("spec", "Speculative drafts", G::Speculation, L::Advanced,
-                          "Draft a continuation, then verify it in one wider decode. mtp uses the model's own "
-                          "prediction head (needs the nextn block); ngram looks the recent tokens up in the "
-                          "prompt and the answer; drafter uses a draft model trained for this one, from "
-                          "--drafter-file. A draft is kept only where it is the token that would have been "
-                          "chosen anyway, greedy or sampled.");
+                          "Guess tokens ahead and verify them in one pass. mtp uses the model's own head, ngram the "
+                          "text so far, drafter a draft model.");
         d.form = true;
         d.type = ParamType::Choice;
         d.flag.clear();
@@ -1382,12 +1289,12 @@ std::vector<ParamDesc> build() {
                                   {DraftSource::mtp, {"mtp", "MTP head"}},
                                   {DraftSource::ngram, {"ngram", "n-gram lookup"}},
                                   {DraftSource::drafter, {"drafter", "Draft model"}}});
-        d.details = "Guesses a few tokens ahead and checks them in one pass; the answer does not change. Gains "
-                    "depend on the model, and shrink as the Temperature rises.";
+        d.details = "A guess is kept only where it is the token the model would pick, so the answer is the same. Gains "
+                    "depend on the model and shrink as Temperature rises.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("draft", "Draft width", G::Speculation, L::Advanced, "Tokens drafted per verify batch.");
+        ParamDesc d = row("draft", "Draft width", G::Speculation, L::Advanced, "Tokens drafted before each verify.");
         d.value_hint = "N";
         bounds(d, 1, SpecConfig::draft_max_limit, "tokens");
         typical(d, usual::draft_lo, usual::draft_hi);
@@ -1396,10 +1303,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("mtp-head", "MTP head file", G::Speculation, L::Advanced,
-                          "MTP only: a GGUF holding the model's MTP head on its own (llama.cpp's converter "
-                          "writes one with --mtp), for a model file that ships without it. Empty uses the "
-                          "head inside the model. With --auto and no --mtp, the plan weighs drafting with "
-                          "it and arms it only where it decodes faster.");
+                          "A separate GGUF with the model's MTP head, for a model file without one. Empty uses the "
+                          "head inside the model.");
         d.type = ParamType::Text;
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.mtp_head; });
@@ -1407,8 +1312,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("mtp-head-on-devices", "MTP head on devices", G::Speculation, L::Advanced,
-                          "MTP with a head file: load the head on the devices instead of the host. Set by the "
-                          "hardware planner as it places a draft model (drafter-on-devices).");
+                          "Load the MTP head file on the devices instead of the host. Set by the plan.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--mtp-head-on-devices", "true"}, {"--no-mtp-head-on-devices", "false"}};
@@ -1417,20 +1321,17 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("drafter-file", "Draft model file", G::Speculation, L::Advanced,
-                          "Drafter only: a GGUF holding a draft model trained for this model (a DFlash or "
-                          "DSpark drafter, or any kind llama.cpp's speculative driver reads). The file's "
-                          "header says which kind it is.");
+                          "A GGUF draft model trained for this model, such as a DFlash or DSpark drafter. Its header "
+                          "names the kind.");
         d.type = ParamType::Text;
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.drafter_file; });
         t.push_back(d);
     }
     {
-        ParamDesc d = row("drafter-on-devices", "Draft model on devices", G::Speculation, L::Advanced,
-                          "Drafter only: load the draft model on the devices instead of the host. Set by the "
-                          "hardware planner on whatever side serves: on the device that computes dense weights "
-                          "fastest, in room beside the plan, or room the expert cache or the fitter's layers "
-                          "give where the draft's faster pass is worth more.");
+        ParamDesc d =
+            row("drafter-on-devices", "Draft model on devices", G::Speculation, L::Advanced,
+                "Load the draft model on the devices instead of the host. Set by the plan where that is faster.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--drafter-on-devices", "true"}, {"--no-drafter-on-devices", "false"}};
@@ -1439,18 +1340,17 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("draft-device", "Draft device", G::Devices, L::Advanced,
-                          "MTP head file or drafter on the devices: the one device that computes it, by its "
-                          "backend name. Empty spreads it over the model's devices. Set by the hardware planner "
-                          "to the device that computes dense weights fastest where there are several.");
+                          "The one device that computes the MTP head file or draft model. Empty spreads it over the "
+                          "model's devices. Set by the plan.");
         d.type = ParamType::Text;
         d.value_hint = "DEVICE";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.draft_device; });
         t.push_back(d);
     }
     {
-        ParamDesc d = row("mtp-p-min", "Draft confidence floor", G::Speculation, L::Advanced,
-                          "MTP and drafter: stop drafting when the best candidate falls below this "
-                          "probability (0 = always draft the full width).");
+        ParamDesc d =
+            row("mtp-p-min", "Draft confidence floor", G::Speculation, L::Advanced,
+                "Stop drafting when the best guess's probability falls below this. 0 always drafts the full width.");
         d.type = ParamType::Float;
         d.value_hint = "F";
         bounds(d, 0.0, SpecConfig::draft_p_min_max);
@@ -1460,7 +1360,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("ngram-min-match", "N-gram min match", G::Speculation, L::Advanced,
-                          "N-gram only: shortest run of matching tokens allowed to draft.");
+                          "For ngram drafts, the fewest matching tokens needed to draft.");
         d.value_hint = "N";
         bounds(d, 1, SpecConfig::ngram_match_limit, "tokens");
         typical(d, usual::ngram_min_lo, usual::ngram_min_hi);
@@ -1469,7 +1369,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("ngram-max-match", "N-gram max match", G::Speculation, L::Advanced,
-                          "N-gram only: longest suffix considered when looking for a match.");
+                          "For ngram drafts, the longest run of recent tokens looked up.");
         d.value_hint = "N";
         bounds(d, 1, SpecConfig::ngram_match_limit, "tokens");
         typical(d, usual::ngram_max_lo, usual::ngram_max_hi);
@@ -1495,37 +1395,31 @@ std::vector<ParamDesc> build() {
             t.push_back(d);
         };
         kv_row("cache-type-k", "-ctk", "Key cache type",
-               "Element type of the attention keys kept for the context, as llama.cpp's flag of the same name. "
-               "q8_0, the default, halves the memory a long context takes against llama.cpp's f16, and q4_0 "
-               "quarters it, at a cost in quality that grows as the bits shrink. That memory goes to the "
-               "expert cache. f16 is lossless.",
-               "q8_0 halves the memory of f16 with very little quality loss; q4_0 saves more and can show in long "
-               "chats. The memory saved goes to the expert cache.",
+               "Type of the stored attention keys, as in llama.cpp. q8_0, the default, takes half of f16's memory. "
+               "f16 is lossless.",
+               "q4_0 saves more memory but can show in long chats. The memory saved goes to the expert cache.",
                [](RunConfig & c) -> KvCacheType & { return c.cache_type_k; });
-        kv_row(
-            "cache-type-v", "-ctv", "Value cache type",
-            "Element type of the attention values kept for the context, as llama.cpp's flag of the same name. "
-            "A quantized type needs flash attention, which llama.cpp uses where the backend has it; "
-            "where it has not, the run falls back to f16.",
-            "As Key cache type, for the values. A quantized type needs flash attention; without it the run uses f16.",
-            [](RunConfig & c) -> KvCacheType & { return c.cache_type_v; });
+        kv_row("cache-type-v", "-ctv", "Value cache type",
+               "Type of the stored attention values, as in llama.cpp. A quantized type needs flash attention, "
+               "else f16 is used.",
+               "The same trade as Key cache type, for the values.",
+               [](RunConfig & c) -> KvCacheType & { return c.cache_type_v; });
     }
     {
-        ParamDesc d = row("n-expert-used", "Active experts", G::Lossy, L::Advanced,
-                          "Override the experts routed per token (top-k). Lower is faster but changes the "
-                          "output. 0 = the model's own value.");
+        ParamDesc d =
+            row("n-expert-used", "Active experts", G::Lossy, L::Advanced,
+                "Experts used per token. Fewer is faster but changes the answers. 0 keeps the model's own number.");
         d.value_hint = "N";
         d.lossy = true;
         bounds(d, 0, RunConfig::n_expert_used_max, "experts");
         special(d, "0", "the model's own");
         bind_int(d, [](RunConfig & c) -> int & { return c.n_expert_used; });
-        d.details = "Fewer experts per token is faster but worsens the answers. 0 keeps the model's own number.";
+        d.details = "Fewer experts make the answers worse. Keep 0 unless speed matters more than quality.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("drop-cold-experts", "Drop cold experts", G::Lossy, L::Advanced,
-                          "Skip a routed expert that is a cache miss and carries less than F x (1/top-k) of "
-                          "the routing's weight. Cache-dependent: changes the output, not reproducibly. "
+                          "Skip an uncached expert whose weight is below F times its fair share. Changes the answers. "
                           "Needs the cache. 0 is off.");
         d.type = ParamType::Float;
         d.value_hint = "F";
@@ -1533,13 +1427,12 @@ std::vector<ParamDesc> build() {
         bounds(d, 0.0, MoeStreamConfig::drop_cold_frac_max);
         special(d, "0", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.moe.drop_cold_frac; });
-        d.details = "Skips a little-used expert that is not in RAM instead of waiting for storage: faster on a slow "
-                    "drive, but the answers change and a rerun may differ. 0 keeps every expert.";
+        d.details = "Faster on a slow drive, but the answers change and a rerun may differ. 0 keeps every expert.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("drop-renorm", "Renormalise after drop", G::Lossy, L::Debug,
-                          "Rescale the surviving weights after a drop so the routing keeps its mass.");
+                          "After dropping experts, rescale the rest so their weights still add up.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--drop-no-renorm", "false"}};
@@ -1547,8 +1440,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("drop-in-prefill", "Drop in prefill", G::Lossy, L::Debug,
-                          "Drop during prefill too. Off by default: the cold cache makes it expensive.");
+        ParamDesc d =
+            row("drop-in-prefill", "Drop in prefill", G::Lossy, L::Debug,
+                "Drop experts while reading the prompt too. Off by default, since the cold cache makes it costly.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--drop-in-prefill", "true"}};
@@ -1557,9 +1451,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("expert-substitute", "Expert substitution", G::Lossy, L::Experimental,
-                          "Before committing a decode routing, raise every resident expert's score by L x the "
-                          "token's score range and re-rank: near-ties resolve toward RAM. Needs the cache. "
-                          "0 is off.");
+                          "Nudge routing toward experts already in RAM by L times the score range. Changes the "
+                          "answers. Needs the cache. 0 is off.");
         d.type = ParamType::Float;
         d.value_hint = "L";
         d.lossy = true;
@@ -1570,9 +1463,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("route-ahead", "Route experts early", G::Lossy, L::Experimental,
-                          "Commit decode routing to the prediction made N layers earlier in the same forward "
-                          "pass, so a prefetch can never miss. Changes the output. Excludes the prefetchers "
-                          "and speculation. 0 is off.");
+                          "Use routing predicted N layers early, so reads never miss. Changes the answers. Not with "
+                          "prefetch or drafts. 0 is off.");
         d.value_hint = "N";
         d.lossy = true;
         bounds(d, 0, MoeStreamConfig::route_ahead_max, "layers");
@@ -1583,9 +1475,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("gate-mirror", "Route-ahead int8 gates", G::Lossy, L::Experimental,
-                          "With route-ahead: score the prediction against an int8 copy of the router gates "
-                          "(a quarter of the bytes) instead of their own weights. auto times both on this "
-                          "machine at load and keeps the faster.");
+                          "With route-ahead, predict with int8 copies of the router weights. auto times both at load "
+                          "and keeps the faster.");
         d.type = ParamType::Choice;
         d.value_hint = "auto|on|off";
         bind_choice<GateMirror>(d, [](RunConfig & c) -> GateMirror & { return c.moe.gate_mirror; },
@@ -1597,9 +1488,9 @@ std::vector<ParamDesc> build() {
 
     // ── diagnostics ──────────────────────────────────────────────────────────────────
     {
-        ParamDesc d = row("predict-log", "Prediction probe", G::Diagnostics, L::Debug,
-                          "Measure how much of each layer's routing could be known a layer early. Changes "
-                          "nothing that is read, but costs a GEMV per layer: not a benchmark run.");
+        ParamDesc d =
+            row("predict-log", "Prediction probe", G::Diagnostics, L::Debug,
+                "Measure how much routing could be known a layer early. It costs time, so it is not for benchmarks.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--predict-log", "true"}};
@@ -1608,8 +1499,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("llama-debug", "llama.cpp debug log", G::Diagnostics, L::Debug,
-                          "Let llama.cpp's own DEBUG log lines through to stderr. Off, they are dropped: about "
-                          "1200 lines per model load. For debugging llama.cpp, not the engine.");
+                          "Show llama.cpp's own debug log lines, about 1200 per load. For debugging llama.cpp.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--llama-debug", "true"}};
@@ -1618,7 +1508,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("load-all", "Load all experts", G::Diagnostics, L::Debug,
-                          "Read ALL experts each token: the full-sweep A/B baseline.");
+                          "Read every expert for each token, as a baseline for comparisons.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--load-all", "true"}};
@@ -1627,33 +1517,29 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("cache-pin", "Pin the cache", G::Cache, L::Advanced,
-                          "Keep cached experts in RAM where the platform allows it, so the kernel cannot swap "
-                          "or compress them. Pinned memory is taken from everything else on the machine.");
+                          "Lock cached experts in RAM so the system cannot swap or compress them.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--no-cache-pin", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.cache_pin; });
-        d.details = "Locks the expert cache in RAM so the system cannot swap it. Faster under memory pressure, but the "
-                    "locked memory is taken from other apps.";
+        d.details = "Faster under memory pressure, but the locked memory is taken from other apps.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("cache-discard", "Drop, never swap", G::Cache, L::Advanced,
-                          "Let the system drop cached experts under memory pressure instead of swapping them "
-                          "or anything else to the drive. A dropped expert is read again from the model file.");
+                          "Let the system drop cached experts under memory pressure instead of swapping. A dropped "
+                          "expert is read again from the file.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--no-cache-discard", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.cache_discard; });
-        d.details = "Experts not used in the last token are handed to the system, which takes them back first "
-                    "when memory runs short: no swap writes, which wear flash, and no other app pushed out by a "
-                    "locked cache. Replaces pinning where the platform supports it.";
+        d.details = "Avoids swap writes, which wear flash, and frees memory for other apps under pressure. It replaces "
+                    "pinning where the platform supports it.";
         t.push_back(d);
     }
     {
         ParamDesc d = row("cache-discard-drop", "Drop at once", G::Diagnostics, L::Debug,
-                          "Drop an offered expert just before a lookup takes it back, as if pressure took it, "
-                          "so each such lookup pays the re-read. For the byte-identity gate.");
+                          "Tests only. Drops an offered expert just before it is reused, so the re-read is exercised.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--cache-discard-drop", "true"}};
@@ -1662,9 +1548,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("cache-brake", "Brake under pressure", G::Cache, L::Advanced,
-                          "Halve the expert cache when the system starts taking it back mid-run: a stalled "
-                          "token, confirmed by cache pages no longer in RAM. It only shrinks, never under "
-                          "one token's working set, and does nothing where memory is not under pressure.");
+                          "Halve the expert cache when the system starts taking it back mid-run. It only shrinks, "
+                          "never below one token's needs.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--no-cache-brake", "false"}};
@@ -1673,8 +1558,8 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("cache-half-life", "Cache eviction half-life", G::Cache, L::Advanced,
-                          "Which cached expert to drop: 0 drops the least recently used; above 0 the least "
-                          "used recently, each use counting half after this many tokens.");
+                          "Which cached expert to drop. 0 drops the least recently used. Above 0, each use counts half "
+                          "after this many tokens.");
         d.value_hint = "TOKENS";
         bounds(d, 0, MoeStreamConfig::cache_freq_half_life_max, "tokens");
         special(d, "0", "least recently used");
@@ -1683,8 +1568,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("cache-prefill-cold", "Prefill admits cold", G::Cache, L::Advanced,
-                          "Experts a long prompt reads on the CPU enter the cache as the first to drop, so the "
-                          "prompt does not flush what the cache already holds. Output is identical either way.");
+                          "Experts a long prompt reads on the CPU enter the cache first in line to drop. Same output.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--cache-prefill-cold", "true"}, {"--no-cache-prefill-cold", "false"}};
@@ -1692,10 +1576,9 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("cache-pin-fit", "Fit the cache to the lock", G::Cache, L::Advanced,
-                          "When the platform stops pinning the cache part way, shrink the budget to what it "
-                          "pinned instead of holding the rest as ordinary memory. Worth it where memory "
-                          "pressure compresses; --auto sets it when it sized the cache that way.");
+        ParamDesc d = row(
+            "cache-pin-fit", "Fit the cache to the lock", G::Cache, L::Advanced,
+            "If the system stops pinning partway, shrink the cache to what it pinned. --auto sets it where that pays.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--cache-pin-fit", "true"}};
@@ -1704,7 +1587,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("force-cache", "Force cache size", G::Diagnostics, L::Debug,
-                          "Allow a cache budget in the pathological band below one token's working set.");
+                          "Tests only. Allows a cache smaller than one token's working set.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--force-cache", "true"}};
@@ -1713,7 +1596,7 @@ std::vector<ParamDesc> build() {
     }
     {
         ParamDesc d = row("prefetch-sync", "Synchronous prefetch", G::Diagnostics, L::Debug,
-                          "Tests only: complete each speculative read on the eval thread before returning.");
+                          "Tests only. Finishes each read-ahead before returning.");
         d.type = ParamType::Bool;
         d.flag.clear();
         d.switches = {{"--prefetch-sync", "true"}};
@@ -1876,30 +1759,29 @@ const char * param_group_label(ParamGroup g) {
 const char * param_group_help(ParamGroup g) {
     switch (g) {
     case ParamGroup::Model:
-        return "The model file to run. A front-end with a model list chooses it there.";
+        return "The model file to run. Apps with a model list choose it there.";
     case ParamGroup::Generation:
-        return "The answer and what it is computed with: its length, thinking, the context and the threads.";
+        return "The answer's length, thinking and the context it reads.";
     case ParamGroup::Devices:
-        return "Which parts of this machine read your message and write the answer.";
+        return "Which parts of this machine read your message and write the answer, and with how many threads.";
     case ParamGroup::Sampling:
-        return "Greedy and deterministic by default; a temperature above zero turns sampling on.";
+        return "Deterministic by default. A temperature above zero turns sampling on.";
     case ParamGroup::Streaming:
-        return "How the routed experts are read from storage while a token is decoded.";
+        return "How experts are read from storage while the answer is written.";
     case ParamGroup::Prefill:
-        return "How a prompt is computed: on which device, and how its experts are read.";
+        return "How a prompt is read: on which device, and how its experts are loaded.";
     case ParamGroup::Cache:
-        return "The memory that keeps experts once read, so the next token need not read them again.";
+        return "RAM that keeps experts once read, so the next token need not read them again.";
     case ParamGroup::Memory:
-        return "Where the weights that are not experts live, and which devices hold layers.";
+        return "Where the non-expert weights live, and which devices hold layers.";
     case ParamGroup::Prefetch:
         return "Reading experts before a token asks for them.";
     case ParamGroup::Speculation:
-        return "Drafting tokens and verifying them in one decode; a draft is kept only where it is the token that "
-               "would have been chosen anyway.";
+        return "Guess tokens ahead and check them in one pass. The answer stays the same.";
     case ParamGroup::Lossy:
-        return "Faster at the cost of a different reply: each of these changes the output.";
+        return "Faster, but each of these changes the answers.";
     case ParamGroup::Diagnostics:
-        return "Tests, probes and A/B baselines; never a speed setting.";
+        return "Tests, probes and baselines. None of them makes it faster.";
     }
     return "";
 }
@@ -1910,6 +1792,48 @@ bool param_group_shapes_answer(ParamGroup g) {
 
 bool param_group_read_only(ParamGroup g) {
     return g == ParamGroup::Model;
+}
+
+const char * param_group_part(ParamGroup g) {
+    switch (g) {
+    case ParamGroup::Devices:
+    case ParamGroup::Prefill:
+    case ParamGroup::Speculation:
+        return "compute";
+    case ParamGroup::Cache:
+    case ParamGroup::Memory:
+        return "memory";
+    case ParamGroup::Streaming:
+    case ParamGroup::Prefetch:
+        return "storage";
+    case ParamGroup::Model:
+    case ParamGroup::Generation:
+    case ParamGroup::Sampling:
+    case ParamGroup::Lossy:
+    case ParamGroup::Diagnostics:
+        return "";
+    }
+    return "";
+}
+
+const char * param_group_place(ParamGroup g) {
+    switch (g) {
+    case ParamGroup::Model:
+    case ParamGroup::Generation:
+    case ParamGroup::Sampling:
+    case ParamGroup::Lossy:
+        return "answer";
+    case ParamGroup::Devices:
+    case ParamGroup::Streaming:
+    case ParamGroup::Prefill:
+    case ParamGroup::Cache:
+    case ParamGroup::Memory:
+    case ParamGroup::Prefetch:
+    case ParamGroup::Speculation:
+    case ParamGroup::Diagnostics:
+        return "machine";
+    }
+    return "answer";
 }
 
 const char * param_level_name(ParamLevel l) {
@@ -2243,6 +2167,12 @@ std::string params_json(const RunConfig & defaults, const std::vector<ParamDevic
         json_str(o, param_group_help(d.group));
         o += ",\"group_order\":";
         o += std::to_string((int) d.group);
+        o += ",\"group_place\":";
+        json_str(o, param_group_place(d.group));
+        if (*param_group_part(d.group)) {
+            o += ",\"group_part\":";
+            json_str(o, param_group_part(d.group));
+        }
         if (param_group_read_only(d.group)) o += ",\"group_read_only\":true";
         o += ",\"level\":";
         json_str(o, param_level_name(d.level));

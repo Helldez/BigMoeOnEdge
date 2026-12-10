@@ -6,6 +6,27 @@ Semantic Versioning.
 
 ## [0.55.0] - 2026-12-10
 
+### Changed
+
+- **Machine walks through the settings of this machine, part by part** (web, Android, iOS). The Choices tab on
+  Machine is now a walk with one step per part the plan decides: where it runs and its threads,
+  expert streaming, prefill, the expert cache, memory, prefetch, speculative decoding and
+  diagnostics. Each step shows the picture of its part, what the plan chose (Change prices a value
+  before it is kept, as before), then the step's other settings, the deeper ones folded, with Back
+  and Next. Settings → Engine keeps what the answer is (length, thinking, context, sampling,
+  quality trades) and a card that opens Machine. A link to a machine setting lands on its step. The
+  parameter table says where each group goes with two new fields in `/api/params`, `group_place`
+  (`answer` or `machine`) and `group_part` (`compute`, `memory`, `storage`), so no front-end names a
+  group. The compute threads moved from Generation to Where it runs.
+- **Every setting is explained in one short line** (#866). The help of each engine setting, which
+  `bmoe-cli --help`, `--describe-params` and every settings screen show, now says in at most 25
+  words what the setting does, its unit and what 0, -1 or empty mean. The note under a form row is
+  at most two sentences on when to change it. The help of all 109 settings went from 3,504 words
+  (median 29, longest 91) to 1,935 (median 19, longest 25). The measurement rows share one line,
+  "Set by the plan. Output unchanged.", instead of repeating it in their own words. How each setting
+  works stays in `docs/settings.md`, which gains the context checkpoints, image tokens and the
+  cache brake. A unit test holds every help to one line of 25 words and every note to two sentences.
+
 ### Fixed
 
 - **A reasoning effort the template does not know is refused in words.** A level outside the ones
@@ -30,6 +51,7 @@ Semantic Versioning.
   on a file outside the model folders listed no model of its own and offered the first-model steps
   above the loaded one; the web UI, Android and iOS now skip them while a model is loaded.
 
+## [0.54.0] - 2026-12-09
 
 ### Added
 

@@ -23,6 +23,9 @@ final class Navigator: ObservableObject {
     @Published var screen = Screen.chat
     /// The parameter Settings is to land on, once; nil when no link is pending.
     @Published var settingTarget: String?
+    /// The parameter Machine's walk is to land on, once (a row about how this machine runs the
+    /// model, `group_place: machine`); nil when no link is pending.
+    @Published var machineTarget: String?
     /// The first run (docs/screens.md, "First run"): the catalog entry it is getting, from its
     /// Download until the conversation opens on it; and whether the person left it (Skip, or More
     /// models) for this launch.
@@ -38,7 +41,14 @@ final class Navigator: ObservableObject {
 
     func open(_ s: Screen) { screen = s }
 
-    /// Settings, landed on the row of `key` (a key the server named).
+    /// Machine, its walk opened on the step holding `key`.
+    func openMachineSetting(_ key: String) {
+        machineTarget = key
+        screen = .plan
+    }
+
+    /// Settings, landed on the row of `key` (a key the server named). A row about how this machine
+    /// runs the model lives on Machine: Settings sends a link to one there.
     func openSetting(_ key: String) {
         settingTarget = key
         screen = .settings

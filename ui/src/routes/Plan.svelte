@@ -19,6 +19,7 @@
   import { appliedChanges, diagnosticText, planDecisions, type AppliedChange } from '../lib/plan';
   import { href, settingHref } from '../lib/route';
   import { server } from '../stores/server.svelte';
+  import { router } from '../stores/router.svelte';
 
   let error = $state('');
   let applying = $state(false);
@@ -101,6 +102,10 @@
   // person does next with it.
   const TABS = ['choices', 'runs'] as const;
   let tab = $state<(typeof TABS)[number]>('choices');
+  // A link to one setting opens the choices, where its step is.
+  $effect(() => {
+    if (router.target) tab = 'choices';
+  });
   function tabKey(e: KeyboardEvent) {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!step) return;
@@ -239,7 +244,7 @@
     </div>
 
     <div class="panel" role="tabpanel" tabindex="0" id="mpanel-choices" aria-labelledby="mtab-choices" hidden={tab !== 'choices'}>
-      <DecisionWizard plan={avail} />
+      <DecisionWizard plan={avail} target={router.target} />
       <p class="muted foot">{t('plan.apply')}: {t('plan.apply.help')}</p>
     </div>
     <div class="panel" role="tabpanel" tabindex="0" id="mpanel-runs" aria-labelledby="mtab-runs" hidden={tab !== 'runs'}>

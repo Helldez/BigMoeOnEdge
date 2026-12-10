@@ -75,7 +75,7 @@
   const tone = $derived(tried ? worstTone(tried.effects) : '');
 </script>
 
-<li class="step" class:open>
+<li class="step" class:open id="step-{step.spec.key}">
   <div class="what">
     <h3>{step.spec.label}</h3>
     <p class="brief">{d.brief}</p>

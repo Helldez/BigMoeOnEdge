@@ -31,11 +31,12 @@ that choice. The server builds the lists from the devices it found (`GET /api/pa
 
 | Setting | Flag and values | What it does |
 |---|---|---|
-| Reading your message | `--prefill-device` &nbsp;a device's name, or `cpu` (or empty) for none &nbsp;(default `cpu`; set by `--auto`) | Computes a prompt's wide passes on an NPU or GPU while the answer is written on the processor. It holds two layers of experts and its own buffers while it works, which the plan weighs against the expert cache; `--auto` arms the fastest device that gives the processor's answers, where it wins ([how](hardware-planning.md#the-prefill-plan), [npu-prefill.md](npu-prefill.md)). `cpu` (Same as writing the answer) gives the prompt no device of its own and keeps the plan from arming one: on a machine whose cards hold layers they read the prompt, otherwise the processor does. |
+| Reading your message | `--prefill-device` &nbsp;a device's name, or `cpu` (or empty) for none &nbsp;(default `cpu`; set by `--auto`) | Computes a prompt's wide passes on an NPU or GPU while the answer is written on the processor. It holds two layers of experts and its own buffers while it works, which the plan weighs against the expert cache; `--auto` arms the fastest device that gives the processor's answers, where it wins ([how](hardware-planning.md#the-prefill-plan), [npu-prefill.md](npu-prefill.md)). `cpu` (Same as writing the answer) gives the prompt no device of its own and keeps the plan from arming one: on a machine whose cards hold layers they read the prompt, otherwise the processor does. It does not combine with row-stream tables, and with speculative drafts a verify (`--draft` + 1 tokens) must be narrower than `--prefill-min-tokens`. |
 | Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device; with two or more cards a form ticks them) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
 
 `--device-list` (which backend drives a card that two backends see) and `--draft-device` (where a
-draft file is computed) are in the same group, under Advanced settings: the plan sets both.
+draft file is computed) are in the same group, under Advanced settings: the plan sets both. An empty
+`--device-list` leaves the choice to llama.cpp, which keeps the first backend registered.
 
 ## Streaming
 
@@ -45,6 +46,7 @@ draft file is computed) are in the same group, under Advanced settings: the plan
 | Cache: ceiling | `--cache-ceil-mb` &nbsp;`0` (no cap) or a size in MiB | Caps a cache sized for you: what `auto` may claim at load, and the cache an `--auto` plan picks (the memory it leaves stays free). The OS counts our own mapped weights as free, so uncapped it can ask for more than exists. |
 | Cache eviction | `--cache-half-life` &nbsp;`0` (LRU) to `4096` tokens &nbsp;(default `8`) | Which expert the full cache drops: the one least used lately, each use counting half after this many tokens. `0` drops the least recently used, which below one token's worth of experts hits nothing; the default keeps hitting there. Changes no output ([data](cache-sizing.md#the-eviction-policy)). |
 | Prompt admitted cold | `--no-cache-prefill-cold` turns it off &nbsp;(on by default) | A prompt of 32 tokens or more prefilled on the CPU puts the experts it reads at the drop end of the cache, so it does not flush what the cache held. Halved what long prompts read on the Mac. Changes no output. |
+| Brake under pressure | `--no-cache-brake` turns it off &nbsp;(on by default) | Halves the expert cache when the system starts taking it back mid-run, which shows as a stalled token with cache pages no longer in RAM. It only shrinks, never below one token's working set, and does nothing where memory is not under pressure ([how](pressure.md)). |
 | Routing recorded for planning | `--routing-record` &nbsp;`0` (off) to `4096` tokens &nbsp;(default `256`) | Keeps which experts the model asked for during its first tokens, so the next `--auto` plan of the same file sizes the cache on the hit rate this model really gets ([how](measured-planning.md#step-1-the-cache-sized-from-the-models-own-routing)). Asks the graph for nothing; changes no output. |
 | Routing recorded without streaming | `--record-unstreamed` &nbsp;(off; `--auto` sets it) | Records the routing of a run that does not stream too, at one barrier per MoE layer per token until the record is full. The plan asks for it where a choice waits on that record (the device cache below). Changes no output. |
 | Device expert cache | `--device-cache-mb` &nbsp;`0` (off) or a size in MiB | Keeps the experts used most in a device's own memory and computes them there, uploading a miss from the host. Needs the layers on the device and their experts on the host; `--auto` sets all three where the device computes the experts faster than the host ([how](backends.md#experts-computed-on-a-device-from-a-cache-in-its-memory)). Not with `--overlap` or a prefill device. |
@@ -73,6 +75,14 @@ draft file is computed) are in the same group, under Advanced settings: the plan
 | Unmap the file after load | `--release-mmap` &nbsp;(off by default) | Unmaps the gguf once every weight has been rebound into the engine's own memory, and reopens the read lanes. On Windows a live mapping serialises the streamer's unbuffered reads, so this is worth +46% decode there; on Android it saves CPU instead. Needs `--dense-weights anon` or `pinned`, and the engine declines if any weight still points into the mapping. `--auto` turns it on only where the storage probe saw the slowdown and no card with memory of its own holds layers or the expert cache: a field report crashed inside a graphics driver with it on. Lossless ([data](bench-data/2026-08-29-mmap-serialisation/findings.md)). |
 | Temporal prefetch | `--prefetch` &nbsp;`0` (off) to `8` layers | Bets a layer reuses the previous token's experts and fetches them on idle lanes. Needs the cache. |
 | Predictive prefetch *(experimental)* | `--predict-prefetch`, with `--predict-spec-max` &nbsp;`0` (retention only) to `8` | Runs the next layer's own router early and fetches what it names. More accurate than the bet above; reading ahead on it still lost its on-device A/B ([why](expert-prediction.md)). |
+
+## Context and images
+
+| Setting | Flag and values | What it does |
+|---|---|---|
+| Image tokens | `--image-max-tokens` &nbsp;`0` (the projector's own cap) or a number of tokens | Caps the tokens one image takes, for a projector whose count follows the image's size; the projector sizes the image down to fit. A projector with a fixed token count ignores it. |
+| Context checkpoints | `--ctx-checkpoints` &nbsp;`0` (off) or a count | Copies of the context state that cannot be cut anywhere (a recurrent state, a sliding window), kept as llama.cpp's server keeps them. A follow-up that differs from the cached prompt inside that state restarts from the newest copy before the difference. A model whose context cuts anywhere keeps none ([how](session.md)). |
+| Checkpoint spacing | `--checkpoint-min-step` &nbsp;`0` (no minimum) or tokens | The least distance between two checkpoints at the start of user messages, or inside a prompt whose template names no messages. The last user message and the end of every prompt get one regardless. |
 
 ## Reasoning
 
