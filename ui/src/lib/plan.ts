@@ -91,7 +91,8 @@ function shown(spec: ParamSpec | undefined, v: ParamValue | undefined): string {
   if (v === undefined || v === '') return t('plan.applied.unset');
   const named = spec ? specialLabel(spec, v) : undefined;
   const choice = spec?.choices?.find((c) => c.value === String(v))?.label;
-  const text = named ?? choice ?? displayValue(v);
+  // A switch reads on or off, as its toggle does, never as the wire's true or false.
+  const text = named ?? choice ?? (typeof v === 'boolean' ? t(v ? 'plan.applied.on' : 'plan.applied.off') : displayValue(v));
   return spec?.unit && typeof v === 'number' && !named ? `${text} ${spec.unit}` : text;
 }
 

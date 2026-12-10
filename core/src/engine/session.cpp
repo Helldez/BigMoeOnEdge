@@ -806,7 +806,8 @@ bool Session::render_chat(const GenerateRequest & req, std::string & prompt, std
         inputs.json_schema = req.json_schema;
         prompt = common_chat_templates_apply(im.chat_tmpls.get(), inputs).prompt.str();
     } catch (const std::exception & e) {
-        error = std::string("the chat template rejected the conversation: ") + e.what();
+        error = detail::effort_raised(req.reasoning_effort, req.think, im.effort_levels);
+        if (error.empty()) error = std::string("the chat template rejected the conversation: ") + e.what();
         return false;
     }
     return true;
@@ -3982,9 +3983,13 @@ struct Session::Impl::Turn {
             // to fall back to, and a conversation the template refuses is the caller's to fix.
             const bool was_replace = history_replaced;
             undo_history();
-            if (was_replace || structured())
+            if (was_replace || structured()) {
+                const std::string level =
+                    detail::effort_raised(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+                if (!level.empty()) return fail(RunError::InvalidRequest, level);
                 return fail(RunError::TemplateRejected,
                             std::string("the chat template rejected the conversation: ") + e.what());
+            }
             log_printf(LogLevel::Warn, "chat template apply failed (%s); using raw prompt", e.what());
             chat_on = false;
         }

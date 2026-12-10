@@ -380,9 +380,12 @@ public struct AppliedChange: Equatable, Sendable, Identifiable {
     /// A value as the settings form shows it: a special value or a choice by its name, a number
     /// with its unit.
     static func shown(_ spec: ParamSpec?, _ v: JSON) -> String {
-        if v.isNull { return "" }
+        // An empty value is the setting cleared to its default: said in words. Same rule as the web UI.
+        if v.isNull || v.display.isEmpty { return "not set" }
         if let named = spec?.specialLabel(v) { return named }
         if let choice = spec?.choices.first(where: { $0.value == v.display }) { return choice.label }
+        // A switch reads on or off, as its toggle does, never as the wire's true or false.
+        if let b = v.bool { return b ? "on" : "off" }
         if let unit = spec?.unit, v.double != nil { return "\(v.display) \(unit)" }
         return v.display
     }

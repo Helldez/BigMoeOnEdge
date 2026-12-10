@@ -288,8 +288,11 @@ private fun PlanBody(
                 Text("Plan applied. ${if (changes.size == 1) "One setting changed" else "${changes.size} settings changed"}:", fontSize = 13.sp, color = okColor())
                 changes.forEach { c ->
                     Row(Modifier.fillMaxWidth().clickable { onOpenSetting(c.key) }.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Both sides share the row: a long value wraps in its own half instead of
+                        // squeezing the label to a letter per line.
                         Text(c.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                        Text("${c.from} → ${c.to}", style = FigureStyle, fontSize = 13.sp)
+                        Text("${c.from} → ${c.to}", style = FigureStyle, fontSize = 13.sp, textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f, fill = false))
                     }
                 }
             }

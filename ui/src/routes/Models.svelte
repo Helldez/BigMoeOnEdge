@@ -38,7 +38,8 @@
   let folded = $derived(foldedRows(yours, data?.recent ?? []));
   let shownYours = $derived(showAll || !folded ? yours : folded);
   // Nothing here and nothing coming: the screen is the three steps to a first model.
-  let empty = $derived(!!data && yours.length === 0 && localGroups.companions.length === 0);
+  // A model loaded from outside the folders (-m on the command line) is one: the first-model steps are not shown.
+  let empty = $derived(!!data && yours.length === 0 && localGroups.companions.length === 0 && !server.info?.model);
   let planning = $derived(server.info?.state === 'planning');
   let loading = $derived(server.info?.state === 'loading' || planning);
 

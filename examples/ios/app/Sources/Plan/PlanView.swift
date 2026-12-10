@@ -238,9 +238,10 @@ struct PlanView: View {
                 ForEach(changes) { c in
                     Button { nav.openSetting(c.key) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(c.label).font(.ui(15)).foregroundStyle(Palette.accentInk).underline()
-                            Text(c.from.isEmpty ? "" : c.from).font(.ui(13)).foregroundStyle(Palette.muted)
-                            Text("→ \(c.to)").font(.ui(13)).foregroundStyle(Palette.text)
+                            // The label keeps its width: a long value wraps beside it, never the label.
+                            Text(c.label).font(.ui(15)).foregroundStyle(Palette.accentInk).underline().layoutPriority(1)
+                            Text("\(c.from) → \(c.to)").font(.ui(13)).foregroundStyle(Palette.text)
+                                .frame(maxWidth: .infinity, alignment: .trailing).multilineTextAlignment(.trailing)
                             Spacer(minLength: 0)
                         }
                         .contentShape(Rectangle())

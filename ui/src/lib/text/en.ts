@@ -887,6 +887,8 @@ export const en = {
   'plan.applied.one': 'Plan applied. One setting changed:',
   'plan.applied.other': 'Plan applied. {n} settings changed:',
   'plan.applied.unset': 'not set',
+  'plan.applied.on': 'on',
+  'plan.applied.off': 'off',
   'plan.section.memory': 'Memory',
   'plan.section.devices': 'Devices',
   'plan.section.decisions': 'Decisions',

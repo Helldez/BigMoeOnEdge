@@ -4,7 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [0.54.0] - 2026-12-09
+## [0.55.0] - 2026-12-10
+
+### Fixed
+
+- **A reasoning effort the template does not know is refused in words.** A level outside the ones
+  llama.cpp's template analyzer tries (`"bogus"`, say) went to the template, which raised, and the
+  answer was the template engine's trace (a `400`, or in a stream an `error` event after an empty
+  answer). It is now the same refusal as for a level the template is known to raise on, naming the
+  levels it takes ("it takes low, high, xhigh"), read from the template as before: no level is listed
+  in the engine, and a level the template renders is never refused.
+- **A card that holds layers says it computes the tokens.** On Machine, a card with layers read
+  "Layers and prompt" and the host alone "Tokens", as if the card sat idle while an answer was
+  written; its layers, and the experts in its cache, are computed there on every token. Its badge is
+  now "Layers, prompt and tokens" (or "Layers and tokens"), as the tokens lane already said, on every UI.
+- **Machine says what a plan that fits does, in plain words.** A model that fits in memory read
+  "Streaming declined: what is left on the host fits in this machine's residency budget; ..." as the
+  page's title; it now reads "The whole model fits in memory: nothing streams.", and the planner's
+  reason stays in `decline_reason` and the decisions.
+- **The list of what Apply changed reads as settings.** On the phone a long value squeezed its label
+  to a letter per line; the value now wraps in its own half (Android) or beside a label that keeps its
+  width (iOS). A switch reads on or off instead of true or false, and a setting that had no value says
+  "not set" instead of a blank, on every UI.
+- **Models no longer shows "Get your first model" with a model loaded.** A server started with `-m`
+  on a file outside the model folders listed no model of its own and offered the first-model steps
+  above the loaded one; the web UI, Android and iOS now skip them while a model is loaded.
+
 
 ### Added
 

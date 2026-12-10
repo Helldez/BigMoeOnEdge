@@ -67,7 +67,7 @@ struct ModelsView: View {
                     if !engine.modelsListed {
                         Text(engine.serverUp ? "Reading the models…" : "The engine is not running.")
                             .font(.ui(15)).foregroundStyle(Palette.muted)
-                    } else if yours.isEmpty, companions.isEmpty {
+                    } else if yours.isEmpty, companions.isEmpty, engine.info?.model == nil {
                         firstModel(suggested)
                     } else {
                         // Finding a model is what a person comes here for once they have one: first, above the list.

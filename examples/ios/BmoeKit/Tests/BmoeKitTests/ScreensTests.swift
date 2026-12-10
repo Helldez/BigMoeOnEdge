@@ -393,6 +393,9 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(changes[0].to, "703 MiB")
         XCTAssertEqual(changes[1].to, "pinned in memory")
         XCTAssertEqual(changes[2].label, "extra")
+        // Unset says so, and a switch reads on or off, as on the web.
+        XCTAssertEqual(changes[2].from, "not set")
+        XCTAssertEqual(changes[2].to, "on")
         XCTAssertEqual(AppliedChange.between(["cache-mb": 703], ["cache-mb": 0], params: params)[0].to, "off")
     }
 }

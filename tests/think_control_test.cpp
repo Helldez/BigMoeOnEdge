@@ -155,6 +155,16 @@ static void effort_checks() {
            bmoe::detail::effort_refusal("xhigh", true, caps).empty() &&
                bmoe::detail::effort_refusal("max", /*think*/ false, caps).empty() &&
                bmoe::detail::effort_refusal("", true, caps).empty());
+    // A name the analyzer never tried is passed; once the template raises on it, the same refusal.
+    const std::string raised = bmoe::detail::effort_raised("bogus-level", /*think*/ true, caps);
+    expect("effort: an untried level the template raised on is refused, naming the levels taken",
+           !raised.empty() && raised.find(caps.levels.front()) != std::string::npos, raised);
+    expect("effort: a raise is not blamed on a level the template renders, an off value or no level",
+           bmoe::detail::effort_raised(caps.levels.front(), true, caps).empty() &&
+               bmoe::detail::effort_raised("none", true, caps).empty() &&
+               bmoe::detail::effort_raised("bogus-level", /*think*/ false, caps).empty() &&
+               bmoe::detail::effort_raised("", true, caps).empty() &&
+               bmoe::detail::effort_raised("bogus-level", true, EffortLevels{}).empty());
 
     // A template with no effort of its own: nothing read, and a level changes nothing it renders.
     auto plain = common_chat_templates_init(

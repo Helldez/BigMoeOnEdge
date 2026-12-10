@@ -71,6 +71,11 @@ EffortLevels template_effort_levels(const common_chat_templates * tmpls);
 // rendering, so the caller answers a bad request instead of the template throwing mid-render.
 std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps);
 
+// The same answer after the template raised on a turn that passed `effort`: a level outside the
+// analyzer's tries and outside the levels the template renders is what it refused, said as the
+// refusal above instead of the template engine's trace. Empty when the level is not to blame.
+std::string effort_raised(const std::string & effort, bool think, const EffortLevels & caps);
+
 // The template inputs for the assistant turn that follows `messages`, with a think=false request
 // honoured the way this model supports it (`ctl`, from probe_think_control). One definition for
 // every caller that renders a turn, so a decision and a generation over the same conversation see
