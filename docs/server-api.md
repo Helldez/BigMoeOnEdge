@@ -476,7 +476,12 @@ does), and each card. `devices` with one card is a list, `cpu` ("Processor only"
 processor's own name where it declares one) and that card ("Processor and" its label); with two or
 more it is `"multiple": true` with `"empty_value": "cpu"` and `"empty_label": "Processor only"`, its
 `choices` the cards alone: a form ticks any of them and stores their names joined by `,` in the
-choices' order (every card ticked is every name, not `all`), or `empty_value` with none ticked. `automatic` is not a value: a form shows `automatic_label` first, selected while the
+choices' order (every card ticked is every name, not `all`), or `empty_value` with none ticked. The rows that name devices one by one, by their backends' own names, are sent the same way:
+`device-list` ("Device backends") is `"multiple": true` over every device a backend registered,
+each backend of a card on its own and the processor left out, with `"empty_value": ""` and
+`"empty_label": "Every device it finds"`; `draft-device` and `trial-device-answer` are one device
+each, the processor included, after a first choice `""` that says what none means ("Spread over the
+model's devices", "No check"). `automatic` is not a value: a form shows `automatic_label` first, selected while the
 key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form adds
 what Automatic comes to now: the decision's `now_text` where the plan gives one (below), else the label
 of the choice the plan's decision or the value in force names.
@@ -486,7 +491,8 @@ who computes that phase in this plan, the prompt's lane for `prefill-device` and
 `devices` (`summary.lanes`), named as the rows name the devices. With no prompt device on a machine
 whose cards hold layers, that is the cards, not the processor.
 `bmoe-cli --describe-params` lists the same rows as the table has them (`devices` with its
-`auto|all|cpu` choices, `prefill-device` as text), without the machine's devices.
+`auto|all|cpu` choices, `prefill-device`, `device-list`, `draft-device` and `trial-device-answer` as
+text), without the machine's devices.
 
 ### `GET /api/config`
 

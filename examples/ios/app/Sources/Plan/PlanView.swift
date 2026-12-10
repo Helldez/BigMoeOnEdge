@@ -422,7 +422,8 @@ private struct MachineMat: View {
         VStack(alignment: .leading, spacing: 0) {
             MatPart(colour: Palette.storage, picture: p.host?.storagePicture, title: "Storage",
                     figure: f.storageGbs.map { String(format: "%.1f", $0) }, unit: "GB/s",
-                    sub: p.modelFileBytes > 0 ? "Holds the model, \(Bytes.label(p.modelFileBytes))" : "Holds the model") {}
+                    sub: p.modelFileBytes > 0 ? "Holds the model, \(Bytes.label(p.modelFileBytes))" : "Holds the model",
+                    out: Palette.storage) {}
             MatConnector(colour: Palette.storage,
                          caption: p.streamingDeclined ? "The model is read from here once, as it loads."
                              : "The parts of the model not in memory are read from here while it writes.")
@@ -431,7 +432,9 @@ private struct MachineMat: View {
                     figure: held.map { String($0.split(separator: " ").first ?? "") },
                     unit: held.map { "\($0.split(separator: " ").last ?? "") held" } ?? "",
                     sub: pool?.estimated == true ? "An even share of the devices' sum" : "",
-                    open: p.pools.isEmpty ? nil : $memoryOpen)
+                    open: p.pools.isEmpty ? nil : $memoryOpen,
+                    // Opened, the memory's rows come between, as the words that no device is used do.
+                    out: (memoryOpen && !p.pools.isEmpty) || (used.isEmpty && !p.devicesNoneText.isEmpty) ? nil : Palette.memory)
             {
                 if let pool { PoolBar(pool: pool) }
             }
@@ -471,7 +474,8 @@ private struct MachineMat: View {
                     let d = used[i]
                     if i > 0 { MatConnector(colour: Palette.memory) }
                     MatPart(colour: Palette.compute, picture: d.picture, title: d.description.isEmpty ? d.name : d.description,
-                            note: !d.description.isEmpty && d.description != d.name ? d.name : "")
+                            note: !d.description.isEmpty && d.description != d.name ? d.name : "",
+                            out: i < used.count - 1 ? Palette.memory : Palette.compute)
                     {
                         if !d.badge.isEmpty { JobBadge(text: d.badge) }
                         if !d.rateText.isEmpty { Text(d.rateText).font(.ui(12)).foregroundStyle(Palette.text).onMat() }
@@ -505,11 +509,18 @@ private struct MatPart<Content: View>: View {
     var unit = ""
     var sub = ""
     var open: Binding<Bool>?
+    /// The line the part is left by: from the plate's foot down the rest of the row, so it meets the
+    /// connector below with no gap. Nil where words, not a line, follow the part.
+    var out: Color?
     @ViewBuilder var content: Content
 
     var body: some View {
         let row = HStack(alignment: .top, spacing: 12) {
-            Plate(picture: picture)
+            VStack(spacing: 0) {
+                Plate(picture: picture)
+                if let out { Rectangle().fill(out).frame(width: 4).frame(maxHeight: .infinity) }
+            }
+            .frame(width: MatSize.plate.width)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .center, spacing: 6) {
                     RoleKey(colour: colour)
@@ -536,6 +547,8 @@ private struct MatPart<Content: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // As tall as its words, no taller: the rail under the plate fills exactly that.
+        .fixedSize(horizontal: false, vertical: true)
         if let open {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { open.wrappedValue.toggle() }
@@ -556,7 +569,8 @@ private struct MatConnector: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            RoundedRectangle(cornerRadius: 2).fill(colour).frame(width: 4).frame(width: MatSize.plate.width)
+            // Square ends: a part's rail and this line read as one.
+            Rectangle().fill(colour).frame(width: 4).frame(width: MatSize.plate.width)
             if !caption.isEmpty {
                 Text(caption).font(.ui(12, weight: .semibold)).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true).onMat().padding(.vertical, 6)

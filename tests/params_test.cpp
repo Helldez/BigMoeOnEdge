@@ -577,7 +577,7 @@ int main() {
                       std::string::npos &&
                   row_of(one, "devices").find("{\"value\":\"cpu\",\"label\":\"Processor only\"}") !=
                       std::string::npos &&
-                  one.find("\"multiple\"") == std::string::npos,
+                  row_of(one, "devices").find("\"multiple\"") == std::string::npos,
               "with one card, the answer's row is a list; a processor with no name of its own is the processor");
         const std::string named_cpu = params_json(
             RunConfig{}, {{"CPU", "Some Processor 9000", true, "", "CPU"}, {"GPU0", "A card", false, "", "Metal"}});
@@ -629,6 +629,31 @@ int main() {
                             "\"Wrong results\",\"why\":\"Its results did not match the host's.\"}}") !=
                   std::string::npos,
               "a plan's verdict goes beside the device's choice");
+        // The rows that name devices one by one offer them too, by their backends' own names: the list
+        // llama.cpp may use ticks any of them, a draft or a check names one, the processor included.
+        {
+            const std::string js = params_json(RunConfig{}, one_card);
+            const std::string list = row_of(js, "device-list");
+            check(list.find("\"type\":\"choice\"") != std::string::npos &&
+                      list.find("{\"value\":\"CUDA0\",\"label\":\"Card X, CUDA\"}") != std::string::npos &&
+                      list.find("{\"value\":\"Vulkan0\",\"label\":\"Card X, Vulkan\"}") != std::string::npos &&
+                      list.find("\"value\":\"CPU\"") == std::string::npos &&
+                      list.find("\"multiple\":true,\"empty_value\":\"\",\"empty_label\":\"Every device it finds\"") !=
+                          std::string::npos &&
+                      list.find("\"automatic\":true") != std::string::npos,
+                  "device-list: every backend's device, ticked, none meaning every device");
+            for (const char * key : {"draft-device", "trial-device-answer"}) {
+                const std::string one = row_of(js, key);
+                check(one.find("\"type\":\"choice\"") != std::string::npos &&
+                          one.find("\"choices\":[{\"value\":\"\",\"label\":\"") != std::string::npos &&
+                          one.find("{\"value\":\"CPU\",\"label\":\"Processor\"}") != std::string::npos &&
+                          one.find("{\"value\":\"Vulkan0\",\"label\":\"Card X, Vulkan\"}") != std::string::npos &&
+                          one.find("\"multiple\"") == std::string::npos,
+                      std::string(key) + ": one device by name, or none first");
+            }
+            check(row_of(params_json(RunConfig{}), "draft-device").find("\"type\":\"text\"") != std::string::npos,
+                  "draft-device without the machine's devices stays text");
+        }
         // The words a plan's lanes are named by are the rows' own.
         const std::vector<ParamChoice> labels = device_labels(one_card);
         bool cpu_named = false;

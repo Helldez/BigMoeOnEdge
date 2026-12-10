@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.55.1] - 2026-12-10
+
+### Changed
+
+- **Every setting that names a device is a list of this machine's devices.** Device backends,
+  Draft device and Check the device's answers were text boxes that wanted a backend's own name
+  (`MTL0`, `CUDA0`); they now list the devices the server found, by the names their backends
+  declare, with Automatic first like Writing the answer and Reading your message: Device backends
+  ticks any of them, the other two pick one or none. On the web UI, the desktop app, Android and
+  iOS, since the lists come from `GET /api/params`. `bmoe-cli` takes the same names as before.
+
+### Fixed
+
+- **Machine draws its parts again.** In 0.55.0 the storage, memory and processor plates on Machine
+  were empty boxes: the drawing, now shared with the walk, collapsed to nothing inside a plate. It
+  fills the plate again, on the web UI and the desktop app.
+- **Machine no longer scrolls into a blank page.** In 0.55.0 the walk's hidden "about ..." labels
+  for screen readers sat at their place in the flow with nothing to hold them, so the whole window
+  grew past the app and scrolled into an empty grey page below it. They are pinned to a corner now.
+- **Machine's lines join the parts they link.** On Android and iOS each line started below a
+  part's words rather than at its picture, so it hung between the plates with a gap at both ends; the
+  line now leaves from the foot of the picture and meets the next one square. On a narrow window the
+  web UI and the desktop app ran the line to the speed straight across a device the run does not
+  use; it now goes round that device, down the mat's margin.
+
 ## [0.55.0] - 2026-12-10
 
 ### Changed

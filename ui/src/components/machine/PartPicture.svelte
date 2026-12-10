@@ -18,12 +18,16 @@
 {/if}
 
 <style>
+  /* Block boxes: the parent may be a plain block (a stage plate), where an inline span sized in
+     percent collapses to nothing. */
   img {
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
   }
   .drawn {
+    display: block;
     width: 100%;
     height: 100%;
     background: currentColor;

@@ -81,6 +81,8 @@
   let label = $state<{ x: number; y: number; stacked: boolean } | null>(null);
   let box = $state({ w: 0, h: 0 });
 
+  const plates = () => [storageEl, memoryEl, ...deviceEls].filter((el): el is HTMLElement => !!el);
+
   function draw() {
     if (!stage) return;
     const s = stage.getBoundingClientRect();
@@ -110,8 +112,26 @@
         const x2 = b.left + b.width / 2 - s.left + k;
         const y2 = b.top - s.top;
         const my = (y1 + y2) / 2;
-        d = `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;
-        mid = { x: Math.max(x1, x2), y: my };
+        // A plate between the two (a device this run does not use, stacked before the result) would
+        // have the line run across it: the line leaves by the side instead and runs down the
+        // gutter left of the column, into the other end's side.
+        const across = plates().some((el) => {
+          if (el === e.from || el === e.to) return false;
+          const r = el.getBoundingClientRect();
+          const x = Math.min(x1, x2) + s.left;
+          return r.left < x && r.right > x && r.bottom > a.bottom && r.top < b.top;
+        });
+        if (across) {
+          // Halfway across the mat's own margin, whatever the layout made it.
+          const gx = (Math.min(a.left, b.left) - s.left) / 2 + k;
+          const ya = a.top + a.height / 2 - s.top;
+          const yb = b.top + b.height / 2 - s.top;
+          d = `M${a.left - s.left} ${ya} H${gx} V${yb} H${b.left - s.left}`;
+          mid = { x: gx, y: (ya + yb) / 2 };
+        } else {
+          d = `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;
+          mid = { x: Math.max(x1, x2), y: my };
+        }
       }
       if (e.role === 'storage') label = { ...mid, stacked: !side };
       out.push({ d, role: e.role, heavy: e.heavy, dashed: e.dashed });

@@ -71,8 +71,10 @@ enum class ParamScope {
 // them and builds the choices there.
 enum class DeviceChoices {
     None,
-    Answer, // the devices the answer is written on, beside the CPU
-    Prompt, // the one device a prompt is read on, or the CPU
+    Answer,   // the devices the answer is written on, beside the CPU
+    Prompt,   // the one device a prompt is read on, or the CPU
+    Backends, // devices by their backend's own name, several ticked: the list llama.cpp may use
+    One,      // one device by its backend's own name, the processor included, or none
 };
 
 // A compute device as a settings form names it: what the backend calls it and what it says it is.
@@ -183,6 +185,8 @@ struct ParamDesc {
     // Its choices are the machine's devices (params_json with a device list). Such a row also offers
     // "Automatic", which is no value at all: the person's value removed, so the plan decides.
     DeviceChoices device_choices = DeviceChoices::None;
+    // What no device means on a Backends or One row, in a form's words ("" is its value).
+    std::string device_none_label;
 
     // Read the parameter as the string a flag would carry; write it from one. `set` rejects a
     // malformed value with a reason and leaves the config untouched.
