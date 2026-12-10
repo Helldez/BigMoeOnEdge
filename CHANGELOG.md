@@ -17,6 +17,16 @@ Semantic Versioning.
   folders and the linked-in backends are unchanged. The desktop app no longer points a start that
   took its port but never answered at its port: the port was free and the start began, it stopped
   loading a backend, and its message says so and quotes the log's end.
+- **A start no longer stops for a module whose load never returns.** The non-CPU modules beside the
+  executable are loaded in a child of the start first, and a child that does not finish within a
+  generous bound (120 s) is stopped and its module is left out, named in the log — never a silent
+  CPU-only start — and the start goes on without it (#862). The verdict is remembered in the data
+  folder, keyed on the module file's name, size and change time, so a normal start pays nothing and
+  a machine with a hanging module waits the bound out once, not every start; the load that a start
+  performs in its own process leaves a marker that makes the next start ask again, so a driver
+  update that introduces a hang is caught the start after it appears. Measured on the machine that
+  reported #862: the start that used to stop forever serves in the bound's worth of seconds, and
+  the start after it in two.
 
 ### Documentation
 

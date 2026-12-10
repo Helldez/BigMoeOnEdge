@@ -43,10 +43,14 @@
 #include "server_flags.h"
 #include "service_manager.h"
 
+#include "ggml.h"
+#include "ggml-backend.h"
+
 #include "bmoe/config.h"
 #include "bmoe/measured_knobs.h"
 #include "bmoe/model_records.h"
 #include "backend_env.h"
+#include "probe_backends.h"
 #include "user_dirs.h"
 #include "bmoe/params.h"
 #include "bmoe/probe.h"
@@ -178,7 +182,8 @@ struct Options {
     std::string feed_url = kFeedUrl;              // the release feed, read only when a person asks
     long parent_pid = 0;                          // --parent-pid: stop when that process is gone
     std::string probe_device;                     // internal: this process IS such a child; probe this device and exit
-    std::map<std::string, std::string> launch;    // engine parameters given on the command line
+    std::string probe_backend_module;          // internal: this process IS the backend-load child of --probe-backends
+    std::map<std::string, std::string> launch; // engine parameters given on the command line
 };
 
 // What a chat front-end wants when nobody has said otherwise. These are the server's defaults, not
@@ -330,7 +335,11 @@ int parse_args(int argc, char ** argv, Options & o) {
             o.isolated_probes = false;
         else if (a == "--probe-device")
             o.probe_device = next();
-        else if (a == "--hf-endpoint") {
+        else if (a == "--probe-backends") {
+            // Internal: the child of the start-time backend probe (frontend/probe_backends.h). Takes
+            // one module by path, loads it and answers on one line; never a start, never a server.
+            o.probe_backend_module = next();
+        } else if (a == "--hf-endpoint") {
             o.hf_endpoint = next();
             while (!o.hf_endpoint.empty() && o.hf_endpoint.back() == '/')
                 o.hf_endpoint.pop_back();
@@ -453,6 +462,42 @@ bool parse_body(const httplib::Request & req, httplib::Response & res, json & ou
 
 bool starts_with(const std::string & s, const std::string & prefix) {
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
+}
+
+// The modules a start should load, asked about before it loads them (#862, frontend/probe_backends.h):
+// each non-CPU module is loaded in a child first, and a child that does not finish is the answer —
+// the module is left out, named in the log, and its verdict remembered, so a normal start pays
+// nothing and a broken machine does not wait the bound out every start. The marker a load in this
+// process writes makes the next start ask again, whatever the record says, so a driver update that
+// introduces a hang is caught by the very start it first appears in.
+std::vector<std::string> probe_before_load(const std::string & data_dir, const std::vector<std::string> & pack_dirs) {
+    class LoadMarkers {
+    public:
+        ~LoadMarkers() {
+            for (auto & m : made_)
+                bmoe::frontend::forget_record_for(m.first, m.second);
+        }
+        std::vector<std::pair<std::string, std::string>> made_;
+    };
+    static LoadMarkers markers; // removed when this process ends: a clean end leaves none
+    std::vector<std::string> out;
+    for (const std::string & m : bmoe::frontend::probe_candidates(pack_dirs)) {
+        const bmoe::frontend::ModuleVerdict v = bmoe::frontend::verdict_for(m, data_dir, pack_dirs);
+        if (v == bmoe::frontend::ModuleVerdict::Loaded) {
+            markers.made_.emplace_back(m, data_dir);
+            continue;
+        }
+        if (v == bmoe::frontend::ModuleVerdict::TimedOut) {
+            std::fprintf(stderr,
+                         "warning: %s did not finish loading in %.0f s: started without it (uninstall the "
+                         "backend or fix the driver to try it again)\n",
+                         fs::u8path(m).filename().u8string().c_str(), bmoe::frontend::kBackendLoadBoundS);
+            // The name register_backends skips by: a module's identity, the way the record and
+            // the loader's own lists name it, is its file name, whichever folder it sits in.
+            out.push_back(fs::u8path(m).filename().u8string());
+        }
+    }
+    return out;
 }
 
 // The machine's compute devices as a settings form offers them (params_json): what each backend
@@ -2061,6 +2106,23 @@ int run(int argc, char ** argv, const Embedding & embedding) {
         }
         if (embedding.seams && embedding.seams->bound) embedding.seams->bound(o.port);
     }
+    // The child of the start-time backend probe (frontend/probe_backends.h): one module by path,
+    // loaded and nothing else, its answer on one line. A child that never returns is the parent's
+    // answer about the module, the same rule the device probes apply. It comes before everything a
+    // start does - the deciding loop is the parent's, not the child's - so a child loads its
+    // module and answers, and nothing else.
+    if (!o.probe_backend_module.empty()) {
+        const size_t slash = o.probe_backend_module.find_last_of("/\\");
+        const std::string file =
+            slash == std::string::npos ? o.probe_backend_module : o.probe_backend_module.substr(slash + 1);
+        std::fprintf(stderr, "loading %s ...\n", file.c_str());
+        std::fflush(stderr);
+        const ggml_backend_reg_t reg = ggml_backend_load(o.probe_backend_module.c_str());
+        std::printf("%s\n", reg ? "ok" : "refused");
+        std::fflush(stdout);
+        return 0;
+    }
+
     // A test with the engine scripted (ServerSeams::load_backends) loads no compute backend: nothing
     // it runs computes, and its timing would hang on the machine's driver.
     const bool load_backends = !embedding.seams || embedding.seams->load_backends;
@@ -2081,7 +2143,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
                      p.c_str(), version());
     if (load_backends) {
         platform::prepare_backend_modules(extra_backend_modules(platform::executable_dir(), pack_dirs));
-        register_backends(pack_dirs);
+        register_backends(pack_dirs, probe_before_load(data_dir, pack_dirs));
     }
     // The child of an isolated device probe: one device, its facts on one line, nothing else. If
     // the driver ends this process, or it never returns, that is the parent's answer about the device.

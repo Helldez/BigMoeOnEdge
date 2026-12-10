@@ -116,7 +116,13 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model);
 // front-end keeps backends installed after the program (the server's backend packs,
 // docs/backends.md). The library does not know where those are; the front-end that installed them
 // does. Only the first call's folders count.
-void register_backends(const std::vector<std::string> & extra_dirs = {});
+//
+// `skip_modules` names module files, by their file name alone, that are not loaded: a front-end
+// that asked about them first (a child that did not finish, frontend/probe_backends.h on the
+// server side) hands them over here so what it decided and what loads stay one decision. A name
+// that is no module here is nothing; a folder's other backends are unaffected.
+void register_backends(const std::vector<std::string> & extra_dirs = {},
+                       const std::vector<std::string> & skip_modules = {});
 
 // The module files register_backends() loads from `extra_dirs`, given the executable's folder
 // `exe_dir`: in each folder, in order, each file named as ggml names a backend module

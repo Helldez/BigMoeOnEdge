@@ -359,5 +359,13 @@ route to the same card that does not go through Vulkan at all. Renaming a module
 to `ggml-vulkan.dll.off`) is the heavier escape: it disables the backend rather than the driver's
 fault, on every machine the folder is copied to, and the next install puts it back.
 
-The per-module load lines name where a start stopped. The start-time probe of #862 — a module that
-does not finish becomes a named refusal and the start goes on without it — is the next slice.
+The per-module load lines name where a start stopped, and a start does not stop for a module whose
+load never returns: each non-CPU module beside the executable loads in a child of the start first,
+and a child that does not finish within a generous bound (120 s) is stopped and its module is left
+out, named in the log, and the start goes on without it — never a silent CPU-only start (#862). The
+verdict is remembered in the data folder, keyed on the module file's name, size and change time, so
+a normal start pays nothing and a hanging module waits the bound out once; a load this process
+performs leaves a marker that makes the next start ask again, so a driver update that introduces a
+hang is caught the start after it appears. The one thing this cannot answer while it happens is a
+request on the port: the deciding runs before the server serves, and a client that connects then
+waits in the listen queue until the start finishes deciding — the desktop's window is the bound.

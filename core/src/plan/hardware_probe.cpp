@@ -301,7 +301,8 @@ struct ModuleEntry {
 // have loaded nothing too.
 void load_backend_modules_of(const std::string & dir,
                              const std::vector<ModuleEntry> & entries,
-                             const std::string & backend) {
+                             const std::string & backend,
+                             const std::function<bool(const std::string &)> & is_skipped) {
     const std::string base = std::string(kModulePrefix) + backend + kModuleExtension;
     const ModuleEntry * best = nullptr;
     size_t variants = 0;
@@ -317,6 +318,7 @@ void load_backend_modules_of(const std::string & dir,
     if (best && best->score <= 0) best = nullptr;
     if (!best && !have_base) return;
     const std::string winner = best ? best->file : base;
+    if (is_skipped(winner)) return;
     if (best)
         log_printf(LogLevel::Info, "backend module choice for %s: %s (score %d) of %zu variants", backend.c_str(),
                    winner.c_str(), best->score, variants);
@@ -352,7 +354,7 @@ std::vector<std::string> extra_backend_modules(const std::string & exe_dir,
     return out;
 }
 
-void register_backends(const std::vector<std::string> & extra_dirs) {
+void register_backends(const std::vector<std::string> & extra_dirs, const std::vector<std::string> & skip_modules) {
     // Once: llama_backend_init() loads nothing when the registry is already filled, and a second
     // pass here would count the modules the first one loaded as linked in.
     if (g_backends_looked) return;
@@ -385,16 +387,26 @@ void register_backends(const std::vector<std::string> & extra_dirs) {
             if (!facts.loaded || !facts.backend_init) continue;
             by_backend[b].push_back({f, facts.score}); // files_in sorts, so each list is sorted
         }
+        // A file the front-end left out is a file not loaded: the decision a front-end made
+        // about a module (a child that did not finish, frontend/probe_backends.h on the server)
+        // and what this load does stay one decision, whichever folder the file sits in.
+        const auto is_skipped = [&skip_modules](const std::string & path) {
+            const size_t slash = path.find_last_of("/\\");
+            const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+            for (const std::string & s : skip_modules)
+                if (s == file) return true;
+            return false;
+        };
         for (const auto & [backend, files] : by_backend) {
             if (backend == "cpu") continue; // last, as ggml's own pass places it
-            load_backend_modules_of(dir, files, backend);
+            load_backend_modules_of(dir, files, backend, is_skipped);
         }
         if (const auto cpu = by_backend.find("cpu"); cpu != by_backend.end())
-            load_backend_modules_of(dir, cpu->second, "cpu");
+            load_backend_modules_of(dir, cpu->second, "cpu", is_skipped);
         // Then the folders the front-end installed backends into, one module per backend the
         // executable's folder did not already supply, so no device is registered twice.
         for (const std::string & m : extra_backend_modules(dir, extra_dirs))
-            load_module_logged(m);
+            if (!is_skipped(m)) load_module_logged(m);
     } else {
         ggml_backend_load_all();
     }
