@@ -2397,7 +2397,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
                      p.c_str(), version());
     if (load_backends) {
         platform::prepare_backend_modules(extra_backend_modules(platform::executable_dir(), pack_dirs));
-        register_backends(pack_dirs);
+        register_backends(pack_dirs, frontend::explicit_backend_module());
     }
     // The child of an isolated device probe: one device, its facts on one line, nothing else. If
     // the driver ends this process, or it never returns, that is the parent's answer about the device.
