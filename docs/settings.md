@@ -26,7 +26,9 @@ small picker for its backend, starting on the one the plan keeps (else the first
 backend that declares no physical id ([#421](https://github.com/Helldez/BigMoeOnEdge/issues/421))
 stays an entry of its own, which its backend's name tells apart. Cards of one model are numbered,
 "(1)", "(2)". Where the plan found a device unusable or giving wrong results, its words go beside
-that choice. The server builds the lists from the devices it found (`GET /api/params`,
+that choice. The rows that name devices by their backends' own names are lists too: **Device
+backends** ticks any of them (none ticked is every device llama.cpp finds), **Draft device** and
+**Check the device's answers** pick one, the processor included, or none. The server builds the lists from the devices it found (`GET /api/params`,
 [server-api.md](server-api.md#get-apiparams)); the CLI takes the same values as flags.
 
 | Setting | Flag and values | What it does |

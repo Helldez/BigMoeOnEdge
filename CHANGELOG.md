@@ -6,6 +6,15 @@ Semantic Versioning.
 
 ## [0.55.1] - 2026-12-10
 
+### Changed
+
+- **Every setting that names a device is a list of this machine's devices.** Device backends,
+  Draft device and Check the device's answers were text boxes that wanted a backend's own name
+  (`MTL0`, `CUDA0`); they now list the devices the server found, by the names their backends
+  declare, with Automatic first like Writing the answer and Reading your message: Device backends
+  ticks any of them, the other two pick one or none. On the web UI, the desktop app, Android and
+  iOS, since the lists come from `GET /api/params`. `bmoe-cli` takes the same names as before.
+
 ### Fixed
 
 - **Machine draws its parts again.** In 0.55.0 the storage, memory and processor plates on Machine
