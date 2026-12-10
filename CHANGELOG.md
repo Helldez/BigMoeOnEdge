@@ -20,6 +20,9 @@ Semantic Versioning.
 - **Machine draws its parts again.** In 0.55.0 the storage, memory and processor plates on Machine
   were empty boxes: the drawing, now shared with the walk, collapsed to nothing inside a plate. It
   fills the plate again, on the web UI and the desktop app.
+- **Machine no longer scrolls into a blank page.** In 0.55.0 the walk's hidden "about ..." labels
+  for screen readers sat at their place in the flow with nothing to hold them, so the whole window
+  grew past the app and scrolled into an empty grey page below it. They are pinned to a corner now.
 
 ## [0.55.0] - 2026-12-10
 

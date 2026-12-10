@@ -632,7 +632,12 @@ th {
 }
 
 .visually-hidden {
+  /* Pinned to its containing block's corner: with no positioned ancestor that block is the page,
+     and left at its place in the flow the 1px box would stretch the page past the app's own panes
+     (the Machine walk's "about ..." labels made the whole window scroll into blank). */
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;
