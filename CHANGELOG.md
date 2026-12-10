@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [0.55.1] - 2026-12-10
+
+### Fixed
+
+- **Machine draws its parts again.** In 0.55.0 the storage, memory and processor plates on Machine
+  were empty boxes: the drawing, now shared with the walk, collapsed to nothing inside a plate. It
+  fills the plate again, on the web UI and the desktop app.
+
 ## [0.55.0] - 2026-12-10
 
 ### Changed
