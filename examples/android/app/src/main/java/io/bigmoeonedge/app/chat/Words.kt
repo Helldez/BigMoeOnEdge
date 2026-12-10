@@ -68,6 +68,21 @@ object Words {
     /** The plan's choices, each changed where it is read. */
     const val CHOICES = "Choices"
     const val CHOICES_HINT = "Tap a choice to change it here. Values you set are kept over the plan's."
+    /** The walk through the machine's parts, one step each (web `machine.path`, `machine.step.*`). */
+    const val PATH = "The parts of this machine, one step each"
+    const val STEP_DECIDED = "What the plan chose"
+    const val STEP_SETTINGS = "You can also set"
+    fun stepOf(n: Int, total: Int) = "Step $n of $total"
+    fun stepYours(n: Int) = "$n set by you"
+    fun stepMore(n: Int) = "More settings ($n)"
+    fun stepBack(label: String) = "Back: $label"
+    fun stepNext(label: String) = "Next: $label"
+    /** Settings' way to the Machine screen (web `settings.onMachine*`, `settings.advanced.help`). */
+    const val ON_MACHINE = "How this machine runs it"
+    const val ON_MACHINE_HELP = "Devices, threads, memory, the expert cache and speculative decoding live on the Machine " +
+        "screen, beside the plan that chooses them, so you see what a change does before you keep it."
+    const val ON_MACHINE_OPEN = "Open Machine"
+    const val ADVANCED_HELP = "Everything else about the answer that the engine lets you set, including the experimental and debug options."
     /** Why the plan is what it is, step by step (web `machine.tab.why`, `machine.story.*`). */
     const val WHY_PLAN = "Why this plan"
     const val STORY_MEMORY = "Free memory"

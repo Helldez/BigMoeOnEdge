@@ -4,7 +4,7 @@
   // word are the server's; `role` (storage, memory, compute) only picks the colour, and `tone` the
   // badge's. A photograph keeps its credit under it; a drawing takes the ink of the words around it.
   import type { DevicePicture } from '../../lib/types';
-  import { fileUrl } from '../../lib/route';
+  import PartPicture from './PartPicture.svelte';
   import { t } from '../../lib/text';
 
   let {
@@ -33,20 +33,12 @@
     /** The picture's plate: where the stage's flows meet this part. */
     anchor?: HTMLElement;
   } = $props();
-  let broken = $state(false);
   const photo = $derived(!!picture?.credit);
 </script>
 
 <article class="node {role}" class:dim>
   <div class="pic" bind:this={anchor}>
-    {#if picture && !broken}
-      {#if photo}
-        <img src={picture.src} alt={picture.alt ?? name} loading="lazy" onerror={() => (broken = true)} />
-      {:else}
-        <!-- A drawing is an outline: drawn as a mask, so it takes the ink of the page, never its own. -->
-        <span class="drawn" role="img" aria-label={picture.alt ?? name} style:--pic="url('{fileUrl(picture.src)}')"></span>
-      {/if}
-    {/if}
+    {#if picture}<span class="art" class:photo><PartPicture {picture} alt={name} /></span>{/if}
   </div>
   <div class="body">
     <h3 title={name}><span class="sw" aria-hidden="true"></span><span class="nm">{name}</span></h3>
@@ -103,23 +95,20 @@
     overflow: hidden;
   }
   /* Laid over the plate, not in its grid track: a square photo would grow the track past the
-     plate's ratio and be cut by its overflow. */
-  .pic img {
+     plate's ratio and be cut by its overflow. A drawing takes the words' ink at 80% of the plate. */
+  .art {
+    display: block;
+    width: 80%;
+    height: 80%;
+    color: var(--text);
+  }
+  .art.photo {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    object-fit: contain;
     padding: var(--s3);
     box-sizing: border-box;
-    border-radius: var(--radius);
-  }
-  .drawn {
-    width: 80%;
-    height: 80%;
-    background: var(--text);
-    -webkit-mask: var(--pic) center / contain no-repeat;
-    mask: var(--pic) center / contain no-repeat;
   }
   .body {
     display: flex;

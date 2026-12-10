@@ -42,6 +42,7 @@ import androidx.core.content.ContextCompat
 import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.engine.onMachine
 import io.bigmoeonedge.app.ui.ChatNav
 import io.bigmoeonedge.app.ui.BmoeTheme
 import androidx.compose.foundation.layout.Column
@@ -120,7 +121,17 @@ private fun Root() {
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
     // The setting a link points at (the Plan screen, the context warning): Settings lands on it.
     var settingTarget by rememberSaveable { mutableStateOf("") }
-    val openSetting = { key: String -> settingTarget = key; screen = Screen.SETTINGS }
+    // A setting about how this machine runs the model lives on Machine: a link to one lands on its step there.
+    var planTarget by rememberSaveable { mutableStateOf("") }
+    val openSetting = { key: String ->
+        if (Engine.state.value.params?.firstOrNull { it.key == key }?.onMachine() == true) {
+            planTarget = key
+            screen = Screen.PLAN
+        } else {
+            settingTarget = key
+            screen = Screen.SETTINGS
+        }
+    }
     // With nothing on the phone and nothing coming there is nothing to chat with: the first listing of
     // a launch then opens the first run instead. Once: a person who then goes to Chat stays there.
     var firstListingSeen by rememberSaveable { mutableStateOf(false) }
@@ -166,8 +177,14 @@ private fun Root() {
                 ),
             )
             Screen.MODELS -> ModelsScreen(m, onOpenChat = { screen = Screen.CHAT })
-            Screen.PLAN -> PlanScreen(m, onOpenSetting = openSetting, onOpenModels = { screen = Screen.MODELS })
-            Screen.SETTINGS -> SettingsScreen(m, target = settingTarget, onLanded = { settingTarget = "" }, onOpenMetrics = { screen = Screen.METRICS })
+            Screen.PLAN -> PlanScreen(
+                m, onOpenSetting = openSetting, onOpenModels = { screen = Screen.MODELS },
+                target = planTarget, onLanded = { planTarget = "" },
+            )
+            Screen.SETTINGS -> SettingsScreen(
+                m, target = settingTarget, onLanded = { settingTarget = "" }, onOpenMetrics = { screen = Screen.METRICS },
+                onOpenMachine = { screen = Screen.PLAN },
+            )
             Screen.METRICS -> MetricsScreen(m, onBack = { screen = Screen.SETTINGS })
             Screen.SETUP -> SetupScreen(m, onOpenChat = { screen = Screen.CHAT }, onOpenModels = { screen = Screen.MODELS })
         }

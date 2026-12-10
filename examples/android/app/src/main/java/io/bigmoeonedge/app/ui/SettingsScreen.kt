@@ -59,6 +59,7 @@ import io.bigmoeonedge.app.engine.setByYou
 import io.bigmoeonedge.app.engine.resettableKeys
 import io.bigmoeonedge.app.engine.advancedCards
 import io.bigmoeonedge.app.engine.settingsCards
+import io.bigmoeonedge.app.engine.onMachine
 import io.bigmoeonedge.app.engine.valueSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,7 +84,13 @@ private fun advancedCard(group: String) = " advanced:$group"
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(modifier: Modifier = Modifier, target: String = "", onLanded: () -> Unit = {}, onOpenMetrics: () -> Unit = {}) {
+fun SettingsScreen(
+    modifier: Modifier = Modifier,
+    target: String = "",
+    onLanded: () -> Unit = {},
+    onOpenMetrics: () -> Unit = {},
+    onOpenMachine: () -> Unit = {},
+) {
     val context = LocalContext.current
     val engine by Engine.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -227,12 +234,21 @@ fun SettingsScreen(modifier: Modifier = Modifier, target: String = "", onLanded:
                             }
                         }
                     }
+                    // How this machine runs the model is set on Machine, beside the plan that chooses it.
+                    if (settable.any { it.onMachine() }) {
+                        BmoeCard(Modifier.clickable(onClick = onOpenMachine), padding = 12.dp) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(Words.ON_MACHINE, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                Text(Words.ON_MACHINE_OPEN + " >", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Hint(Words.ON_MACHINE_HELP)
+                        }
+                    }
                     if (advanced.isNotEmpty()) {
                         val advOpen = openCards[ADVANCED_SECTION] == true
                         FoldCard(
                             "Advanced settings, ${advanced.sumOf { it.params.size }}",
-                            "Everything else the engine lets you set, which the plan usually decides: the devices that run " +
-                                "the prompt and the answer, the cache, the reads, and the experimental and debug options.",
+                            Words.ADVANCED_HELP,
                             advOpen, onToggle = { openCards = openCards + (ADVANCED_SECTION to !advOpen) },
                         ) {
                             advanced.forEach { c ->

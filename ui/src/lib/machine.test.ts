@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advisorRow, hideDominated, memoryBand, modelSpan, paramsShort, planSteps, sortAdvisor, worstTone, type AdvisorRow } from './machine';
+import { advisorRow, groupOfKey, hideDominated, machineGroups, outsideWalk, memoryBand, modelSpan, paramsShort, planSteps, sortAdvisor, worstTone, type AdvisorRow } from './machine';
 import type { ParamSpec, PlanAvailable, PlanDecision } from './types';
 
 const GiB = 1024 ** 3;
@@ -61,6 +61,31 @@ describe('planSteps', () => {
     );
     expect(main.map((s) => [s.spec.key, s.yours])).toEqual([['a', false], ['b', true]]);
     expect(more.map((s) => s.spec.key)).toEqual(['c']);
+  });
+});
+
+describe('machineGroups', () => {
+  const row = (key: string, group: string, extra: Partial<ParamSpec> = {}) =>
+    ({ key, group, group_label: group.toUpperCase(), group_place: 'machine', group_part: 'compute', level: 'advanced', type: 'int', ...extra }) as ParamSpec;
+  const dec = (knob: string) => ({ knob, group: 'set', source: 'derived' }) as PlanDecision;
+  it('walks the machine groups in order: decisions first, then form rows, then the deeper ones', () => {
+    const params = [
+      row('think', 'generation', { group_place: 'answer' }),
+      row('cache', 'cache', { group_order: 6, form: true }),
+      row('threads', 'devices', { group_order: 2, form: true }),
+      row('devices', 'devices', { group_order: 2 }),
+      row('lanes', 'devices', { group_order: 2, level: 'experimental' }),
+      row('model', 'model', { group_read_only: true }),
+    ];
+    const g = machineGroups([dec('devices'), dec('think')], params, new Set(['lanes']));
+    expect(g.map((x) => x.group)).toEqual(['devices', 'cache']);
+    expect(g[0].steps.map((s) => s.spec.key)).toEqual(['devices']);
+    expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'lanes']);
+    expect(g[0].yours).toBe(1);
+    expect(g[1].rows.map((p) => p.key)).toEqual(['cache']);
+    expect(groupOfKey(g, 'cache')).toBe(1);
+    expect(groupOfKey(g, 'think')).toBe(-1);
+    expect(outsideWalk([dec('devices'), dec('think')], params, new Set(['lanes']), g).map((s) => s.spec.key)).toEqual(['think']);
   });
 });
 

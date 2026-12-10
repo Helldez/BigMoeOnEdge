@@ -2,7 +2,9 @@ import Foundation
 
 /// The settings form (docs/screens.md, "Settings"): "Set by you", every row holding a value the
 /// person set, then one card per group of the parameter table holding the other rows the table
-/// offers on a form (`form`), and where each value came from. Each row appears once. All of it from `GET /api/params` and `GET /api/config`; no group or
+/// offers on a form (`form`), and where each value came from. Only the rows about the answer: the
+/// ones about how this machine runs it (`group_place: machine`) live on Machine, in `MachineWalk`.
+/// Each row appears once. All of it from `GET /api/params` and `GET /api/config`; no group or
 /// parameter is named here. The web UI's `lib/schema.ts`.
 public enum SettingsForm {
     /// One settings card: a group and its shown rows, in table order.
@@ -22,11 +24,11 @@ public enum SettingsForm {
     /// is not in `setByYou` (those live in "Set by you"; a reset sends one back to its group). A
     /// card left with no row is dropped.
     public static func cards(_ params: [ParamSpec], revealed: Set<String> = [], setByYou: Set<String> = []) -> [Card] {
-        grouped(params) { ($0.form || revealed.contains($0.key)) && !setByYou.contains($0.key) }
+        grouped(params) { !$0.onMachine && ($0.form || revealed.contains($0.key)) && !setByYou.contains($0.key) }
     }
 
     /// One card per group of the rows `keep` takes, groups in the table's order, rows in table order.
-    private static func grouped(_ params: [ParamSpec], keep: (ParamSpec) -> Bool) -> [Card] {
+    static func grouped(_ params: [ParamSpec], keep: (ParamSpec) -> Bool) -> [Card] {
         var order: [String] = []
         var cards: [String: Card] = [:]
         var position: [String: (order: Int, first: Int)] = [:]
@@ -52,12 +54,11 @@ public enum SettingsForm {
     /// except where its group is read-only (the model a load chose, shown with no control).
     public static func settable(_ p: ParamSpec) -> Bool { p.kind != .path || p.groupReadOnly }
 
-    /// Advanced settings: every other row a client may set, the ones the form leaves to the plan
-    /// (which devices run the prompt and the answer, the cache, the reads, the experimental and debug
-    /// knobs), cut into the same group cards in the same order, less the rows in `setByYou`, so each
+    /// Advanced settings: every other answer row a client may set that the form leaves out (the
+    /// experimental and debug ones among them), cut into the same group cards in the same order, less the rows in `setByYou`, so each
     /// row still appears once on the page. The web UI's `advancedCards`.
     public static func advancedCards(_ params: [ParamSpec], setByYou: Set<String> = []) -> [Card] {
-        grouped(params) { !$0.form && settable($0) && !$0.groupReadOnly && !setByYou.contains($0.key) }
+        grouped(params) { !$0.onMachine && !$0.form && settable($0) && !$0.groupReadOnly && !setByYou.contains($0.key) }
     }
 
     /// What "Reset all my values" removes: the person's own values, never a key the server was

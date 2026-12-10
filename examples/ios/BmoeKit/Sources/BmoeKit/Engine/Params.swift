@@ -52,6 +52,12 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public let groupHelp: String
     /// The group is set with a control of its own (the model, from Models): shown, not edited.
     public let groupReadOnly: Bool
+    /// Where a front-end shows the group (`group_place`): `answer` (what the reply is, in Settings)
+    /// or `machine` (how this machine runs it, on Machine beside the plan). Absent: the answer's.
+    public let groupPlace: String
+    /// The part of the machine a machine group is about (`group_part`: compute, memory, storage),
+    /// whose picture goes beside it; empty for none.
+    public let groupPart: String
     public let level: Level
     /// The table offers the row on a settings form (`form`): the short list every front-end shows.
     public let form: Bool
@@ -83,6 +89,9 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
 
     public var id: String { key }
 
+    /// A row about how this machine runs the model: the Machine screen holds it, beside the plan.
+    public var onMachine: Bool { groupPlace == "machine" }
+
     public init(_ j: JSON) {
         key = j["key"].string(or: "")
         label = j["label"].string(or: key)
@@ -92,6 +101,8 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
         groupOrder = j["group_order"].int
         groupHelp = j["group_help"].string(or: "")
         groupReadOnly = j["group_read_only"].bool(or: false)
+        groupPlace = j["group_place"].string(or: "answer")
+        groupPart = j["group_part"].string(or: "")
         // No level is a basic row; a level this app does not know yet is taken as the deepest, so
         // a new kind of row is left off the form rather than shown with the recommended ones.
         level = Level(rawValue: j["level"].string(or: "basic")) ?? .debug

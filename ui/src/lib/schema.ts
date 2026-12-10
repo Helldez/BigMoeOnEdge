@@ -23,8 +23,13 @@ export interface SettingsCard {
  * person set, which `setByYou` lists instead (each row appears once). Nothing here names a group or
  * a parameter.
  */
+/** A row about how this machine runs the model: the Machine screen holds it, beside the plan. */
+export function onMachine(p: ParamSpec): boolean {
+  return p.group_place === 'machine';
+}
+
 export function settingsCards(params: readonly ParamSpec[], userKeys?: ReadonlySet<string>): SettingsCard[] {
-  return groupCards(params, (p) => inForm(p) && (p.group_read_only === true || !(userKeys?.has(p.key) ?? false)));
+  return groupCards(params, (p) => !onMachine(p) && inForm(p) && (p.group_read_only === true || !(userKeys?.has(p.key) ?? false)));
 }
 
 /**
@@ -44,12 +49,12 @@ export function settable(p: ParamSpec): boolean {
 export function advancedCards(params: readonly ParamSpec[], userKeys?: ReadonlySet<string>): SettingsCard[] {
   return groupCards(
     params,
-    (p) => !inForm(p) && settable(p) && p.group_read_only !== true && !(userKeys?.has(p.key) ?? false),
+    (p) => !onMachine(p) && !inForm(p) && settable(p) && p.group_read_only !== true && !(userKeys?.has(p.key) ?? false),
   );
 }
 
 /** One card per group of the rows `keep` takes, groups in the table's order, rows in table order. */
-function groupCards(params: readonly ParamSpec[], keep: (p: ParamSpec) => boolean): SettingsCard[] {
+export function groupCards(params: readonly ParamSpec[], keep: (p: ParamSpec) => boolean): SettingsCard[] {
   const cards = new Map<string, { card: SettingsCard; order: number; first: number }>();
   params.forEach((p, i) => {
     if (!keep(p)) return;

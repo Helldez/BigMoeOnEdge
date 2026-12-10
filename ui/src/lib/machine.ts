@@ -2,7 +2,8 @@
 // against each other, which of the plan's decisions a person may change, and how the model advisor
 // orders what fits. Pure, over the API's shapes: every word comes from the server or the dictionary.
 import { modelTitle } from './modelName';
-import type { CatalogCheck, ParamSpec, PlanAvailable, PlanDecision, PlanEffect } from './types';
+import { groupCards, inForm, onMachine, settable } from './schema';
+import type { CatalogCheck, DevicePicture, ParamSpec, PlanAvailable, PlanDecision, PlanEffect } from './types';
 
 /** A part of the machine's memory bar. `kind` picks the colour; `label` is the server's word or the dictionary's. */
 export interface BandPart {
@@ -99,6 +100,80 @@ export function planSteps(
     (spec.level === 'basic' || spec.level === 'advanced' ? main : more).push(step);
   }
   return { main, more };
+}
+
+/**
+ * One step of the Machine screen's walk through the settings: a group of the table about how this
+ * machine runs the model (`group_place: machine`), with the part of the machine it is about. Its
+ * decisions come first, in the plan's order, as steps to try; then the group's other rows a person
+ * may set: the ones a form offers (or the person set) in `rows`, the deeper ones in `more`.
+ */
+export interface MachineGroup {
+  group: string;
+  label: string;
+  help: string;
+  part: string;
+  steps: Step[];
+  rows: ParamSpec[];
+  more: ParamSpec[];
+  /** How many of its rows the person set. */
+  yours: number;
+}
+
+export function machineGroups(
+  decisions: readonly PlanDecision[],
+  params: readonly ParamSpec[],
+  userKeys: ReadonlySet<string>,
+): MachineGroup[] {
+  const { main, more } = planSteps(decisions, params, userKeys);
+  const steps = [...main, ...more];
+  const cards = groupCards(params, (p) => onMachine(p) && settable(p) && p.group_read_only !== true);
+  return cards.map((c) => {
+    const decided = steps.filter((s) => s.spec.group === c.group);
+    const keys = new Set(decided.map((s) => s.spec.key));
+    const left = c.params.filter((p) => !keys.has(p.key));
+    const offered = (p: ParamSpec) => inForm(p) || userKeys.has(p.key);
+    return {
+      group: c.group,
+      label: c.label,
+      help: c.help,
+      part: c.params[0].group_part ?? '',
+      steps: decided,
+      rows: left.filter(offered),
+      more: left.filter((p) => !offered(p)),
+      yours: c.params.filter((p) => userKeys.has(p.key)).length,
+    };
+  });
+}
+
+/** The picture of the part a step is about, as the stage draws it; undefined for none. */
+export function partPicture(plan: PlanAvailable, part: string): DevicePicture | undefined {
+  if (part === 'memory') return plan.host?.memory_picture;
+  if (part === 'storage') return plan.host?.storage_picture;
+  if (part === 'compute') return (plan.devices?.find((d) => d.status === 'used') ?? plan.devices?.[0])?.picture;
+  return undefined;
+}
+
+/**
+ * The plan's decisions no step of the walk holds: a parameter of the answer the plan decided (the
+ * context, say). They follow the walk, so every decision stays in view where it can be tried.
+ */
+export function outsideWalk(
+  decisions: readonly PlanDecision[],
+  params: readonly ParamSpec[],
+  userKeys: ReadonlySet<string>,
+  groups: readonly MachineGroup[],
+): Step[] {
+  const walked = new Set(groups.flatMap((g) => g.steps.map((s) => s.spec.key)));
+  const { main, more } = planSteps(decisions, params, userKeys);
+  return [...main, ...more].filter((s) => !walked.has(s.spec.key));
+}
+
+/** The step a parameter lives in, by its index in `groups`; -1 when no step holds it. */
+export function groupOfKey(groups: readonly MachineGroup[], key: string): number {
+  return groups.findIndex(
+    (g) => g.steps.some((s) => s.spec.key === key) || g.rows.some((p) => p.key === key) || g.more.some((p) => p.key === key),
+  );
 }
 
 /** The decisions that are no setting: the facts and the reasoning the plan stands on. */

@@ -464,8 +464,15 @@ server beside a code a UI colours by.
   the view's one readout.
 - **Why this plan**, under the stage, always in view: the planner's reasoning in its order (below).
 - **The plan in detail**, two tabs under it:
-  - **Choices.** The plan's decisions that are parameters, as table rows in the plan's order (those
-    a settings form offers first, the deeper ones folded with their count), under the columns
+  - **Choices.** A walk through the parts of the machine, one step per group the table places on
+    the machine (`group_place: machine`: where it runs and its threads, expert streaming, prefill,
+    the expert cache, memory, prefetch, speculative decoding, diagnostics), in `group_order`. The
+    steps sit in a row of numbered buttons, each with the picture of its part (`group_part`: the
+    device that writes the answer, the memory or the storage, as the stage draws them, or an icon for
+    diagnostics) and how many of its rows the person set. The open step shows the picture large, its
+    `group_help`, and Back and Next naming the step on either side. A link to a machine row
+    (`#/plan/<key>`, or `#/settings/<key>` for such a row) opens its step. In a step, first "What
+    the plan chose": its decisions that are parameters, as table rows in the plan's order, under the columns
     Decision, Value, Comes from: the setting's label with the decision's brief under it, its value in
     words, where it came from (Measured here, Worked out, Rule, Your setting, Not measured yet), and
     Change. Change opens the priced editor under the row: the setting's help, its own control drawn
@@ -477,7 +484,9 @@ server beside a code a UI colours by.
     the answers' quality, and the settings the rules moved around it, each from and to. The editor's
     edge takes the worst tone, and a setting that changes the answers themselves says so. Keep this
     stores the value as the person's (`PUT /api/config`), Back to automatic gives it back to the
-    plan, Cancel closes; both apply at the next load. Folded at the end, what the planner found:
+    plan, Cancel closes; both apply at the next load. Then "You can also set": the group's rows the
+    plan did not decide that a form offers or the person set, as the Engine settings draw them, and
+    folded, its deeper rows with their level. Folded at the end of the walk, what the planner found:
     the notes that are no setting, each with its value and brief.
   - **Last runs.** The runs this server made (`GET /api/runs`), newest first, as a table: the model
     and when, Automatic or By hand with the settings the person changed, the speed expected and the
@@ -533,8 +542,11 @@ server's, beside a code the app reads for a colour.
   results did not match); a tap says why.
 - **Cache hits**: the rate measured, with a mark at the one the plan credited, or the credited one
   alone.
-- **Choices**: the decisions as rows, "Set by the plan" open on a sheet with hairlines between the
-  rows, "Left as is" and "Notes" folded with their counts. A row shows the setting's label, where
+- **Choices**: the same walk as the web's, one step per machine group, the steps a row of chips
+  that scrolls sideways, each with its part's picture, and the open step on a sheet with Back and
+  Next. A step's decisions are rows, then its other settings as Settings draws them, the deeper ones
+  folded. The decisions outside the machine's groups follow the walk as before: "Set by the plan"
+  open on a sheet with hairlines between the rows, "Left as is" and "Notes" folded with their counts. A row shows the setting's label, where
   its value came from, and the value; a tap opens the brief, the full reason behind Why, and the way
   to the setting's own control, the row Settings draws for it from the parameter table, so a value
   is changed in place and kept as the person's (a choice with no row in the table still leads to
@@ -623,7 +635,9 @@ control that needs the width (a list of devices to tick, a path) goes under the 
   apps have the same button at the end of Settings (Android's sideloaded build only: a store
   updates the Play one); a newer release opens its page, since the feed carries no installer for a
   phone.
-- **Engine.** The parameter table, below. A link to one parameter (`#/settings/<key>`) opens it here.
+- **Engine.** The rows of the parameter table about the answer (`group_place: answer`), below. The
+  rows about how this machine runs it live on the Machine screen's Choices. A card here says so and
+  opens it, and a link to one of them (`#/settings/<key>`) lands there. A link to any other row opens it here.
 
 - **From the table** (`GET /api/params`): one fold per group, in the table's order
   (`group_order`), titled with `group_label`, its row count and its one line of `group_help`; on
@@ -646,10 +660,8 @@ control that needs the width (a list of devices to tick, a path) goes under the 
   and the few deeper ones a person picks rather than the plan (which devices, speculative drafts).
   No level filter and no search: every group starts closed, with its row count.
 - **Advanced settings.** Below the groups, one fold, closed, with its row count: every other
-  row a client may set (all but a path, given at launch), the ones the plan usually decides, in
-  the same groups and the same order: the prefill device, the compute devices and backends,
-  layers per device, the caches, the reads, the experimental and debug rows. An experimental or
-  debug row says so with a chip. A link to one of these rows opens the fold and its group.
+  answer row a client may set (all but a path, given at launch) that the form leaves out, in the
+  same groups and the same order. An experimental or debug row says so with a chip. A link to one of these rows opens the fold and its group.
 - **Set by you.** First among the groups, shown while there is any: every value the person set, in
   or out of the form, in table order, each with its way back (to the plan's value or the default).
   A row the person set lives there and leaves its group, so each row appears once; a reset sends it

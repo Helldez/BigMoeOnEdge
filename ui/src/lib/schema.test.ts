@@ -70,6 +70,11 @@ describe('inForm', () => {
 });
 
 describe('advancedCards', () => {
+  it('leaves the rows about how this machine runs it to the Machine screen', () => {
+    const m = [spec('a', 'g1', 'basic'), spec('t', 'g2', 'basic', { group_place: 'machine' }), spec('u', 'g2', 'debug', { group_place: 'machine' })];
+    expect([...settingsCards(m), ...advancedCards(m)].flatMap((x) => keys(x.params))).toEqual(['a']);
+  });
+
   it('holds every row the form leaves out, cut into the same groups in the same order', () => {
     const ordered = rows.map((p) => ({ ...p, group_order: Number(p.group.slice(1)) }));
     const c = advancedCards(ordered);

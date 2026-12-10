@@ -1,11 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
-  import ParamField from './ParamField.svelte';
+  import ConfigField from './ConfigField.svelte';
   import { api, isStopped } from '../../lib/api';
   import { commandLine } from '../../lib/format';
-  import { decisionsByKnob, planDecisions } from '../../lib/plan';
-  import { advancedCards, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
+  import { advancedCards, onMachine, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
+  import { href } from '../../lib/route';
   import { router } from '../../stores/router.svelte';
   import { server } from '../../stores/server.svelte';
   import { settings } from '../../stores/settings.svelte';
@@ -15,8 +15,6 @@
   let params = $derived(server.params ?? []);
   let userKeys = $derived(new Set(config?.user_keys ?? []));
   let resettable = $derived(resettableKeys(config?.user_keys ?? [], config?.launch_keys ?? [], params));
-  let reloadKeys = $derived(new Set(config?.reload_keys ?? []));
-  let decisions = $derived(decisionsByKnob(planDecisions(config?.plan)));
   let command = $derived(config ? commandLine(config.args) : '');
 
   // What the person set is one card of its own, form or not, so it is all in view and resettable;
@@ -147,15 +145,7 @@
         <span class="muted ghelp">{t('settings.mine.help')}</span>
       </summary>
       {#each mine as spec (spec.key)}
-        <ParamField
-          {spec}
-          value={config.values[spec.key]}
-          userSet={true}
-          rejected={settings.rejected[spec.key]}
-          decision={decisions.get(spec.key)}
-          needsReload={reloadKeys.has(spec.key)}
-          readOnly={false}
-        />
+        <ConfigField {spec} />
       {/each}
     </details>
   {/if}
@@ -171,18 +161,17 @@
         {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
       </summary>
       {#each c.params as spec (spec.key)}
-        <ParamField
-          {spec}
-          value={config.values[spec.key]}
-          userSet={userKeys.has(spec.key)}
-          rejected={settings.rejected[spec.key]}
-          decision={decisions.get(spec.key)}
-          needsReload={reloadKeys.has(spec.key)}
-          readOnly={c.readOnly}
-        />
+        <ConfigField {spec} readOnly={c.readOnly} />
       {/each}
     </details>
   {/each}
+  {#if params.some(onMachine)}
+    <a class="group on-machine" href={href('plan')}>
+      <span class="title">{t('settings.onMachine')}</span>
+      <span class="muted ghelp">{t('settings.onMachine.help')}</span>
+      <span class="open">{t('settings.onMachine.open')} →</span>
+    </a>
+  {/if}
   {#if advanced.length > 0}
     <details
       class="advanced"
@@ -206,15 +195,7 @@
             {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
           </summary>
           {#each c.params as spec (spec.key)}
-            <ParamField
-              {spec}
-              value={config.values[spec.key]}
-              userSet={false}
-              rejected={settings.rejected[spec.key]}
-              decision={decisions.get(spec.key)}
-              needsReload={reloadKeys.has(spec.key)}
-              showLevel={true}
-            />
+            <ConfigField {spec} showLevel />
           {/each}
         </details>
       {/each}
@@ -223,6 +204,19 @@
 {/if}
 
 <style>
+  /* The way to the Machine screen, where the rows about how this machine runs the model live. */
+  .on-machine {
+    display: grid;
+    gap: var(--s1);
+    padding: var(--s4) 0;
+    text-decoration: none;
+    color: inherit;
+  }
+  .on-machine .open {
+    order: 3;
+    color: var(--accent-ink);
+    font-weight: 550;
+  }
   .head {
     display: flex;
     align-items: center;

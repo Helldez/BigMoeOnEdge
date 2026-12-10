@@ -12,6 +12,9 @@
   import { desktopState } from '../stores/desktop.svelte';
   import { t } from '../lib/text';
   import { router } from '../stores/router.svelte';
+  import { server } from '../stores/server.svelte';
+  import { onMachine } from '../lib/schema';
+  import { keyHref } from '../lib/route';
 
   const ALL_SECTIONS = ['general', 'providers', 'system', 'engine', 'metrics'] as const;
   type Section = (typeof ALL_SECTIONS)[number];
@@ -27,6 +30,12 @@
   $effect(() => {
     void router.target;
     picked = null;
+  });
+  // A row about how this machine runs the model lives on the Machine screen: a link to one lands there.
+  $effect(() => {
+    const key = router.target;
+    const spec = key ? server.params?.find((p) => p.key === key) : undefined;
+    if (spec && onMachine(spec)) location.replace(keyHref('plan', key));
   });
 </script>
 

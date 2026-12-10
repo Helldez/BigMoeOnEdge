@@ -4,7 +4,9 @@ package io.bigmoeonedge.app.engine
  * The settings form as docs/screens.md ("Settings") describes it, worked out from the parameter
  * table alone: "Set by you" first, every value the person set, then one card per group in the
  * table's group order, each listing the rows the table marks for a form (`form`) that the person has
- * not set, in the table's order, and where each value came from. Each row appears once on the page.
+ * not set, in the table's order, and where each value came from. Only the answer's groups: a row
+ * about how this machine runs it ([onMachine]) lives on the Machine screen ([machineGroups]). Each
+ * row appears once on the page.
  * Nothing here names a group or a parameter. Same rules as the web UI (ui/src/lib/schema.ts).
  */
 
@@ -27,7 +29,7 @@ data class SettingsCard(
 fun settingsCards(params: List<ParamSpec>, pinned: Set<String> = emptySet(), mine: Set<String> = emptySet()): List<SettingsCard> {
     return ParamSpec.grouped(params).mapNotNull { (_, rows) ->
         val first = rows.first()
-        val shown = rows.filter { (it.form || it.key in pinned) && it.key !in mine }
+        val shown = rows.filter { !it.onMachine() && (it.form || it.key in pinned) && it.key !in mine }
         if (shown.isEmpty()) return@mapNotNull null
         SettingsCard(
             group = first.group,
@@ -46,15 +48,15 @@ fun settingsCards(params: List<ParamSpec>, pinned: Set<String> = emptySet(), min
 fun ParamSpec.settable(): Boolean = type != "path" || groupReadOnly
 
 /**
- * Advanced settings: every other row a client may set, the ones the form leaves to the plan (which
- * devices run the prompt and the answer, the cache, the reads, the experimental and debug knobs),
- * cut into the same group cards in the same order, less the rows in [mine] ("Set by you" lists
+ * Advanced settings: every other row about the answer a client may set that the form leaves out
+ * (the experimental and debug ones among them), cut into the same group cards in the same order,
+ * less the rows in [mine] ("Set by you" lists
  * them), so each row still appears once on the page. Same rule as the web UI's `advancedCards`.
  */
 fun advancedCards(params: List<ParamSpec>, mine: Set<String> = emptySet()): List<SettingsCard> {
     return ParamSpec.grouped(params).mapNotNull { (_, rows) ->
         val first = rows.first()
-        val shown = rows.filter { !it.form && it.settable() && !it.groupReadOnly && it.key !in mine }
+        val shown = rows.filter { !it.onMachine() && !it.form && it.settable() && !it.groupReadOnly && it.key !in mine }
         if (shown.isEmpty()) return@mapNotNull null
         SettingsCard(group = first.group, label = first.groupLabel.ifEmpty { first.group }, help = first.groupHelp, readOnly = false, params = shown)
     }

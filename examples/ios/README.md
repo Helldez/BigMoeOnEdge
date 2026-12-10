@@ -72,7 +72,10 @@ load would open, then reads top down as the Android app does (docs/screens.md, "
 plan)"): the plan's sentence, Measure again and Apply, the machine on the cutting mat (storage,
 memory with its rows on a tap, the devices in use, each on its picture's plate in its role's
 colour, and the speed at its foot in the dot-matrix face), the other devices folded under it, the
-cache hits, and the Choices; Settings opens with **Serve on the network**, a card whose header says the
+cache hits, and the Choices: a walk through the machine's parts, one step per group the server
+places on the machine (`group_place: machine`), numbered in a row that scrolls sideways, each with its
+part's picture. The open step lists what the plan chose there (each changed where it is read), then
+the group's other settings, the deeper ones folded, with Back and Next. Settings opens with **Serve on the network**, a card whose header says the
 state even while it is closed (Off, or On and the first address, or On but not on a network); inside
 are the switch, each address with Copy, the API key masked in blocks of four on its own line, with Show, Copy and New key (which
 restarts the engine on the new key), the base URL a client takes, and that prompts and answers
@@ -81,11 +84,13 @@ Mist), each shown in its own colours and applied at once; System follows the
 device, Mist by day and Ink by night, and Ink is what a person who never chose sees. A choice
 stored by an older version as Light or Dark becomes Mist or Ink (`ThemeChoices` in BmoeKit). Then **Set by you, N**, every value the person
 set, on the form or not, in table order, each with its reset or plan action, shown when there is
-one; then one card per engine group holding the other rows the parameter table offers on a form
-(`form`), so each row appears once and a reset sends it back to its group; then **Advanced
-settings**, one fold holding every other row a client may set in the same group cards, experimental
-and debug rows marked. Every card is closed until opened; a row carries a chip for where its value came from, and a link from Machine opens the
-row's card ("Set by you" for a value the person set) and lands on it.
+one; then one card per engine group about the answer holding the other rows the parameter table
+offers on a form (`form`), so each row appears once and a reset sends it back to its group; then a
+card that opens Machine, where the rows about how this machine runs the model live; then **Advanced
+settings**, one fold holding every other answer row a client may set in the same group cards,
+experimental and debug rows marked. Every card is closed until opened; a row carries a chip for where
+its value came from. A link to a row opens its card ("Set by you" for a value the person set) and lands
+on it; a link to a row about the machine opens its step on Machine.
 After them, "This app" (which starts and stops the engine), the updates, and **Metrics**, always
 at the end of Settings; its **Record** switch (off by default) records a per-token CSV for every
 loaded model.

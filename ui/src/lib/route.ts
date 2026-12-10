@@ -26,9 +26,14 @@ export function parseTarget(hash: string): string {
   }
 }
 
-/** A link to the settings screen, scrolled to parameter `key` (a key the server named). */
+/** A link to `route` landing on parameter `key` (a key the server named). */
+export function keyHref(route: Route, key: string): string {
+  return `${href(route)}/${encodeURIComponent(key)}`;
+}
+
+/** A link to the settings screen, scrolled to parameter `key`; a machine row forwards to Machine. */
 export function settingHref(key: string): string {
-  return `${href('settings')}/${encodeURIComponent(key)}`;
+  return keyHref('settings', key);
 }
 
 /** A file the server serves (a device drawing), as an absolute URL: a relative `url()` given to CSS

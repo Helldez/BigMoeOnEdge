@@ -414,8 +414,8 @@ template) and that the rows of the machine's devices list them (below). Each ele
 
 ```json
 {"key": "cache-mb", "label": "Expert cache", "type": "int", "group": "cache",
- "group_label": "Expert cache", "group_help": "The memory that keeps experts once read, ...",
- "group_order": 5, "level": "basic", "form": true, "scope": "session", "help": "...",
+ "group_label": "Expert cache", "group_help": "RAM that keeps experts once read, ...",
+ "group_order": 5, "group_place": "machine", "level": "basic", "form": true, "scope": "session", "help": "...",
  "flag": "--cache-mb", "min": 0, "unit": "MiB", "typical": {"min": 1500, "max": 8192},
  "special": [{"value": 0, "label": "off"}], "accepts_auto": true, "default": "auto"}
 ```
@@ -436,7 +436,12 @@ tokens"). A form shows the groups in `group_order` (a
 row's place in the array is not its group's: a group's rows need not be contiguous), each under its
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
 sets with a control of its own (the model file, from the model list), which a settings form shows
-without editing; the field is absent otherwise. The prompt's reads are their own group, `prefill`;
+without editing; the field is absent otherwise. `group_place` says where a front-end shows the
+group: `answer` (what the reply is: its length, thinking, sampling, quality trades) in Settings,
+`machine` (how this machine runs it: devices and threads, streaming, cache, memory, speculation,
+diagnostics) on the Machine screen beside the plan. `group_part` (`compute`, `memory` or `storage`;
+absent otherwise) names the part of the machine a `machine` group is about, whose picture a front-end
+shows beside it. The prompt's reads are their own group, `prefill`;
 the devices the prompt and the answer run on are `devices` ("Where it runs").
 
 A row whose choices are the machine's own devices (`devices`, "Writing the answer", and

@@ -44,6 +44,12 @@ data class ParamSpec(
     val groupHelp: String = "",
     /** The group is set with a control of its own (the model, from Models): shown, not edited. */
     val groupReadOnly: Boolean = false,
+    /** Where the group is shown (`group_place`): `answer` (what the reply is) in Settings, `machine` (how
+     *  this machine runs it) on the Machine screen beside the plan. An older server sends none: answer. */
+    val groupPlace: String = "answer",
+    /** The part of the machine a machine group is about (`group_part`: compute, memory, storage), whose
+     *  picture goes beside it; empty for none. */
+    val groupPart: String = "",
     /** A choice that also offers "let the plan decide" ([automaticLabel]), first: taking it removes the
      *  person's value rather than setting one. The machine's devices are such a choice. */
     val automatic: Boolean = false,
@@ -153,6 +159,8 @@ data class ParamSpec(
                 groupOrder = if (o.has("group_order") && !o.isNull("group_order")) o.optInt("group_order") else null,
                 groupHelp = o.optString("group_help", ""),
                 groupReadOnly = o.optBoolean("group_read_only", false),
+                groupPlace = o.optString("group_place", "").ifEmpty { "answer" },
+                groupPart = o.optString("group_part", ""),
                 automatic = o.optBoolean("automatic", false),
                 automaticLabel = o.optString("automatic_label", ""),
                 multiple = o.optBoolean("multiple", false),
@@ -183,6 +191,9 @@ data class ParamSpec(
         }
     }
 }
+
+/** A row about how this machine runs the model: the Machine screen holds it, beside the plan. */
+fun ParamSpec.onMachine(): Boolean = groupPlace == "machine"
 
 /** A value as the config carries it, rendered for a field: numbers plain, `auto` as is, bools as is. */
 fun paramValueText(v: Any?): String = when (v) {

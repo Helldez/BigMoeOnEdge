@@ -34,6 +34,11 @@ export interface ParamSpec {
   group_order?: number;
   /** A form shows the group's values without a control: a front-end sets them elsewhere. */
   group_read_only?: boolean;
+  /** Where a front-end shows the group: what the reply is (Settings), or how this machine runs it
+   *  (the Machine screen, beside the plan). Absent from an older server: the answer's. */
+  group_place?: 'answer' | 'machine' | (string & {});
+  /** The part of the machine a machine group is about, whose picture goes beside it. */
+  group_part?: 'compute' | 'memory' | 'storage' | (string & {});
   level: ParamLevel | (string & {});
   /** A settings form offers the row; the rest are the CLI's (the plan sets them). */
   form?: boolean;
