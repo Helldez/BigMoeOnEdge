@@ -373,7 +373,7 @@ std::string fill_template(const std::string & text, const ConnectFacts & f, bool
 }
 
 json serving_facts(const ConnectFacts & facts) {
-    // The protocols the routes of http_server.cpp answer (docs/server-api.md): OpenAI's chat and
+    // The protocols the routes of chat_routes.cpp and llama_routes.cpp answer (docs/server-api.md): OpenAI's chat and
     // responses, Anthropic's messages, and llama-server's own endpoints, each at its path.
     struct Served {
         const char *id, *label, *path;

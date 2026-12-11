@@ -10,11 +10,15 @@ a single ~25-line hook on a fork branch with an explicit sunset (see below and
 ## Layers
 
 ```
-frontend/       what every front-end does the same way: user_dirs (the per-user data folder,
-                and the folder each model's measurements are kept in), so what one measured is
+frontend/       what every front-end does the same way: user_dirs (the per-user data, config and
+                home folders, and the folder each model's measurements are kept in), so what one measured is
                 the others', and backend_env (what the compute backends read from their environment,
                 one table set before any loads); linked by bmoe-cli, bmoe-server and the desktop app
-cli/            bmoe-cli — parses flags, the only place env vars are read
+cli/            bmoe-cli: main.cpp runs a command line and reports the run, over the bmoe_cli_lib
+                library (cli.h): cli_args (the flags, the parameter table's and its own, and the
+                usage), cli_env (the engine's env overrides, the only place they are read),
+                cli_session (the BMOE_* line protocol and --session, its requests read as JSON),
+                cli_ppl (--ppl), cli_plan (--auto and the plan it explains)
 server/         bmoe-server: the application framework every UI speaks to (docs/application-framework.md),
                 and the engine behind the desktop web UI (docs/server-api.md)
                 openai_chat (the chat protocol), anthropic_messages and openai_responses (the
@@ -24,7 +28,9 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 OpenAI's shapes), image_part (an image as
                 a protocol carries it, inline, to the engine's ChatImage), turn_queue,
                 server_seams (what a test puts in place of the engine and the planner),
-                settings_store, event_bus, json_util,
+                settings_store, event_bus, json_util, text_util and fs_util (string and file helpers),
+                adapter_util (what the protocol adapters read the same way: a string field, a
+                tool_choice), param_keys (the parameter keys the server names, written once),
                 model_files (which gguf names make one model, the one-level folder scan, and what a
                 file is for by its header: model, projector, draft), plan_view (the plan as the Machine
                 screen draws it, every word included, and a tried change's effects in words),
@@ -71,8 +77,15 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 routes), pure and tested;
                 platform: the only file with platform #ifs, a library of its own
                 (bmoe_server_platform) the desktop app links too, with listen_port (the port the
-                server takes, the fallback past ports in use, the port file a launcher reads); http_server: the HTTP routes and
-                run(); the whole is the bmoe_server library, main.cpp the process around it
+                server takes, the fallback past ports in use, the port file a launcher reads, and
+                run_captured, the one way a program is run for its output);
+                server_options (the flags, one table, and the defaults the server starts from);
+                api_paths (every route path, written once); app (the App the routes share: the
+                engine host, the library, the settings; app_load its loads and plans); one file per
+                group of routes (routes.h: system_routes, chat_routes, llama_routes, model_routes,
+                plan_routes), answering through http_reply (JSON, errors, SSE and its keepalive);
+                server_run: run(), the composition root; the whole is the bmoe_server library,
+                main.cpp the process around it
 desktop/        bmoe-desktop (docs/desktop-app.md): the native window over the system's web view
                 (third_party/webview), bmoe-server as its child process (supervisor), the app's
                 rules apart from any window (app_core: preferences, server arguments, bridge guard,

@@ -124,7 +124,8 @@ flowchart LR
 
 ## cli — bmoe-cli
 
-`cli/main.cpp`, `main`. The flags are parsed first: a typed table parameter becomes a pin.
+`cli/main.cpp`, `main`, over `cli/cli_*.cpp`. The flags are parsed first (`parse_args`): a typed
+table parameter becomes a pin.
 Front-end flags (`--auto`, `--plan`, `--probe*`, `--session`, `--ppl*`, traces) only set locals.
 
 <!-- dt:graph cli -->
@@ -158,18 +159,18 @@ flowchart TD
 
 #### `cli.switch-exclusive` — Two switches of one parameter
 - parent: —
-- code: `cli/main.cpp` · `main`
+- code: `cli/cli_args.cpp` · `parse_args`
 - condition: `if (r.via_switch && r.param->exclusive_switches) {`
 - The `spec` parameter only, through `--mtp` and `--ngram`. Giving both is an error (exit 2), not a
   precedence. `bmoe-server` has no such check: the last switch wins there.
 
 #### `cli.env` — An environment override, unless a flag said it
 - parent: —
-- code: `cli/main.cpp` · `main`
-- condition: `if (seen.count(e.key) || !v || !*v) continue;`
-- The variables are the `kEnvOverrides` table: `BMOE_CACHE_MB`, `BMOE_IO_THREADS`, `BMOE_OVERLAP`,
+- code: `cli/cli_env.cpp` · `apply_env_overrides`
+- condition: `if (o.seen.count(e.key) || !v || !*v) continue;`
+- The variables are the `k_env_overrides` table: `BMOE_CACHE_MB`, `BMOE_IO_THREADS`, `BMOE_OVERLAP`,
   `BMOE_PREFETCH`, `BMOE_N_EXPERT_USED`, `BMOE_PREDICT_LOG`, `BMOE_PREDICT_PREFETCH` and
-  `BMOE_PROGRESS`.
+  `BMOE_PROGRESS`, each read once.
 - A typed flag wins, and an unset or empty variable is skipped.
 - Otherwise the value is set through the parameter's own row. A boolean is read as "any non-zero
   integer is on". A value that does not parse is a warning, and the default stays.
@@ -178,7 +179,7 @@ flowchart TD
 #### `cli.cache-auto` — Streaming with no cache given sizes the cache itself
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (cfg.moe.enabled && !cfg.moe.cache_auto && !seen.count("cache-mb") && std::getenv("BMOE_CACHE_MB") == nullptr)`
+- condition: `if (cfg.moe.enabled && !cfg.moe.cache_auto && !seen.count("cache-mb") && !env.defined.count("cache-mb"))`
 - yes → `cache_auto = true`. The streamer sizes its cache at load (`open.stream.cache-auto`).
 - no → the cache the caller gave, an explicit 0 included.
 - A set-but-empty `BMOE_CACHE_MB` is skipped by `cli.env` but still blocks this default. Streaming
@@ -187,17 +188,17 @@ flowchart TD
 #### `cli.auto` — Plan the run (`--auto`, `--plan`, `--probe*`)
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (auto_plan && !cfg.model_path.empty()) {`
+- condition: `if (o.auto_plan && !cfg.model_path.empty()) {`
 - yes → the plan's pins are every typed key, plus every env variable that is set (even one that did
   not parse). The run then goes through `probe_and_plan` (`plan.*`), and `cfg = plan.config`
-  replaces the whole configuration.
+  replaces the whole configuration (`run_auto_plan`, `cli/cli_plan.cpp`).
 - no → the flags as given. `--auto` without `-m` plans nothing, silently.
 
 #### `cli.auto.isolated` — Probe each device in a child process
 - parent: `cli.auto`
 - when: planning
-- code: `cli/main.cpp` · `main`
-- condition: `if (isolated_probes) {`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
+- condition: `if (o.isolated_probes) {`
 - yes (default) → a device is probed by `bmoe-cli -m <model> --probe-device <dev>`, so a driver
   crash costs the child, not the run.
 - no (`--no-isolated-probes`) → probed in this process.
@@ -205,7 +206,7 @@ flowchart TD
 #### `cli.auto.records` — What an earlier run of this model left
 - parent: `cli.auto`
 - when: planning
-- code: `cli/main.cpp` · `main`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
 - condition: `if (routing.load(kept)) opt.routing = &kept;`
 - condition: `if (routing.load_knobs(knobs_kept)) opt.knobs = &knobs_kept;`
 - Each record is kept per model fingerprint, in `<data>/routing` (or `--routing-dir`). When it
@@ -217,8 +218,8 @@ flowchart TD
 #### `cli.auto.prefill-unconfirmed` — Mark a planned prefill device unconfirmed
 - parent: `cli.auto`
 - when: planned
-- code: `cli/main.cpp` · `main`
-- condition: `if (!plan_only && !cfg.prefill.device.empty()) {`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
+- condition: `if (!o.plan_only && !cfg.prefill.device.empty()) {`
 - yes → this model's knob record says "armed, unconfirmed" before the session opens.
   `open.prefill-record` replaces the word. A run that dies first leaves it, and after two of those
   the planner stops arming the device (`plan.prefill.survey`).
@@ -226,20 +227,20 @@ flowchart TD
 #### `cli.auto.plan-only` — `--plan` / `--probe`: print the plan and stop
 - parent: `cli.auto`
 - when: planned
-- code: `cli/main.cpp` · `main`
-- condition: `if (plan_only) return 0;`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
+- condition: `if (o.plan_only) return 0;`
 
 #### `cli.dispatch.session` — `--session`: a resident session driven by JSON lines
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (session_mode)`
+- condition: `if (o.session_mode) return run_session_loop(cfg, sinks, routing);`
 - yes → `run_session_loop`: one `Session::open`, then one `generate`, `decide` or `cancel` per
   stdin line. This beats `--ppl` and `-p`.
 
 #### `cli.session.error` — A failed turn in a session
 - parent: `cli.dispatch.session`
 - when: each turn
-- code: `cli/main.cpp` · `run_session_loop`
+- code: `cli/cli_session.cpp` · `run_session_loop`
 - condition: `if (!recoverable) {`
 - `recoverable` comes from `run_error_recoverable(kind)`.
 - A recoverable failure (a bad request, a full context) → the session goes on.
@@ -248,7 +249,7 @@ flowchart TD
 #### `cli.session.keep` — Keep the routing record and the verdicts as they grow
 - parent: `cli.dispatch.session`
 - when: each turn
-- code: `cli/main.cpp` · `run_session_loop`
+- code: `cli/cli_session.cpp` · `run_session_loop`
 - condition: `if (routing.kept()) {`
 - The routing record is written whenever it grew, and the knob record whenever it gained a
   verdict. Either way, a session ended any way at all has kept what it measured.
@@ -256,8 +257,8 @@ flowchart TD
 #### `cli.dispatch.ppl` — `--ppl` / `--ppl-list`: score a text
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (!ppl_path.empty() || !ppl_list.empty()) {`
-- yes → opens one session and runs `Session::perplexity` per file (`req.ppl`).
+- condition: `if (!o.ppl_path.empty() || !o.ppl_list.empty()) return run_ppl(o, sinks);`
+- yes → opens one session and runs `Session::perplexity` per file (`req.ppl`; `cli/cli_ppl.cpp`).
 - no → a one-shot generation: `run(cfg, outs)`, which validates, opens and generates. The routing
   record and the knob verdicts are then kept.
 
@@ -369,7 +370,7 @@ flowchart TD
 
 #### `srv.defaults.overlap` — The server's default overlap is what the backend can do
 - parent: —
-- code: `server/http_server.cpp` · `server_defaults`
+- code: `server/server_options.cpp` · `server_defaults`
 - condition: `c.moe.overlap = expert_ready_hook_available();`
 - The server's own defaults also differ from the library's in four ways:
   - `chatml`, streaming and `decide` are on;
@@ -404,22 +405,22 @@ flowchart TD
 
 #### `srv.autoload` — Load at start
 - parent: —
-- code: `server/http_server.cpp` · `run`
-- condition: `if (o.launch.count("model") || o.autoload) {`
+- code: `server/server_run.cpp` · `run`
+- condition: `if (o.launch.count(param_key::model) || o.autoload) {`
 - yes → `load_current()` at start. A failure only logs.
 - no → the server waits for `POST /api/session/load`, or for a request (`srv.request.model`).
 
 #### `srv.config.paths` — Paths that write are launch-only
 - parent: —
-- code: `server/http_server.cpp` · `register_routes` (`PUT /api/config`)
-- condition: `if (d && d->type == ParamType::Path && it.key() != "model")`
+- code: `server/system_routes.cpp` · `register_system_routes` (`PUT /api/config`)
+- condition: `if (d && d->type == ParamType::Path && it.key() != param_key::model)`
 - `PUT /api/config` refuses a path parameter other than the model (a trace file, a records folder).
   The model must lie under the model roots, unless the request comes from loopback.
 - Accepted values go to the person's layer. They neither load nor re-plan.
 
 #### `srv.load.auto` — Plan before loading
 - parent: —
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (auto_plan()) {`
 - `auto_plan()` is on unless it was turned off, from the UI or with `--no-auto`.
 - yes → the current model is unloaded first, so the probes measure a quiet machine. Then
@@ -431,14 +432,14 @@ flowchart TD
 #### `srv.load.projector` — A vision model plans with its projector
 - parent: `srv.load.auto`
 - when: planning
-- code: `server/http_server.cpp` · `measure_plan`
+- code: `server/app_load.cpp` · `measure_plan`
 - condition: `if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);`
 - The projector is the companion `.gguf` in the same folder.
 
 #### `srv.load.drafter` — A model plans with the draft model of its folder
 - parent: `srv.load.auto`
 - when: planning
-- code: `server/http_server.cpp` · `measure_plan`
+- code: `server/app_load.cpp` · `measure_plan`
 - condition: `if (!cfg.spec.enabled() && cfg.spec.drafter_file.empty()) cfg.spec.drafter_file = lib.drafter_for(cfg.model_path);`
 - Where no draft is named, the folder's one draft model with the model's vocabulary (token count and
   hash), hidden width and target layers within its blocks (`drafter_for`) is paired; none or several
@@ -448,7 +449,7 @@ flowchart TD
 #### `srv.load.plan-ok` — The plan replaces the plan layer
 - parent: `srv.load.auto`
 - when: planned
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (p.ok) {`
 - Only an accepted, current job enters this callback (`srv.plan.accept`).
 - ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan` and `last_plan`.
@@ -457,7 +458,7 @@ flowchart TD
 #### `srv.load.other-side` — A plan that names a side gets its other side
 - parent: `srv.load.plan-ok`
 - when: ok
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (p.ok && p.names_side()) {`
 - `names_side` is true when the plan times one side against another: a device tier, a width side,
   or a shared device side. Then `plan_other_side` re-plans on the same facts with the named side
@@ -473,30 +474,30 @@ flowchart TD
 
 #### `srv.load.streamable` — A dense model loads mapped unless streaming is pinned
 - parent: —
-- code: `server/http_server.cpp` · `effective_config`
+- code: `server/app_load.cpp` · `effective_config`
 - condition: `if (effective.moe.enabled && !pinned && !facts.arch.empty() && !facts.streamable) effective.moe.enabled = false;`
-- condition: `if (!effective.moe.enabled) drop_streaming_only(effective);`
+- condition: `if (!effective.moe.enabled) disable_streaming_only(effective);`
 - A file whose header reads as not-MoE turns streaming off. Then `drop_streaming_only` clears:
   overlap, two-wave, the predictors, route-ahead, row streaming and the overlap trial.
 - A file that cannot be read (empty arch) keeps streaming on, and the engine decides.
 
 #### `srv.load.fallback` — Give the answer check a configuration to fall back to
 - parent: —
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (load_plan.ok && load_plan.has_fallback && !effective.trial.answer_device.empty())`
 - yes → `effective.fallback` is the plan's other half (`plan.held-whole`). `open.entry` opens it
   when the device's answers are not confirmed.
 
 #### `srv.load.prefill-unconfirmed` — Mark a planned prefill device unconfirmed
 - parent: —
-- code: `server/http_server.cpp` · `mark_prefill_unconfirmed`
+- code: `server/app_load.cpp` · `mark_prefill_unconfirmed`
 - condition: `if (c.prefill.device.empty()) return;`
 - The same rule as `cli.auto.prefill-unconfirmed`. It applies only where this model's plan names
   the machine.
 
 #### `srv.load.with-other` — Load, with the other side as a fallback
 - parent: —
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (!other.ok) return host.load(effective, requested, std::nullopt, planning.job);`
 - no other side → a plain load.
 - other side → `host.load(..., fallback_for(named, other), planning.job)`.
@@ -514,7 +515,7 @@ flowchart TD
 #### `srv.loader.taken` — Count the side that would not open
 - parent: `srv.loader.fallback`
 - when: other side opened
-- code: `server/http_server.cpp` · `fallback_for`
+- code: `server/app_load.cpp` · `fallback_for`
 - condition: `if (named.names_side() && !model.empty() && !named.hardware.empty()) {`
 - The failure goes on the model's knob record for this machine (`*_unviable`). From
   `MeasuredKnobs::unviable_max` (2) failures on, the side loses in every plan
@@ -523,7 +524,7 @@ flowchart TD
 
 #### `srv.request.model` — A request with no model loaded
 - parent: —
-- code: `server/http_server.cpp` · `model_for_request`
+- code: `server/app_load.cpp` · `model_for_request`
 - condition: `if (host.model_coming()) return "";`
 - condition: `if (!opt.autoload) return "no model is loaded: load one from the Models page";`
 - A model that is loaded, loading or planning → the request waits its turn.
@@ -616,7 +617,7 @@ flowchart TD
 
 #### `srv.plan.scope` — End every admitted HTTP planning scope
 - parent: `srv.plan.admit`
-- code: `server/http_server.cpp` · `Planning`
+- code: `server/app_load.cpp` · `Planning`
 - condition: `if (job) host.end_planning(job);`
 - The scope ends on success and every early exit, including cancellation.
 
@@ -628,51 +629,51 @@ flowchart TD
 
 #### `srv.plan.measure-admitted` — A standalone measurement gets its own job
 - parent: `srv.plan.admit`
-- code: `server/http_server.cpp` · `register_routes`
+- code: `server/plan_routes.cpp` · `register_plan_routes`
 - condition: `if (!planning.job) return send_error(res, 409, "busy: a model is loading or being measured");`
 - Admission follows `measure_m`, including a second loading check. The scope remains admitted
   until the measurement result is accepted or discarded.
 
 #### `srv.plan.cache` — Cache only a successful accepted measurement
 - parent: `srv.plan.accept`
-- code: `server/http_server.cpp` · `register_routes`
+- code: `server/plan_routes.cpp` · `register_plan_routes`
 - condition: `if (p.ok) {`
 - `last_plan` changes only inside acceptance; this never applies settings or starts a loader.
 
 #### `srv.plan.measure-current` — A stopped standalone measurement is not cached
 - parent: `srv.plan.accept`
-- code: `server/http_server.cpp` · `register_routes`
+- code: `server/plan_routes.cpp` · `register_plan_routes`
 - condition: `if (!accepted)`
 - Return 200 with `available`, `cancelled`, `declined` true and the stop reason. Keep the prior cache.
 
 #### `srv.load.plan-admitted` — An auto-load requires an admitted measurement
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (!planning.job) return "a model is already loading or being measured";`
 - Hold `measure_m` through plan-to-load handoff; internal unload precedes fresh job admission.
 
 #### `srv.load.plan-stopped` — A cancelled measurement does not continue the auto-load
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (planning.job->load()) return k_load_stopped;`
 - Check before re-planning an alternative; the later acceptance/handoff checks close the races.
 
 #### `srv.load.stopped-code` — A stopped load answers with its own code
 - parent: —
-- code: `server/http_server.cpp` · `register_routes` (`POST /api/session/load`)
+- code: `server/system_routes.cpp` · `register_system_routes` (`POST /api/session/load`)
 - condition: `if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);`
 - A load the person stopped (`POST /api/cancel` while it measured or loaded) is refused with code
   `stopped`, so every UI says it was stopped and shows no error; any other refusal has no code.
 
 #### `srv.load.plan-current` — Reject late plan results before applying them
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (!accepted) return k_load_stopped;`
 - A cancelled/obsolete result changes no settings, cache or records and starts no loader.
 
 #### `srv.load.record-current` — Record a planned load's start only for a current job
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (planning.job) {`
 - condition: `if (!host.accept_plan(planning.job, records)) return k_load_stopped;`
 - Cancelled → return before the record writes (the prefill mark and the run's start in the runs

@@ -322,9 +322,13 @@ key, under the same security statement.
             "ctx_advice": {"recommended": 16384, "short": true, "param": "ctx-size", "refused": false,
                            "warn": false}},
   "generating": false,
-  "load_elapsed_s": 12.4
+  "load_elapsed_s": 12.4,
+  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf"
 }
 ```
+
+`load_model` is the model a load would open now: the configured `model` setting, `""` when none is
+set.
 
 `load_elapsed_s` is present while `state` is `planning` or `loading`: the seconds since that load
 began, planning included. A UI that shows them counts on from the value and the moment it received
@@ -587,8 +591,8 @@ no draft, and arms it only where it decodes faster
 ([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)). Any model llama.cpp's projector library knows, in any quantization of either
 file: nothing here names a family. An image travels inline, as a data URL on every protocol; a URL
 to fetch is refused with `400`, since a server on a network must not be made to fetch what a client
-names. Only a user message carries images, at most 8 of them, and one declaring more than 64
-megapixels is refused with the reason before it is decoded; each is `400`. What an image costs is
+names. Only a user message carries images, at most 8 of them and each at most 16 MiB decoded
+(`GET /api/agent` says so: `image_limits`), and one declaring more than 64 megapixels is refused with the reason before it is decoded; each is `400`. What an image costs is
 its tokens, each prefilled like a prompt token: a fixed-size projector takes the same few hundred
 from any image, one whose count follows the image's size takes thousands from a photo at its own
 cap, and the `image-max-tokens` parameter lowers that cap (the projector sizes the image down to
@@ -989,11 +993,13 @@ names another folder). The client catalog is `clients.json` beside the model cat
 servers the agent may use are `<data>/mcp.json` (`--mcp-servers-config PATH` names another file), in
 the `{"mcpServers": {...}}` format ([agent.md](agent.md#mcp-servers)).
 
-**What it can do.** `GET /api/agent` answers `{tools, commands, agents, mcp}`: whether conversations
+**What it can do.** `GET /api/agent` answers `{tools, commands, agents, mcp, image_limits}`: whether conversations
 here have the agent's tools at all, whether `exec_shell_command` is among them, the agents a
 conversation may use (the built-in one and the other coding agents of the client catalog, each with
 whether its program is installed; [agent.md](agent.md), "Other agents"), and the MCP servers with
-their state and tools (to a client on loopback; `[]` to one on the network). A server started with
+their state and tools (to a client on loopback; `[]` to one on the network). `image_limits` is
+`{max_images, max_bytes}`: how many images one message may carry and how large each may be, decoded.
+A server started with
 `--chat-only` (the phone apps start theirs so) answers `tools: false`: its conversations are plain
 chat, sent to the model with no system prompt and no tools, as before the agent, and adding a
 workspace or a task is `409` with `code: "chat_only"`. A UI reads this and shows only what works.

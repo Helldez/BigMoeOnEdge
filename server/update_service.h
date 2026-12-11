@@ -4,7 +4,7 @@
 // reaches the network unless one of its calls was made: starting the server, loading a model and
 // chatting never do.
 //
-// HTTP stays in http_server.cpp: each call answers with a status and a body once it is done, and
+// HTTP stays in the routes (system_routes.cpp): each call answers with a status and a body once it is done, and
 // progress goes out meanwhile as `backend` events (a pack) and `update` events (the installer).
 #pragma once
 

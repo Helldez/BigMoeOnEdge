@@ -28,7 +28,7 @@ namespace bmoe::server {
 // How many event streams may be open at once. Every open UI (a browser tab, a phone app) holds one
 // for its lifetime; eight is more tabs than a person watches at once, and small enough that the
 // streams, the running chat turn and the turns waiting behind it still leave the server's workers
-// room to answer everything else (the pool is sized from this, in http_server.cpp).
+// room to answer everything else (the pool is sized from this, in server_run.cpp).
 inline constexpr size_t k_max_event_streams = 8;
 
 class EventBus {

@@ -47,7 +47,7 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
 - `frontend/`: what every front-end does the same way: `user_dirs` (the per-user data, config and
   home folders) and `backend_env` (the one table of what the compute backends read from their
   environment, set before any loads; `docs/backends.md`). A backend default is an entry there, measured, never an ad-hoc `setenv`.
-- `cli/main.cpp`: `bmoe-cli`; the ONLY place engine environment overrides are read.
+- `cli/`: `bmoe-cli`; `cli_env.cpp` is the ONLY place engine environment overrides are read.
 - `server/`: `bmoe-server`, the engine behind the desktop web UI (`docs/server-api.md`). A
   front-end like the CLI: HTTP, files and the platform live here, never in `core/`. `server_run.cpp`
   is its composition root: one `App` (`app.h`, loads in `app_load.cpp`) behind one route file per
