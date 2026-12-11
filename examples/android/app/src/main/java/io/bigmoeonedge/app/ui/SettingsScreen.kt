@@ -581,47 +581,42 @@ internal fun ParamRow(
                 Text(paramValueText(value).substringAfterLast('/').ifEmpty { "none" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             spec.type == "bool" -> SwitchRow(spec.label, null, value == true) { onSet(it) }
-            spec.type == "choice" && spec.automatic && spec.multiple -> {
-                // The cards the answer is written on, ticked together. Automatic ticked leaves them to
-                // the plan and shows what it holds; unticked, they are the person's, from what was in force.
-                val now = automaticNow(spec, value, decision)
-                val auto = spec.automaticLabel.ifEmpty { "Automatic" }
-                val ticked = multiSelected(spec, value)
-                Text(spec.label, fontSize = 15.sp)
-                TickRow(if (!mine && now.isNotEmpty()) "$auto (now: $now)" else auto, !mine, true) { on ->
-                    if (on) onReset() else onSet(multiValue(spec, ticked))
-                }
-                spec.choices.forEach { (v, label) ->
-                    val mineValues = choiceValues(spec, v)
-                    val on = mineValues.any { it in ticked }
-                    TickRow(label, on, mine) { tick ->
-                        onSet(multiValue(spec, if (tick) ticked + v else ticked.filter { it !in mineValues && it != v }))
-                    }
-                    ChoiceExtras(spec, v, if (on && mine) mineValues.firstOrNull { it in ticked } else null) { to ->
-                        onSet(multiValue(spec, withBackend(spec, ticked, v, to)))
-                    }
-                }
-                if (mine && ticked.isEmpty() && spec.emptyLabel.isNotEmpty()) Hint(spec.emptyLabel)
-            }
             spec.type == "choice" && spec.automatic -> {
-                // "Automatic" first, selected until the person sets a value; taking it removes theirs.
+                // Every row of devices is one list, drawn the same way: Automatic first, then each
+                // option; ticks where several may hold together, one pick otherwise. The processor alone
+                // is an option of its own (emptyLabel), never what unticking every card leaves.
                 val now = automaticNow(spec, value, decision)
                 val auto = spec.automaticLabel.ifEmpty { "Automatic" }
                 val text = paramValueText(value)
-                val chosen = if (mine) choiceOf(spec, text) else null
-                val options = buildList {
-                    add(null to (if (!mine && now.isNotEmpty()) "$auto (now: $now)" else auto))
-                    spec.choices.forEach { (v, label) ->
-                        add(v to (spec.choiceVerdicts[v]?.first?.takeIf { it.isNotEmpty() }?.let { "$label ($it)" } ?: label))
+                val multi = spec.multiple
+                val ticked = if (multi) multiSelected(spec, value) else emptyList()
+                val chosen = if (!multi && mine) choiceOf(spec, text) else null
+                Text(spec.label, fontSize = 15.sp)
+                PickRow(if (!mine && now.isNotEmpty()) "$auto (now: $now)" else auto, !mine, multi) { on ->
+                    if (on) onReset() else if (multi) onSet(multiValue(spec, ticked))
+                }
+                if (multi && spec.emptyLabel.isNotEmpty()) {
+                    PickRow(spec.emptyLabel, text == spec.emptyValue, true) { on -> if (on) onSet(spec.emptyValue) }
+                }
+                if (!multi && mine && chosen == null) PickRow(text, true, false) {}
+                spec.choices.forEach { (v, label) ->
+                    val mineValues = choiceValues(spec, v)
+                    val on = if (multi) mineValues.any { it in ticked } else chosen == v
+                    PickRow(label, on, multi) { tick ->
+                        when {
+                            !multi -> if (tick) onSet(v)
+                            else -> onSet(multiValue(spec, if (tick) ticked + v else ticked.filter { it !in mineValues && it != v }))
+                        }
                     }
-                    if (mine && chosen == null) add(text to text)
+                    val current = when {
+                        !mine || !on -> null
+                        multi -> mineValues.firstOrNull { it in ticked }
+                        else -> text
+                    }
+                    ChoiceExtras(spec, v, current) { to ->
+                        onSet(if (multi) multiValue(spec, withBackend(spec, ticked, v, to)) else to)
+                    }
                 }
-                val idx = if (!mine) 0 else options.indexOfFirst { it.first == (chosen ?: text) }.coerceAtLeast(0)
-                LabeledDropdown(spec.label, options.map { it.second }, idx) { i ->
-                    val v = options[i].first
-                    if (v == null) onReset() else onSet(v)
-                }
-                if (chosen != null) ChoiceExtras(spec, chosen, text) { to -> onSet(to) }
             }
             spec.type == "choice" -> {
                 val idx = spec.choices.indexOfFirst { it.first == value?.toString() }.coerceAtLeast(0)
@@ -715,14 +710,15 @@ private fun NumberOrTextField(spec: ParamSpec, value: Any?, focus: FocusRequeste
 }
 
 /** One choice of several that may hold together: a tick and its words, both tappable. */
+/** One option of a list of devices: a tick where several may hold together, a pick otherwise. */
 @Composable
-private fun TickRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun PickRow(label: String, checked: Boolean, multi: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) },
+        Modifier.fillMaxWidth().clickable { onChange(if (multi) !checked else true) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChange, enabled = enabled)
-        Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.6f))
+        if (multi) Checkbox(checked = checked, onCheckedChange = onChange) else RadioButton(selected = checked, onClick = { onChange(true) })
+        Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

@@ -476,11 +476,12 @@ numbered in registration order ("... (1)", "... (2)"). Where the plan in force f
 `refused` or `unusable` (`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the
 plan's own words, for a form to show beside it. `prefill-device` offers `cpu`, "Same as writing the
 answer" (no prompt device: where cards hold layers they read the prompt, otherwise the processor
-does), and each card. `devices` with one card is a list, `cpu` ("Processor only", with the
-processor's own name where it declares one) and that card ("Processor and" its label); with two or
-more it is `"multiple": true` with `"empty_value": "cpu"` and `"empty_label": "Processor only"`, its
-`choices` the cards alone: a form ticks any of them and stores their names joined by `,` in the
-choices' order (every card ticked is every name, not `all`), or `empty_value` with none ticked. The rows that name devices one by one, by their backends' own names, are sent the same way:
+does), and each card. `devices` is `"multiple": true` however many cards there are, with
+`"empty_value": "cpu"` and `"empty_label": "Processor only"` (with the processor's own name where it
+declares one), its `choices` the cards alone: a form ticks any of them and stores their names joined
+by `,` in the choices' order (every card ticked is every name, not `all`), or `empty_value` with
+none ticked, and offers `empty_label` as an option of its own that stores `empty_value`. Every row
+with `automatic` is drawn as one list on every form, ticks where `multiple`, one pick otherwise. The rows that name devices one by one, by their backends' own names, are sent the same way:
 `device-list` ("Device backends") is `"multiple": true` over every device a backend registered,
 each backend of a card on its own and the processor left out, with `"empty_value": ""` and
 `"empty_label": "Every device it finds"`; `draft-device` and `trial-device-answer` are one device

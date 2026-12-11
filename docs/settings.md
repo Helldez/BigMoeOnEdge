@@ -26,15 +26,19 @@ small picker for its backend, starting on the one the plan keeps (else the first
 backend that declares no physical id ([#421](https://github.com/Helldez/BigMoeOnEdge/issues/421))
 stays an entry of its own, which its backend's name tells apart. Cards of one model are numbered,
 "(1)", "(2)". Where the plan found a device unusable or giving wrong results, its words go beside
-that choice. The rows that name devices by their backends' own names are lists too: **Device
-backends** ticks any of them (none ticked is every device llama.cpp finds), **Draft device** and
-**Check the device's answers** pick one, the processor included, or none. The server builds the lists from the devices it found (`GET /api/params`,
+that choice. Every row that names devices is drawn the same way on every form: one list,
+Automatic first, then its options, ticked where several hold together and picked one at a time
+otherwise; never a drop-down menu. **Writing the answer** ticks its cards, one or several, and
+offers **Processor only** as an option of its own: ticking it clears the cards, ticking a card
+clears it. **Reading your message** picks one. **Device backends** ticks any of them, with **Every
+device it finds** as its own option for none, and **Draft device** and **Check the device's
+answers** pick one, the processor included, or none. The server builds the lists from the devices it found (`GET /api/params`,
 [server-api.md](server-api.md#get-apiparams)); the CLI takes the same values as flags.
 
 | Setting | Flag and values | What it does |
 |---|---|---|
 | Reading your message | `--prefill-device` &nbsp;a device's name, or `cpu` (or empty) for none &nbsp;(default `cpu`; set by `--auto`) | Computes a prompt's wide passes on an NPU or GPU while the answer is written on the processor. It holds two layers of experts and its own buffers while it works, which the plan weighs against the expert cache; `--auto` arms the fastest device that gives the processor's answers, where it wins ([how](hardware-planning.md#the-prefill-plan), [npu-prefill.md](npu-prefill.md)). `cpu` (Same as writing the answer) gives the prompt no device of its own and keeps the plan from arming one: on a machine whose cards hold layers they read the prompt, otherwise the processor does. It does not combine with row-stream tables, and with speculative drafts a verify (`--draft` + 1 tokens) must be narrower than `--prefill-min-tokens`. |
-| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device; with two or more cards a form ticks them) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
+| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only, an option of its own in the list) leaves every other device idle; names (the cards a form ticks, one or several) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
 
 `--device-list` (which backend drives a card that two backends see) and `--draft-device` (where a
 draft file is computed) are in the same group, under Advanced settings: the plan sets both. An empty

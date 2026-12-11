@@ -38,6 +38,16 @@ Semantic Versioning.
   other choice, where a fixed eight-token buffer refused it.
 
 ### Changed
+- **Where it runs is one kind of list, with the processor as a choice you can see.** Writing the
+  answer was a row of ticks on a machine with two or more cards and a drop-down with one, and
+  Reading your message was always a drop-down; the processor alone was what you got by unticking
+  every card, with no option that said so. Every row that names devices is now the same list on
+  the web UI, the desktop app, Android and iOS: Automatic first, then the options, ticked where
+  several hold together and picked one at a time otherwise. Writing the answer offers **Processor
+  only** as an option of its own (ticking it clears the cards, ticking a card clears it), and with
+  one card it is ticked like two (`"multiple": true` in `GET /api/params`, its card named without
+  "Processor and"). A device can be ticked straight away, starting from what the plan holds,
+  without unticking Automatic first. `bmoe-cli` takes the same values as before.
 - **Machine is now the Wizard, and every measurement or load opens it** (#880): on the web,
   desktop, Android and iOS, a load or measurement that starts, from any screen or any client, takes
   the person to the screen that shows its progress and the plan it runs on. The first run keeps its

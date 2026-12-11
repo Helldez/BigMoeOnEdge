@@ -569,22 +569,21 @@ int main() {
                   prompt_row.find("\"value\":\"CPU\"") == std::string::npos &&
                   prompt_row.find("\"multiple\"") == std::string::npos,
               "params_json offers the prompt's devices one at a time, no device as the answer's");
-        // One card: a list, the processor alone or with it; a processor that names itself no more than
-        // its backend does is "Processor".
+        // One card: ticked like two, the processor alone its own option (empty_label); a processor that
+        // names itself no more than its backend does is "Processor".
         const std::string one =
             params_json(RunConfig{}, {{"CPU", "CPU", true, "", "CPU"}, {"GPU0", "A card", false, "", "Metal"}});
-        check(row_of(one, "devices").find("{\"value\":\"GPU0\",\"label\":\"Processor and A card, Metal\"}") !=
-                      std::string::npos &&
-                  row_of(one, "devices").find("{\"value\":\"cpu\",\"label\":\"Processor only\"}") !=
-                      std::string::npos &&
-                  row_of(one, "devices").find("\"multiple\"") == std::string::npos,
-              "with one card, the answer's row is a list; a processor with no name of its own is the processor");
+        check(row_of(one, "devices").find("{\"value\":\"GPU0\",\"label\":\"A card, Metal\"}") != std::string::npos &&
+                  row_of(one, "devices")
+                          .find("\"multiple\":true,\"empty_value\":\"cpu\",\"empty_label\":\"Processor "
+                                "only\"") != std::string::npos &&
+                  row_of(one, "devices").find("\"value\":\"cpu\"") == std::string::npos,
+              "with one card, the answer's row ticks it; a processor with no name of its own is the processor");
         const std::string named_cpu = params_json(
             RunConfig{}, {{"CPU", "Some Processor 9000", true, "", "CPU"}, {"GPU0", "A card", false, "", "Metal"}});
-        check(row_of(named_cpu, "devices").find("\"label\":\"Processor only: Some Processor 9000\"") !=
-                      std::string::npos &&
-                  row_of(named_cpu, "devices").find("\"label\":\"Processor and A card, Metal\"") != std::string::npos,
-              "the processor by its own name alone, as the processor beside a card");
+        check(row_of(named_cpu, "devices").find("\"empty_label\":\"Processor only: Some Processor 9000\"") !=
+                  std::string::npos,
+              "the processor alone by its own name");
         // One card two backends drive is one entry that lists both, on the first registered unless a
         // plan kept the other; two of one model are numbered in registration order.
         const std::vector<ParamDevice> one_card = {{"CPU", "CPU", true, "", "CPU"},

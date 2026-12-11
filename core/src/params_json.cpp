@@ -174,30 +174,23 @@ std::vector<ParamChoice> each_device(const std::vector<ParamDevice> & devices, b
 
 // The CPU is always there, by its own name where it gives one; a card is offered by the backend's own
 // description, since that is what a person recognises, and stored by its name, since that is what a
-// run reads. The answer can be written on any set of cards: with two or more a form ticks them
-// (`multiple`), with one it picks "the processor and that card" from a list. The prompt's "no
-// device" is not "the processor": where cards hold layers they read the prompt (the session lets the
-// backends take a wide graph's matmuls), so it is named for what it is, the answer's devices.
+// run reads. The answer can be written on any set of cards, one card or several: a form ticks them
+// (`multiple`), and "Processor only" is its own option there (`empty_label`), ticked when no card is,
+// so the processor alone is a choice a person sees rather than what unticking every card leaves.
+// The prompt's "no device" is not "the processor": where cards hold layers they read the prompt (the
+// session lets the backends take a wide graph's matmuls), so it is named for what it is, the
+// answer's devices.
 DeviceRow device_row(const ParamDesc & row, const std::vector<ParamDevice> & devices) {
     const DeviceChoices kind = row.device_choices;
     const std::vector<ParamChoice> cards = card_choices(devices);
     const std::string cpu = cpu_model(devices);
     const std::string alone = cpu.empty() ? "Processor only" : "Processor only: " + cpu;
-    // The processor's own name once, where it is alone: beside a card it is just the processor (on a
-    // machine whose GPU shares the chip's name, "Apple M5 (processor) and Apple M5" says it twice).
-    const std::string beside = "Processor and ";
     DeviceRow r;
-    if (kind == DeviceChoices::Answer && cards.size() > 1) {
+    if (kind == DeviceChoices::Answer) {
         r.multiple = true;
         r.empty_value = "cpu";
         r.empty_label = alone;
         r.choices = cards;
-    } else if (kind == DeviceChoices::Answer) {
-        r.choices.push_back({"cpu", alone, {}});
-        for (ParamChoice c : cards) {
-            c.label = beside + c.label;
-            r.choices.push_back(std::move(c));
-        }
     } else if (kind == DeviceChoices::Prompt) {
         r.choices.push_back({"cpu", "Same as writing the answer", {}});
         for (const ParamChoice & c : cards)

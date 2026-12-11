@@ -364,54 +364,60 @@ struct ParamRow: View {
             .tint(Palette.accent)
     }
 
+    /// One option of a list of devices: a tick where several may hold together, a pick otherwise.
+    private func pickRow(_ label: String, on: Bool, multi: Bool, _ change: @escaping (Bool) -> Void) -> some View {
+        Button { change(multi ? !on : true) } label: {
+            HStack(spacing: Grid.s) {
+                Image(systemName: multi ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
+                    .foregroundStyle(on ? Palette.accent : Palette.muted)
+                Text(label).foregroundStyle(Palette.text)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     @ViewBuilder
     private var control: some View {
         switch spec.kind {
-        case .choice where spec.automatic && spec.multiple:
-            // The cards the answer is written on, ticked together. Automatic ticked leaves them to the
-            // plan and shows what it holds; unticked, they are the person's, from what was in force.
-            let ticked = SettingsForm.multiSelected(spec, value)
+        case .choice where spec.automatic:
+            // Every row of devices is one list, drawn the same way: Automatic first, then each option;
+            // ticks where several may hold together, one pick otherwise. The processor alone is an
+            // option of its own (emptyLabel), never what unticking every card leaves.
+            let multi = spec.multiple
+            let ticked = multi ? SettingsForm.multiSelected(spec, value) : []
+            let chosen = !multi && userSet ? SettingsForm.choiceOf(spec, value.display) : nil
             VStack(alignment: .leading, spacing: Grid.s) {
-                Toggle(automaticText, isOn: Binding(get: { !userSet }, set: { on in
-                    on ? reset() : set(.string(SettingsForm.multiValue(spec, ticked)))
-                }))
-                ForEach(spec.choices, id: \.value) { c in
-                    let on = c.values.contains { ticked.contains($0) }
-                    Toggle(c.label, isOn: Binding(get: { on }, set: { tick in
-                        let next = tick ? ticked + [c.value] : ticked.filter { !c.values.contains($0) && $0 != c.value }
-                        set(.string(SettingsForm.multiValue(spec, next)))
-                    }))
-                    .disabled(!userSet)
-                    choiceExtras(c, current: on && userSet ? c.values.first { ticked.contains($0) } : nil) { to in
-                        set(.string(SettingsForm.multiValue(spec, SettingsForm.withBackend(ticked, c, to))))
+                pickRow(automaticText, on: !userSet, multi: multi) { on in
+                    if on { reset() } else if multi { set(.string(SettingsForm.multiValue(spec, ticked))) }
+                }
+                if multi, !spec.emptyLabel.isEmpty {
+                    pickRow(spec.emptyLabel, on: value.display == spec.emptyValue, multi: true) { on in
+                        if on { set(.string(spec.emptyValue)) }
                     }
                 }
-                if userSet, ticked.isEmpty, !spec.emptyLabel.isEmpty {
-                    Text(spec.emptyLabel).font(.ui(12)).foregroundStyle(Palette.muted)
+                if !multi, userSet, chosen == nil {
+                    pickRow(value.display, on: true, multi: false) { _ in }
+                }
+                ForEach(spec.choices, id: \.value) { c in
+                    let on = multi ? c.values.contains { ticked.contains($0) } : chosen?.value == c.value
+                    pickRow(c.verdict.isEmpty ? c.label : "\(c.label) (\(c.verdict))", on: on, multi: multi) { tick in
+                        if !multi {
+                            if tick { set(.string(c.value)) }
+                        } else {
+                            let next = tick ? ticked + [c.value] : ticked.filter { !c.values.contains($0) && $0 != c.value }
+                            set(.string(SettingsForm.multiValue(spec, next)))
+                        }
+                    }
+                    choiceExtras(c, current: !(on && userSet) ? nil : multi ? c.values.first { ticked.contains($0) } : value.display) { to in
+                        set(.string(multi ? SettingsForm.multiValue(spec, SettingsForm.withBackend(ticked, c, to)) : to))
+                    }
                 }
             }
             .font(.ui(15))
             .tint(Palette.accent)
-        case .choice where spec.automatic:
-            // "Automatic" first, selected until the person sets a value; taking it removes theirs.
-            let chosen = userSet ? SettingsForm.choiceOf(spec, value.display) : nil
-            VStack(alignment: .leading, spacing: Grid.s) {
-                Picker(spec.label, selection: Binding(get: { userSet ? (chosen?.value ?? value.display) : Self.automatic },
-                                                      set: { $0 == Self.automatic ? reset() : set(.string($0)) })) {
-                    Text(automaticText).tag(Self.automatic)
-                    ForEach(spec.choices, id: \.value) { c in
-                        Text(c.verdict.isEmpty ? c.label : "\(c.label) (\(c.verdict))").tag(c.value)
-                    }
-                    if userSet, chosen == nil {
-                        Text(value.display).tag(value.display)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(Palette.accent)
-                if let chosen {
-                    choiceExtras(chosen, current: value.display) { set(.string($0)) }
-                }
-            }
         case .choice:
             Picker(spec.label, selection: Binding(get: { value.display }, set: { set(.string($0)) })) {
                 ForEach(spec.choices, id: \.value) { Text($0.label).tag($0.value) }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { coerceInput, displayValue } from '../../lib/coerce';
-  import { AUTOMATIC, automaticNow, automaticSelection, choiceOf, choiceValues, multiSelected, multiValue, withBackend, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
+  import { AUTOMATIC, automaticNow, choiceOf, choiceValues, multiSelected, multiValue, withBackend, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
   import type { ParamChoice, ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
   import { settings } from '../../stores/settings.svelte';
   import Segmented from './Segmented.svelte';
@@ -77,14 +77,15 @@
   function backendOf(c: ParamChoice, held: string[]): string {
     return choiceValues(c).find((v) => held.includes(v)) ?? c.value;
   }
-  function optionText(c: ParamChoice): string {
-    return c.verdict?.badge ? `${c.label} (${c.verdict.badge})` : c.label;
-  }
 
   // A row whose choices may hold together (the cards the answer is written on): ticked, not picked.
-  // Automatic ticked leaves them to the plan and shows what it holds; unticked, they are the person's,
-  // starting from what was in force.
+  // Automatic ticked leaves them to the plan and shows what it holds; ticking any other option makes
+  // them the person's, starting from what was in force.
   let ticked = $derived(automatic && spec.multiple ? multiSelected(spec, value) : []);
+  // "Processor only" (the row's empty_value) is in force: what is held names no device at all.
+  let emptyOn = $derived(
+    automatic && !!spec.multiple && spec.empty_value !== undefined && value !== undefined && String(value) === spec.empty_value,
+  );
 
   function tickAutomatic(on: boolean) {
     if (on) settings.reset(spec.key);
@@ -111,7 +112,7 @@
   // The row is a sentence with its control at the end; a control that needs the width (a list of
   // devices to tick, a path) goes under the words instead. A switch or a choice stays at the end
   // even on a phone.
-  let blockControl = $derived((automatic && !!spec.multiple) || (!readOnly && (spec.type === 'path' || spec.type === 'text')));
+  let blockControl = $derived(automatic || (!readOnly && (spec.type === 'path' || spec.type === 'text')));
   let inlineControl = $derived(!readOnly && (spec.type === 'bool' || fewChoices));
 
   function commit(raw: string | boolean) {
@@ -195,53 +196,65 @@
         checked={value === true}
         onchange={(e) => commit(e.currentTarget.checked)}
       />
-    {:else if automatic && spec.multiple && spec.choices}
+    {:else if automatic && spec.choices}
+      <!-- Every row of devices is one list, drawn the same way: Automatic first, then each option;
+           ticks where several may hold together, one pick otherwise. The processor alone is an
+           option of its own (empty_label), never what unticking every card leaves. -->
       <fieldset class="ticks" id={id}>
         <legend class="visually-hidden">{spec.label}</legend>
         <label class="tick">
-          <input type="checkbox" checked={!userSet} onchange={(e) => tickAutomatic(e.currentTarget.checked)} />
+          <input
+            type={spec.multiple ? 'checkbox' : 'radio'}
+            name={id}
+            checked={!userSet}
+            onchange={(e) => (spec.multiple ? tickAutomatic(e.currentTarget.checked) : choose(AUTOMATIC))}
+          />
           {automaticText}
         </label>
+        {#if spec.multiple && spec.empty_label}
+          <label class="tick" class:off={!userSet}>
+            <input
+              type="checkbox"
+              checked={emptyOn}
+              onchange={(e) => {
+                if (e.currentTarget.checked) settings.set(spec.key, spec.empty_value ?? '');
+                else e.currentTarget.checked = true; // a person leaves it by ticking a device or Automatic
+              }}
+            />
+            {spec.empty_label}
+          </label>
+        {/if}
+        {#if !spec.multiple && userSet && value !== undefined && !chosen}
+          <label class="tick">
+            <input type="radio" name={id} checked />
+            {displayValue(value)}
+          </label>
+        {/if}
         {#each spec.choices as c (c.value)}
-          {@const on = choiceValues(c).some((v) => ticked.includes(v))}
+          {@const on = spec.multiple ? choiceValues(c).some((v) => ticked.includes(v)) : userSet && chosen?.value === c.value}
           <div class="tickrow">
             <label class="tick" class:off={!userSet}>
-              <input type="checkbox" checked={on} disabled={!userSet} onchange={(e) => tick(c, e.currentTarget.checked)} />
+              <input
+                type={spec.multiple ? 'checkbox' : 'radio'}
+                name={id}
+                checked={on}
+                onchange={(e) => (spec.multiple ? tick(c, e.currentTarget.checked) : choose(c.value))}
+              />
               {c.label}
             </label>
             {#if c.verdict?.badge}<span class="badge warn" title={c.verdict.why}>{c.verdict.badge}</span>{/if}
             {#if c.backends && c.backends.length > 1 && on && userSet}
               <Segmented
                 options={c.backends}
-                value={backendOf(c, ticked)}
+                value={spec.multiple ? backendOf(c, ticked) : backendOf(c, [String(value)])}
                 label={c.label}
-                onchange={(v) => settings.set(spec.key, multiValue(spec, withBackend(spec, ticked, c, v)))}
+                onchange={(v) => settings.set(spec.key, spec.multiple ? multiValue(spec, withBackend(spec, ticked, c, v)) : v)}
               />
             {/if}
           </div>
           {#if c.verdict?.why}<p class="muted verdict">{c.verdict.why}</p>{/if}
         {/each}
-        {#if userSet && ticked.length === 0 && spec.empty_label}<span class="muted">{spec.empty_label}</span>{/if}
       </fieldset>
-    {:else if automatic && spec.choices}
-      <select id={id} value={userSet ? (chosen?.value ?? String(value)) : automaticSelection(false, value)} onchange={(e) => choose(e.currentTarget.value)}>
-        <option value={AUTOMATIC}>{automaticText}</option>
-        {#if userSet && value !== undefined && !chosen}
-          <option value={String(value)}>{displayValue(value)}</option>
-        {/if}
-        {#each spec.choices as c (c.value)}
-          <option value={c.value}>{optionText(c)}</option>
-        {/each}
-      </select>
-      {#if userSet && chosen?.backends && chosen.backends.length > 1}
-        <Segmented
-          options={chosen.backends}
-          value={backendOf(chosen, [String(value)])}
-          label={chosen.label}
-          onchange={(v) => settings.set(spec.key, v)}
-        />
-      {/if}
-      {#if userSet && chosen?.verdict?.why}<p class="muted verdict">{chosen.verdict.why}</p>{/if}
     {:else if spec.type === 'choice' && spec.choices && fewChoices}
       <Segmented
         {id}

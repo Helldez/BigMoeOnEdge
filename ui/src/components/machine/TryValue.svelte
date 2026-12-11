@@ -16,7 +16,7 @@
   const fromSlider = (s: number) => (logScale ? Math.round(2 ** s) : spec.type === 'int' ? Math.round(s) : s);
   const lo = $derived(logScale ? 0 : (spec.min ?? 0));
   const hi = $derived(logScale ? Math.log2(Math.max(2, spec.max ?? 2)) : (spec.max ?? 0));
-  const ticked = $derived(spec.multiple ? value.split(',').filter(Boolean) : []);
+  const ticked = $derived(spec.multiple ? value.split(',').filter((v) => v && v !== spec.empty_value) : []);
   function tick(v: string, on: boolean) {
     const next = on ? [...ticked, v] : ticked.filter((x) => x !== v);
     value = next.length ? next.join(',') : (spec.empty_value ?? '');
@@ -32,8 +32,19 @@
     </div>
   {:else if spec.choices?.length && spec.multiple}
     <div class="ticks">
+      {#if spec.empty_label}
+        <!-- the processor alone, an option of its own: ticking it clears the devices -->
+        <label><input type="checkbox" checked={ticked.length === 0} onchange={(e) => { if ((e.currentTarget as HTMLInputElement).checked) value = spec.empty_value ?? ''; else (e.currentTarget as HTMLInputElement).checked = true; }} />{spec.empty_label}</label>
+      {/if}
       {#each spec.choices as c (c.value)}
         <label><input type="checkbox" checked={ticked.includes(String(c.value))} onchange={(e) => tick(String(c.value), (e.currentTarget as HTMLInputElement).checked)} />{c.label}</label>
+      {/each}
+    </div>
+  {:else if spec.choices?.length && spec.automatic}
+    <!-- a row of devices is a list here as in the settings, one pick -->
+    <div class="ticks" role="radiogroup" aria-label={spec.label}>
+      {#each spec.choices as c (c.value)}
+        <label><input type="radio" name={spec.key} checked={value === String(c.value)} onchange={() => (value = String(c.value))} />{c.label}</label>
       {/each}
     </div>
   {:else if spec.choices?.length}

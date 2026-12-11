@@ -269,8 +269,10 @@ std::string params_json(const RunConfig & defaults);
 // The same, with the machine's devices: a row with device_choices is reported as a choice among
 // them, plus "Automatic" (`automatic`, `automatic_label`), which a form offers first and takes as
 // removing the person's value. A card two backends drive is offered once, and cards described alike
-// are numbered. Where several may be chosen at once (the answer's cards, two or more of them) the row
-// says `multiple`: a form ticks them and stores their names joined by ',', or `empty_value` with none.
+// are numbered. Where several may be chosen at once (the answer's cards, however many) the row says
+// `multiple`: a form ticks them and stores their names joined by ',', or `empty_value` with none,
+// which it offers as an option of its own named `empty_label` ("Processor only"). Every row with
+// `automatic` is one list a form draws the same way: ticks where `multiple`, one pick otherwise.
 // Without devices it is params_json(defaults).
 std::string params_json(const RunConfig & defaults, const std::vector<ParamDevice> & devices);
 // Every device by the words a form uses for it, keyed by its name: a card as its entry reads
