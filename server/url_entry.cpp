@@ -110,9 +110,9 @@ bool parse_model_url(const std::string & text, UrlModel & out, std::string & err
     }
     // A split set is fetched whole: its other shards sit beside the one linked, named as
     // gguf-split names them, so their links are the same link with the name changed.
-    if (sh.count > kMaxUrlShards) {
+    if (sh.count > k_max_url_shards) {
         error = "the link names a split set of " + std::to_string(sh.count) + " shards; at most " +
-                std::to_string(kMaxUrlShards) + " are fetched from a link";
+                std::to_string(k_max_url_shards) + " are fetched from a link";
         return false;
     }
     if (segment != name) {

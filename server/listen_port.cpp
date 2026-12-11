@@ -17,23 +17,23 @@ int take_first_port(int preferred, int tries, const std::function<bool(int port)
     if (preferred <= 0) return 0;
     for (int i = 0; i < tries; ++i) {
         const int port = preferred + i;
-        if (port > kPortMax) break;
+        if (port > k_port_max) break;
         if (take(port)) return port;
     }
     return 0;
 }
 
 std::string probe_host(const std::string & bind_host) {
-    if (bind_host.empty() || bind_host == "0.0.0.0") return kDefaultHost;
+    if (bind_host.empty() || bind_host == "0.0.0.0") return k_default_host;
     if (bind_host == "::" || bind_host == "[::]") return "::1";
     return bind_host;
 }
 
 bool port_answers(const std::string & host, int port) {
-    constexpr time_t kProbeTimeoutS = 1;
+    constexpr time_t k_probe_timeout_s = 1;
     httplib::Client c(host, port);
-    c.set_connection_timeout(kProbeTimeoutS, 0);
-    c.set_read_timeout(kProbeTimeoutS, 0);
+    c.set_connection_timeout(k_probe_timeout_s, 0);
+    c.set_read_timeout(k_probe_timeout_s, 0);
     const auto res = c.Get("/");
     if (res) return true;
     // A connect that times out found nothing answering, as a refused one did: Windows retries a
@@ -56,7 +56,7 @@ int parse_port_file(const std::string & text) {
         if (!std::isdigit((unsigned char) ch)) return 0;
         port = port * 10 + (ch - '0');
     }
-    return port >= 1 && port <= kPortMax ? (int) port : 0;
+    return port >= 1 && port <= k_port_max ? (int) port : 0;
 }
 
 int read_port_file(const std::string & path) {

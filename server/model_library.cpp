@@ -303,11 +303,11 @@ bool ModelLibrary::running_locked(const std::string & id) const {
 
 bool ModelLibrary::wait_unless_cancelled(Job & job, std::chrono::seconds d) {
     // Short naps, so a cancel during the wait between attempts is answered at once, not a minute on.
-    constexpr auto kCancelPoll = std::chrono::milliseconds(200);
+    constexpr auto k_cancel_poll = std::chrono::milliseconds(200);
     const auto until = std::chrono::steady_clock::now() + d;
     while (std::chrono::steady_clock::now() < until) {
         if (job.cancel) return false;
-        std::this_thread::sleep_for(kCancelPoll);
+        std::this_thread::sleep_for(k_cancel_poll);
     }
     return !job.cancel;
 }
@@ -577,7 +577,7 @@ void ModelLibrary::run_download(const CatalogEntry & e, Job & job) {
             }
             if (rc == 0) break;
             const std::string why = curl_failure(rc, d.output);
-            if (!is_transient_curl_exit(rc) || attempt >= kDownloadMaxAttempts) {
+            if (!is_transient_curl_exit(rc) || attempt >= k_download_max_attempts) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "error",
                         why + (attempt > 1 ? " (after " + std::to_string(attempt) + " attempts)" : "") +
                             "; the partial file is kept");
@@ -587,7 +587,7 @@ void ModelLibrary::run_download(const CatalogEntry & e, Job & job) {
             const std::chrono::seconds wait = download_retry_delay(attempt);
             publish(e.id, f.name, done + file_size_or_zero(part), total, "running",
                     why + "; resuming in " + std::to_string(wait.count()) + " s (attempt " +
-                        std::to_string(attempt + 1) + " of " + std::to_string(kDownloadMaxAttempts) + ")");
+                        std::to_string(attempt + 1) + " of " + std::to_string(k_download_max_attempts) + ")");
             if (!wait_unless_cancelled(job, wait)) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "cancelled", "");
                 return;

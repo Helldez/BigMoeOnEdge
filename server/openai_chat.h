@@ -103,8 +103,8 @@ public:
     // ids their stream announced.
     std::string finish(RunResult & r, const std::string & finish);
     static std::string error(int status, const std::string & message, const std::string & code);
-    // What a turn waiting its place in line writes (kSseWaiting).
-    static std::string waiting() { return kSseWaiting; }
+    // What a turn waiting its place in line writes (k_sse_waiting).
+    static std::string waiting() { return k_sse_waiting; }
 
 private:
     std::string chunk(const json & delta, const json & finish, const json & extra) const;

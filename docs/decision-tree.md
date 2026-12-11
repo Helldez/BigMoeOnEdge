@@ -574,7 +574,7 @@ flowchart TD
 - parent: —
 - code: `server/stream_keepalive.h` · `StreamKeepalive::run`
 - condition: `if (closed_()) {`
-- Looked at once a second, until it has read closed `kProbes` times.
+- Looked at once a second, until it has read closed `k_probes` times.
 - Reads closed (an end of stream or an error) → the keep-alive goes out now. A client that left
   resets the first, so the second fails, and a failed write raises the turn's own stop: the engine
   ends the turn at its next cancellation point, inside a prefill too. A client that only closed its

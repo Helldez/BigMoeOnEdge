@@ -37,8 +37,8 @@ bool image_from_base64(const std::string & mime, const std::string & data, ChatI
 }
 
 bool image_from_data_url(const std::string & url, ChatImage & out, std::string & err) {
-    static const std::string kScheme = "data:";
-    if (url.compare(0, kScheme.size(), kScheme) != 0) {
+    static const std::string k_scheme = "data:";
+    if (url.compare(0, k_scheme.size(), k_scheme) != 0) {
         err = url.compare(0, 4, "http") == 0
                   ? "an image is sent inline as a data URL (data:<type>;base64,...): this server fetches no URLs"
                   : "an image URL must be a data URL (data:<type>;base64,...)";
@@ -49,7 +49,7 @@ bool image_from_data_url(const std::string & url, ChatImage & out, std::string &
         err = "a data URL has a comma between its type and its data";
         return false;
     }
-    const std::string meta = url.substr(kScheme.size(), comma - kScheme.size());
+    const std::string meta = url.substr(k_scheme.size(), comma - k_scheme.size());
     if (meta.find(";base64") == std::string::npos) {
         err = "an image's data URL must be base64 (data:<type>;base64,...)";
         return false;

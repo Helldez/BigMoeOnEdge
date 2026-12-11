@@ -72,17 +72,17 @@ const std::vector<ServerOption> & server_options() {
         r.push_back({{flag::host},
                      V::Text,
                      "--host ADDR",
-                     std::string("address to bind (default ") + kDefaultHost + "; anything else exposes the engine)",
+                     std::string("address to bind (default ") + k_default_host + "; anything else exposes the engine)",
                      set(&Options::host),
                      nullptr});
         r.push_back({{"--port"},
                      V::Text,
                      "--port N",
-                     format("port (default %lld; 0 takes any free port and prints it)", kDefaultPort),
+                     format("port (default %lld; 0 takes any free port and prints it)", k_default_port),
                      [](Options & o, const std::string & v) {
                          long long port = 0;
                          std::string err;
-                         if (!parse_int_strict(v, 0, kPortMax, port, err)) return "--port " + err;
+                         if (!parse_int_strict(v, 0, k_port_max, port, err)) return "--port " + err;
                          o.port = (int) port;
                          return std::string();
                      },
@@ -91,7 +91,7 @@ const std::vector<ServerOption> & server_options() {
             {{"--port-fallback"},
              V::None,
              "--port-fallback",
-             format("when the port is taken, listen on the next free one (%lld tried in all)", kPortFallbackTries),
+             format("when the port is taken, listen on the next free one (%lld tried in all)", k_port_fallback_tries),
              on(&Options::port_fallback, true),
              nullptr});
         r.push_back({{"--port-file"},
@@ -242,7 +242,7 @@ const std::vector<ServerOption> & server_options() {
         r.push_back({{"--hf-endpoint"},
                      V::Text,
                      "--hf-endpoint URL",
-                     std::string("where Hugging Face repositories are read from (default ") + kDefaultHfEndpoint +
+                     std::string("where Hugging Face repositories are read from (default ") + k_default_hf_endpoint +
                          "; a mirror)",
                      [](Options & o, const std::string & v) {
                          o.hf_endpoint = v;
@@ -289,7 +289,7 @@ const std::vector<ServerOption> & server_options() {
                      "--log-file PATH",
                      format("write the console's output to PATH instead, appended, moved aside at\n"
                             "start once it passes %lld MiB",
-                            (long long) (kLogRotateBytes >> 20)),
+                            (long long) (k_log_rotate_bytes >> 20)),
                      set(&Options::log_file),
                      nullptr});
         r.push_back({{"-h", "--help"}, V::Exit, "-h, --help", "this text", nullptr, print_usage});
@@ -309,7 +309,7 @@ const ServerOption * find_option(const std::string & arg) {
 }
 
 // The usage's column the help starts at, past "  " and the widest flag that shares its line.
-constexpr size_t kUsageHelpColumn = 23;
+constexpr size_t k_usage_help_column = 23;
 
 } // namespace
 
@@ -321,7 +321,7 @@ RunConfig server_defaults() {
     c.moe.cache_auto = true; // with streaming on, no cache re-reads every expert every token (#186)
     c.n_ctx = RunConfig::ctx_for_clients;
     // No ceiling but the context: a raised context must lengthen the answer (#460).
-    c.n_predict = kChatAnswerTokens;
+    c.n_predict = k_chat_answer_tokens;
     c.decide.enabled = true; // POST /api/decide; costs nothing until a decision is asked for
     // Byte-identical and the measured best on every device; needs the fork's hook in the CPU
     // backend, which is a fact about the backend loaded, asked of it rather than assumed.
@@ -332,15 +332,15 @@ RunConfig server_defaults() {
 
 void print_usage(const char * argv0) {
     std::string text = std::string("usage: ") + argv0 + " [options] [engine parameters]\n\n";
-    const std::string indent(kUsageHelpColumn, ' ');
+    const std::string indent(k_usage_help_column, ' ');
     for (const ServerOption & o : server_options()) {
         if (o.usage.empty()) continue; // internal, or shown on another row's line
         std::string line = "  " + o.usage;
         // A flag too wide to share its line puts its help on the next.
-        if (line.size() + 1 > kUsageHelpColumn)
+        if (line.size() + 1 > k_usage_help_column)
             line += "\n" + indent;
         else
-            line.resize(kUsageHelpColumn, ' ');
+            line.resize(k_usage_help_column, ' ');
         for (char c : o.help) {
             line += c;
             if (c == '\n') line += indent;

@@ -2705,12 +2705,12 @@ static void download_tests() {
     check(!is_transient_curl_exit(0) && !is_transient_curl_exit(22) && !is_transient_curl_exit(23) &&
               !is_transient_curl_exit(33),
           "downloads: an HTTP error, a write error (full disk) and a refused range are not");
-    check(download_retry_delay(1) == kDownloadRetryFirstDelay &&
-              download_retry_delay(2) == 2 * kDownloadRetryFirstDelay,
+    check(download_retry_delay(1) == k_download_retry_first_delay &&
+              download_retry_delay(2) == 2 * k_download_retry_first_delay,
           "downloads: the wait doubles after each failed attempt");
-    check(download_retry_delay(1000) == kDownloadRetryMaxDelay, "downloads: and stops at its cap");
+    check(download_retry_delay(1000) == k_download_retry_max_delay, "downloads: and stops at its cap");
     bool rising = true;
-    for (int i = 2; i <= kDownloadMaxAttempts; ++i)
+    for (int i = 2; i <= k_download_max_attempts; ++i)
         rising = rising && download_retry_delay(i) >= download_retry_delay(i - 1);
     check(rising, "downloads: never shorter than the one before");
 
@@ -2889,11 +2889,12 @@ static void url_entry_tests() {
           "url: a link to any shard names the whole split set, every shard beside it");
     check(!parse_model_url("https://example.org/r/Big%2D00001-of-00002.gguf", m, err),
           "url: a shard link spelled with escapes is refused rather than guessed");
-    check(parse_model_url("https://example.org/r/Big-00001-of-00" + std::to_string(kMaxUrlShards) + ".gguf", m, err) &&
-              (int) m.files.size() == kMaxUrlShards,
-          "url: a set of the most shards a link may name is taken");
+    check(
+        parse_model_url("https://example.org/r/Big-00001-of-00" + std::to_string(k_max_url_shards) + ".gguf", m, err) &&
+            (int) m.files.size() == k_max_url_shards,
+        "url: a set of the most shards a link may name is taken");
     check(!parse_model_url("https://example.org/r/x-00001-of-99999.gguf", m, err) &&
-              err.find(std::to_string(kMaxUrlShards)) != std::string::npos,
+              err.find(std::to_string(k_max_url_shards)) != std::string::npos,
           "url: a link naming more shards than that is refused before anything is fetched: " + err);
 
     // The sizes, against a fake host and a fake clock: each answer takes 50 s.
@@ -2919,18 +2920,18 @@ static void url_entry_tests() {
     std::vector<uint64_t> sizes;
     bool timed_out = false;
     parse_model_url("https://example.org/r/Big-00001-of-00002.gguf", m, err);
-    check(fetch_url_sizes(host, m, kUrlSizeDeadline, sizes, timed_out, err, clock) && sizes.size() == 2 &&
+    check(fetch_url_sizes(host, m, k_url_size_deadline, sizes, timed_out, err, clock) && sizes.size() == 2 &&
               sizes[1] == 1000 && !timed_out,
           "url: every shard is asked for its size, in order");
     parse_model_url("https://example.org/r/Big-00001-of-00010.gguf", m, err);
     host = FakeHost{};
-    check(!fetch_url_sizes(host, m, kUrlSizeDeadline, sizes, timed_out, err, clock) && timed_out && host.asked < 10 &&
-              host.asked * 50 <= kUrlSizeDeadline.count() + 50,
+    check(!fetch_url_sizes(host, m, k_url_size_deadline, sizes, timed_out, err, clock) && timed_out &&
+              host.asked < 10 && host.asked * 50 <= k_url_size_deadline.count() + 50,
           "url: asking stops at the deadline, and the entry is not made from half its sizes: " + err);
     host = FakeHost{};
     host.missing = 1;
-    check(!fetch_url_sizes(host, m, kUrlSizeDeadline, sizes, timed_out, err, clock) && !timed_out && host.asked == 2 &&
-              err.find("404") != std::string::npos,
+    check(!fetch_url_sizes(host, m, k_url_size_deadline, sizes, timed_out, err, clock) && !timed_out &&
+              host.asked == 2 && err.find("404") != std::string::npos,
           "url: a shard the host says is not there refuses the link");
 
     check(parse_model_url("https://example.org/r/Big-00001-of-00002.gguf", m, err), "url: a split set parses");
@@ -3344,7 +3345,7 @@ static void keepalive_tests() {
                           20ms);
         std::this_thread::sleep_for(400ms);
         const int pings = sink.count("PING");
-        check(pings == StreamKeepalive::kProbes,
+        check(pings == StreamKeepalive::k_probes,
               "keepalive: a connection that reads closed gets the probes and then no more (" + std::to_string(pings) +
                   ")");
         check(w.write("t") && !w.stop_flag()->load(), "keepalive: a client that only half-closed keeps its turn");
@@ -3769,13 +3770,13 @@ static void discover_tests() {
         Discovery::Snapshot s = d.snapshot(false);
         check(s.models.size() == 2 && !s.stale && !s.refreshing && offline.gets == 0,
               "discover: the kept answer is there at the next start, with nothing asked of the network");
-        t += kDiscoverTtlSeconds;
+        t += k_discover_ttl_seconds;
         d.refresh_now();
         s = d.snapshot(false);
         check(s.models.size() == 2 && !s.error.empty(),
               "discover: offline, a refresh keeps the last answer and says why it found nothing");
         check(s.stale && !s.refreshing, "discover: stale, but a failure this recent is not retried at once");
-        t += kDiscoverRetrySeconds;
+        t += k_discover_retry_seconds;
         s = d.snapshot(false);
         check(s.stale && s.refreshing, "discover: stale and past the retry wait, a refresh starts in the background");
         d.cancel();
@@ -3805,7 +3806,7 @@ static void model_pick_tests() {
         c.tok_s = tok_s;
         return c;
     };
-    check(kReadingTokS == 8.0, "pick: the reader's pace is one constant");
+    check(k_reading_tok_s == 8.0, "pick: the reader's pace is one constant");
     {
         ModelProfile w;
         w.ok = w.is_moe = true;

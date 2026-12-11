@@ -4,7 +4,7 @@ namespace bmoe::server {
 
 namespace {
 // How much of an error body that is not JSON is quoted back.
-constexpr size_t kErrorQuoteBytes = 300;
+constexpr size_t k_error_quote_bytes = 300;
 
 json parse_or_string(const std::string & s) {
     try {
@@ -170,7 +170,7 @@ std::string provider_error_message(const std::string & body) {
         }
     } catch (const std::exception &) {
     }
-    std::string s = body.substr(0, kErrorQuoteBytes);
+    std::string s = body.substr(0, k_error_quote_bytes);
     s.resize(complete_utf8_prefix_size(s));
     return s.empty() ? "the service answered with no body" : s;
 }

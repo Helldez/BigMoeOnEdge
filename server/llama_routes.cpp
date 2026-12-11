@@ -13,7 +13,7 @@ namespace bmoe::server {
 // it: health, properties, metrics, the slot, the tokenizer and the template. Read-only: none of
 // them runs a turn, so none waits in the line.
 void register_llama_routes(httplib::Server & svr, App & app) {
-    svr.Get(with_optional_v1(kHealthPath), [&](const httplib::Request &, httplib::Response & res) {
+    svr.Get(with_optional_v1(k_health_path), [&](const httplib::Request &, httplib::Response & res) {
         if (app.host.ready()) return send_json(res, json{{"status", "ok"}});
         if (app.host.model_coming()) return send_error(res, 503, "Loading model", "loading");
         const std::string why = app.host.load_error();
@@ -21,7 +21,7 @@ void register_llama_routes(httplib::Server & svr, App & app) {
                    error_code::no_model);
     });
 
-    svr.Get(kPropsPath, [&](const httplib::Request &, httplib::Response & res) {
+    svr.Get(k_props_path, [&](const httplib::Request &, httplib::Response & res) {
         const RunConfig cfg = app.store.api_config();
         PropsFacts f;
         f.n_ctx = cfg.n_ctx;
@@ -42,18 +42,18 @@ void register_llama_routes(httplib::Server & svr, App & app) {
         send_json(res, props_json(f));
     });
 
-    svr.Get(kMetricsPath, [&](const httplib::Request &, httplib::Response & res) {
+    svr.Get(k_metrics_path, [&](const httplib::Request &, httplib::Response & res) {
         res.set_content(app.host.scrape_metrics(), "text/plain; version=0.0.4");
     });
 
-    svr.Get(kSlotsPath, [&](const httplib::Request &, httplib::Response & res) {
+    svr.Get(k_slots_path, [&](const httplib::Request &, httplib::Response & res) {
         int n_ctx = 0;
         if (!app.host.with_session([&](const HostedSession & s) { n_ctx = s.n_ctx(); }))
             return send_error(res, 503, "no model is loaded", error_code::no_model);
         send_json(res, slots_json(n_ctx, app.host.generating()));
     });
 
-    svr.Post(kTokenizePath, [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(k_tokenize_path, [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         TokenizeRequest tr;
@@ -72,7 +72,7 @@ void register_llama_routes(httplib::Server & svr, App & app) {
         send_json(res, json{{"tokens", tokens}});
     });
 
-    svr.Post(kDetokenizePath, [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(k_detokenize_path, [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         std::vector<int32_t> tokens;
@@ -87,7 +87,7 @@ void register_llama_routes(httplib::Server & svr, App & app) {
     });
 
     // The prompt a chat request renders to, as the model's template writes it.
-    svr.Post(kApplyTemplatePath, [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(k_apply_template_path, [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         OpenAiChatRequest cr;

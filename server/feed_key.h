@@ -3,7 +3,7 @@
 // the 32 raw Ed25519 key bytes.
 //
 // A fork that publishes its own releases signs with its own key and builds with
-// -DBMOE_FEED_PUBLIC_KEY=<its base64 public key> (and --feed-url, or kFeedUrl, at its releases),
+// -DBMOE_FEED_PUBLIC_KEY=<its base64 public key> (and --feed-url, or k_feed_url, at its releases),
 // so its builds believe its feed and not this one. A build with no key reads no feed at all: the
 // backend packs and the update check then say so instead of trusting an unsigned file.
 #pragma once

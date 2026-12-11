@@ -13,11 +13,11 @@
 
 namespace bmoe::server {
 
-inline constexpr const char * kDefaultHfEndpoint = "https://huggingface.co";
+inline constexpr const char * k_default_hf_endpoint = "https://huggingface.co";
 
 struct Options {
-    std::string host = kDefaultHost;
-    int port = kDefaultPort;
+    std::string host = k_default_host;
+    int port = k_default_port;
     bool port_fallback = false; // --port-fallback: a taken port moves the server to the next free one
     std::string port_file;      // --port-file: where the port taken is written once bound
     std::string ui_dir, models_dir, data_dir, catalog;
@@ -37,11 +37,11 @@ struct Options {
     bool autoload = false;       // load the model the settings name at start and whenever a request finds none
     std::string log_file;        // --log-file: the console's output goes here instead, rotated at start
     bool isolated_probes = true; // the planner asks each device in a child process first
-    std::string hf_endpoint = kDefaultHfEndpoint; // where repositories are listed and fetched from
-    std::string feed_url = kFeedUrl;              // the release feed, read only when a person asks
-    long parent_pid = 0;                          // --parent-pid: stop when that process is gone
-    std::string probe_device;                     // internal: this process IS such a child; probe this device and exit
-    std::map<std::string, std::string> launch;    // engine parameters given on the command line
+    std::string hf_endpoint = k_default_hf_endpoint; // where repositories are listed and fetched from
+    std::string feed_url = k_feed_url;               // the release feed, read only when a person asks
+    long parent_pid = 0;                             // --parent-pid: stop when that process is gone
+    std::string probe_device;                  // internal: this process IS such a child; probe this device and exit
+    std::map<std::string, std::string> launch; // engine parameters given on the command line
 };
 
 // What a chat front-end wants when nobody has said otherwise. These are the server's defaults, not

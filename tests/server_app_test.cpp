@@ -522,7 +522,7 @@ int main() {
                [](const httplib::Request &, httplib::Response & res) { res.set_content("not bmoe", "text/plain"); });
     // A port with room for the fallback after it: the system may hand out one at the top of the range.
     int held = holder.bind_to_any_port("127.0.0.1");
-    for (int i = 0; i < 16 && held > kPortMax - kPortFallbackTries; ++i) {
+    for (int i = 0; i < 16 && held > k_port_max - k_port_fallback_tries; ++i) {
         holder.stop();
         held = holder.bind_to_any_port("127.0.0.1");
     }
@@ -555,7 +555,7 @@ int main() {
         return 1;
     }
     const int port = port_future.get();
-    check(port != held && port > held && port < held + kPortFallbackTries,
+    check(port != held && port > held && port < held + k_port_fallback_tries,
           "a port in use is moved past, to a free one after it");
     check(read_port_file(port_file) == port, "the port taken is in the port file once bound");
     holder.stop();
@@ -718,7 +718,7 @@ int main() {
         check(c.send(chat_request(true)) && turns.wait([&] { return turns.started == started + 1; }),
               "a streamed turn is held in its prefill");
         c.half_close();
-        check(c.read_until([](const std::string & g) { return occurrences(g, ": ping") >= StreamKeepalive::kProbes; }),
+        check(c.read_until([](const std::string & g) { return occurrences(g, ": ping") >= StreamKeepalive::k_probes; }),
               "a client that half-closes reads the keep-alives the closed-reading connection gets");
         turns.release_one();
         check(c.read_until("data: [DONE]") && turns.count(turns.stopped) == stopped,

@@ -39,7 +39,7 @@ struct ToolSpec {
 
 // The tools as the model reads them: llama.cpp's server tools, by name, parameters and meaning, so
 // a model used to one works with the other. Paths are the workspace's.
-const ToolSpec kTools[] = {
+const ToolSpec k_tools[] = {
     {"read_file", Kind::Read,
      "Read the contents of a file. Optionally specify a 1-based line range. If append_loc is true, each line is "
      "prefixed with its line number (e.g. \"1\xE2\x86\x92...\").",
@@ -74,7 +74,7 @@ const ToolSpec kTools[] = {
 };
 
 const ToolSpec * find_tool(const std::string & name) {
-    for (const ToolSpec & t : kTools)
+    for (const ToolSpec & t : k_tools)
         if (name == t.name) return &t;
     return nullptr;
 }
@@ -437,7 +437,7 @@ std::vector<ChatTool> Agent::tools_for(const json & conv, bool remote, std::map<
     for (const auto & [s, on] : skills(ws))
         any_skill = any_skill || on;
     std::vector<ChatTool> out;
-    for (const ToolSpec & t : kTools) {
+    for (const ToolSpec & t : k_tools) {
         const std::string n = t.name;
         bool offered = false;
         switch (t.kind) {

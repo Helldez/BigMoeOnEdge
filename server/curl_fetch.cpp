@@ -27,20 +27,20 @@ namespace {
 
 // How a streamed transfer that has nothing new is looked at again: the stop a caller raises through
 // on_data is seen within this, as is curl's end.
-constexpr auto kStreamPoll = std::chrono::milliseconds(20);
+constexpr auto k_stream_poll = std::chrono::milliseconds(20);
 // How often a file being downloaded is measured for its progress, and its stop looked for.
-constexpr auto kDownloadPoll = std::chrono::milliseconds(500);
+constexpr auto k_download_poll = std::chrono::milliseconds(500);
 // The longest a whole GET (a listing, a model's header) may take, and a HEAD (a link's size).
-constexpr const char * kFetchMaxTimeS = "180";
-constexpr const char * kHeadMaxTimeS = "60";
+constexpr const char * k_fetch_max_time_s = "180";
+constexpr const char * k_head_max_time_s = "60";
 // A download has no time bound (a model or a pack is gigabytes): one that moved nothing for this
 // long is given up instead (--speed-limit 1 --speed-time), and resumed by whoever retries it.
-constexpr const char * kStallTimeS = "60";
+constexpr const char * k_stall_time_s = "60";
 // The retries curl makes of a transfer on its own (--retry), before its caller sees a failure.
-constexpr const char * kCurlRetries = "3";
+constexpr const char * k_curl_retries = "3";
 // Said to the sites the agent's web tools read: some refuse a request that names no browser-like
 // agent, and a site owner can still tell what fetched the page.
-constexpr const char * kAgentUserAgent = "Mozilla/5.0 (compatible; bmoe-agent)";
+constexpr const char * k_agent_user_agent = "Mozilla/5.0 (compatible; bmoe-agent)";
 
 class CurlFetch final : public HttpFetch {
 public:
@@ -76,9 +76,9 @@ public:
         }
         const std::string range = std::to_string(from) + "-" + std::to_string(to);
         const std::string hdr_arg = "@" + hdr.string();
-        std::vector<std::string> cmd = {"curl",          "-sS",          "-L",      "--fail",
-                                        "--max-time",    kFetchMaxTimeS, "--proto", protos,
-                                        "--proto-redir", protos,         "-o",      out.string()};
+        std::vector<std::string> cmd = {
+            "curl", "-sS",           "-L",   "--fail", "--max-time", k_fetch_max_time_s, "--proto",
+            protos, "--proto-redir", protos, "-o",     out.string()};
         if (to > 0) {
             cmd.push_back("-r");
             cmd.push_back(range);
@@ -119,7 +119,7 @@ public:
         // No --fail: every response's headers are written, the error's too, and head_answer reads
         // the status from them (curl's exit code over HTTP/2 does not say it).
         const platform::Captured run =
-            platform::run_captured({"curl", "-sS", "-I", "-L", "--max-time", kHeadMaxTimeS, "--proto", protos,
+            platform::run_captured({"curl", "-sS", "-I", "-L", "--max-time", k_head_max_time_s, "--proto", protos,
                                     "--proto-redir", protos, "-o", out.string(), "--", url});
         // No curl to ask with (a phone, whose app downloads for itself) is a size not known, as a host
         // that answers no HEAD is, never a refused link: the entry is made and its download, by the
@@ -203,7 +203,7 @@ public:
                                          "--proto-redir",
                                          protos,
                                          "-A",
-                                         kAgentUserAgent,
+                                         k_agent_user_agent,
                                          "-H",
                                          hdr_arg.c_str(),
                                          "-D",
@@ -241,7 +241,7 @@ public:
                     if (!on_data(buf, m)) break;
                 break;
             }
-            std::this_thread::sleep_for(kStreamPoll);
+            std::this_thread::sleep_for(k_stream_poll);
         }
         if (!wanted) subprocess_terminate(&proc);
         int rc = 0;
@@ -333,9 +333,16 @@ CurlDownload curl_download(const std::string & url,
                            const std::function<bool(uint64_t on_disk)> & progress,
                            TransferStop * stop) {
     CurlDownload d;
-    std::vector<const char *> cmd = {
-        "curl",           "-sS", "-L", "--fail", "--retry", kCurlRetries, "--proto", protocols.c_str(), "--proto-redir",
-        protocols.c_str()};
+    std::vector<const char *> cmd = {"curl",
+                                     "-sS",
+                                     "-L",
+                                     "--fail",
+                                     "--retry",
+                                     k_curl_retries,
+                                     "--proto",
+                                     protocols.c_str(),
+                                     "--proto-redir",
+                                     protocols.c_str()};
     if (resume) {
         cmd.push_back("-C");
         cmd.push_back("-");
@@ -344,7 +351,7 @@ CurlDownload curl_download(const std::string & url,
         cmd.push_back("--speed-limit");
         cmd.push_back("1");
         cmd.push_back("--speed-time");
-        cmd.push_back(kStallTimeS);
+        cmd.push_back(k_stall_time_s);
     }
     cmd.push_back("-o");
     cmd.push_back(out.c_str());
@@ -364,7 +371,7 @@ CurlDownload curl_download(const std::string & url,
             d.stopped = true;
             break;
         }
-        std::this_thread::sleep_for(kDownloadPoll);
+        std::this_thread::sleep_for(k_download_poll);
     }
     subprocess_join(&proc, &d.code);
     if (FILE * o = subprocess_stdout(&proc)) {

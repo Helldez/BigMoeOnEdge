@@ -1233,7 +1233,7 @@ processor's alone because a device with memory of its own could change it (`scop
 A model with no routed experts (`regime` `not-moe`) has no allocation to price: its token is every
 group's per-token bytes at the host's measured rate on dense weights, the same measured facts.
 `estimate.reading_tok_s` is the reader's pace the server judges by: 8 tokens a second, one constant
-(`kReadingTokS`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
+(`k_reading_tok_s`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
 property of the person reading and not of the hardware or the model. `verdict.runs_here` is true when
 the model can be downloaded and its verdict is that it fits or runs whole from its file;
 `verdict.good_here` when, on top, the estimate is at that pace or faster (false before any
@@ -1243,7 +1243,7 @@ Two rules decide whether a list offers a model here at all (`verdict.offered`, w
 `verdict.offered_why`; `server/model_pick.h`, `offer_here`), and a model not offered neither runs
 nor is good here for the lists, whatever its fit says. The bits a weight it is kept at - a MoE's
 routed experts' (their tensors' bytes over their parameters), a dense model's whole file's - are no
-fewer than 2 (`kMinBitsPerWeight`), wherever the same model is offered at 2 or more: a family's
+fewer than 2 (`k_min_bits_per_weight`), wherever the same model is offered at 2 or more: a family's
 1-bit variants go when the family has 2-bit or wider ones, and a model that exists only below 2 bits,
 made that way, stays. And a dense model is offered only where its whole file fits in what this
 process may hold (`machine.budget_if_loaded`): past that every token would read it whole from
@@ -1340,9 +1340,9 @@ the link's last path segment (percent-escapes decoded), which must be a `.gguf` 
 letters, digits, `.`, `_`, `-`, `+`, not starting with `.` or `-`; the query is kept, the fragment
 dropped. A link to any shard of a split set (`<stem>-00002-of-00003.gguf`) names the whole set: the
 other shards are the same link with the name changed, and a link may name at most 128 of them
-(`kMaxUrlShards` in `server/url_entry.h`: the largest sets published are under 50 shards). Each
+(`k_max_url_shards` in `server/url_entry.h`: the largest sets published are under 50 shards). Each
 file's size comes from a `HEAD` request that follows redirects (on https only), asked shard by
-shard within 120 s in all (`kUrlSizeDeadline`); a host that answers no size leaves it unknown (`0`)
+shard within 120 s in all (`k_url_size_deadline`); a host that answers no size leaves it unknown (`0`)
 and the download runs without a total, and so does a server with no `curl` to ask with (a phone's,
 whose app downloads for itself and counts a file of unknown size whole once it is there). Without
 `curl` nothing checks the link here, so any https gguf link becomes an entry; on a desktop server

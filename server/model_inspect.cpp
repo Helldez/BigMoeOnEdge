@@ -295,7 +295,7 @@ void judge_remote_files(const RemoteHeader & h,
                 pick.priced = true;
                 pick.tok_s = e["tok_s"].get<double>();
             }
-            e["reading_tok_s"] = kReadingTokS;
+            e["reading_tok_s"] = k_reading_tok_s;
             out["estimate"] = e;
         }
     }
@@ -442,7 +442,7 @@ bool inspect_family(HttpFetch & net,
     // exists only below it was made that way (model_pick.h: offer_here).
     bool floor = false;
     for (size_t i = 0; i < variants.size() && !floor; ++i)
-        floor = weight_bits(profile_of(i)) >= kMinBitsPerWeight;
+        floor = weight_bits(profile_of(i)) >= k_min_bits_per_weight;
     for (size_t i = 0; i < variants.size(); ++i) {
         RemoteHeader h = ref_h;
         h.model = profile_of(i);

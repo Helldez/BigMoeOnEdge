@@ -29,7 +29,7 @@ ChatOutcome watched_chat(App & app,
                          const httplib::Request & req,
                          const ChatRequest & turn,
                          const std::function<bool(const TokenMetrics &)> & on_token) {
-    ClientWatch watch([&req] { return req.is_connection_closed(); }, kEventLivenessPoll);
+    ClientWatch watch([&req] { return req.is_connection_closed(); }, k_event_liveness_poll);
     ChatOutcome out = app.host.chat(turn, on_token, [&req] { return !req.is_connection_closed(); }, watch.stop_flag());
     if (watch.gone() && out.result.cancelled) {
         out.status = 499; // read only by a client that half-closed: one that left reads nothing
@@ -144,7 +144,7 @@ GenerateRequest render_request(const ChatRequest & turn) {
 }
 
 void register_chat_routes(httplib::Server & svr, App & app) {
-    svr.Get(with_optional_v1(kModelsPath), [&](const httplib::Request &, httplib::Response & res) {
+    svr.Get(with_optional_v1(k_models_path), [&](const httplib::Request &, httplib::Response & res) {
         json data = json::array();
         const std::string name = app.host.model_name();
         // `modalities` is not OpenAI's field: a client that wants to know whether to send an image
@@ -157,7 +157,7 @@ void register_chat_routes(httplib::Server & svr, App & app) {
         send_json(res, json{{"object", "list"}, {"data", data}});
     });
 
-    svr.Post(with_optional_v1(kChatCompletionsPath), [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(with_optional_v1(k_chat_completions_path), [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         OpenAiChatRequest cr;
@@ -185,7 +185,7 @@ void register_chat_routes(httplib::Server & svr, App & app) {
             body["timings"] = timings_json(out.result.summary);
             return send_json(res, body);
         }
-        stream_turn(app, res, cr.turn, OpenAiChatStream(meta, cr), meta, kSsePing, OpenAiChatStream::waiting());
+        stream_turn(app, res, cr.turn, OpenAiChatStream(meta, cr), meta, k_sse_ping, OpenAiChatStream::waiting());
     });
 
     // A plain text completion, in llama-server's shape (/completion) and OpenAI's legacy one
@@ -212,7 +212,7 @@ void register_chat_routes(httplib::Server & svr, App & app) {
             res.set_chunked_content_provider(
                 "text/event-stream", [&app, tr, meta, dialect](size_t, httplib::DataSink & sink) {
                     // A client that left stops this turn, its prefill included (stream_keepalive.h).
-                    StreamKeepalive out_stream = make_keepalive(sink, kSsePing);
+                    StreamKeepalive out_stream = make_keepalive(sink, k_sse_ping);
                     const auto write = [&](const json & j) { out_stream.write(sse_data(j)); };
                     // The text is the generation as written, so each token's text extends the last one's.
                     // A piece goes out once it is whole UTF-8; the answer's end sends whatever is left,
@@ -232,7 +232,7 @@ void register_chat_routes(httplib::Server & svr, App & app) {
                             send_up_to(m.text, false);
                             return out_stream.alive();
                         },
-                        [&] { return out_stream.write(kSseWaiting); }, out_stream.stop_flag());
+                        [&] { return out_stream.write(k_sse_waiting); }, out_stream.stop_flag());
                     if (out.status != 200) {
                         write(json{{"error", {{"message", out.error}, {"code", out.code}}}});
                     } else {
@@ -249,13 +249,13 @@ void register_chat_routes(httplib::Server & svr, App & app) {
                 });
         };
     };
-    svr.Post(kLlamaCompletionPath, text_completion(CompletionDialect::Llama));
-    svr.Post(kCompletionsPath, text_completion(CompletionDialect::Llama));
-    svr.Post(kOpenAiCompletionsPath, text_completion(CompletionDialect::OpenAi));
+    svr.Post(k_llama_completion_path, text_completion(CompletionDialect::Llama));
+    svr.Post(k_completions_path, text_completion(CompletionDialect::Llama));
+    svr.Post(k_openai_completions_path, text_completion(CompletionDialect::OpenAi));
 
     // The Anthropic Messages API, for Claude Code (anthropic_messages.h). The request names a model;
     // the loaded one answers, as on the chat endpoint.
-    svr.Post(kAnthropicMessagesPath, [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(k_anthropic_messages_path, [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         AnthropicRequest ar;
@@ -269,7 +269,7 @@ void register_chat_routes(httplib::Server & svr, App & app) {
     });
 
     // Counted by the loaded model's template and tokenizer; estimated with none ready (count_prompt_tokens).
-    svr.Post(kAnthropicCountTokensPath, [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(k_anthropic_count_tokens_path, [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         AnthropicRequest ar;
@@ -281,7 +281,7 @@ void register_chat_routes(httplib::Server & svr, App & app) {
 
     // The OpenAI Responses API, for Codex CLI (openai_responses.h). Stateless: the whole
     // conversation comes in every request.
-    svr.Post(with_optional_v1(kResponsesPath), [&](const httplib::Request & req, httplib::Response & res) {
+    svr.Post(with_optional_v1(k_responses_path), [&](const httplib::Request & req, httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         ResponsesRequest rr;
@@ -291,11 +291,11 @@ void register_chat_routes(httplib::Server & svr, App & app) {
         if (const std::string why = app.model_for_request(); !why.empty())
             return send_path_error(req.path, res, 503, why, error_code::no_model);
         const ChatResponseMeta meta = app.new_meta("resp_");
-        agent_turn<ResponsesStream>(app, req, res, rr.turn, rr.stream, meta, response_json, std::string(kSsePing));
+        agent_turn<ResponsesStream>(app, req, res, rr.turn, rr.stream, meta, response_json, std::string(k_sse_ping));
     });
 
     // What a request's prompt costs in tokens, without running it.
-    svr.Post(with_optional_v1(kChatCompletionsPath) + "/input_tokens",
+    svr.Post(with_optional_v1(k_chat_completions_path) + "/input_tokens",
              [&](const httplib::Request & req, httplib::Response & res) {
                  json body;
                  if (!parse_body(req, res, body)) return;
@@ -305,8 +305,8 @@ void register_chat_routes(httplib::Server & svr, App & app) {
                      return send_error(res, 400, err, "invalid_request");
                  send_json(res, json{{"input_tokens", count_prompt_tokens(app, cr.turn)}});
              });
-    svr.Post(with_optional_v1(kResponsesPath) + "/input_tokens", [&](const httplib::Request & req,
-                                                                     httplib::Response & res) {
+    svr.Post(with_optional_v1(k_responses_path) + "/input_tokens", [&](const httplib::Request & req,
+                                                                       httplib::Response & res) {
         json body;
         if (!parse_body(req, res, body)) return;
         ResponsesRequest rr;

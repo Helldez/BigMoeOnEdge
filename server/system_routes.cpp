@@ -21,8 +21,8 @@ namespace {
 // once nothing more comes for this long, by an empty comment. WebKit's fetch stream (the desktop
 // app on macOS, Safari, every browser on iOS) can hold a burst's last chunk until more bytes arrive:
 // without this a finished answer read as still writing until the next ping, 15 s later.
-constexpr std::chrono::milliseconds kEventBurstSettle{50};
-constexpr const char * kEventNudge = ":\n\n";
+constexpr std::chrono::milliseconds k_event_burst_settle{50};
+constexpr const char * k_event_nudge = ":\n\n";
 
 // The machine's compute devices as a settings form offers them (params_json): what each backend
 // declares, read once. The backends are registered before the first request, and a pack installed
@@ -182,14 +182,14 @@ void register_system_routes(httplib::Server & svr, App & app) {
                 bool nudge = false; // a burst was written and nothing has followed it yet
                 while (ok) {
                     std::string frame;
-                    if (!EventBus::next(*q, frame, nudge ? kEventBurstSettle : kEventLivenessPoll)) break;
+                    if (!EventBus::next(*q, frame, nudge ? k_event_burst_settle : k_event_liveness_poll)) break;
                     if (frame.empty() && nudge) {
-                        frame = kEventNudge;
+                        frame = k_event_nudge;
                         nudge = false;
                     } else if (frame.empty()) {
                         if (!sink.is_writable()) break;
-                        if (std::chrono::steady_clock::now() - last_write < kEventPingInterval) continue;
-                        frame = kSsePing;
+                        if (std::chrono::steady_clock::now() - last_write < k_event_ping_interval) continue;
+                        frame = k_sse_ping;
                     } else {
                         nudge = true;
                     }

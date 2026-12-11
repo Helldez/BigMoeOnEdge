@@ -17,13 +17,13 @@ namespace {
 
 // How long a running server has to take the connection, and then to answer: it answers Connect at
 // once, so a server slower than this is one that is not there.
-constexpr time_t kConnectTimeoutS = 5;
-constexpr time_t kReadTimeoutS = 30;
+constexpr time_t k_connect_timeout_s = 5;
+constexpr time_t k_read_timeout_s = 30;
 
 // Where the server listens when started without --host and --port (server.h), which is where this
 // looks unless told: by --server, or by the port file the launcher had the server write.
 std::string default_server(int port) {
-    return "http://" + std::string(kDefaultHost) + ":" + std::to_string(port);
+    return "http://" + std::string(k_default_host) + ":" + std::to_string(port);
 }
 
 void usage() {
@@ -34,7 +34,7 @@ void usage() {
                 "  --server     the running server on this computer (default %s)\n"
                 "  --port-file  the port file the server wrote (--port-file), for a server on another port\n"
                 "  --api-key-file  the server's key, when it was started with one\n",
-                default_server(kDefaultPort).c_str());
+                default_server(k_default_port).c_str());
 }
 
 std::string state_text(const json & c) {
@@ -75,15 +75,15 @@ int run_connect_command(int argc, char ** argv) {
         }
         server = default_server(port);
     }
-    if (server.empty()) server = default_server(kDefaultPort);
+    if (server.empty()) server = default_server(k_default_port);
     std::string key, err;
     if (!key_file.empty() && !read_api_key_file(key_file, key, err)) {
         std::fprintf(stderr, "bmoe-server connect: %s\n", err.c_str());
         return 2;
     }
     httplib::Client cli(server);
-    cli.set_connection_timeout(kConnectTimeoutS);
-    cli.set_read_timeout(kReadTimeoutS);
+    cli.set_connection_timeout(k_connect_timeout_s);
+    cli.set_read_timeout(k_read_timeout_s);
     httplib::Headers headers;
     if (!key.empty()) headers.emplace("Authorization", "Bearer " + key);
     httplib::Result r = agent.empty() ? cli.Get("/api/connect", headers)

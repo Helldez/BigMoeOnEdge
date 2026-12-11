@@ -13,7 +13,7 @@ namespace bmoe::server {
 
 // The parameters of a tool that declares none: an object with no properties, as every template
 // expects a tool's schema to be.
-inline constexpr const char * kEmptyToolSchema = "{\"type\":\"object\",\"properties\":{}}";
+inline constexpr const char * k_empty_tool_schema = "{\"type\":\"object\",\"properties\":{}}";
 
 // `o[k]` when `o` is an object and that field a string, else null.
 const std::string * string_at(const json & o, const char * k);

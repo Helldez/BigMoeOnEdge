@@ -16,9 +16,9 @@ namespace bmoe::server {
 
 namespace {
 
-constexpr const char * kFeedCacheDir = "feed";
-constexpr const char * kFeedFile = "feed.json";
-constexpr const char * kSignatureSuffix = ".sig";
+constexpr const char * k_feed_cache_dir = "feed";
+constexpr const char * k_feed_file = "feed.json";
+constexpr const char * k_signature_suffix = ".sig";
 
 bool write_file(const fs::path & p, const std::string & data) {
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
@@ -113,7 +113,7 @@ void UpdateService::publish(const std::string & kind,
 bool UpdateService::fetch_feed(std::string & err, int & status) {
     std::string body, sig;
     // The signature first: it is the small one, and without it the feed is not read at all.
-    if (!net_.get(cfg_.feed_url + kSignatureSuffix, 0, 0, "", sig, err)) {
+    if (!net_.get(cfg_.feed_url + k_signature_suffix, 0, 0, "", sig, err)) {
         err = "could not read the feed's signature: " + err;
         status = 502;
         return false;
@@ -130,10 +130,10 @@ bool UpdateService::fetch_feed(std::string & err, int & status) {
     }
     // Kept as it came, signature and all, and checked again whenever it is read back.
     std::error_code ec;
-    const fs::path dir = fs::u8path(cfg_.data_dir) / kFeedCacheDir;
+    const fs::path dir = fs::u8path(cfg_.data_dir) / k_feed_cache_dir;
     fs::create_directories(dir, ec);
-    write_file(dir / kFeedFile, body);
-    write_file(dir / (std::string(kFeedFile) + kSignatureSuffix), sig);
+    write_file(dir / k_feed_file, body);
+    write_file(dir / (std::string(k_feed_file) + k_signature_suffix), sig);
     std::lock_guard<std::mutex> lk(m_);
     feed_ = std::move(feed);
     return true;
@@ -144,10 +144,10 @@ bool UpdateService::load_cached_feed() {
         std::lock_guard<std::mutex> lk(m_);
         if (feed_) return true;
     }
-    const fs::path dir = fs::u8path(cfg_.data_dir) / kFeedCacheDir;
+    const fs::path dir = fs::u8path(cfg_.data_dir) / k_feed_cache_dir;
     std::string body, sig, err;
-    if (!read_file_bytes(dir / kFeedFile, body) ||
-        !read_file_bytes(dir / (std::string(kFeedFile) + kSignatureSuffix), sig))
+    if (!read_file_bytes(dir / k_feed_file, body) ||
+        !read_file_bytes(dir / (std::string(k_feed_file) + k_signature_suffix), sig))
         return false;
     auto feed = std::make_unique<Feed>();
     if (!read_signed_feed(body, sig, key_, *feed, err)) return false;

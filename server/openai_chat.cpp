@@ -134,7 +134,7 @@ bool parse_tools(const json & body, ChatRequest & turn, std::string & err) {
         tool.name = fn["name"].get<std::string>();
         if (fn.contains("description") && fn["description"].is_string())
             tool.description = fn["description"].get<std::string>();
-        tool.parameters = json_text(fn.value("parameters", json()), kEmptyToolSchema);
+        tool.parameters = json_text(fn.value("parameters", json()), k_empty_tool_schema);
         turn.tools.push_back(std::move(tool));
     }
     return true;

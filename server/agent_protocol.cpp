@@ -9,9 +9,9 @@ namespace {
 // English prose (about 4) on purpose: an agent's prompt is mostly JSON schemas and code, which
 // split finer, and an estimate that runs high makes a client compact early rather than overflow
 // the context. Not yet checked against a real tokenizer's count on an agent's prompt.
-constexpr size_t kEstimateBytesPerToken = 3;
+constexpr size_t k_estimate_bytes_per_token = 3;
 // What a template adds around each message (its role header and end marker), in bytes of text.
-constexpr size_t kEstimateMessageOverheadBytes = 16;
+constexpr size_t k_estimate_message_overhead_bytes = 16;
 
 } // namespace
 
@@ -149,13 +149,13 @@ void place_system_messages(std::vector<ChatMessage> & messages) {
 int estimate_prompt_tokens(const ChatRequest & req) {
     size_t bytes = 0;
     for (const ChatMessage & m : req.messages) {
-        bytes += kEstimateMessageOverheadBytes + m.content.size() + m.reasoning.size();
+        bytes += k_estimate_message_overhead_bytes + m.content.size() + m.reasoning.size();
         for (const ChatToolCall & c : m.tool_calls)
             bytes += c.name.size() + c.arguments.size();
     }
     for (const ChatTool & t : req.tools)
         bytes += t.name.size() + t.description.size() + t.parameters.size();
-    return (int) ((bytes + kEstimateBytesPerToken - 1) / kEstimateBytesPerToken);
+    return (int) ((bytes + k_estimate_bytes_per_token - 1) / k_estimate_bytes_per_token);
 }
 
 } // namespace bmoe::server

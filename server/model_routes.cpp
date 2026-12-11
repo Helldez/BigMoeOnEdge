@@ -16,12 +16,12 @@ namespace bmoe::server {
 
 namespace {
 
-constexpr int kHfSearchLimit = 20; // repositories a search answers with: a screen's worth
+constexpr int k_hf_search_limit = 20; // repositories a search answers with: a screen's worth
 // Lone files of a listing read for their split keys when a set of it is missing a shard (hf_repo.h):
 // one small request each, so a bound, past what a repository puts beside its models.
-constexpr size_t kHfStandInReads = 16;
+constexpr size_t k_hf_stand_in_reads = 16;
 // Ways one set may be completed, each listed as a model of its own: a choice of a few, not a matrix.
-constexpr size_t kHfStandInWays = 8;
+constexpr size_t k_hf_stand_in_ways = 8;
 
 // ── a model from a Hugging Face repository (hf_repo.h) ──
 // Three steps, each a request the UI makes in turn: list what a repository holds, inspect one
@@ -81,11 +81,11 @@ bool list_hf_models(App & app, httplib::Response & res, const HfRequest & r, std
         send_error(res, 404, r.ref.repo + ": " + err, "not_found");
         return false;
     }
-    const std::vector<HfFile> candidates = hf_stand_in_candidates(models, kHfStandInReads);
+    const std::vector<HfFile> candidates = hf_stand_in_candidates(models, k_hf_stand_in_reads);
     if (!candidates.empty())
         complete_split_sets(
             models, read_split_parts(*app.net, app.opt.hf_endpoint, r.ref, candidates, r.token, app.scratch_dir),
-            kHfStandInWays);
+            k_hf_stand_in_ways);
     return true;
 }
 
@@ -232,7 +232,7 @@ void register_model_routes(httplib::Server & svr, App & app) {
         if (!parse_model_url(body["url"].get<std::string>(), m, err)) return send_error(res, 400, err, "invalid_url");
         std::vector<uint64_t> sizes;
         bool timed_out = false;
-        if (!fetch_url_sizes(*app.net, m, kUrlSizeDeadline, sizes, timed_out, err))
+        if (!fetch_url_sizes(*app.net, m, k_url_size_deadline, sizes, timed_out, err))
             return send_error(res, timed_out ? 504 : 502, err, "upstream");
         const CatalogEntry e = url_catalog_entry(m, sizes);
         err = app.lib.add_entry(e);
@@ -277,7 +277,7 @@ void register_model_routes(httplib::Server & svr, App & app) {
                             {"stale", s.stale},
                             {"refreshing", s.refreshing},
                             {"error", s.error},
-                            {"ttl_s", (long long) kDiscoverTtlSeconds},
+                            {"ttl_s", (long long) k_discover_ttl_seconds},
                             {"models", models}});
     });
 
@@ -292,7 +292,7 @@ void register_model_routes(httplib::Server & svr, App & app) {
         std::string token;
         if (body.contains("token") && body["token"].is_string()) token = body["token"].get<std::string>();
         std::string text, err;
-        if (!app.net->get(hf_search_url(app.opt.hf_endpoint, query, kHfSearchLimit), 0, 0, token, text, err))
+        if (!app.net->get(hf_search_url(app.opt.hf_endpoint, query, k_hf_search_limit), 0, 0, token, text, err))
             return send_error(res, 502, "could not search: " + err, "upstream");
         json hits;
         try {

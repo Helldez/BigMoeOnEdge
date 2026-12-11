@@ -25,7 +25,7 @@ namespace bmoe::server {
 
 struct UpdateConfig {
     std::string data_dir;
-    std::string feed_url;                 // kFeedUrl unless --feed-url
+    std::string feed_url;                 // k_feed_url unless --feed-url
     std::string public_key;               // base64; empty: this build reads no feed
     std::string target;                   // the build's own (platform::build_target)
     std::string version;                  // the running engine's

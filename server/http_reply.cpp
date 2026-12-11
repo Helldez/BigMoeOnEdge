@@ -18,11 +18,11 @@ void send_error(httplib::Response & res, int status, const std::string & msg, co
 }
 
 bool is_messages_path(const std::string & path) {
-    return is_under(path, kAnthropicMessagesPath);
+    return is_under(path, k_anthropic_messages_path);
 }
 
 bool is_responses_path(const std::string & path) {
-    return is_under(path, std::string(kOpenAiBasePath) + kResponsesPath) || is_under(path, kResponsesPath);
+    return is_under(path, std::string(k_openai_base_path) + k_responses_path) || is_under(path, k_responses_path);
 }
 
 void send_path_error(
@@ -57,7 +57,7 @@ void begin_sse(httplib::Response & res) {
 
 StreamKeepalive make_keepalive(httplib::DataSink & sink, const std::string & keepalive) {
     return StreamKeepalive([&sink](const std::string & f) { return sink.write(f.data(), f.size()); }, keepalive,
-                           kEventPingInterval, [&sink] { return !sink.is_writable(); }, kEventLivenessPoll);
+                           k_event_ping_interval, [&sink] { return !sink.is_writable(); }, k_event_liveness_poll);
 }
 
 } // namespace bmoe::server

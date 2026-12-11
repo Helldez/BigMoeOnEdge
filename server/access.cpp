@@ -14,7 +14,7 @@ namespace bmoe::server {
 bool is_api_path(const std::string & path) {
     if (path.compare(0, 5, "/api/") == 0 || path.compare(0, 4, "/v1/") == 0) return true;
     // llama-server's paths without the /v1 prefix (llama_compat.h): the engine too, under the same key.
-    for (const char * root : kUnprefixedApiRoots)
+    for (const char * root : k_unprefixed_api_roots)
         if (is_under(path, root)) return true;
     return false;
 }

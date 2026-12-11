@@ -15,14 +15,14 @@ namespace bmoe::server {
 
 // How often an idle event stream is pinged: what keeps it open through a proxy that drops a silent
 // connection, and the write that finds a client that stopped reading.
-inline constexpr std::chrono::seconds kEventPingInterval{15};
+inline constexpr std::chrono::seconds k_event_ping_interval{15};
 // How often an idle event stream looks for its client. A stream's place is one of a few, and a UI
 // that reloads takes a new one at once: a client that closed its connection must not hold the old
 // one until the next ping. The same second a waiting chat turn looks with (TurnQueue::enter), and
 // a running one for a client that left (stream_keepalive.h, client_watch.h).
-inline constexpr std::chrono::seconds kEventLivenessPoll{1};
+inline constexpr std::chrono::seconds k_event_liveness_poll{1};
 // The keep-alive an idle stream gets: an SSE comment, which every client skips.
-inline constexpr const char * kSsePing = ": ping\n\n";
+inline constexpr const char * k_sse_ping = ": ping\n\n";
 
 void send_json(httplib::Response & res, const json & j, int status = 200);
 

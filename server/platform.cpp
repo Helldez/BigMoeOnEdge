@@ -374,7 +374,7 @@ bool can_run_commands() {
 
 namespace {
 // How often a running command is looked at for its deadline and a stop while it writes nothing.
-constexpr int kCommandPollMs = 50;
+constexpr int k_command_poll_ms = 50;
 
 void keep_output(CommandResult & r, const char * data, size_t n, size_t max_output) {
     const size_t room = r.output.size() < max_output ? max_output - r.output.size() : 0;
@@ -450,7 +450,7 @@ CommandResult run_command(const std::string & command,
             continue;
         }
         if (overdue()) break;
-        if (WaitForSingleObject(pi.hProcess, kCommandPollMs) == WAIT_OBJECT_0) {
+        if (WaitForSingleObject(pi.hProcess, k_command_poll_ms) == WAIT_OBJECT_0) {
             // Ended: read what is left, without waiting on a child it left holding the pipe.
             while (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
                 DWORD n = 0;
@@ -521,7 +521,7 @@ CommandResult run_command(const std::string & command,
         if (overdue()) break;
         if (!eof) {
             pollfd p{fds[0], POLLIN, 0};
-            const int pr = poll(&p, 1, kCommandPollMs);
+            const int pr = poll(&p, 1, k_command_poll_ms);
             if (pr > 0) {
                 const ssize_t n = read(fds[0], buf, sizeof(buf));
                 if (n > 0)
@@ -535,7 +535,7 @@ CommandResult run_command(const std::string & command,
             if (w == pid)
                 reaped = true;
             else if (eof)
-                std::this_thread::sleep_for(std::chrono::milliseconds(kCommandPollMs));
+                std::this_thread::sleep_for(std::chrono::milliseconds(k_command_poll_ms));
         }
         // The shell is gone and the pipe is still open: a background child holds it. The command
         // has answered; what it left running is ended below with its group.

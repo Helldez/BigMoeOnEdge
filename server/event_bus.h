@@ -62,7 +62,7 @@ public:
     static std::string frame(const std::string & event, const json & data);
 
 private:
-    static constexpr size_t kMaxBacklog = 4096;
+    static constexpr size_t k_max_backlog = 4096;
     const size_t max_subs_;
     std::mutex m_;
     std::vector<std::shared_ptr<Queue>> subs_;

@@ -106,7 +106,7 @@ std::string sse_done();
 // What an OpenAI stream writes while its turn waits its place in line: an SSE comment, which keeps
 // the connection open through proxies that time out a silent one, and whose failed write is how a
 // client that left is seen.
-inline constexpr const char * kSseWaiting = ": waiting for a turn\n\n";
+inline constexpr const char * k_sse_waiting = ": waiting for a turn\n\n";
 
 // A chat template takes one system message, at the start (most raise on any other). Agents send
 // more: Claude Code adds system turns mid-conversation, Codex sends several developer messages.

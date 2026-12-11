@@ -49,27 +49,27 @@ namespace {
 // all of them together, so a full set of streams and a full line still leave workers for the short
 // requests (config, models, the UI's files) that keep the UI working. Seven: a browser opens six
 // connections to one host, so a page load is served in one round, with one to spare. 32 in all.
-constexpr size_t kShortRequestWorkers = 7;
-constexpr size_t kWorkerThreads = k_max_event_streams + 1 + k_max_waiting_turns + kShortRequestWorkers;
+constexpr size_t k_short_request_workers = 7;
+constexpr size_t k_worker_threads = k_max_event_streams + 1 + k_max_waiting_turns + k_short_request_workers;
 // Connections accepted while every worker is busy. Past this the server closes the next one at once:
 // a client that floods the port gets refused rather than an unbounded queue in this process.
-constexpr size_t kMaxQueuedRequests = 64;
+constexpr size_t k_max_queued_requests = 64;
 // A request body: a conversation with its images inline as base64 (a screenshot is a few MiB, a
 // third more once encoded), never a model file.
-constexpr size_t kMaxRequestBytes = 64ull << 20;
+constexpr size_t k_max_request_bytes = 64ull << 20;
 // How often a server started by an app (--parent-pid) looks for it.
-constexpr std::chrono::seconds kParentPollInterval{1};
+constexpr std::chrono::seconds k_parent_poll_interval{1};
 // A client that vanishes without closing (a phone that drops off Wi-Fi) is invisible to the checks
 // above: nothing comes back to read, and pings that small never fill the send buffer, so without a
 // bound from TCP its stream would keep one of the few places until the stack's own retransmission
 // limit, many minutes. These bound it:
 // - unacknowledged data is given up after a minute: longer than the stall of a phone moving from
 //   Wi-Fi to cellular, short enough that the place is free before a person reloads twice;
-constexpr int kTcpUnackedTimeoutS = 60;
+constexpr int k_tcp_unacked_timeout_s = 60;
 // - a connection with nothing in flight is probed after the ping interval, every 5 s, 3 times.
-constexpr int kTcpKeepAliveIdleS = 15;
-constexpr int kTcpKeepAliveIntervalS = 5;
-constexpr int kTcpKeepAliveProbes = 3;
+constexpr int k_tcp_keep_alive_idle_s = 15;
+constexpr int k_tcp_keep_alive_interval_s = 5;
+constexpr int k_tcp_keep_alive_probes = 3;
 
 // Set on the listening socket, the one place the library offers (svr.set_socket_options). A stack
 // that copies a listener's TCP options to the connections it accepts applies them to every client;
@@ -89,22 +89,22 @@ void set_listener_options(socket_t sock) {
 #endif
     httplib::set_socket_opt(sock, SOL_SOCKET, SO_KEEPALIVE, 1);
 #if defined(TCP_KEEPIDLE)
-    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPIDLE, kTcpKeepAliveIdleS);
+    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPIDLE, k_tcp_keep_alive_idle_s);
 #elif defined(TCP_KEEPALIVE)
-    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPALIVE, kTcpKeepAliveIdleS); // the older name, seconds
+    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPALIVE, k_tcp_keep_alive_idle_s); // the older name, seconds
 #endif
 #if defined(TCP_KEEPINTVL)
-    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPINTVL, kTcpKeepAliveIntervalS);
+    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPINTVL, k_tcp_keep_alive_interval_s);
 #endif
 #if defined(TCP_KEEPCNT)
-    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPCNT, kTcpKeepAliveProbes);
+    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_KEEPCNT, k_tcp_keep_alive_probes);
 #endif
 #if defined(TCP_USER_TIMEOUT)
-    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_USER_TIMEOUT, kTcpUnackedTimeoutS * 1000); // milliseconds
+    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_USER_TIMEOUT, k_tcp_unacked_timeout_s * 1000); // milliseconds
 #elif defined(TCP_RXT_CONNDROPTIME)
-    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_RXT_CONNDROPTIME, kTcpUnackedTimeoutS);
+    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_RXT_CONNDROPTIME, k_tcp_unacked_timeout_s);
 #elif defined(TCP_MAXRT)
-    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_MAXRT, kTcpUnackedTimeoutS);
+    httplib::set_socket_opt(sock, IPPROTO_TCP, TCP_MAXRT, k_tcp_unacked_timeout_s);
 #endif
 }
 
@@ -178,11 +178,11 @@ void register_guards(httplib::Server & svr, const Options & o) {
 int bind_listener(httplib::Server & svr, Options & o, const Embedding & embedding) {
     // A worker is held for a request's whole life, and a connection past the queue is closed at
     // once instead of waiting with no bound behind workers that may not come free.
-    svr.new_task_queue = [] { return new httplib::ThreadPool(kWorkerThreads, 0, kMaxQueuedRequests); };
+    svr.new_task_queue = [] { return new httplib::ThreadPool(k_worker_threads, 0, k_max_queued_requests); };
     svr.set_socket_options(set_listener_options);
     // A request body here is a chat history, with its images inline as base64, or a handful of
     // settings. The library's default would let every worker buffer far more than that.
-    svr.set_payload_max_length(kMaxRequestBytes);
+    svr.set_payload_max_length(k_max_request_bytes);
     // The port taken is the one printed, served, allowed as an origin and written to the port
     // file: bound before the guards are made from it. --port 0 takes any free port.
     if (o.port == 0) {
@@ -194,7 +194,7 @@ int bind_listener(httplib::Server & svr, Options & o, const Embedding & embeddin
     } else {
         const std::string probe = probe_host(o.host);
         const int preferred = o.port;
-        const int tries = o.port_fallback ? kPortFallbackTries : 1;
+        const int tries = o.port_fallback ? k_port_fallback_tries : 1;
         o.port = take_first_port(preferred, tries, [&](int port) {
             if (port_answers(probe, port)) return false;
             if (svr.bind_to_port(o.host, port)) return true;
@@ -204,7 +204,7 @@ int bind_listener(httplib::Server & svr, Options & o, const Embedding & embeddin
         if (o.port == 0) {
             if (tries > 1)
                 std::fprintf(stderr, "bmoe-server: cannot listen on %s: ports %d to %d are all in use\n",
-                             o.host.c_str(), preferred, std::min(preferred + tries - 1, kPortMax));
+                             o.host.c_str(), preferred, std::min(preferred + tries - 1, k_port_max));
             else
                 std::fprintf(stderr, "bmoe-server: cannot listen on %s:%d (in use?)\n", o.host.c_str(), preferred);
             return 1;
@@ -507,7 +507,7 @@ void serve_until_stopped(httplib::Server & svr, App & app, const Options & o, co
                     stop();
                     return;
                 }
-                std::this_thread::sleep_for(kParentPollInterval);
+                std::this_thread::sleep_for(k_parent_poll_interval);
             }
         });
     svr.listen_after_bind();
@@ -547,7 +547,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
         // From here on everything the console would have shown goes to the file, this start's own
         // lines included; what came before (an argument refused) was for whoever typed it.
         std::string err;
-        if (!rotate_log(o.log_file, kLogRotateBytes, err) || !platform::redirect_output(o.log_file, err)) {
+        if (!rotate_log(o.log_file, k_log_rotate_bytes, err) || !platform::redirect_output(o.log_file, err)) {
             std::fprintf(stderr, "bmoe-server: %s\n", err.c_str());
             return 2;
         }

@@ -34,7 +34,7 @@ names only the roles in `tokens.css`, which read the bench's tokens: Mist by day
   memory and drive bandwidth reached) are fitted on the twelve measured `--auto` runs; it lands
   within about 40% of each. The chart places every catalog model (`catalog/models.json`) at the
   sliders' values, as the app's model chart does: speed across, parameters up, the reading pace
-  (8 tokens a second, the server's `kReadingTokS`) marked. Each model's weights and experts come
+  (8 tokens a second, the server's `k_reading_tok_s`) marked. Each model's weights and experts come
   from its GGUF header (expert tensors, expert count and experts per token); Ornith-1.5 uses
   Qwen3.6's shape scaled to its file (both 35B-A3B), as no header of it was at hand.
 - **The examples' files**: each machine's number is for the file measured there, named beside it

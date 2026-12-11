@@ -17,8 +17,8 @@ namespace bmoe::server {
 
 namespace {
 
-constexpr int kSourcesVersion = 1;
-constexpr int kCacheVersion =
+constexpr int k_sources_version = 1;
+constexpr int k_cache_version =
     6; // 2: a family of variants per repository; 3: only the files named as it; 4: one
        // family per base model; 5: only originals, read from the base models' lineage; 6: an age bound
 
@@ -75,8 +75,8 @@ bool parse_discover_sources(const json & doc,
         error = "the sources file is not a JSON object";
         return false;
     }
-    if (doc.value("version", 0) != kSourcesVersion) {
-        error = "the sources file is not version " + std::to_string(kSourcesVersion);
+    if (doc.value("version", 0) != k_sources_version) {
+        error = "the sources file is not version " + std::to_string(k_sources_version);
         return false;
     }
     DiscoverSources s;
@@ -92,10 +92,10 @@ bool parse_discover_sources(const json & doc,
             else
                 warnings.push_back("sources: rules.sort must be a field name the site sorts by");
         }
-        read_count(r, "repos_per_publisher", kDiscoverMaxReposPerPublisher, s.rules.repos_per_publisher, warnings);
-        read_count(r, "max_entries", kDiscoverMaxEntries, s.rules.max_entries, warnings);
+        read_count(r, "repos_per_publisher", k_discover_max_repos_per_publisher, s.rules.repos_per_publisher, warnings);
+        read_count(r, "max_entries", k_discover_max_entries, s.rules.max_entries, warnings);
         read_strings(r, "pipeline_tags", s.rules.pipeline_tags, warnings);
-        read_count(r, "max_age_days", kDiscoverMaxAgeDays, s.rules.max_age_days, warnings);
+        read_count(r, "max_age_days", k_discover_max_age_days, s.rules.max_age_days, warnings);
         if (r.contains("originals_only")) {
             if (r["originals_only"].is_boolean())
                 s.rules.originals_only = r["originals_only"].get<bool>();
@@ -117,7 +117,7 @@ bool parse_discover_sources(const json & doc,
         DiscoverPublisher d;
         d.author = p["author"].get<std::string>();
         if (!seen.insert(d.author).second) continue;
-        read_count(p, "repos", kDiscoverMaxReposPerPublisher, d.repos, warnings);
+        read_count(p, "repos", k_discover_max_repos_per_publisher, d.repos, warnings);
         if (p.contains("sort")) {
             if (p["sort"].is_string() && sort_name(p["sort"].get<std::string>()))
                 d.sort = p["sort"].get<std::string>();
@@ -328,10 +328,10 @@ bool released_by_its_maker(HttpFetch & net,
                            const std::string & base,
                            std::map<std::string, ModelPage> & seen,
                            std::string & err) {
-    constexpr int kMaxSteps = 4;
+    constexpr int k_max_steps = 4;
     const std::string maker = owner_of(base);
     std::vector<std::string> step = {base};
-    for (int depth = 0; depth < kMaxSteps && !step.empty(); ++depth) {
+    for (int depth = 0; depth < k_max_steps && !step.empty(); ++depth) {
         std::vector<std::string> next;
         for (const std::string & m : step) {
             const ModelPage * page = model_page(net, endpoint, m, seen, err);
@@ -488,7 +488,7 @@ std::vector<std::string> Discovery::configure(const DiscoverSources & src) {
     if (!in) return warnings;
     try {
         const json doc = json::parse(in);
-        if (!doc.is_object() || doc.value("version", 0) != kCacheVersion || !doc.contains("models") ||
+        if (!doc.is_object() || doc.value("version", 0) != k_cache_version || !doc.contains("models") ||
             !doc["models"].is_array())
             return warnings;
         models_.clear();
@@ -511,8 +511,8 @@ Discovery::Snapshot Discovery::snapshot(bool refresh) {
     s.configured = configured_;
     if (!configured_) return s;
     const std::time_t t = now();
-    s.stale = fetched_at_ == 0 || t - fetched_at_ >= kDiscoverTtlSeconds;
-    const bool may_retry = failed_at_ == 0 || t - failed_at_ >= kDiscoverRetrySeconds;
+    s.stale = fetched_at_ == 0 || t - fetched_at_ >= k_discover_ttl_seconds;
+    const bool may_retry = failed_at_ == 0 || t - failed_at_ >= k_discover_retry_seconds;
     if (!refreshing_ && (refresh || (s.stale && may_retry))) start_refresh_locked();
     s.models = models_;
     s.fetched_at = fetched_at_;
@@ -581,7 +581,7 @@ void Discovery::refresh_now() {
             json recs = json::array();
             for (const DiscoveredModel & d : models_)
                 recs.push_back(discovered_record(d));
-            doc = json{{"version", kCacheVersion},
+            doc = json{{"version", k_cache_version},
                        {"fetched_at", (long long) fetched_at_},
                        {"sources", sources_key(src_)},
                        {"models", recs}};

@@ -10,13 +10,13 @@ namespace {
 // The first system block Claude Code sends: client metadata, not instructions, and different on
 // every request (it carries a per-request stamp). Kept, it would change the prompt's first tokens
 // each time, and no turn could reuse the context the KV holds.
-constexpr const char * kBillingHeader = "x-anthropic-billing-header:";
+constexpr const char * k_billing_header = "x-anthropic-billing-header:";
 // How the text blocks of one message, or of the system prompt, are joined into one text.
-constexpr const char * kBlockSeparator = "\n\n";
+constexpr const char * k_block_separator = "\n\n";
 
 void join(std::string & into, const std::string & text) {
     if (text.empty()) return;
-    if (!into.empty()) into += kBlockSeparator;
+    if (!into.empty()) into += k_block_separator;
     into += text;
 }
 
@@ -69,7 +69,7 @@ bool parse_system(const json & body, std::string & out, std::string & err) {
             return false;
         }
         std::string t = *text;
-        if (t.rfind(kBillingHeader, 0) == 0) {
+        if (t.rfind(k_billing_header, 0) == 0) {
             const size_t nl = t.find('\n');
             t = nl == std::string::npos ? "" : t.substr(nl + 1);
         }

@@ -6,10 +6,10 @@ namespace bmoe::server {
 
 namespace {
 // How often a waiting call looks at its `cancelled`.
-constexpr auto kCancelPoll = std::chrono::milliseconds(100);
+constexpr auto k_cancel_poll = std::chrono::milliseconds(100);
 // JSON-RPC's own error codes.
-constexpr int kMethodNotFound = -32601;
-constexpr int kInternalError = -32603;
+constexpr int k_method_not_found = -32601;
+constexpr int k_internal_error = -32603;
 } // namespace
 
 JsonRpcConnection::JsonRpcConnection(std::unique_ptr<JsonRpcTransport> transport, Handlers handlers)
@@ -77,7 +77,7 @@ bool JsonRpcConnection::call(const std::string & method,
             lk.lock();
             if (pending_[id].done) break;
         }
-        cv_.wait_for(lk, kCancelPoll);
+        cv_.wait_for(lk, k_cancel_poll);
     }
     Pending p = std::move(pending_[id]);
     pending_.erase(id);
@@ -115,14 +115,14 @@ void JsonRpcConnection::read_loop() {
                 json result;
                 std::string error;
                 if (!handlers_.request) {
-                    answer(id, nullptr, "method not found: " + method, kMethodNotFound);
+                    answer(id, nullptr, "method not found: " + method, k_method_not_found);
                     return;
                 }
                 if (handlers_.request(method, params, result, error))
                     answer(id, &result, "", 0);
                 else
                     answer(id, nullptr, error,
-                           error.rfind("method not found", 0) == 0 ? kMethodNotFound : kInternalError);
+                           error.rfind("method not found", 0) == 0 ? k_method_not_found : k_internal_error);
             });
         } else if (!method.empty()) {
             if (handlers_.notification) handlers_.notification(method, params);
