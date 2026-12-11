@@ -15,6 +15,11 @@ namespace bmoe::server {
 
 namespace {
 
+// How long a running server has to take the connection, and then to answer: it answers Connect at
+// once, so a server slower than this is one that is not there.
+constexpr time_t kConnectTimeoutS = 5;
+constexpr time_t kReadTimeoutS = 30;
+
 // Where the server listens when started without --host and --port (server.h), which is where this
 // looks unless told: by --server, or by the port file the launcher had the server write.
 std::string default_server(int port) {
@@ -77,8 +82,8 @@ int run_connect_command(int argc, char ** argv) {
         return 2;
     }
     httplib::Client cli(server);
-    cli.set_connection_timeout(5);
-    cli.set_read_timeout(30);
+    cli.set_connection_timeout(kConnectTimeoutS);
+    cli.set_read_timeout(kReadTimeoutS);
     httplib::Headers headers;
     if (!key.empty()) headers.emplace("Authorization", "Bearer " + key);
     httplib::Result r = agent.empty() ? cli.Get("/api/connect", headers)

@@ -19,6 +19,10 @@ namespace bmoe::server {
 
 namespace {
 
+// How often a token event carries a fresh CPU temperature: a sensor read is a file read, and the
+// temperature moves over seconds, not tokens.
+constexpr std::chrono::milliseconds kCpuTempInterval{1500};
+
 const char * state_name(int s) {
     static const char * names[] = {"empty", "loading", "ready", "error"};
     return names[s];
@@ -604,8 +608,7 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
             json ev = token_json(tm);
             if (cpu_temp_) {
                 const auto now = std::chrono::steady_clock::now();
-                if (temp_at == std::chrono::steady_clock::time_point{} ||
-                    now - temp_at > std::chrono::milliseconds(1500)) {
+                if (temp_at == std::chrono::steady_clock::time_point{} || now - temp_at > kCpuTempInterval) {
                     temp_at = now;
                     temp_c = cpu_temp_();
                 }

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace bmoe::server {
@@ -83,6 +84,45 @@ public:
         return false;
     }
 };
+
+// A curl that failed, as one line of an error: its exit code and what it said.
+std::string curl_failure(int rc, std::string output);
+
+// A download another thread may end at once (a person cancelling it): stop() ends the curl running
+// now, if any. Whether another transfer starts after it is the caller's to decide.
+class TransferStop {
+public:
+    void stop();
+    // curl_download's: the transfer stop() ends, or null once it has ended.
+    void attach(void * proc);
+
+private:
+    std::mutex m_;
+    void * proc_ = nullptr;
+};
+
+// What one curl_download did: whether curl started, its exit code and what it said, and whether
+// `progress` stopped it.
+struct CurlDownload {
+    bool started = false;
+    int code = -1;
+    std::string output;
+    bool stopped = false;
+};
+
+// The system's curl fetching `url` into the file `out` (UTF-8), `protocols` the set every hop is
+// held to (download_policy.h: curl_protocols), retried by curl itself a few times. `resume` goes on
+// from the bytes already in `out` (-C -). `give_up_stalled` ends a transfer that has moved nothing
+// for a minute; with neither bound nor stall rule a transfer runs as long as it moves. `progress`
+// is told the bytes in `out` every half second while curl runs, and stops it by answering false;
+// `stop`, when given, lets another thread end it at once.
+CurlDownload curl_download(const std::string & url,
+                           const std::string & protocols,
+                           const std::string & out,
+                           bool resume,
+                           bool give_up_stalled,
+                           const std::function<bool(uint64_t on_disk)> & progress,
+                           TransferStop * stop = nullptr);
 
 // The system's curl. `scratch_dir` is a writable folder for the bytes in flight (created on
 // first use). `endpoint` is the repository endpoint: https is fetched anywhere, plain http only

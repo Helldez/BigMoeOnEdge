@@ -3,7 +3,10 @@
 #include "download_policy.h"
 #include "url_entry.h"
 
-// See model_library.cpp for why the subprocess header's chdir support is off.
+#include "fs_util.h"
+#include "platform.h"
+
+// See run_captured.cpp for why the subprocess header's chdir support is off.
 #define SUBPROCESS_HAVE_CWD 0
 #include "sheredom/subprocess.h"
 
@@ -25,6 +28,16 @@ namespace {
 // How a streamed transfer that has nothing new is looked at again: the stop a caller raises through
 // on_data is seen within this, as is curl's end.
 constexpr auto kStreamPoll = std::chrono::milliseconds(20);
+// How often a file being downloaded is measured for its progress, and its stop looked for.
+constexpr auto kDownloadPoll = std::chrono::milliseconds(500);
+// The longest a whole GET (a listing, a model's header) may take, and a HEAD (a link's size).
+constexpr const char * kFetchMaxTimeS = "180";
+constexpr const char * kHeadMaxTimeS = "60";
+// A download has no time bound (a model or a pack is gigabytes): one that moved nothing for this
+// long is given up instead (--speed-limit 1 --speed-time), and resumed by whoever retries it.
+constexpr const char * kStallTimeS = "60";
+// The retries curl makes of a transfer on its own (--retry), before its caller sees a failure.
+constexpr const char * kCurlRetries = "3";
 // Said to the sites the agent's web tools read: some refuse a request that names no browser-like
 // agent, and a site owner can still tell what fetched the page.
 constexpr const char * kAgentUserAgent = "Mozilla/5.0 (compatible; bmoe-agent)";
@@ -62,49 +75,29 @@ public:
             }
         }
         const std::string range = std::to_string(from) + "-" + std::to_string(to);
-        const std::string out_s = out.string();
         const std::string hdr_arg = "@" + hdr.string();
-        std::vector<const char *> cmd = {"curl",          "-sS",          "-L",      "--fail",
-                                         "--max-time",    "180",          "--proto", protos.c_str(),
-                                         "--proto-redir", protos.c_str(), "-o",      out_s.c_str()};
+        std::vector<std::string> cmd = {"curl",          "-sS",          "-L",      "--fail",
+                                        "--max-time",    kFetchMaxTimeS, "--proto", protos,
+                                        "--proto-redir", protos,         "-o",      out.string()};
         if (to > 0) {
             cmd.push_back("-r");
-            cmd.push_back(range.c_str());
+            cmd.push_back(range);
         }
         if (!token.empty()) {
             cmd.push_back("-H");
-            cmd.push_back(hdr_arg.c_str());
+            cmd.push_back(hdr_arg);
         }
         cmd.push_back("--"); // the URL is never read as an option
-        cmd.push_back(url.c_str());
-        cmd.push_back(nullptr);
-        subprocess_s proc;
-        const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                         subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
+        cmd.push_back(url);
+        const platform::Captured run = platform::run_captured(cmd);
         bool ok = false;
-        if (subprocess_create(cmd.data(), opts, &proc) != 0) {
+        if (!run.started)
             error = "could not start curl: is it installed and on PATH?";
-        } else {
-            int rc = 0;
-            subprocess_join(&proc, &rc);
-            std::string output;
-            if (FILE * o = subprocess_stdout(&proc)) {
-                char buf[256];
-                while (std::fgets(buf, sizeof(buf), o))
-                    output += buf;
-            }
-            subprocess_destroy(&proc);
-            while (!output.empty() && (output.back() == '\n' || output.back() == '\r'))
-                output.pop_back();
-            if (rc != 0) {
-                error = "curl exited with " + std::to_string(rc) + (output.empty() ? "" : ": " + output);
-            } else {
-                std::ifstream in(out, std::ios::binary);
-                std::ostringstream ss;
-                ss << in.rdbuf();
-                body = ss.str();
-                ok = true;
-            }
+        else if (run.code != 0)
+            error = curl_failure(run.code, run.output);
+        else {
+            if (!read_file_bytes(out, body)) body.clear();
+            ok = true;
         }
         fs::remove(out, ec);
         fs::remove(hdr, ec);
@@ -123,29 +116,21 @@ public:
         std::error_code ec;
         fs::create_directories(fs::u8path(scratch_), ec);
         const fs::path out = fs::u8path(scratch_) / ("head-" + std::to_string(seq_.fetch_add(1)) + ".txt");
-        const std::string out_s = out.string();
         // No --fail: every response's headers are written, the error's too, and head_answer reads
         // the status from them (curl's exit code over HTTP/2 does not say it).
-        const char * cmd[] = {"curl",         "-sS",           "-I",           "-L", "--max-time",  "60", "--proto",
-                              protos.c_str(), "--proto-redir", protos.c_str(), "-o", out_s.c_str(), "--", url.c_str(),
-                              nullptr};
-        subprocess_s proc;
-        const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                         subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
+        const platform::Captured run =
+            platform::run_captured({"curl", "-sS", "-I", "-L", "--max-time", kHeadMaxTimeS, "--proto", protos,
+                                    "--proto-redir", protos, "-o", out.string(), "--", url});
         // No curl to ask with (a phone, whose app downloads for itself) is a size not known, as a host
         // that answers no HEAD is, never a refused link: the entry is made and its download, by the
         // server or by the client, says whether the file is there. A curl that starts and cannot
         // exec ends with no headers, which reads the same way below.
-        if (subprocess_create(cmd, opts, &proc) != 0) return true;
-        int rc = 0;
-        subprocess_join(&proc, &rc);
-        subprocess_destroy(&proc);
-        std::ifstream in(out, std::ios::binary);
-        std::ostringstream ss;
-        ss << in.rdbuf();
-        in.close();
+        if (!run.started) return true;
+        const int rc = run.code;
+        std::string headers;
+        read_file_bytes(out, headers);
         fs::remove(out, ec);
-        const HeadAnswer a = head_answer(ss.str());
+        const HeadAnswer a = head_answer(headers);
         if (a.status >= 400) {
             error = "the link answered HTTP " + std::to_string(a.status);
             return false;
@@ -295,65 +280,22 @@ public:
         std::error_code ec;
         fs::create_directories(out.parent_path(), ec);
         fs::remove(out, ec);
-        const std::string out_s = out.string();
-        // No --max-time: a pack is hundreds of megabytes. A transfer that stalls for a minute is
-        // given up instead (--speed-limit/--speed-time), and curl retries what it can on its own.
-        const char * cmd[] = {"curl",
-                              "-sS",
-                              "-L",
-                              "--fail",
-                              "--retry",
-                              "3",
-                              "--proto",
-                              protos.c_str(),
-                              "--proto-redir",
-                              protos.c_str(),
-                              "--speed-limit",
-                              "1",
-                              "--speed-time",
-                              "60",
-                              "-o",
-                              out_s.c_str(),
-                              "--",
-                              url.c_str(),
-                              nullptr};
-        subprocess_s proc;
-        const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                         subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
-        if (subprocess_create(cmd, opts, &proc) != 0) {
+        // No time bound: a pack is hundreds of megabytes. A transfer that stalls is given up instead.
+        const std::function<bool(uint64_t)> on_progress = progress ? progress : [](uint64_t) { return true; };
+        const CurlDownload d =
+            curl_download(url, protos, dest, /*resume*/ false, /*give_up_stalled*/ true, on_progress);
+        if (!d.started) {
             error = "could not start curl: is it installed and on PATH?";
             return false;
         }
-        bool stopped = false;
-        while (subprocess_alive(&proc)) {
-            std::error_code sec;
-            const uintmax_t got = fs::file_size(out, sec);
-            if (progress && !progress(sec ? 0 : (uint64_t) got)) {
-                subprocess_terminate(&proc);
-                stopped = true;
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        }
-        int rc = 0;
-        subprocess_join(&proc, &rc);
-        std::string output;
-        if (FILE * o = subprocess_stdout(&proc)) {
-            char buf[256];
-            while (std::fgets(buf, sizeof(buf), o))
-                output += buf;
-        }
-        subprocess_destroy(&proc);
-        while (!output.empty() && (output.back() == '\n' || output.back() == '\r'))
-            output.pop_back();
-        if (stopped) {
+        if (d.stopped) {
             fs::remove(out, ec);
             error = "stopped";
             return false;
         }
-        if (rc != 0) {
+        if (d.code != 0) {
             fs::remove(out, ec);
-            error = "curl exited with " + std::to_string(rc) + (output.empty() ? "" : ": " + output);
+            error = curl_failure(d.code, d.output);
             return false;
         }
         return true;
@@ -366,6 +308,74 @@ private:
 };
 
 } // namespace
+
+std::string curl_failure(int rc, std::string output) {
+    while (!output.empty() && (output.back() == '\n' || output.back() == '\r'))
+        output.pop_back();
+    return "curl exited with " + std::to_string(rc) + (output.empty() ? "" : ": " + output);
+}
+
+void TransferStop::stop() {
+    std::lock_guard<std::mutex> lk(m_);
+    if (proc_) subprocess_terminate(static_cast<subprocess_s *>(proc_));
+}
+
+void TransferStop::attach(void * proc) {
+    std::lock_guard<std::mutex> lk(m_);
+    proc_ = proc;
+}
+
+CurlDownload curl_download(const std::string & url,
+                           const std::string & protocols,
+                           const std::string & out,
+                           bool resume,
+                           bool give_up_stalled,
+                           const std::function<bool(uint64_t on_disk)> & progress,
+                           TransferStop * stop) {
+    CurlDownload d;
+    std::vector<const char *> cmd = {
+        "curl",           "-sS", "-L", "--fail", "--retry", kCurlRetries, "--proto", protocols.c_str(), "--proto-redir",
+        protocols.c_str()};
+    if (resume) {
+        cmd.push_back("-C");
+        cmd.push_back("-");
+    }
+    if (give_up_stalled) {
+        cmd.push_back("--speed-limit");
+        cmd.push_back("1");
+        cmd.push_back("--speed-time");
+        cmd.push_back(kStallTimeS);
+    }
+    cmd.push_back("-o");
+    cmd.push_back(out.c_str());
+    cmd.push_back("--"); // the URL is never read as an option
+    cmd.push_back(url.c_str());
+    cmd.push_back(nullptr);
+    subprocess_s proc;
+    const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
+                     subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
+    if (subprocess_create(cmd.data(), opts, &proc) != 0) return d;
+    d.started = true;
+    if (stop) stop->attach(&proc);
+    const fs::path path = fs::u8path(out);
+    while (subprocess_alive(&proc)) {
+        if (!progress(file_size_or_zero(path))) {
+            subprocess_terminate(&proc);
+            d.stopped = true;
+            break;
+        }
+        std::this_thread::sleep_for(kDownloadPoll);
+    }
+    subprocess_join(&proc, &d.code);
+    if (FILE * o = subprocess_stdout(&proc)) {
+        char buf[256];
+        while (std::fgets(buf, sizeof(buf), o))
+            d.output += buf;
+    }
+    if (stop) stop->attach(nullptr);
+    subprocess_destroy(&proc);
+    return d;
+}
 
 std::unique_ptr<HttpFetch> curl_fetch(const std::string & scratch_dir, const std::string & endpoint) {
     return std::make_unique<CurlFetch>(scratch_dir, endpoint);

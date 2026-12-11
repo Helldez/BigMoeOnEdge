@@ -2,7 +2,7 @@
 #include "user_dirs.h"
 
 #if !defined(_WIN32)
-// See model_library.cpp for why the subprocess header's chdir support is off. Windows opens a URL
+// See run_captured.cpp for why the subprocess header's chdir support is off. Windows opens a URL
 // through the shell's own call instead, so the header is left out there.
 #define SUBPROCESS_HAVE_CWD 0
 #include "sheredom/subprocess.h"
@@ -64,14 +64,6 @@ namespace bmoe::server::platform {
 namespace {
 
 #if defined(_WIN32)
-std::string narrow(const std::wstring & w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int) w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int) w.size(), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
 std::wstring widen(const std::string & s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int) s.size(), nullptr, 0);
@@ -174,23 +166,7 @@ bool redirect_output(const std::string & path, std::string & err) {
 }
 
 std::string user_config_dir() {
-#if defined(_WIN32)
-    PWSTR w = nullptr;
-    std::string base;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &w))) base = narrow(w);
-    CoTaskMemFree(w);
-    return base;
-#elif defined(__APPLE__)
-    const char * home = std::getenv("HOME");
-    if (!home || !*home) return "";
-    return (fs::path(home) / "Library").u8string();
-#else
-    const char * xdg = std::getenv("XDG_CONFIG_HOME");
-    if (xdg && *xdg) return xdg;
-    const char * home = std::getenv("HOME");
-    if (!home || !*home) return "";
-    return (fs::path(home) / ".config").u8string();
-#endif
+    return frontend::user_config_dir();
 }
 
 std::string default_data_dir() {
@@ -321,18 +297,7 @@ void open_url(const std::string & url) {
 }
 
 std::string home_dir() {
-#if defined(_WIN32)
-    PWSTR w = nullptr;
-    std::string home;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &w))) home = narrow(w);
-    CoTaskMemFree(w);
-    return home;
-#elif defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-    return "";
-#else
-    const char * home = std::getenv("HOME");
-    return home ? home : "";
-#endif
+    return frontend::home_dir();
 }
 
 namespace {
@@ -617,7 +582,8 @@ std::string find_program(const std::string & program) {
     }
     return "";
 #else
-    // The one environment read beyond the data folder: where the person's programs are.
+    // The one environment read of this file: where the person's programs are. The person's folders
+    // are read in frontend/user_dirs.cpp.
     const char * path = std::getenv("PATH");
     std::string dirs = path ? path : "/usr/local/bin:/usr/bin:/bin";
     size_t start = 0;

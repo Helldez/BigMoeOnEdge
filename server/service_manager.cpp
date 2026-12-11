@@ -7,10 +7,6 @@
 
 #include "bmoe/params.h"
 
-// See model_library.cpp for why the subprocess header's chdir support is off.
-#define SUBPROCESS_HAVE_CWD 0
-#include "sheredom/subprocess.h"
-
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -29,32 +25,10 @@ namespace bmoe::server {
 namespace {
 
 // What one command of the init system did: its exit code and everything it printed.
-struct Exec {
-    bool started = false;
-    int code = -1;
-    std::string output;
-};
+using Exec = platform::Captured;
 
 Exec run(const std::vector<std::string> & argv) {
-    Exec e;
-    std::vector<const char *> cmd;
-    for (const std::string & a : argv)
-        cmd.push_back(a.c_str());
-    cmd.push_back(nullptr);
-    subprocess_s proc;
-    const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                     subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
-    if (subprocess_create(cmd.data(), opts, &proc) != 0) return e;
-    e.started = true;
-    if (FILE * out = subprocess_stdout(&proc)) {
-        char buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, out)) > 0)
-            e.output.append(buf, n);
-    }
-    subprocess_join(&proc, &e.code);
-    subprocess_destroy(&proc);
-    return e;
+    return platform::run_captured(argv);
 }
 
 std::string joined(const std::vector<std::string> & argv) {

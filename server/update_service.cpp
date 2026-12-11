@@ -2,11 +2,8 @@
 
 #include "fs_util.h"
 #include "download_policy.h"
+#include "platform.h"
 #include "sha256.h"
-
-// See model_library.cpp for why the subprocess header's chdir support is off.
-#define SUBPROCESS_HAVE_CWD 0
-#include "sheredom/subprocess.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -43,26 +40,9 @@ std::vector<std::string> lines_of(const std::string & text) {
 } // namespace
 
 int run_system_command(const std::vector<std::string> & argv, std::string & output) {
-    output.clear();
-    std::vector<const char *> cmd;
-    for (const std::string & a : argv)
-        cmd.push_back(a.c_str());
-    cmd.push_back(nullptr);
-    subprocess_s proc;
-    const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                     subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
-    if (subprocess_create(cmd.data(), opts, &proc) != 0) return -1;
-    // Read before the join: a listing can be longer than a pipe holds.
-    if (FILE * o = subprocess_stdout(&proc)) {
-        char buf[4096];
-        size_t n = 0;
-        while ((n = std::fread(buf, 1, sizeof(buf), o)) > 0)
-            output.append(buf, n);
-    }
-    int rc = 0;
-    subprocess_join(&proc, &rc);
-    subprocess_destroy(&proc);
-    return rc;
+    platform::Captured c = platform::run_captured(argv);
+    output = std::move(c.output);
+    return c.started ? c.code : -1;
 }
 
 std::vector<std::string> finish_pending_packs(const std::string & backends_root) {
