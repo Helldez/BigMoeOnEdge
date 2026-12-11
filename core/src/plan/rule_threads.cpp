@@ -35,7 +35,15 @@ thread_candidates(const HardwareProfile & hw, int incumbent, double min_win, std
         pool.push_back((int) sum);
     }
     if (hw.n_cores) pool.push_back((int) hw.n_cores);
-    if (hw.core_classes.size() <= 1 && hw.n_cores >= 2) pool.push_back((int) hw.n_cores / 2);
+    // On cores that are alike, one thread per physical core: the count the topology gives, and where the
+    // probe could not read it, half the CPUs, the two-way multithreading most such machines have, as a
+    // count the trial times rather than one the plan trusts.
+    if (hw.core_classes.size() <= 1 && hw.n_cores >= 2) {
+        if (hw.threads_per_core > 1)
+            pool.push_back((int) (hw.n_cores / hw.threads_per_core));
+        else if (hw.threads_per_core == 0)
+            pool.push_back((int) hw.n_cores / 2);
+    }
     std::sort(pool.begin(), pool.end());
     pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
     pool.erase(std::remove_if(pool.begin(), pool.end(),

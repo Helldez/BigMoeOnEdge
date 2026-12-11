@@ -69,7 +69,7 @@ struct ComputeDevice {
     std::string physical_id;
     uint64_t memory_free = 0;
     uint64_t memory_total = 0;
-    // True when this device IS the CPU backend. Kept separate from `host_memory` on purpose: an
+    // True when this device IS the CPU backend. Kept separate from `shares_host_memory` on purpose: an
     // integrated accelerator also reads host memory, and treating the two as one is how an iGPU
     // gets silently excluded from a question that was only ever meant to exclude the CPU.
     bool is_cpu = false;
@@ -401,6 +401,11 @@ struct HardwareProfile {
     // described by a core count: a barrier waits for the slowest participant, so adding cores from a
     // slower class can cost throughput rather than add it. One entry means every core is alike.
     std::vector<uint32_t> core_classes;
+
+    // How many hardware threads share one physical core (simultaneous multithreading), as the kernel
+    // reports its topology; 1 on a machine without it, 0 when unknown. A thread per physical core is a
+    // count worth timing on a machine whose cores are alike (rule_threads.cpp, thread_candidates).
+    uint32_t threads_per_core = 0;
 
     // The thread count that reached the highest rate on this machine's own memory-bound matmul,
     // 0 when unmeasured. It is a measurement rather than a rule for a reason: the rule that read

@@ -3513,6 +3513,26 @@ int main() {
                   "knobs on: the trial is part of the command line that reproduces the plan", armed.to_flags());
         }
 
+        // Cores that are alike: one thread per physical core is a count worth timing, from the topology
+        // the probe read (threads_per_core); unread, half the CPUs is the guess, as before.
+        {
+            HardwareProfile even = het;
+            even.n_cores = 32;
+            even.core_classes = {32};
+            even.best_threads = 24;
+            const auto tried = [&](uint32_t per_core) {
+                HardwareProfile h = even;
+                h.threads_per_core = per_core;
+                return plan_run(base_cfg(), h, model, on).config.trial.threads;
+            };
+            const auto has = [](const std::vector<int> & v, int n) {
+                return std::find(v.begin(), v.end(), n) != v.end();
+            };
+            const std::vector<int> unread = tried(0), smt4 = tried(4), none = tried(1);
+            check(has(unread, 16) && has(smt4, 8) && !has(smt4, 16) && !has(none, 16) && !has(none, 8),
+                  "threads per core: a thread per physical core is tried, from the topology where it was read");
+        }
+
         // The sweep's own rungs: a count above the incumbent that it measured short of the margin is
         // answered and not tried again under a decode; a count below it is still tried, and a count
         // the sweep never asked is tried as before.

@@ -80,7 +80,6 @@ void price_layers_home(Planning & s) {
     }
     if (dense_only == 0) return; // every device layer is whole: one boundary, nothing to price
 
-    const auto mib_s = [](uint64_t b) { return u64s(mib(b)); };
     std::string unpriced;
     for (const Part & q : parts) {
         if (q.dense_only == 0) continue;

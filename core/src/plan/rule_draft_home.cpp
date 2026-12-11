@@ -147,7 +147,6 @@ void place_draft_file(Planning & s) {
     const ModelProfile & m = s.model;
     Placement & pl = s.placement;
     const std::string what = knob.what;
-    const auto mib_s = [](uint64_t b) { return u64s(mib(b)); };
     *knob.on_devices = false;
     const bool device_pinned = s.req.is_pinned("draft-device");
     if (!device_pinned) c.spec.draft_device.clear();

@@ -354,8 +354,9 @@ measurement instead of a guess ([measured-planning.md](measured-planning.md#step
 
 - **The trial.** `--trial-threads N[,M]` names one or two decode thread counts to try against
   `--threads`; the plan picks the ones nearest the incumbent among the running sums of the core
-  classes (where a barrier starts waiting on a slower class), every core, and half of them where all
-  are alike, less a count above the incumbent that the plan's own thread sweep measured short of the
+  classes (where a barrier starts waiting on a slower class), every core, and one thread per physical
+  core where all are alike (the cores over the hardware threads each one runs, as the kernel's
+  topology reports them; half the cores where it reports nothing), less a count above the incumbent that the plan's own thread sweep measured short of the
   margin over it: the sweep ran it with every core to itself, a decode runs it beside the expert
   reads, so a count that could not win alone cannot win there (on a phone, eight threads against
   four, every core, decoded each token about twenty times slower). A count below the incumbent is
@@ -421,7 +422,7 @@ anyone looked at all, so the plan keeps three answers apart: *this machine has n
 *this build carries none*, and *nobody went to look*.
 
 None of this writes a backend or forks one. Every backend comes from ggml; the planning rules ask
-about **properties** — `host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
+about **properties** — `shares_host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
 `runs_expert_op`, `identity_ok` — and never infer hardware from a name. An adapter may match a
 backend's public device description to a native API's device identity before recording a property,
 as the Metal memory-topology probe does above. That is how an NPU with two native quant formats
@@ -554,6 +555,7 @@ ranking's `cache-off`, so a plan never holds a cache it says is off.
 | residency budget: how much this process may hold | the regime, and the cache budget |
 | headroom: how much of it can be KEPT | the same two, when it has been measured rather than reported |
 | core classes, fastest first | `--threads`: a barrier waits for its slowest participant |
+| hardware threads per physical core | the thread trial's one-thread-per-core candidate on cores that are alike |
 | the decode itself, timed in alternating windows of the first answer (kept as a verdict) | `--threads` and `--overlap` on the next load; the candidates `--trial-threads` tries |
 | whether a device executes over a host buffer | whether streamed experts could be computed on it |
 | host memory bandwidth, and a device's | whether moving that compute is worth anything |
