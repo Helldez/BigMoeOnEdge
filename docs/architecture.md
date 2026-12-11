@@ -135,7 +135,12 @@ core/
   src/
     io/         platform_io — O_DIRECT reads and their per-file alignment, reserve/commit/evict VM,
                   offer/reclaim of discardable spans, the spin-wait pause: the OS and ISA branches
-                  the streaming path needs
+                  the streaming path needs. One header; the implementation is split by topic, each
+                  file with its own platform branches: pio_file (descriptors, reads, direct
+                  alignment), pio_vm (address space, discardable spans, residency), pio_memory
+                  (machine and process memory figures, file mappings), pio_process (fault and CPU
+                  counters, running a second copy of this executable), pio_cgroup (container
+                  limits), pio_lock (locked and reclaim-exempt memory), over pio_internal.h
                 file_reader — pooled positioned reader, per-consumer O_DIRECT
                 mapping_release - releases the model file's mapping after load (--release-mmap)
                 parallel_copy - memory copies spread across the plan's threads, landing exactly
@@ -143,7 +148,16 @@ core/
     moe/        discardable_entries — which cached experts are offered to the kernel to drop, and what a
                   lookup finds after a drop; pure policy over a SpanOps port (platform_io underneath)
                 gguf_offsets (tensor → (shard, offset), split ggufs included), expert_layout,
-                expert_stream_source (one reader per shard), router_hook
+                expert_stream_source (one reader per shard): its lifecycle (init, overlap hook,
+                  stats, shutdown); expert_stream_io - the I/O lanes and both load paths;
+                  expert_stream_spec - speculative reads and their integration; expert_cache - the
+                  cache's budget, LRU/frequency order, eviction, pages and pins
+                router_hook - the eval callback's dispatch, the capture, the arena's rows; its
+                  policies in router_drop (drop, substitution), router_predict (prediction worker,
+                  gate scores, ranking), router_route_ahead, router_trace (route trace, routing
+                  record, compute trace), sharing router_hook_internal.h
+                tensor_place - where a tensor's bytes live, asked of its buffer: the placement
+                  questions, each under its own name
                 cache_fill - reads a device expert cache's misses from the file straight into its
                   slots, where the host writes the device's memory in place (experimental)
                 gate_gemv - the router-gate GEMV over float gates and over an int8 mirror, and the
@@ -162,7 +176,14 @@ core/
                   (FP8, NVFP4), which ggml refuses to multiply without one
                 decide_probe - experimental per-decision expert usage and layer-exit answers (decide.md)
     engine/     session — composition + the generation loop (open/generate/close); open() and
-                  generate() are short sequences of named steps (see "The generation loop")
+                  generate() are short sequences of named steps (see "The generation loop").
+                  session.cpp is the facade; Session::Impl and what open()'s steps share are in
+                  session_impl.h; the steps are in session_load (load, read, hook, warm-up),
+                  session_contexts (contexts and their fallbacks, draft, sampler), session_bind
+                  (streamer binding, traces, run description), session_device (device cache, host
+                  copy, prefill device), session_trials (knob trials, rates), session_open (open,
+                  the answer check), session_eval (perplexity, decide, logprobs); a turn is
+                  Session::Impl::Turn (session_turn.h) in turn_prompt, turn_decode and session_turn
                 cache_brake - the expert cache's brake: halves the budget when the run stalls and
                   the cache's own pages are being taken back, and never grows it again (pressure.md)
                 context_fallback - what a refused context is asked for again with (a smaller device
@@ -285,7 +306,7 @@ on.
 
 ## The generation loop
 
-The composition root is `Session` (core/src/engine/session.cpp):
+The composition root is `Session` (core/src/engine/session.cpp, its steps in the session_* and turn_* files beside it):
 
 1. `open()` — load model (mmap on, repack off, experts on CPU); if streaming, read the
    expert layout off the file, install the router hook, do the capture warm-up, bind the expert

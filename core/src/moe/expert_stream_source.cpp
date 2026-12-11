@@ -163,13 +163,13 @@ void ExpertStreamSource::size_auto_budget(const MoeStreamConfig & cfg) {
         std::min<size_t>((size_t) units::mib_to_bytes((uint64_t) MoeStreamConfig::cache_min_mb), hard_cap);
     uint64_t avail = pio::mem_available_bytes();
     // Under anon/pinned the dense weights are ABOUT to move from reclaimable page cache into
-    // buffers the kernel cannot take back (dense_.init runs below). At this moment the kernel
+    // buffers the kernel cannot take back (dense_.init runs later, in start_workers). At this moment the kernel
     // still counts those pages as available, so a budget sized from the raw number plans the
     // dense set twice and overcommits by its whole size — enough to take the device down on a
     // model whose dense set runs to several GiB. Budget as if the conversion had already happened.
     if (cfg.dense_weights == DenseWeightsMode::Anonymous || cfg.dense_weights == DenseWeightsMode::Pinned) {
         uint64_t dense_pending = 0;
-        // The same rule dense_.init applies below: a tensor larger than what is available is
+        // The same rule dense_.init applies in start_workers: a tensor larger than what is available is
         // never converted, it stays mmap'd (a lookup table tens of GB wide). Counting it here
         // would reserve the whole of RAM for a conversion that will not happen and size the
         // cache to nothing.

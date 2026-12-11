@@ -1788,7 +1788,7 @@ flowchart TD
 
 #### `open.entry` — Open; when the device's answers were checked, act on the verdict
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (!check.ran) {`
 - The check did not run → `open.unopened`.
 - The check ran → `open.verdict`.
@@ -1796,7 +1796,7 @@ flowchart TD
 #### `open.unopened` — The model would not open on the device: open the plan's other part
 - parent: `open.entry`
 - when: no check ran
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (self || !cfg.fallback || cfg.device_split.empty()) return self;`
 - Opened, or no fallback, or no device placement → as is.
 - Otherwise → `cfg.fallback` opens. The device is marked unviable for this model
@@ -1805,7 +1805,7 @@ flowchart TD
 #### `open.verdict` — Confirmed and not slower: keep the device
 - parent: `open.entry`
 - when: check ran
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (check.result.verdict == Verdict::Confirmed && !check.cores_faster) {`
 - yes → the session stays on the device. The answer is recorded `+1`, with both rates.
 - no → `open.reopen`.
@@ -1813,7 +1813,7 @@ flowchart TD
 #### `open.reopen` — Not confirmed, or the cores are faster: open elsewhere
 - parent: `open.verdict`
 - when: not kept
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `self = place(cfg.fallback ? *cfg.fallback : detail::on_cores(cfg), nullptr);`
 - `cfg.fallback` (the streaming plan) where there is one. Otherwise the same configuration on the
   cores (`on_cores`: no device layers, CPU only).
@@ -1822,7 +1822,7 @@ flowchart TD
 
 #### `open.load.cpu-only` — CPU only: no device in the model
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `cfg.device_use == DeviceUse::CpuOnly || (cfg.device_use == DeviceUse::Auto && cfg.n_gpu_layers == 0);`
 - yes → `mparams.devices` is empty: no GPU backend joins the run.
 - Always: memory-mapped, `use_extra_bufts = false` (hard rule 2) and `n_gpu_layers` from the
@@ -1830,19 +1830,19 @@ flowchart TD
 
 #### `open.load.lazy` — Lazy mapping
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `cfg.moe.row_stream || !cfg.moe.dense_mapped.empty() ? LLAMA_LAZY_MODE_OFF : LLAMA_LAZY_MODE_AUTO;`
 - Row streaming, or tables left mapped → off. Otherwise → llama.cpp's auto.
 
 #### `open.load.overrides` — Tensors pinned to the CPU
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!cfg.buft_overrides.empty()) {`
 - Each pattern goes to the CPU buffer type. These are the plan's host expert layers.
 
 #### `open.load.prefill-device` — Find the prefill device
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (cfg.prefill.enabled()) {`
 - found and opens → the model's only device is the prefill device, with `no_host`.
 - not found → a warning, and the prefill stays on the CPU (`prefill.device` cleared in the session).
@@ -1850,7 +1850,7 @@ flowchart TD
 #### `open.load.drop-unmappable` — Leave out devices that cannot map host memory
 - parent: `open.load.prefill-device`
 - when: no prefill device
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!prefill && !cpu_only) {`
 - A GPU without host buffers or host-pointer buffers (the Hexagon NPU) is dropped from the model's
   devices. Only then are the GPUs kept, or else the first backend's iGPUs. Nothing dropped →
@@ -1859,7 +1859,7 @@ flowchart TD
 #### `open.load.device-list` — The devices the plan named
 - parent: `open.load.prefill-device`
 - when: no prefill device
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!prefill && !cpu_only && !cfg.device_list.empty()) {`
 - condition: `if (!prefill && !cpu_only && !cfg.device_split.empty()) {`
 - `device_list` → those devices. A name that is not here fails the open ("plan again").
@@ -1867,13 +1867,13 @@ flowchart TD
 
 #### `open.load.top-k` — Override the experts per token
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (cfg.n_expert_used > 0) {`
 - yes → a llama.cpp kv override `<arch>.expert_used_count`, checked against the file's expert count.
 
 #### `open.load.mtp-head` — A draft file of its own (an MTP head or a drafter)
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (cfg.spec.has_draft_file()) {`
 - yes → its kind is read from its header by llama.cpp's speculative driver; a file the driver has no
   draft for, or a drafter whose vocabulary is not the model's, fails the open. Otherwise it loads as a
@@ -1882,7 +1882,7 @@ flowchart TD
 
 #### `open.read.layout` — Which tensors are the routed experts
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::read_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::read_model`
 - condition: `if (cfg.moe.enabled) {`
 - condition: `} else if (!cfg.moe.expert_host_buffer.empty()) {`
 - Streaming → `discover_expert_layout` must succeed, else the open fails ("not a MoE this engine
@@ -1903,7 +1903,7 @@ flowchart TD
 
 #### `open.read.chat` — Chat template
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::read_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::read_model`
 - condition: `if (cfg.chatml) {`
 - yes → the GGUF's template. Its thinking control is probed once here, and whether it takes several
   tool calls in one turn is read (`req.render.parallel`).
@@ -1911,46 +1911,46 @@ flowchart TD
 
 #### `open.read.vision` — Vision projector
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::read_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::read_model`
 - condition: `if (!cfg.mmproj.empty()) {`
 - yes → `MediaInput::open`, on devices if the run uses them. A projector without a vision encoder
   fails the open.
 
 #### `open.hook.gate-mirror` — Route-ahead's gate: int8 or float
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::build_hook`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::build_hook`
 - condition: `if (cfg.moe.route_ahead > 0) hook->set_gate_mirror(resolve_gate_mirror(cfg.moe.gate_mirror, o));`
 - Only with route-ahead armed → `open.hook.gate-mirror.auto`.
 
 #### `open.hook.gate-mirror.auto` — Auto: time both kernels, int8 when no slower
 - parent: `open.hook.gate-mirror`
 - when: route-ahead
-- code: `core/src/engine/session.cpp` · `Session::Impl::resolve_gate_mirror`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::resolve_gate_mirror`
 - condition: `if (m != GateMirror::Auto) return m == GateMirror::On;`
 - condition: `const bool mirror = t.int8_us <= t.f32_us;`
 - An explicit setting wins. Auto → `gate_gemv::measure`; unmeasured → float.
 
 #### `open.hook.decide-probe` — Decide's probe file
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::build_hook`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::build_hook`
 - condition: `if (cfg.decide.enabled && !cfg.decide.probe_path.empty()) {`
 
 #### `open.ctx.callback` — Install the eval callback?
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (cfg.moe.enabled || o.compute_trace || prefill || records_unstreamed(cfg) || copy_capture) {`
 - yes → `RouterHook::c_eval` sees every node (`tok.*`).
 - no → llama.cpp runs with no callback at all: a resident model, nothing traced.
 
 #### `open.ctx.op-offload` — llama.cpp's op offload
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!offloads_wide_matmuls(cfg.moe, cfg.n_gpu_layers, prefill != nullptr)) cparams.op_offload = false;`
 - The rule is `cfg.wide-matmuls`.
 
 #### `open.ctx.kv-host` — A device that cannot write the cache's rows keeps the KV on the host
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!detail::kv_offload_writable(layer_devices, cparams.type_k, cparams.type_v, &kv_refused_by)) {`
 - The devices are those the load may put a layer on: none on the cores alone or with a prefill device,
   else the list handed to llama.cpp, else its default (the discrete GPUs, or the integrated ones).
@@ -1969,7 +1969,7 @@ flowchart TD
 
 #### `open.ctx.refused-by` — Which memory refused the context
 - parent: `open.ctx.host-refused`
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!device_cache_armed) return detail::ContextRefusal::Device;`
 - The host only where the system has a commit limit (`pio::mem_commit_left_bytes`) and the device had
   free, before the ask, what the first context took there plus the cache, by a sixteenth more
@@ -2000,7 +2000,7 @@ flowchart TD
 
 #### `open.ctx.mtp` — The MTP draft context
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!c || !cfg.spec.uses_driver()) return c != nullptr;`
 - A draft context of at least `draft_max + 1` width (`detail::draft_context_params`): of the MTP type
   for a head, with the per-sequence output cap the driver needs for a drafter. A separate head file has no eval callback, so it
@@ -2013,7 +2013,7 @@ flowchart TD
 
 #### `open.answer-check` — Compare the device's answers with the cores'
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (check && !cfg.trial.answer_device.empty() && !check_after_cache && !run_answer_check()) return nullptr;`
 - It runs when the plan put the whole resident model on a shared device (`plan.shared`), right after
   the contexts are created; with a device expert cache it runs later (`open.answer-check-cache`). A
@@ -2023,7 +2023,7 @@ flowchart TD
 
 #### `open.cache-warm` — A device expert cache filled at load [EXPERIMENTAL]
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (cfg.moe.device_cache_mb > 0 && cfg.moe.device_cache_warm && cfg.moe.device_cache_warm_experts &&`
 - Right after the cache is armed: `llama_moe_cache_warm` fills its free slots with the plan's experts,
   hottest first, on the path its misses take (an upload, or the file into the slots in place), and
@@ -2032,7 +2032,7 @@ flowchart TD
 
 #### `open.answer-check-cache` — The same comparison, once a device expert cache is armed
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (check && !cfg.trial.answer_device.empty() && check_after_cache) {`
 - With `device_cache_mb > 0` (`plan.shared-cache`) the comparison waits for the cache, so the device
   is checked computing the experts from it. Not confirmed → `open.reopen`. Confirmed → the context's
@@ -2041,7 +2041,7 @@ flowchart TD
 #### `open.answer.reference` — The reference: held whole, or streamed
 - parent: `open.answer-check`
 - when: checking
-- code: `core/src/engine/session.cpp` · `Session::Impl::compare_device_answer`
+- code: `core/src/engine/session_open.cpp` · `Session::Impl::compare_device_answer`
 - condition: `if (host.moe.enabled) {`
 - `host` = the configuration the load reopens with where the device does not keep the model
   (`fallback`, else `on_cores`). It streams → a child session opened as that stream
@@ -2069,13 +2069,13 @@ flowchart TD
 
 #### `open.sampler` — The session's sampler
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::build_sampler`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::build_sampler`
 - condition: `if (c.sampling.temp > 0.0f) {`
 - `temp > 0` → top-k, top-p, temperature, then a seeded draw. Otherwise → none, which is argmax.
 
 #### `open.spec` — Speculation and checkpoints
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::init_speculation`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::init_speculation`
 - condition: `if (cfg.spec.uses_driver() && !init_draft_driver(o)) return false;`
 - condition: `const bool recurrent_state = llama_model_is_recurrent(model.get()) || llama_model_is_hybrid(model.get());`
 - MTP → the upstream speculative driver. Any draft → a batch wide enough to verify it.
@@ -2085,7 +2085,7 @@ flowchart TD
 
 #### `open.stream` — Bind the streamer
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (cfg.moe.enabled && (o.stopped() || !im.bind_streaming(o))) return nullptr;`
 - Streaming on → a one-token warm-up decode, during which the hook captures every expert tensor.
   The steps below then run in order.
@@ -2093,7 +2093,7 @@ flowchart TD
 #### `open.stream.bind` — Which layers stream
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::bind_expert_offsets`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::bind_expert_offsets`
 - condition: `if (!L.bound) continue;`
 - condition: `if (L.on_device)`
 - A layer whose experts all sit in a device buffer → not streamed.
@@ -2110,7 +2110,7 @@ flowchart TD
 #### `open.stream.rows` — Tables to gather by row
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::hand_over_dense_weights`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::hand_over_dense_weights`
 - condition: `const std::unordered_set<std::string> row_names =`
 - With row streaming on, the tables the graph only `GET_ROWS` from are handed to the row stream
   (`tok.rows`). Every other host weight is the streamer's dense set (`open.stream.dense`).
@@ -2201,7 +2201,7 @@ flowchart TD
 #### `open.stream.release` — Hand the model's mapping back
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::release_mapping`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::release_mapping`
 - condition: `if (!cfg.moe.release_mmap) return;`
 - condition: `if (still_mapped) {`
 - condition: `} else if (!unaccounted.empty() && cfg.spec.is_mtp()) {`
@@ -2211,7 +2211,7 @@ flowchart TD
 #### `open.stream.drop-page-cache` — Hand the page cache back
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::bind_streaming`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::bind_streaming`
 - condition: `if (cfg.moe.dense_weights == DenseWeightsMode::Anonymous || cfg.moe.dense_weights == DenseWeightsMode::Pinned) {`
 - The dense copy is private now, so the read-ahead pages are dropped.
 
@@ -2226,33 +2226,33 @@ flowchart TD
 #### `open.stream.overlap-hook` — Overlap needs the fork's hook
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::bind_streaming`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::bind_streaming`
 - condition: `if (cfg.moe.overlap && !source.enable_overlap_hook())`
 - No `ggml_cpu_set_expert_ready_hook` in the CPU backend → the open fails ([seam.md](seam.md)).
 
 #### `open.unstreamed-record` — Record the routing of a resident model
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (records_unstreamed(cfg) && (o.stopped() || !im.arm_unstreamed_record(o))) return nullptr;`
 - Streaming off, `record_unstreamed`, a token budget → a warm-up capture arms the routing record.
 
 #### `open.host-buffer` — Copy the experts into a device's host buffer
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (!cfg.moe.expert_host_buffer.empty() && (o.stopped() || !im.stage_experts_in_host_buffer(o))) return nullptr;`
 - No such device or buffer, or no expert tensor → kept on the mapping.
 
 #### `open.host-buffer.room` — The copy must fit
 - parent: `open.host-buffer`
 - when: a device buffer
-- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (room > 0 && (uint64_t) total > room) {`
 - Larger than the memory available (or the cgroup's) → kept on the mapping.
 
 #### `open.host-buffer.commit` — The copy must leave the commit limit room
 - parent: `open.host-buffer.room`
 - when: a commit limit
-- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (const uint64_t commit_left = pio::mem_commit_left_bytes()) {`
 - condition: `if (need > commit_left) {`
 - Where the system refuses what it cannot commit, the copy, the device cache's share the limit pays
@@ -2262,7 +2262,7 @@ flowchart TD
 #### `open.host-buffer.register` — Register our own copy, or let the backend allocate
 - parent: `open.host-buffer.room`
 - when: fits
-- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (fits && do_register && do_unregister && pins()) {`
 - condition: `if (!buf) {`
 - The backend registers and pins host memory → copy into our pages and register them.
@@ -2270,14 +2270,14 @@ flowchart TD
 
 #### `open.device-cache` — llama.cpp's MoE cache on the device
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::arm_device_cache`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::arm_device_cache`
 - condition: `if (cfg.moe.overlap)`
 - `device_cache_mb > 0` → the contexts are made again with the cache (`open.ctx.cache-shrink`).
 - It fails the open with overlap, with a prefill device, or with no device layers.
 
 #### `open.prefill.open` — Open the prefill device
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::open_prefill_device`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::open_prefill_device`
 - condition: `if (!cfg.prefill.best_effort) return o.fail(perr);`
 - It fails to open:
   - best-effort (the plan's) → handed back; prompts run on the CPU;
@@ -2302,7 +2302,7 @@ flowchart TD
 #### `open.prefill.confirm` — Check the prefill device's answers
 - parent: `open.prefill.open`
 - when: opened
-- code: `core/src/engine/session.cpp` · `Session::Impl::confirm_prefill_device`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::confirm_prefill_device`
 - condition: `if (!unchecked.empty()) {`
 - condition: `if (!why.empty()) {`
 - It runs when `prefill.verify` is set.
@@ -2313,7 +2313,7 @@ flowchart TD
 
 #### `open.prefill-record` — What came of the prefill device, for this model's record
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (!cfg.prefill.device.empty())`
 - The record holds one of three words:
   - `+1` → kept;
@@ -2322,13 +2322,13 @@ flowchart TD
 
 #### `open.cache-fit` — The cache is fitted to what is free once open
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::fit_cache_to_free`
+- code: `core/src/engine/session_open.cpp` · `Session::Impl::fit_cache_to_free`
 - condition: `if (!moe.enabled || !moe.cache_brake || source.cache_budget() == 0) return;`
 - Whether or not the kernel may drop the cache's entries, the budget becomes what the cache holds plus what is free less the plan's minimum margin, never under the floor (`CacheBrake::fitted`), before the first prompt fills it (#817).
 
 #### `open.trials` — Which knobs this load times
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::arm_trials`
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::arm_trials`
 - condition: `if (!t.enabled()) return;`
 - The stages run in order, each when armed:
   1. threads (the incumbent and the candidates);
@@ -2364,62 +2364,62 @@ flowchart TD
 
 #### `open.entry.stopped` — A cancelled primary never becomes a fallback verdict
 - parent: `open.entry`
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 - Stop before examining the answer check or deciding whether to reopen.
 
 #### `open.unopened.stopped` — A cancelled explicit fallback has no device-failure record
 - parent: `open.unopened`
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 - Preserve the stop reason; never mark the primary device unviable for this cancelled open.
 
 #### `open.reopen.stopped` — A cancelled answer-check fallback has no verdict
 - parent: `open.reopen`
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 - Preserve the stop reason and skip the check's verdict/rate records.
 
 #### `open.placed.admit` — A stopped placement starts no native opening
 - parent: `open.stopped`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 
 #### `open.load.admit` — Check before loading the model or the answer-check reference
 - parent: `open.stopped`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (o.stopped()) return false;`
 
 #### `open.load.stop` — The public progress callback aborts weight loading
 - parent: `open.stopped`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (p->stop && p->stop->load(std::memory_order_relaxed)) return false;`
 - The callback (the one that also logs the weights' copy) returns false after the flag is raised.
   The main model, answer-check reference and a separate draft file or MTP head use the same flag; llama.cpp owns cleanup of an aborted weight load.
 
 #### `open.load.failed` — A stopped weight load is not a file error
 - parent: `open.load.stop`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!m) {`
 - condition: `if (o.stopped()) return false;`
 - Cancellation keeps the stop reason; an ordinary failure keeps the model-load error.
 
 #### `open.load.completed` — Free weights that arrive after the stop
 - parent: `open.load.stop`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (o.stopped()) {`
 - Free the successfully returned model before handing it to the session or reference caller.
 
 #### `open.load.mtp-head.failed` — A cancelled MTP-head load keeps the stop reason
 - parent: `open.load.mtp-head`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!h) {`
 - condition: `if (o.stopped()) return false;`
 - The head borrows the main model's progress callback; a late success is owned and then discarded.
 
 #### `open.steps` — Check between the initial opening stages
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (o.stopped() || !im.load_model(o)) return nullptr;`
 - condition: `if (o.stopped() || !im.read_model(o)) return nullptr;`
 - condition: `if (o.stopped() || !im.build_hook(o)) return nullptr;`
@@ -2429,27 +2429,27 @@ flowchart TD
 
 #### `open.steps.spec` — Do not initialize speculation after cancellation
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (o.stopped() || !im.init_speculation(o)) return nullptr;`
 
 #### `open.steps.device-cache` — The device-cache stage also checks stop
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (cfg.moe.device_cache_mb > 0 && (o.stopped() || !im.arm_device_cache(o))) return nullptr;`
 
 #### `open.steps.prefill` — Check before opening the prefill device
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (im.prefill && (o.stopped() || !im.open_prefill_device(o))) return nullptr;`
 
 #### `open.steps.prefill-check` — Check before confirming the prefill device
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (im.prefill && cfg.prefill.verify && (o.stopped() || !im.confirm_prefill_device(o))) return nullptr;`
 
 #### `open.steps.ready` — Check before describing the completed placement
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (o.stopped()) return nullptr;`
 - The outer attempt checks once more before returning the session to its caller.
 
@@ -2556,7 +2556,7 @@ flowchart TD
 
 #### `req.new-chat` — A new chat forgets the conversation
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::begin_generate`
+- code: `core/src/engine/session_turn.cpp` · `Session::Impl::begin_generate`
 - condition: `if (req.clear_kv) {`
 - yes → the KV cells are cleared (not the data), along with the draft context, the history, the
   checkpoints and the sampler.
@@ -2564,7 +2564,7 @@ flowchart TD
 
 #### `req.render` — Messages or a raw prompt
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::render_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::render_prompt`
 - condition: `if (!chat_on) {`
 - No chat template, or a raw request (`req.raw`, a text completion, which needs `clear_kv` and takes
   no messages, tools, schema or grammar) → the prompt as given.
@@ -2594,7 +2594,7 @@ flowchart TD
 #### `req.render.grammar` — The request's grammar, or the template's tool grammar
 - parent: `req.render`
 - when: chat
-- code: `core/src/engine/session.cpp` · `Turn::render_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::render_prompt`
 - condition: `if (!req.grammar.empty()) {`
 - condition: `if (!prefilled_answer || constrained()) {`
 - A request GBNF replaces the template's grammar (not lazy).
@@ -2614,7 +2614,7 @@ flowchart TD
 
 #### `req.tokenize` — Text or images
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::tokenize_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::tokenize_prompt`
 - condition: `if (!images.empty()) {`
 - Images → `MediaInput::tokenize`.
 - A non-causal image wider than the graph → refused (`width_refusal`).
@@ -2622,14 +2622,14 @@ flowchart TD
 #### `req.budget` — The answer budget
 - parent: `req.tokenize`
 - when: tokenized
-- code: `core/src/engine/session.cpp` · `Turn::tokenize_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::tokenize_prompt`
 - condition: `n_predict = req.n_predict > 0 ? std::min(req.n_predict, ctx_room) : ctx_room;`
 - No room left (8 tokens are kept for the turn's end) → ContextFull.
 - Otherwise → the request's budget, capped at the room, or the whole room.
 
 #### `req.reuse` — Reuse the KV prefix this conversation already holds
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::reuse_kv_prefix`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::reuse_kv_prefix`
 - condition: `if (!chat_on || im.kv.empty()) return;`
 - Raw prompts, or an empty KV → prefill everything.
 - Otherwise → the common prefix is kept, but at least one token is always prefilled. An image must
@@ -2638,7 +2638,7 @@ flowchart TD
 #### `req.reuse.cut` — Cut the KV, or restore a checkpoint
 - parent: `req.reuse`
 - when: prefix shorter than the KV
-- code: `core/src/engine/session.cpp` · `Session::Impl::keep_kv_prefix`
+- code: `core/src/engine/session_impl.h` · `Session::Impl::keep_kv_prefix`
 - condition: `if (!checkpoints.memory_covers(checkpoint_contexts(), (int64_t) n) ||`
 - A cut inside an image moves to the image's start.
 - The memory covers the cut (no SWA hole), and llama.cpp removes the tail → kept to the cut.
@@ -2655,13 +2655,13 @@ flowchart TD
 
 #### `req.media-spec-off` — An image in the conversation turns speculation off
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (im.media_in_conversation && (spec_on || driver_on)) {`
 - Speculation stays off until the next new chat.
 
 #### `req.prefill.chunk` — The prefill's pieces
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `int chunk = span ? (int) span->n_tokens : std::min(pf_step, run_end - i);`
 - An image → its whole span.
 - Text → up to `pf_step`, which is the device's piece with a prefill device, else `n_batch`. Text
@@ -2670,7 +2670,7 @@ flowchart TD
 #### `req.checkpoint.create` — Where a checkpoint is taken
 - parent: `req.prefill.chunk`
 - when: each piece
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (chat_on && i > (int) n_common && im.checkpoints.wanted_at(stops, i, chunk))`
 - At user turn starts, and near the prompt's end (`k_checkpoint_tail_tokens + n_ubatch`, and 4),
   each spaced at least `checkpoint_min_step` apart. Then one at the end of an image, and one at
@@ -2680,7 +2680,7 @@ flowchart TD
 #### `req.prefill.place` — This piece on the prefill device?
 - parent: `req.prefill.chunk`
 - when: each piece
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `const bool on_dev = im.place_prefill(chunk >= im.cfg.prefill.min_tokens);`
 - At least `prefill.min_tokens` wide → on the device. The arena takes its slots (lending the host
   cache with on-demand slots), and the hook switches to `tok.arena`.
@@ -2690,7 +2690,7 @@ flowchart TD
 #### `req.prefill.batch` — How a piece is decoded
 - parent: `req.prefill.chunk`
 - when: each piece
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (span) {`
 - An image → `MediaInput::decode_media` (non-causal attention where the model asks for it).
 - MTP → its batch, so the head sees it.
@@ -2700,7 +2700,7 @@ flowchart TD
 #### `req.prefill.fail` — A prefill decode failed
 - parent: `req.prefill.chunk`
 - when: decode failed
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (im.cancelled()) {`
 - condition: `if (im.source.fatal())`
 - Cancelled → the turn rolls back, and the answer is a cancel.
@@ -2709,13 +2709,13 @@ flowchart TD
 
 #### `req.trial.resume` — Resume this load's trial before decoding
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::resume_trial`
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::resume_trial`
 - condition: `if (trials.stage == stage_done && !costing) return;`
 - A trial in progress → its current arm is applied: a thread count, or overlap on/off.
 
 #### `req.sampler` — The request's sampling, or the session's
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::arm_sampler`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::arm_sampler`
 - condition: `if (!req.sampling && !d.penalized()) return true;`
 - No override and no session penalty → the session's chain (`open.sampler`).
 - Otherwise → a chain of its own, the request's values over the session's. A session penalty
@@ -2725,7 +2725,7 @@ flowchart TD
 
 #### `req.reasoning-budget` — A reasoning span past its budget: its close is forced
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::sample`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::sample`
 - condition: `if (reasoning_budget.active()) {`
 - Armed when the request's `reasoning_budget` is 0 or more and the template declares a reasoning
   span (`thinking_start_tag`, `thinking_end_tags`). A generation prompt that opens the span and does
@@ -2735,7 +2735,7 @@ flowchart TD
 
 #### `req.grammar` — A token the grammar refuses
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::sample`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::sample`
 - condition: `if (!grammar.allows(t)) {`
 - The vocabulary is masked, and the token re-drawn from what is allowed. With nothing allowed:
   - constrained → InvalidOutput;
@@ -2743,13 +2743,13 @@ flowchart TD
 
 #### `req.decode.eog` — End of generation
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (llama_vocab_is_eog(im.vocab, tok)) break;`
 - The EOG token is never decoded or emitted.
 
 #### `req.draft` — Draft tokens to verify
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::draft`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::draft`
 - condition: `if (!spec_on || room <= 0) return true;`
 - condition: `if (driver_on) {`
 - A head or a drafter → the upstream driver's draft, capped at the room.
@@ -2765,7 +2765,7 @@ flowchart TD
 
 #### `req.verify` — One decode: the token, or the token and its drafts
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::verify_decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::verify_decode`
 - condition: `s.wide = spec_on && s.n_draft > 0;`
 - With drafts → one wide batch with every row's logits. Otherwise → one token.
 - A decode never goes to the prefill device.
@@ -2773,7 +2773,7 @@ flowchart TD
 #### `req.decode.fail` — A decode failed
 - parent: `req.verify`
 - when: failed
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (verify_decode(s) != 0) {`
 - Cancelled → the loop ends, and `finish` rolls back.
 - The stream failed → an I/O error. Otherwise → a decode error.
@@ -2781,7 +2781,7 @@ flowchart TD
 #### `req.accept` — Accept drafts while they match
 - parent: `req.verify`
 - when: decoded
-- code: `core/src/engine/session.cpp` · `Turn::accept`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::accept`
 - condition: `if (want != im.draft_buf[i]) break;`
 - Greedy (no chain) → each draft is accepted while it is the target's argmax and the grammar allows
   it.
@@ -2794,14 +2794,14 @@ flowchart TD
 #### `req.stop-text` — A stop string in the answer
 - parent: `req.accept`
 - when: emitting
-- code: `core/src/engine/session.cpp` · `Turn::emit`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::emit`
 - condition: `if (!req.stop_text.empty()) {`
 - A stop is searched only once the answer has started (after any reasoning). When found → the
   answer is cut there and the turn ends. A tail that could still begin a stop is held back.
 
 #### `req.brake` — A token stalled on a lost cache: brake the cache budget
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::brake_cache`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::brake_cache`
 - condition: `if (!im.brake.stalled(last_compute_s)) return;`
 - A stall is twice the median of the recent tokens. When one happens and the kernel took cache
   pages back, the budget halves, down to the floor (`tok.budget`).
@@ -2809,7 +2809,7 @@ flowchart TD
 
 #### `req.trial` — Feed the trial, or the cost probe
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (im.trials.stage != im.stage_done)`
 - A trial running → `req.trial.window`. Otherwise → the cost probe records the plain decode cost
   for the next plan (`plan.decode-cost`).
@@ -2828,27 +2828,27 @@ flowchart TD
 #### `req.trial.overlap-flip` — Overlap can be switched only where the hook exists
 - parent: `req.trial`
 - when: overlap stage
-- code: `core/src/engine/session.cpp` · `Session::Impl::apply_trial_arm`
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::apply_trial_arm`
 - condition: `if (source.overlap() == on || source.set_overlap(on)) return true;`
 - The switch fails → the configured setting stays, and the stage is abandoned.
 
 #### `req.end-check` — Stop the loop
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (s.eog_hit || stop_hit || (constrained() && n_gen >= n_predict)) break;`
 - Under a grammar, a cancel is checked here too. Unconstrained, a cancel arrives through the abort
   callback (`req.abort`).
 
 #### `req.parse` — Parse the answer
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::parse_result`
+- code: `core/src/engine/session_turn.cpp` · `Turn::parse_result`
 - condition: `if (structured() && complete) {`
 - Structured and complete → it must parse and validate against the schema, else InvalidOutput.
 - An unstructured parse that finds nothing → the raw text.
 
 #### `req.trim` — Trim the KV past what was emitted
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::trim_speculative_kv`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::trim_speculative_kv`
 - condition: `if (!spec_on) return;`
 - With speculation, rejected drafts may sit in the KV past the answer. They are cut:
   - with chat → to the kept prefix;
@@ -2856,7 +2856,7 @@ flowchart TD
 
 #### `req.backend-failed` — A compute backend throws in the middle of a turn
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::generate`
+- code: `core/src/engine/session_turn.cpp` · `Session::generate`
 - condition: `} catch (const std::exception & e) {`
 - condition: `if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {`
 - A backend that loses its device throws from inside `llama_decode` (ggml's Vulkan backend does on a
@@ -2870,14 +2870,14 @@ flowchart TD
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::finish`
+- code: `core/src/engine/session_turn.cpp` · `Turn::finish`
 - condition: `if (res.cancelled) {`
 - Cancelled → rolled back to before the turn.
 - Chat → the assistant's message joins the history.
 
 #### `req.abort` — Abort a graph
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::install_abort_callback`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::install_abort_callback`
 - condition: `if (p->cancelled()) {`
 - A cancel (or the caller's stop) aborts the running graph. So does a fatal stream error:
   - an I/O error;
@@ -2886,7 +2886,7 @@ flowchart TD
 
 #### `req.ppl` — Perplexity: stepped, or in pieces
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::perplexity`
+- code: `core/src/engine/session_eval.cpp` · `Session::perplexity`
 - condition: `if (req.step) {`
 - Stepped → one token per decode, as a decode would.
 - Otherwise → prefill pieces, each placed on the prefill device when wide enough.
@@ -2894,7 +2894,7 @@ flowchart TD
 
 #### `req.decide.prefix-cache` — `decide()`: keep the shared prefix's state
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::decide`
+- code: `core/src/engine/session_eval.cpp` · `Session::decide`
 - condition: `if (!im.decide_cache_chosen) {`
 - Chosen once per session. With a prefill device → off. Otherwise → `decide.prefix_cache` (auto is
   on).

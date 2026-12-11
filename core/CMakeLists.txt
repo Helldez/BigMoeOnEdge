@@ -81,6 +81,16 @@ if(BMOE_HAVE_LLAMA)
         src/moe/decide_probe.cpp
         src/moe/device_arena.cpp
         src/engine/session.cpp
+        src/engine/session_bind.cpp
+        src/engine/session_contexts.cpp
+        src/engine/session_device.cpp
+        src/engine/session_eval.cpp
+        src/engine/session_load.cpp
+        src/engine/session_open.cpp
+        src/engine/session_trials.cpp
+        src/engine/session_turn.cpp
+        src/engine/turn_decode.cpp
+        src/engine/turn_prompt.cpp
         src/engine/context_checkpoints.cpp
         src/engine/draft_driver.cpp
         src/engine/prompt_stream.cpp

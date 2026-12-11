@@ -247,7 +247,7 @@ the mapping itself (`ExpertStreamSource::hand_back_mapped`, #837).
 
 ## The chat glue: llama.cpp `common` (not the streaming seam)
 
-Separate from the two streaming hooks above, `session.cpp` links llama.cpp's `common`
+Separate from the two streaming hooks above, the session (`core/src/engine/session*.cpp`, `turn_*.cpp`) links llama.cpp's `common`
 library for rendering the model's own chat template and parsing reasoning output, driving
 speculative decoding (with `--mtp`), and applying request-level JSON schemas through the
 chat template.
@@ -305,7 +305,7 @@ sampling step beside the tool grammar, since the session does not use `common_sa
 ### Request-local output constraints
 
 The server maps `response_format` and the top-level `json_schema` field to a serialized schema
-on the generation request. `session.cpp` passes it to
+on the generation request. The turn's prompt step (`turn_prompt.cpp`) passes it to
 `common_chat_templates_inputs::json_schema`. `common_chat_templates_apply` builds the grammar
 and parser rule together, including the template's reasoning structure. The returned
 `common_chat_params::grammar` is applied by the existing `detail::ToolGrammar` in
@@ -354,7 +354,7 @@ head, moving hidden states from the target to it, seeding the next draft from th
 — is entirely upstream's; the engine supplies the loop around it and the two contexts it works on.
 The driver reads its own mirror of a batch's entries (`common_batch`), not the `llama_batch` the
 engine decodes, so the engine copies each batch it hands to `common_speculative_process` into one
-(`to_common_batch` in `session.cpp`): the decode itself stays on the public API.
+(`to_common_batch` in `session_impl.h`): the decode itself stays on the public API.
 Worth stating explicitly because the internals it needs (`llama_set_embeddings_nextn` and the
 `nextn` hidden-state getters) live in `src/llama-ext.h`, a *staging* header: they are used **inside**
 `speculative.cpp`, which is already compiled into the `llama-common` the engine links, so nothing in
@@ -370,7 +370,7 @@ its context parameters from a full `common_params` with no way to inject one. Se
 
 Unlike the public-C-API streaming seam, `common` is **not a stable API** — it can change
 between upstream versions. So a submodule bump may require updating this chat glue in
-`session.cpp` / `chat_parse.cpp` / `thinking_control.cpp`; the build and gates catch a break at
+`session.cpp` / `turn_prompt.cpp` / `chat_parse.cpp` / `thinking_control.cpp`; the build and gates catch a break at
 compile time rather than at runtime (`tests/chat_parse_test.cpp` and
 `tests/think_control_test.cpp` cover these seams directly). A break that compiles is caught by
 `tests/chat_turn_parse_test.cpp`: for every family llama.cpp vendors both a template and a
