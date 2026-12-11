@@ -48,7 +48,7 @@
     grid-template-columns: max-content 1fr;
     gap: var(--s1) var(--s4);
     margin: 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   dt {
     color: var(--muted);

@@ -111,6 +111,31 @@ int main() {
         expect_fail("n_expert_used must be >= 0", c);
     }
 
+    // Plain ranges come from the parameter table's rows: what a row declares as a run's limit is what
+    // validate() enforces, at both ends, and an upper bound the row only offers a form is not one.
+    {
+        const ParamDesc * io = find_param("io-threads");
+        RunConfig c = ok_moe();
+        c.moe.io_threads = (int) io->max;
+        expect_ok("io-threads at its row's upper bound", c);
+        c.moe.io_threads = (int) io->max + 1;
+        expect_fail("io-threads above its row's upper bound", c);
+        c.moe.io_threads = (int) io->min - 1;
+        expect_fail("io-threads below its row's lower bound", c);
+    }
+    {
+        RunConfig c = ok_base();
+        c.n_threads = RunConfig::threads_max + 1;
+        expect_ok("threads past the form's upper end (threads_max is not a run's limit)", c);
+        c.n_ctx = RunConfig::tokens_max + 1;
+        expect_ok("ctx-size past the form's upper end (tokens_max is not a run's limit)", c);
+    }
+    {
+        RunConfig c = ok_base();
+        c.trial.answer_prompt_per_token = std::numeric_limits<float>::quiet_NaN();
+        expect_fail("trial-answer-mix NaN is refused, like every bounded float", c);
+    }
+
     // Streaming rules.
     {
         RunConfig c = ok_base();

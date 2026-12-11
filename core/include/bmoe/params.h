@@ -10,10 +10,11 @@
 // the knob it decided, so a plan and a settings form line up without a mapping table. A flag that
 // only turns something off (--no-odirect) gets the positive key (o-direct) and is a switch on it.
 //
-// The bounds are what a form offers, written with the same named constants validate() checks, so
-// they cannot drift apart silently. validate() stays the authority: rules that relate two knobs
-// (prefetch needs the cache, route-ahead excludes speculation) live there only, and a front-end
-// asks it rather than re-deriving them.
+// The bounds are what a form offers, and validate() reads a run's plain ranges from these same rows,
+// so the two cannot drift apart. Some upper ends are only a form's (RunConfig::tokens_max and the
+// like, whose comments say so), and validate() leaves those out. validate() stays the authority:
+// rules that relate two knobs (prefetch needs the cache, route-ahead excludes speculation) live
+// there only, and a front-end asks it rather than re-deriving them.
 //
 // Not in the table, because they are not tunables of a run: the prompt (a request's payload), the
 // line-protocol switch (`--progress`, an output mode of the CLI, which reaches the engine as

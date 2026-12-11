@@ -1,0 +1,249 @@
+#include "app.h"
+
+#include "access.h"
+#include "atomic_file.h"
+#include "json_util.h"
+#include "param_keys.h"
+#include "plan_view.h"
+#include "server_seams.h"
+
+#include "bmoe/measured_knobs.h"
+#include "bmoe/params.h"
+#include "bmoe/version.h"
+
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+
+namespace fs = std::filesystem;
+
+namespace bmoe::server {
+
+ModelEstimate App::model_estimate() {
+    std::shared_ptr<const PlanBasis> basis;
+    {
+        std::lock_guard<std::mutex> lk(plan_m);
+        basis = last_plan.basis ? last_plan.basis : load_plan.basis;
+    }
+    if (!basis) return {};
+    // The rules' price, set right by what this machine measured against what its plans expected
+    // (RunLog::calibration): the same factor the screens show, from runs here, never a constant.
+    return [basis, this](const ModelProfile & m) {
+        json o = estimate_model(m, basis->facts.hw);
+        if (!o.is_object() || !o.contains("tok_s")) return o;
+        const double k = runs.calibration(o.value("regime", ""));
+        if (k <= 0) return o;
+        const double planned = o["tok_s"].get<double>();
+        o["planned_tok_s"] = planned;
+        o["calibration"] = k;
+        o["tok_s"] = planned * k;
+        o["s_per_token"] = 1.0 / (planned * k);
+        o["text"] = "About " + decode_rate_text(planned * k) + " tokens a second here";
+        return o;
+    };
+}
+
+void App::load_kept_checks() {
+    std::ifstream in(fs::u8path(checks_path), std::ios::binary);
+    if (!in) return;
+    try {
+        json doc = json::parse(in);
+        if (doc.is_object() && doc.value("version", 0) == 1 && doc.contains("checks") && doc["checks"].is_object())
+            kept_checks = std::move(doc["checks"]);
+    } catch (const std::exception &) {
+        // A file that does not parse is a list not kept: the next priced check writes it again.
+    }
+}
+
+bool App::kept_check(const std::string & id, json & out) {
+    std::lock_guard<std::mutex> lk(checks_m);
+    if (!kept_checks.contains(id)) return false;
+    out = kept_checks[id];
+    out["estimate"]["kept"] = true;
+    return true;
+}
+
+void App::keep_check(const std::string & id, const json & facts) {
+    if (checks_path.empty() || !facts.contains("estimate") || !facts["estimate"].is_object() ||
+        !facts["estimate"].contains("tok_s"))
+        return;
+    std::lock_guard<std::mutex> lk(checks_m);
+    kept_checks[id] = facts;
+    std::string err;
+    agent::write_file_atomic(checks_path, json{{"version", 1}, {"checks", kept_checks}}.dump(), false, err);
+}
+
+void App::log_run_start(const RunConfig & requested) {
+    json changed = json::array();
+    for (const std::string & k : store.operator_keys()) {
+        const ParamDesc * d = find_param(k);
+        if (!d || k == param_key::model) continue;
+        Decision dec;
+        dec.knob = k;
+        dec.value = d->get(requested);
+        changed.push_back({{"key", k}, {"label", d->label}, {"value_text", value_text(dec)}});
+    }
+    json e = {{"model", fs::u8path(requested.model_path).filename().u8string()},
+              {"path", requested.model_path},
+              {"started", (long long) std::time(nullptr)},
+              {"auto", auto_plan()},
+              {"changed", changed}};
+    {
+        std::lock_guard<std::mutex> lk(plan_m);
+        if (load_plan.ok && load_plan.body.value("model", "") == requested.model_path) {
+            const json summary = load_plan.body.value("summary", json::object());
+            if (summary.is_object()) e["sentence"] = summary.value("sentence", "");
+            e["regime"] = load_plan.body.value("regime", "");
+            // What the model list prices this model at (estimate_model): the run's answer is set
+            // beside the same price, so the factor it gives is the list's own error here.
+            if (load_plan.basis) {
+                const json priced = estimate_model(load_plan.basis->facts.model, load_plan.basis->facts.hw);
+                if (priced.is_object()) {
+                    e["priced_tok_s"] = priced.value("tok_s", 0.0);
+                    e["regime"] = priced.value("regime", "");
+                }
+            }
+            const json predicted = load_plan.body.value("predicted", json::object());
+            const double s = predicted.is_object() ? predicted.value("s_per_token", 0.0) : 0.0;
+            e["predicted_tok_s"] = s > 0 ? 1.0 / s : 0.0;
+        }
+    }
+    runs.begin(std::move(e));
+}
+
+App::App(Options o,
+         std::string settings_path,
+         std::string models_dir,
+         std::string catalog,
+         std::string added,
+         std::string scratch,
+         std::string routing_dir,
+         const Embedding & embedding)
+    : opt(std::move(o)), store(server_defaults(), std::move(settings_path)),
+      host(bus,
+           embedding.seams && embedding.seams->open_session ? embedding.seams->open_session
+                                                            : SessionOpener(open_real_session)),
+      lib(std::move(models_dir), opt.scan_dirs, std::move(catalog), std::move(added), opt.hf_endpoint, bus),
+      net(embedding.fetch ? embedding.fetch(scratch) : curl_fetch(scratch, opt.hf_endpoint)),
+      scratch_dir(std::move(scratch)), routing(std::move(routing_dir)) {
+    host.set_routing_sink([this](const std::string & model, const RoutingTrace & rec) { routing.keep(model, rec); });
+    // A verdict is kept against the machine the plan of that model measured; with no plan of it
+    // there is no machine to name, and it is not kept.
+    host.set_knobs_sink([this](const std::string & model, const MeasuredKnobs & mk) {
+        MeasuredKnobs rec = mk;
+        {
+            std::lock_guard<std::mutex> lk(plan_m);
+            for (const PlanOutcome * p : {&load_plan, &last_plan})
+                if (p->ok && p->body.value("model", "") == model && !p->hardware.empty()) {
+                    rec.hardware = p->hardware;
+                    break;
+                }
+        }
+        if (rec.hardware.empty()) return;
+        rec.engine = version();
+        routing.keep_knobs(model, rec);
+    });
+    static const ServerSeams none;
+    const ServerSeams & seams = embedding.seams ? *embedding.seams : none;
+    plan_fn = seams.plan;
+}
+
+App::~App() {
+    closing = true;
+    host.unload();
+}
+
+ModelLibrary::FolderRefusal App::apply_model_folders(const SettingsStore::ModelFolders & chosen) {
+    const std::string dir = !opt.models_dir.empty()      ? opt.models_dir
+                            : !chosen.models_dir.empty() ? chosen.models_dir
+                                                         : default_models_dir;
+    std::vector<std::string> scans = opt.scan_dirs;
+    scans.insert(scans.end(), chosen.scan_dirs.begin(), chosen.scan_dirs.end());
+    return lib.set_folders(dir, scans);
+}
+
+json App::models_object() {
+    json o = lib.list();
+    const SettingsStore::ModelFolders chosen = store.model_folders();
+    json launch_scans = json::array();
+    for (const std::string & d : opt.scan_dirs)
+        launch_scans.push_back(fs::u8path(d).generic_u8string());
+    json chosen_scans = json::array();
+    for (const std::string & d : chosen.scan_dirs)
+        chosen_scans.push_back(fs::u8path(d).generic_u8string());
+    o["folders"] = {
+        {"default_models_dir", fs::u8path(default_models_dir).generic_u8string()},
+        {"chosen_models_dir", chosen.models_dir.empty() ? "" : fs::u8path(chosen.models_dir).generic_u8string()},
+        {"models_dir_at_launch", !opt.models_dir.empty()},
+        {"launch_scan_dirs", launch_scans},
+        {"chosen_scan_dirs", chosen_scans}};
+    // The models loaded here, newest first (paths as the listing spells them).
+    json recent = json::array();
+    for (const std::string & p : store.recent_models())
+        recent.push_back(fs::u8path(p).generic_u8string());
+    o["recent"] = recent;
+    return o;
+}
+
+json App::config_object(const json * rejected) {
+    const RunConfig cfg = store.config();
+    // Judged as a load opens it: with streaming off, the knobs that only mean something on a
+    // stream (the overlap the server arms by default among them) are dropped there, so they must
+    // not mark the settings invalid here, nor go into the command a person copies.
+    RunConfig opened = cfg;
+    if (!opened.moe.enabled) disable_streaming_only(opened);
+    const ValidationResult v = validate(opened);
+    const std::vector<std::string> reload = host.reload_keys(cfg);
+    json o = {{"values", config_values(cfg)},
+              {"user_keys", store.operator_keys()},
+              {"launch_keys", store.launch_keys()},
+              {"args", to_args(opened)},
+              {"valid", v.ok},
+              {"error", engine_message(v.error)},
+              {"reload_required", !reload.empty()},
+              {"reload_keys", reload},
+              {"plan", store.plan_decisions()},
+              {"auto_plan", auto_plan()}};
+    if (rejected) o["rejected"] = *rejected;
+    return o;
+}
+
+bool App::forget_missing_model() {
+    return store.forget_missing_model([](const std::string & path) {
+        std::error_code ec;
+        return fs::exists(fs::u8path(path), ec) || ec;
+    });
+}
+
+ChatResponseMeta App::new_meta(const char * prefix) {
+    ChatResponseMeta meta;
+    meta.id = prefix + std::to_string(++chat_seq);
+    meta.created = (long long) std::time(nullptr);
+    meta.model = host.model_name();
+    return meta;
+}
+
+bool App::model_path_for(const httplib::Request & req, const json & v, json & out, std::string & err) const {
+    out = v;
+    if (!v.is_string() || (!opt.models_only && is_loopback_peer(req.remote_addr))) return true;
+    std::string path;
+    if (!confine_model_path(v.get<std::string>(), lib.model_roots(), path, err)) return false;
+    out = path;
+    return true;
+}
+
+LoadedSession App::loaded_session() {
+    LoadedSession s;
+    if (!host.loaded_or_loading()) return s;
+    const std::string path = host.model_path();
+    s.model = host.model_name();
+    std::lock_guard<std::mutex> lk(plan_m);
+    if (load_plan.ok && !path.empty() && load_plan.body.value("model", "") == path) s.held_bytes = load_plan.held_bytes;
+    return s;
+}
+
+bool App::auto_plan() const {
+    return planner_available() && store.auto_plan(true);
+}
+
+} // namespace bmoe::server

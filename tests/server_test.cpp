@@ -48,6 +48,8 @@
 #include "model_files.h"
 #include "openai_chat.h"
 #include "openai_responses.h"
+#include "param_keys.h"
+#include "server_options.h"
 #include "plan_view.h"
 #include "request_sampling.h"
 #include "log_file.h"
@@ -2703,12 +2705,12 @@ static void download_tests() {
     check(!is_transient_curl_exit(0) && !is_transient_curl_exit(22) && !is_transient_curl_exit(23) &&
               !is_transient_curl_exit(33),
           "downloads: an HTTP error, a write error (full disk) and a refused range are not");
-    check(download_retry_delay(1) == kDownloadRetryFirstDelay &&
-              download_retry_delay(2) == 2 * kDownloadRetryFirstDelay,
+    check(download_retry_delay(1) == k_download_retry_first_delay &&
+              download_retry_delay(2) == 2 * k_download_retry_first_delay,
           "downloads: the wait doubles after each failed attempt");
-    check(download_retry_delay(1000) == kDownloadRetryMaxDelay, "downloads: and stops at its cap");
+    check(download_retry_delay(1000) == k_download_retry_max_delay, "downloads: and stops at its cap");
     bool rising = true;
-    for (int i = 2; i <= kDownloadMaxAttempts; ++i)
+    for (int i = 2; i <= k_download_max_attempts; ++i)
         rising = rising && download_retry_delay(i) >= download_retry_delay(i - 1);
     check(rising, "downloads: never shorter than the one before");
 
@@ -2887,11 +2889,12 @@ static void url_entry_tests() {
           "url: a link to any shard names the whole split set, every shard beside it");
     check(!parse_model_url("https://example.org/r/Big%2D00001-of-00002.gguf", m, err),
           "url: a shard link spelled with escapes is refused rather than guessed");
-    check(parse_model_url("https://example.org/r/Big-00001-of-00" + std::to_string(kMaxUrlShards) + ".gguf", m, err) &&
-              (int) m.files.size() == kMaxUrlShards,
-          "url: a set of the most shards a link may name is taken");
+    check(
+        parse_model_url("https://example.org/r/Big-00001-of-00" + std::to_string(k_max_url_shards) + ".gguf", m, err) &&
+            (int) m.files.size() == k_max_url_shards,
+        "url: a set of the most shards a link may name is taken");
     check(!parse_model_url("https://example.org/r/x-00001-of-99999.gguf", m, err) &&
-              err.find(std::to_string(kMaxUrlShards)) != std::string::npos,
+              err.find(std::to_string(k_max_url_shards)) != std::string::npos,
           "url: a link naming more shards than that is refused before anything is fetched: " + err);
 
     // The sizes, against a fake host and a fake clock: each answer takes 50 s.
@@ -2917,18 +2920,18 @@ static void url_entry_tests() {
     std::vector<uint64_t> sizes;
     bool timed_out = false;
     parse_model_url("https://example.org/r/Big-00001-of-00002.gguf", m, err);
-    check(fetch_url_sizes(host, m, kUrlSizeDeadline, sizes, timed_out, err, clock) && sizes.size() == 2 &&
+    check(fetch_url_sizes(host, m, k_url_size_deadline, sizes, timed_out, err, clock) && sizes.size() == 2 &&
               sizes[1] == 1000 && !timed_out,
           "url: every shard is asked for its size, in order");
     parse_model_url("https://example.org/r/Big-00001-of-00010.gguf", m, err);
     host = FakeHost{};
-    check(!fetch_url_sizes(host, m, kUrlSizeDeadline, sizes, timed_out, err, clock) && timed_out && host.asked < 10 &&
-              host.asked * 50 <= kUrlSizeDeadline.count() + 50,
+    check(!fetch_url_sizes(host, m, k_url_size_deadline, sizes, timed_out, err, clock) && timed_out &&
+              host.asked < 10 && host.asked * 50 <= k_url_size_deadline.count() + 50,
           "url: asking stops at the deadline, and the entry is not made from half its sizes: " + err);
     host = FakeHost{};
     host.missing = 1;
-    check(!fetch_url_sizes(host, m, kUrlSizeDeadline, sizes, timed_out, err, clock) && !timed_out && host.asked == 2 &&
-              err.find("404") != std::string::npos,
+    check(!fetch_url_sizes(host, m, k_url_size_deadline, sizes, timed_out, err, clock) && !timed_out &&
+              host.asked == 2 && err.find("404") != std::string::npos,
           "url: a shard the host says is not there refuses the link");
 
     check(parse_model_url("https://example.org/r/Big-00001-of-00002.gguf", m, err), "url: a split set parses");
@@ -3342,7 +3345,7 @@ static void keepalive_tests() {
                           20ms);
         std::this_thread::sleep_for(400ms);
         const int pings = sink.count("PING");
-        check(pings == StreamKeepalive::kProbes,
+        check(pings == StreamKeepalive::k_probes,
               "keepalive: a connection that reads closed gets the probes and then no more (" + std::to_string(pings) +
                   ")");
         check(w.write("t") && !w.stop_flag()->load(), "keepalive: a client that only half-closed keeps its turn");
@@ -3767,13 +3770,13 @@ static void discover_tests() {
         Discovery::Snapshot s = d.snapshot(false);
         check(s.models.size() == 2 && !s.stale && !s.refreshing && offline.gets == 0,
               "discover: the kept answer is there at the next start, with nothing asked of the network");
-        t += kDiscoverTtlSeconds;
+        t += k_discover_ttl_seconds;
         d.refresh_now();
         s = d.snapshot(false);
         check(s.models.size() == 2 && !s.error.empty(),
               "discover: offline, a refresh keeps the last answer and says why it found nothing");
         check(s.stale && !s.refreshing, "discover: stale, but a failure this recent is not retried at once");
-        t += kDiscoverRetrySeconds;
+        t += k_discover_retry_seconds;
         s = d.snapshot(false);
         check(s.stale && s.refreshing, "discover: stale and past the retry wait, a refresh starts in the background");
         d.cancel();
@@ -3803,7 +3806,7 @@ static void model_pick_tests() {
         c.tok_s = tok_s;
         return c;
     };
-    check(kReadingTokS == 8.0, "pick: the reader's pace is one constant");
+    check(k_reading_tok_s == 8.0, "pick: the reader's pace is one constant");
     {
         ModelProfile w;
         w.ok = w.is_moe = true;
@@ -3966,6 +3969,117 @@ static void plan_effect_tests() {
           "a setting the rules moved is named");
 }
 
+// The chat endpoint's stream (OpenAiChatStream): the first chunk names the role, later ones append,
+// text the parser took back goes out whole with bmoe.reset, the end closes the gap to the answer
+// and ends with [DONE], and structured output holds a split code point back.
+static void chat_stream_tests() {
+    ChatResponseMeta meta;
+    meta.id = "chatcmpl-1";
+    meta.model = "m";
+    OpenAiChatRequest req;
+    const auto token = [](const std::string & text, const std::string & reasoning) {
+        TokenMetrics m;
+        m.text = text;
+        m.reasoning = reasoning;
+        return m;
+    };
+    const auto chunks = [](const std::string & frames) {
+        std::vector<json> out;
+        size_t at = 0;
+        while ((at = frames.find("data: ", at)) != std::string::npos) {
+            const size_t end = frames.find("\n\n", at);
+            const std::string body = frames.substr(at + 6, end - at - 6);
+            out.push_back(body == "[DONE]" ? json("[DONE]") : json::parse(body));
+            at = end;
+        }
+        return out;
+    };
+    OpenAiChatStream s(meta, req);
+    check(s.start().empty(), "chat stream: nothing before the first token");
+    std::vector<json> c = chunks(s.on_token(token("Hel", "")));
+    check(c.size() == 1 && c[0]["choices"][0]["delta"].value("role", "") == "assistant" &&
+              c[0]["choices"][0]["delta"].value("content", "") == "Hel",
+          "chat stream: the first chunk names the role and carries the text");
+    c = chunks(s.on_token(token("Hello", "")));
+    check(c.size() == 1 && c[0]["choices"][0]["delta"].value("content", "") == "lo" &&
+              !c[0]["choices"][0]["delta"].contains("role") && !c[0].contains("bmoe"),
+          "chat stream: a token appends what it adds");
+    check(chunks(s.on_token(token("Hello", ""))).empty(), "chat stream: a token that adds nothing sends nothing");
+    c = chunks(s.on_token(token("", "Hello")));
+    check(c.size() == 1 && c[0]["bmoe"].value("reset", false) &&
+              c[0]["choices"][0]["delta"].value("reasoning_content", "") == "Hello",
+          "chat stream: text the parser took back goes out whole, marked reset");
+    RunResult r;
+    r.generated_text = "Hi";
+    r.reasoning_text = "Hello";
+    c = chunks(s.finish(r, "stop"));
+    check(c.size() == 3 && c[0]["choices"][0]["delta"].value("content", "") == "Hi" && !c[0].contains("bmoe") &&
+              c[1]["choices"][0].value("finish_reason", "") == "stop" && c[1]["bmoe"].contains("summary") &&
+              c[2] == json("[DONE]"),
+          "chat stream: the end closes the gap to the answer, then the finish chunk and [DONE]");
+    c = chunks(OpenAiChatStream::error(500, "boom", "failed"));
+    check(c.size() == 2 && c[0]["error"].value("message", "") == "boom" && c[1] == json("[DONE]"),
+          "chat stream: a failed turn ends with its error and [DONE]");
+    check(s.on_progress(PrefillProgress{}).empty(), "chat stream: no progress unless the request asked");
+
+    OpenAiChatRequest structured;
+    structured.turn.json_schema = "{}";
+    structured.include_usage = true;
+    OpenAiChatStream js(meta, structured);
+    c = chunks(js.on_token(token("{\"a\":\"\xC3", "")));
+    check(c.size() == 1 && c[0]["choices"][0]["delta"].value("content", "") == "{\"a\":\"",
+          "chat stream: structured output holds a split code point back");
+    RunResult done;
+    done.generated_text = "{\"a\":\"\xC3\xA9\"}";
+    c = chunks(js.finish(done, "stop"));
+    check(c.size() == 4 && c[0]["choices"][0]["delta"].value("content", "") == "\xC3\xA9\"}" &&
+              c[2].contains("usage") && c[3] == json("[DONE]"),
+          "chat stream: the rest of the answer, the usage chunk asked for, and [DONE]");
+}
+
+// Every engine parameter the server names (param_keys.h) is a key of the parameter table.
+static void param_key_tests() {
+    for (const char * k : param_key::all)
+        check(find_param(k) != nullptr, std::string("param key '") + k + "' is a row of the parameter table");
+}
+
+// The server's command line (server_options.h): a flag missing its value is refused with a code,
+// never an exit, and which of its flags take a path is the table's to say.
+static void server_options_tests() {
+    const auto parse = [](std::vector<const char *> args) {
+        args.insert(args.begin(), "bmoe-server");
+        Options o;
+        return parse_args((int) args.size(), const_cast<char **>(args.data()), o);
+    };
+    check(parse({"--port"}) == 1, "options: a flag missing its value is refused with 1");
+    check(parse({"--hf-endpoint", "ftp://x"}) == 2, "options: a refused value answers 2");
+    check(parse({"--port", "9000", "--port-fallback", "--no-auto"}) == -1, "options: valid flags go on");
+    {
+        std::vector<const char *> args{"bmoe-server", "--scan-dir", "a", "--scan-dir", "b", "--no-isolated-probes"};
+        Options o;
+        check(parse_args((int) args.size(), const_cast<char **>(args.data()), o) == -1 && o.scan_dirs.size() == 2 &&
+                  !o.isolated_probes,
+              "options: a repeatable flag collects, a switch sets");
+    }
+    check(server_flag_takes_path("--models-dir") && server_flag_takes_path("--api-key-file") &&
+              server_flag_takes_path("--log-file") && !server_flag_takes_path("--port-file") &&
+              !server_flag_takes_path("--host") && !server_flag_takes_path("--model"),
+          "options: the server's path flags are the table's Path rows");
+}
+
+// An image larger than k_max_image_bytes is refused by the rule every protocol applies.
+static void image_limit_tests() {
+    ChatMessage msg{"user", ""};
+    ChatImage im;
+    im.bytes.assign(k_max_image_bytes, 'x');
+    msg.images.push_back(im);
+    std::string err;
+    check(images_allowed(msg, err), "image limit: an image of the limit is taken");
+    msg.images[0].bytes.push_back('x');
+    check(!images_allowed(msg, err) && err.find("MiB") != std::string::npos,
+          "image limit: one byte past it is refused");
+}
+
 int main() {
     thermal_tests();
     service_tests();
@@ -4002,6 +4116,10 @@ int main() {
     url_entry_tests();
     model_delete_tests();
     model_folders_tests();
+    chat_stream_tests();
+    param_key_tests();
+    server_options_tests();
+    image_limit_tests();
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

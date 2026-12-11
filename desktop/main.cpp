@@ -206,7 +206,7 @@ private:
         }
         // The server moved past a port in use: said once, so a client set up for the old one is
         // pointed at the new one.
-        const int preferred = prefs().port ? prefs().port : server::kDefaultPort;
+        const int preferred = prefs().port ? prefs().port : server::k_default_port;
         std::string notice;
         if (port != preferred)
             notice = "Port " + std::to_string(preferred) + " is in use, so the server is on port " +

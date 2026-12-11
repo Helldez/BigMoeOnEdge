@@ -135,6 +135,14 @@ add_executable(bmoe_params_test params_test.cpp)
 target_link_libraries(bmoe_params_test PRIVATE bmoe_core)
 add_test(NAME params_table COMMAND bmoe_params_test)
 
+# bmoe-cli's own policy: the session's request lines read as JSON, and a bad command line ending
+# the run with an exit code rather than inside the parser. No model.
+if(TARGET bmoe_cli_lib)
+    add_executable(bmoe_cli_test cli_test.cpp)
+    target_link_libraries(bmoe_cli_test PRIVATE bmoe_cli_lib)
+    add_test(NAME cli_policy COMMAND bmoe_cli_test)
+endif()
+
 # bmoe-server's policy: the chat protocol, the turn queue, the settings layers and the JSON edges.
 # No HTTP, no session, no model.
 if(TARGET bmoe_server_core)
@@ -289,7 +297,7 @@ if(NOT WIN32)
 endif()
 
 if(APPLE AND NOT IOS)
-    add_executable(bmoe_process_memory_test process_memory_test.cpp ../core/src/io/platform_io.cpp)
+    add_executable(bmoe_process_memory_test process_memory_test.cpp process_memory_platform_io.cpp)
     target_include_directories(bmoe_process_memory_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
     target_compile_definitions(bmoe_process_memory_test PRIVATE task_info=bmoe_test_task_info)
     add_test(NAME process_memory COMMAND bmoe_process_memory_test)
@@ -387,6 +395,8 @@ add_executable(bmoe_planner_test planner_test.cpp)
 target_link_libraries(bmoe_planner_test PRIVATE bmoe_core)
 # The draft model's load parameters (draft_driver.h) follow the plan's draft home.
 target_include_directories(bmoe_planner_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/engine)
+# The rules' sources, read for the knob keys they ask the request about (pinned_keys_are_params).
+target_compile_definitions(bmoe_planner_test PRIVATE BMOE_PLAN_SOURCE_DIR="${CMAKE_SOURCE_DIR}/core/src/plan")
 # The planner's tests are one long main() whose locals (hundreds of whole plans) share one stack frame
 # on a compiler that does not overlap disjoint scopes: past the 1 MiB a Windows executable gets by
 # default it faults on entry, before a line is printed. The size every other platform here gives a

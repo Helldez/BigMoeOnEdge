@@ -10,11 +10,15 @@ a single ~25-line hook on a fork branch with an explicit sunset (see below and
 ## Layers
 
 ```
-frontend/       what every front-end does the same way: user_dirs (the per-user data folder,
-                and the folder each model's measurements are kept in), so what one measured is
+frontend/       what every front-end does the same way: user_dirs (the per-user data, config and
+                home folders, and the folder each model's measurements are kept in), so what one measured is
                 the others', and backend_env (what the compute backends read from their environment,
                 one table set before any loads); linked by bmoe-cli, bmoe-server and the desktop app
-cli/            bmoe-cli — parses flags, the only place env vars are read
+cli/            bmoe-cli: main.cpp runs a command line and reports the run, over the bmoe_cli_lib
+                library (cli.h): cli_args (the flags, the parameter table's and its own, and the
+                usage), cli_env (the engine's env overrides, the only place they are read),
+                cli_session (the BMOE_* line protocol and --session, its requests read as JSON),
+                cli_ppl (--ppl), cli_plan (--auto and the plan it explains)
 server/         bmoe-server: the application framework every UI speaks to (docs/application-framework.md),
                 and the engine behind the desktop web UI (docs/server-api.md)
                 openai_chat (the chat protocol), anthropic_messages and openai_responses (the
@@ -24,7 +28,9 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 OpenAI's shapes), image_part (an image as
                 a protocol carries it, inline, to the engine's ChatImage), turn_queue,
                 server_seams (what a test puts in place of the engine and the planner),
-                settings_store, event_bus, json_util,
+                settings_store, event_bus, json_util, text_util and fs_util (string and file helpers),
+                adapter_util (what the protocol adapters read the same way: a string field, a
+                tool_choice), param_keys (the parameter keys the server names, written once),
                 model_files (which gguf names make one model, the one-level folder scan, and what a
                 file is for by its header: model, projector, draft), plan_view (the plan as the Machine
                 screen draws it, every word included, and a tried change's effects in words),
@@ -71,8 +77,15 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 routes), pure and tested;
                 platform: the only file with platform #ifs, a library of its own
                 (bmoe_server_platform) the desktop app links too, with listen_port (the port the
-                server takes, the fallback past ports in use, the port file a launcher reads); http_server: the HTTP routes and
-                run(); the whole is the bmoe_server library, main.cpp the process around it
+                server takes, the fallback past ports in use, the port file a launcher reads, and
+                run_captured, the one way a program is run for its output);
+                server_options (the flags, one table, and the defaults the server starts from);
+                api_paths (every route path, written once); app (the App the routes share: the
+                engine host, the library, the settings; app_load its loads and plans); one file per
+                group of routes (routes.h: system_routes, chat_routes, llama_routes, model_routes,
+                plan_routes), answering through http_reply (JSON, errors, SSE and its keepalive);
+                server_run: run(), the composition root; the whole is the bmoe_server library,
+                main.cpp the process around it
 desktop/        bmoe-desktop (docs/desktop-app.md): the native window over the system's web view
                 (third_party/webview), bmoe-server as its child process (supervisor), the app's
                 rules apart from any window (app_core: preferences, server arguments, bridge guard,
@@ -92,7 +105,9 @@ packaging/      the installers release-host builds from the staged app folder: m
                 release's signed feed.json
 core/
   include/bmoe/ ports (interfaces) + config, pure policy, no llama.cpp dependency
-    config.h        RunConfig + validate()
+    config.h        RunConfig + validate(), the umbrella over config/: sampling.h, moe_stream.h
+                    (the expert streamer), spec.h (drafting), prefill_device.h, trial.h (the knobs a
+                    load measures) and run_config.h (the run, the checks over it)
     params.h        the parameter table: every RunConfig tunable described once (flag, type,
                     bounds, help); the CLI parses from it, front-ends render settings from its JSON
     expert_source.h IExpertSource — the residency strategy port
@@ -135,7 +150,12 @@ core/
   src/
     io/         platform_io — O_DIRECT reads and their per-file alignment, reserve/commit/evict VM,
                   offer/reclaim of discardable spans, the spin-wait pause: the OS and ISA branches
-                  the streaming path needs
+                  the streaming path needs. One header; the implementation is split by topic, each
+                  file with its own platform branches: pio_file (descriptors, reads, direct
+                  alignment), pio_vm (address space, discardable spans, residency), pio_memory
+                  (machine and process memory figures, file mappings), pio_process (fault and CPU
+                  counters, running a second copy of this executable), pio_cgroup (container
+                  limits), pio_lock (locked and reclaim-exempt memory), over pio_internal.h
                 file_reader — pooled positioned reader, per-consumer O_DIRECT
                 mapping_release - releases the model file's mapping after load (--release-mmap)
                 parallel_copy - memory copies spread across the plan's threads, landing exactly
@@ -143,7 +163,16 @@ core/
     moe/        discardable_entries — which cached experts are offered to the kernel to drop, and what a
                   lookup finds after a drop; pure policy over a SpanOps port (platform_io underneath)
                 gguf_offsets (tensor → (shard, offset), split ggufs included), expert_layout,
-                expert_stream_source (one reader per shard), router_hook
+                expert_stream_source (one reader per shard): its lifecycle (init, overlap hook,
+                  stats, shutdown); expert_stream_io - the I/O lanes and both load paths;
+                  expert_stream_spec - speculative reads and their integration; expert_cache - the
+                  cache's budget, LRU/frequency order, eviction, pages and pins
+                router_hook - the eval callback's dispatch, the capture, the arena's rows; its
+                  policies in router_drop (drop, substitution), router_predict (prediction worker,
+                  gate scores, ranking), router_route_ahead, router_trace (route trace, routing
+                  record, compute trace), sharing router_hook_internal.h
+                tensor_place - where a tensor's bytes live, asked of its buffer: the placement
+                  questions, each under its own name
                 cache_fill - reads a device expert cache's misses from the file straight into its
                   slots, where the host writes the device's memory in place (experimental)
                 gate_gemv - the router-gate GEMV over float gates and over an int8 mirror, and the
@@ -162,7 +191,14 @@ core/
                   (FP8, NVFP4), which ggml refuses to multiply without one
                 decide_probe - experimental per-decision expert usage and layer-exit answers (decide.md)
     engine/     session — composition + the generation loop (open/generate/close); open() and
-                  generate() are short sequences of named steps (see "The generation loop")
+                  generate() are short sequences of named steps (see "The generation loop").
+                  session.cpp is the facade; Session::Impl and what open()'s steps share are in
+                  session_impl.h; the steps are in session_load (load, read, hook, warm-up),
+                  session_contexts (contexts and their fallbacks, draft, sampler), session_bind
+                  (streamer binding, traces, run description), session_device (device cache, host
+                  copy, prefill device), session_trials (knob trials, rates), session_open (open,
+                  the answer check), session_eval (perplexity, decide, logprobs); a turn is
+                  Session::Impl::Turn (session_turn.h) in turn_prompt, turn_decode and session_turn
                 cache_brake - the expert cache's brake: halves the budget when the run stalls and
                   the cache's own pages are being taken back, and never grows it again (pressure.md)
                 context_fallback - what a refused context is asked for again with (a smaller device
@@ -199,7 +235,11 @@ core/
                 decide/ — Session::decide() (see decide.md): pure policy over an IDecideBackend
                   port (prompt split, choice scoring, IPrefixCache), plus one llama.cpp adapter
     plan/       the hardware planner (hardware-planning.md). Two halves that must not mix:
-                planner, allocate, plan - pure rules over the profiles; no I/O, no platform names
+                planner, allocate, plan - pure rules over the profiles; no I/O, no platform names.
+                  planner is the order the rules run in; planning.h the state they share;
+                  cost_model the prices they compare sides on; rule_* one file per rule family
+                  (device_tier, expert_staging, layers_home, residency, graph_width, shared_device,
+                  devices, ledger, prefill, cache, cache_warm, io_runtime, threads, draft_home, spec)
                 backend_choice - which backend drives each card where two can (CUDA and Vulkan,
                   HIP and Vulkan), the faster measured; pure as the rules
                 routing - the routing record's text form, the LRU replay over it, the hit curve
@@ -223,7 +263,13 @@ core/
                   replan() runs its planning half again on the same facts, which is what the
                   server plans a plan's other side with (the side a load opens when the one the
                   plan names does not)
-    params.cpp  the parameter table's rows (see params.h)
+    params.cpp  the parameter table (see params.h): built from its rows, searched, parsed into a
+                  RunConfig and spelled back as flags
+    params_rows_model, params_rows_streaming, params_rows_prefill, params_rows_lossy - the
+                  table's rows, one function per section, appended in form order
+    params_json the table as a settings form describes it, and a run's values (config_json)
+    config.cpp  validate(): plain ranges read from the table's rows, then the rules that
+                  relate knobs, one function per family
     log.cpp     the log port's default sink and level filter (see log.h)
     metrics/    csv_metrics_sink, route_trace_sink, decode_trace_sink; memory_snapshot (the
                   process's memory on each token's row, and diagnostics in the log that never move a
@@ -285,7 +331,7 @@ on.
 
 ## The generation loop
 
-The composition root is `Session` (core/src/engine/session.cpp):
+The composition root is `Session` (core/src/engine/session.cpp, its steps in the session_* and turn_* files beside it):
 
 1. `open()` — load model (mmap on, repack off, experts on CPU); if streaming, read the
    expert layout off the file, install the router hook, do the capture warm-up, bind the expert

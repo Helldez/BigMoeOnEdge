@@ -28,12 +28,51 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <regex>
 #include <string>
 #include <tuple>
 
 using namespace bmoe;
 
 static int failures = 0;
+
+// Every knob key the rules ask the request about (pinned, is_pinned, any_pinned), read off their
+// sources as the string literals inside those calls, with the draft file's placement knobs
+// (draft_file_knob). A key the table does not have is a pin no caller can ever set: the rule it
+// guards would silently ignore the flag the person typed.
+static std::vector<std::string> pinned_keys_in_sources() {
+    std::vector<std::string> keys;
+    namespace fs = std::filesystem;
+    const std::regex call(R"(\b(is_|any_)?pinned\()");
+    const std::regex literal(R"re("([^"\\]*)")re");
+    const std::regex draft_knob(R"re(\{&spec\.\w+, "([^"]+)")re");
+    for (const fs::directory_entry & e : fs::directory_iterator(BMOE_PLAN_SOURCE_DIR)) {
+        if (e.path().extension() != ".cpp") continue;
+        std::ifstream f(e.path());
+        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), call); it != std::sregex_iterator(); ++it) {
+            // The call's own arguments: up to the parenthesis that closes it.
+            size_t i = (size_t) (it->position() + it->length()), depth = 1, end = i;
+            for (; end < text.size() && depth > 0; ++end)
+                depth += text[end] == '(' ? 1 : text[end] == ')' ? -1 : 0;
+            const std::string args = text.substr(i, end - i);
+            // A declaration or definition names a parameter, not a key.
+            if (args.find('"') == std::string::npos) continue;
+            // Planning::pinned(knob, value) names its key first and the value it reports after it.
+            const bool first_only = !(*it)[1].matched;
+            for (auto l = std::sregex_iterator(args.begin(), args.end(), literal); l != std::sregex_iterator(); ++l) {
+                keys.push_back((*l)[1]);
+                if (first_only) break;
+            }
+        }
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), draft_knob); it != std::sregex_iterator(); ++it)
+            keys.push_back((*it)[1]);
+    }
+    return keys;
+}
 
 static void check(bool cond, const std::string & name, const std::string & detail = "") {
     if (cond) {
@@ -3474,6 +3513,26 @@ int main() {
                   "knobs on: the trial is part of the command line that reproduces the plan", armed.to_flags());
         }
 
+        // Cores that are alike: one thread per physical core is a count worth timing, from the topology
+        // the probe read (threads_per_core); unread, half the CPUs is the guess, as before.
+        {
+            HardwareProfile even = het;
+            even.n_cores = 32;
+            even.core_classes = {32};
+            even.best_threads = 24;
+            const auto tried = [&](uint32_t per_core) {
+                HardwareProfile h = even;
+                h.threads_per_core = per_core;
+                return plan_run(base_cfg(), h, model, on).config.trial.threads;
+            };
+            const auto has = [](const std::vector<int> & v, int n) {
+                return std::find(v.begin(), v.end(), n) != v.end();
+            };
+            const std::vector<int> unread = tried(0), smt4 = tried(4), none = tried(1);
+            check(has(unread, 16) && has(smt4, 8) && !has(smt4, 16) && !has(none, 16) && !has(none, 8),
+                  "threads per core: a thread per physical core is tried, from the topology where it was read");
+        }
+
         // The sweep's own rungs: a count above the incumbent that it measured short of the margin is
         // answered and not tried again under a decode; a count below it is still tried, and a count
         // the sweep never asked is tried as before.
@@ -6267,6 +6326,20 @@ int main() {
               "device-cache draft, a card: its expert cache holding a verify drafts, and times it",
               d ? d->reason : "no decision");
 
+        // The same card where only the upload from the device's own host buffer was measured: a miss is
+        // priced at that rate, as the device tier prices it, so the draft is weighed against a priced
+        // decode without one. Pricing the miss on the pageable rate alone left the speculation unpriced.
+        {
+            HardwareProfile buffered = card;
+            buffered.devices[0].upload_gibs = 0.0;
+            buffered.devices[0].upload_host_buffer_gibs = 24.0;
+            const Plan q = plan_run(base_cfg(), buffered, headed, half, keep, PlannerPolicy::defaults());
+            const Decision * dq = find(q, "spec");
+            check(q.config.moe.device_cache_mb > 0 && dq && dq->reason.find("priced without") != std::string::npos,
+                  "device-cache draft, a card with only its host buffer's upload measured: the draft is priced",
+                  dq ? dq->reason : "no decision");
+        }
+
         // The draft's own bytes on the card: its weights (the head's block inside the file), one block's
         // share of the target's KV there, and its own graph's compute at the width a draft context is
         // reserved at (the fitter's slope per token, without the target's intercept). None is in the fitter's
@@ -6631,6 +6704,16 @@ int main() {
         PlanRequest no_keep;
         const Plan nk = plan_run(long_ctx, uma, quiet, pl, no_keep, pol);
         check(!nk.config.moe.record_unstreamed, "routing record: a front-end that keeps no records records nothing");
+    }
+
+    // ── every key a rule asks about is a parameter table key ──
+    {
+        const std::vector<std::string> keys = pinned_keys_in_sources();
+        std::string unknown;
+        for (const std::string & k : keys)
+            if (!find_param(k)) unknown += (unknown.empty() ? "" : ", ") + k;
+        check(keys.size() >= 40 && unknown.empty(), "pinned keys: every key a rule asks about is a table key",
+              std::to_string(keys.size()) + " keys read; not in the table: " + (unknown.empty() ? "none" : unknown));
     }
 
     return failures ? 1 : 0;

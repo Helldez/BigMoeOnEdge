@@ -6,6 +6,7 @@
 
 #include "bmoe/expert_source.h"
 #include "../io/platform_io.h"
+#include "../util/units.h"
 
 #include "llama.h"
 
@@ -56,7 +57,7 @@ struct PrefillTally {
     void end(bool moe_on, const IExpertSource & src) {
         post = moe_on ? src.stats() : IExpertSource::Stats{};
         cpu_seconds = pio::process_cpu_seconds() - cpu0;
-        read_mib = (double) ((long long) post.read_bytes - (long long) pre.read_bytes) / (1024.0 * 1024.0);
+        read_mib = units::to_mib((double) ((long long) post.read_bytes - (long long) pre.read_bytes));
         io_seconds = post.read_seconds - pre.read_seconds;
         stall_seconds = post.stall_seconds - pre.stall_seconds;
         mgmt_seconds = post.mgmt_seconds - pre.mgmt_seconds;

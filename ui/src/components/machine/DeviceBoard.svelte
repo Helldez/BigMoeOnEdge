@@ -9,8 +9,8 @@
   // narrow window stacks the same parts and the same flows top to bottom.
   import DevicePlate from './DevicePlate.svelte';
   import Readout from '../Readout.svelte';
-  import { formatBytes } from '../../lib/format';
-  import { heldBytes, modelSpan } from '../../lib/machine';
+  import { formatBytes, gbPerSec } from '../../lib/format';
+  import { heldBytes, heldRows, modelSpan } from '../../lib/machine';
   import { deviceTone, rateText, speedCheck } from '../../lib/plan';
   import type { PlanAvailable } from '../../lib/types';
   import { t } from '../../lib/text';
@@ -19,9 +19,9 @@
 
   const host = $derived(plan.host);
   const streamed = $derived(plan.regime === 'experts-stream' && !plan.streaming_declined);
-  const gbs = $derived(host && host.storage_mibs > 0 ? (host.storage_mibs * 1048576) / 1e9 : 0);
+  const gbs = $derived(host && host.storage_mibs > 0 ? gbPerSec(host.storage_mibs) : 0);
   const span = $derived(modelSpan(plan));
-  const rows = $derived((plan.memory?.pools?.find((p) => p.name === 'host') ?? plan.memory?.pools?.[0])?.rows.filter((r) => !r.in_turn && r.bytes > 0) ?? []);
+  const rows = $derived(heldRows(plan));
   const held = $derived(heldBytes(plan));
   const devices = $derived(
     [...(plan.devices ?? [])].sort((a, b) => Number(b.status === 'used') - Number(a.status === 'used')),
@@ -173,7 +173,7 @@
         picture={host.storage_picture}
         name={t('machine.storage')}
         figure={gbs > 0 ? gbs.toFixed(1) : ''}
-        unit={gbs > 0 ? t('machine.storage.unit') : ''}
+        unit={gbs > 0 ? t('unit.gbPerSec') : ''}
         sub={t('machine.storage.holds', { size: formatBytes(plan.model_facts?.file_bytes ?? 0) })}
         why={streamed ? t('machine.storage.streams') : t('machine.storage.once')}
         bind:anchor={storageEl}
@@ -307,13 +307,13 @@
     border-radius: var(--pill);
     background: var(--bg);
     color: var(--text);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 550;
     line-height: 1.3;
   }
   .flow-note {
     margin: var(--s3) 0 0 calc(6.5rem + var(--s4));
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--text);
   }
@@ -358,21 +358,21 @@
   .said {
     margin: 0;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     line-height: 1.45;
     max-width: 22ch;
     text-wrap: pretty;
   }
   .none {
     margin: 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .lanes {
     display: flex;
     flex-wrap: wrap;
     gap: var(--s2) var(--s5);
     margin: var(--s5) 0 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     color: var(--muted);
   }
   .lanes strong {

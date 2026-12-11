@@ -15,6 +15,11 @@ export function href(route: Route): string {
   return `#/${route}`;
 }
 
+/** A link to one conversation the server holds; a bare `href('chat')` is a new one. */
+export function conversationHref(id: string): string {
+  return `${href('chat')}/${encodeURIComponent(id)}`;
+}
+
 /** The setting a link points at: `#/settings/<key>` names the parameter `key`; "" when none. */
 export function parseTarget(hash: string): string {
   const parts = hash.replace(/^#\/?/, '').split('?')[0].split('/');

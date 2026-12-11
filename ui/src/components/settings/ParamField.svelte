@@ -324,7 +324,7 @@
   }
   .label {
     font-weight: 600;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     cursor: default;
   }
   label.label {
@@ -337,7 +337,7 @@
   }
   .lead {
     margin: 2px 0 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .meta {
     display: flex;
@@ -345,21 +345,21 @@
     align-items: baseline;
     gap: var(--s1) var(--s3);
     margin: var(--s1) 0 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .named {
     font-weight: 600;
   }
   .err {
     color: var(--err);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     margin: var(--s1) 0 0;
   }
   /* The rest of the help comes after the control, so on a phone the field sits under its words. */
   .help {
     grid-column: 1;
     margin-top: calc(-1 * var(--s1));
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .help summary {
     cursor: pointer;
@@ -370,7 +370,7 @@
     white-space: pre-line;
   }
   .flag {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .control {
     display: flex;
@@ -393,7 +393,7 @@
     max-width: 40rem;
   }
   .unit {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   /* A control that needs the width sits under the words, from the left. */
   .field.block .control {
@@ -423,7 +423,7 @@
   }
   .verdict {
     margin: 0 0 var(--s1) 1.6rem;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .tick.off {
     opacity: 0.6;

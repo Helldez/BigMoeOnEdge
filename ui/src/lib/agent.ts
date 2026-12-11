@@ -284,7 +284,6 @@ export interface AgentChoice {
   missing?: string[];
 }
 
-/** What a conversation on this server can do (GET /api/agent). */
 /** One MCP server of `GET /api/agent` (local clients only): its tools as the model calls them. */
 export interface McpServerInfo {
   name: string;
@@ -294,10 +293,19 @@ export interface McpServerInfo {
   tools: { name: string; description: string }[];
 }
 
+/** The images one message may carry: how many, and the bytes of each. The server's limits, so
+ *  the composer refuses a file before sending it rather than after. */
+export interface ImageLimits {
+  max_images: number;
+  max_bytes: number;
+}
+
+/** What a conversation on this server can do (GET /api/agent). */
 export interface AgentCapabilities {
   tools: boolean;
   commands: boolean;
   agents: AgentChoice[];
+  image_limits: ImageLimits;
   mcp?: McpServerInfo[];
 }
 
@@ -309,7 +317,10 @@ export function isAgentCapabilities(v: unknown): v is AgentCapabilities {
     typeof v.tools === 'boolean' &&
     typeof v.commands === 'boolean' &&
     Array.isArray(v.agents) &&
-    v.agents.every((a) => isObject(a) && isStr(a.id) && isStr(a.name) && typeof a.available === 'boolean')
+    v.agents.every((a) => isObject(a) && isStr(a.id) && isStr(a.name) && typeof a.available === 'boolean') &&
+    isObject(v.image_limits) &&
+    typeof v.image_limits.max_images === 'number' &&
+    typeof v.image_limits.max_bytes === 'number'
   );
 }
 

@@ -101,7 +101,7 @@ flowchart LR
 
 #### `cfg.graph-width` — The graph width a configuration asks for
 - parent: —
-- code: `core/include/bmoe/config.h` · `graph_width`
+- code: `core/include/bmoe/config/run_config.h` · `graph_width`
 - condition: `int w = n_ubatch > 0 ? n_ubatch : ubatch_auto_max;`
 - condition: `if (n_ubatch <= 0 && w < graph_width_floor()) w = graph_width_floor();`
 - An `n_ubatch` that was set is the width. Unset, the width is `ubatch_auto_max` (8192).
@@ -124,7 +124,8 @@ flowchart LR
 
 ## cli — bmoe-cli
 
-`cli/main.cpp`, `main`. The flags are parsed first: a typed table parameter becomes a pin.
+`cli/main.cpp`, `main`, over `cli/cli_*.cpp`. The flags are parsed first (`parse_args`): a typed
+table parameter becomes a pin.
 Front-end flags (`--auto`, `--plan`, `--probe*`, `--session`, `--ppl*`, traces) only set locals.
 
 <!-- dt:graph cli -->
@@ -158,18 +159,18 @@ flowchart TD
 
 #### `cli.switch-exclusive` — Two switches of one parameter
 - parent: —
-- code: `cli/main.cpp` · `main`
+- code: `cli/cli_args.cpp` · `parse_args`
 - condition: `if (r.via_switch && r.param->exclusive_switches) {`
 - The `spec` parameter only, through `--mtp` and `--ngram`. Giving both is an error (exit 2), not a
   precedence. `bmoe-server` has no such check: the last switch wins there.
 
 #### `cli.env` — An environment override, unless a flag said it
 - parent: —
-- code: `cli/main.cpp` · `main`
-- condition: `if (seen.count(e.key) || !v || !*v) continue;`
-- The variables are the `kEnvOverrides` table: `BMOE_CACHE_MB`, `BMOE_IO_THREADS`, `BMOE_OVERLAP`,
+- code: `cli/cli_env.cpp` · `apply_env_overrides`
+- condition: `if (o.seen.count(e.key) || !v || !*v) continue;`
+- The variables are the `k_env_overrides` table: `BMOE_CACHE_MB`, `BMOE_IO_THREADS`, `BMOE_OVERLAP`,
   `BMOE_PREFETCH`, `BMOE_N_EXPERT_USED`, `BMOE_PREDICT_LOG`, `BMOE_PREDICT_PREFETCH` and
-  `BMOE_PROGRESS`.
+  `BMOE_PROGRESS`, each read once.
 - A typed flag wins, and an unset or empty variable is skipped.
 - Otherwise the value is set through the parameter's own row. A boolean is read as "any non-zero
   integer is on". A value that does not parse is a warning, and the default stays.
@@ -178,7 +179,7 @@ flowchart TD
 #### `cli.cache-auto` — Streaming with no cache given sizes the cache itself
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (cfg.moe.enabled && !cfg.moe.cache_auto && !seen.count("cache-mb") && std::getenv("BMOE_CACHE_MB") == nullptr)`
+- condition: `if (cfg.moe.enabled && !cfg.moe.cache_auto && !seen.count("cache-mb") && !env.defined.count("cache-mb"))`
 - yes → `cache_auto = true`. The streamer sizes its cache at load (`open.stream.cache-auto`).
 - no → the cache the caller gave, an explicit 0 included.
 - A set-but-empty `BMOE_CACHE_MB` is skipped by `cli.env` but still blocks this default. Streaming
@@ -187,17 +188,17 @@ flowchart TD
 #### `cli.auto` — Plan the run (`--auto`, `--plan`, `--probe*`)
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (auto_plan && !cfg.model_path.empty()) {`
+- condition: `if (o.auto_plan && !cfg.model_path.empty()) {`
 - yes → the plan's pins are every typed key, plus every env variable that is set (even one that did
   not parse). The run then goes through `probe_and_plan` (`plan.*`), and `cfg = plan.config`
-  replaces the whole configuration.
+  replaces the whole configuration (`run_auto_plan`, `cli/cli_plan.cpp`).
 - no → the flags as given. `--auto` without `-m` plans nothing, silently.
 
 #### `cli.auto.isolated` — Probe each device in a child process
 - parent: `cli.auto`
 - when: planning
-- code: `cli/main.cpp` · `main`
-- condition: `if (isolated_probes) {`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
+- condition: `if (o.isolated_probes) {`
 - yes (default) → a device is probed by `bmoe-cli -m <model> --probe-device <dev>`, so a driver
   crash costs the child, not the run.
 - no (`--no-isolated-probes`) → probed in this process.
@@ -205,7 +206,7 @@ flowchart TD
 #### `cli.auto.records` — What an earlier run of this model left
 - parent: `cli.auto`
 - when: planning
-- code: `cli/main.cpp` · `main`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
 - condition: `if (routing.load(kept)) opt.routing = &kept;`
 - condition: `if (routing.load_knobs(knobs_kept)) opt.knobs = &knobs_kept;`
 - Each record is kept per model fingerprint, in `<data>/routing` (or `--routing-dir`). When it
@@ -217,8 +218,8 @@ flowchart TD
 #### `cli.auto.prefill-unconfirmed` — Mark a planned prefill device unconfirmed
 - parent: `cli.auto`
 - when: planned
-- code: `cli/main.cpp` · `main`
-- condition: `if (!plan_only && !cfg.prefill.device.empty()) {`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
+- condition: `if (!o.plan_only && !cfg.prefill.device.empty()) {`
 - yes → this model's knob record says "armed, unconfirmed" before the session opens.
   `open.prefill-record` replaces the word. A run that dies first leaves it, and after two of those
   the planner stops arming the device (`plan.prefill.survey`).
@@ -226,20 +227,20 @@ flowchart TD
 #### `cli.auto.plan-only` — `--plan` / `--probe`: print the plan and stop
 - parent: `cli.auto`
 - when: planned
-- code: `cli/main.cpp` · `main`
-- condition: `if (plan_only) return 0;`
+- code: `cli/cli_plan.cpp` · `run_auto_plan`
+- condition: `if (o.plan_only) return 0;`
 
 #### `cli.dispatch.session` — `--session`: a resident session driven by JSON lines
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (session_mode)`
+- condition: `if (o.session_mode) return run_session_loop(cfg, sinks, routing);`
 - yes → `run_session_loop`: one `Session::open`, then one `generate`, `decide` or `cancel` per
   stdin line. This beats `--ppl` and `-p`.
 
 #### `cli.session.error` — A failed turn in a session
 - parent: `cli.dispatch.session`
 - when: each turn
-- code: `cli/main.cpp` · `run_session_loop`
+- code: `cli/cli_session.cpp` · `run_session_loop`
 - condition: `if (!recoverable) {`
 - `recoverable` comes from `run_error_recoverable(kind)`.
 - A recoverable failure (a bad request, a full context) → the session goes on.
@@ -248,7 +249,7 @@ flowchart TD
 #### `cli.session.keep` — Keep the routing record and the verdicts as they grow
 - parent: `cli.dispatch.session`
 - when: each turn
-- code: `cli/main.cpp` · `run_session_loop`
+- code: `cli/cli_session.cpp` · `run_session_loop`
 - condition: `if (routing.kept()) {`
 - The routing record is written whenever it grew, and the knob record whenever it gained a
   verdict. Either way, a session ended any way at all has kept what it measured.
@@ -256,8 +257,8 @@ flowchart TD
 #### `cli.dispatch.ppl` — `--ppl` / `--ppl-list`: score a text
 - parent: —
 - code: `cli/main.cpp` · `main`
-- condition: `if (!ppl_path.empty() || !ppl_list.empty()) {`
-- yes → opens one session and runs `Session::perplexity` per file (`req.ppl`).
+- condition: `if (!o.ppl_path.empty() || !o.ppl_list.empty()) return run_ppl(o, sinks);`
+- yes → opens one session and runs `Session::perplexity` per file (`req.ppl`; `cli/cli_ppl.cpp`).
 - no → a one-shot generation: `run(cfg, outs)`, which validates, opens and generates. The routing
   record and the knob verdicts are then kept.
 
@@ -369,7 +370,7 @@ flowchart TD
 
 #### `srv.defaults.overlap` — The server's default overlap is what the backend can do
 - parent: —
-- code: `server/http_server.cpp` · `server_defaults`
+- code: `server/server_options.cpp` · `server_defaults`
 - condition: `c.moe.overlap = expert_ready_hook_available();`
 - The server's own defaults also differ from the library's in four ways:
   - `chatml`, streaming and `decide` are on;
@@ -404,22 +405,22 @@ flowchart TD
 
 #### `srv.autoload` — Load at start
 - parent: —
-- code: `server/http_server.cpp` · `run`
-- condition: `if (o.launch.count("model") || o.autoload) {`
+- code: `server/server_run.cpp` · `run`
+- condition: `if (o.launch.count(param_key::model) || o.autoload) {`
 - yes → `load_current()` at start. A failure only logs.
 - no → the server waits for `POST /api/session/load`, or for a request (`srv.request.model`).
 
 #### `srv.config.paths` — Paths that write are launch-only
 - parent: —
-- code: `server/http_server.cpp` · `register_routes` (`PUT /api/config`)
-- condition: `if (d && d->type == ParamType::Path && it.key() != "model")`
+- code: `server/system_routes.cpp` · `register_system_routes` (`PUT /api/config`)
+- condition: `if (d && d->type == ParamType::Path && it.key() != param_key::model)`
 - `PUT /api/config` refuses a path parameter other than the model (a trace file, a records folder).
   The model must lie under the model roots, unless the request comes from loopback.
 - Accepted values go to the person's layer. They neither load nor re-plan.
 
 #### `srv.load.auto` — Plan before loading
 - parent: —
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (auto_plan()) {`
 - `auto_plan()` is on unless it was turned off, from the UI or with `--no-auto`.
 - yes → the current model is unloaded first, so the probes measure a quiet machine. Then
@@ -431,14 +432,14 @@ flowchart TD
 #### `srv.load.projector` — A vision model plans with its projector
 - parent: `srv.load.auto`
 - when: planning
-- code: `server/http_server.cpp` · `measure_plan`
+- code: `server/app_load.cpp` · `measure_plan`
 - condition: `if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);`
 - The projector is the companion `.gguf` in the same folder.
 
 #### `srv.load.drafter` — A model plans with the draft model of its folder
 - parent: `srv.load.auto`
 - when: planning
-- code: `server/http_server.cpp` · `measure_plan`
+- code: `server/app_load.cpp` · `measure_plan`
 - condition: `if (!cfg.spec.enabled() && cfg.spec.drafter_file.empty()) cfg.spec.drafter_file = lib.drafter_for(cfg.model_path);`
 - Where no draft is named, the folder's one draft model with the model's vocabulary (token count and
   hash), hidden width and target layers within its blocks (`drafter_for`) is paired; none or several
@@ -448,7 +449,7 @@ flowchart TD
 #### `srv.load.plan-ok` — The plan replaces the plan layer
 - parent: `srv.load.auto`
 - when: planned
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (p.ok) {`
 - Only an accepted, current job enters this callback (`srv.plan.accept`).
 - ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan` and `last_plan`.
@@ -457,7 +458,7 @@ flowchart TD
 #### `srv.load.other-side` — A plan that names a side gets its other side
 - parent: `srv.load.plan-ok`
 - when: ok
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (p.ok && p.names_side()) {`
 - `names_side` is true when the plan times one side against another: a device tier, a width side,
   or a shared device side. Then `plan_other_side` re-plans on the same facts with the named side
@@ -473,30 +474,30 @@ flowchart TD
 
 #### `srv.load.streamable` — A dense model loads mapped unless streaming is pinned
 - parent: —
-- code: `server/http_server.cpp` · `effective_config`
+- code: `server/app_load.cpp` · `effective_config`
 - condition: `if (effective.moe.enabled && !pinned && !facts.arch.empty() && !facts.streamable) effective.moe.enabled = false;`
-- condition: `if (!effective.moe.enabled) drop_streaming_only(effective);`
+- condition: `if (!effective.moe.enabled) disable_streaming_only(effective);`
 - A file whose header reads as not-MoE turns streaming off. Then `drop_streaming_only` clears:
   overlap, two-wave, the predictors, route-ahead, row streaming and the overlap trial.
 - A file that cannot be read (empty arch) keeps streaming on, and the engine decides.
 
 #### `srv.load.fallback` — Give the answer check a configuration to fall back to
 - parent: —
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (load_plan.ok && load_plan.has_fallback && !effective.trial.answer_device.empty())`
 - yes → `effective.fallback` is the plan's other half (`plan.held-whole`). `open.entry` opens it
   when the device's answers are not confirmed.
 
 #### `srv.load.prefill-unconfirmed` — Mark a planned prefill device unconfirmed
 - parent: —
-- code: `server/http_server.cpp` · `mark_prefill_unconfirmed`
+- code: `server/app_load.cpp` · `mark_prefill_unconfirmed`
 - condition: `if (c.prefill.device.empty()) return;`
 - The same rule as `cli.auto.prefill-unconfirmed`. It applies only where this model's plan names
   the machine.
 
 #### `srv.load.with-other` — Load, with the other side as a fallback
 - parent: —
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (!other.ok) return host.load(effective, requested, std::nullopt, planning.job);`
 - no other side → a plain load.
 - other side → `host.load(..., fallback_for(named, other), planning.job)`.
@@ -514,7 +515,7 @@ flowchart TD
 #### `srv.loader.taken` — Count the side that would not open
 - parent: `srv.loader.fallback`
 - when: other side opened
-- code: `server/http_server.cpp` · `fallback_for`
+- code: `server/app_load.cpp` · `fallback_for`
 - condition: `if (named.names_side() && !model.empty() && !named.hardware.empty()) {`
 - The failure goes on the model's knob record for this machine (`*_unviable`). From
   `MeasuredKnobs::unviable_max` (2) failures on, the side loses in every plan
@@ -523,7 +524,7 @@ flowchart TD
 
 #### `srv.request.model` — A request with no model loaded
 - parent: —
-- code: `server/http_server.cpp` · `model_for_request`
+- code: `server/app_load.cpp` · `model_for_request`
 - condition: `if (host.model_coming()) return "";`
 - condition: `if (!opt.autoload) return "no model is loaded: load one from the Models page";`
 - A model that is loaded, loading or planning → the request waits its turn.
@@ -573,7 +574,7 @@ flowchart TD
 - parent: —
 - code: `server/stream_keepalive.h` · `StreamKeepalive::run`
 - condition: `if (closed_()) {`
-- Looked at once a second, until it has read closed `kProbes` times.
+- Looked at once a second, until it has read closed `k_probes` times.
 - Reads closed (an end of stream or an error) → the keep-alive goes out now. A client that left
   resets the first, so the second fails, and a failed write raises the turn's own stop: the engine
   ends the turn at its next cancellation point, inside a prefill too. A client that only closed its
@@ -616,7 +617,7 @@ flowchart TD
 
 #### `srv.plan.scope` — End every admitted HTTP planning scope
 - parent: `srv.plan.admit`
-- code: `server/http_server.cpp` · `Planning`
+- code: `server/app_load.cpp` · `Planning`
 - condition: `if (job) host.end_planning(job);`
 - The scope ends on success and every early exit, including cancellation.
 
@@ -628,51 +629,51 @@ flowchart TD
 
 #### `srv.plan.measure-admitted` — A standalone measurement gets its own job
 - parent: `srv.plan.admit`
-- code: `server/http_server.cpp` · `register_routes`
+- code: `server/plan_routes.cpp` · `register_plan_routes`
 - condition: `if (!planning.job) return send_error(res, 409, "busy: a model is loading or being measured");`
 - Admission follows `measure_m`, including a second loading check. The scope remains admitted
   until the measurement result is accepted or discarded.
 
 #### `srv.plan.cache` — Cache only a successful accepted measurement
 - parent: `srv.plan.accept`
-- code: `server/http_server.cpp` · `register_routes`
+- code: `server/plan_routes.cpp` · `register_plan_routes`
 - condition: `if (p.ok) {`
 - `last_plan` changes only inside acceptance; this never applies settings or starts a loader.
 
 #### `srv.plan.measure-current` — A stopped standalone measurement is not cached
 - parent: `srv.plan.accept`
-- code: `server/http_server.cpp` · `register_routes`
+- code: `server/plan_routes.cpp` · `register_plan_routes`
 - condition: `if (!accepted)`
 - Return 200 with `available`, `cancelled`, `declined` true and the stop reason. Keep the prior cache.
 
 #### `srv.load.plan-admitted` — An auto-load requires an admitted measurement
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (!planning.job) return "a model is already loading or being measured";`
 - Hold `measure_m` through plan-to-load handoff; internal unload precedes fresh job admission.
 
 #### `srv.load.plan-stopped` — A cancelled measurement does not continue the auto-load
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (planning.job->load()) return k_load_stopped;`
 - Check before re-planning an alternative; the later acceptance/handoff checks close the races.
 
 #### `srv.load.stopped-code` — A stopped load answers with its own code
 - parent: —
-- code: `server/http_server.cpp` · `register_routes` (`POST /api/session/load`)
+- code: `server/system_routes.cpp` · `register_system_routes` (`POST /api/session/load`)
 - condition: `if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);`
 - A load the person stopped (`POST /api/cancel` while it measured or loaded) is refused with code
   `stopped`, so every UI says it was stopped and shows no error; any other refusal has no code.
 
 #### `srv.load.plan-current` — Reject late plan results before applying them
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (!accepted) return k_load_stopped;`
 - A cancelled/obsolete result changes no settings, cache or records and starts no loader.
 
 #### `srv.load.record-current` — Record a planned load's start only for a current job
 - parent: `srv.load.auto`
-- code: `server/http_server.cpp` · `load_current_locked`
+- code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (planning.job) {`
 - condition: `if (!host.accept_plan(planning.job, records)) return k_load_stopped;`
 - Cancelled → return before the record writes (the prefill mark and the run's start in the runs
@@ -1068,7 +1069,7 @@ flowchart TD
 
 #### `plan.shared-cache` — Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]
 - parent: —
-- code: `core/src/plan/planner.cpp` · `shared_device_cache`
+- code: `core/src/plan/rule_shared_device.cpp` · `shared_device_cache`
 - condition: `if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;`
 - It runs on a plan that streams experts, on a machine whose devices read the host's memory, when no
   whole-model placement was taken (`plan.held-whole`).
@@ -1095,7 +1096,7 @@ flowchart TD
 
 #### `plan.record-unstreamed` — A run that does not stream records its routing where no record exists
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_record_unstreamed`
+- code: `core/src/plan/rule_cache_warm.cpp` · `choose_record_unstreamed`
 - condition: `if (!req.measure_knobs || !m.is_moe || c.moe.enabled || c.moe.routing_record_tokens <= 0) return;`
 - Asked by `plan_run` last. Only the streamer observes the routing by itself, so a run that serves
   from a device expert cache or holds the model whole records nothing. Where the front-end keeps
@@ -1107,7 +1108,7 @@ flowchart TD
 
 #### `plan.cache-warm` — A device expert cache warmed at load from the model's routing record [EXPERIMENTAL]
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_cache_warm`
+- code: `core/src/plan/rule_cache_warm.cpp` · `choose_cache_warm`
 - condition: `if (c.moe.device_cache_mb <= 0 || m.hottest.empty() || !m.hit_curve.measured) return;`
 - Asked by `plan_run` on any plan with a device expert cache and a routing record
   of the model's own (`ModelProfile::hottest`, `hottest_experts`). `device-cache-warm` pinned → the
@@ -1124,7 +1125,7 @@ flowchart TD
 
 #### `plan.failed-width` — A device that failed under the graph is handed half its width
 - parent: —
-- code: `core/src/plan/planner.cpp` · `cap_failed_width`
+- code: `core/src/plan/rule_graph_width.cpp` · `cap_failed_width`
 - condition: `if (failed <= 0 || req.is_pinned("ubatch")) return;`
 - Asked by `plan_run` right after the placed plan, before every later rule, so none widens past it.
 - An earlier load of this model on this machine recorded a compute backend failing while a device ran
@@ -1137,7 +1138,7 @@ flowchart TD
 
 #### `plan.unplannable` — Nothing to plan: unknown model, dense model, unknown memory
 - parent: —
-- code: `core/src/plan/planner.cpp` · `declines_unplannable`
+- code: `core/src/plan/rule_residency.cpp` · `declines_unplannable`
 - condition: `if (!s.model.ok) {`
 - condition: `if (!s.model.is_moe) {`
 - condition: `if (s.hw.residency_budget == 0) {`
@@ -1149,8 +1150,8 @@ flowchart TD
 
 #### `plan.tier` — Device memory as a tier of the expert cache
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
-- condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return;`
+- code: `core/src/plan/rule_device_tier.cpp` · `device_tier_eligible`
+- condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return false;`
 - It applies to a device with memory of its own, once every layer's dense part is on it. The
   device's spare memory then holds experts (`device_cache_mb`, llama.cpp's MoE cache), less a typed
   draft's bytes and what the device kept after a context on an earlier load
@@ -1168,14 +1169,14 @@ flowchart TD
 #### `plan.tier.rates` — The device must read experts faster than the host
 - parent: `plan.tier`
 - when: a device qualifies
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `choose_device_tier`
 - condition: `if (rates.device <= rates.host * (1.0 + (double) s.pol.min_backend_win)) {`
 - not 10% faster → `device_cache_mb = 0`, Measured.
 
 #### `plan.tier.measured` — Cache on the device or not: priced, then measured
 - parent: `plan.tier.rates`
 - when: faster
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `device_tier_priced`
 - condition: `if (fitter_wins && lost(mk.device_cache_unviable)) {`
 - condition: `if (fitter_wins) {`
 - Each side's rate is the measured tps where one exists, else the price. The cache is the side in
@@ -1193,7 +1194,7 @@ flowchart TD
 #### `plan.tier.arm` — Arm the device cache
 - parent: `plan.tier.measured`
 - when: cache wins
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `arm_device_tier`
 - condition: `if (tier.resplit) {`
 - Every expert layer goes to the host overrides, and the cache is armed on the device.
 - A better split across cards is applied when it holds more.
@@ -1202,7 +1203,7 @@ flowchart TD
 
 #### `plan.width` — The graph width (`n_ubatch`)
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_graph_width`
+- code: `core/src/plan/rule_graph_width.cpp` · `choose_graph_width`
 - condition: `if (s.req.is_pinned("ubatch")) {`
 - The width is the widest graph whose compute buffers fit two limits:
   - 10% of the holdable memory;
@@ -1213,7 +1214,7 @@ flowchart TD
 
 #### `plan.draft-home` — A draft file goes on the device that computes it fastest
 - parent: —
-- code: `core/src/plan/planner.cpp` · `place_draft_file`
+- code: `core/src/plan/rule_draft_home.cpp` · `place_draft_file`
 - condition: `if (!knob.on_devices || s.req.is_pinned(knob.param)) return;`
 - Asked after `plan.width`, on any side that serves, where the run names a draft file (an MTP head
   file, a draft model) and its placement (`mtp-head-on-devices`, `drafter-on-devices`) is not pinned.
@@ -1236,7 +1237,7 @@ flowchart TD
 #### `plan.width.bound` — The device bound or the full width: weigh across loads
 - parent: `plan.width`
 - when: not pinned
-- code: `core/src/plan/planner.cpp` · `choose_graph_width`
+- code: `core/src/plan/rule_graph_width.cpp` · `choose_graph_width`
 - condition: `if (bound > 0 && w == top && top < full) {`
 - condition: `if (w == full) {`
 - At the device bound, or at the full width → `plan.width.loads` may still pick the narrow side.
@@ -1245,7 +1246,7 @@ flowchart TD
 #### `plan.width.loads` — Narrow (layers on the device) or wide (prompts faster)
 - parent: `plan.width.bound`
 - when: bound or full
-- code: `core/src/plan/planner.cpp` · `width_across_loads`
+- code: `core/src/plan/rule_graph_width.cpp` · `width_across_loads`
 - condition: `if (s.req.is_pinned("ubatch") || devices_share_host_memory(s.hw) || !pl.fitted || pl.n_gpu_layers == 0 ||`
 - condition: `if (same && (lost(mk.narrow_unviable) || lost(mk.wide_unviable))) {`
 - The narrow width frees device memory for more layers or cache. The wide one prefills faster.
@@ -1257,7 +1258,7 @@ flowchart TD
 
 #### `plan.regime` — Does the model fit, stream its experts, or not even hold its dense part?
 - parent: —
-- code: `core/src/plan/planner.cpp` · `residency_regime`
+- code: `core/src/plan/rule_residency.cpp` · `residency_regime`
 - condition: `s.held_all() <= s.usable ? Regime::Fits : s.held_dense() <= s.usable ? Regime::ExpertsStream : Regime::DenseOversized;`
 - `usable` is the holdable memory less a margin. The margin depends on how the system overflows:
   10% when it compresses, 4% when it swaps, 20% when it kills, 15% otherwise, and never under
@@ -1268,7 +1269,7 @@ flowchart TD
 
 #### `plan.placement` — Apply the fitter's placement
 - parent: —
-- code: `core/src/plan/planner.cpp` · `apply_placement`
+- code: `core/src/plan/rule_residency.cpp` · `apply_placement`
 - condition: `if (!placement.fitted) {`
 - fitted → `n_gpu_layers`, `buft_overrides` and `device_split` come from the placement (or from
   `plan.tier.arm`), and `n_ctx` comes from the placement unless pinned.
@@ -1276,7 +1277,7 @@ flowchart TD
 
 #### `plan.layers-home` — Price bringing the split layers home to the host
 - parent: —
-- code: `core/src/plan/planner.cpp` · `price_layers_home`
+- code: `core/src/plan/rule_layers_home.cpp` · `price_layers_home`
 - condition: `if (!s.home.considered || !pl.fitted || pl.n_gpu_layers == 0 || m.n_layer == 0) return;`
 - It looks at split layers: the fitter put their dense part on a device and their experts on the
   host, so each costs two crossings a token.
@@ -1288,7 +1289,7 @@ flowchart TD
 
 #### `plan.staging` — Copy the experts into the device's host buffer
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_expert_staging`
+- code: `core/src/plan/rule_expert_staging.cpp` · `choose_expert_staging`
 - condition: `if (moe.device_cache_mb <= 0 || s.p.regime != Regime::Fits || s.req.is_pinned("expert-host-buffer")) return;`
 - It applies to a resident model with a device cache, where the device has host memory of its own
   and the copy fits.
@@ -1311,7 +1312,7 @@ flowchart TD
 
 #### `plan.resident` — The model is held resident: no streaming
 - parent: —
-- code: `core/src/plan/planner.cpp` · `declines_residency`
+- code: `core/src/plan/rule_residency.cpp` · `declines_residency`
 - condition: `if (s.placement.fitted && s.host_layers == 0) {`
 - condition: `if (s.p.regime == Regime::Fits) {`
 - Every expert layer is on devices, or the model fits → streaming is declined. Three stages then run
@@ -1321,7 +1322,7 @@ flowchart TD
 #### `plan.shared` — A shared-memory device computes the whole resident model
 - parent: `plan.resident`
 - when: resident
-- code: `core/src/plan/planner.cpp` · `choose_shared_device`
+- code: `core/src/plan/rule_shared_device.cpp` · `choose_shared_device`
 - condition: `if (s.placement.fitted || !s.devices_share_host_memory) return;`
 - It is for an iGPU or Metal, when no other side is being timed. A candidate is refused in any of
   these cases:
@@ -1336,7 +1337,7 @@ flowchart TD
 #### `plan.shared.sides` — Device or cores: lost, unmeasured, priced
 - parent: `plan.shared`
 - when: a candidate
-- code: `core/src/plan/planner.cpp` · `choose_shared_device`
+- code: `core/src/plan/rule_shared_device.cpp` · `choose_shared_device`
 - condition: `if (challenger_wins({0.0, device_lost}, {0.0, cores_lost}, m)) {`
 - condition: `if (cores_lost) {`
 - The device is the side in force (`challenger_wins`). The device lost twice and the cores not →
@@ -1349,7 +1350,7 @@ flowchart TD
 
 #### `plan.dense` — How the dense weights are held
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_dense_policy`
+- code: `core/src/plan/rule_ledger.cpp` · `choose_dense_policy`
 - condition: `if (hw.reclaim_exempt_max > 0 && hw.lockable_bytes_known && hw.anon_overflow == Overflow::Compress) {`
 - On a system that compresses, with lockable memory known → Pinned, as a candidate settled by the
   ledger (`plan.dense.settle`).
@@ -1357,7 +1358,7 @@ flowchart TD
 
 #### `plan.decode-cost` — Calibrate the price on what an earlier load measured
 - parent: —
-- code: `core/src/plan/planner.cpp` · `calibrate_decode_cost`
+- code: `core/src/plan/rule_ledger.cpp` · `calibrate_decode_cost`
 - condition: `if (mk.decode_gpu_layers != c.n_gpu_layers || (mk.decode_device_cache_mb > 0) != (c.moe.device_cache_mb > 0)) {`
 - Measured on the same placement → the compute price and the hit credit are scaled to the measured
   ones (`compute_scale`, `hit_scale`).
@@ -1365,7 +1366,7 @@ flowchart TD
 
 #### `plan.prefill` — A prefill device (prompts on a device, answers on the cores)
 - parent: —
-- code: `core/src/plan/planner.cpp` · `plan_prefill`
+- code: `core/src/plan/rule_prefill.cpp` · `plan_prefill`
 - condition: `if (s.req.is_pinned("prefill-device")) {`
 - condition: `if (p.config.moe.device_cache_mb > 0) {`
 - Pinned, or a device cache armed → off.
@@ -1373,7 +1374,7 @@ flowchart TD
 #### `plan.prefill.survey` — Which device, if any, prefills faster
 - parent: `plan.prefill`
 - when: not pinned
-- code: `core/src/plan/planner.cpp` · `plan_prefill`
+- code: `core/src/plan/rule_prefill.cpp` · `plan_prefill`
 - condition: `if (v.n_accel == 0) {`
 - The first of these that applies decides:
   1. no device, or all broken → off;
@@ -1389,7 +1390,7 @@ flowchart TD
 #### `plan.prefill.fit` — Fit the prefill device's slots
 - parent: `plan.prefill.survey`
 - when: a faster device
-- code: `core/src/plan/planner.cpp` · `fit_prefill_device`
+- code: `core/src/plan/rule_prefill.cpp` · `fit_prefill_device`
 - condition: `if (!own_short && keeps_cache && keeps_dense && fits_held && armed.turn_fits) {`
 - It tries 2 expert slots, then 1. The first count kept is the one that:
   - keeps the expert cache;
@@ -1423,27 +1424,27 @@ flowchart TD
 #### `plan.dense.settle` — Keep the dense pin only if the ledger could pin it
 - parent: `plan.dense`
 - when: Pinned candidate
-- code: `core/src/plan/planner.cpp` · `settle_dense_pin`
+- code: `core/src/plan/rule_cache.cpp` · `settle_dense_pin`
 - condition: `if (alloc.dense_pinned) {`
 - pinned → Pinned. not → Anonymous.
 
 #### `plan.tables` — Leave the embedding tables mapped
 - parent: —
-- code: `core/src/plan/planner.cpp` · `settle_mapped_tables`
+- code: `core/src/plan/rule_cache.cpp` · `settle_mapped_tables`
 - condition: `if (ranked_resident && (charged || fits_uncharged)) return;`
 - Under Anonymous/Pinned, the tables are copied only when the ledger ranked them resident and
   funded them. Otherwise `dense_mapped` = the embedding tables, which stay mapped.
 
 #### `plan.cache-lock` — Lock the cache only if the ledger could lock it
 - parent: —
-- code: `core/src/plan/planner.cpp` · `settle_cache_lock`
+- code: `core/src/plan/rule_cache.cpp` · `settle_cache_lock`
 - condition: `if (!s.req.is_pinned("cache-pin") && c.moe.cache_pin && !attempt && !cache_by_caller) {`
 - A discardable cache → unchanged. Otherwise `cache_pin_fit` follows the ledger's attempt, and
   `cache_pin` goes off when no lock was attempted.
 
 #### `plan.cache` — Stream, and with what cache
 - parent: —
-- code: `core/src/plan/planner.cpp` · `size_cache`
+- code: `core/src/plan/rule_cache.cpp` · `size_cache`
 - condition: `if (cycle == 0) {`
 - condition: `if (s.req.is_pinned("moe-stream") && !p.config.moe.enabled) {`
 - condition: `} else if (budget < cycle) {`
@@ -1458,20 +1459,20 @@ flowchart TD
 
 #### `plan.io-lanes` — Read lanes
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_io_lanes`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_io_lanes`
 - condition: `if (want > 0) {`
 - measured → the fewest lanes within 95% of the best rate for an expert slice, from 1 to 8.
 - unmeasured → the default.
 
 #### `plan.direct-io` — Direct I/O
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_direct_io`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_direct_io`
 - condition: `if (s.hw.storage.direct_ok == Tri::Yes) {`
 - It works → on. It failed → off. Unprobed → unchanged.
 
 #### `plan.release-mmap` — Hand the model's mapping back
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_release_mmap`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_release_mmap`
 - condition: `if (!safe_shape) {`
 - condition: `} else if (card_holds_model(s)) {`
 - condition: `} else if (storage.mapping_serialises_reads == Tri::Yes) {`
@@ -1483,21 +1484,21 @@ flowchart TD
 
 #### `plan.lossy` — Lossy knobs stay off
 - parent: —
-- code: `core/src/plan/planner.cpp` · `disarm_lossy`
+- code: `core/src/plan/rule_io_runtime.cpp` · `disarm_lossy`
 - condition: `if (lossy_pinned) {`
 - Pinned → kept. Otherwise → `drop_cold_frac`, `substitute_lambda` and `route_ahead` are 0. The
   planner never arms a lossy knob.
 
 #### `plan.gate-mirror` — Route-ahead's gate: int8 or float, as timed
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_gate_mirror`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_gate_mirror`
 - condition: `if (f > 0.0 && q > 0.0) {`
 - It is reached only with a pinned route-ahead. Both timed → int8 when it is no slower. Otherwise
   → auto, timed at load (`open.hook.gate-mirror`).
 
 #### `plan.devices` — Leave out failed devices; no device in use → CPU only
 - parent: —
-- code: `core/src/plan/planner.cpp` · `leave_out_failed_devices`
+- code: `core/src/plan/rule_devices.cpp` · `leave_out_failed_devices`
 - condition: `if (!broken.empty()) {`
 - A device whose probe failed:
   - pinned devices → a note;
@@ -1508,7 +1509,7 @@ flowchart TD
 
 #### `plan.overlap` — Overlap I/O with compute
 - parent: —
-- code: `core/src/plan/planner.cpp` · `note_overlap`
+- code: `core/src/plan/rule_io_runtime.cpp` · `note_overlap`
 - condition: `if (c.moe.device_cache_mb > 0) return;`
 - condition: `if (mk.overlap >= 0 && overlap_switchable(c)) {`
 - Pinned → kept. With a device cache → unchanged (already off).
@@ -1519,14 +1520,14 @@ flowchart TD
 #### `plan.overlap.prompts` — Overlap would keep prompts off the device
 - parent: `plan.overlap`
 - when: not pinned
-- code: `core/src/plan/planner.cpp` · `overlap_keeps_prompts_on_host`
+- code: `core/src/plan/rule_io_runtime.cpp` · `overlap_keeps_prompts_on_host`
 - condition: `if (!c.moe.overlap || offloads_wide_matmuls(c)) return false;`
 - Overlap streaming next to device layers, with no prefill device, would disable llama.cpp's op
   offload (`cfg.wide-matmuls`) → overlap off.
 
 #### `plan.threads` — Threads
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_threads`
+- code: `core/src/plan/rule_threads.cpp` · `choose_threads`
 - condition: `if (s.model.knobs.threads > 0) {`
 - measured verdict → those threads. The batch threads stay at the sweep's best when that differs.
 - unmeasured → the bandwidth sweep's best count, else the default.
@@ -1534,14 +1535,14 @@ flowchart TD
 #### `plan.threads.trial` — Time other thread counts on this load
 - parent: `plan.threads`
 - when: unmeasured
-- code: `core/src/plan/planner.cpp` · `arm_thread_trial`
+- code: `core/src/plan/rule_threads.cpp` · `arm_thread_trial`
 - condition: `if (!s.req.measure_knobs || s.req.is_pinned("trial-threads") || !c.trial.threads.empty()) return;`
 - Up to 2 candidates nearest the incumbent, from the core classes' running sums. Candidates the
   sweep already answered are left out.
 
 #### `plan.spec` — A model drafts where its verify is priced faster than no draft
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_spec`
+- code: `core/src/plan/rule_spec.cpp` · `choose_spec`
 - condition: `if (all.empty() || !req.measure_knobs) return;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
 - condition: `if (armed.spec.enabled() && (armed.sampling.temp > 0.0f || armed.sampling.penalized())) {`
@@ -1572,7 +1573,7 @@ flowchart TD
 #### `plan.spec.sides` — Which draft, or none: lost, untimed, measured
 - parent: `plan.spec`
 - when: asked
-- code: `core/src/plan/planner.cpp` · `choose_spec`
+- code: `core/src/plan/rule_spec.cpp` · `pick_and_arm`
 - condition: `if (alive.empty()) {`
 - condition: `if (a->o.tps <= 0.0) {`
 - condition: `if (off > 0.0) {`
@@ -1788,7 +1789,7 @@ flowchart TD
 
 #### `open.entry` — Open; when the device's answers were checked, act on the verdict
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (!check.ran) {`
 - The check did not run → `open.unopened`.
 - The check ran → `open.verdict`.
@@ -1796,7 +1797,7 @@ flowchart TD
 #### `open.unopened` — The model would not open on the device: open the plan's other part
 - parent: `open.entry`
 - when: no check ran
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (self || !cfg.fallback || cfg.device_split.empty()) return self;`
 - Opened, or no fallback, or no device placement → as is.
 - Otherwise → `cfg.fallback` opens. The device is marked unviable for this model
@@ -1805,7 +1806,7 @@ flowchart TD
 #### `open.verdict` — Confirmed and not slower: keep the device
 - parent: `open.entry`
 - when: check ran
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (check.result.verdict == Verdict::Confirmed && !check.cores_faster) {`
 - yes → the session stays on the device. The answer is recorded `+1`, with both rates.
 - no → `open.reopen`.
@@ -1813,7 +1814,7 @@ flowchart TD
 #### `open.reopen` — Not confirmed, or the cores are faster: open elsewhere
 - parent: `open.verdict`
 - when: not kept
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `self = place(cfg.fallback ? *cfg.fallback : detail::on_cores(cfg), nullptr);`
 - `cfg.fallback` (the streaming plan) where there is one. Otherwise the same configuration on the
   cores (`on_cores`: no device layers, CPU only).
@@ -1822,7 +1823,7 @@ flowchart TD
 
 #### `open.load.cpu-only` — CPU only: no device in the model
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `cfg.device_use == DeviceUse::CpuOnly || (cfg.device_use == DeviceUse::Auto && cfg.n_gpu_layers == 0);`
 - yes → `mparams.devices` is empty: no GPU backend joins the run.
 - Always: memory-mapped, `use_extra_bufts = false` (hard rule 2) and `n_gpu_layers` from the
@@ -1830,19 +1831,19 @@ flowchart TD
 
 #### `open.load.lazy` — Lazy mapping
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `cfg.moe.row_stream || !cfg.moe.dense_mapped.empty() ? LLAMA_LAZY_MODE_OFF : LLAMA_LAZY_MODE_AUTO;`
 - Row streaming, or tables left mapped → off. Otherwise → llama.cpp's auto.
 
 #### `open.load.overrides` — Tensors pinned to the CPU
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!cfg.buft_overrides.empty()) {`
 - Each pattern goes to the CPU buffer type. These are the plan's host expert layers.
 
 #### `open.load.prefill-device` — Find the prefill device
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (cfg.prefill.enabled()) {`
 - found and opens → the model's only device is the prefill device, with `no_host`.
 - not found → a warning, and the prefill stays on the CPU (`prefill.device` cleared in the session).
@@ -1850,7 +1851,7 @@ flowchart TD
 #### `open.load.drop-unmappable` — Leave out devices that cannot map host memory
 - parent: `open.load.prefill-device`
 - when: no prefill device
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!prefill && !cpu_only) {`
 - A GPU without host buffers or host-pointer buffers (the Hexagon NPU) is dropped from the model's
   devices. Only then are the GPUs kept, or else the first backend's iGPUs. Nothing dropped →
@@ -1859,7 +1860,7 @@ flowchart TD
 #### `open.load.device-list` — The devices the plan named
 - parent: `open.load.prefill-device`
 - when: no prefill device
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!prefill && !cpu_only && !cfg.device_list.empty()) {`
 - condition: `if (!prefill && !cpu_only && !cfg.device_split.empty()) {`
 - `device_list` → those devices. A name that is not here fails the open ("plan again").
@@ -1867,13 +1868,13 @@ flowchart TD
 
 #### `open.load.top-k` — Override the experts per token
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (cfg.n_expert_used > 0) {`
 - yes → a llama.cpp kv override `<arch>.expert_used_count`, checked against the file's expert count.
 
 #### `open.load.mtp-head` — A draft file of its own (an MTP head or a drafter)
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (cfg.spec.has_draft_file()) {`
 - yes → its kind is read from its header by llama.cpp's speculative driver; a file the driver has no
   draft for, or a drafter whose vocabulary is not the model's, fails the open. Otherwise it loads as a
@@ -1882,7 +1883,7 @@ flowchart TD
 
 #### `open.read.layout` — Which tensors are the routed experts
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::read_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::read_model`
 - condition: `if (cfg.moe.enabled) {`
 - condition: `} else if (!cfg.moe.expert_host_buffer.empty()) {`
 - Streaming → `discover_expert_layout` must succeed, else the open fails ("not a MoE this engine
@@ -1903,7 +1904,7 @@ flowchart TD
 
 #### `open.read.chat` — Chat template
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::read_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::read_model`
 - condition: `if (cfg.chatml) {`
 - yes → the GGUF's template. Its thinking control is probed once here, and whether it takes several
   tool calls in one turn is read (`req.render.parallel`).
@@ -1911,46 +1912,46 @@ flowchart TD
 
 #### `open.read.vision` — Vision projector
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::read_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::read_model`
 - condition: `if (!cfg.mmproj.empty()) {`
 - yes → `MediaInput::open`, on devices if the run uses them. A projector without a vision encoder
   fails the open.
 
 #### `open.hook.gate-mirror` — Route-ahead's gate: int8 or float
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::build_hook`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::build_hook`
 - condition: `if (cfg.moe.route_ahead > 0) hook->set_gate_mirror(resolve_gate_mirror(cfg.moe.gate_mirror, o));`
 - Only with route-ahead armed → `open.hook.gate-mirror.auto`.
 
 #### `open.hook.gate-mirror.auto` — Auto: time both kernels, int8 when no slower
 - parent: `open.hook.gate-mirror`
 - when: route-ahead
-- code: `core/src/engine/session.cpp` · `Session::Impl::resolve_gate_mirror`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::resolve_gate_mirror`
 - condition: `if (m != GateMirror::Auto) return m == GateMirror::On;`
 - condition: `const bool mirror = t.int8_us <= t.f32_us;`
 - An explicit setting wins. Auto → `gate_gemv::measure`; unmeasured → float.
 
 #### `open.hook.decide-probe` — Decide's probe file
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::build_hook`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::build_hook`
 - condition: `if (cfg.decide.enabled && !cfg.decide.probe_path.empty()) {`
 
 #### `open.ctx.callback` — Install the eval callback?
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (cfg.moe.enabled || o.compute_trace || prefill || records_unstreamed(cfg) || copy_capture) {`
 - yes → `RouterHook::c_eval` sees every node (`tok.*`).
 - no → llama.cpp runs with no callback at all: a resident model, nothing traced.
 
 #### `open.ctx.op-offload` — llama.cpp's op offload
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!offloads_wide_matmuls(cfg.moe, cfg.n_gpu_layers, prefill != nullptr)) cparams.op_offload = false;`
 - The rule is `cfg.wide-matmuls`.
 
 #### `open.ctx.kv-host` — A device that cannot write the cache's rows keeps the KV on the host
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!detail::kv_offload_writable(layer_devices, cparams.type_k, cparams.type_v, &kv_refused_by)) {`
 - The devices are those the load may put a layer on: none on the cores alone or with a prefill device,
   else the list handed to llama.cpp, else its default (the discrete GPUs, or the integrated ones).
@@ -1969,7 +1970,7 @@ flowchart TD
 
 #### `open.ctx.refused-by` — Which memory refused the context
 - parent: `open.ctx.host-refused`
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!device_cache_armed) return detail::ContextRefusal::Device;`
 - The host only where the system has a commit limit (`pio::mem_commit_left_bytes`) and the device had
   free, before the ask, what the first context took there plus the cache, by a sixteenth more
@@ -2000,7 +2001,7 @@ flowchart TD
 
 #### `open.ctx.mtp` — The MTP draft context
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::create_contexts`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::create_contexts`
 - condition: `if (!c || !cfg.spec.uses_driver()) return c != nullptr;`
 - A draft context of at least `draft_max + 1` width (`detail::draft_context_params`): of the MTP type
   for a head, with the per-sequence output cap the driver needs for a drafter. A separate head file has no eval callback, so it
@@ -2013,7 +2014,7 @@ flowchart TD
 
 #### `open.answer-check` — Compare the device's answers with the cores'
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (check && !cfg.trial.answer_device.empty() && !check_after_cache && !run_answer_check()) return nullptr;`
 - It runs when the plan put the whole resident model on a shared device (`plan.shared`), right after
   the contexts are created; with a device expert cache it runs later (`open.answer-check-cache`). A
@@ -2023,7 +2024,7 @@ flowchart TD
 
 #### `open.cache-warm` — A device expert cache filled at load [EXPERIMENTAL]
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (cfg.moe.device_cache_mb > 0 && cfg.moe.device_cache_warm && cfg.moe.device_cache_warm_experts &&`
 - Right after the cache is armed: `llama_moe_cache_warm` fills its free slots with the plan's experts,
   hottest first, on the path its misses take (an upload, or the file into the slots in place), and
@@ -2032,7 +2033,7 @@ flowchart TD
 
 #### `open.answer-check-cache` — The same comparison, once a device expert cache is armed
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (check && !cfg.trial.answer_device.empty() && check_after_cache) {`
 - With `device_cache_mb > 0` (`plan.shared-cache`) the comparison waits for the cache, so the device
   is checked computing the experts from it. Not confirmed → `open.reopen`. Confirmed → the context's
@@ -2041,7 +2042,7 @@ flowchart TD
 #### `open.answer.reference` — The reference: held whole, or streamed
 - parent: `open.answer-check`
 - when: checking
-- code: `core/src/engine/session.cpp` · `Session::Impl::compare_device_answer`
+- code: `core/src/engine/session_open.cpp` · `Session::Impl::compare_device_answer`
 - condition: `if (host.moe.enabled) {`
 - `host` = the configuration the load reopens with where the device does not keep the model
   (`fallback`, else `on_cores`). It streams → a child session opened as that stream
@@ -2069,13 +2070,13 @@ flowchart TD
 
 #### `open.sampler` — The session's sampler
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::build_sampler`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::build_sampler`
 - condition: `if (c.sampling.temp > 0.0f) {`
 - `temp > 0` → top-k, top-p, temperature, then a seeded draw. Otherwise → none, which is argmax.
 
 #### `open.spec` — Speculation and checkpoints
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::init_speculation`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::init_speculation`
 - condition: `if (cfg.spec.uses_driver() && !init_draft_driver(o)) return false;`
 - condition: `const bool recurrent_state = llama_model_is_recurrent(model.get()) || llama_model_is_hybrid(model.get());`
 - MTP → the upstream speculative driver. Any draft → a batch wide enough to verify it.
@@ -2085,7 +2086,7 @@ flowchart TD
 
 #### `open.stream` — Bind the streamer
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (cfg.moe.enabled && (o.stopped() || !im.bind_streaming(o))) return nullptr;`
 - Streaming on → a one-token warm-up decode, during which the hook captures every expert tensor.
   The steps below then run in order.
@@ -2093,7 +2094,7 @@ flowchart TD
 #### `open.stream.bind` — Which layers stream
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::bind_expert_offsets`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::bind_expert_offsets`
 - condition: `if (!L.bound) continue;`
 - condition: `if (L.on_device)`
 - A layer whose experts all sit in a device buffer → not streamed.
@@ -2104,13 +2105,13 @@ flowchart TD
 - parent: `open.stream.bind`
 - when: capturing
 - code: `core/src/moe/router_hook.cpp` · `RouterHook::capture_sources`
-- condition: `const bool servable = !src->buffer || ggml_backend_buffer_is_host(src->buffer);`
+- condition: `const bool servable = !in_device_memory(src);`
 - A host buffer, or none → bound for streaming. A device buffer → the layer is `on_device`.
 
 #### `open.stream.rows` — Tables to gather by row
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::hand_over_dense_weights`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::hand_over_dense_weights`
 - condition: `const std::unordered_set<std::string> row_names =`
 - With row streaming on, the tables the graph only `GET_ROWS` from are handed to the row stream
   (`tok.rows`). Every other host weight is the streamer's dense set (`open.stream.dense`).
@@ -2128,7 +2129,7 @@ flowchart TD
 #### `open.stream.pin-or-discard` — Discardable memory beats locking
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::apply_config`
 - condition: `if (discard_wanted_ && platform_span_ops().supported()) pin_ = false;`
 - `cache_discard` on a platform that can offer spans → the cache is offered to the kernel, not
   locked.
@@ -2137,16 +2138,15 @@ flowchart TD
 - parent: `open.stream`
 - when: streaming
 - code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
-- condition: `if (cfg.cache_auto) {`
-- condition: `if (avail == 0) {`
-- The budget is the available memory, less the dense weights still to be copied and the row
+- condition: `if (cfg.cache_auto) size_auto_budget(cfg);`
+- `size_auto_budget`: the budget is the available memory, less the dense weights still to be copied and the row
   budget. It is clamped between the cache floor and the ceiling (or all the experts).
 - Memory unknown → the floor.
 
 #### `open.stream.cache-mode` — Shared slots (no cache) or an LRU cache
 - parent: `open.stream.cache-auto`
 - when: sized
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::allocate_cache`
 - condition: `if (cache_max_ == 0) {`
 - 0 → one shared slot per projection. Every routed expert is re-read every token.
 - Otherwise → a reserved span per (layer, projection), with each expert tensor's data rebound into
@@ -2155,7 +2155,7 @@ flowchart TD
 #### `open.stream.eviction` — LRU, or decayed frequency
 - parent: `open.stream.cache-mode`
 - when: cache
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::allocate_cache`
 - condition: `if (freq_half_life_ > 0) {`
 - `cache_freq_half_life > 0` → eviction by a frequency that decays per token pass. Otherwise
   → LRU.
@@ -2163,7 +2163,7 @@ flowchart TD
 #### `open.stream.overlap-map` — The overlap ready map
 - parent: `open.stream.cache-mode`
 - when: sized
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::start_workers`
 - condition: `if (overlap_) build_ready_map();`
 
 #### `open.stream.dense` — How the dense weights are held
@@ -2202,7 +2202,7 @@ flowchart TD
 #### `open.stream.release` — Hand the model's mapping back
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::release_mapping`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::release_mapping`
 - condition: `if (!cfg.moe.release_mmap) return;`
 - condition: `if (still_mapped) {`
 - condition: `} else if (!unaccounted.empty() && cfg.spec.is_mtp()) {`
@@ -2212,7 +2212,7 @@ flowchart TD
 #### `open.stream.drop-page-cache` — Hand the page cache back
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::bind_streaming`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::bind_streaming`
 - condition: `if (cfg.moe.dense_weights == DenseWeightsMode::Anonymous || cfg.moe.dense_weights == DenseWeightsMode::Pinned) {`
 - The dense copy is private now, so the read-ahead pages are dropped.
 
@@ -2227,33 +2227,33 @@ flowchart TD
 #### `open.stream.overlap-hook` — Overlap needs the fork's hook
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/engine/session.cpp` · `Session::Impl::bind_streaming`
+- code: `core/src/engine/session_bind.cpp` · `Session::Impl::bind_streaming`
 - condition: `if (cfg.moe.overlap && !source.enable_overlap_hook())`
 - No `ggml_cpu_set_expert_ready_hook` in the CPU backend → the open fails ([seam.md](seam.md)).
 
 #### `open.unstreamed-record` — Record the routing of a resident model
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (records_unstreamed(cfg) && (o.stopped() || !im.arm_unstreamed_record(o))) return nullptr;`
 - Streaming off, `record_unstreamed`, a token budget → a warm-up capture arms the routing record.
 
 #### `open.host-buffer` — Copy the experts into a device's host buffer
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (!cfg.moe.expert_host_buffer.empty() && (o.stopped() || !im.stage_experts_in_host_buffer(o))) return nullptr;`
 - No such device or buffer, or no expert tensor → kept on the mapping.
 
 #### `open.host-buffer.room` — The copy must fit
 - parent: `open.host-buffer`
 - when: a device buffer
-- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (room > 0 && (uint64_t) total > room) {`
 - Larger than the memory available (or the cgroup's) → kept on the mapping.
 
 #### `open.host-buffer.commit` — The copy must leave the commit limit room
 - parent: `open.host-buffer.room`
 - when: a commit limit
-- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (const uint64_t commit_left = pio::mem_commit_left_bytes()) {`
 - condition: `if (need > commit_left) {`
 - Where the system refuses what it cannot commit, the copy, the device cache's share the limit pays
@@ -2263,7 +2263,7 @@ flowchart TD
 #### `open.host-buffer.register` — Register our own copy, or let the backend allocate
 - parent: `open.host-buffer.room`
 - when: fits
-- code: `core/src/engine/session.cpp` · `Session::Impl::stage_experts_in_host_buffer`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::stage_experts_in_host_buffer`
 - condition: `if (fits && do_register && do_unregister && pins()) {`
 - condition: `if (!buf) {`
 - The backend registers and pins host memory → copy into our pages and register them.
@@ -2271,14 +2271,14 @@ flowchart TD
 
 #### `open.device-cache` — llama.cpp's MoE cache on the device
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::arm_device_cache`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::arm_device_cache`
 - condition: `if (cfg.moe.overlap)`
 - `device_cache_mb > 0` → the contexts are made again with the cache (`open.ctx.cache-shrink`).
 - It fails the open with overlap, with a prefill device, or with no device layers.
 
 #### `open.prefill.open` — Open the prefill device
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::open_prefill_device`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::open_prefill_device`
 - condition: `if (!cfg.prefill.best_effort) return o.fail(perr);`
 - It fails to open:
   - best-effort (the plan's) → handed back; prompts run on the CPU;
@@ -2303,7 +2303,7 @@ flowchart TD
 #### `open.prefill.confirm` — Check the prefill device's answers
 - parent: `open.prefill.open`
 - when: opened
-- code: `core/src/engine/session.cpp` · `Session::Impl::confirm_prefill_device`
+- code: `core/src/engine/session_device.cpp` · `Session::Impl::confirm_prefill_device`
 - condition: `if (!unchecked.empty()) {`
 - condition: `if (!why.empty()) {`
 - It runs when `prefill.verify` is set.
@@ -2314,7 +2314,7 @@ flowchart TD
 
 #### `open.prefill-record` — What came of the prefill device, for this model's record
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (!cfg.prefill.device.empty())`
 - The record holds one of three words:
   - `+1` → kept;
@@ -2323,13 +2323,13 @@ flowchart TD
 
 #### `open.cache-fit` — The cache is fitted to what is free once open
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::fit_cache_to_free`
+- code: `core/src/engine/session_open.cpp` · `Session::Impl::fit_cache_to_free`
 - condition: `if (!moe.enabled || !moe.cache_brake || source.cache_budget() == 0) return;`
 - Whether or not the kernel may drop the cache's entries, the budget becomes what the cache holds plus what is free less the plan's minimum margin, never under the floor (`CacheBrake::fitted`), before the first prompt fills it (#817).
 
 #### `open.trials` — Which knobs this load times
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::arm_trials`
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::arm_trials`
 - condition: `if (!t.enabled()) return;`
 - The stages run in order, each when armed:
   1. threads (the incumbent and the candidates);
@@ -2365,62 +2365,62 @@ flowchart TD
 
 #### `open.entry.stopped` — A cancelled primary never becomes a fallback verdict
 - parent: `open.entry`
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 - Stop before examining the answer check or deciding whether to reopen.
 
 #### `open.unopened.stopped` — A cancelled explicit fallback has no device-failure record
 - parent: `open.unopened`
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 - Preserve the stop reason; never mark the primary device unviable for this cancelled open.
 
 #### `open.reopen.stopped` — A cancelled answer-check fallback has no verdict
 - parent: `open.reopen`
-- code: `core/src/engine/session.cpp` · `Session::open`
+- code: `core/src/engine/session_open.cpp` · `Session::open`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 - Preserve the stop reason and skip the check's verdict/rate records.
 
 #### `open.placed.admit` — A stopped placement starts no native opening
 - parent: `open.stopped`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (opening_stopped(cfg, error)) return nullptr;`
 
 #### `open.load.admit` — Check before loading the model or the answer-check reference
 - parent: `open.stopped`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (o.stopped()) return false;`
 
 #### `open.load.stop` — The public progress callback aborts weight loading
 - parent: `open.stopped`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (p->stop && p->stop->load(std::memory_order_relaxed)) return false;`
 - The callback (the one that also logs the weights' copy) returns false after the flag is raised.
   The main model, answer-check reference and a separate draft file or MTP head use the same flag; llama.cpp owns cleanup of an aborted weight load.
 
 #### `open.load.failed` — A stopped weight load is not a file error
 - parent: `open.load.stop`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!m) {`
 - condition: `if (o.stopped()) return false;`
 - Cancellation keeps the stop reason; an ordinary failure keeps the model-load error.
 
 #### `open.load.completed` — Free weights that arrive after the stop
 - parent: `open.load.stop`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (o.stopped()) {`
 - Free the successfully returned model before handing it to the session or reference caller.
 
 #### `open.load.mtp-head.failed` — A cancelled MTP-head load keeps the stop reason
 - parent: `open.load.mtp-head`
-- code: `core/src/engine/session.cpp` · `Session::Impl::load_model`
+- code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!h) {`
 - condition: `if (o.stopped()) return false;`
 - The head borrows the main model's progress callback; a late success is owned and then discarded.
 
 #### `open.steps` — Check between the initial opening stages
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (o.stopped() || !im.load_model(o)) return nullptr;`
 - condition: `if (o.stopped() || !im.read_model(o)) return nullptr;`
 - condition: `if (o.stopped() || !im.build_hook(o)) return nullptr;`
@@ -2430,27 +2430,27 @@ flowchart TD
 
 #### `open.steps.spec` — Do not initialize speculation after cancellation
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (o.stopped() || !im.init_speculation(o)) return nullptr;`
 
 #### `open.steps.device-cache` — The device-cache stage also checks stop
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (cfg.moe.device_cache_mb > 0 && (o.stopped() || !im.arm_device_cache(o))) return nullptr;`
 
 #### `open.steps.prefill` — Check before opening the prefill device
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (im.prefill && (o.stopped() || !im.open_prefill_device(o))) return nullptr;`
 
 #### `open.steps.prefill-check` — Check before confirming the prefill device
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (im.prefill && cfg.prefill.verify && (o.stopped() || !im.confirm_prefill_device(o))) return nullptr;`
 
 #### `open.steps.ready` — Check before describing the completed placement
 - parent: `open.steps`
-- code: `core/src/engine/session.cpp` · `Session::open_placed`
+- code: `core/src/engine/session_open.cpp` · `Session::open_placed`
 - condition: `if (o.stopped()) return nullptr;`
 - The outer attempt checks once more before returning the session to its caller.
 
@@ -2557,7 +2557,7 @@ flowchart TD
 
 #### `req.new-chat` — A new chat forgets the conversation
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::begin_generate`
+- code: `core/src/engine/session_turn.cpp` · `Session::Impl::begin_generate`
 - condition: `if (req.clear_kv) {`
 - yes → the KV cells are cleared (not the data), along with the draft context, the history, the
   checkpoints and the sampler.
@@ -2565,7 +2565,7 @@ flowchart TD
 
 #### `req.render` — Messages or a raw prompt
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::render_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::render_prompt`
 - condition: `if (!chat_on) {`
 - No chat template, or a raw request (`req.raw`, a text completion, which needs `clear_kv` and takes
   no messages, tools, schema or grammar) → the prompt as given.
@@ -2595,7 +2595,7 @@ flowchart TD
 #### `req.render.grammar` — The request's grammar, or the template's tool grammar
 - parent: `req.render`
 - when: chat
-- code: `core/src/engine/session.cpp` · `Turn::render_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::render_prompt`
 - condition: `if (!req.grammar.empty()) {`
 - condition: `if (!prefilled_answer || constrained()) {`
 - A request GBNF replaces the template's grammar (not lazy).
@@ -2615,7 +2615,7 @@ flowchart TD
 
 #### `req.tokenize` — Text or images
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::tokenize_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::tokenize_prompt`
 - condition: `if (!images.empty()) {`
 - Images → `MediaInput::tokenize`.
 - A non-causal image wider than the graph → refused (`width_refusal`).
@@ -2623,14 +2623,14 @@ flowchart TD
 #### `req.budget` — The answer budget
 - parent: `req.tokenize`
 - when: tokenized
-- code: `core/src/engine/session.cpp` · `Turn::tokenize_prompt`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::tokenize_prompt`
 - condition: `n_predict = req.n_predict > 0 ? std::min(req.n_predict, ctx_room) : ctx_room;`
 - No room left (8 tokens are kept for the turn's end) → ContextFull.
 - Otherwise → the request's budget, capped at the room, or the whole room.
 
 #### `req.reuse` — Reuse the KV prefix this conversation already holds
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::reuse_kv_prefix`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::reuse_kv_prefix`
 - condition: `if (!chat_on || im.kv.empty()) return;`
 - Raw prompts, or an empty KV → prefill everything.
 - Otherwise → the common prefix is kept, but at least one token is always prefilled. An image must
@@ -2639,7 +2639,7 @@ flowchart TD
 #### `req.reuse.cut` — Cut the KV, or restore a checkpoint
 - parent: `req.reuse`
 - when: prefix shorter than the KV
-- code: `core/src/engine/session.cpp` · `Session::Impl::keep_kv_prefix`
+- code: `core/src/engine/session_impl.h` · `Session::Impl::keep_kv_prefix`
 - condition: `if (!checkpoints.memory_covers(checkpoint_contexts(), (int64_t) n) ||`
 - A cut inside an image moves to the image's start.
 - The memory covers the cut (no SWA hole), and llama.cpp removes the tail → kept to the cut.
@@ -2656,13 +2656,13 @@ flowchart TD
 
 #### `req.media-spec-off` — An image in the conversation turns speculation off
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (im.media_in_conversation && (spec_on || driver_on)) {`
 - Speculation stays off until the next new chat.
 
 #### `req.prefill.chunk` — The prefill's pieces
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `int chunk = span ? (int) span->n_tokens : std::min(pf_step, run_end - i);`
 - An image → its whole span.
 - Text → up to `pf_step`, which is the device's piece with a prefill device, else `n_batch`. Text
@@ -2671,7 +2671,7 @@ flowchart TD
 #### `req.checkpoint.create` — Where a checkpoint is taken
 - parent: `req.prefill.chunk`
 - when: each piece
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (chat_on && i > (int) n_common && im.checkpoints.wanted_at(stops, i, chunk))`
 - At user turn starts, and near the prompt's end (`k_checkpoint_tail_tokens + n_ubatch`, and 4),
   each spaced at least `checkpoint_min_step` apart. Then one at the end of an image, and one at
@@ -2681,7 +2681,7 @@ flowchart TD
 #### `req.prefill.place` — This piece on the prefill device?
 - parent: `req.prefill.chunk`
 - when: each piece
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `const bool on_dev = im.place_prefill(chunk >= im.cfg.prefill.min_tokens);`
 - At least `prefill.min_tokens` wide → on the device. The arena takes its slots (lending the host
   cache with on-demand slots), and the hook switches to `tok.arena`.
@@ -2691,7 +2691,7 @@ flowchart TD
 #### `req.prefill.batch` — How a piece is decoded
 - parent: `req.prefill.chunk`
 - when: each piece
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (span) {`
 - An image → `MediaInput::decode_media` (non-causal attention where the model asks for it).
 - MTP → its batch, so the head sees it.
@@ -2701,7 +2701,7 @@ flowchart TD
 #### `req.prefill.fail` — A prefill decode failed
 - parent: `req.prefill.chunk`
 - when: decode failed
-- code: `core/src/engine/session.cpp` · `Turn::prefill`
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
 - condition: `if (im.cancelled()) {`
 - condition: `if (im.source.fatal())`
 - Cancelled → the turn rolls back, and the answer is a cancel.
@@ -2710,13 +2710,13 @@ flowchart TD
 
 #### `req.trial.resume` — Resume this load's trial before decoding
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::resume_trial`
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::resume_trial`
 - condition: `if (trials.stage == stage_done && !costing) return;`
 - A trial in progress → its current arm is applied: a thread count, or overlap on/off.
 
 #### `req.sampler` — The request's sampling, or the session's
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::arm_sampler`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::arm_sampler`
 - condition: `if (!req.sampling && !d.penalized()) return true;`
 - No override and no session penalty → the session's chain (`open.sampler`).
 - Otherwise → a chain of its own, the request's values over the session's. A session penalty
@@ -2726,7 +2726,7 @@ flowchart TD
 
 #### `req.reasoning-budget` — A reasoning span past its budget: its close is forced
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::sample`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::sample`
 - condition: `if (reasoning_budget.active()) {`
 - Armed when the request's `reasoning_budget` is 0 or more and the template declares a reasoning
   span (`thinking_start_tag`, `thinking_end_tags`). A generation prompt that opens the span and does
@@ -2736,7 +2736,7 @@ flowchart TD
 
 #### `req.grammar` — A token the grammar refuses
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::sample`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::sample`
 - condition: `if (!grammar.allows(t)) {`
 - The vocabulary is masked, and the token re-drawn from what is allowed. With nothing allowed:
   - constrained → InvalidOutput;
@@ -2744,13 +2744,13 @@ flowchart TD
 
 #### `req.decode.eog` — End of generation
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (llama_vocab_is_eog(im.vocab, tok)) break;`
 - The EOG token is never decoded or emitted.
 
 #### `req.draft` — Draft tokens to verify
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::draft`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::draft`
 - condition: `if (!spec_on || room <= 0) return true;`
 - condition: `if (driver_on) {`
 - A head or a drafter → the upstream driver's draft, capped at the room.
@@ -2766,7 +2766,7 @@ flowchart TD
 
 #### `req.verify` — One decode: the token, or the token and its drafts
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::verify_decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::verify_decode`
 - condition: `s.wide = spec_on && s.n_draft > 0;`
 - With drafts → one wide batch with every row's logits. Otherwise → one token.
 - A decode never goes to the prefill device.
@@ -2774,7 +2774,7 @@ flowchart TD
 #### `req.decode.fail` — A decode failed
 - parent: `req.verify`
 - when: failed
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (verify_decode(s) != 0) {`
 - Cancelled → the loop ends, and `finish` rolls back.
 - The stream failed → an I/O error. Otherwise → a decode error.
@@ -2782,7 +2782,7 @@ flowchart TD
 #### `req.accept` — Accept drafts while they match
 - parent: `req.verify`
 - when: decoded
-- code: `core/src/engine/session.cpp` · `Turn::accept`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::accept`
 - condition: `if (want != im.draft_buf[i]) break;`
 - Greedy (no chain) → each draft is accepted while it is the target's argmax and the grammar allows
   it.
@@ -2795,14 +2795,14 @@ flowchart TD
 #### `req.stop-text` — A stop string in the answer
 - parent: `req.accept`
 - when: emitting
-- code: `core/src/engine/session.cpp` · `Turn::emit`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::emit`
 - condition: `if (!req.stop_text.empty()) {`
 - A stop is searched only once the answer has started (after any reasoning). When found → the
   answer is cut there and the turn ends. A tail that could still begin a stop is held back.
 
 #### `req.brake` — A token stalled on a lost cache: brake the cache budget
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::brake_cache`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::brake_cache`
 - condition: `if (!im.brake.stalled(last_compute_s)) return;`
 - A stall is twice the median of the recent tokens. When one happens and the kernel took cache
   pages back, the budget halves, down to the floor (`tok.budget`).
@@ -2810,7 +2810,7 @@ flowchart TD
 
 #### `req.trial` — Feed the trial, or the cost probe
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (im.trials.stage != im.stage_done)`
 - A trial running → `req.trial.window`. Otherwise → the cost probe records the plain decode cost
   for the next plan (`plan.decode-cost`).
@@ -2829,27 +2829,27 @@ flowchart TD
 #### `req.trial.overlap-flip` — Overlap can be switched only where the hook exists
 - parent: `req.trial`
 - when: overlap stage
-- code: `core/src/engine/session.cpp` · `Session::Impl::apply_trial_arm`
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::apply_trial_arm`
 - condition: `if (source.overlap() == on || source.set_overlap(on)) return true;`
 - The switch fails → the configured setting stays, and the stage is abandoned.
 
 #### `req.end-check` — Stop the loop
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::decode`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
 - condition: `if (s.eog_hit || stop_hit || (constrained() && n_gen >= n_predict)) break;`
 - Under a grammar, a cancel is checked here too. Unconstrained, a cancel arrives through the abort
   callback (`req.abort`).
 
 #### `req.parse` — Parse the answer
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::parse_result`
+- code: `core/src/engine/session_turn.cpp` · `Turn::parse_result`
 - condition: `if (structured() && complete) {`
 - Structured and complete → it must parse and validate against the schema, else InvalidOutput.
 - An unstructured parse that finds nothing → the raw text.
 
 #### `req.trim` — Trim the KV past what was emitted
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::trim_speculative_kv`
+- code: `core/src/engine/turn_decode.cpp` · `Turn::trim_speculative_kv`
 - condition: `if (!spec_on) return;`
 - With speculation, rejected drafts may sit in the KV past the answer. They are cut:
   - with chat → to the kept prefix;
@@ -2857,7 +2857,7 @@ flowchart TD
 
 #### `req.backend-failed` — A compute backend throws in the middle of a turn
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::generate`
+- code: `core/src/engine/session_turn.cpp` · `Session::generate`
 - condition: `} catch (const std::exception & e) {`
 - condition: `if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {`
 - A backend that loses its device throws from inside `llama_decode` (ggml's Vulkan backend does on a
@@ -2871,14 +2871,14 @@ flowchart TD
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —
-- code: `core/src/engine/session.cpp` · `Turn::finish`
+- code: `core/src/engine/session_turn.cpp` · `Turn::finish`
 - condition: `if (res.cancelled) {`
 - Cancelled → rolled back to before the turn.
 - Chat → the assistant's message joins the history.
 
 #### `req.abort` — Abort a graph
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::Impl::install_abort_callback`
+- code: `core/src/engine/session_contexts.cpp` · `Session::Impl::install_abort_callback`
 - condition: `if (p->cancelled()) {`
 - A cancel (or the caller's stop) aborts the running graph. So does a fatal stream error:
   - an I/O error;
@@ -2887,7 +2887,7 @@ flowchart TD
 
 #### `req.ppl` — Perplexity: stepped, or in pieces
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::perplexity`
+- code: `core/src/engine/session_eval.cpp` · `Session::perplexity`
 - condition: `if (req.step) {`
 - Stepped → one token per decode, as a decode would.
 - Otherwise → prefill pieces, each placed on the prefill device when wide enough.
@@ -2895,7 +2895,7 @@ flowchart TD
 
 #### `req.decide.prefix-cache` — `decide()`: keep the shared prefix's state
 - parent: —
-- code: `core/src/engine/session.cpp` · `Session::decide`
+- code: `core/src/engine/session_eval.cpp` · `Session::decide`
 - condition: `if (!im.decide_cache_chosen) {`
 - Chosen once per session. With a prefill device → off. Otherwise → `decide.prefix_cache` (auto is
   on).
@@ -3005,7 +3005,7 @@ flowchart TD
 #### `tok.drop.close` — The previous layer's drop never saw its last weight node: load it now
 - parent: `tok.topk`
 - when: streaming
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::close_drop_layer`
+- code: `core/src/moe/router_drop.cpp` · `RouterHook::close_drop_layer`
 - condition: `if (D.deferred && source_) {`
 - A layer deferred for dropping whose terminal node never came → loaded undropped, and its
   terminal is forgotten.
@@ -3041,7 +3041,7 @@ flowchart TD
 #### `tok.route-ahead.watchdog` — Route-ahead disarms itself when it drifts
 - parent: `tok.route-ahead`
 - when: submitting
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::route_ahead_submit`
+- code: `core/src/moe/router_route_ahead.cpp` · `RouterHook::route_ahead_submit`
 - condition: `if (wd_slots_ >= wd_min_slots && (double) wd_hits_ < wd_min_frac * (double) wd_slots_) {`
 - Every 512 routings, the prediction is checked against the router. Under 98% agreement over 2048
   slots → route-ahead is off for the session.
@@ -3049,7 +3049,7 @@ flowchart TD
 #### `tok.predict-prefetch` — Predict layer il+2 and prefetch it
 - parent: `tok.topk`
 - when: streaming
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::predict_at_topk`
+- code: `core/src/moe/router_predict.cpp` · `RouterHook::predict_at_topk`
 - condition: `if (!predict_prefetch_ || wd_tripped_ || batch_phase_ != 1 || !source_) return;`
 - It runs on decode, with its own watchdog. The prediction's resident experts are retained after
   the load, and the rest are prefetched.
@@ -3066,7 +3066,7 @@ flowchart TD
 #### `tok.drop.apply` — Drop a slot: not the best, not resident, light
 - parent: `tok.drop.defer`
 - when: deferred
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::apply_drop`
+- code: `core/src/moe/router_drop.cpp` · `RouterHook::apply_drop`
 - condition: `const bool drop = k != best && drop_res_[idx] == route_miss && drop_w_[idx] < thr;`
 - A slot is dropped when it is not the token's heaviest, would be a miss, and weighs under
   `drop_cold_frac / k`. Its weight goes to 0 and its id to the best one. The survivors are
@@ -3082,7 +3082,7 @@ flowchart TD
 
 #### `tok.load` — Load a layer's routed experts
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `if (!active_ || il < 0 || il >= n_layer_ || !layers_[il].bound || !ids || n_ids <= 0) return false;`
 - An unbound layer (experts on a device) → nothing; it stays as mapped.
 - Overlap → `tok.load.async`. Otherwise the read is synchronous, here.
@@ -3090,7 +3090,7 @@ flowchart TD
 #### `tok.load.cold` — A wide prefill batch is admitted cold
 - parent: `tok.load`
 - when: each load
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `cold_batch_ = prefill_cold_ && cache_max_ && top_k_ > 0 && n_ids >= top_k_ * cold_min_tokens_;`
 - A batch of at least 32 tokens' worth of ids → its misses go to the cache's cold end, and its hits
   do not bump frequency. A long prompt then does not flush the decode's working set.
@@ -3098,7 +3098,7 @@ flowchart TD
 #### `tok.load.stage` — No cache: re-read; cache: hit or miss
 - parent: `tok.load`
 - when: each load
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `if (cache_max_ == 0) {`
 - No cache → every routed expert is read into the shared slot.
 - Cache → `tok.cache.touch`. Only the misses are read.
@@ -3106,7 +3106,7 @@ flowchart TD
 #### `tok.cache.touch` — Hit, miss, or a page the kernel took back
 - parent: `tok.load.stage`
 - when: cache
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::touch_entry`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::touch_entry`
 - condition: `const bool lost = cvalid_[id] && !disc_.take_back(id);`
 - condition: `if (cvalid_[id]) {`
 - Resident and intact → a hit, moved to the LRU front.
@@ -3117,7 +3117,7 @@ flowchart TD
 #### `tok.load.read` — Read inline or across lanes
 - parent: `tok.load.stage`
 - when: misses
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `if (io_threads_ <= 1 || njobs <= 1) {`
 - One lane, or one job → read on the eval thread.
 - Otherwise → the batch is published. The eval thread reads as lane 0 next to the workers.
@@ -3125,7 +3125,7 @@ flowchart TD
 #### `tok.load.async` — Overlap: queue the reads, let the matmul wait per expert
 - parent: `tok.load`
 - when: overlap
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer_async`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer_async`
 - condition: `const bool two_wave = two_wave_ && !load_all_ && p0 >= 0;`
 - The reads are queued per projection, with hits marked ready. Two-wave reads the first projection
   first. The fork's expert-ready hook ([seam.md](seam.md)) makes each expert's matmul wait for its
@@ -3134,7 +3134,7 @@ flowchart TD
 #### `tok.evict` — Over budget: evict
 - parent: `tok.load`
 - when: after the reads
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::evict_to_budget`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::evict_to_budget`
 - condition: `if (freq_half_life_ <= 0) {`
 - LRU → from the tail, never an entry this load staged. A cold batch evicts older entries first.
 - Decayed frequency → the lowest scores.
@@ -3142,7 +3142,7 @@ flowchart TD
 #### `tok.spec.quiesce` — Speculative reads before a load: adopt or cancel
 - parent: `tok.load`
 - when: each load
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::quiesce_spec`
+- code: `core/src/moe/expert_stream_spec.cpp` · `ExpertStreamSource::quiesce_spec`
 - condition: `if (spec_adopt_ && adopt_il >= 0) {`
 - Route-ahead → this layer's queued prefetches are finished and adopted at the front. Other
   layers' prefetches keep running.
@@ -3151,7 +3151,7 @@ flowchart TD
 
 #### `tok.prefetch` — Queue a prefetch
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::prefetch`
+- code: `core/src/moe/expert_stream_spec.cpp` · `ExpertStreamSource::prefetch`
 - condition: `if (cvalid_[id] || spec_remaining_[id] != 0) continue;`
 - Only experts neither resident nor queued. The worker lanes read them after the real batch, and
   stop quietly when a commit fails. With one lane, no worker exists: they wait for the next
@@ -3159,7 +3159,7 @@ flowchart TD
 
 #### `tok.pin` — Lock the cache's pages while the lock fits
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::pin_pages`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::pin_pages`
 - condition: `if (!pin_ || cache_max_ == 0) return;`
 - A lock refused at the first slice, or under the one-cycle floor → locking stops.
 - Past the lock's room → locking stops unless `cache_pin_fit`. With it, the cache shrinks to what is
@@ -3167,7 +3167,7 @@ flowchart TD
 
 #### `tok.budget` — Move the cache budget between tokens
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::brake_cache_budget`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::brake_cache_budget`
 - condition: `if (!disc_.enabled()) return set_cache_budget(bytes);`
 - The brake (`req.brake`) and the prefill device's loan move the budget. A shrink quiesces and
   evicts. With discardable memory, the budget follows what the kernel dropped and grows back when

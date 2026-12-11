@@ -13,12 +13,12 @@ namespace bmoe::server {
 
 // Attempts at one file before the download ends in `error` and waits for the user. Every attempt
 // resumes from the `.part`, so a retry costs a reconnect, never the bytes already received.
-inline constexpr int kDownloadMaxAttempts = 6;
+inline constexpr int k_download_max_attempts = 6;
 // The wait after the first failed attempt; each later one doubles it, up to the cap. A Wi-Fi drop
 // usually heals within seconds, and a minute is long enough to outlast a router's restart without
 // leaving the user looking at a stalled bar.
-inline constexpr std::chrono::seconds kDownloadRetryFirstDelay{2};
-inline constexpr std::chrono::seconds kDownloadRetryMaxDelay{60};
+inline constexpr std::chrono::seconds k_download_retry_first_delay{2};
+inline constexpr std::chrono::seconds k_download_retry_max_delay{60};
 
 // True for a curl exit status that says the line failed rather than the request: the host could
 // not be resolved or reached, the transfer stalled or was cut short (18), the connection was reset

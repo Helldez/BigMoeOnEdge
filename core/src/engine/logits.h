@@ -17,4 +17,7 @@ struct LogNorm {
 // Requires n >= 1.
 LogNorm log_norm(const float * x, int n);
 
+// The first index of the row's largest value: the greedy choice. Requires n >= 1.
+int argmax(const float * x, int n);
+
 } // namespace bmoe::detail

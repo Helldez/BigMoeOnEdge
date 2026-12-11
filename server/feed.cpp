@@ -134,7 +134,7 @@ bool verify_feed_signature(const std::string & message,
                            const Ed25519PublicKey & key,
                            std::string & err) {
     std::string raw;
-    if (signature.size() > kFeedSignatureMaxBytes || !base64_decode(signature, raw) || raw.size() != 64) {
+    if (signature.size() > k_feed_signature_max_bytes || !base64_decode(signature, raw) || raw.size() != 64) {
         err = "the feed's signature is not a base64 Ed25519 signature";
         return false;
     }
@@ -148,7 +148,7 @@ bool verify_feed_signature(const std::string & message,
 
 bool parse_feed(const std::string & text, Feed & feed, std::string & err) {
     feed = Feed{};
-    if (text.size() > kFeedMaxBytes) {
+    if (text.size() > k_feed_max_bytes) {
         err = "the feed is larger than a feed can be";
         return false;
     }

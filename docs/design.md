@@ -102,6 +102,9 @@ Three families, all SIL OFL 1.1 and bundled with their licences (`design/fonts/`
 Sizes on a 16 px base: 32 to 40 (a screen's question or its one figure), 24 (page title), 18
 (section), 16 (body), 13 (help, captions, small buttons, table heads). Line height 1.5 for
 reading, 1.1 to 1.25 for titles.
+The steps are tokens in `ui/src/app.css` (`--fs-2xs` 11 px, `--fs-xs` 12, `--fs-sm` 13, `--fs-md`
+14, `--fs-body` 15, `--fs-base` 16, `--fs-lg` 17, `--fs-xl` 18, `--fs-2xl` 24, `--fs-3xl` 28): a
+component names one, and a size off the scale is a deliberate one-off (a title, the readout).
 **Tabular digits** for every figure the engine reports, so a value that changes does not shift the
 words around it. The person can set the text size (Settings, Appearance: 90 to 125%); every size
 is relative to it.

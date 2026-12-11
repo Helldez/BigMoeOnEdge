@@ -254,7 +254,7 @@ int main() {
     // Partial parse (the streaming path): mid-reasoning, before "</think>", the answer is not yet
     // available and no reasoning must leak into the shown content — but the reasoning span itself
     // MUST be exposed so a UI can stream it into a thinking block instead of sitting blank while
-    // the model reasons (issue #70). That is what session.cpp's shown_view surfaces per token.
+    // the model reasons (issue #70). That is what the turn's shown_view (turn_prompt.cpp) surfaces per token.
     bool partial_threw = false;
     common_chat_msg partial;
     try {

@@ -17,6 +17,9 @@
   import { preview } from '../stores/preview.svelte';
   import { t, tp } from '../lib/text';
   import { server } from '../stores/server.svelte';
+  import { CODE_CONTEXT_FULL, CODE_NO_MODEL, errorKey } from '../lib/api';
+  import { href } from '../lib/route';
+  import { decisions } from '../stores/decisions.svelte';
 
   let log: HTMLElement | undefined = $state();
   let showSystem = $state(false);
@@ -46,6 +49,11 @@
     const p = server.plan;
     return !ws && agent.route === 'local' && server.ready && p?.available && !p.error && p.host ? p : null;
   });
+  // A refusal the UI has words for says them; any other shows the server's message.
+  let actionText = $derived.by(() => {
+    const key = errorKey(agent.actionCode);
+    return key ? t(key) : agent.actionError;
+  });
   let title = $derived(agent.current?.title || (agent.currentId ? t('conversation.untitled') : t('conversation.new')));
 
   // Keep the newest words in view while they stream, unless the person scrolled up to read.
@@ -56,7 +64,7 @@
   }
   $effect.pre(() => {
     void agent.items;
-    void agent.decisions.length;
+    void decisions.list.length;
     if (!log || !pinned) return;
     queueMicrotask(() => log && (log.scrollTop = log.scrollHeight));
   });
@@ -64,14 +72,6 @@
     void agent.currentId;
     pinned = true;
   });
-
-  const errorKey: Record<string, string> = {
-    busy: 'error.busy',
-    no_model: 'error.noModel',
-    local_only: 'error.localOnly',
-    context_full: 'error.contextFull',
-    not_a_folder: 'error.notAFolder',
-  };
 </script>
 
 <SystemPrompt bind:open={showSystem} />
@@ -107,7 +107,7 @@
           <span class="skeleton user-skel"></span>
           <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span>
         </div>
-      {:else if agent.items.length === 0 && agent.decisions.length === 0}
+      {:else if agent.items.length === 0 && decisions.list.length === 0}
         <div class="welcome" class:machine={!!machinePlan}>
           {#if machinePlan}
             <MachineStrip plan={machinePlan} />
@@ -140,7 +140,7 @@
 
       {#if waiting}<Waiting />{/if}
 
-      {#each agent.decisions as d (d.id)}
+      {#each decisions.list as d (d.id)}
         <section class="decision card" aria-label={t('choose.result')}>
           <p class="q"><strong>{d.question}</strong></p>
           {#if d.pending}
@@ -160,7 +160,7 @@
             </ul>
             {#if d.metrics}<p class="muted small figure">{d.metrics}</p>{/if}
           {/if}
-          <button type="button" class="ghost small" onclick={() => agent.dismissDecision(d.id)}>{t('action.dismiss')}</button>
+          <button type="button" class="ghost small" onclick={() => decisions.dismiss(d.id)}>{t('action.dismiss')}</button>
         </section>
       {/each}
     </div>
@@ -170,11 +170,11 @@
     <div class="column">
       {#if agent.actionError}
         <div class="banner error" role="alert">
-          <span class="grow">{errorKey[agent.actionCode] ? t(errorKey[agent.actionCode]) : agent.actionError}</span>
-          {#if agent.actionCode === 'no_model'}
-            <a class="button small" href="#/models">{t('nav.models')}</a>
-          {:else if agent.actionCode === 'context_full'}
-            <a class="button small" href="#/chat" onclick={() => agent.newConversation()}>{t('conversation.new')}</a>
+          <span class="grow">{actionText}</span>
+          {#if agent.actionCode === CODE_NO_MODEL}
+            <a class="button small" href={href('models')}>{t('nav.models')}</a>
+          {:else if agent.actionCode === CODE_CONTEXT_FULL}
+            <a class="button small" href={href('chat')} onclick={() => agent.newConversation()}>{t('conversation.new')}</a>
             {#if ctx}<a class="button small" href={ctx.href}>{t('context.raise', { label: ctx.label })}</a>{/if}
           {/if}
           <button type="button" class="ghost small" onclick={() => agent.clearError()}>{t('action.dismiss')}</button>
@@ -201,7 +201,7 @@
   }
   .head h1 {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;

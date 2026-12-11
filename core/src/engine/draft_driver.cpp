@@ -59,7 +59,9 @@ draft_context_params(const DraftKind & kind, const SpecConfig & spec, const llam
     }
     // Compute buffers are reserved for the WIDEST ubatch, and left at the target's width the draft
     // context reserves gigabytes for a graph it never runs: the widest thing it ever computes is a
-    // prefill chunk, and at decode time it is 1 + draft_max positions. On this engine every MiB
+    // prefill chunk, and at decode time it is 1 + draft_max positions (its catch-up asks for no logits
+    // at all). The dominant term is the output buffer, which scales with ubatch x vocabulary, so the
+    // width matters most on a large-vocabulary model. On this engine every MiB
     // reserved is a MiB the expert cache does not get, and the cache is what decides whether the
     // widened verify read set is a hit or a flash read - so an oversized draft context does not
     // merely waste memory, it eats the feature's own prize. Measured on the desktop host with the

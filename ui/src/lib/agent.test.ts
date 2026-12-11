@@ -3,7 +3,7 @@ import { isAgentCapabilities, isPrefillEvent, prefillShare } from './agent';
 
 describe('isAgentCapabilities', () => {
   it('takes what GET /api/agent answers', () => {
-    expect(isAgentCapabilities({ tools: false, commands: false, agents: [] })).toBe(true);
+    expect(isAgentCapabilities({ tools: false, commands: false, agents: [], image_limits: { max_images: 8, max_bytes: 1 << 24 } })).toBe(true);
     expect(
       isAgentCapabilities({
         tools: true,
@@ -12,6 +12,7 @@ describe('isAgentCapabilities', () => {
           { id: 'builtin', name: 'Built-in', available: true },
           { id: 'opencode', name: 'OpenCode', available: false, missing: ['opencode'] },
         ],
+        image_limits: { max_images: 0, max_bytes: 0 },
       }),
     ).toBe(true);
   });
@@ -19,6 +20,7 @@ describe('isAgentCapabilities', () => {
   it('refuses a shape the composer cannot use', () => {
     expect(isAgentCapabilities({ tools: true, commands: true })).toBe(false);
     expect(isAgentCapabilities({ tools: true, commands: true, agents: [{ id: 'x' }] })).toBe(false);
+    expect(isAgentCapabilities({ tools: true, commands: true, agents: [] })).toBe(false);
     expect(isAgentCapabilities(null)).toBe(false);
   });
 });

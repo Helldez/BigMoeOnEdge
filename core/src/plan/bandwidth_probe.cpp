@@ -34,6 +34,7 @@
 #include "layer_probe.h"
 #include "open_device.h"
 #include "../moe/weight_matmul.h"
+#include "../util/units.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -247,7 +248,7 @@ RunResult run_gemv(ggml_backend_dev_t dev, const Probe & p, int n_threads, bool 
                     // Weight bytes APPLIED per second: every weight is used once per token of the
                     // batch, so at width 1 this is the bandwidth figure and at any other width the
                     // two sides of a ratio are still the same quantity.
-                    r.gibs = (double) ggml_nbytes(w) * (double) p.batch * reps / secs / (1024.0 * 1024.0 * 1024.0);
+                    r.gibs = units::to_gib((double) ggml_nbytes(w) * (double) p.batch * reps / secs);
                     r.out.resize((size_t) (p.rows * p.batch));
                     ggml_backend_tensor_get(y, r.out.data(), 0, r.out.size() * sizeof(float));
                     r.ok = true;

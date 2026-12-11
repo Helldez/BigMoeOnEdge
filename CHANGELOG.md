@@ -6,6 +6,41 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
+  session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
+  "café" or a dash sent by a script (Python escapes them by default) arrived garbled. It reads them
+  with the JSON library the engine already uses; a line that is not a JSON object is skipped.
+- **A drafter is priced on a card that measured only its host-buffer upload** (#883). The speed
+  estimate behind speculation read the card's plain upload rate alone, where the two other copies
+  of the same formula fell back to the host-buffer rate: such a card got no price for drafting.
+  One step cost now backs all three.
+- **A missing flag value no longer ends the process** (#883): the server and the CLI return an
+  error instead. On iOS the server is a thread of the app, which the old exit closed with it.
+- **A `decide` choice longer than eight tokens is scored** (#883), by its first token like every
+  other choice, where a fixed eight-token buffer refused it.
+
+### Changed
+- **The code is split by concern, and what was written several times is written once** (#883).
+  The largest files are now groups of files named for what they hold: the planner (one file per
+  rule family, `planner.cpp` keeps the order they run in), the session (its load, bind, trial and
+  open steps, and a turn as its own unit), the expert streamer, the router hook, the platform
+  layer, the parameter table, `RunConfig` (one header per section under `bmoe/config/`), the
+  server (one file per route group, its flags one table) and the CLI. Shared helpers replace their
+  copies: byte units, elapsed time and medians in the core, one list of the settings that only
+  act on a streamed run (the planner, `validate()` and the server each kept their own, and they
+  had drifted), plain range checks read from the parameter table, one field table for the
+  measured-knobs record, one subprocess runner and one curl download in the server. The web UI
+  drops unused words and code, shares its helpers, a type scale and one spinner, and splits its
+  largest screens into their parts. Plans, wire formats and the gates are unchanged.
+- **The server says the image limits and the model a load would open** (#883): `GET /api/agent`
+  carries `image_limits` (at most 8 images of 16 MiB each, now also enforced on the image size),
+  `GET /api/info` carries `load_model`, and the UI reads them instead of keeping its own copies.
+- **The planner reads how many threads share a core** (#883) from the system (Linux, macOS,
+  Windows) instead of assuming two on a machine with one kind of core; where it cannot be read,
+  the old guess stays.
+- **The disk read rate in the metrics panel is in GB/s**, like everywhere else in the UI.
+
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static
   page in the bench's look, built from the same palettes, faces and drawings as the apps

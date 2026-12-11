@@ -8,6 +8,11 @@
 add_library(bmoe_core STATIC
     src/config.cpp
     src/params.cpp
+    src/params_json.cpp
+    src/params_rows_lossy.cpp
+    src/params_rows_model.cpp
+    src/params_rows_prefill.cpp
+    src/params_rows_streaming.cpp
     src/log.cpp
     src/moe/expert_layout.cpp
     src/moe/tensor_names.cpp
@@ -15,6 +20,23 @@ add_library(bmoe_core STATIC
     src/plan/plan.cpp
     src/plan/allocate.cpp
     src/plan/planner.cpp
+    src/plan/planning.cpp
+    src/plan/cost_model.cpp
+    src/plan/rule_device_tier.cpp
+    src/plan/rule_expert_staging.cpp
+    src/plan/rule_layers_home.cpp
+    src/plan/rule_residency.cpp
+    src/plan/rule_graph_width.cpp
+    src/plan/rule_shared_device.cpp
+    src/plan/rule_devices.cpp
+    src/plan/rule_ledger.cpp
+    src/plan/rule_prefill.cpp
+    src/plan/rule_cache.cpp
+    src/plan/rule_cache_warm.cpp
+    src/plan/rule_io_runtime.cpp
+    src/plan/rule_threads.cpp
+    src/plan/rule_draft_home.cpp
+    src/plan/rule_spec.cpp
     src/plan/backend_choice.cpp
     src/plan/routing.cpp
     src/plan/serving_side.cpp
@@ -43,7 +65,12 @@ target_compile_definitions(bmoe_core PUBLIC BMOE_VERSION="${PROJECT_VERSION}")
 
 if(BMOE_HAVE_LLAMA)
     target_sources(bmoe_core PRIVATE
-        src/io/platform_io.cpp
+        src/io/pio_cgroup.cpp
+        src/io/pio_file.cpp
+        src/io/pio_lock.cpp
+        src/io/pio_memory.cpp
+        src/io/pio_process.cpp
+        src/io/pio_vm.cpp
         src/io/file_reader.cpp
         src/io/mapping_release.cpp
         src/io/parallel_copy.cpp
@@ -64,11 +91,28 @@ if(BMOE_HAVE_LLAMA)
         src/plan/auto_plan.cpp
         src/moe/discardable_entries.cpp
         src/moe/expert_stream_source.cpp
+        src/moe/expert_stream_io.cpp
+        src/moe/expert_stream_spec.cpp
+        src/moe/expert_cache.cpp
         src/moe/gate_gemv.cpp
         src/moe/router_hook.cpp
+        src/moe/router_drop.cpp
+        src/moe/router_predict.cpp
+        src/moe/router_route_ahead.cpp
+        src/moe/router_trace.cpp
         src/moe/decide_probe.cpp
         src/moe/device_arena.cpp
         src/engine/session.cpp
+        src/engine/session_bind.cpp
+        src/engine/session_contexts.cpp
+        src/engine/session_device.cpp
+        src/engine/session_eval.cpp
+        src/engine/session_load.cpp
+        src/engine/session_open.cpp
+        src/engine/session_trials.cpp
+        src/engine/session_turn.cpp
+        src/engine/turn_decode.cpp
+        src/engine/turn_prompt.cpp
         src/engine/context_checkpoints.cpp
         src/engine/draft_driver.cpp
         src/engine/prompt_stream.cpp
@@ -147,12 +191,15 @@ if(BMOE_HAVE_LLAMA)
         # `--dense-weights pinned` (pio::pinned_alloc; Darwin's needs no extra library).
         target_link_libraries(bmoe_core PUBLIC android)
         # The API is 26 and up. A build for an older minimum (Termux's toolchain targets 24, where the
-        # header marks the calls unavailable) binds it weakly, and platform_io.cpp asks the device in
-        # one place before any use. The error turns a call without that check into a build failure
-        # instead of a crash on an older device. At a minimum of 26 or more neither changes anything.
-        set_property(SOURCE src/io/platform_io.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        # header marks the calls unavailable) binds it weakly, and pio_lock.cpp asks the device in one
+        # place before any use. The error turns a call without that check into a build failure instead
+        # of a crash on an older device. At a minimum of 26 or more neither changes anything. Every
+        # platform_io file gets both: they share one header block (pio_internal.h).
+        set(_bmoe_pio_sources src/io/pio_cgroup.cpp src/io/pio_file.cpp src/io/pio_lock.cpp src/io/pio_memory.cpp
+                              src/io/pio_process.cpp src/io/pio_vm.cpp)
+        set_property(SOURCE ${_bmoe_pio_sources} APPEND PROPERTY COMPILE_DEFINITIONS
                      __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__)
-        set_property(SOURCE src/io/platform_io.cpp APPEND PROPERTY COMPILE_OPTIONS -Werror=unguarded-availability)
+        set_property(SOURCE ${_bmoe_pio_sources} APPEND PROPERTY COMPILE_OPTIONS -Werror=unguarded-availability)
     endif()
     if(WIN32)
         # QueryWorkingSetEx, behind the dense residency sensor (pio::vm_resident_sample). Newer SDKs

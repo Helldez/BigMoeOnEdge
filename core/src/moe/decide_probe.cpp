@@ -14,22 +14,26 @@
 
 namespace bmoe {
 
+namespace {
+
+namespace tn = tensor_names;
+
 // A few KiB read once per load or per choice: buffered, one lane, through the engine's own
 // positioned reader, so a 64-bit offset needs no platform branch here.
-static bool read_at(const std::string & path, uint64_t off, void * dst, size_t n) {
+bool read_at(const std::string & path, uint64_t off, void * dst, size_t n) {
     FileReader rd;
     if (!rd.open(path, 1, /*direct=*/false, n)) return false;
     return rd.read(0, dst, off, n) == (long long) n;
 }
 
-namespace tn = tensor_names;
-
 // The layer of a router-weight node, or -1. Any node of the chain counts: the last one a layer
 // offers is what the expert matmul applies (tensor_names.h), and observe() keeps the latest.
-static int weight_layer(const char * name) {
+int weight_layer(const char * name) {
     int il = -1;
     return tn::weight_node(name, il) >= 0 ? il : -1;
 }
+
+} // namespace
 
 DecideProbe::DecideProbe(
     const std::string & model_path, int n_layer, int n_expert, int n_embd, const std::string & out_path)

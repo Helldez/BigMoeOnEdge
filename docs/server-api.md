@@ -322,9 +322,13 @@ key, under the same security statement.
             "ctx_advice": {"recommended": 16384, "short": true, "param": "ctx-size", "refused": false,
                            "warn": false}},
   "generating": false,
-  "load_elapsed_s": 12.4
+  "load_elapsed_s": 12.4,
+  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf"
 }
 ```
+
+`load_model` is the model a load would open now: the configured `model` setting, `""` when none is
+set.
 
 `load_elapsed_s` is present while `state` is `planning` or `loading`: the seconds since that load
 began, planning included. A UI that shows them counts on from the value and the moment it received
@@ -587,8 +591,8 @@ no draft, and arms it only where it decodes faster
 ([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)). Any model llama.cpp's projector library knows, in any quantization of either
 file: nothing here names a family. An image travels inline, as a data URL on every protocol; a URL
 to fetch is refused with `400`, since a server on a network must not be made to fetch what a client
-names. Only a user message carries images, at most 8 of them, and one declaring more than 64
-megapixels is refused with the reason before it is decoded; each is `400`. What an image costs is
+names. Only a user message carries images, at most 8 of them and each at most 16 MiB decoded
+(`GET /api/agent` says so: `image_limits`), and one declaring more than 64 megapixels is refused with the reason before it is decoded; each is `400`. What an image costs is
 its tokens, each prefilled like a prompt token: a fixed-size projector takes the same few hundred
 from any image, one whose count follows the image's size takes thousands from a photo at its own
 cap, and the `image-max-tokens` parameter lowers that cap (the projector sizes the image down to
@@ -989,11 +993,13 @@ names another folder). The client catalog is `clients.json` beside the model cat
 servers the agent may use are `<data>/mcp.json` (`--mcp-servers-config PATH` names another file), in
 the `{"mcpServers": {...}}` format ([agent.md](agent.md#mcp-servers)).
 
-**What it can do.** `GET /api/agent` answers `{tools, commands, agents, mcp}`: whether conversations
+**What it can do.** `GET /api/agent` answers `{tools, commands, agents, mcp, image_limits}`: whether conversations
 here have the agent's tools at all, whether `exec_shell_command` is among them, the agents a
 conversation may use (the built-in one and the other coding agents of the client catalog, each with
 whether its program is installed; [agent.md](agent.md), "Other agents"), and the MCP servers with
-their state and tools (to a client on loopback; `[]` to one on the network). A server started with
+their state and tools (to a client on loopback; `[]` to one on the network). `image_limits` is
+`{max_images, max_bytes}`: how many images one message may carry and how large each may be, decoded.
+A server started with
 `--chat-only` (the phone apps start theirs so) answers `tools: false`: its conversations are plain
 chat, sent to the model with no system prompt and no tools, as before the agent, and adding a
 workspace or a task is `409` with `code: "chat_only"`. A UI reads this and shows only what works.
@@ -1227,7 +1233,7 @@ processor's alone because a device with memory of its own could change it (`scop
 A model with no routed experts (`regime` `not-moe`) has no allocation to price: its token is every
 group's per-token bytes at the host's measured rate on dense weights, the same measured facts.
 `estimate.reading_tok_s` is the reader's pace the server judges by: 8 tokens a second, one constant
-(`kReadingTokS`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
+(`k_reading_tok_s`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
 property of the person reading and not of the hardware or the model. `verdict.runs_here` is true when
 the model can be downloaded and its verdict is that it fits or runs whole from its file;
 `verdict.good_here` when, on top, the estimate is at that pace or faster (false before any
@@ -1237,7 +1243,7 @@ Two rules decide whether a list offers a model here at all (`verdict.offered`, w
 `verdict.offered_why`; `server/model_pick.h`, `offer_here`), and a model not offered neither runs
 nor is good here for the lists, whatever its fit says. The bits a weight it is kept at - a MoE's
 routed experts' (their tensors' bytes over their parameters), a dense model's whole file's - are no
-fewer than 2 (`kMinBitsPerWeight`), wherever the same model is offered at 2 or more: a family's
+fewer than 2 (`k_min_bits_per_weight`), wherever the same model is offered at 2 or more: a family's
 1-bit variants go when the family has 2-bit or wider ones, and a model that exists only below 2 bits,
 made that way, stays. And a dense model is offered only where its whole file fits in what this
 process may hold (`machine.budget_if_loaded`): past that every token would read it whole from
@@ -1334,9 +1340,9 @@ the link's last path segment (percent-escapes decoded), which must be a `.gguf` 
 letters, digits, `.`, `_`, `-`, `+`, not starting with `.` or `-`; the query is kept, the fragment
 dropped. A link to any shard of a split set (`<stem>-00002-of-00003.gguf`) names the whole set: the
 other shards are the same link with the name changed, and a link may name at most 128 of them
-(`kMaxUrlShards` in `server/url_entry.h`: the largest sets published are under 50 shards). Each
+(`k_max_url_shards` in `server/url_entry.h`: the largest sets published are under 50 shards). Each
 file's size comes from a `HEAD` request that follows redirects (on https only), asked shard by
-shard within 120 s in all (`kUrlSizeDeadline`); a host that answers no size leaves it unknown (`0`)
+shard within 120 s in all (`k_url_size_deadline`); a host that answers no size leaves it unknown (`0`)
 and the download runs without a total, and so does a server with no `curl` to ask with (a phone's,
 whose app downloads for itself and counts a file of unknown size whole once it is there). Without
 `curl` nothing checks the link here, so any https gguf link becomes an entry; on a desktop server

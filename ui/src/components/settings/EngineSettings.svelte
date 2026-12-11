@@ -1,8 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
+  import { copier, type CopyState } from '../../lib/clipboard';
   import ConfigField from './ConfigField.svelte';
-  import { api, isStopped } from '../../lib/api';
+  import { api, isStopped, errorText } from '../../lib/api';
   import { commandLine } from '../../lib/format';
   import { advancedCards, onMachine, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
   import { href } from '../../lib/route';
@@ -55,19 +55,11 @@
     });
   });
 
-  let copied = $state<'idle' | 'ok' | 'failed'>('idle');
+  let copied = $state<CopyState>('idle');
   let reloadError = $state('');
   let confirmReset = $state(false);
 
-  async function copy() {
-    try {
-      await copyText(command);
-      copied = 'ok';
-    } catch {
-      copied = 'failed';
-    }
-    setTimeout(() => (copied = copied === 'ok' ? 'idle' : copied), COPIED_FEEDBACK_MS);
-  }
+  const copy = copier((_, state) => (copied = state));
 
   async function reload() {
     reloadError = '';
@@ -75,7 +67,7 @@
     try {
       await api.load();
     } catch (e) {
-      if (!isStopped(e)) reloadError = e instanceof Error ? e.message : String(e);
+      if (!isStopped(e)) reloadError = errorText(e);
     }
   }
 
@@ -99,7 +91,7 @@
       <button type="button" onclick={() => (confirmReset = true)}>{t('settings.reset.all')}</button>
     {/if}
   {/if}
-  <button type="button" onclick={copy} disabled={!config}>{t('settings.copyCommand')}</button>
+  <button type="button" onclick={() => copy(command)} disabled={!config}>{t('settings.copyCommand')}</button>
 </div>
 
 {#if copied === 'ok'}
@@ -231,7 +223,7 @@
   }
   .saving {
     margin-right: auto;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   /* The groups are folds on the ground, one hairline between them, each opening onto its rows: no
      sheet around them, so a row is never a box in a box. */
@@ -268,15 +260,15 @@
   }
   .title {
     flex: 1;
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
     font-weight: 650;
   }
   .advanced > summary .title {
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   .ghelp {
     flex-basis: 100%;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     order: 2;
   }
   /* The title takes the row, the count and the opening chevron (app.css) sit at its end, the help

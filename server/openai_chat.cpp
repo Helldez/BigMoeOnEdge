@@ -1,5 +1,9 @@
 #include "openai_chat.h"
+#include "param_keys.h"
+#include "adapter_util.h"
 #include "image_part.h"
+#include "llama_compat.h"
+#include "text_util.h"
 #include "request_sampling.h"
 
 #include <algorithm>
@@ -130,36 +134,14 @@ bool parse_tools(const json & body, ChatRequest & turn, std::string & err) {
         tool.name = fn["name"].get<std::string>();
         if (fn.contains("description") && fn["description"].is_string())
             tool.description = fn["description"].get<std::string>();
-        tool.parameters = json_text(fn.value("parameters", json()), "{\"type\":\"object\",\"properties\":{}}");
+        tool.parameters = json_text(fn.value("parameters", json()), k_empty_tool_schema);
         turn.tools.push_back(std::move(tool));
     }
     return true;
 }
 
 bool parse_tool_choice(const json & body, ChatRequest & turn, std::string & err) {
-    // Left out, the engine takes what the template supports: agent clients do not send it.
-    if (body.contains("parallel_tool_calls") && body["parallel_tool_calls"].is_boolean())
-        turn.parallel_tool_calls = body["parallel_tool_calls"].get<bool>();
-    if (!body.contains("tool_choice") || body["tool_choice"].is_null()) return true;
-    const json & c = body["tool_choice"];
-    if (c.is_object()) {
-        // A named function. The engine can require a call but not which one, so this is honoured
-        // as "must call" - exact when one tool is offered, which is how clients use it.
-        turn.tool_choice = ToolChoice::Required;
-        return true;
-    }
-    const std::string s = c.is_string() ? c.get<std::string>() : "";
-    if (s == "auto")
-        turn.tool_choice = ToolChoice::Auto;
-    else if (s == "none")
-        turn.tool_choice = ToolChoice::None;
-    else if (s == "required")
-        turn.tool_choice = ToolChoice::Required;
-    else {
-        err = "tool_choice must be \"auto\", \"none\", \"required\" or a function";
-        return false;
-    }
-    return true;
+    return read_openai_tool_choice(body, turn, /*any_object*/ true, err);
 }
 
 bool parse_response_format(const json & body, ChatRequest & turn, std::string & err) {
@@ -238,7 +220,7 @@ bool read_token_budget(
     const unsigned long long n = v.get<unsigned long long>();
     // dt:srv.request.budget
     if (n == 0) return true;
-    const ParamDesc * budget = find_param("n-predict");
+    const ParamDesc * budget = find_param(param_key::n_predict);
     const unsigned long long top = (unsigned long long) (budget && budget->bounded ? budget->max : cfg.n_predict);
     out = (int) std::min(n, top);
     given = true;
@@ -256,7 +238,7 @@ bool read_reasoning_budget(const json & obj, const char * key, int & out, std::s
     // -1 is llama-server's "not given": the configured budget stands.
     if (!v.is_number_unsigned() && v.get<long long>() == RunConfig::reasoning_budget_unlimited) return true;
     const unsigned long long n = v.get<unsigned long long>();
-    const ParamDesc * row = find_param("reasoning-budget");
+    const ParamDesc * row = find_param(param_key::reasoning_budget);
     const unsigned long long top = (unsigned long long) (row && row->bounded ? row->max : RunConfig::tokens_max);
     out = (int) std::min(n, top);
     return true;
@@ -440,6 +422,98 @@ json logprob_entry(const TokenMetrics & m, int top) {
 json usage_chunk_json(const ChatResponseMeta & meta, const RunSummary & s) {
     return {{"id", meta.id},       {"object", "chat.completion.chunk"}, {"created", meta.created},
             {"model", meta.model}, {"choices", json::array()},          {"usage", usage_json(s)}};
+}
+
+OpenAiChatStream::OpenAiChatStream(ChatResponseMeta meta, const OpenAiChatRequest & req)
+    : meta_(std::move(meta)), hold_partial_utf8_(!req.turn.json_schema.empty()), top_logprobs_(req.turn.top_logprobs),
+      include_usage_(req.include_usage), return_progress_(req.return_progress),
+      calls_([id = meta_.id](size_t i) { return tool_call_id(id, i); }) {}
+
+std::string OpenAiChatStream::chunk(const json & delta, const json & finish, const json & extra) const {
+    json c = chunk_json(meta_, delta, finish);
+    if (!extra.is_null()) c["bmoe"] = extra;
+    return sse_data(c);
+}
+
+std::string OpenAiChatStream::streamed(const std::string & text) const {
+    return hold_partial_utf8_ ? text.substr(0, complete_utf8_prefix_size(text)) : text;
+}
+
+bool OpenAiChatStream::delta_or_reset(const std::string & text,
+                                      const std::string & reasoning,
+                                      json & delta,
+                                      json & extra) {
+    bool moved = true;
+    if (starts_with(text, sent_text_) && starts_with(reasoning, sent_reasoning_)) {
+        const std::string dt = text.substr(sent_text_.size());
+        const std::string dr = reasoning.substr(sent_reasoning_.size());
+        moved = !dt.empty() || !dr.empty();
+        if (!dt.empty()) delta["content"] = dt;
+        if (!dr.empty()) delta["reasoning_content"] = dr;
+    } else {
+        delta["content"] = text;
+        delta["reasoning_content"] = reasoning;
+        extra = json{{"reset", true}};
+    }
+    sent_text_ = text;
+    sent_reasoning_ = reasoning;
+    return moved;
+}
+
+std::string OpenAiChatStream::on_token(const TokenMetrics & m) {
+    std::string f;
+    json delta = json::object();
+    json extra = nullptr;
+    if (first_) delta["role"] = "assistant";
+    const bool moved = delta_or_reset(streamed(m.text), streamed(m.reasoning), delta, extra);
+    if (m.has_logprobs) {
+        // A token's logprobs ride on its own chunk, text or none (the parser may hold it).
+        json c = chunk_json(meta_, delta, nullptr);
+        if (!extra.is_null()) c["bmoe"] = extra;
+        c["choices"][0]["logprobs"] = json{{"content", json::array({logprob_entry(m, top_logprobs_)})}};
+        f += sse_data(c);
+    } else if (moved || first_) {
+        f += chunk(delta, nullptr, extra);
+    }
+    first_ = false;
+    const json call_delta = tool_call_events_delta(calls_.update(m.tool_calls));
+    if (!call_delta.is_null()) f += chunk(call_delta, nullptr, nullptr);
+    return f;
+}
+
+std::string OpenAiChatStream::on_progress(const PrefillProgress & p) const {
+    if (!return_progress_) return "";
+    json c = chunk_json(meta_, json{{"role", "assistant"}, {"content", nullptr}}, nullptr);
+    c["prompt_progress"] = prompt_progress_json(p);
+    return sse_data(c);
+}
+
+std::string OpenAiChatStream::finish(RunResult & r, const std::string & finish) {
+    // The per-token text can lag the final answer (the chat parser holds back what it cannot
+    // classify yet), so close the gap before the last chunk: a client must end with exactly the
+    // answer the turn produced.
+    std::string f;
+    json delta = json::object();
+    json extra = nullptr;
+    if (delta_or_reset(streamed(r.generated_text), streamed(r.reasoning_text), delta, extra))
+        f += chunk(delta, nullptr, extra);
+    // What the parsed calls add to the streamed ones, and any call no token showed, whole.
+    if (calls_.opened() == 0) {
+        if (!r.tool_calls.empty()) f += chunk(tool_calls_delta(r.tool_calls), nullptr, nullptr);
+    } else {
+        const json rest = tool_call_events_delta(calls_.finish(r.tool_calls));
+        if (!rest.is_null()) f += chunk(rest, nullptr, nullptr);
+    }
+    json last = chunk_json(meta_, json::object(), finish);
+    last["bmoe"] = json{{"summary", summary_json(r.summary, r.cancelled)}};
+    last["timings"] = timings_json(r.summary);
+    f += sse_data(last);
+    if (include_usage_) f += sse_data(usage_chunk_json(meta_, r.summary));
+    return f + sse_done();
+}
+
+std::string OpenAiChatStream::error(int, const std::string & message, const std::string & code) {
+    return sse_data(json{{"error", {{"message", message}, {"code", code}}}}) + sse_done();
 }
 
 } // namespace bmoe::server

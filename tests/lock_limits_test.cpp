@@ -63,7 +63,7 @@ int test_getrlimit(int resource, struct rlimit * limit) {
 // query failures reach the production adapter without adding a test seam or mutating host limits.
 #define sysctlbyname test_sysctlbyname
 #define getrlimit test_getrlimit
-#include "../core/src/io/platform_io.cpp"
+#include "platform_io_all.inc"
 #undef getrlimit
 #undef sysctlbyname
 #endif

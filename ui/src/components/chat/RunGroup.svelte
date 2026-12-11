@@ -55,7 +55,7 @@
     justify-content: flex-start;
     color: var(--muted);
     font-weight: 500;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     padding-left: var(--s1);
     white-space: normal;
     text-align: left;

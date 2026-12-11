@@ -23,6 +23,17 @@ export function formatNum(n: number | null | undefined, digits = 1): string {
   return n.toFixed(digits);
 }
 
+/** A storage read rate, measured in MiB/s, in the decimal GB/s drives are rated in: the one unit
+ *  every screen shows a read rate in. */
+export function gbPerSec(mibs: number): number {
+  return (mibs * 1024 * 1024) / 1e9;
+}
+
+/** A read rate in MiB/s as text with its unit ("1.2 GB/s"). */
+export function formatRate(mibs: number, digits = 1): string {
+  return `${gbPerSec(mibs).toFixed(digits)} ${t('unit.gbPerSec')}`;
+}
+
 export function formatPct(fraction: number, digits = 0): string {
   return `${(fraction * 100).toFixed(digits)}%`;
 }

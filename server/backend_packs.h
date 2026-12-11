@@ -34,7 +34,7 @@ struct InstalledPack {
     std::string sha256;  // of the archive it was unpacked from
 };
 
-inline constexpr const char * kPackMarker = "pack.json";
+inline constexpr const char * k_pack_marker = "pack.json";
 
 bool read_pack_marker(const std::string & pack_dir, InstalledPack & out);
 bool write_pack_marker(const std::string & pack_dir, const InstalledPack & pack, std::string & err);

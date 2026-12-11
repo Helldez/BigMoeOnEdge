@@ -1,5 +1,6 @@
 #include "url_entry.h"
 
+#include "text_util.h"
 #include "hf_repo.h"
 #include "model_files.h"
 
@@ -53,15 +54,6 @@ bool raw_url_char(char c) {
     for (char bad : std::string("\"<>\\^`{|}"))
         if (c == bad) return false;
     return true;
-}
-
-std::string trim(const std::string & s) {
-    size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b]))
-        ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1]))
-        --e;
-    return s.substr(b, e - b);
 }
 
 } // namespace
@@ -118,9 +110,9 @@ bool parse_model_url(const std::string & text, UrlModel & out, std::string & err
     }
     // A split set is fetched whole: its other shards sit beside the one linked, named as
     // gguf-split names them, so their links are the same link with the name changed.
-    if (sh.count > kMaxUrlShards) {
+    if (sh.count > k_max_url_shards) {
         error = "the link names a split set of " + std::to_string(sh.count) + " shards; at most " +
-                std::to_string(kMaxUrlShards) + " are fetched from a link";
+                std::to_string(k_max_url_shards) + " are fetched from a link";
         return false;
     }
     if (segment != name) {

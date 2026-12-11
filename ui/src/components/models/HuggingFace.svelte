@@ -6,7 +6,7 @@
   verdict's headline and its colour are the server's (`verdict.headline`, `verdict.fit`).
 -->
 <script lang="ts">
-  import { api, ApiError, CODE_NOT_A_REPO } from '../../lib/api';
+  import { api, ApiError, CODE_NOT_A_REPO, errorText } from '../../lib/api';
   import { formatBytes, formatNum } from '../../lib/format';
   import { fitTone } from '../../lib/library';
   import { isoDate, roleLabel, splitByRole } from '../../lib/roles';
@@ -42,7 +42,7 @@
     try {
       await fn();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = '';
     }
@@ -247,7 +247,7 @@
 <style>
   .hf h3 {
     margin: 0 0 var(--s2);
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   .steps {
     list-style: none;
@@ -256,7 +256,7 @@
     gap: 0.25rem;
     padding: 0;
     margin: 0 0 0.5rem;
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   /* Where the search is: plain words along the top, the current one in ink. */
   .steps li {
