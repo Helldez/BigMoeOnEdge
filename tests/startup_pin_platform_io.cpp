@@ -12,4 +12,4 @@ int startup_test_munmap(void * p, size_t size);
 #define munlock startup_test_munlock
 #define mmap startup_test_mmap
 #define munmap startup_test_munmap
-#include "../core/src/io/platform_io.cpp"
+#include "platform_io_all.inc"

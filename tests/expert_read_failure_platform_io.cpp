@@ -7,4 +7,4 @@
 ssize_t expert_read_test_pread(int fd, void * buf, size_t count, off_t off);
 
 #define pread expert_read_test_pread
-#include "../core/src/io/platform_io.cpp"
+#include "platform_io_all.inc"

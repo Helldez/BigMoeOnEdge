@@ -289,7 +289,7 @@ if(NOT WIN32)
 endif()
 
 if(APPLE AND NOT IOS)
-    add_executable(bmoe_process_memory_test process_memory_test.cpp ../core/src/io/platform_io.cpp)
+    add_executable(bmoe_process_memory_test process_memory_test.cpp process_memory_platform_io.cpp)
     target_include_directories(bmoe_process_memory_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
     target_compile_definitions(bmoe_process_memory_test PRIVATE task_info=bmoe_test_task_info)
     add_test(NAME process_memory COMMAND bmoe_process_memory_test)

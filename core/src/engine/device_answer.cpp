@@ -2,6 +2,10 @@
 
 #include "knob_trial.h"
 #include "prefill_support.h"
+#include "../util/clock.h"
+#include "../util/stats.h"
+
+#include "common.h"
 
 #include <algorithm>
 #include <chrono>
@@ -9,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace bmoe::detail {
 
@@ -21,10 +26,6 @@ constexpr const char * k_probe_text =
     "By noon the square is full, the church bell rings twelve times, and the cafes put their chairs "
     "out in the sun. In the afternoon the farmers drive home, the stalls are folded away, and the town "
     "becomes quiet again until the evening, when the lights come on along the water.";
-
-double since(std::chrono::steady_clock::time_point t0) {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-}
 
 // Decode `probe` on `c` from an empty memory as the pieces `widths` name, in order, and copy out the
 // rows compared: of each piece `rows_of(width)` positions spread over it, its last included. False
@@ -84,13 +85,12 @@ double time_tokens(llama_context * c, const std::vector<llama_token> & probe) {
         const auto t0 = std::chrono::steady_clock::now();
         ok = llama_decode(c, b) == 0;
         llama_synchronize(c);
-        if (ok) step.push_back(since(t0));
+        if (ok) step.push_back(clock::seconds_since(t0));
     }
     llama_batch_free(b);
     llama_memory_clear(llama_get_memory(c), true);
     if (!ok || step.empty()) return 0.0;
-    std::nth_element(step.begin(), step.begin() + (std::ptrdiff_t)(step.size() / 2), step.end());
-    return step[step.size() / 2];
+    return stats::upper_median(std::move(step));
 }
 
 // The seconds `c` takes to compute one graph `width` tokens of `probe` wide from an empty memory, as a
@@ -108,7 +108,7 @@ double time_prompt(llama_context * c, const std::vector<llama_token> & probe, in
     const auto t0 = std::chrono::steady_clock::now();
     const bool ok = llama_decode(c, b) == 0;
     llama_synchronize(c);
-    const double s = since(t0);
+    const double s = clock::seconds_since(t0);
     llama_batch_free(b);
     llama_memory_clear(llama_get_memory(c), true);
     return ok ? s : 0.0;
@@ -190,16 +190,9 @@ bool prompt_ranking_settled(double previous, double ratio, double margin) {
 }
 
 std::vector<llama_token> answer_probe_tokens(const llama_vocab * vocab, int want) {
-    // Sized as llama.cpp's own common_tokenize sizes it: a guess, and once more at the size a
-    // buffer too small is told it needs (returned negated).
-    const int text_len = (int) std::strlen(k_probe_text);
-    std::vector<llama_token> toks((size_t) text_len + 2);
-    int nt = llama_tokenize(vocab, k_probe_text, text_len, toks.data(), (int) toks.size(), /*add_special*/ true,
-                            /*parse_special*/ false);
-    if (nt < 0 && nt != std::numeric_limits<int32_t>::min()) { // INT32_MIN: the count overflowed
-        toks.resize((size_t) -nt);
-        nt = llama_tokenize(vocab, k_probe_text, text_len, toks.data(), (int) toks.size(), true, false);
-    }
+    const std::vector<llama_token> toks = common_tokenize(vocab, k_probe_text, /*add_special*/ true,
+                                                          /*parse_special*/ false);
+    const int nt = (int) toks.size();
     if (nt <= 1 || want < 1) return {};
     // Repeat the text (without its leading special token) until the probe is as wide as asked.
     const int body = toks[0] == llama_vocab_bos(vocab) ? 1 : 0;
@@ -298,7 +291,7 @@ DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, 
     std::vector<float> dev_rows, host_rows;
     auto t0 = std::chrono::steady_clock::now();
     const bool dev_ok = decode_probe(placed, probe, widths, n_vocab, dev_rows);
-    a.device_s = since(t0);
+    a.device_s = clock::seconds_since(t0);
     if (!dev_ok) {
         a.unchecked = "the sequence could not be decoded on the device";
         return a;
@@ -312,7 +305,7 @@ DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, 
     llama_context * hc = ref.open(std::max(ref_ctx, ref.open_widest_first ? prompt_widest : 0), open_width);
     bool host_ok = hc != nullptr;
     if (hc) host_ok = decode_probe(hc, probe, widths, n_vocab, host_rows);
-    a.host_s = since(t0);
+    a.host_s = clock::seconds_since(t0);
     if (!host_ok || host_rows.size() != dev_rows.size()) {
         if (ref.close) ref.close();
         a.reference_failed = true;
