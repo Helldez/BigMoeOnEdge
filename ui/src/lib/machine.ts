@@ -3,7 +3,7 @@
 // orders what fits. Pure, over the API's shapes: every word comes from the server or the dictionary.
 import { modelTitle } from './modelName';
 import { groupCards, inForm, onMachine, settable } from './schema';
-import type { CatalogCheck, DevicePicture, ParamSpec, PlanAvailable, PlanDecision, PlanEffect } from './types';
+import type { CatalogCheck, DevicePicture, ParamSpec, PlanAvailable, PlanDecision, PlanDevice, PlanEffect, PlanMemoryPool, PlanMemoryRow } from './types';
 
 /** A part of the machine's memory bar. `kind` picks the colour; `label` is the server's word or the dictionary's. */
 export interface BandPart {
@@ -14,10 +14,50 @@ export interface BandPart {
   frac: number;
 }
 
+/** The ledger's pool for the host's memory: the one named `host`, else the first (a ledger from a
+ *  server that names no pool lists the host's alone). */
+export function hostPool(plan: PlanAvailable): PlanMemoryPool | undefined {
+  return plan.memory?.pools?.find((p) => p.name === 'host') ?? plan.memory?.pools?.[0];
+}
+
+/** The host's rows the run holds for its whole life: not lent for a turn, and not empty. */
+export function heldRows(plan: PlanAvailable): PlanMemoryRow[] {
+  return (hostPool(plan)?.rows ?? []).filter((r) => !r.in_turn && r.bytes > 0);
+}
+
 /** What the run holds in the host's memory: the ledger's rows outside a turn, the Machine screen's figure. */
 export function heldBytes(plan: PlanAvailable): number {
-  const pool = plan.memory?.pools?.find((p) => p.name === 'host') ?? plan.memory?.pools?.[0];
-  return (pool?.rows ?? []).filter((r) => !r.in_turn && r.bytes > 0).reduce((a, r) => a + r.bytes, 0);
+  return heldRows(plan).reduce((a, r) => a + r.bytes, 0);
+}
+
+/** One part of the machine as the server pictured it: the storage, the memory, or a device. */
+export interface MachinePart {
+  key: string;
+  role: 'storage' | 'memory' | 'compute';
+  picture?: DevicePicture;
+  /** The device, for a part that computes. */
+  device?: PlanDevice;
+}
+
+/**
+ * The machine's parts, for a screen that draws them: the storage and the memory (when the plan saw
+ * the host), then the devices, every one or only those the plan uses. The words are the screen's.
+ */
+export function machineParts(plan: PlanAvailable, devices: 'all' | 'used' = 'all'): MachinePart[] {
+  const parts: MachinePart[] = [];
+  const host = plan.host;
+  if (host) {
+    parts.push({ key: 'storage', role: 'storage', picture: host.storage_picture });
+    parts.push({ key: 'memory', role: 'memory', picture: host.memory_picture });
+  }
+  for (const d of plan.devices ?? [])
+    if (devices === 'all' || d.status === 'used') parts.push({ key: d.name, role: 'compute', picture: d.picture, device: d });
+  return parts;
+}
+
+/** The backend a device is driven by, when its description does not already say it; "" otherwise. */
+export function deviceBackend(d: PlanDevice): string {
+  return d.backend && d.backend !== d.description ? d.backend : '';
 }
 
 /**
@@ -27,11 +67,11 @@ export function heldBytes(plan: PlanAvailable): number {
  */
 export function memoryBand(plan: PlanAvailable, otherLabel: string, freeLabel: string): BandPart[] {
   const host = plan.host;
-  const pool = plan.memory?.pools?.find((p) => p.name === 'host');
+  const pool = hostPool(plan);
   if (!host || host.memory_total <= 0) return [];
   const total = host.memory_total;
   const cap = Math.min(pool?.cap_bytes || host.holdable, total);
-  const rows = (pool?.rows ?? []).filter((r) => !r.in_turn && r.bytes > 0);
+  const rows = heldRows(plan);
   const held = rows.reduce((a, r) => a + r.bytes, 0);
   const whole = Math.max(total, total - cap + held);
   const parts: BandPart[] = [];

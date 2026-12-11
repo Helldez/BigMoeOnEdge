@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationSummary, Item, ToolItem } from './agent';
 import { t } from './text';
 import {
+  applyAgentEvent,
   applyDelta,
   blocks,
   dateBucket,
@@ -14,6 +15,7 @@ import {
   upsertItem,
   upsertSummary,
   waitingApproval,
+  type AgentView,
 } from './items';
 
 const tool = (id: string, name: string, extra: Partial<ToolItem> = {}): ToolItem => ({ id, kind: 'tool', tool: name, title: name, state: 'done', ...extra });
@@ -180,5 +182,65 @@ describe('runs of tool calls', () => {
     const items: Item[] = [tool('1', 'write_file', { file: 'out/index.html' }), tool('2', 'exec_shell_command', { state: 'waiting' })];
     expect(waitingApproval(items)?.id).toBe('2');
     expect(latestFile(items)).toBe('out/index.html');
+  });
+});
+
+describe('applyAgentEvent', () => {
+  const conv = (id: string, state: ConversationSummary['state']): ConversationSummary => ({ id, title: id, workspace: null, mode: 'ask', route: 'local', state, updated: '2026-01-01T00:00:00Z' });
+  const view = (over: Partial<AgentView> = {}): AgentView => ({
+    conversations: [conv('c1', 'running'), conv('c2', 'idle')],
+    currentId: 'c1',
+    current: conv('c1', 'running'),
+    items: [{ id: 'u1', kind: 'user', text: 'hi' }],
+    answering: {},
+    prefill: { conversation: 'c1', total: 100, cached: 0, processed: 10 },
+    metrics: {},
+    ...over,
+  });
+  const ev = (event: string, data: unknown) => ({ event, data: JSON.stringify(data) });
+  const ctx = { route: 'local', nCtx: 4096 };
+
+  it('ends the open round: its state, the prefill gone, and a notice for a person away', () => {
+    const { patch, notices } = applyAgentEvent(view(), ev('conversation', { id: 'c1', state: 'idle', title: 'Named' }), ctx);
+    expect(patch.current).toMatchObject({ state: 'idle', title: 'Named' });
+    expect(patch.prefill).toBeNull();
+    expect(patch.conversations?.find((c) => c.id === 'c1')?.state).toBe('idle');
+    expect(notices).toEqual([{ kind: 'finished', conversation: 'c1', failed: false }]);
+  });
+
+  it('tells of no end for a conversation that was not running', () => {
+    expect(applyAgentEvent(view(), ev('conversation', { id: 'c2', state: 'error' }), ctx).notices).toEqual([]);
+  });
+
+  it('files an item of the open conversation, clears its answered approval, and asks for one that waits', () => {
+    const answered = applyAgentEvent(view({ answering: { t1: true } }), ev('item', { conversation: 'c1', item: tool('t1', 'run', { state: 'done' }) }), ctx);
+    expect(answered.patch.items?.map((i) => i.id)).toEqual(['u1', 't1']);
+    expect(answered.patch.answering).toEqual({});
+    expect(answered.patch.prefill).toBeNull();
+    const waiting = applyAgentEvent(view(), ev('item', { conversation: 'c2', item: tool('t2', 'run', { state: 'waiting', title: 'Run tests' }) }), ctx);
+    expect(waiting.patch).toEqual({});
+    expect(waiting.notices).toEqual([{ kind: 'approval', conversation: 'c2', what: 'Run tests' }]);
+  });
+
+  it('follows the prefill and the deltas of the open conversation only', () => {
+    const p = { conversation: 'c1', total: 100, cached: 0, processed: 50 };
+    expect(applyAgentEvent(view(), ev('prefill', p), ctx).patch.prefill).toEqual(p);
+    expect(applyAgentEvent(view(), ev('prefill', { ...p, conversation: 'c2' }), ctx).patch).toEqual({});
+    const items: Item[] = [{ id: 'a1', kind: 'assistant', text: 'He', streaming: true }];
+    const { patch } = applyAgentEvent(view({ items }), ev('delta', { conversation: 'c1', item: 'a1', text: 'llo' }), ctx);
+    expect(patch.items?.[0]).toMatchObject({ text: 'Hello' });
+    expect(patch.prefill).toBeNull();
+  });
+
+  it("files the engine's figures with the newest answer of a local round", () => {
+    const items: Item[] = [{ id: 'a1', kind: 'assistant', text: 'x' }, { id: 'u2', kind: 'user', text: 'y' }];
+    const done = { cancelled: false, tokens: 10, tok_s: 12.5 };
+    expect(Object.keys(applyAgentEvent(view({ items }), ev('done', done), ctx).patch.metrics ?? {})).toEqual(['a1']);
+    expect(applyAgentEvent(view({ items }), ev('done', done), { ...ctx, route: 'p/m' }).patch).toEqual({});
+  });
+
+  it('changes nothing on another event or a payload that is not JSON', () => {
+    expect(applyAgentEvent(view(), ev('token', { wall_ms: 3 }), ctx)).toEqual({ patch: {}, notices: [] });
+    expect(applyAgentEvent(view(), { event: 'item', data: '{' }, ctx)).toEqual({ patch: {}, notices: [] });
   });
 });

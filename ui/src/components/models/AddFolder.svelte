@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import Dialog from '../Dialog.svelte';
-  import { api } from '../../lib/api';
+  import { api, errorText } from '../../lib/api';
   import { desktop, isDesktop } from '../../lib/desktop';
   import { isCompanion } from '../../lib/roles';
   import type { ModelsResponse } from '../../lib/types';
@@ -44,7 +44,7 @@
       found = { dir, n: next.local.filter((m) => m.dir === dir && !isCompanion(m.role)).length };
       typed = '';
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }

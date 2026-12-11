@@ -1,13 +1,11 @@
 // The API key, when the server was started with one (`--api-key`). Kept in this browser and sent
 // as a bearer token on every request to the API; a 401 is how the app learns it needs one.
+import { readKey, removeKey, writeKey } from './storage';
+
 const STORAGE_KEY = 'bmoe.apiKey';
 
-let key = '';
-try {
-  key = localStorage.getItem(STORAGE_KEY) ?? '';
-} catch {
-  // no storage (a private window, a blocked origin): the key lasts as long as the page
-}
+// No storage (a private window, a blocked origin): the key lasts as long as the page.
+let key = readKey(STORAGE_KEY) ?? '';
 
 const listeners = new Set<() => void>();
 
@@ -17,12 +15,8 @@ export const auth = {
   },
   set(k: string): void {
     key = k.trim();
-    try {
-      if (key) localStorage.setItem(STORAGE_KEY, key);
-      else localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // kept in memory only
-    }
+    if (key) writeKey(STORAGE_KEY, key);
+    else removeKey(STORAGE_KEY);
   },
   /** What to add to a request's headers: the bearer token, when a key is known. */
   headers(): Record<string, string> {

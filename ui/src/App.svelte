@@ -134,7 +134,7 @@
       <button type="button" class="ghost icon" aria-label={t('nav.open')} aria-expanded={drawerOpen} onclick={() => (drawerOpen = true)}><Icon name="menu" /></button>
       <span class="top-title">{screenTitle}</span>
       <ModelCard inline />
-      <a class="button ghost icon" href="#/chat" aria-label={t('conversation.new')} title={t('conversation.new')} onclick={() => agent.newConversation()}><Icon name="plus" /></a>
+      <a class="button ghost icon" href={href('chat')} aria-label={t('conversation.new')} title={t('conversation.new')} onclick={() => agent.newConversation()}><Icon name="plus" /></a>
     </header>
     {#if drawerOpen}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -265,7 +265,7 @@
     flex: 1;
     min-width: 0;
     font-weight: 600;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

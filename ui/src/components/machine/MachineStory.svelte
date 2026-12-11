@@ -39,7 +39,7 @@
   {#if rate !== null}
     <li>
       <span class="k">{check.measuredTokS !== null ? t('machine.story.measured') : t('machine.story.expected')}</span>
-      <span class="fig figure">{rateText(rate)} <span class="of">{t('machine.tokensPerSecond')}</span></span>
+      <span class="fig figure">{rateText(rate)} <span class="of">{t('unit.tokPerSec')}</span></span>
       <span class="txt">
         {#if plan.speed_check}<span class="badge {plan.speed_check.tone === 'ok' ? 'ok' : 'warn'}">{plan.speed_check.badge}</span> {plan.speed_check.against}
         {:else if check.measuredTokS === null}{t('machine.story.afterLoad')}{/if}
@@ -75,7 +75,7 @@
     right: calc(-0.5 * var(--s3) - 0.45rem);
     top: 50%;
     transform: translateY(-50%);
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
     color: var(--muted);
     background: var(--bg);
     width: 0.9rem;
@@ -83,18 +83,18 @@
     z-index: 1;
   }
   .k {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--muted);
   }
   .fig {
-    font-size: 1.75rem;
+    font-size: var(--fs-3xl);
     line-height: 1.15;
     font-weight: 700;
     letter-spacing: -0.02em;
   }
   .fig.sentence {
-    font-size: 1.05rem;
+    font-size: var(--fs-lg);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -102,12 +102,12 @@
     border-color: var(--line-strong);
   }
   .of {
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
     font-weight: 400;
     color: var(--muted);
   }
   .txt {
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
     color: var(--muted);
     line-height: 1.4;
   }

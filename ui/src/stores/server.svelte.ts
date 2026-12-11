@@ -1,5 +1,5 @@
 // App-wide server state, fed by one `GET /api/events` stream held open for the whole app.
-import { api, openEvents } from '../lib/api';
+import { api, openEvents, errorText } from '../lib/api';
 import { auth } from '../lib/auth';
 import type { SseEvent } from '../lib/sse';
 import { isConfig, isDoneSummary, isDownloadEvent, isInfo, isPlanProgress, isTokenEvent } from '../lib/guards';
@@ -87,6 +87,14 @@ class ServerStore {
     return () => this.listeners.delete(fn);
   }
 
+  /** Each `event` whose JSON passes `guard`, for a screen that follows one kind; a malformed event
+   *  or one of another shape never reaches `fn`. */
+  on<T>(event: string, guard: (v: unknown) => v is T, fn: (data: T) => void): () => void {
+    return this.subscribe((ev) => {
+      if (ev.event === event) this.onJson(ev, guard, fn);
+    });
+  }
+
   /** Runs on every (re)connection: what was missed while cut off arrived as no event. */
   onOpen(fn: () => void): () => void {
     this.openListeners.add(fn);
@@ -120,7 +128,7 @@ class ServerStore {
       this.plan = await api.plan('cached');
       this.planError = '';
     } catch (e) {
-      this.planError = e instanceof Error ? e.message : String(e);
+      this.planError = errorText(e);
     }
   }
 
@@ -137,7 +145,7 @@ class ServerStore {
       cancelled = p.available && !!p.cancelled;
       if (!cancelled) this.plan = p;
     } catch (e) {
-      this.planError = e instanceof Error ? e.message : String(e);
+      this.planError = errorText(e);
     } finally {
       this.measuring = false;
       this.planProgress = null;
@@ -187,7 +195,7 @@ class ServerStore {
       this.params = await api.params();
       this.paramsError = '';
     } catch (e) {
-      this.paramsError = e instanceof Error ? e.message : String(e);
+      this.paramsError = errorText(e);
     }
   }
 

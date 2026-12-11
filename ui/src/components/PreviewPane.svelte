@@ -12,6 +12,7 @@
   import { extOf, FRAMED, PREVIEW_TEXT_LIMIT, previewKind, type PreviewKind } from '../lib/preview';
   import { preview } from '../stores/preview.svelte';
   import { t } from '../lib/text';
+  import { errorText } from '../lib/api';
 
   let kind = $state<PreviewKind>('text');
   let text = $state('');
@@ -77,7 +78,7 @@
       }
     } catch (e) {
       if (signal.aborted) return;
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       if (!signal.aborted) loading = false;
     }
@@ -158,12 +159,12 @@
   }
   .name {
     font-weight: 600;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     white-space: nowrap;
   }
   .path {
     font-family: var(--mono);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -217,7 +218,7 @@
     border: none;
     border-radius: 0;
     flex: 1;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .skel {
     display: flex;

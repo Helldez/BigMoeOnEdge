@@ -2,7 +2,7 @@
   // Updates (docs/desktop-app.md, "Updates"): nothing checks in the background; this button reads
   // the release feed, and in the app a newer version is downloaded, checked, and installed.
   import Icon from '../Icon.svelte';
-  import { ApiError } from '../../lib/api';
+  import { ApiError, errorText } from '../../lib/api';
   import type { UpdateInfo } from '../../lib/agent';
   import { agentApi } from '../../lib/agentApi';
   import { desktop, isDesktop } from '../../lib/desktop';
@@ -20,7 +20,7 @@
     try {
       info = await agentApi.update();
     } catch (e) {
-      error = e instanceof ApiError && e.status === 404 ? t('updates.unavailable') : e instanceof Error ? e.message : String(e);
+      error = e instanceof ApiError && e.status === 404 ? t('updates.unavailable') : errorText(e);
     } finally {
       checking = false;
     }
@@ -33,7 +33,7 @@
       const r = await agentApi.downloadUpdate();
       ready = r.path;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       downloading = false;
     }

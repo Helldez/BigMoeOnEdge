@@ -43,7 +43,7 @@
   }
   .title {
     margin: 0;
-    font-size: 1.15rem;
+    font-size: var(--fs-xl);
   }
   progress {
     -webkit-appearance: none;

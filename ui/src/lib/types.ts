@@ -112,6 +112,8 @@ export interface Info {
   generating: boolean;
   /** While `planning` or `loading`: seconds since that load began (absent from an older server). */
   load_elapsed_s?: number;
+  /** The model a load would open now (the settings' model), "" for none. */
+  load_model: string;
 }
 
 export type PlanSource = 'measured' | 'derived' | 'policy' | 'operator' | 'unprobed';
@@ -670,13 +672,6 @@ export interface DownloadEvent {
   error: string;
 }
 
-export type ChatRole = 'system' | 'user' | 'assistant';
-
-export interface ChatMessage {
-  role: ChatRole;
-  content: string;
-}
-
 /** `POST /api/decide`: which of the choices the model would answer next, from one prefill. */
 export interface DecideResult {
   cancelled: boolean;
@@ -694,17 +689,4 @@ export interface ChoiceScore {
   label: string;
   text: string;
   prob: number;
-}
-
-/** One `chat.completion.chunk` with the `bmoe` extension. */
-export interface ChatChunk {
-  choices?: {
-    index?: number;
-    delta?: { role?: string; content?: string | null; reasoning_content?: string | null };
-    finish_reason?: string | null;
-  }[];
-  bmoe?: { reset?: boolean; history_dropped?: boolean; summary?: DoneSummary };
-  /** Sent in place of chunks when the generation fails after the stream opened. */
-  /** `code` is what a client decides on (docs/server-api.md); `message` is for a person. */
-  error?: { message?: string; code?: string };
 }

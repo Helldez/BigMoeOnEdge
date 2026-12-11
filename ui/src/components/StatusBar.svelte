@@ -12,6 +12,7 @@
   import { href } from '../lib/route';
   import { server } from '../stores/server.svelte';
   import { t } from '../lib/text';
+  import { clock } from '../stores/clock.svelte';
 
   let info = $derived(server.info);
   let ctx = $derived(contextAdvice(info?.model, server.params));
@@ -23,13 +24,7 @@
   // A measurement asked for on the Machine screen is announced here too, with or without a model,
   // so Stop is in one place for all three: it plans only, and loads nothing after.
   let measuringOnly = $derived(server.measuring && info?.state !== 'loading');
-  let now = $state(Date.now());
-  $effect(() => {
-    if (!loading) return;
-    const id = setInterval(() => (now = Date.now()), 1000);
-    return () => clearInterval(id);
-  });
-  let elapsed = $derived(server.loadBase ? Math.max(0, Math.round(server.loadBase.elapsed + (now - server.loadBase.at) / 1000)) : 0);
+  let elapsed = $derived(server.loadBase ? Math.max(0, Math.round(server.loadBase.elapsed + (clock.now - server.loadBase.at) / 1000)) : 0);
   let unseen = $derived(!!info?.generating && !(router.route === 'chat' && (agent.running || agent.sending)));
   let stopping = $state(false);
   async function stop() {
@@ -98,7 +93,7 @@
 <style>
   .notices .banner {
     margin: var(--s3) var(--s4) 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     padding: var(--s2) var(--s3);
   }
   .grow {
