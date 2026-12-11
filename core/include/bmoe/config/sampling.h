@@ -16,7 +16,7 @@ struct SamplingConfig {
     float temp = 0.0f;              // <= 0: greedy (argmax). > 0: stochastic sampling.
     int top_k = 40;                 // 0 disables the top-k stage (llama.cpp convention)
     float top_p = 0.95f;            // nucleus cutoff, in (0, top_p_max]
-    uint32_t seed = seed_random;    // == LLAMA_DEFAULT_SEED, static_assert'd in session.cpp
+    uint32_t seed = seed_random;    // == LLAMA_DEFAULT_SEED, static_assert'd in session_contexts.cpp
     float repeat_penalty = 1.0f;    // 1: off. In [repeat_penalty_min, repeat_penalty_max]
     float frequency_penalty = 0.0f; // 0: off. In [-penalty_max, penalty_max]
     float presence_penalty = 0.0f;  // 0: off. In [-penalty_max, penalty_max]

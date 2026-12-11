@@ -2,7 +2,7 @@
 //
 // All tunables flow through these structs: the CLI parses flags into a RunConfig, the
 // engine consumes it. The library never reads environment variables — env overrides,
-// if any, are resolved in the CLI before this struct is built (see cli/main.cpp), so
+// if any, are resolved in the CLI before this struct is built (see cli/cli_env.cpp), so
 // the engine's behaviour is fully determined by its inputs and is trivially testable.
 //
 // This header is pure policy (no llama.cpp dependency); validate() is unit-tested

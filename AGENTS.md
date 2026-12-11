@@ -23,8 +23,9 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   `tensor_names` (the one place llama.cpp's tensor and node names are parsed: no ad-hoc sscanf or regex);
   `discardable_entries` (which cached experts are offered to the kernel to drop instead of swap: pure
   policy over a port, `platform_io` implements it).
-- `core/src/engine/` — `session.cpp`, the composition root: one `Session` loads the model, binds
-  the streamer and runs every generation; `runtime.cpp` is the one-shot wrapper over it. Beside it:
+- `core/src/engine/` — `Session`, the composition root: one `Session` loads the model, binds the
+  streamer and runs every generation (`session.cpp` the facade, `session_impl.h` its state, its
+  load and bind steps in `session_*.cpp`, a turn in `session_turn.h` / `turn_*.cpp`); `runtime.cpp` is the one-shot wrapper over it. Beside it:
   the prefill device and path, the whole-model check of a device's answers (`device_answer`), the chat
   template and parsers, and `decide/` (`docs/decide.md`).
 - `core/src/plan/` — the hardware planner behind `--auto` (`docs/hardware-planning.md`). The rules
@@ -79,7 +80,7 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   (shipped in the APK, run as a child process; no engine logic in Kotlin). `examples/ios/` — the iOS
   app (`app/`: `bmoe_server` run on a thread, since an app there may not start a process, and
   SwiftUI screens over its API; `BmoeKit/`: its client side, `swift test` on a Mac) and the
-  harness (`harness/`: `cli/main.cpp` compiled into an app). No engine logic in Swift.
+  harness (`harness/`: the CLI's `bmoe_cli_lib` compiled into an app). No engine logic in Swift.
 
 ## Build and test
 
