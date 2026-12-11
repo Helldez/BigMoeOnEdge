@@ -284,15 +284,21 @@ bool Session::Impl::create_contexts(Opening & o) {
     // every caller got before this existed.
     const int n_threads_batch = cfg.n_threads_batch > 0 ? cfg.n_threads_batch : cfg.n_threads;
     llama_set_n_threads(c, cfg.n_threads, n_threads_batch);
-    // The device cache's misses read from the file straight into its slots, where the host writes
-    // the device's memory (moe/cache_fill.h); refused elsewhere, and the misses are copied as before.
+    // The device cache's misses read from the file on the fill lanes (moe/cache_fill.h): straight into
+    // its slots where the host writes the device's memory, elsewhere into host staging that llama.cpp
+    // uploads (staged). Refused only where there is no cache to fill, and the misses are copied out of
+    // the mapping as before.
     if (device_cache_armed && cfg.moe.device_cache_fill_lanes > 0) {
         cache_fill =
             CacheFill::install(c, cfg.model_path, cfg.moe.device_cache_fill_lanes, cfg.moe.device_cache_fill_delay_us);
-        log_printf(LogLevel::Info,
-                   cache_fill ? "device expert cache filled in place from the file, %d lanes\n"
-                              : "device expert cache: in-place fill refused (%d lanes asked), misses copied\n",
-                   cfg.moe.device_cache_fill_lanes);
+        if (!cache_fill)
+            log_printf(LogLevel::Info,
+                       "device expert cache: fill from the file refused (%d lanes asked), misses copied\n",
+                       cfg.moe.device_cache_fill_lanes);
+        else
+            log_printf(LogLevel::Info, "device expert cache filled from the file on %d lanes, %s\n",
+                       cfg.moe.device_cache_fill_lanes,
+                       llama_moe_cache_fill_staged(c) ? "staged (read into host memory, then uploaded)" : "in place");
     }
 
     // The draft context opened with the target above (open_draft_context).

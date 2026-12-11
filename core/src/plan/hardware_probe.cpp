@@ -310,10 +310,11 @@ void probe_devices(HardwareProfile & h) {
             // where it was measured (a device prefill took the system's wired count to 14.4 GB of 16).
             if (d.is_cpu) d.buffers_locked = Tri::No;
             // Whether a device cache's misses can be read into its slots in place: the function llama.cpp's
-            // cache asks the device's registry for. Its absence is a fact (the cache then copies each miss out
-            // of the mapping); its presence promises no more than the export, so it is a yes about the export.
+            // cache asks the device's registry for. Its absence is a fact (the cache then stages each miss in
+            // host memory and uploads it); its presence promises no more than the export.
             if (!d.is_cpu)
-                d.fills_in_place = ggml_backend_reg_get_proc_address(reg, k_host_base_proc) ? Tri::Yes : Tri::No;
+                d.miss_fill =
+                    ggml_backend_reg_get_proc_address(reg, k_host_base_proc) ? MissFill::InPlace : MissFill::Staged;
             h.devices.push_back(std::move(d));
         }
     }

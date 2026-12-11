@@ -203,7 +203,9 @@ a candidate to upstream or to shrink, so the pin can return to the hook branch a
   would not do: it covers only memory llama.cpp allocates itself, not the scheduler's compute buffers a
   lent cache, a wide pass's expert copies and the lookup's results live in, and among the device
   backends only Metal reports it.)
-- **MoE cache**: `llama_set_moe_cache_fill` (misses written in place by a caller), `llama_moe_cache_warm`
+- **MoE cache**: `llama_set_moe_cache_fill` (misses written by a caller: in place where the host writes the
+  cache's memory, elsewhere staged, read into a host staging buffer per device and uploaded from it with the
+  same coalesced upload the mapping takes; `llama_moe_cache_fill_staged` says which, #877), `llama_moe_cache_warm`
   (free slots filled at load with given experts, hottest first, on the path the misses take; nothing
   evicted, stops where the cache is full: 58 lines), and
   `llama_context_params::moe_cache_read_ahead`
@@ -544,8 +546,15 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.56.0-bump`, commit `8248629`:
-the six fork commits (the expert-ready hook of section 3, the Hexagon weight writes and fused-output fix of
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.56.0`, commit `7584468`: the
+staged cache fill (section 3c's cache, #877: a device whose buffers the host cannot write in place, such as one whose
+backend lays the weights out as they arrive, has its misses read into host staging and uploaded; the staging is
+written only once the device's backend is synchronized, it holds one token's misses in a layer (`n_expert_used`
+experts) and a batch that misses more is staged in parts of that many, its start aligned to what the fill's reader
+reads into without a bounce (`llama_set_moe_cache_fill`'s `dst_align`, the reader's `buffer_align()`), and the
+read-ahead and a wide pass's expert fill stay in place only) on `bmoe/rc-0.56.0-bump` (`8248629`). Where no fill
+function is set, a miss uploaded from the host experts still goes through upstream's direct I/O reader when the
+expert is not pinned, as on the bump alone. Below it, the six fork commits (the expert-ready hook of section 3, the Hexagon weight writes and fused-output fix of
 section 3b, the device expert cache of section 3c, the RPC shape query, the prefetch of section 3d) on top of
 upstream `ggml-org/llama.cpp` commit `e43fe3b` of 2026-12-11 (214 commits past the previous base, `dd6b0fa` of
 2026-12-04). The hook, the Hexagon weight writes, the RPC commit and the prefetch moved over unchanged. The

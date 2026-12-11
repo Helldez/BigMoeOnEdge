@@ -88,6 +88,18 @@ Semantic Versioning.
   Windows) instead of assuming two on a machine with one kind of core; where it cannot be read,
   the old guess stays.
 - **The disk read rate in the metrics panel is in GB/s**, like everywhere else in the UI.
+- **A device expert cache the host cannot write in place is filled from the file, staged.** On a
+  device whose backend gives the host no address for its buffers (the Snapdragon NPU's, which lays the
+  weights out as they arrive), the cache copied each miss out of the model's mapping, faulting it in one
+  page at a time. The fill lanes now read each miss from the file into host staging, and llama.cpp
+  uploads it through the backend's own write (`llama_moe_cache_fill_staged`, one fork commit on top of the
+  0.56 bump: the pin moves to `bmoe/rc-0.56.0`;
+  the read-ahead and a wide pass's experts stay in place only). The plan prices such a miss as the lanes'
+  read and the device's measured upload in series, arms no read-ahead there, and keeps the copy's price
+  for a cache without fill lanes; the log says `in place` or `staged`. Gate G25s holds a staged cache,
+  and one warmed at load, to the resident answer. A staged read bypasses the system's file cache, so a
+  miss it used to serve now reads flash: the load's own timing decides between the cache and the stream
+  (#877).
 
 ### Fixed
 - **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its

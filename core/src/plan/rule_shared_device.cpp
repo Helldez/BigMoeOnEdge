@@ -475,11 +475,13 @@ Plan shared_device_cache(Plan p,
     // from flash into its slot and then computed there (device_step_cost). The storage's rate at the
     // expert's slice is what the line below quotes for those reads.
     const uint32_t slice = (uint32_t) m.expert_slice_bytes;
-    const uint32_t lanes = slice ? hw.storage.best_lanes(slice) : 0;
-    // what a miss is priced at: read into its slot on the fill's lanes, or copied out of the mapping
-    const MissRead miss = dev ? miss_read(hw, *dev, slice, 0) : MissRead{};
-    const bool copied = miss.copied();
-    const DeviceStepCost cost = dev ? device_step_cost(hw, m, *dev, MissPath::Flash) : DeviceStepCost{};
+    // what a miss is priced at: on the fill's lanes the plan sets below (the storage's best count), in place or
+    // staged; on a count the caller typed, and copied out of the mapping where that count is none
+    const int fill_lanes = req.is_pinned("device-cache-fill-lanes") ? p.config.moe.device_cache_fill_lanes : -1;
+    const MissRead miss = dev ? miss_read(hw, *dev, slice, fill_lanes) : MissRead{};
+    const uint32_t lanes = miss.lanes;
+    const bool staged = miss.path == MissRead::Path::Staged;
+    const DeviceStepCost cost = dev ? device_step_cost(hw, m, *dev, MissPath::Flash, fill_lanes) : DeviceStepCost{};
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
     const double stream_s = p.allocation.seconds_per_token;
     if (!dev || cache_bytes < m.token_cycle_bytes || !cost.ok || routed <= 0.0 || stream_s <= 0.0) return p;
@@ -498,11 +500,10 @@ Plan shared_device_cache(Plan p,
     std::snprintf(sides, sizeof(sides),
                   "%.2f tok/s with every layer on %s from a %s cache %s (%s; %.0f%% of a token's "
                   "routed bytes served, %s; misses %s%s) against %.2f streamed on the cores (%s)",
-                  cache_at, dev->name.c_str(), size_brief(cache_bytes).c_str(),
-                  copied ? "whose misses are copied out of the model's mapping" : "filled in place",
+                  cache_at, dev->name.c_str(), size_brief(cache_bytes).c_str(), miss.path_words(),
                   mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", 100.0 * hit,
                   expert_share_source(m), miss.words().c_str(),
-                  copied ? ", since its backend does not let the host write its buffers in place" : "", stream_at,
+                  staged ? ", since its backend does not let the host write its buffers in place" : "", stream_at,
                   mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "the stream's own price");
     const std::string margin = any_measured ? "the " + pct_text(pol.min_backend_win) + " margin" : "the other price";
     // A request is its decoded tokens and its prompt, and the two sides do not rank the same on both: on
@@ -589,8 +590,10 @@ Plan shared_device_cache(Plan p,
     }
     // a lane count or read-ahead the caller typed is a pin this rule keeps
     if (!req.is_pinned("device-cache-fill-lanes")) c.moe.device_cache_fill_lanes = (int) lanes;
+    // the router's own top-k, one layer ahead; a cache not filled in place only predicts (llama.cpp reads ahead only
+    // into slots the host writes in place), which would cost the graph a prediction and buy nothing
     if (!req.is_pinned("device-cache-read-ahead"))
-        c.moe.device_cache_read_ahead = (int) m.n_expert_used; // the router's own top-k, one layer ahead
+        c.moe.device_cache_read_ahead = miss.path == MissRead::Path::InPlace ? (int) m.n_expert_used : 0;
     // served, and timed as it serves; a size given by hand is not the plan's, so its rate is not recorded as one
     if (mk.device_cache_tps <= 0.0 && !sized_by_caller) c.trial.device_tier = 1;
     // The device computes this model whole now: its answers are compared with the cores' before it serves,
@@ -613,12 +616,15 @@ Plan shared_device_cache(Plan p,
                                     "'s backend says it can take beside the " + mib_text(beside) +
                                     " every layer holds there, less the fitter's margin"
                               : std::string()) +
-               (copied ? std::string(", its misses copied out of the model's mapping (") + dev->name +
-                             " does not let the host write its buffers in place)"
-                       : ", its misses read into the slots on " + u64s(lanes) + " lanes") +
-               " and the next layer's " + u64s(m.n_expert_used) +
-               " experts per token read ahead; where the device cannot open the model the session reopens as "
-               "the stream" +
+               (miss.path == MissRead::Path::InPlace
+                    ? ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " +
+                          u64s(m.n_expert_used) + " experts per token read ahead"
+                    : std::string(", its misses ") +
+                          (staged ? "read into host memory on " + u64s(lanes) + " lanes and uploaded (" + dev->name +
+                                        " does not let the host write its buffers in place)"
+                                  : std::string("copied out of the model's mapping (no fill lanes)")) +
+                          ", with no read-ahead (only a cache filled in place reads ahead)") +
+               "; where the device cannot open the model the session reopens as the stream" +
                (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
                (!c.moe.device_cache_lend && !lend_fits
                     ? "; a prompt does not borrow the cache's memory: the cache and the small batches' buffers (" +

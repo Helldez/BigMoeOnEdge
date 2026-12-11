@@ -1548,12 +1548,24 @@ of the second kind, G25h on one of the first where the build has one: misses fil
 in the background, every background fill held back so that a lookup that reads a slot before its fill
 lands fails the gate).
 
-Whether the misses can be written in place is a fact of the device, `fills_in_place`, asked of its
-backend where the devices are listed: the function the backend's registry exports for it
-(`ggml_backend_buffer_get_host_base`), the same one llama.cpp's cache asks for. A backend that
-exports none (the Snapdragon NPU's, whose buffers the host can write but whose weights it repacks as
-they arrive) has its cache copy each miss out of the model's mapping, whose expert pages were handed
-back at load, so the copying thread faults the miss in alone. The storage probe times that path
+How the misses reach the slots is a fact of the device, `miss_fill`, asked of its backend where the
+devices are listed: the function the backend's registry exports for it
+(`ggml_backend_buffer_get_host_base`), the same one llama.cpp's cache asks for. Where it exports one the
+fill lanes read straight into the slots (InPlace). Where it exports none (the Snapdragon NPU's, whose
+buffers the host can write but whose weights it lays out its own way as they arrive) the cache is
+filled staged (#877): the lanes read each miss into host staging, and llama.cpp uploads it through the
+backend's own write. The plan prices that miss at the lanes' rate and the upload's one after the other
+(`ComputeDevice::upload_rate_gibs`, from the device's own host memory where it offers one: the
+device probe measures the upload for such a device even when it shares the host's memory, since the
+backend's write is the cost), arms no read-ahead (llama.cpp reads ahead only into slots the host
+writes in place), and the session's log says `staged`. A staged read bypasses the system's file cache
+as the lanes always do, so a miss the file cache used to serve to the mapping's copy now reads flash:
+the load times its decode, and the measured side decides.
+
+Without the fill (no lanes, typed by hand, or a session whose install was refused) the cache copies
+each miss out of the model's mapping, whose expert pages were handed back at load, so the copying
+thread faults the miss in alone. Before the staged fill, that was every miss on such a device. The
+storage probe times that path
 itself, `mapped_copy_mibs`: it maps the expert file, hands the pages of a few expert slices back with
 the engine's own calls (out of the mapping and out of the system's cache of the file), and copies
 each slice on one thread, at most 64 slices or one second (offsets drawn across the experts' spans,
@@ -1563,8 +1575,8 @@ that cannot drop a file's cache (Darwin, Windows) leaves it unmeasured: the copy
 and a second plan what the first read in. On a 16 GB laptop, before that rule, the first run copied
 at 850 MiB/s against 2843 for one lane at the slice, and the second at 16855. On a 12 GB phone
 with a Snapdragon NPU the cache side was priced on the best lanes at about 22 tok/s and decoded at 5.5
-to 8.4, each token's time 67 ms plus 270 us per major fault (#876). A staged fill that would let such a
-device read its misses on the lanes is #877.
+to 8.4, each token's time 67 ms plus 270 us per major fault (#876), which the staged fill above
+replaces (its phone run is owed).
 
 What a decode here measured comes first. The probe counts the major faults its copies took
 (`mapped_copy_fault_bytes`, the bytes one fault moves on that path: a page, or a page and what the

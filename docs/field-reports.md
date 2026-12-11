@@ -27,9 +27,10 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 - **Cause.** Confirmed in the log, the CSV and the code: the plan priced each miss as a read from the
   file straight into the cache's slot on several lanes, which the NPU's backend does not allow, so the
   cache copies each miss out of the model's mapping one page fault at a time (about 270 us each).
-- **Fixed in** the next release, for the price: the plan knows which devices refuse the in-place fill and
-  prices their misses as the copy they are, so it no longer promises 22 and may stream on the cores
-  instead. Making the NPU itself faster on these misses is #877, not done yet.
+- **Fixed in** the next release (#876, #877): the plan knows which devices refuse the in-place fill, and
+  llama.cpp's cache now fills such a device staged, the misses read from the file on the fill's lanes into
+  host memory and uploaded, priced as such; the misses no longer fault one page at a time. The run on the
+  phone that confirms the speed is owed.
 - **Workaround.** In Settings, Writing the answer: untick Automatic and every device (Processor only).
 
 ### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
