@@ -27,7 +27,7 @@ struct MeasuredKnobs {
     // experts' copy, the draft) keep each side's decode rate, prompt rate and failed opens in the
     // fields below. One table in measured_knobs.cpp (k_load_sides) names them, and every reading,
     // writing, merging and counting of a side walks it: a new decision is its fields here and its rows
-    // there.
+    // there. Every other figure is one row of the record's field table there (k_fields), likewise.
     //
     // Whose measurement this is: the machine (hardware_fingerprint) and the engine version
     // (bmoe::version()) it was measured with. The model is the file it is kept under.
@@ -52,7 +52,7 @@ struct MeasuredKnobs {
 
     // The device tier, decided across loads rather than inside one: a device expert cache is fixed
     // when a context is created, so the two placements cannot alternate within an answer. The plan
-    // prices both and names the faster (planner.cpp, choose_device_tier); the load that serves a side
+    // prices both and names the faster (the planner's choose_device_tier); the load that serves a side
     // measures its decode rate as it serves, and a plan made after it reads that side at its
     // measurement. Tokens per second, 0 when that side was not measured. A rule could not
     // tell the two apart: a cache holding a tenth of a 355B model's experts on a PCIe 3 link decoded
@@ -62,9 +62,9 @@ struct MeasuredKnobs {
     // The same two sides' prompt rate, in tokens per second over the prompts a load served on that side
     // as wide as a device computes one (the request mix's, MeasuredKnobs::mix_*), 0 when that side served
     // none. Every load records the side it ran, timed or not. The decode alone does not rank the sides
-    // for a request: on a 16 GB unified-memory laptop a device cache in that memory decoded Qwen3.6-35B
+    // for a request: on a 16 GB unified-memory laptop a device cache in that memory decoded a 35B model
     // 40% faster than the stream and computed a 1505-token prompt at 255 tok/s against 470, so a plan
-    // that read the decode alone doubled a long prompt's first token (planner.cpp, shared_device_cache).
+    // that read the decode alone doubled a long prompt's first token (the planner's shared_device_cache).
     double device_cache_prompt_tps = 0.0;
     double no_device_cache_prompt_tps = 0.0;
     // The prompt length each was measured at, as spec_prompt_at.
@@ -72,7 +72,7 @@ struct MeasuredKnobs {
     double no_device_cache_prompt_at = 0.0;
 
     // Where a model held in memory runs on a machine whose devices read the host's own memory, decided
-    // across loads (planner.cpp, choose_shared_device): the decode rate with every layer on the device
+    // across loads (the planner's choose_shared_device): the decode rate with every layer on the device
     // and on the cores, in tokens per second, 0 when that side was not measured. Capacity does not
     // decide it, since the model is in the same memory either way, and no probe of a part of the model
     // predicts the whole: on one unified-memory laptop the one-token probe read the cores 60% ahead while
@@ -81,18 +81,18 @@ struct MeasuredKnobs {
     double no_shared_device_tps = 0.0;
     // The same two sides' prompt rate, in prompt tokens per second, as the load that compared their
     // answers timed it: one graph each, as wide as the session computes a prompt (device_answer.h,
-    // answer_prompt_width). 0 where not timed. With both, a plan weighs a request by the rule that load
+    // answer_prompt_widths). 0 where not timed. With both, a plan weighs a request by the rule that load
     // decided by (bmoe/serving_side.h) instead of the probes' one-layer matmul, which a GPU and the
     // cores can rank the other way round at a narrower width.
     double shared_device_prompt_tps = 0.0;
     double no_shared_device_prompt_tps = 0.0;
 
-    // What warming a device expert cache at load cost the last load that warmed one (planner.cpp,
+    // What warming a device expert cache at load cost the last load that warmed one (the planner's
     // choose_cache_warm): the experts filled, the hottest of the model's routing record first, and the
     // seconds the fill took. 0 where no load warmed one. The plan prices the next warm at this rate.
     int warm_experts = 0;
     double warm_s = 0.0;
-    // Whether a model held whole drafts with its own MTP block, decided across loads (planner.cpp,
+    // Whether a model held whole drafts with its own MTP block, decided across loads (the planner's
     // choose_spec): the decode rate with the head drafting and without, in tokens per second as a
     // person reads them (accepted tokens over the time spent, the draft's own passes included), 0 when
     // that side was not measured. The
@@ -104,14 +104,14 @@ struct MeasuredKnobs {
     double no_spec_tps = 0.0;
     // The same with the draft model the front-end paired with this one drafting (spec=drafter), against
     // the same no_spec_tps: a third side of the same decision. On a rented 24 GB card a block-diffusion
-    // drafter at a draft of 5 took Qwen3.8-Flash-Next from 66 to 110-114 tok/s on code.
+    // drafter at a draft of 5 took a 125B model from 66 to 110-114 tok/s on code.
     double drafter_tps = 0.0;
     // The prompt rate with each of those three in force (the head, the draft model, none), over the
     // prompts a load served as wide as a device computes one, 0 when that side served none. Every load
     // records the side it ran, timed or not (record_prompt_rate). A draft computes every prompt again in
     // a context of its own, narrower than the target's, so the decode alone does not rank the sides for a
-    // request: on a rented pair of 16 GB cards holding Qwen3.6-35B whole the head took the decode from 83
-    // to 107 tok/s and a 4612-token prompt from 3208 to 1390 tok/s (planner.cpp, choose_spec).
+    // request: on a rented pair of 16 GB cards holding a 35B model whole the head took the decode from 83
+    // to 107 tok/s and a 4612-token prompt from 3208 to 1390 tok/s (the planner's choose_spec).
     double spec_prompt_tps = 0.0;
     double drafter_prompt_tps = 0.0;
     double no_spec_prompt_tps = 0.0;
@@ -128,7 +128,7 @@ struct MeasuredKnobs {
     double spec_accept = 0.0, drafter_accept = 0.0;
     int spec_draft = 0, drafter_draft = 0;
     // Whether the device expert cache's misses upload from a copy of the experts in the device's own
-    // host memory (MoeStreamConfig::expert_host_buffer), decided across loads (planner.cpp,
+    // host memory (MoeStreamConfig::expert_host_buffer), decided across loads (the planner's
     // choose_expert_staging): the decode rate with the copy and without it, in tokens per second, 0
     // when that side was not measured. The copy is made at load. The probe that compares the two
     // upload paths is a reading of a shared bus: on a rented card shared with other tenants it named
@@ -139,7 +139,7 @@ struct MeasuredKnobs {
     // The draft model's own pass per verify step, in seconds, as a load that drafted with it measured it,
     // by where it was computed (drafter-on-devices) and at the width it drafted at; 0 where unmeasured.
     // Where a draft model is computed is priced from its pass there (place_draft_file), and its weights
-    // over the dense rate are no measure of it on the host: on a rented 16 GB card a 345 MiB DFlash
+    // over the dense rate are no measure of it on the host: on a rented 16 GB card a 345 MiB block-diffusion
     // drafter took 16-24 ms a token on the CPU, against 1-2 ms on a 24 GB card's device.
     double drafter_pass_device_s = 0.0, drafter_pass_host_s = 0.0;
     int drafter_pass_device_draft = 0, drafter_pass_host_draft = 0;
@@ -158,9 +158,9 @@ struct MeasuredKnobs {
     double device_pool_residue_mb = -1.0;
 
     // The graph width, decided across loads where a wide graph's compute buffers take device memory
-    // the experts would use (planner.cpp, choose_graph_width). A wide graph prefills a long prompt in
+    // the experts would use (the planner's choose_graph_width). A wide graph prefills a long prompt in
     // one pass; a narrow one leaves the experts more of the card. Which wins is a property of this
-    // machine AND of how it is used: on two 24 GB cards with GLM-4.5-Air the narrow graph decoded 37%
+    // machine AND of how it is used: on two 24 GB cards with one model the narrow graph decoded 37%
     // faster, and the wide one prefilled a 9.5k-token prompt several times faster. So each load times
     // both halves, and the plan weighs them by the requests this machine actually serves.
     // `width_narrow` is the narrow width compared (0: none); the rates are tokens per second, the
@@ -176,16 +176,16 @@ struct MeasuredKnobs {
     // The width a load ran as decided, not as a side timed: 1 the full width, 0 `width_narrow`, -1 none
     // recorded. The margin a decision asks for guards this one: the other width takes over only when it
     // is faster by the margin, so the same measurements weighed again do not swing the graph from one
-    // load to the next (two 16 GB cards, DeepSeek-V4-Flash: narrow 11% ahead on the decode alone, then
+    // load to the next (two 16 GB cards, one model: narrow 11% ahead on the decode alone, then
     // 9% on the requests served, back to the full width and 4 GB less device cache).
     int width_held = -1;
 
     // The graph width a turn was being computed at when a compute backend failed under it, the
     // narrowest of the record's loads; 0 where none has. A backend that loses its device in the middle
     // of a graph (a driver resetting it after a submission ran past its watchdog, as a device lost on
-    // AMD cards with 8192-token passes over a 32k prompt looked like, #775) has said nothing about
+    // some cards with 8192-token passes over a 32k prompt looked like, #775) has said nothing about
     // which node, but the work one graph hands a device grows with its width: so the next plan halves
-    // it (planner.cpp, cap_failed_width), and a failure at the narrower width halves it again. A
+    // it (the planner's cap_failed_width), and a failure at the narrower width halves it again. A
     // machine whose backend never fails never writes it, and its plans are what they were.
     int device_failed_width = 0;
 
@@ -193,10 +193,10 @@ struct MeasuredKnobs {
     // (docs/measured-planning.md, "The decode's own cost"). The plan prices decode compute from a
     // probed matmul rate and the cache from a replay of the routing, and neither sees all a token
     // pays: a one-token decode on a phone also pays per-op and thread-synchronisation costs the
-    // probe does not. Measured on a 12 GB phone, Ling-3.0-tiny Q8_0: predicted 0.037 s/token at a 95%
+    // probe does not. Measured on a 12 GB phone, a small model at Q8_0: predicted 0.037 s/token at a 95%
     // credited hit rate, measured 0.107 at 77-85%, compute alone ~64 ms. So every load times its
     // decode once the cache has settled (the trial's windows, after any knob trial so no switch is in
-    // them), and the next plan calibrates its prices by it (planner.cpp, calibrate_decode_cost).
+    // them), and the next plan calibrates its prices by it (the planner's calibrate_decode_cost).
     //
     // `decode_compute_s`: the median window's compute seconds per token, flash waits and cache
     // management excluded (the CSV's compute_ms); 0 when not measured. `decode_threads` is the decode
@@ -213,7 +213,7 @@ struct MeasuredKnobs {
     int decode_device_cache_mb = 0;
 
     // How this machine is used, recorded on every load that answered a request: what a trade between
-    // the prompt and the answer is priced by (planner.cpp, fit_prefill_device). A prefill device whose
+    // the prompt and the answer is priced by (the planner's fit_prefill_device). A prefill device whose
     // room takes the expert cache away speeds every long prompt and slows every decoded token, and
     // which wins is the requests', not the hardware's: on a 12 GB phone a 1054-token prompt prefilled
     // in 122 s on the cores, where the same phone's NPU prefilled another model 8x faster, and a long
@@ -253,7 +253,7 @@ struct MeasuredKnobs {
     // it, 0 where a load armed it and never said or could not open it - a front-end writes that before
     // the session opens, so a load that never returns leaves it - with `unconfirmed` counting such loads
     // in a row. A plan does not arm a device refused here, nor one that many loads in a row never kept
-    // (planner.cpp, survey_prefill): one may be a person closing the app mid-load or another program
+    // (the planner's survey_prefill): one may be a person closing the app mid-load or another program
     // holding the card's memory for a moment, two in a row are the device. One word per device, so a
     // second device's word never clears the first's: a machine with two that qualify would otherwise
     // arm the refused one again every other load. Measured on a 12 GB phone: an NPU that gives one
@@ -300,12 +300,12 @@ struct MeasuredKnobs {
     // word per device: `verdict` 1 where a load compared them and they matched, -1 where they differed;
     // a device with no word was never compared. The probes a plan reads each compute a part of a model
     // in isolation (a synthetic matmul, one layer's matrices), and a device can pass every one of them
-    // and still not compute a given model: on a 16 GB Apple-silicon laptop one small vision model wrote
+    // and still not compute a given model: on a 16 GB unified-memory laptop one small vision model wrote
     // one repeated character with every layer on the GPU and sane text on the cores, where two other
     // models were correct on the same GPU. So a load whose plan moved the whole model onto a device
     // decodes a short sequence on both before it serves (KnobTrialConfig::answer_device), and the word
     // is kept: a plan does not move this model onto a device that differed here, and does not ask a
-    // device that matched to be compared again (planner.cpp, choose_shared_device). A new engine starts
+    // device that matched to be compared again (the planner's choose_shared_device). A new engine starts
     // a new record, and compares again.
     struct AnswerWord {
         std::string device;

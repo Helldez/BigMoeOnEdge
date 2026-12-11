@@ -258,7 +258,7 @@ struct ModelProfile {
     // A draft model the front-end paired with this one (a drafter file trained for it: the server from
     // the headers of the model's folder, the CLI from a --drafter-file typed without --drafter). The
     // engine never looks for one. The plan's draft rule weighs it beside the model's own head
-    // (planner.cpp, draft_sources) and, where it arms it, names this file as SpecConfig::drafter_file.
+    // (the planner's draft_options) and, where it arms it, names this file as SpecConfig::drafter_file.
     // Empty `path`: no drafter paired.
     struct PairedDrafter {
         std::string path;
