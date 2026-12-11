@@ -6,12 +6,14 @@
   // choices and Send. Enter sends, Shift+Enter starts a new line. The composer names one engine
   // parameter, `think`, which the chat itself needs (docs/screens.md).
   import { modelTitle } from '../../lib/modelName';
-  import { tick } from 'svelte';
-  import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import Menu, { type MenuItem } from '../Menu.svelte';
+  import AgentChip from './AgentChip.svelte';
+  import ImageAttachments from './ImageAttachments.svelte';
+  import WorkspaceChip from './WorkspaceChip.svelte';
+  import WorkspacePath from './WorkspacePath.svelte';
   import { BUILTIN_AGENT, MODES, type Mode } from '../../lib/agent';
-  import { desktop, isDesktop } from '../../lib/desktop';
+  import { autosize } from '../../lib/actions/autosize';
   import { agent } from '../../stores/agent.svelte';
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
@@ -23,43 +25,17 @@
   let options = $state('');
   // Images attached to the next message, as data URLs: shown as thumbnails until sent.
   let images = $state<string[]>([]);
-  let imageError = $state('');
-  let fileInput: HTMLInputElement | undefined = $state();
-  // The server's limits (GET /api/agent): a file it would refuse is refused here, before the send.
-  let limits = $derived(agent.caps.image_limits);
+  let attachments: ImageAttachments | undefined = $state();
   let choose = $state(false);
   let think = $state<boolean | null>(null);
   let area: HTMLTextAreaElement | undefined = $state();
   let pathOpen = $state(false);
-  let pathText = $state('');
-  let pathError = $state('');
 
-  // Who does the work (GET /api/agent): offered where more than the built-in agent can run, and
-  // chosen before the first message, since another agent would not know what was said.
-  let agentChoices = $derived(agent.caps.agents);
-  let chosen = $derived(agentChoices.find((a) => a.id === agent.agentId) ?? null);
+  // Who does the work (GET /api/agent; AgentChip): the built-in agent, or another that needs a folder.
+  let chosen = $derived(agent.caps.agents.find((a) => a.id === agent.agentId) ?? null);
   let external = $derived(agent.agentId !== BUILTIN_AGENT);
-  let agentLocked = $derived(agent.items.length > 0);
-  let agentItems = $derived<MenuItem[]>(
-    agentChoices.map((a) => ({
-      value: a.id,
-      label: a.id === BUILTIN_AGENT ? t('agent.builtin') : a.name,
-      description: !a.available
-        ? t('agent.missing', { programs: (a.missing ?? []).join(', ') })
-        : a.id === BUILTIN_AGENT
-          ? t('agent.builtin.desc')
-          : t('agent.external.desc'),
-      tone: a.available ? ('' as const) : ('err' as const),
-    })),
-  );
   let agentLabel = $derived(chosen ? (chosen.id === BUILTIN_AGENT ? t('agent.builtin') : chosen.name) : t('agent.builtin'));
   let needsFolder = $derived(external && !agent.workspace);
-
-  function pickAgent(id: string): void {
-    const a = agentChoices.find((x) => x.id === id);
-    if (!a || !a.available || agentLocked) return;
-    agent.setAgent(id);
-  }
 
   let local = $derived(agent.route === 'local');
   let model = $derived(server.info?.model ?? null);
@@ -85,7 +61,7 @@
   ]);
   function extra(v: string): void {
     if (v === 'think') think = !thinking;
-    else if (v === 'image') fileInput?.click();
+    else if (v === 'image') attachments?.pick();
     else if (v === 'choose') choose = !choose;
   }
   // A finger has no Enter key to learn about: the placeholder says so only where there is a keyboard.
@@ -106,37 +82,6 @@
       (!choose || options.trim() !== ''),
   );
 
-  // The first refusal is the one shown, as on the phones: a later file that is fine does not hide it.
-  function addImageFiles(files: Iterable<File>): void {
-    imageError = '';
-    const refuse = (why: string) => {
-      if (!imageError) imageError = why;
-    };
-    for (const f of files) {
-      if (!f.type.startsWith('image/')) {
-        refuse(t('composer.image.notImage'));
-        continue;
-      }
-      if (f.size > limits.max_bytes) {
-        refuse(t('composer.image.tooLarge', { mb: String(Math.floor(limits.max_bytes / (1024 * 1024))) }));
-        continue;
-      }
-      if (images.length >= limits.max_images) {
-        refuse(t('composer.image.max', { n: String(limits.max_images) }));
-        break;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string' && images.length < limits.max_images) images = [...images, reader.result];
-      };
-      reader.readAsDataURL(f);
-    }
-  }
-  function pickImages(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    if (input.files) addImageFiles(input.files);
-    input.value = '';
-  }
   function onPaste(e: ClipboardEvent) {
     if (!canImage || !e.clipboardData) return;
     const files = Array.from(e.clipboardData.items)
@@ -145,18 +90,10 @@
       .filter((f): f is File => !!f);
     if (files.length) {
       e.preventDefault();
-      addImageFiles(files);
+      attachments?.add(files);
     }
   }
-  function removeImage(i: number) {
-    images = images.filter((_, k) => k !== i);
-  }
 
-  let ws = $derived(agent.workspaces.find((w) => w.id === agent.workspace) ?? null);
-  let wsItems = $derived<MenuItem[]>([
-    { value: '', label: t('workspace.none'), description: t('workspace.none.desc') },
-    ...agent.workspaces.map((w) => ({ value: w.id, label: w.name, description: w.path })),
-  ]);
   let modeItems = $derived<MenuItem[]>(
     MODES.map((m) => ({ value: m, label: t(`mode.${m}`), description: t(`mode.${m}.desc`), tone: m === 'full' ? ('warn' as const) : ('' as const) })),
   );
@@ -166,7 +103,6 @@
   ]);
   // The chip says the model's name without the file's extension: the part a person tells models by.
   let routeLabel = $derived((routeItems.find((r) => r.value === agent.route)?.label ?? agent.route).replace(/\.gguf$/i, ''));
-
 
   async function send() {
     if (!canSend) return;
@@ -191,51 +127,6 @@
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send();
-    }
-  }
-
-  // The field grows with what is written, up to a third of the window, then scrolls. The measurement
-  // waits a tick: Svelte writes a bound value into the field after render effects, so a value set in
-  // code (Send clearing it, a refused message restoring it) would otherwise be measured while the
-  // field still showed the old text, and the field would keep the old size.
-  function autosize(node: HTMLTextAreaElement, _v: string) {
-    const fit = () => {
-      node.style.height = 'auto';
-      node.style.height = `${Math.min(node.scrollHeight, window.innerHeight / 3)}px`;
-    };
-    fit();
-    // The cap is a share of the window: a resize is a new cap, not a reason to wait for a key.
-    window.addEventListener('resize', fit);
-    return {
-      update: () => void tick().then(fit),
-      destroy: () => window.removeEventListener('resize', fit),
-    };
-  }
-
-  async function addFolder(close: () => void) {
-    close();
-    if (isDesktop()) {
-      const path = await desktop.pickFolder();
-      if (path) {
-        const w = await agent.addWorkspace(path);
-        if (w) agent.setWorkspace(w.id);
-      }
-      return;
-    }
-    pathText = '';
-    pathError = '';
-    pathOpen = true;
-  }
-  async function submitPath(e: SubmitEvent) {
-    e.preventDefault();
-    if (!pathText.trim()) return;
-    const w = await agent.addWorkspace(pathText.trim());
-    if (w) {
-      pathOpen = false;
-      agent.setWorkspace(w.id);
-    } else {
-      pathError = agent.actionError;
-      agent.clearError();
     }
   }
 </script>
@@ -267,41 +158,15 @@
       onkeydown={onKey}
       onpaste={onPaste}
     ></textarea>
-    {#if images.length}
-      <ul class="attachments" aria-label={t('composer.image')}>
-        {#each images as src, i (src + i)}
-          <li>
-            <img {src} alt="" />
-            <button type="button" class="ghost icon small remove" aria-label={t('composer.image.remove')} title={t('composer.image.remove')} onclick={() => removeImage(i)}>
-              <Icon name="close" size={13} />
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    {#if imageError}<p class="err small" role="alert">{imageError}</p>{/if}
+    <ImageAttachments bind:this={attachments} bind:images limits={agent.caps.image_limits} />
     {#if choose}
       <label class="visually-hidden" for="composer-options">{t('choose.options')}</label>
       <textarea id="composer-options" class="options" rows="3" placeholder={t('choose.options.placeholder')} bind:value={options}></textarea>
     {/if}
     <div class="bar">
-      <!-- Who does the work is chosen before the first message; after it, the conversation is theirs. -->
-      {#if agentChoices.length > 1 && !agentLocked}
-        <Menu items={agentItems} value={agent.agentId} label={t('agent.label')} onselect={pickAgent}>
-          {#snippet trigger()}
-            <Icon name="spark" size={15} /><span class="chip-text squeeze">{agentLabel}</span>
-          {/snippet}
-        </Menu>
-      {/if}
+      <AgentChip label={agentLabel} />
       {#if agent.caps.tools}
-      <Menu items={wsItems} value={agent.workspace ?? ''} label={t('workspace.label')} onselect={(v) => agent.setWorkspace(v || null)}>
-        {#snippet trigger()}
-          <Icon name="folder" size={15} /><span class="chip-text squeeze">{ws ? ws.name : t('workspace.none.short')}</span>
-        {/snippet}
-        {#snippet footer(close)}
-          <button type="button" onclick={() => addFolder(close)}><Icon name="plus" size={15} />{t('workspace.add')}</button>
-        {/snippet}
-      </Menu>
+      <WorkspaceChip ontype={() => (pathOpen = true)} />
       <Menu items={modeItems} value={agent.mode} label={t('mode.label')} onselect={(v) => agent.setMode(v as Mode)}>
         {#snippet trigger()}
           <Icon name={agent.mode === 'full' ? 'alert' : agent.mode === 'read_only' ? 'eye' : 'shield'} size={15} /><span class="chip-text squeeze">{t(`mode.${agent.mode}`)}</span>
@@ -318,7 +183,6 @@
       {#if extras.length}
         <!-- Image is listed whenever the local model is the route, disabled with the reason while it
              reads no images: the feature is found before it can be used, as on the phones. -->
-        {#if local}<input type="file" accept="image/*" multiple hidden bind:this={fileInput} onchange={pickImages} />{/if}
         <Menu items={extras} label={t('composer.more')} onselect={extra} switches chevron={false}>
           {#snippet trigger()}
             <Icon name="plus" size={16} /><span class="visually-hidden">{t('composer.more')}</span>
@@ -350,48 +214,9 @@
   {/if}
 </form>
 
-<Dialog bind:open={pathOpen} title={t('workspace.add')}>
-  <form id="path-form" onsubmit={submitPath}>
-    <p class="muted">{t('workspace.path.help')}</p>
-    <label for="ws-path">{t('workspace.path')}</label>
-    <input id="ws-path" type="text" class="wide" placeholder={t('workspace.path.example')} bind:value={pathText} autocomplete="off" spellcheck="false" />
-    {#if pathError}<p class="err small" role="alert">{pathError}</p>{/if}
-  </form>
-  {#snippet actions()}
-    <button type="button" onclick={() => (pathOpen = false)}>{t('action.cancel')}</button>
-    <button type="submit" form="path-form" class="primary" disabled={!pathText.trim()}>{t('workspace.add.confirm')}</button>
-  {/snippet}
-</Dialog>
+<WorkspacePath bind:open={pathOpen} />
 
 <style>
-  /* The images going with the next message: small, removable, above the chips. */
-  .attachments {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s2);
-    list-style: none;
-    margin: 0;
-    padding: 0 var(--s3) var(--s2);
-  }
-  .attachments li {
-    position: relative;
-  }
-  .attachments img {
-    display: block;
-    width: 64px;
-    height: 64px;
-    object-fit: cover;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-  }
-  .attachments .remove {
-    position: absolute;
-    top: -6px;
-    right: -6px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 50%;
-  }
   /* A per-message extra that is on: said in words beside the "+", so it is not forgotten. */
   .state {
     font-size: var(--fs-sm);
@@ -518,17 +343,5 @@
   .hint {
     margin: 0;
     padding: 0 var(--s2);
-  }
-  .wide {
-    width: 100%;
-    font-family: var(--mono);
-  }
-  .err {
-    color: var(--err);
-  }
-  label[for='ws-path'] {
-    display: block;
-    font-weight: 550;
-    margin-bottom: var(--s1);
   }
 </style>
