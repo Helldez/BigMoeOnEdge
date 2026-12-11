@@ -43,6 +43,7 @@ import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.onMachine
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.ui.ChatNav
 import io.bigmoeonedge.app.ui.BmoeTheme
 import androidx.compose.foundation.layout.Column
@@ -100,8 +101,8 @@ private val MachineIcon: ImageVector = ImageVector.Builder("machine", 24.dp, 24.
 /** A screen and the bar item that shows it as current: Metrics has no item of its own, it sits under Settings. */
 private enum class Screen(val label: String, val icon: ImageVector?) {
     CHAT("Chat", Icons.Filled.Email),
-    /** The plan, shown as the machine it runs on (docs/screens.md, "Machine"). */
-    PLAN("Machine", MachineIcon),
+    /** The plan, shown as the machine it runs on (docs/screens.md, "Configurator (the plan)"). */
+    PLAN(Words.t("nav.plan"), MachineIcon),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
     SETTINGS("Settings", Icons.Filled.Settings),
     METRICS("Metrics", null),
@@ -143,6 +144,16 @@ private fun Root() {
         if (screen == Screen.CHAT && Setup.firstRun(m.local.size, downloading = m.catalog.any { it.serverStatus == "downloading" })) {
             screen = Screen.SETUP
         }
+    }
+    // A measurement or a load that starts, from any screen or client, opens the Configurator, where its
+    // progress and the plan it runs on are shown (as on every UI). The first run keeps its own steps.
+    val starts by remember { Engine.state.map { it.starts }.distinctUntilChanged() }.collectAsStateWithLifecycle(0)
+    // Only a start seen after this screen was composed: one counted before (a rotation, a return to
+    // the app) has already been shown.
+    var startsSeen by rememberSaveable { mutableStateOf(Engine.state.value.starts) }
+    LaunchedEffect(starts) {
+        if (starts > startsSeen && screen != Screen.SETUP) screen = Screen.PLAN
+        startsSeen = starts
     }
     // While the keyboard is up the window is resized above it, and the bars would ride on top of it,
     // taking the room the field being typed into needs (and covering a screen's own button). Nobody

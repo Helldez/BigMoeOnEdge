@@ -41,6 +41,9 @@ final class Engine: ObservableObject {
     @Published private(set) var planError: String?
     /// A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic.
     @Published private(set) var measuring = false
+    /// How many measurements and loads were seen starting, by this app or any other client: the app
+    /// opens the Configurator on each, where its progress and its plan are shown (as every UI does).
+    @Published private(set) var starts = 0
     /// Stop was asked for the measurement or load under way; cleared once the engine has settled.
     @Published private(set) var stopping = false
     /// What the last Stop ended, said like a failed load but not as an error, until the next starts.
@@ -247,6 +250,7 @@ final class Engine: ObservableObject {
     func measurePlan() async {
         guard !measuring else { return }
         measuring = true
+        starts += 1
         planError = nil
         stopped = nil
         var cancelled = false
@@ -311,6 +315,7 @@ final class Engine: ObservableObject {
             // usual). A measurement this app asked for settles when its answer comes (measurePlan).
             if next.busyLoading, before?.busyLoading != true {
                 stopped = nil
+                starts += 1
             } else if !next.busyLoading, !measuring {
                 settleStop(next.state == .empty)
             }
@@ -351,7 +356,10 @@ final class Engine: ObservableObject {
         case "discover":
             discoveries += 1
         case "plan_progress":
-            planProgress = PlanProgress(o)
+            // A measurement with a model loaded leaves the state ready: its first stage is its start.
+            let next = PlanProgress(o)
+            if next != nil, planProgress == nil { starts += 1 }
+            planProgress = next
         case "log":
             logEvents += 1
         case "conversation", "item", "delta", "prefill":

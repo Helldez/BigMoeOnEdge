@@ -65,6 +65,16 @@
     });
   });
 
+  // A measurement or a load that starts, from any screen or client, opens the Configurator, where its
+  // progress and the plan it runs on are shown. The first-run setup keeps its own steps: it opens
+  // the conversation once the model can answer.
+  $effect(() => {
+    if (server.starts === 0) return;
+    untrack(() => {
+      if (router.route !== 'plan' && router.route !== 'setup') location.hash = href('plan');
+    });
+  });
+
   // Another screen opens at its top: the scroll of the one left behind is not carried over.
   let screenEl = $state<HTMLElement | null>(null);
   $effect(() => {

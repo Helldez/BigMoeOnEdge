@@ -502,6 +502,11 @@ data class EngineUi(
     val stopping: Boolean = false,
     /** What the last Stop ended ([STOPPED_LOAD], [STOPPED_MEASURE]), said until the next starts; "" none. */
     val stopped: String = "",
+    /**
+     * How many measurements and loads were seen starting, by this app or any other client: the app
+     * opens the Configurator on each, where its progress and its plan are shown (as every UI does).
+     */
+    val starts: Int = 0,
 ) {
     val ready get() = serverUp && info?.ready == true
     val generating get() = info?.generating == true
@@ -752,7 +757,7 @@ object Engine {
                 // A load or measurement that begins clears what the last Stop said; one that ends after
                 // a Stop ended by it where the engine is empty again (a load that won the race opens as
                 // usual). A measurement this app asked for settles when its answer comes (measurePlan).
-                if (loadingNow && !loadingBefore) _state.update { it.copy(stopped = "") }
+                if (loadingNow && !loadingBefore) _state.update { it.copy(stopped = "", starts = it.starts + 1) }
                 else if (!loadingNow && !_state.value.measuring) settleStop(info.state == "empty")
                 _state.update {
                     it.copy(
@@ -802,7 +807,8 @@ object Engine {
                 val step = o.optString("step")
                 val p = if (step.isEmpty() || step == "done") null
                 else PlanProgress(step, o.optString("label").ifEmpty { step }, o.optInt("index"), o.optInt("count"))
-                _state.update { it.copy(planProgress = p) }
+                // A measurement with a model loaded leaves the state ready: its first stage is its start.
+                _state.update { it.copy(planProgress = p, starts = if (p != null && it.planProgress == null) it.starts + 1 else it.starts) }
             }
             // The conversations travel on the same stream (docs/agent.md).
             "conversation", "item", "delta", "prefill" -> Chat.onEvent(ev.event, o)
@@ -889,7 +895,7 @@ object Engine {
     /** Measure the phone for the chosen model: the probes run, and the plan shown is the new one. */
     fun measurePlan() {
         if (_state.value.measuring) return
-        _state.update { it.copy(measuring = true, planError = "", stopped = "") }
+        _state.update { it.copy(measuring = true, planError = "", stopped = "", starts = it.starts + 1) }
         scope.launch {
             var cancelled = false
             catching { PlanResult.of(api.plan(measure = true)) }

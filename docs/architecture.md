@@ -32,8 +32,7 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 adapter_util (what the protocol adapters read the same way: a string field, a
                 tool_choice), param_keys (the parameter keys the server names, written once),
                 model_files (which gguf names make one model, the one-level folder scan, and what a
-                file is for by its header: model, projector, draft), plan_view (the plan as the Machine
-                screen draws it, every word included, and a tried change's effects in words),
+                file is for by its header: model, projector, draft), plan_view (the plan as the Configurator draws it, every word included, and a tried change's effects in words),
                 device_pictures (which picture shows a device: rules read from catalog/devices.json),
                 run_log (the last runs, expected against measured), download_policy (which download failures
                 are retried and when, what a resume needs on disk, where a .part may be deleted,

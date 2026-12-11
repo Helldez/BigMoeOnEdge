@@ -2,7 +2,7 @@
 
 Every UI of this project (the web UI the desktop app and the server show, the Android app, the iOS
 app) is a client of the same `bmoe-server` API ([server-api.md](server-api.md), the agent's routes in
-[agent.md](agent.md)) and shows the same screens: conversations, Machine (the plan), Models and Settings (with
+[agent.md](agent.md)) and shows the same screens: conversations, the Configurator (the plan), Models and Settings (with
 Metrics inside it), and a first-run setup; the desktop's conversations are the agent's, with Skills, Tasks and
 Server & apps beside them, and the phone apps are chat apps
 ([below](#the-phone-apps-chat-not-the-agent)). This page says what each screen shows, what a
@@ -28,7 +28,7 @@ written from it by `scripts/words.py`; a key any UI names that the dictionary la
 
 - **The sidebar** (on a phone, a drawer behind a menu button in the top bar): the mark and the name;
   New conversation, the column's one filled button; a search over conversation titles; the way to
-  every other screen, one column, the machine first: Machine, Models, Skills, Tasks, Server & apps,
+  every other screen, one column, the machine first: Configurator, Models, Skills, Tasks, Server & apps,
   Settings; the conversations the server holds, each
   workspace's together under its folder name, then the plain chats by date (today, yesterday, the
   previous 7 and 30 days, older), each row with its title, when it was last updated, and its state
@@ -64,8 +64,13 @@ in the composer and nothing over the screen; one the screen does not show (a net
 the open conversation's while another screen is up) is said, with Stop, on every UI: the banner on
 the desktop, the line on a phone.
 
+A measurement or a load that starts opens the Configurator, on every UI and whoever started it
+(a Load on Models, an auto load a chat request set off, another client, Measure): its progress and
+the plan it runs on are shown there. The first run is the one exception: it keeps its own steps and
+opens the conversation once the model can answer.
+
 A measurement or a load under way has Stop there too, on every UI: an auto load's measuring and
-loading, a load on the settings as they are, and a measurement asked for on Machine (said "Measuring
+loading, a load on the settings as they are, and a measurement asked for in the Configurator (said "Measuring
 this computer for the plan", with a model loaded or not). Stop sends `POST /api/cancel`, which
 reaches all of them (docs/server-api.md); the button reads "Stopping…" until the engine settles.
 Once it has, the line says what Stop ended, like a failed load but not as an error ("The load was
@@ -79,7 +84,7 @@ says the same and offers Load it again instead of starting by itself.
 | server unreachable | "Engine not running" (phone: with the first line of why) | start it (phone), wait (desktop reconnects) |
 | `empty` | "No model loaded" | the way to Models |
 | any, a download running | "Downloading 42%" (or "2 downloads 42%"), beside the state | the way to Models |
-| `planning`, `loading`, or a measurement asked for on Machine | "Loading model…" (with auto-plan: "Measuring, then loading…"; a measurement alone: "Measuring this computer for the plan") | Stop |
+| `planning`, `loading`, or a measurement asked for in the Configurator | "Loading model…" (with auto-plan: "Measuring, then loading…"; a measurement alone: "Measuring this computer for the plan") | Stop |
 | `empty` after a Stop | "The load was stopped" / "The measurement was stopped" | dismiss; the way to Models |
 | `ready` | desktop: the model's name, "ready"; phone: nothing | everything |
 | `ready`, `generating`, an answer the screen shows | desktop: the model's name, "generating"; phone: nothing | Stop, in the composer |
@@ -124,7 +129,7 @@ conversation with no folder.
   time split by role (storage, compute, the rest) as a row of cells, the prompt-reading speed, and
   every figure in plain words with a line saying what it measures: Answer speed (against the rate the plan
   expected, when it predicts one), Found in memory, Waiting for disk, Reading the message, Context
-  used `900 of 16,384 tokens`, Guesses kept under speculation, Stopped; then links to the plan (See the plan, on Machine) and
+  used `900 of 16,384 tokens`, Guesses kept under speculation, Stopped; then links to the plan (See the plan, in the Configurator) and
   to Metrics. A disclosure, never a tooltip: a finger and a keyboard reach it. The answer itself sits on
   a paper sheet with no header: the model's name is in the composer and the model card, not on
   every answer. Before the first word: "Reading
@@ -203,8 +208,8 @@ conversation with no folder.
   under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
 - **An empty conversation** on the web UI, once a local model is ready and the plan has seen the
   machine, opens on the machine itself: a strip of its parts on the cutting mat, drawn and wired as
-  on the Machine screen (storage, memory, every device that computes, the speed of the last answer
-  as the view's one readout; the whole strip leads to Machine), then "Everything runs on this
+  on the Configurator (storage, memory, every device that computes, the speed of the last answer
+  as the view's one readout; the whole strip leads to the Configurator), then "Everything runs on this
   computer.", the loaded model by name and what the conversation can do, and three questions to
   try. Otherwise, and on the phones, it reads from the left: who answers (Moe in the engine's mood, the
   model's name and the engine's state in words; with a model ready: "Private: everything stays on
@@ -409,11 +414,12 @@ reads as all there is), the models for this computer, and where models live.
 The phone apps show Your models, Hugging Face and the link the same way; they do not show the table
 for this computer.
 
-## Machine (the plan)
+## Configurator (the plan)
 
 What it is: the machine, the model and every decision the hardware planner took between them, drawn
 as the hardware it runs on and told as choices a person can follow and change. The navigation calls
-it Machine; the route is still `#/plan`.
+it Configurator: the place where how the model runs on this machine is set, by the plan and by
+hand. The route is still `#/plan`, and the code calls it the machine view.
 
 The web UI and the desktop app show it as below; the Android and iOS apps show the same plan in one
 column ([below](#on-a-phone-the-android-and-ios-apps)).
@@ -511,7 +517,7 @@ server beside a code a UI colours by.
 
 ### On a phone (the Android and iOS apps)
 
-The Android and iOS apps reach this screen from the tab bar (Chat, Machine, Models, Settings) and
+The Android and iOS apps reach this screen from the tab bar (Chat, Configurator, Models, Settings) and
 show the same plan as the web UI, stacked in one column for a phone. Every word is still the
 server's, beside a code the app reads for a colour.
 
@@ -640,7 +646,7 @@ control that needs the width (a list of devices to tick, a path) goes under the 
   updates the Play one); a newer release opens its page, since the feed carries no installer for a
   phone.
 - **Engine.** The rows of the parameter table about the answer (`group_place: answer`), below. The
-  rows about how this machine runs it live on the Machine screen's Choices. A card here says so and
+  rows about how this machine runs it live on the Configurator's Choices. A card here says so and
   opens it, and a link to one of them (`#/settings/<key>`) lands there. A link to any other row opens it here.
 
 - **From the table** (`GET /api/params`): one fold per group, in the table's order
@@ -671,7 +677,7 @@ control that needs the width (a list of devices to tick, a path) goes under the 
   A row the person set lives there and leaves its group, so each row appears once; a reset sends it
   back.
 - **Deep links.** `#/settings/<key>` lands on that row: its group opened, the field scrolled into
-  view and focused. The Machine screen's decisions and the
+  view and focused. The Configurator's decisions and the
   context warning link this way.
 - **Where a value came from.** One chip per row: `default`, `from the plan`, or `set by you`. A
   value the person set can be reset; where the plan decided a different value, the row offers

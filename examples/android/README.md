@@ -6,7 +6,7 @@ storage, and hand the phone's hardware to any OpenAI-compatible client on the ne
 It is a client of `bmoe-server`, the same engine process the desktop runs
 ([docs/application-framework.md](../../docs/application-framework.md)). The APK carries the server
 as `libbmoe-server.so`; a foreground service starts it on loopback with the app's data directory,
-and its screens (Chat, Machine, Models, Settings, and Metrics from Settings) speak its HTTP API
+and its screens (Chat, Configurator, Models, Settings, and Metrics from Settings) speak its HTTP API
 ([docs/server-api.md](../../docs/server-api.md)), exactly as the web UI does on a laptop. A process
 of its own is the crash boundary: a driver that ends the engine does not end the app.
 
@@ -196,15 +196,14 @@ catalog's Q2_K build keeps about as much in memory (4357 MiB by its header), so 
 
 ## Loading, and the plan
 
-**Load** on the Models screen opens the model. With **Plan before every load** on (the Machine
-tab; on by default), the engine first measures the phone (storage read rate, what memory it can
+**Load** on the Models screen opens the model. With **Plan before every load** on (the Configurator tab; on by default), the engine first measures the phone (storage read rate, what memory it can
 hold and lock, each compute device in a process of its own) and chooses the streaming settings for
-that model, then loads. The Machine tab (the bar reads Chat, Machine, Models, Settings) first says
+that model, then loads. The Configurator tab (the bar reads Chat, Configurator, Models, Settings) first says
 which model the plan is for ("For <file name>": the planned model, else the one a load would open,
-with **Change** to Models), then reads top down (`docs/screens.md`, "Machine (the plan)"): the
+with **Change** to Models), then reads top down (`docs/screens.md`, "Configurator (the plan)"): the
 plan in one sentence and the machine in a line, then Measure again and Apply plan (an error at the
-top has its own Measure again; Apply lists the settings it changed, each a link to its row on
-Machine or in Settings). Under them the machine as the web UI draws it, on the cutting mat, top to bottom: the
+top has its own Measure again; Apply lists the settings it changed, each a link to its row in the
+Configurator or in Settings). Under them the machine as the web UI draws it, on the cutting mat, top to bottom: the
 storage with its read rate, the memory with what the plan holds and its bar (its rows open on a
 tap), the devices the run uses, each on its picture's plate (the server's pictures, drawn from
 the app's own vectors) in its role's colour and joined by connectors that say what moves between
@@ -221,7 +220,7 @@ prices on the facts it measured (`POST /api/plan/try`: what it would be, the spe
 the memory, the answers' quality, what else it moves), then Keep this, Back to automatic or Cancel;
 nothing is kept until Keep this. **Last runs** (`GET /api/runs`) lists the runs this server made,
 the speed each was expected at against the one it wrote at. Settings keeps what the answer is
-(length, thinking, context, sampling) and a card that opens Machine. At the foot, for developers,
+(length, thinking, context, sampling) and a card that opens the Configurator. At the foot, for developers,
 the folded **Command** with Copy, and Copy diagnostic, which puts the command and the planner's
 whole account on the clipboard for a bug report: the one place a run is copied as a command, on
 every UI. A field saves itself after a 400 ms pause in the typing (or on Done, or when left), with
@@ -235,7 +234,7 @@ idle minutes to give the phone its memory back; the next message reloads it.
 The status line above the navigation bar, on every screen, shows only while there is something to
 know or act on: the engine unreachable, connecting, measuring, loading, failed or without a model,
 in words and never a figure, and the running downloads ("Downloading 42%", or "2 downloads 42%"),
-which lead to Models. Measuring (an auto load's, or Measure on Machine) and loading have Stop
+which lead to Models. Measuring (an auto load's, or Measure in the Configurator) and loading have Stop
 there; once the engine has stopped, the line says what was stopped, not as an error, with OK to
 dismiss it. A model ready or writing shows nothing there. With "Serve
 on the network" on, or once a request was refused for the context, a loaded model whose context is
@@ -275,7 +274,7 @@ being answered, under a search that filters them by title; a row's menu renames 
   read at), live while it is written; tapping it opens each figure with what it measures (Answer
   speed against what the plan expected; where each token's time went, as whole shares that add up
   to 100%; Found in memory, as "81 of every 100 parts"; Reading the message; Context used; Guesses
-  kept) and links to the plan (See the plan, on the Machine tab) and to Metrics. A notice says, in words, why
+  kept) and links to the plan (See the plan, in the Configurator) and to Metrics. A notice says, in words, why
   something did not happen. Stop ends the answer.
 - **The composer.** The prompt, across the whole sheet, and under it the + and Send, or Stop while
   an answer is written, as on the web and iOS; the + holds **Image** and **Take a photo**, when the loaded model reads images (a projector file beside
@@ -329,7 +328,7 @@ from the plan, set by you); a value you set can be reset, or, where the plan dec
 another, replaced with **Use plan value**. **Reset all my values** removes yours after asking,
 leaving what the engine was launched with and the model. A number shows its unit, the name of a
 special value and the usual range. "Needs reload" marks only a row whose value differs from the
-loaded model's, and a banner offers the Reload. A link from the Machine tab or the context warning
+loaded model's, and a banner offers the Reload. A link from the Configurator tab or the context warning
 lands on its row.
 
 **Serve on the network** is the first card on the page, folded like the rest, with its state in
@@ -383,8 +382,7 @@ the backend, and a device the plan found unusable or wrong carries the plan's wo
 choosing it removes yours, and the planner chooses, as before. It measures every compute device the
 build carries (the GPU through Vulkan or OpenCL, a Snapdragon's NPU through Hexagon, all three in
 the release APK) on the prefill's wide matmul and arms the fastest, for the prefill only; decode
-stays on the cores. Automatic says what it comes to now ("Automatic (now: ...)"), and the Machine
-tab says why. The app names no device: the list and its words are the server's. See
+stays on the cores. Automatic says what it comes to now ("Automatic (now: ...)"), and the Configurator tab says why. The app names no device: the list and its words are the server's. See
 `../../docs/npu-prefill.md`.
 
 ## Metrics
