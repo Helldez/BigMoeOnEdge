@@ -289,7 +289,50 @@ Plan plan_run_placed(const RunConfig & base,
                      const PlanRequest & req,
                      const PlannerPolicy & pol);
 
+// What a device expert cache's miss is read at, in MiB/s, and the words for it: the one place a miss's rate
+// is chosen, for every rule that prices one. Where the host writes the device's buffers in place the reader
+// lanes fill the slots (`asked` of them, else the storage's best count at the expert's slice), at the
+// storage's rate there. Where the backend refuses that (ComputeDevice::fills_in_place) the cache copies each
+// miss out of the model's mapping, whose expert pages were handed back, and the thread that copies faults the
+// bytes in. Its rate, from the surest source there is: a decode here (the seconds a fault cost its steps,
+// StorageFacts::decode_fault_s, over the bytes a fault moves on that path, mapped_copy_fault_bytes), else the
+// storage probe's timing of the copy (mapped_copy_mibs), else the one-lane rate at the slice, said to be
+// unmeasured. Measured on a 12 GB phone with a Snapdragon NPU, a cache priced at the best lanes at about 22
+// tok/s decoded at 5.5 to 8.4, each token's time 67 ms plus 270 us per major fault (#876).
+struct MissRead {
+    enum class From { Lanes, Decode, Probe, OneLane };
+    double mibs = 0.0; // 0: no price
+    uint32_t lanes = 0;
+    From from = From::Lanes;
+    bool copied() const { return from != From::Lanes; }
+    std::string words() const {
+        char b[220];
+        switch (from) {
+        case From::Lanes:
+            std::snprintf(b, sizeof(b), "read into the slots at %.0f MiB/s on %u lane%s", mibs, lanes,
+                          lanes == 1 ? "" : "s");
+            break;
+        case From::Decode:
+            std::snprintf(b, sizeof(b),
+                          "copied out of the model's mapping at %.0f MiB/s, as a decode here faulted them", mibs);
+            break;
+        case From::Probe:
+            std::snprintf(b, sizeof(b),
+                          "copied out of the model's mapping at %.0f MiB/s, as the storage probe copied them", mibs);
+            break;
+        case From::OneLane:
+            std::snprintf(b, sizeof(b),
+                          "copied out of the model's mapping, priced at %.0f MiB/s on 1 lane (the copy's own rate "
+                          "unmeasured)",
+                          mibs);
+            break;
+        }
+        return b;
+    }
+};
+
 // cost_model.cpp
+MissRead miss_read(const HardwareProfile & hw, const ComputeDevice & dev, uint32_t slice, int asked);
 double expert_share_at(const ModelProfile & model, uint64_t bytes);
 const char * expert_share_source(const ModelProfile & model);
 double fitter_decode_ceiling(const Planning & s, uint64_t host_expert_bytes);

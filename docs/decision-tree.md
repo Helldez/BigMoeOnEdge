@@ -769,6 +769,7 @@ flowchart TD
     plan_backends["<b>plan.backends</b><br/>One backend per card"]
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
+    plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>A device that refuses the in-place fill: its cache's misses priced as the copy they are"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
     plan_cache_warm["<b>plan.cache-warm</b><br/>A device expert cache warmed at load from the model's routing record [EXPERIMENTAL]"]
     plan_failed_width["<b>plan.failed-width</b><br/>A device that failed under the graph is handed half its width"]
@@ -791,6 +792,7 @@ flowchart TD
     plan_shared_sides["<b>plan.shared.sides</b><br/>Device or cores: lost, unmeasured, priced"]
     plan_dense["<b>plan.dense</b><br/>How the dense weights are held"]
     plan_decode_cost["<b>plan.decode-cost</b><br/>Calibrate the price on what an earlier load measured"]
+    plan_read_rate["<b>plan.read-rate</b><br/>Price flash at the rate a decode here read it"]
     plan_prefill["<b>plan.prefill</b><br/>A prefill device (prompts on a device, answers on the cores)"]
     plan_prefill_survey["<b>plan.prefill.survey</b><br/>Which device, if any, prefills faster"]
     plan_prefill_fit["<b>plan.prefill.fit</b><br/>Fit the prefill device's slots"]
@@ -814,6 +816,7 @@ flowchart TD
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
+    plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
     plan_tier -->|"a device qualifies"| plan_tier_rates
     plan_tier_rates -->|"faster"| plan_tier_measured
     plan_tier_measured -->|"cache wins"| plan_tier_arm
@@ -861,7 +864,8 @@ flowchart TD
     plan_staging -.-> plan_resident
     plan_resident -.-> plan_dense
     plan_dense -.-> plan_decode_cost
-    plan_decode_cost -.-> plan_prefill
+    plan_decode_cost -.-> plan_read_rate
+    plan_read_rate -.-> plan_prefill
     plan_prefill -.-> plan_ledger
     plan_ledger -.-> plan_tables
     plan_tables -.-> plan_cache_lock
@@ -1097,6 +1101,20 @@ flowchart TD
   whose buffers fit in the cache plus the small batches' buffers (unless `ubatch` is pinned), `trial.device_tier = 1`,
   `trial.answer_device` unless confirmed, `fallback` = the streaming plan.
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
+
+#### `plan.shared-cache.copied` — A device that refuses the in-place fill: its cache's misses priced as the copy they are
+- parent: `plan.shared-cache`
+- when: the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)
+- code: `core/src/plan/cost_model.cpp` · `miss_read`
+- condition: `if (dev.fills_in_place == Tri::No) {`
+- The device's backend exports no in-place write of its buffers (`fills_in_place`, asked of its
+  registry in `probe_devices`): the cache copies each miss out of the model's mapping, whose expert
+  pages were handed back → a miss is priced at what a decode here measured (`decode_fault_s` over
+  `mapped_copy_fault_bytes`, `plan.read-rate`), else at the storage probe's timing of that copy
+  (`mapped_copy_mibs`), else at the storage's one-lane rate at the expert slice, and the plan's
+  words say which.
+- Otherwise (Yes or Unknown) the misses are priced on the fill's lanes: the storage's best count, or
+  `device_cache_fill_lanes` where a configuration sets it.
 
 #### `plan.record-unstreamed` — A run that does not stream records its routing where no record exists
 - parent: —
@@ -1369,6 +1387,17 @@ flowchart TD
 - Measured on the same placement → the compute price and the hit credit are scaled to the measured
   ones (`compute_scale`, `hit_scale`).
 - Another placement → unchanged.
+
+#### `plan.read-rate` — Price flash at the rate a decode here read it
+- parent: —
+- code: `core/src/plan/planner.cpp` · `calibrate_storage`
+- condition: `if (best == 0 || probe <= 0.0 || lanes != mk.decode_io_lanes) {`
+- Only where an earlier load read on lanes (`MeasuredKnobs::decode_read_mibs`).
+- Another lane count than this plan's, or no probed rate → the probe's rate stands.
+- Same lanes → `StorageFacts::rate_scale` = the decode's rate over the probe's, never above 1 (a decode
+  faster than the probe was served from the file cache). Every flash price reads it.
+- The decode's fault cost (`decode_fault_s`) is carried to `StorageFacts`, where `miss_read` prices a
+  copied miss at it.
 
 #### `plan.prefill` — A prefill device (prompts on a device, answers on the cores)
 - parent: —

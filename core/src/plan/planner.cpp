@@ -314,13 +314,87 @@ Plan plan_run(const RunConfig & base,
               const PlanRequest & req) {
     return plan_run(base, hw, model, placement, req, PlannerPolicy::defaults());
 }
+namespace {
+// The storage as this model's own decode met it on a load here, set on a copy of the probed facts, which every
+// price then reads; `why` is what the plan says, empty where nothing was measured.
+//
+// The lanes' rate (MeasuredKnobs::decode_read_mibs), where it is slower than the probe's at the same slice and
+// lane count: StorageFacts::rate_scale. Only for the lane count this plan reads with, as the decode's compute
+// is only for its thread count. Never above the probe: a decode that read faster than the file read alone was
+// served from the system's file cache, which held those bytes that once and promises nothing for the next load.
+//
+// What a major fault cost the decode's steps (MeasuredKnobs::decode_fault_s): StorageFacts::decode_fault_s, the
+// rate a miss copied out of the mapping is priced at (miss_read).
+HardwareProfile calibrate_storage(const HardwareProfile & probed,
+                                  const ModelProfile & model,
+                                  const RunConfig & base,
+                                  const PlanRequest & req,
+                                  std::string & why) {
+    HardwareProfile hw = probed;
+    hw.storage.rate_scale = 1.0;
+    why.clear();
+    const MeasuredKnobs & mk = model.knobs;
+    hw.storage.decode_fault_s = mk.decode_fault_s;
+    if (mk.decode_fault_s > 0.0) {
+        char b[160];
+        std::snprintf(b, sizeof(b), "a decode here spent %.0f us per major fault", 1e6 * mk.decode_fault_s);
+        why = b;
+    }
+    const uint32_t slice = (uint32_t) model.expert_slice_bytes;
+    if (!(mk.decode_read_mibs > 0.0) || mk.decode_io_lanes <= 0 || slice == 0) return hw;
+    const uint32_t best = hw.storage.best_lanes(slice);
+    const int lanes = req.is_pinned("io-threads")
+                          ? base.moe.io_threads
+                          : std::max(1, std::min<int>((int) best, MoeStreamConfig::io_threads_max));
+    const double probe = hw.storage.rate_at(slice, (uint32_t) lanes);
+    char b[360];
+    // dt:plan.read-rate
+    if (best == 0 || probe <= 0.0 || lanes != mk.decode_io_lanes) {
+        std::snprintf(b, sizeof(b),
+                      "a decode here read the experts at %.0f MiB/s on %d lane(s); this plan reads on %d, where the "
+                      "storage probe %s, so a figure measured on another count does not answer for it",
+                      mk.decode_read_mibs, mk.decode_io_lanes, lanes, probe > 0.0 ? "has its own rate" : "has none");
+    } else {
+        hw.storage.rate_scale = std::min(1.0, mk.decode_read_mibs / probe);
+        std::snprintf(b, sizeof(b),
+                      "a decode here read the experts at %.0f MiB/s on %d lane(s), where the storage probe read this "
+                      "model's %u KiB slices at %.0f: %s",
+                      mk.decode_read_mibs, lanes, slice >> 10, probe,
+                      hw.storage.rate_scale < 1.0 ? "every flash read is priced at the decode's rate"
+                                                  : "the probe's rate stands, since a decode that read faster was "
+                                                    "served from the file cache, which promises nothing for the next "
+                                                    "load");
+    }
+    why = why.empty() ? std::string(b) : why + "; " + b;
+    return hw;
+}
+} // namespace
+
 Plan plan_run(const RunConfig & base,
-              const HardwareProfile & hw,
+              const HardwareProfile & probed,
               const ModelProfile & model,
               const Placement & projected,
               const PlanRequest & req,
               const PlannerPolicy & pol) {
+    std::string read_why;
+    const HardwareProfile hw = calibrate_storage(probed, model, base, req, read_why);
     Plan p = plan_rules::plan_run_placed(base, hw, model, projected, req, pol);
+    if (!read_why.empty() && std::none_of(p.decisions.begin(), p.decisions.end(),
+                                          [](const Decision & d) { return d.knob == "read-rate"; })) {
+        Decision d;
+        d.knob = "read-rate";
+        const bool scaled = hw.storage.rate_scale < 1.0;
+        char v[32];
+        std::snprintf(v, sizeof(v), "x%.2f", hw.storage.rate_scale);
+        d.value = scaled ? v : "probed";
+        d.source = scaled || hw.storage.decode_fault_s > 0.0 ? Source::Measured : Source::Derived;
+        d.brief = scaled ? "Flash reads priced at the rate a decode here read them."
+                  : hw.storage.decode_fault_s > 0.0
+                      ? "Reads the cache copies out of the mapping priced at what a fault cost a decode here."
+                      : "Flash reads priced at the storage probe's rate.";
+        d.reason = read_why;
+        p.decisions.push_back(d);
+    }
     plan_rules::cap_failed_width(p, model, req);
     // The rules after the placement weigh one device per card too, as plan_run_placed's did.
     const HardwareProfile one_per_card =

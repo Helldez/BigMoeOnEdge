@@ -1548,6 +1548,34 @@ of the second kind, G25h on one of the first where the build has one: misses fil
 in the background, every background fill held back so that a lookup that reads a slot before its fill
 lands fails the gate).
 
+Whether the misses can be written in place is a fact of the device, `fills_in_place`, asked of its
+backend where the devices are listed: the function the backend's registry exports for it
+(`ggml_backend_buffer_get_host_base`), the same one llama.cpp's cache asks for. A backend that
+exports none (the Snapdragon NPU's, whose buffers the host can write but whose weights it repacks as
+they arrive) has its cache copy each miss out of the model's mapping, whose expert pages were handed
+back at load, so the copying thread faults the miss in alone. The storage probe times that path
+itself, `mapped_copy_mibs`: it maps the expert file, hands the pages of a few expert slices back with
+the engine's own calls (out of the mapping and out of the system's cache of the file), and copies
+each slice on one thread, at most 64 slices or one second (offsets drawn across the experts' spans,
+past what the mapped read arm warmed). The plan prices a copied miss at that rate, and where it was
+not measured at the storage's one-lane rate at the expert slice, saying it is unmeasured. A system
+that cannot drop a file's cache (Darwin, Windows) leaves it unmeasured: the copy would time memory,
+and a second plan what the first read in. On a 16 GB laptop, before that rule, the first run copied
+at 850 MiB/s against 2843 for one lane at the slice, and the second at 16855. On a 12 GB phone
+with a Snapdragon NPU the cache side was priced on the best lanes at about 22 tok/s and decoded at 5.5
+to 8.4, each token's time 67 ms plus 270 us per major fault (#876). A staged fill that would let such a
+device read its misses on the lanes is #877.
+
+What a decode here measured comes first. The probe counts the major faults its copies took
+(`mapped_copy_fault_bytes`, the bytes one fault moves on that path: a page, or a page and what the
+kernel read ahead), and a load that timed its decode fits the seconds a step spent per fault
+(`MeasuredKnobs::decode_fault_s`, [measured-planning.md](measured-planning.md#step-5-the-decodes-own-cost-the-coefficient-a-runs-counters-correct)).
+A copied miss is priced at the decode's rate (bytes per fault over seconds per fault) where both are
+known, else at the probe's copy, else at the one-lane rate (`miss_read`, the one place a miss's rate is
+chosen, its words saying which). A platform that counts no faults leaves the decode's figure unmeasured.
+The rate the lanes read at during a decode scales the whole storage curve down the same way
+(`StorageFacts::rate_scale`, the `read-rate` line).
+
 ### A model held in memory, on a device that shares it
 
 On a machine whose accelerator reads the host's own memory (an integrated GPU, Apple's unified

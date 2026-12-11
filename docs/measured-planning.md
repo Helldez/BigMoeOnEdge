@@ -532,9 +532,29 @@ without a device of their own, an unchanged plan.
   the prior and the curve, never above the replay; an empty record leaves the plan as it is);
   record round-trip checks in the `knob_trial` test; gate G24d, a streamed decode with no trial whose
   answer is the resident one and whose record carries the decode's cost.
-- **Not done.** The read rate is not calibrated: the expert lane's price stays the storage probe's,
-  so where the flash waits are what the plan got wrong this does not correct it. A load that runs the
-  plan `bmoe-server` holds keeps that plan on `GET /api/plan` until the next measurement or load.
+- **The read rate** (#876, superseding #790). The same windows sum the bytes the read lanes delivered
+  and the time they took to read them: a token's read wait where reads are serial, and under overlap
+  the lanes' busy time over their count, which is at most the time they took, so the rate can only
+  read high: `decode_read_mibs`, at `decode_io_lanes` lanes, replaced whole with the decode's cost.
+  The next plan on the same lane count scales the storage curve by the decode's rate over the probe's
+  (`StorageFacts::rate_scale`, `calibrate_storage`), so every flash price (the ranking's expert lane, a
+  side's streamed share, the device tiers' misses) reads what the decode read beside its compute.
+  Never above 1: a decode that read faster than the probe was served from the system's file cache,
+  which promises nothing for the next load.
+- **The reads no lane makes.** A device expert cache whose backend refuses the in-place fill copies
+  its misses out of the model's mapping, and the copying thread faults them in inside the step's
+  compute: no lane reads, `io_ms` is 0, and the time shows only beside the CSV's `majflt`. The same
+  windows fit a step's seconds on the major faults it took (`FaultCost`, a least-squares slope; 0 until
+  the faults varied, or where they cost nothing measurable): `decode_fault_s`. The storage probe
+  counts the faults its own copy took (`mapped_copy_fault_bytes`), so the next plan prices a copied
+  miss at the decode's bytes per second, ahead of the probe's copy and the one-lane stand-in
+  (`miss_read`). A platform that counts no faults leaves it unmeasured and says so in the log. A
+  `read-rate` decision states what was used. Checked by planner checks (scaled, clamped, another lane
+  count, the token's predicted cost moving, the copy-rate precedence), the fit's checks and a record
+  round trip; the on-device run is owed.
+- **Not done.** A load that runs the plan `bmoe-server` holds keeps that plan on `GET /api/plan`
+  until the next measurement or load. A fault's bytes are the probe's, not the decode's: a decode
+  whose faults read ahead differently from the probe's copy is priced at the probe's bytes per fault.
 - **Status:** built, host-checked; the phone run that judges it is owed.
 
 **The request mix.** The same record also keeps how the machine is used, on every load and whatever

@@ -97,6 +97,11 @@ run_auto_plan(CliOptions & o, const EnvOverrides & env, RunRecords & routing, Pl
                     std::snprintf(buf, sizeof(buf), "; refault %.0f MiB/s", st.refault_mibs);
                     line += buf;
                 }
+                if (st.mapped_copy_mibs > 0.0) {
+                    char buf[48];
+                    std::snprintf(buf, sizeof(buf), "; mapped copy %.0f MiB/s", st.mapped_copy_mibs);
+                    line += buf;
+                }
             }
             std::fprintf(stderr, "%s\n", line.c_str());
         }

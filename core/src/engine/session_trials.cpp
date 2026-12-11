@@ -20,6 +20,9 @@ void Session::Impl::arm_trials() {
         const bool device_cache = cfg.moe.device_cache_mb > 0;
         trials.cost_probe =
             std::make_unique<RateProbe>(!t.enabled() || device_cache, /*hits_visible*/ !device_cache, pol);
+        trials.cost_io_s = 0.0;
+        trials.cost_read_bytes = 0;
+        trials.cost_faults = FaultCost{};
     }
     // The requests are recorded against the narrow width on every load whose plan has the width's
     // trade, a side timed or not (note_width_turn).
@@ -354,11 +357,20 @@ void Session::Impl::trial_step(double seconds, int tokens) {
 }
 
 // A decode step once the trial is done, timed for the decode's own cost: its compute (the CSV's
-// compute_ms: the wall less the flash waits and the cache's management) and the cache's hits. The
-// result carries it with the configuration it ran under, for the next plan (MeasuredKnobs).
-void Session::Impl::cost_step(double compute_seconds, int tokens) {
+// compute_ms: the wall less the flash waits and the cache's management) and the cache's hits, and the
+// flash it waited on: the lanes' reads (`io_seconds`, `read_bytes`) and the major faults it took, whose
+// time is inside its compute. The result carries it with the configuration it ran under, for the next
+// plan (MeasuredKnobs).
+void Session::Impl::cost_step(
+    double compute_seconds, int tokens, double io_seconds, uint64_t read_bytes, uint64_t faults) {
     RateProbe * r = trials.cost_probe.get();
     if (!r || r->done()) return;
+    // Only the steps the probe times, not the ones it waits out while the cache settles.
+    if (!r->settling()) {
+        trials.cost_io_s += io_seconds;
+        trials.cost_read_bytes += read_bytes;
+        if (pio::major_faults_counted()) trials.cost_faults.add(faults, compute_seconds);
+    }
     uint64_t lookups = 0, hits = 0;
     if (cfg.moe.enabled) {
         const uint64_t l0 = trials.lookups_seen, h0 = trials.hits_seen;
@@ -377,6 +389,17 @@ void Session::Impl::cost_step(double compute_seconds, int tokens) {
     k.decode_cache_mib = cfg.moe.enabled ? units::to_mib((double) source.cache_budget()) : 0.0;
     k.decode_gpu_layers = cfg.n_gpu_layers;
     k.decode_device_cache_mb = cfg.moe.device_cache_mb;
+    // The reads' rate: the bytes over the time the lanes took to read them. Serially a token's read time is
+    // the wait the lanes read in together; under overlap it is each lane's busy time summed, so over the lane
+    // count it is at most the time they took, and the rate at least what they delivered: never under the
+    // truth, which the plan only ever lowers a rate to (calibrate_storage).
+    const int lanes = std::max(1, std::min(MoeStreamConfig::io_threads_max, cfg.moe.io_threads));
+    const double read_s = source.overlap() ? trials.cost_io_s / (double) lanes : trials.cost_io_s;
+    k.decode_read_mibs = cfg.moe.enabled && read_s > 0.0 && trials.cost_read_bytes > 0
+                             ? (double) trials.cost_read_bytes / (1024.0 * 1024.0) / read_s
+                             : 0.0;
+    k.decode_io_lanes = k.decode_read_mibs > 0.0 ? lanes : 0;
+    k.decode_fault_s = trials.cost_faults.seconds_per_fault();
     if (k.decode_hit >= 0.0)
         log_printf(LogLevel::Info,
                    "decode cost: %.1f ms/token of compute at %d thread(s), %.0f%% cache hits at %.0f MiB, the median "
@@ -385,6 +408,14 @@ void Session::Impl::cost_step(double compute_seconds, int tokens) {
     else
         log_printf(LogLevel::Info, "decode cost: %.1f ms/token of compute at %d thread(s), the median of %d windows",
                    1e3 * k.decode_compute_s, k.decode_threads, r->windows());
+    if (k.decode_read_mibs > 0.0)
+        log_printf(LogLevel::Info, "decode cost: flash read at %.1f MiB/s on %d lane(s), %.1f MiB over the same steps",
+                   k.decode_read_mibs, k.decode_io_lanes, (double) trials.cost_read_bytes / (1024.0 * 1024.0));
+    if (k.decode_fault_s > 0.0)
+        log_printf(LogLevel::Info, "decode cost: %.0f us per major fault, fitted over %d steps", 1e6 * k.decode_fault_s,
+                   trials.cost_faults.steps());
+    else if (!pio::major_faults_counted())
+        log_printf(LogLevel::Info, "decode cost: a fault's cost unmeasured, this platform counts no major faults");
 }
 
 // A stage's verdict: the winner is applied and stays, the result records it, and the next knob

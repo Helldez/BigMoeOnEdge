@@ -233,6 +233,11 @@ void probe_threads_per_core(HardwareProfile & h) {
 // is opened on every backend (OpenCL's max size read a context that only opening creates, and
 // killed the server on Adreno phones). Every question that needs the device is in
 // probe_device_memory, asked the same way of every backend.
+// The function a backend's registry exports where the host writes that backend's buffers in place: the name
+// llama.cpp's MoE cache asks for (src/llama-moe-cache.cpp) before it fills a miss in place, so the probe asks
+// the same question by the same name.
+constexpr const char * k_host_base_proc = "ggml_backend_buffer_get_host_base";
+
 void probe_devices(HardwareProfile & h) {
     // Nothing is registered before llama_backend_init(); an empty list here simply means the caller
     // probed early, and every rule that reads devices treats it as "no device-local memory".
@@ -304,6 +309,11 @@ void probe_devices(HardwareProfile & h) {
             // ledger charges like a yes - the reading that cannot overcommit, and the one observed
             // where it was measured (a device prefill took the system's wired count to 14.4 GB of 16).
             if (d.is_cpu) d.buffers_locked = Tri::No;
+            // Whether a device cache's misses can be read into its slots in place: the function llama.cpp's
+            // cache asks the device's registry for. Its absence is a fact (the cache then copies each miss out
+            // of the mapping); its presence promises no more than the export, so it is a yes about the export.
+            if (!d.is_cpu)
+                d.fills_in_place = ggml_backend_reg_get_proc_address(reg, k_host_base_proc) ? Tri::Yes : Tri::No;
             h.devices.push_back(std::move(d));
         }
     }

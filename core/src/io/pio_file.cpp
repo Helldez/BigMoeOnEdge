@@ -48,6 +48,9 @@ void drop_file_cache(const char * /*path*/) {
 void drop_file_cache_range(const char * /*path*/, uint64_t /*offset*/, uint64_t /*size*/) {
     // As above.
 }
+bool drops_file_cache() {
+    return false;
+}
 
 #else
 
@@ -108,6 +111,13 @@ void drop_file_cache_range(const char * path, uint64_t offset, uint64_t size) {
     if (fd < 0) return;
     posix_fadvise(fd, (off_t) offset, (off_t) size, POSIX_FADV_DONTNEED); // advice only, as above
     ::close(fd);
+#endif
+}
+bool drops_file_cache() {
+#if defined(__APPLE__)
+    return false;
+#else
+    return true;
 #endif
 }
 

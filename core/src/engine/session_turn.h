@@ -178,6 +178,9 @@ struct Session::Impl::Turn {
     int n_gen = 0;
     double gen_seconds = 0.0;
     double last_compute_s = 0.0; // the last decode's compute, what the cache brake reads
+    double last_io_s = 0.0;      // and its flash: the seconds the lanes read, the bytes, the major faults
+    uint64_t last_read_bytes = 0;
+    uint64_t last_majflt = 0;
     GenTally tally;
     long long prev_spec_bytes = 0, prev_spec_experts = 0, prev_spec_useful = 0;
     long long prev_cache_lookups = 0, prev_cache_hits = 0; // at the start of the decode

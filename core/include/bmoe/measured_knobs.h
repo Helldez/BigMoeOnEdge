@@ -211,6 +211,19 @@ struct MeasuredKnobs {
     double decode_cache_mib = 0.0;
     int decode_gpu_layers = 0;
     int decode_device_cache_mb = 0;
+    // The flash those same steps waited on, two ways, replaced whole with the decode's cost.
+    // `decode_read_mibs`: MiB the read lanes delivered per second they spent reading (under overlap, their
+    // busy time over the lane count, which can only make the rate read high), and `decode_io_lanes` the
+    // lanes it ran (MoeStreamConfig::io_threads); 0 where nothing was read on lanes. The plan's flash price
+    // is the storage probe's rate on the model's own file, which a decode reading beside its compute may
+    // not reach (planner.cpp, calibrate_storage).
+    // `decode_fault_s`: the seconds a step spent per major fault it took, fitted over the same steps
+    // (FaultCost); 0 where the platform counts no faults or the steps' faults did not vary. The reads no
+    // lane makes: a device expert cache that copies its misses out of the mapping faults them in on the
+    // copying thread, and the step's time is where they show.
+    double decode_read_mibs = 0.0;
+    int decode_io_lanes = 0;
+    double decode_fault_s = 0.0;
 
     // How this machine is used, recorded on every load that answered a request: what a trade between
     // the prompt and the answer is priced by (the planner's fit_prefill_device). A prefill device whose

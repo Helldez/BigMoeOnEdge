@@ -466,6 +466,9 @@ void Session::Impl::Turn::emit(const Step & s,
         if (e == 0) {
             tally.record(m, wall, s.f1 - s.f0, s.c1 - s.c0, im.turn, moe.enabled ? &st : nullptr);
             last_compute_s = m.compute_ms / 1000.0;
+            last_io_s = m.io_ms / 1000.0;
+            last_read_bytes = m.read_bytes;
+            last_majflt = m.majflt;
         } else
             tally.record(m, 0.0, 0, 0.0, im.turn, moe.enabled ? &st : nullptr);
         if (req.n_probs > 0 && e < confirmed_probs.size()) {
@@ -538,7 +541,7 @@ bool Session::Impl::Turn::decode(const std::function<void(const TokenMetrics &)>
             const double step_s = secs(s.s0, s.s1) + s.draft_s;
             trial_guarded([&] { im.trial_step(step_s, (int) confirmed.size()); });
         } else {
-            im.cost_step(last_compute_s, (int) confirmed.size());
+            im.cost_step(last_compute_s, (int) confirmed.size(), last_io_s, last_read_bytes, last_majflt);
         }
 
         if (constrained() && im.cancelled()) {

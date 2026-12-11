@@ -254,7 +254,12 @@ void probe_headroom(HardwareProfile & hw, bool allow_active, uint64_t target_byt
 // one, two and four lanes, and whether a live mapping of the model serialises those reads. Costs
 // real I/O — a few tens of MiB and well under a second — which is why it is separate from the free
 // facts above and runs only when asked. Fills hw.storage; leaves what it could not measure Unknown.
-void probe_storage(HardwareProfile & hw, const char * model_path, uint64_t slice_bytes);
+// `expert_spans` (each expert tensor's offset and size in the file, ModelProfile::expert_file_spans) is
+// where the copied-miss timing reads (StorageFacts::mapped_copy_mibs); empty leaves that unmeasured.
+void probe_storage(HardwareProfile & hw,
+                   const char * model_path,
+                   uint64_t slice_bytes,
+                   const std::vector<std::pair<uint64_t, uint64_t>> & expert_spans = {});
 
 // The first stage: run llama.cpp's own capacity fitter on this model and read off what the second
 // stage needs — which layers kept their experts on the host, and how much host memory the placed
