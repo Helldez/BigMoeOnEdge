@@ -1,4 +1,5 @@
 #include "settings_store.h"
+#include "param_keys.h"
 
 #include "atomic_file.h"
 
@@ -100,8 +101,8 @@ json SettingsStore::apply(const json & values, const std::vector<std::string> & 
 
 bool SettingsStore::forget_missing_model(const std::function<bool(const std::string &)> & exists) {
     std::lock_guard<std::mutex> lk(m_);
-    if (launch_.count("model")) return false;
-    const auto it = user_.find("model");
+    if (launch_.count(param_key::model)) return false;
+    const auto it = user_.find(param_key::model);
     // dt:srv.forget-missing
     if (it == user_.end() || it->second.empty() || exists(it->second)) return false;
     user_.erase(it);

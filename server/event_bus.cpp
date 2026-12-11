@@ -34,7 +34,7 @@ void EventBus::publish(const std::string & event, const json & data, Audience au
         {
             std::lock_guard<std::mutex> lk(q->m);
             if (q->closed) continue;
-            if (q->frames.size() >= kMaxBacklog) q->frames.pop_front();
+            if (q->frames.size() >= k_max_backlog) q->frames.pop_front();
             q->frames.push_back(f);
         }
         q->cv.notify_one();

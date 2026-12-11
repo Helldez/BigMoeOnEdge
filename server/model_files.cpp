@@ -1,4 +1,5 @@
 #include "model_files.h"
+#include "text_util.h"
 
 #include <algorithm>
 #include <cctype>
@@ -181,12 +182,6 @@ constexpr const char * k_model_type = "model";
 // Name conventions for companion files, for ordering only (file_role_hint).
 constexpr const char * k_projector_name_mark = "mmproj";
 constexpr const char * k_draft_name_prefixes[] = {"mtp-", "dflash-", "draft-"};
-
-std::string lower(std::string s) {
-    for (char & c : s)
-        c = (char) std::tolower((unsigned char) c);
-    return s;
-}
 
 } // namespace
 

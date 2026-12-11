@@ -93,14 +93,14 @@ std::string render_systemd_unit(const ServiceSpec & s) {
         exec += " " + systemd_quote(a);
     std::string unit;
     unit += "[Unit]\n";
-    unit += "Description=" + std::string(kServiceDescription) + "\n";
+    unit += "Description=" + std::string(k_service_description) + "\n";
     unit += "\n[Service]\n";
     unit += "ExecStart=" + exec + "\n";
     if (!s.working_dir.empty()) unit += "WorkingDirectory=" + systemd_path(s.working_dir) + "\n";
     // A failure is started again; a stop asked for is not. The journal keeps the output the server
     // writes before --log-file takes it, and whatever a crash leaves.
     unit += "Restart=on-failure\n";
-    unit += "RestartSec=" + std::to_string(kServiceRestartDelayS) + "\n";
+    unit += "RestartSec=" + std::to_string(k_service_restart_delay_s) + "\n";
     unit += "\n[Install]\n";
     unit += "WantedBy=default.target\n";
     return unit;
@@ -125,7 +125,7 @@ std::string render_launchd_plist(const ServiceSpec & s) {
     // CPU, which is the opposite of what a server reading experts from flash needs.
     p += "  <key>RunAtLoad</key>\n  <true/>\n";
     p += "  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n";
-    p += "  <key>ThrottleInterval</key>\n  <integer>" + std::to_string(kServiceRestartDelayS) + "</integer>\n";
+    p += "  <key>ThrottleInterval</key>\n  <integer>" + std::to_string(k_service_restart_delay_s) + "</integer>\n";
     p += "  <key>ProcessType</key>\n  <string>Standard</string>\n";
     if (!s.log_file.empty()) {
         p += "  <key>StandardOutPath</key>\n  <string>" + xml_escape(s.log_file) + "</string>\n";
@@ -144,7 +144,7 @@ std::string render_task_scheduler_xml(const ServiceSpec & s) {
     std::string x;
     x += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     x += "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n";
-    x += "  <RegistrationInfo>\n    <Description>" + xml_escape(kServiceDescription) +
+    x += "  <RegistrationInfo>\n    <Description>" + xml_escape(k_service_description) +
          "</Description>\n  </RegistrationInfo>\n";
     x += "  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n    </LogonTrigger>\n  </Triggers>\n";
     // S4U: the task runs as the person who registered it, with no password stored and no window of
@@ -168,9 +168,9 @@ std::string render_task_scheduler_xml(const ServiceSpec & s) {
     x += "    <WakeToRun>false</WakeToRun>\n";
     // No time limit: the default stops a task after three days.
     x += "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n";
-    x += "    <Priority>" + std::to_string(kTaskPriority) + "</Priority>\n";
+    x += "    <Priority>" + std::to_string(k_task_priority) + "</Priority>\n";
     x += "    <RestartOnFailure>\n      <Interval>PT1M</Interval>\n      <Count>" +
-         std::to_string(kServiceRestartCount) + "</Count>\n    </RestartOnFailure>\n";
+         std::to_string(k_service_restart_count) + "</Count>\n    </RestartOnFailure>\n";
     x += "  </Settings>\n";
     x += "  <Actions Context=\"Author\">\n    <Exec>\n";
     x += "      <Command>" + xml_escape(s.executable) + "</Command>\n";
@@ -214,7 +214,7 @@ service_arguments(const std::vector<std::string> & given, const std::string & da
     if (!has(flag::autoload)) out.args.push_back(flag::autoload);
     const bool keyed = has(flag::api_key) || has(flag::api_key_file) || has(flag::no_api_key);
     if (!host.empty() && !is_loopback_host(host) && !keyed) {
-        out.key_file = (fs::u8path(data_dir) / kServiceKeyFileName).u8string();
+        out.key_file = (fs::u8path(data_dir) / k_service_key_file_name).u8string();
         out.args.push_back(flag::api_key_file);
         out.args.push_back(out.key_file);
     }

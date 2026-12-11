@@ -6,6 +6,8 @@
 // resumes with -C -, follows the Hugging Face redirects, and keeps certificates the OS's business.
 #pragma once
 
+#include "http_fetch.h"
+
 #include "event_bus.h"
 #include "json_util.h"
 #include "model_files.h"
@@ -133,8 +135,7 @@ private:
         std::thread thread;
         std::atomic<bool> cancel{false};
         std::atomic<bool> finished{false};
-        std::mutex proc_m;
-        void * proc = nullptr; // the running curl (subprocess_s*), for cancel
+        TransferStop stop; // the running curl, ended at once by a cancel
     };
 
     void run_download(const CatalogEntry & e, Job & job);

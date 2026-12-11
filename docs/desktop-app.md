@@ -178,7 +178,7 @@ feeds after it. The release workflow's `feed` job refuses to go on without the s
 secret's public half is not the one in `server/feed_key.h`; `publish` then attaches the release's
 files and fails rather than publish it without a signed feed. A fork that publishes its own releases
 makes its own pair and builds with `-DBMOE_FEED_PUBLIC_KEY=<its public key>` (or edits
-`feed_key.h`), and points `kFeedUrl` (or `--feed-url`) at its releases.
+`feed_key.h`), and points `k_feed_url` (or `--feed-url`) at its releases.
 
 ## Backend packs
 

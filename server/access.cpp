@@ -1,6 +1,8 @@
 #include "access.h"
 
+#include "api_paths.h"
 #include "json_util.h"
+#include "listen_port.h"
 
 #include <cctype>
 #include <filesystem>
@@ -12,13 +14,8 @@ namespace bmoe::server {
 bool is_api_path(const std::string & path) {
     if (path.compare(0, 5, "/api/") == 0 || path.compare(0, 4, "/v1/") == 0) return true;
     // llama-server's paths without the /v1 prefix (llama_compat.h): the engine too, under the same key.
-    static const char * const roots[] = {"/health",           "/props",      "/metrics",        "/slots",
-                                         "/tokenize",         "/detokenize", "/apply-template", "/models",
-                                         "/chat/completions", "/responses",  "/completion",     "/completions"};
-    for (const char * r : roots) {
-        const std::string root = r;
-        if (path == root || path.compare(0, root.size() + 1, root + "/") == 0) return true;
-    }
+    for (const char * root : k_unprefixed_api_roots)
+        if (is_under(path, root)) return true;
     return false;
 }
 
@@ -67,9 +64,8 @@ bool is_loopback_host(const std::string & host) {
 }
 
 std::string browse_url(const std::string & bind_host, int port) {
-    std::string h = bind_host;
-    if (h.empty() || h == "0.0.0.0") h = "127.0.0.1";
-    if (h == "::" || h == "[::]") h = "::1";
+    // A wildcard is browsed at loopback, as a probe of the port connects to it.
+    std::string h = probe_host(bind_host);
     if (h.find(':') != std::string::npos && h.front() != '[') h = "[" + h + "]";
     return "http://" + h + ":" + std::to_string(port) + "/";
 }

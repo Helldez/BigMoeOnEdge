@@ -4,6 +4,8 @@
 
 enable_language(OBJCXX)
 
+# The CLI's library (cli.h: its flags, its line protocol, its plan), and its main.cpp compiled in.
+add_subdirectory(${PROJECT_SOURCE_DIR}/cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 set(_cli_main "${PROJECT_SOURCE_DIR}/cli/main.cpp")
 
 add_executable(bmoe-harness MACOSX_BUNDLE
@@ -16,6 +18,7 @@ set_source_files_properties(${_cli_main} PROPERTIES COMPILE_DEFINITIONS "main=bm
 set_source_files_properties(main.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 
 target_link_libraries(bmoe-harness PRIVATE
+    bmoe_cli_lib
     bmoe_core
     bmoe_frontend # the CLI's records folder, the one every front-end keeps a model's measurements in
     "-framework UIKit"

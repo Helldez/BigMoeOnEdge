@@ -51,7 +51,7 @@ std::vector<std::string> backend_pack_dirs(const std::string & backends_root) {
 }
 
 bool read_pack_marker(const std::string & pack_dir, InstalledPack & out) {
-    std::ifstream in(fs::u8path(pack_dir) / kPackMarker, std::ios::binary);
+    std::ifstream in(fs::u8path(pack_dir) / k_pack_marker, std::ios::binary);
     if (!in) return false;
     std::ostringstream ss;
     ss << in.rdbuf();
@@ -68,10 +68,10 @@ bool read_pack_marker(const std::string & pack_dir, InstalledPack & out) {
 }
 
 bool write_pack_marker(const std::string & pack_dir, const InstalledPack & pack, std::string & err) {
-    std::ofstream out(fs::u8path(pack_dir) / kPackMarker, std::ios::binary | std::ios::trunc);
+    std::ofstream out(fs::u8path(pack_dir) / k_pack_marker, std::ios::binary | std::ios::trunc);
     out << json{{"id", pack.id}, {"version", pack.version}, {"sha256", pack.sha256}}.dump(2) << "\n";
     if (!out) {
-        err = "could not write the pack's " + std::string(kPackMarker);
+        err = "could not write the pack's " + std::string(k_pack_marker);
         return false;
     }
     return true;

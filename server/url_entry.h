@@ -24,11 +24,11 @@ namespace bmoe::server {
 // before anything is fetched. gguf-split's shards are tens of gigabytes: the largest sets published
 // (a trillion-parameter model in 16-bit, about 2 TB) come in under 50 of them, and quantised ones in
 // far fewer. 128 is that with room to spare, and still a few minutes of HEADs at worst.
-inline constexpr int kMaxUrlShards = 128;
+inline constexpr int k_max_url_shards = 128;
 
 // How long asking every shard of a link for its size may take in all. Each HEAD has its own
 // timeout; this bounds the sum, so a slow host cannot hold a server worker for shards x timeout.
-inline constexpr std::chrono::seconds kUrlSizeDeadline{120};
+inline constexpr std::chrono::seconds k_url_size_deadline{120};
 
 struct UrlModel {
     std::string host; // where the files come from, for the entry's blurb

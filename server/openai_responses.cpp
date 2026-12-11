@@ -1,20 +1,11 @@
 #include "openai_responses.h"
+#include "adapter_util.h"
 #include "image_part.h"
 #include "request_sampling.h"
 
 namespace bmoe::server {
 
 namespace {
-
-const std::string * string_at(const json & o, const char * k) {
-    if (!o.is_object() || !o.contains(k) || !o[k].is_string()) return nullptr;
-    return o[k].get_ptr<const std::string *>();
-}
-
-std::string type_of(const json & o) {
-    const std::string * t = string_at(o, "type");
-    return t ? *t : "";
-}
 
 // A message's or a tool output's content: a string, or parts (input_text, output_text, a refusal,
 // which is text the model wrote, and input_image as a data URL, which becomes one of the message's
@@ -74,13 +65,6 @@ bool content_text(const json & content, std::string & out, std::string & err) {
 ChatMessage & assistant_turn(std::vector<ChatMessage> & messages) {
     if (messages.empty() || messages.back().role != "assistant") messages.push_back({"assistant", ""});
     return messages.back();
-}
-
-std::string tool_name_for(const std::vector<ChatMessage> & messages, const std::string & id) {
-    for (auto m = messages.rbegin(); m != messages.rend(); ++m)
-        for (const ChatToolCall & c : m->tool_calls)
-            if (c.id == id) return c.name;
-    return "";
 }
 
 bool parse_item(const json & item, std::vector<ChatMessage> & out, std::string & err) {
@@ -170,31 +154,15 @@ bool parse_tools(const json & body, ChatRequest & turn, std::string & err) {
         tool.name = *name;
         if (string_at(t, "description")) tool.description = *string_at(t, "description");
         const json params = t.value("parameters", json());
-        tool.parameters = params.is_object() ? params.dump() : "{\"type\":\"object\",\"properties\":{}}";
+        tool.parameters = params.is_object() ? params.dump() : k_empty_tool_schema;
         turn.tools.push_back(std::move(tool));
     }
     return true;
 }
 
 bool parse_tool_choice(const json & body, ChatRequest & turn, std::string & err) {
-    // As on the chat endpoint: left out, the template's.
-    if (body.contains("parallel_tool_calls") && body["parallel_tool_calls"].is_boolean())
-        turn.parallel_tool_calls = body["parallel_tool_calls"].get<bool>();
-    if (!body.contains("tool_choice") || body["tool_choice"].is_null()) return true;
-    const json & c = body["tool_choice"];
-    const std::string s = c.is_string() ? c.get<std::string>() : "";
-    if (s == "auto")
-        turn.tool_choice = ToolChoice::Auto;
-    else if (s == "none")
-        turn.tool_choice = ToolChoice::None;
-    else if (s == "required" || type_of(c) == "function")
-        // A named function: the engine can require a call but not which one, as on the chat endpoint.
-        turn.tool_choice = ToolChoice::Required;
-    else {
-        err = "tool_choice must be \"auto\", \"none\", \"required\" or a function";
-        return false;
-    }
-    return true;
+    // As on the chat endpoint, except that an object must name a function.
+    return read_openai_tool_choice(body, turn, /*any_object*/ false, err);
 }
 
 // Structured output: text.format, flat where the chat endpoint nests it.

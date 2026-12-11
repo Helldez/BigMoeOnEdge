@@ -28,23 +28,23 @@ static void check(bool ok, const std::string & what) {
 static void fallback_tests() {
     const std::set<int> taken = {8765, 8766};
     std::vector<int> asked;
-    const int got = take_first_port(8765, kPortFallbackTries, [&](int p) {
+    const int got = take_first_port(8765, k_port_fallback_tries, [&](int p) {
         asked.push_back(p);
         return !taken.count(p);
     });
     check(got == 8767 && asked == std::vector<int>{8765, 8766, 8767},
           "fallback: the next free port after the taken, asked in order, none skipped");
-    check(take_first_port(8765, kPortFallbackTries, [](int) { return true; }) == 8765,
+    check(take_first_port(8765, k_port_fallback_tries, [](int) { return true; }) == 8765,
           "fallback: the preferred port when it is free");
     check(take_first_port(8765, 1, [](int p) { return p != 8765; }) == 0,
           "fallback: off (one try), a taken port is not moved past");
     int tries = 0;
-    check(take_first_port(8765, kPortFallbackTries, [&](int) { return ++tries, false; }) == 0 &&
-              tries == kPortFallbackTries,
+    check(take_first_port(8765, k_port_fallback_tries, [&](int) { return ++tries, false; }) == 0 &&
+              tries == k_port_fallback_tries,
           "fallback: none free in reach, none, after exactly the tries allowed");
-    check(take_first_port(kPortMax, kPortFallbackTries, [](int p) { return p != kPortMax; }) == 0,
+    check(take_first_port(k_port_max, k_port_fallback_tries, [](int p) { return p != k_port_max; }) == 0,
           "fallback: never past the last port");
-    check(take_first_port(0, kPortFallbackTries, [](int) { return true; }) == 0,
+    check(take_first_port(0, k_port_fallback_tries, [](int) { return true; }) == 0,
           "fallback: port 0 is the system's choice, never searched from");
 }
 

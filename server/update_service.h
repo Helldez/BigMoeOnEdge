@@ -4,7 +4,7 @@
 // reaches the network unless one of its calls was made: starting the server, loading a model and
 // chatting never do.
 //
-// HTTP stays in http_server.cpp: each call answers with a status and a body once it is done, and
+// HTTP stays in the routes (system_routes.cpp): each call answers with a status and a body once it is done, and
 // progress goes out meanwhile as `backend` events (a pack) and `update` events (the installer).
 #pragma once
 
@@ -25,7 +25,7 @@ namespace bmoe::server {
 
 struct UpdateConfig {
     std::string data_dir;
-    std::string feed_url;                 // kFeedUrl unless --feed-url
+    std::string feed_url;                 // k_feed_url unless --feed-url
     std::string public_key;               // base64; empty: this build reads no feed
     std::string target;                   // the build's own (platform::build_target)
     std::string version;                  // the running engine's

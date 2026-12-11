@@ -2,13 +2,10 @@
 
 #include "platform.h"
 #include "server_flags.h"
+#include "server_options.h"
 #include "service_spec.h"
 
 #include "bmoe/params.h"
-
-// See model_library.cpp for why the subprocess header's chdir support is off.
-#define SUBPROCESS_HAVE_CWD 0
-#include "sheredom/subprocess.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -28,32 +25,10 @@ namespace bmoe::server {
 namespace {
 
 // What one command of the init system did: its exit code and everything it printed.
-struct Exec {
-    bool started = false;
-    int code = -1;
-    std::string output;
-};
+using Exec = platform::Captured;
 
 Exec run(const std::vector<std::string> & argv) {
-    Exec e;
-    std::vector<const char *> cmd;
-    for (const std::string & a : argv)
-        cmd.push_back(a.c_str());
-    cmd.push_back(nullptr);
-    subprocess_s proc;
-    const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                     subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
-    if (subprocess_create(cmd.data(), opts, &proc) != 0) return e;
-    e.started = true;
-    if (FILE * out = subprocess_stdout(&proc)) {
-        char buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, out)) > 0)
-            e.output.append(buf, n);
-    }
-    subprocess_join(&proc, &e.code);
-    subprocess_destroy(&proc);
-    return e;
+    return platform::run_captured(argv);
 }
 
 std::string joined(const std::vector<std::string> & argv) {
@@ -92,14 +67,14 @@ public:
     std::string unit_path(const std::string &) const override {
         const std::string cfg = platform::user_config_dir();
         if (cfg.empty()) return "";
-        return (fs::u8path(cfg) / "systemd" / "user" / (std::string(kServiceLabel) + ".service")).u8string();
+        return (fs::u8path(cfg) / "systemd" / "user" / (std::string(k_service_label) + ".service")).u8string();
     }
     std::string render(const ServiceSpec & s) const override { return render_systemd_unit(s); }
     bool keeps_journal() const override { return true; }
     Exec install(const std::string &) override {
         Exec e = run({"systemctl", "--user", "daemon-reload"});
         if (!e.started || e.code != 0) return e;
-        e = run({"systemctl", "--user", "enable", "--now", kServiceLabel});
+        e = run({"systemctl", "--user", "enable", "--now", k_service_label});
         if (!e.started || e.code != 0) return e;
         // A user's services stop with their last session unless the user lingers: on a box nobody
         // signs in to, that is the difference between a server and nothing. Asked for, not
@@ -111,16 +86,16 @@ public:
         return e;
     }
     Exec uninstall(const std::string & unit) override {
-        Exec e = run({"systemctl", "--user", "disable", "--now", kServiceLabel});
+        Exec e = run({"systemctl", "--user", "disable", "--now", k_service_label});
         std::error_code ec;
         fs::remove(fs::u8path(unit), ec);
         run({"systemctl", "--user", "daemon-reload"});
         return e;
     }
-    Exec start(const std::string &) override { return run({"systemctl", "--user", "start", kServiceLabel}); }
-    Exec stop(const std::string &) override { return run({"systemctl", "--user", "stop", kServiceLabel}); }
-    Exec status() override { return run({"systemctl", "--user", "status", kServiceLabel, "--no-pager"}); }
-    std::string journal_hint() const override { return "journalctl --user -u " + std::string(kServiceLabel); }
+    Exec start(const std::string &) override { return run({"systemctl", "--user", "start", k_service_label}); }
+    Exec stop(const std::string &) override { return run({"systemctl", "--user", "stop", k_service_label}); }
+    Exec status() override { return run({"systemctl", "--user", "status", k_service_label, "--no-pager"}); }
+    std::string journal_hint() const override { return "journalctl --user -u " + std::string(k_service_label); }
 };
 
 class Launchd : public InitSystem {
@@ -132,14 +107,14 @@ class Launchd : public InitSystem {
         return "gui/0";
 #endif
     }
-    static std::string target() { return domain() + "/" + kServiceLabel; }
+    static std::string target() { return domain() + "/" + k_service_label; }
 
 public:
     const char * name() const override { return "launchd"; }
     std::string unit_path(const std::string &) const override {
         const std::string cfg = platform::user_config_dir();
         if (cfg.empty()) return "";
-        return (fs::u8path(cfg) / "LaunchAgents" / (std::string(kServiceLabel) + ".plist")).u8string();
+        return (fs::u8path(cfg) / "LaunchAgents" / (std::string(k_service_label) + ".plist")).u8string();
     }
     std::string render(const ServiceSpec & s) const override { return render_launchd_plist(s); }
     Exec install(const std::string & unit) override {
@@ -186,24 +161,24 @@ class TaskScheduler : public InitSystem {
 public:
     const char * name() const override { return "Task Scheduler"; }
     std::string unit_path(const std::string & data_dir) const override {
-        return (fs::u8path(data_dir) / "service" / (std::string(kServiceLabel) + ".xml")).u8string();
+        return (fs::u8path(data_dir) / "service" / (std::string(k_service_label) + ".xml")).u8string();
     }
     std::string render(const ServiceSpec & s) const override { return render_task_scheduler_xml(s); }
     Exec install(const std::string & unit) override {
-        Exec e = run({"schtasks", "/Create", "/TN", kServiceLabel, "/XML", unit, "/F"});
+        Exec e = run({"schtasks", "/Create", "/TN", k_service_label, "/XML", unit, "/F"});
         if (!e.started || e.code != 0) return e;
-        return run({"schtasks", "/Run", "/TN", kServiceLabel});
+        return run({"schtasks", "/Run", "/TN", k_service_label});
     }
     Exec uninstall(const std::string & unit) override {
-        run({"schtasks", "/End", "/TN", kServiceLabel});
-        Exec e = run({"schtasks", "/Delete", "/TN", kServiceLabel, "/F"});
+        run({"schtasks", "/End", "/TN", k_service_label});
+        Exec e = run({"schtasks", "/Delete", "/TN", k_service_label, "/F"});
         std::error_code ec;
         fs::remove(fs::u8path(unit), ec);
         return e;
     }
-    Exec start(const std::string &) override { return run({"schtasks", "/Run", "/TN", kServiceLabel}); }
-    Exec stop(const std::string &) override { return run({"schtasks", "/End", "/TN", kServiceLabel}); }
-    Exec status() override { return run({"schtasks", "/Query", "/TN", kServiceLabel, "/V", "/FO", "LIST"}); }
+    Exec start(const std::string &) override { return run({"schtasks", "/Run", "/TN", k_service_label}); }
+    Exec stop(const std::string &) override { return run({"schtasks", "/End", "/TN", k_service_label}); }
+    Exec status() override { return run({"schtasks", "/Query", "/TN", k_service_label, "/V", "/FO", "LIST"}); }
 };
 
 // The init system whose tool answers on this machine, asked in turn; null when none does.
@@ -284,8 +259,7 @@ int report(const Exec & e, const char * what) {
 // Whether `arg` is a flag whose value is a path: one of the server's own, or an engine parameter
 // the table types as a path (by its long or short flag).
 bool takes_path(const std::string & arg) {
-    for (const char * f : flag::path_valued)
-        if (arg == f) return true;
+    if (server_flag_takes_path(arg)) return true;
     for (const ParamDesc & d : params())
         if (d.type == ParamType::Path && (arg == d.flag || (!d.short_flag.empty() && arg == d.short_flag))) return true;
     return false;

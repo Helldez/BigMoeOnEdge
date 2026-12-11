@@ -1,4 +1,5 @@
 #include "engine_host.h"
+#include "param_keys.h"
 #include "bmoe/probe.h"
 
 #include "decide_protocol.h"
@@ -18,6 +19,10 @@ namespace bmoe::server {
 
 namespace {
 
+// How often a token event carries a fresh CPU temperature: a sensor read is a file read, and the
+// temperature moves over seconds, not tokens.
+constexpr std::chrono::milliseconds k_cpu_temp_interval{1500};
+
 const char * state_name(int s) {
     static const char * names[] = {"empty", "loading", "ready", "error"};
     return names[s];
@@ -28,9 +33,6 @@ struct Admission {
     int status = 0;
     std::string error;
 };
-
-// The parameter a short context is raised with: the one row of the table that sets n_ctx.
-constexpr const char * k_ctx_param = "ctx-size";
 
 const char * level_name(LogLevel l) {
     return l == LogLevel::Error ? "error" : l == LogLevel::Warn ? "warn" : "info";
@@ -75,7 +77,7 @@ json context_advice(int n_ctx, bool serves_network, bool refused) {
     const bool short_of = n_ctx < RunConfig::ctx_for_clients;
     return json{{"recommended", RunConfig::ctx_for_clients},
                 {"short", short_of},
-                {"param", k_ctx_param},
+                {"param", param_key::ctx_size},
                 {"refused", refused},
                 {"warn", short_of && (serves_network || refused)}};
 }
@@ -86,7 +88,7 @@ static void log_context_full(int n_ctx) {
     log_printf(LogLevel::Warn,
                "a request did not fit the context of %d tokens and was refused with context_full: load the model "
                "with a larger context (%s) to serve it",
-               n_ctx, flag_spelling(k_ctx_param).c_str());
+               n_ctx, flag_spelling(param_key::ctx_size).c_str());
 }
 
 std::string engine_message(const std::string & message) {
@@ -116,14 +118,14 @@ static void log_context_cut(int n_ctx, int asked, int given) {
                    "an answer stopped at %d tokens: the prompt left no more room in the context of %d tokens. A "
                    "client that summarizes a long conversation gets a cut summary; load the model with a larger "
                    "context (%s)",
-                   given, n_ctx, flag_spelling(k_ctx_param).c_str());
+                   given, n_ctx, flag_spelling(param_key::ctx_size).c_str());
         return;
     }
     log_printf(LogLevel::Warn,
                "an answer stopped at %d tokens of the %d asked: the prompt left no more room in the context "
                "of %d tokens. A client that summarizes a long conversation gets a cut summary; load the model "
                "with a larger context (%s)",
-               given, asked, n_ctx, flag_spelling(k_ctx_param).c_str());
+               given, asked, n_ctx, flag_spelling(param_key::ctx_size).c_str());
 }
 
 std::unique_ptr<HostedSession> open_real_session(const SessionConfig & cfg, std::string & error) {
@@ -359,7 +361,7 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
         // Said at load, where a person starting the server reads it, and not first by a client that
         // shows the refusal as an unknown error after its first request.
         if (s && s->n_ctx() < RunConfig::ctx_for_clients) {
-            const std::string raise = flag_spelling(k_ctx_param, std::to_string(RunConfig::ctx_for_clients));
+            const std::string raise = flag_spelling(param_key::ctx_size, std::to_string(RunConfig::ctx_for_clients));
             log_printf(LogLevel::Warn,
                        "the context is %d tokens, under the %d a coding agent's first request needs (its system "
                        "prompt and tools alone are ~10k): such a client is refused with context_full. Load with "
@@ -606,8 +608,7 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
             json ev = token_json(tm);
             if (cpu_temp_) {
                 const auto now = std::chrono::steady_clock::now();
-                if (temp_at == std::chrono::steady_clock::time_point{} ||
-                    now - temp_at > std::chrono::milliseconds(1500)) {
+                if (temp_at == std::chrono::steady_clock::time_point{} || now - temp_at > k_cpu_temp_interval) {
                     temp_at = now;
                     temp_c = cpu_temp_();
                 }
