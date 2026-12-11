@@ -443,7 +443,7 @@ sets with a control of its own (the model file, from the model list), which a se
 without editing; the field is absent otherwise. `group_place` says where a front-end shows the
 group: `answer` (what the reply is: its length, thinking, sampling, quality trades) in Settings,
 `machine` (how this machine runs it: devices and threads, streaming, cache, memory, speculation,
-diagnostics) on the Engine room beside the plan. `group_part` (`compute`, `memory` or `storage`;
+diagnostics) on the Wizard beside the plan. `group_part` (`compute`, `memory` or `storage`;
 absent otherwise) names the part of the machine a `machine` group is about, whose picture a front-end
 shows beside it. The prompt's reads are their own group, `prefill`;
 the devices the prompt and the answer run on are `devices` ("Where it runs").

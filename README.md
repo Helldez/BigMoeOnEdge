@@ -183,7 +183,7 @@ With `--auto` the planner reads the model's header and measures the machine: mem
 each CPU, GPU and NPU. From those it decides where each weight lives, which device reads the prompt and
 which writes the answer, the cache sizes and the threads. It times the first answer and keeps what ran
 faster for the next load. Its rules name no device or platform, so a phone and a desktop get different
-plans from the same code, and it keeps any value you set yourself. The **Engine room** shows each
+plans from the same code, and it keeps any value you set yourself. The **Wizard** shows each
 choice and the reason for it ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## Performance
