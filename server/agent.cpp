@@ -821,6 +821,236 @@ json Agent::run_tool(Run & run, const json & conv, const ChatToolCall & call, co
 
 // ---- the rounds ----
 
+struct Agent::Round {
+    json item;
+    std::string item_id;
+    std::string sent_text, sent_reasoning;
+    bool shown = false;
+    // The calls the model is writing, each shown as its tool's card from the moment it begins
+    // (ToolCallStream): composing, with its title as far as the arguments tell it and the size
+    // written so far, updated with the tokens that grow it as the answer's text is. When the
+    // round ends the same card runs the call. Whatever the tool, the model or the route: the
+    // card reads only the call, and the title is the tool's own.
+    ToolCallStream drafts;
+    struct Card {
+        json item;
+        std::string arguments;
+        bool shown = false;
+        size_t shown_bytes = 0;
+        size_t sent_arguments = 0; // how much of `arguments` went out as `delta` events
+    };
+    std::vector<Card> cards;
+
+    Round()
+        : item{{"id", new_id("i")}, {"kind", "assistant"}, {"text", ""}, {"reasoning", ""}, {"streaming", true}},
+          item_id(item.value("id", "")),
+          drafts([id = item_id](size_t i) { return "call_" + id + "_" + std::to_string(i); }) {}
+};
+
+struct Agent::CallGuards {
+    // The last failed call (name, arguments, result) and how many times in a row it came back.
+    std::string last_failure;
+    int same_failures = 0;
+    // Each call of this message, by name and arguments, and how often it was asked.
+    std::map<std::string, int> asked;
+};
+
+void Agent::drop_cards(
+    const std::string & conv_id, Round & round, size_t from, const std::string & state, const std::string & why) {
+    // Live only: the stored conversation, which keeps only what a round decided, never held them.
+    for (size_t k = from; k < round.cards.size(); ++k) {
+        round.cards[k].item["state"] = state;
+        round.cards[k].item["result"] = why;
+        publish_item(conv_id, round.cards[k].item, false);
+    }
+    round.cards.resize(std::min(from, round.cards.size()));
+}
+
+ChatOutcome
+Agent::stream_round(Run & run, const std::string & conv_id, const json & conv, const ChatRequest & req, Round & round) {
+    const auto refresh_card = [&](Round::Card & c) {
+        if (c.shown && c.arguments.size() == c.shown_bytes) return;
+        c.item["title"] = title_for(c.item.value("tool", ""), json_object_prefix(c.arguments));
+        c.item["bytes"] = c.arguments.size();
+        c.shown = true;
+        c.shown_bytes = c.arguments.size();
+        publish_item(conv_id, c.item, false);
+        // The arguments themselves, as what each token adds to them, the way an answer's text
+        // streams: a client can show the call as it is written (a page, line by line) without
+        // the whole being sent again on every token. Whole characters only.
+        const size_t whole = complete_utf8_prefix_size(c.arguments);
+        if (whole > c.sent_arguments) {
+            d_.bus->publish("delta",
+                            json{{"conversation", conv_id},
+                                 {"item", c.item.value("id", "")},
+                                 {"arguments", c.arguments.substr(c.sent_arguments, whole - c.sent_arguments)}},
+                            audience_of(conv_id));
+            c.sent_arguments = whole;
+        }
+    };
+    const auto on_token = [&](const TokenMetrics & m) {
+        const std::string text = m.text.substr(0, complete_utf8_prefix_size(m.text));
+        const std::string reasoning = m.reasoning.substr(0, complete_utf8_prefix_size(m.reasoning));
+        if (!round.shown) {
+            // Shown at its first token: a round that fails before one leaves no empty bubble.
+            round.shown = true;
+            publish_item(conv_id, round.item, false);
+        }
+        if (starts_with(text, round.sent_text) && starts_with(reasoning, round.sent_reasoning)) {
+            json d{{"conversation", conv_id}, {"item", round.item_id}};
+            if (text.size() > round.sent_text.size()) d["text"] = text.substr(round.sent_text.size());
+            if (reasoning.size() > round.sent_reasoning.size())
+                d["reasoning"] = reasoning.substr(round.sent_reasoning.size());
+            if (d.size() > 2) d_.bus->publish("delta", d, audience_of(conv_id));
+        } else {
+            // The parser took back text it had shown (a closing reasoning tag): the item, whole.
+            round.item["text"] = text;
+            round.item["reasoning"] = reasoning;
+            d_.bus->publish("item", json{{"conversation", conv_id}, {"item", round.item}}, audience_of(conv_id));
+        }
+        round.sent_text = text;
+        round.sent_reasoning = reasoning;
+        for (const ToolCallEvent & e : round.drafts.update(m.tool_calls)) {
+            if (e.type == ToolCallEvent::Type::Open) {
+                round.cards.push_back({json{{"id", new_id("i")},
+                                            {"kind", "tool"},
+                                            {"tool", e.name},
+                                            {"title", e.name},
+                                            {"args", json::object()},
+                                            {"state", "composing"},
+                                            {"bytes", 0},
+                                            {"result", ""},
+                                            {"call_id", e.id}},
+                                       ""});
+            } else if (e.type == ToolCallEvent::Type::Delta && e.index < round.cards.size()) {
+                round.cards[e.index].arguments += e.arguments;
+            }
+        }
+        // After the whole token, so a card that opened shows what the token already wrote of it.
+        for (Round::Card & c : round.cards)
+            refresh_card(c);
+        return !run.stop.load();
+    };
+    // How far the prompt is read, while nothing of the answer exists yet: a long prompt on a
+    // slow device is minutes of prefill, and a client with nothing to show looks stuck. Live
+    // only, like the deltas; the share is the client's to draw, not a figure to print.
+    const auto on_prefill = [&](const PrefillProgress & p) {
+        d_.bus->publish(
+            "prefill",
+            json{{"conversation", conv_id}, {"total", p.total}, {"cached", p.cached}, {"processed", p.processed}},
+            audience_of(conv_id));
+    };
+    return ask_model(run, conv, req, on_token, on_prefill);
+}
+
+bool Agent::retry_failed_round(
+    Run & run, const std::string & conv_id, Round & round, const ChatOutcome & out, bool & told_shortened) {
+    drop_cards(conv_id, round, 0, run.stop.load() ? "denied" : "error",
+               run.stop.load() ? "Not done: the run was stopped."
+                               : "Not done: the answer ended before the call was complete.");
+    if (round.shown) {
+        round.item["text"] = round.sent_text;
+        round.item["reasoning"] = round.sent_reasoning;
+        round.item["streaming"] = false;
+        publish_item(conv_id, round.item);
+    }
+    if (run.stop.load()) {
+        notice(conv_id, "info", "Stopped.");
+        return false;
+    }
+    if (out.code == "context_full") {
+        // The oldest long tool result is cut to a few lines, for good: the next request is
+        // the same prefix again from there on, so the engine still reuses what it can.
+        bool cut = false;
+        d_.store->edit_conversation(conv_id, [&](json & c) {
+            for (json & it : c["items"]) {
+                if (it.value("kind", "") == "tool" && !it.value("shortened", false) &&
+                    it.value("result", "").size() > k_shortened_result_bytes) {
+                    it["shortened"] = true;
+                    cut = true;
+                    return;
+                }
+            }
+        });
+        if (cut) {
+            if (!told_shortened)
+                notice(conv_id, "info",
+                       "The conversation outgrew the model's context: older tool results were shortened "
+                       "for the model (they are still shown here in full).");
+            told_shortened = true;
+            return true;
+        }
+        notice(conv_id, "error",
+               "This conversation no longer fits the model's context, even with every tool result shortened. "
+               "Start a new conversation, or load the model with a larger context.");
+    } else if (out.code == error_code::no_model) {
+        notice(conv_id, "error", "No model is loaded. Load one from the Models page, then send the message again.");
+    } else {
+        notice(conv_id, "error", out.error.empty() ? "The model could not answer." : out.error);
+    }
+    run.failed = true;
+    return false;
+}
+
+void Agent::append_round(const std::string & conv_id, Round & round, RunResult & r) {
+    // Each call keeps the id its card announced; one no token showed gets one by its place.
+    round.drafts.finish(r.tool_calls);
+    // A card the parsed answer no longer holds cannot run.
+    drop_cards(conv_id, round, r.tool_calls.size(), "error", "Not done: the finished answer did not keep this call.");
+    json calls = json::array();
+    for (const ChatToolCall & c : r.tool_calls)
+        calls.push_back({{"id", c.id}, {"name", c.name}, {"arguments", c.arguments}});
+    round.item["text"] = r.generated_text;
+    round.item["reasoning"] = r.reasoning_text;
+    round.item["streaming"] = false;
+    if (!calls.empty()) round.item["tool_calls"] = calls;
+    publish_item(conv_id, round.item);
+}
+
+bool Agent::settle_calls(Run & run, const std::string & conv_id, Round & round, const RunResult & r, CallGuards & g) {
+    json conv;
+    for (size_t k = 0; k < r.tool_calls.size(); ++k) {
+        const ChatToolCall & c = r.tool_calls[k];
+        if (run.stop.load()) {
+            drop_cards(conv_id, round, k, "denied", "Not done: the run was stopped.");
+            return true;
+        }
+        if (++g.asked[c.name + '\n' + c.arguments] >= k_max_repeated_calls) {
+            drop_cards(conv_id, round, k, "denied", "Not done: the run stopped before this call.");
+            notice(conv_id, "error",
+                   "Stopped: the model asked for the same thing " + std::to_string(k_max_repeated_calls) +
+                       " times in this message, going round in a loop. Rephrase the request, or try a larger "
+                       "model.");
+            run.failed = true;
+            return false;
+        }
+        d_.store->conversation(conv_id, conv);
+        const json done = run_tool(run, conv, c, k < round.cards.size() ? round.cards[k].item.value("id", "") : "");
+        if (done.value("state", "") != "error") {
+            g.last_failure.clear();
+            g.same_failures = 0;
+            continue;
+        }
+        const std::string result = done.value("result", "");
+        const bool not_an_object = result.rfind(k_not_an_object, 0) == 0;
+        const std::string failure =
+            c.name + '\n' +
+            (not_an_object ? std::string(k_not_an_object) : done.value("args", json::object()).dump() + '\n' + result);
+        g.same_failures = failure == g.last_failure ? g.same_failures + 1 : 1;
+        g.last_failure = failure;
+        if (g.same_failures >= k_max_same_failed_calls) {
+            drop_cards(conv_id, round, k + 1, "denied", "Not done: the run stopped before this call.");
+            notice(conv_id, "error",
+                   "Stopped: the model asked for the same thing " + std::to_string(g.same_failures) +
+                       " times and it failed the same way each time. Rephrase the request, or check what the "
+                       "conversation can reach (its folder and mode).");
+            run.failed = true;
+            return false;
+        }
+    }
+    return true;
+}
+
 std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     json conv;
     if (!d_.store->conversation(conv_id, conv)) return "";
@@ -828,11 +1058,7 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     // when the next request extends it, and the conversation is only ever appended to.
     const std::string system = system_prompt(conv, run.remote);
     bool told_shortened = false;
-    // The last failed call (name, arguments, result) and how many times in a row it came back.
-    std::string last_failure;
-    int same_failures = 0;
-    // Each call of this message, by name and arguments, and how often it was asked.
-    std::map<std::string, int> asked;
+    CallGuards guards;
     std::string final_text;
     int rounds = 0;
     for (;;) {
@@ -848,215 +1074,23 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
         }
         d_.store->conversation(conv_id, conv);
         const ChatRequest req = build_request(conv, system, run.remote, run.think);
-
-        json item{{"id", new_id("i")}, {"kind", "assistant"}, {"text", ""}, {"reasoning", ""}, {"streaming", true}};
-        std::string sent_text, sent_reasoning;
-        bool shown = false;
-        const std::string item_id = item.value("id", "");
-        // The calls the model is writing, each shown as its tool's card from the moment it begins
-        // (ToolCallStream): composing, with its title as far as the arguments tell it and the size
-        // written so far, updated with the tokens that grow it as the answer's text is. When the
-        // round ends the same card runs the call. Whatever the tool, the model or the route: the
-        // card reads only the call, and the title is the tool's own.
-        ToolCallStream drafts([&item_id](size_t i) { return "call_" + item_id + "_" + std::to_string(i); });
-        struct Card {
-            json item;
-            std::string arguments;
-            bool shown = false;
-            size_t shown_bytes = 0;
-            size_t sent_arguments = 0; // how much of `arguments` went out as `delta` events
-        };
-        std::vector<Card> cards;
-        const auto refresh_card = [&](Card & c) {
-            if (c.shown && c.arguments.size() == c.shown_bytes) return;
-            c.item["title"] = title_for(c.item.value("tool", ""), json_object_prefix(c.arguments));
-            c.item["bytes"] = c.arguments.size();
-            c.shown = true;
-            c.shown_bytes = c.arguments.size();
-            publish_item(conv_id, c.item, false);
-            // The arguments themselves, as what each token adds to them, the way an answer's text
-            // streams: a client can show the call as it is written (a page, line by line) without
-            // the whole being sent again on every token. Whole characters only.
-            const size_t whole = complete_utf8_prefix_size(c.arguments);
-            if (whole > c.sent_arguments) {
-                d_.bus->publish("delta",
-                                json{{"conversation", conv_id},
-                                     {"item", c.item.value("id", "")},
-                                     {"arguments", c.arguments.substr(c.sent_arguments, whole - c.sent_arguments)}},
-                                audience_of(conv_id));
-                c.sent_arguments = whole;
-            }
-        };
-        // Cards whose calls will not run end with why. Live only: the stored conversation, which
-        // keeps only what a round decided, never held them.
-        const auto drop_cards = [&](size_t from, const std::string & state, const std::string & why) {
-            for (size_t k = from; k < cards.size(); ++k) {
-                cards[k].item["state"] = state;
-                cards[k].item["result"] = why;
-                publish_item(conv_id, cards[k].item, false);
-            }
-            cards.resize(std::min(from, cards.size()));
-        };
-        const auto on_token = [&](const TokenMetrics & m) {
-            const std::string text = m.text.substr(0, complete_utf8_prefix_size(m.text));
-            const std::string reasoning = m.reasoning.substr(0, complete_utf8_prefix_size(m.reasoning));
-            if (!shown) {
-                // Shown at its first token: a round that fails before one leaves no empty bubble.
-                shown = true;
-                publish_item(conv_id, item, false);
-            }
-            if (starts_with(text, sent_text) && starts_with(reasoning, sent_reasoning)) {
-                json d{{"conversation", conv_id}, {"item", item_id}};
-                if (text.size() > sent_text.size()) d["text"] = text.substr(sent_text.size());
-                if (reasoning.size() > sent_reasoning.size()) d["reasoning"] = reasoning.substr(sent_reasoning.size());
-                if (d.size() > 2) d_.bus->publish("delta", d, audience_of(conv_id));
-            } else {
-                // The parser took back text it had shown (a closing reasoning tag): the item, whole.
-                item["text"] = text;
-                item["reasoning"] = reasoning;
-                d_.bus->publish("item", json{{"conversation", conv_id}, {"item", item}}, audience_of(conv_id));
-            }
-            sent_text = text;
-            sent_reasoning = reasoning;
-            for (const ToolCallEvent & e : drafts.update(m.tool_calls)) {
-                if (e.type == ToolCallEvent::Type::Open) {
-                    cards.push_back({json{{"id", new_id("i")},
-                                          {"kind", "tool"},
-                                          {"tool", e.name},
-                                          {"title", e.name},
-                                          {"args", json::object()},
-                                          {"state", "composing"},
-                                          {"bytes", 0},
-                                          {"result", ""},
-                                          {"call_id", e.id}},
-                                     ""});
-                } else if (e.type == ToolCallEvent::Type::Delta && e.index < cards.size()) {
-                    cards[e.index].arguments += e.arguments;
-                }
-            }
-            // After the whole token, so a card that opened shows what the token already wrote of it.
-            for (Card & c : cards)
-                refresh_card(c);
-            return !run.stop.load();
-        };
-        // How far the prompt is read, while nothing of the answer exists yet: a long prompt on a
-        // slow device is minutes of prefill, and a client with nothing to show looks stuck. Live
-        // only, like the deltas; the share is the client's to draw, not a figure to print.
-        const auto on_prefill = [&](const PrefillProgress & p) {
-            d_.bus->publish(
-                "prefill",
-                json{{"conversation", conv_id}, {"total", p.total}, {"cached", p.cached}, {"processed", p.processed}},
-                audience_of(conv_id));
-        };
-        ChatOutcome out = ask_model(run, conv, req, on_token, on_prefill);
+        Round round;
+        ChatOutcome out = stream_round(run, conv_id, conv, req, round);
         if (out.status != 200) {
-            drop_cards(0, run.stop.load() ? "denied" : "error",
-                       run.stop.load() ? "Not done: the run was stopped."
-                                       : "Not done: the answer ended before the call was complete.");
-            if (shown) {
-                item["text"] = sent_text;
-                item["reasoning"] = sent_reasoning;
-                item["streaming"] = false;
-                publish_item(conv_id, item);
-            }
-            if (run.stop.load()) {
-                notice(conv_id, "info", "Stopped.");
-                return final_text;
-            }
-            if (out.code == "context_full") {
-                // The oldest long tool result is cut to a few lines, for good: the next request is
-                // the same prefix again from there on, so the engine still reuses what it can.
-                bool cut = false;
-                d_.store->edit_conversation(conv_id, [&](json & c) {
-                    for (json & it : c["items"]) {
-                        if (it.value("kind", "") == "tool" && !it.value("shortened", false) &&
-                            it.value("result", "").size() > k_shortened_result_bytes) {
-                            it["shortened"] = true;
-                            cut = true;
-                            return;
-                        }
-                    }
-                });
-                if (cut) {
-                    if (!told_shortened)
-                        notice(conv_id, "info",
-                               "The conversation outgrew the model's context: older tool results were shortened "
-                               "for the model (they are still shown here in full).");
-                    told_shortened = true;
-                    continue;
-                }
-                notice(conv_id, "error",
-                       "This conversation no longer fits the model's context, even with every tool result shortened. "
-                       "Start a new conversation, or load the model with a larger context.");
-            } else if (out.code == error_code::no_model) {
-                notice(conv_id, "error",
-                       "No model is loaded. Load one from the Models page, then send the message again.");
-            } else {
-                notice(conv_id, "error", out.error.empty() ? "The model could not answer." : out.error);
-            }
-            run.failed = true;
+            if (retry_failed_round(run, conv_id, round, out, told_shortened)) continue;
             return final_text;
         }
         ++rounds;
         RunResult & r = out.result;
-        // Each call keeps the id its card announced; one no token showed gets one by its place.
-        drafts.finish(r.tool_calls);
-        // A card the parsed answer no longer holds cannot run.
-        drop_cards(r.tool_calls.size(), "error", "Not done: the finished answer did not keep this call.");
-        json calls = json::array();
-        for (const ChatToolCall & c : r.tool_calls)
-            calls.push_back({{"id", c.id}, {"name", c.name}, {"arguments", c.arguments}});
-        item["text"] = r.generated_text;
-        item["reasoning"] = r.reasoning_text;
-        item["streaming"] = false;
-        if (!calls.empty()) item["tool_calls"] = calls;
-        publish_item(conv_id, item);
+        append_round(conv_id, round, r);
         if (r.cancelled || run.stop.load()) {
-            drop_cards(0, "denied", "Not done: the run was stopped.");
+            drop_cards(conv_id, round, 0, "denied", "Not done: the run was stopped.");
             notice(conv_id, "info", "Stopped.");
             return final_text.empty() ? r.generated_text : final_text;
         }
         final_text = r.generated_text;
         if (r.tool_calls.empty()) return final_text;
-        for (size_t k = 0; k < r.tool_calls.size(); ++k) {
-            const ChatToolCall & c = r.tool_calls[k];
-            if (run.stop.load()) {
-                drop_cards(k, "denied", "Not done: the run was stopped.");
-                break;
-            }
-            if (++asked[c.name + '\n' + c.arguments] >= k_max_repeated_calls) {
-                drop_cards(k, "denied", "Not done: the run stopped before this call.");
-                notice(conv_id, "error",
-                       "Stopped: the model asked for the same thing " + std::to_string(k_max_repeated_calls) +
-                           " times in this message, going round in a loop. Rephrase the request, or try a larger "
-                           "model.");
-                run.failed = true;
-                return final_text;
-            }
-            d_.store->conversation(conv_id, conv);
-            const json done = run_tool(run, conv, c, k < cards.size() ? cards[k].item.value("id", "") : "");
-            if (done.value("state", "") != "error") {
-                last_failure.clear();
-                same_failures = 0;
-                continue;
-            }
-            const std::string result = done.value("result", "");
-            const bool not_an_object = result.rfind(k_not_an_object, 0) == 0;
-            const std::string failure = c.name + '\n' +
-                                        (not_an_object ? std::string(k_not_an_object)
-                                                       : done.value("args", json::object()).dump() + '\n' + result);
-            same_failures = failure == last_failure ? same_failures + 1 : 1;
-            last_failure = failure;
-            if (same_failures >= k_max_same_failed_calls) {
-                drop_cards(k + 1, "denied", "Not done: the run stopped before this call.");
-                notice(conv_id, "error",
-                       "Stopped: the model asked for the same thing " + std::to_string(same_failures) +
-                           " times and it failed the same way each time. Rephrase the request, or check what the "
-                           "conversation can reach (its folder and mode).");
-                run.failed = true;
-                return final_text;
-            }
-        }
+        if (!settle_calls(run, conv_id, round, r, guards)) return final_text;
     }
 }
 
