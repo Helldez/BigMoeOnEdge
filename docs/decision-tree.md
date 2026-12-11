@@ -2128,7 +2128,7 @@ flowchart TD
 #### `open.stream.pin-or-discard` — Discardable memory beats locking
 - parent: `open.stream`
 - when: streaming
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::apply_config`
 - condition: `if (discard_wanted_ && platform_span_ops().supported()) pin_ = false;`
 - `cache_discard` on a platform that can offer spans → the cache is offered to the kernel, not
   locked.
@@ -2137,16 +2137,15 @@ flowchart TD
 - parent: `open.stream`
 - when: streaming
 - code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
-- condition: `if (cfg.cache_auto) {`
-- condition: `if (avail == 0) {`
-- The budget is the available memory, less the dense weights still to be copied and the row
+- condition: `if (cfg.cache_auto) size_auto_budget(cfg);`
+- `size_auto_budget`: the budget is the available memory, less the dense weights still to be copied and the row
   budget. It is clamped between the cache floor and the ceiling (or all the experts).
 - Memory unknown → the floor.
 
 #### `open.stream.cache-mode` — Shared slots (no cache) or an LRU cache
 - parent: `open.stream.cache-auto`
 - when: sized
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::allocate_cache`
 - condition: `if (cache_max_ == 0) {`
 - 0 → one shared slot per projection. Every routed expert is re-read every token.
 - Otherwise → a reserved span per (layer, projection), with each expert tensor's data rebound into
@@ -2155,7 +2154,7 @@ flowchart TD
 #### `open.stream.eviction` — LRU, or decayed frequency
 - parent: `open.stream.cache-mode`
 - when: cache
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::allocate_cache`
 - condition: `if (freq_half_life_ > 0) {`
 - `cache_freq_half_life > 0` → eviction by a frequency that decays per token pass. Otherwise
   → LRU.
@@ -2163,7 +2162,7 @@ flowchart TD
 #### `open.stream.overlap-map` — The overlap ready map
 - parent: `open.stream.cache-mode`
 - when: sized
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::init`
+- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::start_workers`
 - condition: `if (overlap_) build_ready_map();`
 
 #### `open.stream.dense` — How the dense weights are held
@@ -3082,7 +3081,7 @@ flowchart TD
 
 #### `tok.load` — Load a layer's routed experts
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `if (!active_ || il < 0 || il >= n_layer_ || !layers_[il].bound || !ids || n_ids <= 0) return false;`
 - An unbound layer (experts on a device) → nothing; it stays as mapped.
 - Overlap → `tok.load.async`. Otherwise the read is synchronous, here.
@@ -3090,7 +3089,7 @@ flowchart TD
 #### `tok.load.cold` — A wide prefill batch is admitted cold
 - parent: `tok.load`
 - when: each load
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `cold_batch_ = prefill_cold_ && cache_max_ && top_k_ > 0 && n_ids >= top_k_ * cold_min_tokens_;`
 - A batch of at least 32 tokens' worth of ids → its misses go to the cache's cold end, and its hits
   do not bump frequency. A long prompt then does not flush the decode's working set.
@@ -3098,7 +3097,7 @@ flowchart TD
 #### `tok.load.stage` — No cache: re-read; cache: hit or miss
 - parent: `tok.load`
 - when: each load
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `if (cache_max_ == 0) {`
 - No cache → every routed expert is read into the shared slot.
 - Cache → `tok.cache.touch`. Only the misses are read.
@@ -3106,7 +3105,7 @@ flowchart TD
 #### `tok.cache.touch` — Hit, miss, or a page the kernel took back
 - parent: `tok.load.stage`
 - when: cache
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::touch_entry`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::touch_entry`
 - condition: `const bool lost = cvalid_[id] && !disc_.take_back(id);`
 - condition: `if (cvalid_[id]) {`
 - Resident and intact → a hit, moved to the LRU front.
@@ -3117,7 +3116,7 @@ flowchart TD
 #### `tok.load.read` — Read inline or across lanes
 - parent: `tok.load.stage`
 - when: misses
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer`
 - condition: `if (io_threads_ <= 1 || njobs <= 1) {`
 - One lane, or one job → read on the eval thread.
 - Otherwise → the batch is published. The eval thread reads as lane 0 next to the workers.
@@ -3125,7 +3124,7 @@ flowchart TD
 #### `tok.load.async` — Overlap: queue the reads, let the matmul wait per expert
 - parent: `tok.load`
 - when: overlap
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::load_layer_async`
+- code: `core/src/moe/expert_stream_io.cpp` · `ExpertStreamSource::load_layer_async`
 - condition: `const bool two_wave = two_wave_ && !load_all_ && p0 >= 0;`
 - The reads are queued per projection, with hits marked ready. Two-wave reads the first projection
   first. The fork's expert-ready hook ([seam.md](seam.md)) makes each expert's matmul wait for its
@@ -3134,7 +3133,7 @@ flowchart TD
 #### `tok.evict` — Over budget: evict
 - parent: `tok.load`
 - when: after the reads
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::evict_to_budget`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::evict_to_budget`
 - condition: `if (freq_half_life_ <= 0) {`
 - LRU → from the tail, never an entry this load staged. A cold batch evicts older entries first.
 - Decayed frequency → the lowest scores.
@@ -3142,7 +3141,7 @@ flowchart TD
 #### `tok.spec.quiesce` — Speculative reads before a load: adopt or cancel
 - parent: `tok.load`
 - when: each load
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::quiesce_spec`
+- code: `core/src/moe/expert_stream_spec.cpp` · `ExpertStreamSource::quiesce_spec`
 - condition: `if (spec_adopt_ && adopt_il >= 0) {`
 - Route-ahead → this layer's queued prefetches are finished and adopted at the front. Other
   layers' prefetches keep running.
@@ -3151,7 +3150,7 @@ flowchart TD
 
 #### `tok.prefetch` — Queue a prefetch
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::prefetch`
+- code: `core/src/moe/expert_stream_spec.cpp` · `ExpertStreamSource::prefetch`
 - condition: `if (cvalid_[id] || spec_remaining_[id] != 0) continue;`
 - Only experts neither resident nor queued. The worker lanes read them after the real batch, and
   stop quietly when a commit fails. With one lane, no worker exists: they wait for the next
@@ -3159,7 +3158,7 @@ flowchart TD
 
 #### `tok.pin` — Lock the cache's pages while the lock fits
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::pin_pages`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::pin_pages`
 - condition: `if (!pin_ || cache_max_ == 0) return;`
 - A lock refused at the first slice, or under the one-cycle floor → locking stops.
 - Past the lock's room → locking stops unless `cache_pin_fit`. With it, the cache shrinks to what is
@@ -3167,7 +3166,7 @@ flowchart TD
 
 #### `tok.budget` — Move the cache budget between tokens
 - parent: —
-- code: `core/src/moe/expert_stream_source.cpp` · `ExpertStreamSource::brake_cache_budget`
+- code: `core/src/moe/expert_cache.cpp` · `ExpertStreamSource::brake_cache_budget`
 - condition: `if (!disc_.enabled()) return set_cache_budget(bytes);`
 - The brake (`req.brake`) and the prefill device's loan move the budget. A shrink quiesces and
   evicts. With discardable memory, the budget follows what the kernel dropped and grows back when
