@@ -122,6 +122,10 @@ struct AutoPlan {
     // of them (a server's plan basis) carries what was fitted; keyed by everything else a fit depends on, so a plan for
     // another context or cache type asks the fitter again.
     mutable std::map<FitKey, Placement> placement_at_width;
+    // Where a re-fit the table above lacks is answered from, when set: by a caller planning on facts it
+    // did not probe here (a plan record, tools/planlab), which has no model file or device to ask.
+    // Unset, the capacity fitter is asked.
+    std::function<Placement(const FitKey &)> refit;
 };
 
 // Probe this machine and `cfg.model_path`, then plan `cfg` on them. `req` carries what the caller
@@ -134,6 +138,12 @@ struct AutoPlan {
 // runs last of all, because in its active mode it leaves the kernel busy and anything measured
 // after it would measure the recovery.
 AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const AutoPlanOptions & opt = {});
+
+// The files the run names beside the model, read into its profile: the draft file's size, a draft
+// model's header (drafting or paired), an MTP head's own file paired without spec=mtp, and the
+// projector's size. What placing each costs; probe_and_plan's model stage, and anything that plans
+// on a model's facts without it (tools/planlab) reads them the same way.
+void probe_paired_files(const RunConfig & cfg, ModelProfile & m);
 
 // The rules once more on the facts `facts` was planned on, with `knobs` as the record of measurements:
 // the planning half of probe_and_plan, the capacity fitter's re-fits at a narrower width included, and
