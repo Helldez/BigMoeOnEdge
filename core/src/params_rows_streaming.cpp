@@ -2,6 +2,9 @@
 
 #include "params_rows.h"
 
+#include <cstdlib>
+#include <limits>
+
 namespace bmoe::param_rows {
 
 // ── streaming ──────────────────────────────────────────────────────────────────────────────────────

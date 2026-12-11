@@ -2,6 +2,10 @@
 
 #include "params_rows.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+
 namespace bmoe::param_rows {
 
 // ── model ──────────────────────────────────────────────────────────────────────────────────────────
