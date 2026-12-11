@@ -4,6 +4,7 @@
 #include "ggml-backend.h"
 #include "ggml.h"
 #include "row_stream.h"
+#include "tensor_place.h"
 
 #include <algorithm>
 #include <chrono>
@@ -77,8 +78,10 @@ bool DenseWeights::init(DenseWeightsMode mode,
     return true;
 }
 
+namespace {
+
 // Remove [a, b) from a sorted list of disjoint [first, second) ranges, splitting the one it falls in.
-static void subtract_range(std::vector<std::pair<uint64_t, uint64_t>> & ranges, uint64_t a, uint64_t b) {
+void subtract_range(std::vector<std::pair<uint64_t, uint64_t>> & ranges, uint64_t a, uint64_t b) {
     std::vector<std::pair<uint64_t, uint64_t>> out;
     out.reserve(ranges.size() + 1);
     for (const auto & r : ranges) {
@@ -91,6 +94,8 @@ static void subtract_range(std::vector<std::pair<uint64_t, uint64_t>> & ranges, 
     }
     ranges.swap(out);
 }
+
+} // namespace
 
 // ── Oversized dense tensors: mmap'd under every mode ─────────────────────────────────
 //
@@ -327,7 +332,7 @@ void DenseWeights::index_mapping() {
     spans_.assign(paths_.size(), {});
     for (const DenseTensorRef & d : tensors_) {
         const ggml_tensor * t = d.tensor;
-        if (!t || !t->data || !t->buffer || !ggml_backend_buffer_is_host(t->buffer) || d.size == 0) continue;
+        if (!tensor_place::in_host_buffer(t) || d.size == 0) continue;
         if (d.file_idx < 0 || (size_t) d.file_idx >= spans_.size()) continue;
         spans_[(size_t) d.file_idx].push_back({d.file_off, d.size, (const char *) t->data});
     }

@@ -5,6 +5,7 @@
 #include "bmoe/log.h"
 
 #include "row_stream.h"
+#include "tensor_place.h"
 #include "../util/clock.h"
 #include "../util/units.h"
 
@@ -75,8 +76,7 @@ std::vector<ExpertStreamSource::MappedExperts> ExpertStreamSource::mapped_expert
         if (!L.bound) continue;
         for (int p = 0; p < ExpertLayout::max_slots; ++p) {
             const ExpertTensorRef & r = L.proj[p];
-            if (!r.tensor || !r.tensor->data || !r.tensor->buffer || !ggml_backend_buffer_is_host(r.tensor->buffer))
-                continue;
+            if (!tensor_place::in_host_buffer(r.tensor)) continue;
             mapped.push_back(
                 {(const char *) r.tensor->data, (size_t) r.nb2 * (size_t) n_expert_, r.file_idx, r.file_off});
         }

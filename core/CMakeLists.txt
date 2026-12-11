@@ -74,6 +74,10 @@ if(BMOE_HAVE_LLAMA)
         src/moe/expert_cache.cpp
         src/moe/gate_gemv.cpp
         src/moe/router_hook.cpp
+        src/moe/router_drop.cpp
+        src/moe/router_predict.cpp
+        src/moe/router_route_ahead.cpp
+        src/moe/router_trace.cpp
         src/moe/decide_probe.cpp
         src/moe/device_arena.cpp
         src/engine/session.cpp

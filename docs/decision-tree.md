@@ -2104,7 +2104,7 @@ flowchart TD
 - parent: `open.stream.bind`
 - when: capturing
 - code: `core/src/moe/router_hook.cpp` · `RouterHook::capture_sources`
-- condition: `const bool servable = !src->buffer || ggml_backend_buffer_is_host(src->buffer);`
+- condition: `const bool servable = !in_device_memory(src);`
 - A host buffer, or none → bound for streaming. A device buffer → the layer is `on_device`.
 
 #### `open.stream.rows` — Tables to gather by row
@@ -3004,7 +3004,7 @@ flowchart TD
 #### `tok.drop.close` — The previous layer's drop never saw its last weight node: load it now
 - parent: `tok.topk`
 - when: streaming
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::close_drop_layer`
+- code: `core/src/moe/router_drop.cpp` · `RouterHook::close_drop_layer`
 - condition: `if (D.deferred && source_) {`
 - A layer deferred for dropping whose terminal node never came → loaded undropped, and its
   terminal is forgotten.
@@ -3040,7 +3040,7 @@ flowchart TD
 #### `tok.route-ahead.watchdog` — Route-ahead disarms itself when it drifts
 - parent: `tok.route-ahead`
 - when: submitting
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::route_ahead_submit`
+- code: `core/src/moe/router_route_ahead.cpp` · `RouterHook::route_ahead_submit`
 - condition: `if (wd_slots_ >= wd_min_slots && (double) wd_hits_ < wd_min_frac * (double) wd_slots_) {`
 - Every 512 routings, the prediction is checked against the router. Under 98% agreement over 2048
   slots → route-ahead is off for the session.
@@ -3048,7 +3048,7 @@ flowchart TD
 #### `tok.predict-prefetch` — Predict layer il+2 and prefetch it
 - parent: `tok.topk`
 - when: streaming
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::predict_at_topk`
+- code: `core/src/moe/router_predict.cpp` · `RouterHook::predict_at_topk`
 - condition: `if (!predict_prefetch_ || wd_tripped_ || batch_phase_ != 1 || !source_) return;`
 - It runs on decode, with its own watchdog. The prediction's resident experts are retained after
   the load, and the rest are prefetched.
@@ -3065,7 +3065,7 @@ flowchart TD
 #### `tok.drop.apply` — Drop a slot: not the best, not resident, light
 - parent: `tok.drop.defer`
 - when: deferred
-- code: `core/src/moe/router_hook.cpp` · `RouterHook::apply_drop`
+- code: `core/src/moe/router_drop.cpp` · `RouterHook::apply_drop`
 - condition: `const bool drop = k != best && drop_res_[idx] == route_miss && drop_w_[idx] < thr;`
 - A slot is dropped when it is not the token's heaviest, would be a miss, and weighs under
   `drop_cold_frac / k`. Its weight goes to 0 and its id to the best one. The survivors are

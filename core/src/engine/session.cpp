@@ -24,6 +24,7 @@
 #include "../moe/gguf_offsets.h"
 #include "../moe/cache_fill.h"
 #include "../moe/tensor_names.h"
+#include "../moe/tensor_place.h"
 #include "cache_brake.h"
 #include "context_checkpoints.h"
 #include "context_fallback.h"
@@ -236,16 +237,6 @@ struct GenTally {
         adopt_seconds += m.adopt_ms / 1000.0;
     }
 };
-
-// Whether the load placed `t` in a buffer that belongs to a device other than the host's. Asked as
-// "names a non-CPU device" rather than "names the CPU" because the buffer type over the file
-// mapping names no device at all in this llama.cpp (a FIXME upstream); that is the host's buffer,
-// and it stays ours whether or not the field is ever filled in.
-bool on_other_device(const ggml_tensor * t) {
-    if (!t->buffer) return false;
-    ggml_backend_dev_t dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(t->buffer));
-    return dev && ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU;
-}
 
 // The names of the expert weight tensors the streamer rebinds. "Dense" is defined by subtraction —
 // everything the model has that is NOT one of these — so both consumers below start by asking this
@@ -2060,7 +2051,7 @@ void Session::Impl::hand_over_dense_weights(const SessionConfig & cfg,
         // the device computes from its own buffer, so a tensor pointed at host bytes it cannot see
         // reads nothing (Metal said "buffer is nil" and the run decoded '!'). Left out, it is also
         // unowned below, which keeps release-mmap from dropping a mapping a device may still read.
-        if (t->buffer && !ggml_backend_buffer_is_host(t->buffer)) continue;
+        if (tensor_place::in_device_memory(t)) continue;
         const std::string name = t->name;
         if (expert_names.count(name)) continue;
         // Only a weight the load left on the host is ours to re-home. A layer the first stage put
@@ -2068,7 +2059,7 @@ void Session::Impl::hand_over_dense_weights(const SessionConfig & cfg,
         // mapping wrapped for it - and rebinding `data` onto a host allocation leaves the device
         // reading an address it never registered: garbage output on a unified-memory GPU, worse on
         // a discrete one. Asked of the buffer's device, so no backend is named.
-        if (on_other_device(t)) continue;
+        if (tensor_place::on_other_device(t)) continue;
         auto off = offs.off_by_name.find(name);
         auto sz = offs.size_by_name.find(name);
         if (off == offs.off_by_name.end() || sz == offs.size_by_name.end()) continue; // not a file tensor
