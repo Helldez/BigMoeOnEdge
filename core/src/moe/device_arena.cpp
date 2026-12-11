@@ -1,6 +1,8 @@
 #include "device_arena.h"
 
 #include "../io/platform_io.h"
+#include "../util/clock.h"
+#include "tensor_place.h"
 #include "weight_matmul.h"
 
 #include "ggml-alloc.h"
@@ -117,8 +119,25 @@ bool DeviceExpertArena::init(ggml_backend_dev_t dev,
 
     // The bound layers, in graph order, and the distinct (type, shape) variants of each projection.
     std::vector<const ggml_tensor *> variants[ExpertLayout::max_slots];
-    k_of_layer_.assign(layers.size(), -1);
     uint64_t max_nb2 = 0;
+    if (!collect_layers(layers, shard_paths.size(), variants, max_nb2, err)) return false;
+    if (!size_slots(dev, variants, err)) return false;
+    dev_ = dev;
+    on_demand_ = on_demand;
+    // Held for the session, or built for each prefill and given back after it (see acquire()).
+    // dt:open.prefill.slots
+    if (!on_demand_ && !build_slots(err)) return false;
+    return start_loaders(shard_paths, threads, direct, (size_t) max_nb2, err);
+}
+
+// The bound layers, in graph order (order_, k_of_layer_), the expert and projection counts, and the
+// distinct (type, shape) variants of each projection. `max_nb2` is the largest expert slice.
+bool DeviceExpertArena::collect_layers(const std::vector<LayerExperts> & layers,
+                                       size_t n_shards,
+                                       std::vector<const ggml_tensor *> (&variants)[ExpertLayout::max_slots],
+                                       uint64_t & max_nb2,
+                                       std::string & err) {
+    k_of_layer_.assign(layers.size(), -1);
     for (size_t il = 0; il < layers.size(); ++il) {
         const LayerExperts & L = layers[il];
         if (!L.bound) continue;
@@ -143,7 +162,7 @@ bool DeviceExpertArena::init(ggml_backend_dev_t dev,
             a.proj[p].file_off = L.proj[p].file_off;
             a.proj[p].nb2 = (uint64_t) t->nb[2];
             a.proj[p].file_idx = L.proj[p].file_idx;
-            if (a.proj[p].file_idx < 0 || a.proj[p].file_idx >= (int) shard_paths.size()) {
+            if (a.proj[p].file_idx < 0 || a.proj[p].file_idx >= (int) n_shards) {
                 err = std::string("expert tensor ") + t->name + " names a shard that does not exist";
                 return false;
             }
@@ -162,12 +181,17 @@ bool DeviceExpertArena::init(ggml_backend_dev_t dev,
         err = "no MoE layer to stream";
         return false;
     }
+    return true;
+}
 
-    // Each projection gets a region of the slot sized for its largest variant; every variant's slot
-    // tensor sits at the start of that region. On the device an expert need not occupy the bytes it
-    // does in the file: a backend that re-lays weights out (Hexagon tiles them, and holds a K-quant in
-    // a wider tile format) puts expert e at e * (allocated size / n_expert). That is the stride used
-    // below, so it must divide evenly.
+// Each projection gets a region of the slot sized for its largest variant; every variant's slot
+// tensor sits at the start of that region. On the device an expert need not occupy the bytes it
+// does in the file: a backend that re-lays weights out (Hexagon tiles them, and holds a K-quant in
+// a wider tile format) puts expert e at e * (allocated size / n_expert). That is the stride used
+// below, so it must divide evenly.
+bool DeviceExpertArena::size_slots(ggml_backend_dev_t dev,
+                                   const std::vector<const ggml_tensor *> (&variants)[ExpertLayout::max_slots],
+                                   std::string & err) {
     ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
     const size_t align = ggml_backend_buft_get_alignment(buft);
     size_t region_off[ExpertLayout::max_slots] = {};
@@ -219,17 +243,17 @@ bool DeviceExpertArena::init(ggml_backend_dev_t dev,
     n_slot_tensors_ = n_tensors;
     buft_ = buft;
     align_ = align;
-    dev_ = dev;
-    on_demand_ = on_demand;
-    // Held for the session, or built for each prefill and given back after it (see acquire()).
-    // dt:open.prefill.slots
-    if (!on_demand_ && !build_slots(err)) return false;
+    return true;
+}
 
+// One reader per shard, a staging buffer per loader thread, the per-layer schedules, and the threads.
+bool DeviceExpertArena::start_loaders(
+    const std::vector<std::string> & shard_paths, int threads, bool direct, size_t max_nb2, std::string & err) {
     // Staging is filled by every shard's reader, so it is aligned for the coarsest of them.
     size_t stage_align = pio::vm_page();
     for (const std::string & sp : shard_paths) {
         readers_.push_back(std::unique_ptr<FileReader>(new FileReader()));
-        if (!readers_.back()->open(sp, threads, direct, (size_t) max_nb2)) {
+        if (!readers_.back()->open(sp, threads, direct, max_nb2)) {
             err = "cannot open " + sp;
             return false;
         }
@@ -237,7 +261,7 @@ bool DeviceExpertArena::init(ggml_backend_dev_t dev,
     }
     staging_.assign((size_t) threads, nullptr);
     for (int i = 0; i < threads; ++i) {
-        staging_[(size_t) i] = pio::alloc_aligned(stage_align, (size_t) max_nb2);
+        staging_[(size_t) i] = pio::alloc_aligned(stage_align, max_nb2);
         if (!staging_[(size_t) i]) {
             err = "cannot allocate loader staging";
             return false;
@@ -262,41 +286,64 @@ bool DeviceExpertArena::init_dense(ggml_backend_dev_t dev,
     if (n_tensors == 0) return true;
     for (const auto & v : per_layer)
         for (ggml_tensor * t : v)
-            if (!t->buffer || !ggml_backend_buffer_is_host(t->buffer) || !t->data || t->view_src ||
-                !ggml_is_contiguous(t)) {
+            if (!tensor_place::in_host_buffer(t) || t->view_src || !ggml_is_contiguous(t)) {
                 err = std::string("layer weight ") + t->name + " is not a host-resident contiguous leaf";
                 return false;
             }
 
     ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
     const size_t align = ggml_backend_buft_get_alignment(buft);
-    // Each slot must hold the largest layer of its parity: layers differ (a hybrid model alternates
-    // attention and recurrent blocks), and each layer is laid out from the start of its slot.
-    // Sized for each weight as the device will hold it, which is not always the file's type: a matrix
-    // may be converted for the device's matmul, a non-matrix weight keeps its own type.
-    // [data][parity]; data = 1 for the non-matrix weights, which are not streamed: they stay on the
-    // device for every layer, in one buffer ([1][0]), written once here (header, init_dense).
     size_t need[2][2] = {{0, 0}, {0, 0}};
-    std::vector<std::vector<ggml_type>> dtype(per_layer.size());
-    {
-        ggml_init_params sp{};
-        sp.mem_size = ggml_tensor_overhead() * 2;
-        sp.no_alloc = true;
-        for (size_t il = 0; il < per_layer.size(); ++il) {
-            size_t sz[2] = {0, 0};
-            for (ggml_tensor * t : per_layer[il]) {
-                const bool data = non_matrix.count(t) != 0;
-                const ggml_type dt = data ? t->type : device_type_for(dev, t);
-                dtype[il].push_back(dt);
-                ggml_context * c = ggml_init(sp);
-                ggml_tensor * shaped = ggml_new_tensor(c, dt, GGML_MAX_DIMS, t->ne);
-                sz[data] += GGML_PAD(ggml_backend_buft_get_alloc_size(buft, shaped), align);
-                ggml_free(c);
-            }
-            need[0][il % 2] = std::max(need[0][il % 2], sz[0]);
-            need[1][0] += sz[1];
+    std::vector<std::vector<ggml_type>> dtype;
+    dense_sizes(dev, buft, align, per_layer, non_matrix, need, dtype);
+    if (!alloc_dense_slots(dev, buft, align, need, err)) return false;
+    if (!place_dense(per_layer, non_matrix, dtype, n_tensors, err)) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    dense_remaining_.assign(dense_.size(), 0);
+    dense_scheduled_.assign(dense_.size(), false);
+    dense_waited_.assign(dense_.size(), false);
+    return true;
+}
+
+// Each slot must hold the largest layer of its parity: layers differ (a hybrid model alternates
+// attention and recurrent blocks), and each layer is laid out from the start of its slot.
+// Sized for each weight as the device will hold it, which is not always the file's type: a matrix
+// may be converted for the device's matmul, a non-matrix weight keeps its own type.
+// [data][parity]; data = 1 for the non-matrix weights, which are not streamed: they stay on the
+// device for every layer, in one buffer ([1][0]), written once here (header, init_dense).
+void DeviceExpertArena::dense_sizes(ggml_backend_dev_t dev,
+                                    ggml_backend_buffer_type_t buft,
+                                    size_t align,
+                                    const std::vector<std::vector<ggml_tensor *>> & per_layer,
+                                    const std::unordered_set<const ggml_tensor *> & non_matrix,
+                                    size_t (&need)[2][2],
+                                    std::vector<std::vector<ggml_type>> & dtype) {
+    dtype.assign(per_layer.size(), {});
+    ggml_init_params sp{};
+    sp.mem_size = ggml_tensor_overhead() * 2;
+    sp.no_alloc = true;
+    for (size_t il = 0; il < per_layer.size(); ++il) {
+        size_t sz[2] = {0, 0};
+        for (ggml_tensor * t : per_layer[il]) {
+            const bool data = non_matrix.count(t) != 0;
+            const ggml_type dt = data ? t->type : device_type_for(dev, t);
+            dtype[il].push_back(dt);
+            ggml_context * c = ggml_init(sp);
+            ggml_tensor * shaped = ggml_new_tensor(c, dt, GGML_MAX_DIMS, t->ne);
+            sz[data] += GGML_PAD(ggml_backend_buft_get_alloc_size(buft, shaped), align);
+            ggml_free(c);
         }
+        need[0][il % 2] = std::max(need[0][il % 2], sz[0]);
+        need[1][0] += sz[1];
     }
+}
+
+// The dense slots, each with the usage its weights need.
+bool DeviceExpertArena::alloc_dense_slots(ggml_backend_dev_t dev,
+                                          ggml_backend_buffer_type_t buft,
+                                          size_t align,
+                                          const size_t (&need)[2][2],
+                                          std::string & err) {
     for (int d = 0; d < 2; ++d) {
         ggml_backend_buffer_t * bufs = dense_slot_[d];
         for (int s = 0; s < 2; ++s) {
@@ -314,7 +361,15 @@ bool DeviceExpertArena::init_dense(ggml_backend_dev_t dev,
             if (d) dense_resident_bytes_ += need[d][s];
         }
     }
+    return true;
+}
 
+// A twin on the device for every layer weight, placed in its slot; the non-matrix ones written now.
+bool DeviceExpertArena::place_dense(const std::vector<std::vector<ggml_tensor *>> & per_layer,
+                                    const std::unordered_set<const ggml_tensor *> & non_matrix,
+                                    const std::vector<std::vector<ggml_type>> & dtype,
+                                    size_t n_tensors,
+                                    std::string & err) {
     ggml_init_params ip{};
     ip.mem_size = ggml_tensor_overhead() * (n_tensors + 8);
     ip.no_alloc = true;
@@ -372,10 +427,6 @@ bool DeviceExpertArena::init_dense(ggml_backend_dev_t dev,
         D.host_data.assign(D.t.size(), nullptr);
         D.host_extra.assign(D.t.size(), nullptr);
     }
-    std::lock_guard<std::mutex> lk(mu_);
-    dense_remaining_.assign(dense_.size(), 0);
-    dense_scheduled_.assign(dense_.size(), false);
-    dense_waited_.assign(dense_.size(), false);
     return true;
 }
 
@@ -671,8 +722,7 @@ void DeviceExpertArena::dense_barrier(int il) {
     cv_done_.wait(lk, [&] { return dense_remaining_[(size_t) next] == 0; });
     dense_waited_[(size_t) next] = true;
     lk.unlock();
-    stall_ns_ +=
-        (uint64_t) std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    stall_ns_ += (uint64_t) clock::ns_since(t0);
 }
 
 void DeviceExpertArena::barrier(int il, const ggml_tensor * topk) {
@@ -740,8 +790,7 @@ void DeviceExpertArena::barrier(int il, const ggml_tensor * topk) {
     }
     cv_done_.wait(lk, [&] { return remaining_[(size_t) k] == 0; });
     lk.unlock();
-    stall_ns_ +=
-        (uint64_t) std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    stall_ns_ += (uint64_t) clock::ns_since(t0);
 }
 
 void DeviceExpertArena::end_graph() {
