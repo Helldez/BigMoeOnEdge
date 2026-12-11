@@ -1097,6 +1097,20 @@ struct ValidationResult {
 // io_threads in range; n_predict/n_threads positive. Pure function — no I/O.
 ValidationResult validate(const RunConfig & cfg);
 
+// A knob that acts only on the expert streamer's own reads, so it means nothing on a run that does not
+// stream. One list for validate(), the planner and every front-end: a new one added here is refused,
+// declined and dropped alike, where three hand-kept lists had already drifted apart.
+struct StreamingOnlyKnob {
+    const char * key; // its params-table key
+    const char * why; // what validate() adds after "{key} needs {moe-stream}"; may be empty
+    bool (*is_set)(const RunConfig &);
+    void (*clear)(RunConfig &);
+};
+const std::vector<StreamingOnlyKnob> & streaming_only_knobs();
+
+// Turns every streaming-only knob off, for a config that does not (or no longer) streams.
+void disable_streaming_only(RunConfig & cfg);
+
 // Whether a reasoning-effort value asks for no reasoning at all: "none" (OpenAI's word for it) or
 // "off". The only two values the engine reads; every other one is the chat template's to interpret.
 bool reasoning_effort_off(const std::string & effort);

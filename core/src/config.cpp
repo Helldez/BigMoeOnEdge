@@ -84,6 +84,32 @@ bool think_with_effort(bool think, const std::string & effort) {
     return !reasoning_effort_off(effort);
 }
 
+const std::vector<StreamingOnlyKnob> & streaming_only_knobs() {
+    static const std::vector<StreamingOnlyKnob> knobs = {
+        {"overlap", "", [](const RunConfig & c) { return c.moe.overlap; },
+         [](RunConfig & c) { c.moe.overlap = false; }},
+        {"io-two-wave", "", [](const RunConfig & c) { return c.moe.io_two_wave; },
+         [](RunConfig & c) { c.moe.io_two_wave = false; }},
+        {"predict-log", "", [](const RunConfig & c) { return c.moe.predict_log; },
+         [](RunConfig & c) { c.moe.predict_log = false; }},
+        {"predict-prefetch", "", [](const RunConfig & c) { return c.moe.predict_prefetch; },
+         [](RunConfig & c) { c.moe.predict_prefetch = false; }},
+        {"route-ahead",
+         ": it works on the expert choices the streamer reads, and without streaming there is nothing to commit to",
+         [](const RunConfig & c) { return c.moe.route_ahead > 0; }, [](RunConfig & c) { c.moe.route_ahead = 0; }},
+        {"row-stream", ": the tables it serves are found and fed by the streamer, which does not run without streaming",
+         [](const RunConfig & c) { return c.moe.row_stream; }, [](RunConfig & c) { c.moe.row_stream = false; }},
+        {"trial-overlap", ": {overlap} is about the streamer's own reads",
+         [](const RunConfig & c) { return c.trial.overlap; }, [](RunConfig & c) { c.trial.overlap = false; }},
+    };
+    return knobs;
+}
+
+void disable_streaming_only(RunConfig & cfg) {
+    for (const StreamingOnlyKnob & k : streaming_only_knobs())
+        k.clear(cfg);
+}
+
 ValidationResult validate(const RunConfig & cfg) {
     ValidationResult r;
     auto fail = [&](std::string msg) {
@@ -376,33 +402,13 @@ ValidationResult validate(const RunConfig & cfg) {
                 "{decide-probe} needs {moe-stream} or {prefill-device}: it reads the model's steps through them");
     }
 
-    // overlap is meaningless without streaming (it gates the streamer's own reads). The
-    // hook-availability check is deferred to run(): validate() stays pure (no native).
-    if (cfg.moe.overlap && !cfg.moe.enabled) {
-        return fail("{overlap} needs {moe-stream}");
-    }
-
-    // The probe rides on the routing nodes the streamer already isolates. Off the streaming path
-    // there is nothing for it to attach to — and nothing to learn either: routing does not depend
-    // on how the weights got into memory, so a dense run would only reproduce the same numbers
-    // more slowly.
-    if (cfg.moe.predict_log && !cfg.moe.enabled) {
-        return fail("{predict-log} needs {moe-stream}");
-    }
-    if (cfg.moe.predict_prefetch && !cfg.moe.enabled) {
-        return fail("{predict-prefetch} needs {moe-stream}");
-    }
-    if (cfg.moe.route_ahead > 0 && !cfg.moe.enabled) {
-        return fail("{route-ahead} needs {moe-stream}: it works on the expert choices the streamer reads, "
-                    "and without streaming there is nothing to commit to");
-    }
-
-    // The row policy is discovered during the streamer's capture decode and acted on in its eval
-    // callback; without streaming neither exists. It is also not a dense-mode variant — it applies
-    // under every DenseWeightsMode, because what it changes is which tensors the mode is applied to.
-    if (cfg.moe.row_stream && !cfg.moe.enabled) {
-        return fail("{row-stream} needs {moe-stream}: the tables it serves are found and fed by the streamer, "
-                    "which does not run without streaming");
+    // Each of these acts on the streamer's own reads (overlap gates them, the probe and route-ahead ride on
+    // the routing nodes it isolates, the row policy is found during its capture decode): without
+    // streaming there is nothing for them to act on. The hook-availability check is deferred to run():
+    // validate() stays pure (no native).
+    if (!cfg.moe.enabled) {
+        for (const StreamingOnlyKnob & k : streaming_only_knobs())
+            if (k.is_set(cfg)) return fail(std::string("{") + k.key + "} needs {moe-stream}" + k.why);
     }
     if (cfg.moe.row_stream_mb < 0) {
         return fail("{row-stream-mb} cannot be negative (0 uses the built-in window)");
@@ -533,8 +539,6 @@ ValidationResult validate(const RunConfig & cfg) {
     if (t.window_tokens < 1 || t.window_tokens > KnobTrialConfig::window_tokens_max)
         return fail("{trial-window} must be between 1 and " + std::to_string(KnobTrialConfig::window_tokens_max));
     if (t.overlap) {
-        if (!cfg.moe.enabled)
-            return fail("{trial-overlap} needs {moe-stream}: {overlap} is about the streamer's own reads");
         if (cfg.moe.io_two_wave)
             return fail("{trial-overlap} does not combine with {io-two-wave}, which needs {overlap} on throughout");
         if (cfg.moe.prefetch_sync)

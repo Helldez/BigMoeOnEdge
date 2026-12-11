@@ -754,7 +754,7 @@ struct App {
         // stream (the overlap the server arms by default among them) are dropped there, so they must
         // not mark the settings invalid here, nor go into the command a person copies.
         RunConfig opened = cfg;
-        if (!opened.moe.enabled) drop_streaming_only(opened);
+        if (!opened.moe.enabled) disable_streaming_only(opened);
         const ValidationResult v = validate(opened);
         const std::vector<std::string> reload = host.reload_keys(cfg);
         json o = {{"values", config_values(cfg)},
@@ -1041,24 +1041,11 @@ struct App {
         const ModelLibrary::ModelFacts facts = lib.probe(requested.model_path);
         // dt:srv.load.streamable
         if (effective.moe.enabled && !pinned && !facts.arch.empty() && !facts.streamable) effective.moe.enabled = false;
-        if (!effective.moe.enabled) drop_streaming_only(effective);
+        if (!effective.moe.enabled) disable_streaming_only(effective);
         // The projector beside the model, unless one was named: a model whose folder holds its
         // mmproj file reads images with nothing set.
         if (effective.mmproj.empty()) effective.mmproj = lib.projector_for(requested.model_path);
         return effective;
-    }
-
-    // Everything that only means something on a running stream, turned off with it. A default the
-    // server arms (overlap) or a plan that declines streaming must not leave a config validate()
-    // refuses; the knobs come back on their own the next time streaming does.
-    static void drop_streaming_only(RunConfig & c) {
-        c.moe.overlap = false;
-        c.moe.io_two_wave = false;
-        c.moe.predict_log = false;
-        c.moe.predict_prefetch = false;
-        c.moe.route_ahead = 0;
-        c.moe.row_stream = false;
-        c.trial.overlap = false;
     }
 };
 
