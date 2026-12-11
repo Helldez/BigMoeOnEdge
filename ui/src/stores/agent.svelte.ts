@@ -22,7 +22,8 @@ import {
 import { decideMetrics, decideRequest, parseOptions, scores } from '../lib/decide';
 import { isDoneSummary } from '../lib/guards';
 import { applyDelta, lastUserItem, truncateFrom, upsertItem, upsertSummary, sortNewest } from '../lib/items';
-import { importLegacy } from '../lib/legacyImport';
+import { LEGACY_INDEX_KEY, importLegacy } from '../lib/legacyImport';
+import { browserStorage, readKey } from '../lib/storage';
 import type { SseEvent } from '../lib/sse';
 import { api } from '../lib/api';
 import type { ChoiceScore, DoneSummary } from '../lib/types';
@@ -160,13 +161,8 @@ class AgentStore {
   /** Once: the old UI's conversations from this browser, sent to the server and then removed here. */
   private async importOld(): Promise<void> {
     if (this.listState !== 'ready') return;
-    let storage: Storage;
-    try {
-      storage = localStorage;
-      if (!storage.getItem('bmoe.conversations')) return;
-    } catch {
-      return;
-    }
+    const storage = browserStorage();
+    if (!storage || !readKey(LEGACY_INDEX_KEY, storage)) return;
     const moved = await importLegacy(storage, (b: NewConversation) => agentApi.createConversation(b));
     if (moved > 0) {
       this.imported = moved;

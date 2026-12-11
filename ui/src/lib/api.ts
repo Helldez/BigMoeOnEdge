@@ -1,8 +1,7 @@
 // Typed client for the bmoe-server HTTP API. Paths are relative so the UI works from any mount.
-import { SseParser, isDoneSentinel } from './sse';
+import { SseParser } from './sse';
 import type { SseEvent } from './sse';
 import { auth } from './auth';
-import { parseChunk } from './chatStream';
 import {
   isConfig,
   isDecideResult,
@@ -19,8 +18,6 @@ import {
 } from './guards';
 import type {
   CatalogCheck,
-  ChatChunk,
-  ChatMessage,
   Config,
   ConfigUpdate,
   DecideResult,
@@ -191,62 +188,6 @@ export const api = {
 };
 
 export const EVENTS_URL = 'api/events';
-
-export interface ChatRequest {
-  messages: ChatMessage[];
-  maxTokens?: number;
-  think?: boolean;
-}
-
-/**
- * Streams one chat completion, calling `onChunk` for every parsed chunk until `[DONE]` or the
- * end of the body. Rejects with ApiError on a non-2xx status (409 while busy) and with an
- * AbortError when `signal` fires.
- */
-export async function streamChat(
-  req: ChatRequest,
-  onChunk: (chunk: ChatChunk) => void,
-  signal?: AbortSignal,
-): Promise<void> {
-  const body: Record<string, unknown> = { messages: req.messages, stream: true };
-  if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
-  if (req.think !== undefined) body.think = req.think;
-
-  const res = await fetch('v1/chat/completions', {
-    method: 'POST',
-    headers: { ...auth.headers(), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok) throw await failed(res);
-  if (!res.body) throw new ApiError(res.status, 'empty response body', null);
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  const parser = new SseParser();
-  const deliver = (events: ReturnType<SseParser['push']>): boolean => {
-    for (const ev of events) {
-      if (isDoneSentinel(ev.data)) return true;
-      const chunk = parseChunk(ev.data);
-      if (chunk) onChunk(chunk);
-    }
-    return false;
-  };
-
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) {
-        deliver(parser.push(decoder.decode()));
-        deliver(parser.end());
-        return;
-      }
-      if (deliver(parser.push(decoder.decode(value, { stream: true })))) return;
-    }
-  } finally {
-    reader.cancel().catch(() => {});
-  }
-}
 
 /**
  * Holds `GET /api/events` open and delivers each event until the server closes the stream or
