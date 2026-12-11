@@ -232,6 +232,8 @@ core/
     params_rows_model, params_rows_streaming, params_rows_prefill, params_rows_lossy - the
                   table's rows, one function per section, appended in form order
     params_json the table as a settings form describes it, and a run's values (config_json)
+    config.cpp  validate(): plain ranges read from the table's rows, then the rules that
+                  relate knobs, one function per family
     log.cpp     the log port's default sink and level filter (see log.h)
     metrics/    csv_metrics_sink, route_trace_sink, decode_trace_sink; memory_snapshot (the
                   process's memory on each token's row, and diagnostics in the log that never move a
