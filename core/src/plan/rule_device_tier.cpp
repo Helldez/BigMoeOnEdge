@@ -215,17 +215,22 @@ const ComputeDevice * device_tier_device(const Planning & s, std::string & why) 
     return worst;
 }
 
-void choose_device_tier(Planning & s) {
-    Placement & pl = s.placement;
+namespace {
+
+// Whether a device cache is the question at all: a fitted placement of an MoE model with every layer's
+// dense part on the devices and some experts left on the host, nothing the caller placed, and a name for
+// the experts. False, with the note where one is owed, otherwise.
+bool device_tier_eligible(Planning & s) {
+    const Placement & pl = s.placement;
     const ModelProfile & m = s.model;
     // dt:plan.tier
-    if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return;
+    if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return false;
     // the caller placed it; the fitter's or theirs stands
-    if (any_pinned(s.req, {"device-cache-mb", "gpu-layers", "tensor-overrides"})) return;
+    if (any_pinned(s.req, {"device-cache-mb", "gpu-layers", "tensor-overrides"})) return false;
     // The cache computes the experts on the device, and overlap waits for them inside the CPU's own
     // matmul: a caller who asked for overlap keeps the fitter's placement, and overlap they did not
     // ask for (a front-end's default) is turned off below where the cache is armed.
-    if (s.req.is_pinned("overlap") && s.p.config.moe.overlap) return;
+    if (s.req.is_pinned("overlap") && s.p.config.moe.overlap) return false;
     // The dense part of every layer must already be on the devices: it is read by every token, so it
     // has the first claim on the fast memory, and the fitter gives it that claim before any expert.
     // A layer whose dense part is left on the host would cross to reach a cache on the device.
@@ -237,10 +242,25 @@ void choose_device_tier(Planning & s) {
                "Not every layer's dense part fits on the device: no cache of experts there.",
                "the capacity fitter put " + u64s((uint64_t) every.on_device) + " of " + u64s(every.count()) +
                    " layers on the devices, so some dense parts are on the host, and a cache would leave them there");
-        return;
+        return false;
     }
-    if (s.host_layers == 0) return;             // every expert on the devices: the model fits there
-    if (pl.all_expert_patterns.empty()) return; // no adapter said how to name them
+    if (s.host_layers == 0) return false;             // every expert on the devices: the model fits there
+    if (pl.all_expert_patterns.empty()) return false; // no adapter said how to name them
+    return true;
+}
+
+// What a device cache may take: the fitter's experts on the devices and what it left free under one
+// more whole layer (device_tier_split), less the projector, a typed draft and what the device kept
+// after a context on an earlier load; and the account of it the rationale quotes.
+struct TierBudget {
+    TierSplit tier;
+    uint64_t on_devices = 0, projector = 0, draft = 0, budget = 0;
+    std::string held;
+};
+
+TierBudget device_tier_budget(Planning & s) {
+    const Placement & pl = s.placement;
+    const ModelProfile & m = s.model;
     const uint64_t on_devices = m.expert_bytes > s.host_expert_bytes ? m.expert_bytes - s.host_expert_bytes : 0;
     // The cache is not bound to the fitter's granularity: it takes the experts' bytes AND what the
     // fitter left free under one more whole layer, which on a small card is everything past the dense
@@ -270,156 +290,126 @@ void choose_device_tier(Planning & s) {
     const uint64_t budget = tier.budget - projector - draft - residue;
     // What the budget holds beyond the fitter's experts, for the rationale.
     const uint64_t spare = tier.budget > on_devices ? tier.budget - on_devices : 0;
-    if (budget == 0) return;
-
-    const auto mib_s = [](uint64_t b) { return u64s(mib(b)); };
     const std::string held =
         tier.budget >= on_devices
-            ? mib_text(budget) + " (" + mib_s(on_devices) + " the capacity fitter gave " +
+            ? mib_text(budget) + " (" + u64s(mib(on_devices)) + " the capacity fitter gave " +
                   u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) + " layers' experts, " +
                   (projector > 0 ? "less the projector's " + mib_text(projector) + ", " : "") +
                   (draft > 0 ? "less the draft's " + mib_text(draft) + ", " : "") +
                   (residue > 0
                        ? "less the " + mib_text(residue) + " the device kept after a context on an earlier load, "
                        : "") +
-                  mib_s(spare) + " it left free under one more whole layer)"
-            : mib_text(budget) + " (what every card can take its share of, by its layers, of the " + mib_s(on_devices) +
-                  " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) +
-                  " layers' experts and what it left free" +
+                  u64s(mib(spare)) + " it left free under one more whole layer)"
+            : mib_text(budget) + " (what every card can take its share of, by its layers, of the " +
+                  u64s(mib(on_devices)) + " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " +
+                  u64s(s.n_moe_layer) + " layers' experts and what it left free" +
                   (projector > 0 ? ", less the projector's " + mib_text(projector) : "") +
                   (draft > 0 ? ", less the draft's " + mib_text(draft) : "") +
                   (residue > 0
                        ? ", less the " + mib_text(residue) + " the device kept after a context on an earlier load"
                        : "") +
                   ")";
-    std::string why;
-    const ComputeDevice * dev = device_tier_device(s, why);
-    // The host and the device on the same experiment: the model's own expert block where both were
-    // measured on it. The synthetic GEMV overstated a 48-core host's expert rate six times over.
-    const RatePair rates = dev ? expert_rates(s.hw, *dev) : RatePair{};
-    if (!dev || rates.host <= 0.0) {
-        s.note("device-cache-mb", "0", dev ? Source::Unprobed : Source::Derived,
-               "The device holds whole layers' experts, not a cache of the most used ones.",
-               "a cache of experts on the device could hold " + held + ", but " +
-                   (dev ? std::string("the host's own expert rate is unmeasured") : why));
-        return;
-    }
-    // Below one token cycle an LRU evicts an expert before the same token needs it again: the cache
-    // costs its memory and returns no hits. The RAM cache's floor, for the same reason.
-    if (budget < m.token_cycle_bytes) {
-        s.note("device-cache-mb", "0", Source::Derived,
-               "The device has less room than one token's experts: it keeps the fitter's whole layers.",
-               "a cache of experts on " + dev->name + " could hold " + held + ", under this model's token cycle of " +
-                   mib_text(m.token_cycle_bytes) +
-                   ", below which a cache evicts an expert before the same token "
-                   "needs it again");
-        return;
-    }
-    const double share = expert_share_at(m, budget);
-    char nums[1536];
-    std::snprintf(nums, sizeof(nums),
-                  "%s computes this model's experts at %.0f GiB/s against the host's %.0f%s; a cache of %s "
-                  "serves %.0f%% of a token's routed bytes (%s)",
-                  dev->name.c_str(), rates.device, rates.host,
-                  rates.real_layer ? ", both measured on this model's own expert block" : "", held.c_str(),
-                  100.0 * share, expert_share_source(m));
-    // dt:plan.tier.rates
-    if (rates.device <= rates.host * (1.0 + (double) s.pol.min_backend_win)) {
+    return {tier, on_devices, projector, draft, budget, held};
+}
+
+// Decided by calculation, and corrected by what the loads served here measured
+// (MeasuredKnobs::device_cache_tps). The rule above says the device is the faster processor, which
+// is necessary and not sufficient: every miss of the cache crosses the link before the device
+// computes it, and where the cache holds a small part of the experts on a slow link that is the
+// whole token. Measured on two 24 GB cards over PCIe 3, a 355B model: a cache of a tenth of its
+// experts decoded at 1.6 tok/s where the fitter's placement did 3.9; on a 12 GB card over PCIe 4
+// the cache won 17.5 to 9.9. So both sides are priced from this machine's probed rates: the cache
+// with its misses uploaded at the hit rate its size reaches (device_cache_decode_seconds), the
+// fitter's placement from its ceiling, which has no miss to pay (fitter_decode_ceiling), at the
+// part of it such a placement reaches (PlannerPolicy::fitter_ceiling_realized). A load
+// serves the side priced faster and times its own decode as it serves; a side measured stands at
+// its measurement, and the other takes over only where its price, or its own measurement, is past
+// that by the margin. No load is opened to try a side: the load-time calibration that did reopened
+// the model once per side before the first answer, 609 s to ready against 126 s on two 16 GB cards,
+// and a side tried on a served load cost that whole session its rate (37 tok/s against 68).
+bool device_tier_priced(Planning & s, const ComputeDevice & dev, uint64_t budget, char (&nums)[1536]) {
+    const ModelProfile & m = s.model;
+    const MeasuredKnobs & mk = s.model.knobs;
+    const std::string margin = margin_pct(s);
+    // Each side's compute, and what its host's experts wait on flash for where they stream. With
+    // the cache every expert is the host's; the fitter's placement leaves it the layers it did.
+    const double cache_compute = device_cache_decode_seconds(s, dev, budget);
+    const double cache_s =
+        cache_compute > 0.0 ? cache_compute + host_expert_flash_seconds(s, m.expert_bytes, expert_share_at(m, budget))
+                            : 0.0;
+    const double cache_priced = cache_s > 0.0 ? 1.0 / cache_s : 0.0;
+    // The fitter's placement's compute at the part of its ceiling such a placement was measured to
+    // reach; its flash reads are not part of that ceiling and are added whole.
+    const double ceiling = fitter_decode_ceiling(s) * (double) s.pol.fitter_ceiling_realized;
+    const double fitter_priced =
+        ceiling > 0.0 ? 1.0 / (1.0 / ceiling + host_expert_flash_seconds(s, s.host_expert_bytes, 0.0)) : 0.0;
+    // Each side at its measurement where a load timed it, at its price otherwise.
+    const double cache_at = mk.device_cache_tps > 0.0 ? mk.device_cache_tps : cache_priced;
+    const double fitter_at = mk.no_device_cache_tps > 0.0 ? mk.no_device_cache_tps : fitter_priced;
+    char sides[320];
+    std::snprintf(
+        sides, sizeof(sides),
+        "%.2f tok/s with a device cache (%s) against %.2f with the fitter's "
+        "placement (%s)",
+        cache_at, mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", fitter_at,
+        mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "priced from its ceiling at the probed rates");
+    // The cache is the side in force wherever the device is the faster processor: the fitter's
+    // placement takes over only past it by the margin, or where a cache could not be opened here; a
+    // price is not a reason to leave it on a few percent, and a side with no price and no
+    // measurement decides nothing (challenger_wins). Both are weighed on a request of this
+    // machine's mix, its prompt at each side's rate where loads here served prompts on both
+    // (MeasuredKnobs::device_cache_prompt_tps): a cache computes a wide pass from the host's
+    // experts, so it can decode as fast as the fitter's placement and compute a prompt slower. On a
+    // rented 16 GB card with a 35B MoE model the cache decoded 52 tok/s against the fitter's 56.8 and
+    // computed a 4612-token prompt at 1252 tok/s, where the fitter's placement had computed it at 1896.
+    const RequestMix mix = request_mix(s, 0);
+    // The prompt counts only where both sides' prompt rates were measured on prompts alike in
+    // length (prompt_lengths_alike); otherwise the decode decides, and no load is opened to time one.
+    const RequestCosts rc = request_costs(
+        side_rates(cache_at, mk.device_cache_prompt_tps, mk.device_cache_prompt_at),
+        side_rates(fitter_at, mk.no_device_cache_prompt_tps, mk.no_device_cache_prompt_at), mix.prompt_per_token());
+    const std::string weighed = weighed_words(rc, mix, "from a device cache", mk.device_cache_prompt_tps,
+                                              "with the fitter's placement", mk.no_device_cache_prompt_tps);
+    const bool fitter_wins =
+        challenger_wins({rc.in_force_s, lost(mk.device_cache_unviable)},
+                        {rc.challenger_s, lost(mk.no_device_cache_unviable)}, (double) s.pol.min_backend_win);
+    // dt:plan.tier.measured
+    if (fitter_wins && lost(mk.device_cache_unviable)) {
         s.note("device-cache-mb", "0", Source::Measured,
-               "The host computes the experts as fast as the device: they stay where the fitter put them.",
-               std::string(nums) + ", inside the " + margin_pct(s) +
-                   " margin of each other, so the fastest processor is not the device and nothing moves");
-        return;
+               "The experts stay where the fitter put them: a device cache could not be opened here.",
+               std::string(nums) + "; loads with a device cache failed on this machine, so the fitter's "
+                                   "placement stands");
+        return false;
     }
-    // Decided by calculation, and corrected by what the loads served here measured
-    // (MeasuredKnobs::device_cache_tps). The rule above says the device is the faster processor, which
-    // is necessary and not sufficient: every miss of the cache crosses the link before the device
-    // computes it, and where the cache holds a small part of the experts on a slow link that is the
-    // whole token. Measured on two 24 GB cards over PCIe 3, a 355B model: a cache of a tenth of its
-    // experts decoded at 1.6 tok/s where the fitter's placement did 3.9; on a 12 GB card over PCIe 4
-    // the cache won 17.5 to 9.9. So both sides are priced from this machine's probed rates: the cache
-    // with its misses uploaded at the hit rate its size reaches (device_cache_decode_seconds), the
-    // fitter's placement from its ceiling, which has no miss to pay (fitter_decode_ceiling), at the
-    // part of it such a placement reaches (PlannerPolicy::fitter_ceiling_realized). A load
-    // serves the side priced faster and times its own decode as it serves; a side measured stands at
-    // its measurement, and the other takes over only where its price, or its own measurement, is past
-    // that by the margin. No load is opened to try a side: the load-time calibration that did reopened
-    // the model once per side before the first answer, 609 s to ready against 126 s on two 16 GB cards,
-    // and a side tried on a served load cost that whole session its rate (37 tok/s against 68).
-    {
-        const MeasuredKnobs & mk = s.model.knobs;
-        const std::string margin = margin_pct(s);
-        // Each side's compute, and what its host's experts wait on flash for where they stream. With
-        // the cache every expert is the host's; the fitter's placement leaves it the layers it did.
-        const double cache_compute = device_cache_decode_seconds(s, *dev, budget);
-        const double cache_s =
-            cache_compute > 0.0
-                ? cache_compute + host_expert_flash_seconds(s, m.expert_bytes, expert_share_at(m, budget))
-                : 0.0;
-        const double cache_priced = cache_s > 0.0 ? 1.0 / cache_s : 0.0;
-        // The fitter's placement's compute at the part of its ceiling such a placement was measured to
-        // reach; its flash reads are not part of that ceiling and are added whole.
-        const double ceiling = fitter_decode_ceiling(s) * (double) s.pol.fitter_ceiling_realized;
-        const double fitter_priced =
-            ceiling > 0.0 ? 1.0 / (1.0 / ceiling + host_expert_flash_seconds(s, s.host_expert_bytes, 0.0)) : 0.0;
-        // Each side at its measurement where a load timed it, at its price otherwise.
-        const double cache_at = mk.device_cache_tps > 0.0 ? mk.device_cache_tps : cache_priced;
-        const double fitter_at = mk.no_device_cache_tps > 0.0 ? mk.no_device_cache_tps : fitter_priced;
-        char sides[320];
-        std::snprintf(
-            sides, sizeof(sides),
-            "%.2f tok/s with a device cache (%s) against %.2f with the fitter's "
-            "placement (%s)",
-            cache_at, mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", fitter_at,
-            mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "priced from its ceiling at the probed rates");
-        // The cache is the side in force wherever the device is the faster processor: the fitter's
-        // placement takes over only past it by the margin, or where a cache could not be opened here; a
-        // price is not a reason to leave it on a few percent, and a side with no price and no
-        // measurement decides nothing (challenger_wins). Both are weighed on a request of this
-        // machine's mix, its prompt at each side's rate where loads here served prompts on both
-        // (MeasuredKnobs::device_cache_prompt_tps): a cache computes a wide pass from the host's
-        // experts, so it can decode as fast as the fitter's placement and compute a prompt slower. On a
-        // rented 16 GB card with a 35B MoE model the cache decoded 52 tok/s against the fitter's 56.8 and
-        // computed a 4612-token prompt at 1252 tok/s, where the fitter's placement had computed it at 1896.
-        const RequestMix mix = request_mix(s, 0);
-        // The prompt counts only where both sides' prompt rates were measured on prompts alike in
-        // length (prompt_lengths_alike); otherwise the decode decides, and no load is opened to time one.
-        const RequestCosts rc = request_costs(
-            side_rates(cache_at, mk.device_cache_prompt_tps, mk.device_cache_prompt_at),
-            side_rates(fitter_at, mk.no_device_cache_prompt_tps, mk.no_device_cache_prompt_at), mix.prompt_per_token());
-        const std::string weighed = weighed_words(rc, mix, "from a device cache", mk.device_cache_prompt_tps,
-                                                  "with the fitter's placement", mk.no_device_cache_prompt_tps);
-        const bool fitter_wins =
-            challenger_wins({rc.in_force_s, lost(mk.device_cache_unviable)},
-                            {rc.challenger_s, lost(mk.no_device_cache_unviable)}, (double) s.pol.min_backend_win);
-        // dt:plan.tier.measured
-        if (fitter_wins && lost(mk.device_cache_unviable)) {
-            s.note("device-cache-mb", "0", Source::Measured,
-                   "The experts stay where the fitter put them: a device cache could not be opened here.",
-                   std::string(nums) + "; loads with a device cache failed on this machine, so the fitter's "
-                                       "placement stands");
-            return;
-        }
-        if (fitter_wins) {
-            if (mk.no_device_cache_tps <= 0.0) s.p.config.trial.device_tier = 0; // served, and timed as it serves
-            const bool measured = mk.no_device_cache_tps > 0.0;
-            s.note("device-cache-mb", "0", measured ? Source::Measured : Source::Derived,
-                   rc.prompts ? "The experts stay where the fitter put them: on this machine that serves a "
-                                "request faster than a device cache."
-                              : "The experts stay where the fitter put them: on this machine that decodes faster "
-                                "than a device cache.",
-                   std::string(nums) + "; " + sides + weighed + ", past the " + margin + " margin" +
-                       (measured ? "" : "; this load times its own decode as it serves"));
-            return;
-        }
-        if (lost(mk.no_device_cache_unviable))
-            std::snprintf(nums + std::strlen(nums), sizeof(nums) - std::strlen(nums),
-                          "; loads with the fitter's placement failed on this machine, so the cache stands");
-        else if (cache_at > 0.0 && fitter_at > 0.0)
-            std::snprintf(nums + std::strlen(nums), sizeof(nums) - std::strlen(nums), "; %s%s, not past the %s margin",
-                          sides, weighed.c_str(), margin.c_str());
-        if (mk.device_cache_tps <= 0.0) s.p.config.trial.device_tier = 1; // served, and timed as it serves
+    if (fitter_wins) {
+        if (mk.no_device_cache_tps <= 0.0) s.p.config.trial.device_tier = 0; // served, and timed as it serves
+        const bool measured = mk.no_device_cache_tps > 0.0;
+        s.note("device-cache-mb", "0", measured ? Source::Measured : Source::Derived,
+               rc.prompts ? "The experts stay where the fitter put them: on this machine that serves a "
+                            "request faster than a device cache."
+                          : "The experts stay where the fitter put them: on this machine that decodes faster "
+                            "than a device cache.",
+               std::string(nums) + "; " + sides + weighed + ", past the " + margin + " margin" +
+                   (measured ? "" : "; this load times its own decode as it serves"));
+        return false;
     }
+    if (lost(mk.no_device_cache_unviable))
+        std::snprintf(nums + std::strlen(nums), sizeof(nums) - std::strlen(nums),
+                      "; loads with the fitter's placement failed on this machine, so the cache stands");
+    else if (cache_at > 0.0 && fitter_at > 0.0)
+        std::snprintf(nums + std::strlen(nums), sizeof(nums) - std::strlen(nums), "; %s%s, not past the %s margin",
+                      sides, weighed.c_str(), margin.c_str());
+    if (mk.device_cache_tps <= 0.0) s.p.config.trial.device_tier = 1; // served, and timed as it serves
+    return true;
+}
+
+// Every layer's experts back to the host and the device's room to the cache, its split and the
+// overlap it leaves nothing to hide.
+void arm_device_tier(Planning & s, const ComputeDevice & dev, const TierBudget & b, const char * nums) {
+    Placement & pl = s.placement;
+    const ModelProfile & m = s.model;
+    const TierSplit & tier = b.tier;
+    const uint64_t on_devices = b.on_devices, projector = b.projector, draft = b.draft, budget = b.budget;
     // Every layer's experts back to the host, where the streamer or the resident set serves them, and
     // the bytes the fitter gave them, with what it left free, become the cache. The regime and the
     // ledger below see the host holding the whole expert set, which is now what it holds.
@@ -467,14 +457,66 @@ void choose_device_tier(Planning & s) {
         s.note("overlap", "off", Source::Derived, "Off: the experts are computed on the device, beside its cache.",
                "overlap hides the CPU's expert compute behind the streamer's reads, and with the device expert "
                "cache armed the experts are computed on " +
-                   dev->name + ", so there is nothing on the CPU for it to hide");
+                   dev.name + ", so there is nothing on the CPU for it to hide");
     }
-    s.note("device-cache-mb", mib_s(cache_bytes), Source::Measured,
-           "A " + size_brief(cache_bytes) + " cache of the most used experts on " + dev->name +
+    s.note("device-cache-mb", u64s(mib(cache_bytes)), Source::Measured,
+           "A " + size_brief(cache_bytes) + " cache of the most used experts on " + dev.name +
                ", in place of whole layers' experts.",
            std::string("the experts used most live on the processor that computes them fastest, as the RAM "
                        "cache holds what flash would read: ") +
                nums + "; a miss is uploaded from the host");
+}
+
+} // namespace
+
+void choose_device_tier(Planning & s) {
+    if (!device_tier_eligible(s)) return;
+    const TierBudget b = device_tier_budget(s);
+    if (b.budget == 0) return;
+    const ModelProfile & m = s.model;
+    const uint64_t budget = b.budget;
+    const std::string & held = b.held;
+    std::string why;
+    const ComputeDevice * dev = device_tier_device(s, why);
+    // The host and the device on the same experiment: the model's own expert block where both were
+    // measured on it. The synthetic GEMV overstated a 48-core host's expert rate six times over.
+    const RatePair rates = dev ? expert_rates(s.hw, *dev) : RatePair{};
+    if (!dev || rates.host <= 0.0) {
+        s.note("device-cache-mb", "0", dev ? Source::Unprobed : Source::Derived,
+               "The device holds whole layers' experts, not a cache of the most used ones.",
+               "a cache of experts on the device could hold " + held + ", but " +
+                   (dev ? std::string("the host's own expert rate is unmeasured") : why));
+        return;
+    }
+    // Below one token cycle an LRU evicts an expert before the same token needs it again: the cache
+    // costs its memory and returns no hits. The RAM cache's floor, for the same reason.
+    if (budget < m.token_cycle_bytes) {
+        s.note("device-cache-mb", "0", Source::Derived,
+               "The device has less room than one token's experts: it keeps the fitter's whole layers.",
+               "a cache of experts on " + dev->name + " could hold " + held + ", under this model's token cycle of " +
+                   mib_text(m.token_cycle_bytes) +
+                   ", below which a cache evicts an expert before the same token "
+                   "needs it again");
+        return;
+    }
+    const double share = expert_share_at(m, budget);
+    char nums[1536];
+    std::snprintf(nums, sizeof(nums),
+                  "%s computes this model's experts at %.0f GiB/s against the host's %.0f%s; a cache of %s "
+                  "serves %.0f%% of a token's routed bytes (%s)",
+                  dev->name.c_str(), rates.device, rates.host,
+                  rates.real_layer ? ", both measured on this model's own expert block" : "", held.c_str(),
+                  100.0 * share, expert_share_source(m));
+    // dt:plan.tier.rates
+    if (rates.device <= rates.host * (1.0 + (double) s.pol.min_backend_win)) {
+        s.note("device-cache-mb", "0", Source::Measured,
+               "The host computes the experts as fast as the device: they stay where the fitter put them.",
+               std::string(nums) + ", inside the " + margin_pct(s) +
+                   " margin of each other, so the fastest processor is not the device and nothing moves");
+        return;
+    }
+    if (!device_tier_priced(s, *dev, budget, nums)) return;
+    arm_device_tier(s, *dev, b, nums);
 }
 } // namespace plan_rules
 

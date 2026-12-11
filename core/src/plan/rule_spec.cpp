@@ -1,3 +1,4 @@
+
 // Whether a model drafts and with which draft, decided across loads. See planner.cpp for how the rules are read.
 
 #include "planning.h"
@@ -26,6 +27,44 @@ bool verify_reads_held(const RunConfig & c, const ModelProfile & m, int draft, s
                         : "the model is held whole";
     return !c.moe.enabled;
 }
+
+// Each draft as it would be armed, at each width it may run at: the width typed, the width its load
+// was measured at, or the plan's two (draft_tokens, draft_tokens_wide), the one priced faster kept.
+// On a device whose memory is its own, the draft opens beside the target in room the device expert
+// cache was sized into (draft_device_bytes): the cache gives the draft those bytes, and what is left
+// has to hold a token's experts still; where the device's memory is the host's, the host's ledger
+// holds it. A draft model goes where its target's experts are computed: on the device of a device
+// expert cache, unless the caller placed it. Priced: the verify step from the routing record at the
+// cache that is left (step_seconds), the draft's own pass, and the tokens a verify yields at its
+// acceptance - measured on its load, or the prior (draft_accept_prior) - against the decode without.
+struct ArmedDraft {
+    DraftOption o;
+    RunConfig config;
+    uint64_t lent = 0;
+    std::string where;
+    int draft = 0;
+    double priced = 0.0; // tok/s, 0 unpriced
+    // The plan made again with the draft model armed, where its room came from the target's own
+    // placement (place_draft_file): it replaces this one when the draft serves.
+    std::shared_ptr<Plan> replanned;
+};
+
+std::vector<ArmedDraft> price_draft_options(const Plan & p,
+                                            const std::vector<DraftOption> & all,
+                                            const RunConfig & base,
+                                            const HardwareProfile & hw,
+                                            const ModelProfile & m,
+                                            const Placement & projected,
+                                            const PlanRequest & req,
+                                            const PlannerPolicy & pol,
+                                            const StepRates & rates,
+                                            double none_priced);
+void pick_and_arm(Plan & p,
+                  const std::vector<ArmedDraft> & options,
+                  const ModelProfile & m,
+                  const PlannerPolicy & pol,
+                  double none_priced);
+
 } // namespace
 
 // Whether a model drafts and with which draft, decided across loads like the shared-memory device
@@ -57,40 +96,39 @@ void choose_spec(Plan & p,
     if (any_pinned(req, {"spec", "trial-spec"})) return;
     for (const Decision & x : p.decisions)
         if (x.knob == "spec") return; // a plan made again from this one already asked
-    RunConfig & c = p.config;
+    const RunConfig & c = p.config;
     if (c.spec.enabled()) return;
     // The experts' copy's side yields to the draft's: a load that times a draft times nothing else, and the
     // copy's side waits for one that does not.
     KnobTrialConfig pending = c.trial;
     pending.staging_side = -1;
     if (names_side(pending) || !pending.answer_device.empty()) return;
-    const bool own_memory = c.moe.device_cache_mb > 0 && !devices_share_host_memory(hw);
-    const MeasuredKnobs & mk = m.knobs;
     const StepRates rates = step_rates(c, hw, m);
     // The decode without a draft, priced the same way as the drafts, so the two prices are compared with
     // each other and a measurement with a measurement.
     const double none_priced = rates.ok ? 1.0 / step_seconds(rates, m, 1, rates.cache) : 0.0;
 
-    // Each draft as it would be armed, at each width it may run at: the width typed, the width its load
-    // was measured at, or the plan's two (draft_tokens, draft_tokens_wide), the one priced faster kept.
-    // On a device whose memory is its own, the draft opens beside the target in room the device expert
-    // cache was sized into (draft_device_bytes): the cache gives the draft those bytes, and what is left
-    // has to hold a token's experts still; where the device's memory is the host's, the host's ledger
-    // holds it. A draft model goes where its target's experts are computed: on the device of a device
-    // expert cache, unless the caller placed it. Priced: the verify step from the routing record at the
-    // cache that is left (step_seconds), the draft's own pass, and the tokens a verify yields at its
-    // acceptance - measured on its load, or the prior (draft_accept_prior) - against the decode without.
-    struct Armed {
-        DraftOption o;
-        RunConfig config;
-        uint64_t lent = 0;
-        std::string where;
-        int draft = 0;
-        double priced = 0.0; // tok/s, 0 unpriced
-        // The plan made again with the draft model armed, where its room came from the target's own
-        // placement (place_draft_file): it replaces this one when the draft serves.
-        std::shared_ptr<Plan> replanned;
-    };
+    const std::vector<ArmedDraft> options =
+        price_draft_options(p, all, base, hw, m, projected, req, pol, rates, none_priced);
+    if (options.empty()) return;
+    pick_and_arm(p, options, m, pol, none_priced);
+}
+
+namespace {
+
+std::vector<ArmedDraft> price_draft_options(const Plan & p,
+                                            const std::vector<DraftOption> & all,
+                                            const RunConfig & base,
+                                            const HardwareProfile & hw,
+                                            const ModelProfile & m,
+                                            const Placement & projected,
+                                            const PlanRequest & req,
+                                            const PlannerPolicy & pol,
+                                            const StepRates & rates,
+                                            double none_priced) {
+    const RunConfig & c = p.config;
+    const MeasuredKnobs & mk = m.knobs;
+    const bool own_memory = c.moe.device_cache_mb > 0 && !devices_share_host_memory(hw);
     // A draft model goes on the device that computes it fastest, whatever side serves
     // (place_draft_file). Beside a card's device expert cache both homes are weighed here, its pass and
     // the cache that is left against the host's pass and the whole cache; elsewhere the plan is made
@@ -102,7 +140,7 @@ void choose_spec(Plan & p,
     const bool place_drafter = !req.is_pinned("drafter-on-devices") && !fast.empty();
     const double host_dense_s = hw.host_dense_rate() > 0.0 ? 1.0 / (hw.host_dense_rate() * units::kGiBf) : 0.0;
     const double fast_dense_s = fast.empty() ? 0.0 : 1.0 / (dense_rates(hw, *fast.front()).device * units::kGiBf);
-    std::vector<Armed> options;
+    std::vector<ArmedDraft> options;
     for (const DraftOption & o : all) {
         const bool head = o.source == DraftSource::mtp;
         const double share = head ? mk.spec_accept : mk.drafter_accept;
@@ -117,7 +155,7 @@ void choose_spec(Plan & p,
         const double alpha = share_at > 0 ? accept_alpha(share, share_at)
                                           : accept_alpha((double) pol.draft_accept_prior, pol.draft_tokens);
         bool have = false;
-        Armed best;
+        ArmedDraft best;
         // The homes a draft model is weighed in: the fastest device first, then the host; a head is the
         // model's own block, where its layer is.
         const bool drafter = o.source == DraftSource::drafter;
@@ -139,7 +177,7 @@ void choose_spec(Plan & p,
                     draft_pass_seconds(hw, m, host, nullptr, m.drafter.bytes, d, &known);
                     if (!known) continue;
                 }
-                Armed a{o, c, 0, "", d, 0.0, nullptr};
+                ArmedDraft a{o, c, 0, "", d, 0.0, nullptr};
                 a.config.spec.source = o.source;
                 a.config.spec.draft_max = d;
                 uint64_t file_weights = 0;
@@ -232,13 +270,24 @@ void choose_spec(Plan & p,
             continue;
         options.push_back(std::move(best));
     }
-    if (options.empty()) return;
+    return options;
+}
+
+// The drafts priced (price_draft_options) against the decode without one: a draft not yet timed is
+// timed, then the fastest is kept only past the margin, weighed on this machine's request mix.
+void pick_and_arm(Plan & p,
+                  const std::vector<ArmedDraft> & options,
+                  const ModelProfile & m,
+                  const PlannerPolicy & pol,
+                  double none_priced) {
+    RunConfig & c = p.config;
+    const MeasuredKnobs & mk = m.knobs;
     const char * knob = "spec";
     const double off = mk.no_spec_tps;
     const double margin_f = (double) pol.min_draft_win;
     const std::string margin = pct_text(margin_f);
     std::string sides;
-    for (const Armed & a : options) {
+    for (const ArmedDraft & a : options) {
         char r[160];
         if (a.o.tps > 0.0)
             std::snprintf(r, sizeof(r), "%.2f tok/s with %s (measured)", a.o.tps, a.o.words);
@@ -261,7 +310,7 @@ void choose_spec(Plan & p,
     // The draft armed as its option has it, or nothing where validate() refuses it there: the plan never
     // hands a load a configuration that cannot open.
     std::string refused;
-    const auto arm = [&](const Armed & a, int side) -> bool {
+    const auto arm = [&](const ArmedDraft & a, int side) -> bool {
         RunConfig armed = a.config;
         armed.trial.spec_side = side;
         if (side >= 0) armed.trial.staging_side = -1;
@@ -300,7 +349,7 @@ void choose_spec(Plan & p,
     const auto without = [&](Source src, const std::string & brief, const std::string & reason) {
         note("off", src, brief, reason);
     };
-    const auto with_draft = [&](const Armed & a, Source src, const std::string & brief, const std::string & reason,
+    const auto with_draft = [&](const ArmedDraft & a, Source src, const std::string & brief, const std::string & reason,
                                 int side) {
         if (arm(a, side))
             note(c.spec.source_name(), src, brief,
@@ -316,8 +365,8 @@ void choose_spec(Plan & p,
 
     // dt:plan.spec.sides
     // A draft whose loads failed here as often as a plan allows is out; with none left, no draft.
-    std::vector<const Armed *> alive;
-    for (const Armed & a : options)
+    std::vector<const ArmedDraft *> alive;
+    for (const ArmedDraft & a : options)
         if (!lost(a.o.unviable)) alive.push_back(&a);
     if (alive.empty()) {
         without(Source::Measured, "No draft: loads that drafted failed here.",
@@ -326,7 +375,7 @@ void choose_spec(Plan & p,
     }
     // A draft not yet timed: this load serves it and times it, one draft a load, before the decode
     // without one; its failure to open reopens without it (the server's other side), and counts.
-    for (const Armed * a : alive)
+    for (const ArmedDraft * a : alive)
         if (a->o.tps <= 0.0) {
             with_draft(*a, Source::Derived, "This load drafts, and times it.",
                        "no load has timed this draft on this machine (" + measured +
@@ -346,16 +395,16 @@ void choose_spec(Plan & p,
     // The drafts are ranked with their prompts only where every one has a prompt rate measured at a
     // length alike to the others' (prompt_lengths_alike); otherwise on the decode alone.
     bool all_prompts = per_token > 0.0;
-    for (const Armed * a : alive)
-        for (const Armed * b : alive)
+    for (const ArmedDraft * a : alive)
+        for (const ArmedDraft * b : alive)
             all_prompts = all_prompts && a->o.prompt_tps > 0.0 &&
                           prompt_lengths_alike(side_rates(a->o.tps, a->o.prompt_tps, a->o.prompt_at),
                                                side_rates(b->o.tps, b->o.prompt_tps, b->o.prompt_at));
-    const auto request_s = [&](const Armed * a) {
+    const auto request_s = [&](const ArmedDraft * a) {
         return request_seconds(side_rates(a->o.tps, a->o.prompt_tps, a->o.prompt_at), per_token, all_prompts);
     };
-    const Armed * best = alive.front();
-    for (const Armed * a : alive)
+    const ArmedDraft * best = alive.front();
+    for (const ArmedDraft * a : alive)
         if (request_s(a) < request_s(best)) best = a;
     if (off > 0.0) {
         const RequestCosts rc =
@@ -389,6 +438,9 @@ void choose_spec(Plan & p,
     c.trial.spec_side = 0;
     c.trial.staging_side = -1;
 }
+
+} // namespace
+
 } // namespace plan_rules
 
 } // namespace bmoe

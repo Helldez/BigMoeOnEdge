@@ -1149,8 +1149,8 @@ flowchart TD
 
 #### `plan.tier` — Device memory as a tier of the expert cache
 - parent: —
-- code: `core/src/plan/rule_device_tier.cpp` · `choose_device_tier`
-- condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return;`
+- code: `core/src/plan/rule_device_tier.cpp` · `device_tier_eligible`
+- condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return false;`
 - It applies to a device with memory of its own, once every layer's dense part is on it. The
   device's spare memory then holds experts (`device_cache_mb`, llama.cpp's MoE cache), less a typed
   draft's bytes and what the device kept after a context on an earlier load
@@ -1175,7 +1175,7 @@ flowchart TD
 #### `plan.tier.measured` — Cache on the device or not: priced, then measured
 - parent: `plan.tier.rates`
 - when: faster
-- code: `core/src/plan/rule_device_tier.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `device_tier_priced`
 - condition: `if (fitter_wins && lost(mk.device_cache_unviable)) {`
 - condition: `if (fitter_wins) {`
 - Each side's rate is the measured tps where one exists, else the price. The cache is the side in
@@ -1193,7 +1193,7 @@ flowchart TD
 #### `plan.tier.arm` — Arm the device cache
 - parent: `plan.tier.measured`
 - when: cache wins
-- code: `core/src/plan/rule_device_tier.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `arm_device_tier`
 - condition: `if (tier.resplit) {`
 - Every expert layer goes to the host overrides, and the cache is armed on the device.
 - A better split across cards is applied when it holds more.
@@ -1572,7 +1572,7 @@ flowchart TD
 #### `plan.spec.sides` — Which draft, or none: lost, untimed, measured
 - parent: `plan.spec`
 - when: asked
-- code: `core/src/plan/rule_spec.cpp` · `choose_spec`
+- code: `core/src/plan/rule_spec.cpp` · `pick_and_arm`
 - condition: `if (alive.empty()) {`
 - condition: `if (a->o.tps <= 0.0) {`
 - condition: `if (off > 0.0) {`

@@ -62,6 +62,11 @@ double seconds_at_gibs(uint64_t bytes, double gib_per_s) {
     return gib_per_s > 0.0 ? units::to_gib((double) bytes) / gib_per_s : kInf;
 }
 
+// A byte count down to whole MiB: the granularity every size the ledger hands the run is in.
+uint64_t whole_mib(uint64_t bytes) {
+    return bytes & ~(units::kMiB - 1);
+}
+
 double finite_or_zero(double v) {
     return std::isfinite(v) ? v : 0.0;
 }
@@ -560,7 +565,7 @@ void spend_ranking(Pricing & c, std::vector<Candidate> & candidates) {
                 // does not, and then no further piece. The total is what is rounded, as below.
                 const uint64_t want = std::min(remaining, k.bytes);
                 curve_open = want == k.bytes;
-                const uint64_t total = (a.cache_bytes + want) & ~((1ull << 20) - 1);
+                const uint64_t total = whole_mib(a.cache_bytes + want);
                 if (total < k.floor) {
                     curve_open = false;
                     continue;
@@ -574,7 +579,7 @@ void spend_ranking(Pricing & c, std::vector<Candidate> & candidates) {
             // Rounded down to a whole MiB: the flag this becomes is expressed in MiB, and a report
             // that says 1749 while the command line says 1748 is a report nobody can check against
             // the run it produced.
-            const uint64_t take = std::min(remaining, k.bytes) & ~((1ull << 20) - 1);
+            const uint64_t take = whole_mib(std::min(remaining, k.bytes));
             if (take < k.floor) continue;
             a.cache_bytes = take;
             remaining -= take;
@@ -651,28 +656,30 @@ void hold_reserved(Pricing & c) {
              "ledger past its ceiling, where the machine has to find it");
 }
 
-// The cache, sized against what the loader will actually leave. Two paths, and which one ran is the
-// difference between a number that was chosen and one that was merely available.
-//
-// Where the expert lane could be PRICED, the ranking above already decided what the cache is worth
-// and `a.cache_bytes` holds it; all that is left is to bound it by what the dense policy is about to
-// take, since that mode is one global setting the ranking cannot override.
-//
-// Where it could NOT be priced, sizing the cache is still not a guess to be refused: the regime
-// decided that the experts stream, so the cache must have some size, and the honest answer is what
-// remains. That is the old residual - kept, but now clearly labelled as the unpriced fallback rather
-// than presented as a decision.
-void bound_cache(Pricing & c) {
+// The cache's size as bound_cache works it out, each step reading what the last one left.
+struct CacheSizing {
+    uint64_t priced = 0;    // what the ranking gave the cache, 0 where it did not price it
+    uint64_t cache_max = 0; // the set it caches, under the person's ceiling where one is set
+    uint64_t sized = 0;     // the size so far
+    uint64_t raised = 0;    // what a locked or offered cache raised the holdable ceiling by
+    bool may_lock = false;  // at least a token cycle can still be locked in place
+    bool locked = false;    // and the lock's bound is known: the cache is protected
+    bool ranked_out = false;
+    bool by_ceiling = false; // the person's ceiling, rather than the memory, is what the cache stops at
+};
+
+// The largest the cache may be: what the dense policy leaves, the holdable ceiling (raised for a cache
+// that is locked or offered), what the ranking left where it ranked the cache out, and the lock.
+CacheSizing cache_ceiling(Pricing & c) {
     const AllocationInputs & in = c.in;
     const ModelProfile & model = c.model;
     Allocation & a = c.a;
-    if (in.cacheable_bytes == 0 || !model.is_moe) return;
     const uint64_t after_reserved = c.spendable > in.reserved_bytes ? c.spendable - in.reserved_bytes : 0;
     const uint64_t priced = a.cache_bytes;
     // The largest the cache may be: the set it caches, under the person's ceiling where one is set.
     const uint64_t cache_max =
         in.cache_ceiling_bytes > 0 ? std::min(in.cacheable_bytes, in.cache_ceiling_bytes) : in.cacheable_bytes;
-    uint64_t sized = std::min(after_reserved, cache_max) & ~((1ull << 20) - 1);
+    uint64_t sized = whole_mib(std::min(after_reserved, cache_max));
 
     // The second ceiling. Where the cache can be kept in place, it is sized to what can be kept: a
     // byte past that is a byte the machine is free to take back, and on the machine this was
@@ -680,7 +687,7 @@ void bound_cache(Pricing & c) {
     // can be protected the question does not arise - the cache is ordinary memory, as it is on every
     // platform that grants no lock, and it is bounded by what can be held like everything else.
     const uint64_t cache_lock_room =
-        (in.lock_in_place_bytes > c.locked ? in.lock_in_place_bytes - c.locked : 0) & ~((1ull << 20) - 1);
+        whole_mib(in.lock_in_place_bytes > c.locked ? in.lock_in_place_bytes - c.locked : 0);
     const bool cache_may_lock = in.cache_lock && cache_lock_room >= model.token_cycle_bytes;
     const bool cache_protected = cache_may_lock && in.lock_in_place_bytes_known;
     // An offered cache is taken back by dropping it, never by a write (AllocationInputs::cache_offered),
@@ -705,7 +712,7 @@ void bound_cache(Pricing & c) {
         const uint64_t m = std::max((uint64_t) ((double) ordinary * in.margin_frac), in.margin_min_bytes);
         holdable_cap = std::max(holdable_cap, in.holdable_bytes > m ? in.holdable_bytes - m : 0);
         const uint64_t taken = c.fixed + in.reserved_bytes;
-        sized = std::min(holdable_cap > taken ? holdable_cap - taken : 0, cache_max) & ~((1ull << 20) - 1);
+        sized = whole_mib(std::min(holdable_cap > taken ? holdable_cap - taken : 0, cache_max));
     }
     a.ledger.holdable_cap = holdable_cap;
     // Where the ranking priced the cache and gave it nothing, the groups ahead of it took the budget
@@ -715,7 +722,7 @@ void bound_cache(Pricing & c) {
     // mapped dense set (nothing reserved ahead of the ranking) a 2752 MiB budget held 5480.
     const uint64_t raised = holdable_cap - in.budget_bytes;
     const bool ranked_out = priced == 0 && c.cache_ranked;
-    if (ranked_out) sized = std::min(sized, c.unspent + raised) & ~((1ull << 20) - 1);
+    if (ranked_out) sized = whole_mib(std::min(sized, c.unspent + raised));
     if (cache_may_lock && sized > cache_lock_room) {
         note(a, "cache-lock", size_brief(cache_lock_room),
              in.lock_in_place_bytes_known
@@ -734,19 +741,36 @@ void bound_cache(Pricing & c) {
                  mib_text(model.token_cycle_bytes));
     }
     a.cache_available_bytes = priced > 0 ? std::min(priced, sized) : sized;
+    CacheSizing z;
+    z.priced = priced;
+    z.cache_max = cache_max;
+    z.sized = sized;
+    z.raised = raised;
+    z.may_lock = cache_may_lock;
+    z.locked = cache_protected;
+    z.ranked_out = ranked_out;
+    return z;
+}
 
+void apply_cache_floor(Pricing & c, CacheSizing & z) {
+    const AllocationInputs & in = c.in;
+    const ModelProfile & model = c.model;
+    Allocation & a = c.a;
+    uint64_t & sized = z.sized;
+    const uint64_t cache_max = z.cache_max, raised = z.raised;
+    const bool ranked_out = z.ranked_out, cache_protected = z.locked;
     // The floor applies to whatever survived the reservation, not only to what the ranking proposed.
     // A cache under one token cycle evicts what the same token still needs, so it costs its memory
     // and returns no hits - and a bound that only guards one of the two paths into this number is
     // not a floor.
     const uint64_t floor = model.token_cycle_bytes;
     // Whether the person's ceiling, rather than the memory, is what the cache stops at.
-    const bool by_ceiling = cache_max < in.cacheable_bytes && sized == (cache_max & ~((1ull << 20) - 1));
+    z.by_ceiling = cache_max < in.cacheable_bytes && sized == whole_mib(cache_max);
     if (ranked_out && sized < floor) {
         // The ranking said so already, with the figures it had at the cache's turn; a ceiling the
         // person set changes nothing about a cache the budget gave nothing, so it gets no second note.
         sized = 0;
-    } else if (sized > 0 && sized < floor && by_ceiling) {
+    } else if (sized > 0 && sized < floor && z.by_ceiling) {
         note(a, "cache-off", size_brief(sized),
              "No cache: your ceiling of " + size_brief(sized) + " is under the " + size_brief(floor) +
                  " one token reads.",
@@ -783,7 +807,15 @@ void bound_cache(Pricing & c) {
                  mib_text(raised) + " for it, and with that raise the cache is " + mib_text(sized) +
                  ", over the floor: the raise is the cache's, as it is for a cache the ranking did size");
     }
+}
 
+// What the ranking priced, and the memory it left unspent, go to the cache; an unpriced cache and one
+// the person's ceiling stops are said so.
+void note_cache(Pricing & c, CacheSizing & z) {
+    Allocation & a = c.a;
+    uint64_t & sized = z.sized;
+    const uint64_t priced = z.priced, cache_max = z.cache_max, raised = z.raised;
+    const bool ranked_out = z.ranked_out, by_ceiling = z.by_ceiling;
     if (priced > 0) {
         // What the ranking priced was priced under the caller's ceiling; where the ceiling was raised
         // for a locked or offered cache, the cache is what the difference is for. And what the ranking left
@@ -792,7 +824,7 @@ void bound_cache(Pricing & c) {
         // answer routes to experts the record never saw and a byte left idle saves nothing at all.
         // Measured on a 16 GB card with 30 GiB of RAM, a 125B MoE model over 1024 tokens: the
         // curve's 15.7 GB cache held 83% and decoded 11.6 tok/s, 22 GB held 96% and decoded 20.7.
-        const uint64_t want = (priced + c.unspent + raised) & ~((1ull << 20) - 1);
+        const uint64_t want = whole_mib(priced + c.unspent + raised);
         if (want > std::min(priced + raised, sized) && sized > priced + raised)
             note(a, "cache-remainder", size_brief(std::min(want, sized) - priced),
                  "The cache also takes the " + size_brief(std::min(want, sized) - priced) +
@@ -808,21 +840,18 @@ void bound_cache(Pricing & c) {
                  ") rather than from what a hit is worth: this machine's read rate was not measured, so there is no "
                  "price to rank it against. It is the answer that was available, not the answer that was chosen.");
     }
-    if (by_ceiling && sized > 0 && sized == (cache_max & ~((1ull << 20) - 1)))
+    if (by_ceiling && sized > 0 && sized == whole_mib(cache_max))
         note(a, "cache-ceil-mb", size_brief(sized),
              "Your ceiling holds the cache to " + size_brief(sized) + "; the memory past it is left free.",
              "the expert cache stops at the " + mib_text(sized) +
                  " the caller set as its ceiling (cache-ceil-mb), short of what this machine could give it");
-    a.cache_bytes = sized;
-    a.cache_locked_bytes = cache_protected ? sized : 0;
-    a.cache_lock_unverified = cache_may_lock && !in.lock_in_place_bytes_known && sized > 0;
-    if (a.cache_lock_unverified) {
-        note(a, "cache-lock", "unmeasured", "The lock ceiling is unmeasured: ask for a runtime grant.",
-             "the lock-in-place ceiling could not be read; the cache stays within the ordinary process budget "
-             "and every known lock bound, with no margin reduction or predicted lock grant. The runtime asks "
-             "to lock its pages; an automatically sized cache enables fitting to the grant, never below one "
-             "token cycle. Explicit caller settings retain their authority");
-    }
+}
+
+// The expert lane's cost and rationale, both from the size that was actually chosen.
+void price_chosen_cache(Pricing & c, uint64_t sized) {
+    const AllocationInputs & in = c.in;
+    const ModelProfile & model = c.model;
+    Allocation & a = c.a;
     GroupPlacement & p = a.at(WeightGroup::Experts);
     // The ranking may already have written a size that the reservation or the floor then took away.
     // Leaving it there makes the plan contradict itself - a placement claiming to hold memory the
@@ -835,7 +864,6 @@ void bound_cache(Pricing & c) {
     p.lane = Lane::ExpertStream;
     p.resident_bytes = sized;
 
-    // The cost and the rationale, both from the size that was actually chosen.
     const double held = (double) sized / (double) in.cacheable_bytes;
     const HitCurve & curve = model.hit_curve;
     const bool from_curve = curve.credited() && model.expert_bytes > 0;
@@ -868,6 +896,40 @@ void bound_cache(Pricing & c) {
                       "conservative on purpose and is the coefficient a run's own counters correct",
                       mib_text(sized).c_str(), 100.0 * held, 100.0 * hit);
     p.reason = buf;
+}
+
+// The cache, sized against what the loader will actually leave. Two paths, and which one ran is the
+// difference between a number that was chosen and one that was merely available.
+//
+// Where the expert lane could be PRICED, the ranking above already decided what the cache is worth
+// and `a.cache_bytes` holds it; all that is left is to bound it by what the dense policy is about to
+// take, since that mode is one global setting the ranking cannot override.
+//
+// Where it could NOT be priced, sizing the cache is still not a guess to be refused: the regime
+// decided that the experts stream, so the cache must have some size, and the honest answer is what
+// remains. That is the old residual - kept, but now clearly labelled as the unpriced fallback rather
+// than presented as a decision.
+void bound_cache(Pricing & c) {
+    const AllocationInputs & in = c.in;
+    const ModelProfile & model = c.model;
+    Allocation & a = c.a;
+    if (in.cacheable_bytes == 0 || !model.is_moe) return;
+    CacheSizing z = cache_ceiling(c);
+    apply_cache_floor(c, z);
+    note_cache(c, z);
+    const uint64_t sized = z.sized;
+    const bool cache_protected = z.locked, cache_may_lock = z.may_lock;
+    a.cache_bytes = sized;
+    a.cache_locked_bytes = cache_protected ? sized : 0;
+    a.cache_lock_unverified = cache_may_lock && !in.lock_in_place_bytes_known && sized > 0;
+    if (a.cache_lock_unverified) {
+        note(a, "cache-lock", "unmeasured", "The lock ceiling is unmeasured: ask for a runtime grant.",
+             "the lock-in-place ceiling could not be read; the cache stays within the ordinary process budget "
+             "and every known lock bound, with no margin reduction or predicted lock grant. The runtime asks "
+             "to lock its pages; an automatically sized cache enables fitting to the grant, never below one "
+             "token cycle. Explicit caller settings retain their authority");
+    }
+    price_chosen_cache(c, sized);
 }
 
 // ── 3. offer each resident group to a device ─────────────────────────────────────────────────
