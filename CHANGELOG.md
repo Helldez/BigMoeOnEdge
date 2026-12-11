@@ -6,6 +6,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-11
+
 ### Added
 - **The server keeps the per-token metrics records, and every UI reads them** (#880). One CSV per
   model loaded, written by the server from its own events while Record is on (off by default), in
@@ -23,21 +25,27 @@ Semantic Versioning.
   with them the drift: "Engine not reachable" against "The engine is not running.", "Reasoning"
   against "Thinking", three wordings of the reload notice.
 
-### Fixed
-- **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
-  session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
-  "café" or a dash sent by a script (Python escapes them by default) arrived garbled. It reads them
-  with the JSON library the engine already uses; a line that is not a JSON object is skipped.
-- **A drafter is priced on a card that measured only its host-buffer upload** (#883). The speed
-  estimate behind speculation read the card's plain upload rate alone, where the two other copies
-  of the same formula fell back to the host-buffer rate: such a card got no price for drafting.
-  One step cost now backs all three.
-- **A missing flag value no longer ends the process** (#883): the server and the CLI return an
-  error instead. On iOS the server is a thread of the app, which the old exit closed with it.
-- **A `decide` choice longer than eight tokens is scored** (#883), by its first token like every
-  other choice, where a fixed eight-token buffer refused it.
-
 ### Changed
+- **llama.cpp moves to upstream `e43fe3b` of 2026-12-11**, 214 commits past `dd6b0fa`, on the fork
+  branch `bmoe/rc-0.56.0-bump` ([docs/seam.md](docs/seam.md)). The six fork commits carry over; the
+  device expert cache commit meets upstream's own cache changes as follows:
+  - **Direct I/O.** Upstream now reads a cache's misses from the file with direct I/O when the
+    mapped experts are larger than memory, on macOS too. A device whose slots the host writes in
+    place gets no such reader: its misses are filled, so on a Mac the reader would have been
+    8 idle threads beside the fill lanes.
+  - **Lookup inside the graph.** Upstream's CUDA lookup inside the graph stays off wherever the
+    host's lists serve the misses: fills in place, read-ahead, a lent cache, looped layers. The
+    plan does not arm it yet.
+
+  The Hexagon fused-output fix also covers upstream's new `rms_norm`+`mul`+GLU fusion. Gates 61/61.
+  On the 16 GB Mac, a run without the device cache answers byte-identically to the previous base,
+  and so does one with it (Qwen3.6-35B-A3B Q4_K_M, the cache pinned at 4096 MiB, MTP on), at
+  the same speed: 20.4 against 19.9 tok/s over four alternating pairs. Not yet run on a phone,
+  iPhone, CUDA, Vulkan or ROCm.
+- **The base brings**: sparse flash attention over a q8_0 K/V cache for `qwen4exp` on CUDA and
+  Metal (#33682, #33007); CUDA fusions of the hyper-connection weights (#34052, #33707) and of the
+  GDN prologue (#33868); `llama_decode` returns -1 instead of aborting on a batch larger than
+  `n_batch` (#30523). Kolibri is now Bienenelfe (`bienenelfe1`); `kolibri1` files still load.
 - **Where it runs is one kind of list, with the processor as a choice you can see.** Writing the
   answer was a row of ticks on a machine with two or more cards and a drop-down with one, and
   Reading your message was always a drop-down; the processor alone was what you got by unticking
@@ -80,6 +88,20 @@ Semantic Versioning.
   Windows) instead of assuming two on a machine with one kind of core; where it cannot be read,
   the old guess stays.
 - **The disk read rate in the metrics panel is in GB/s**, like everywhere else in the UI.
+
+### Fixed
+- **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
+  session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
+  "café" or a dash sent by a script (Python escapes them by default) arrived garbled. It reads them
+  with the JSON library the engine already uses; a line that is not a JSON object is skipped.
+- **A drafter is priced on a card that measured only its host-buffer upload** (#883). The speed
+  estimate behind speculation read the card's plain upload rate alone, where the two other copies
+  of the same formula fell back to the host-buffer rate: such a card got no price for drafting.
+  One step cost now backs all three.
+- **A missing flag value no longer ends the process** (#883): the server and the CLI return an
+  error instead. On iOS the server is a thread of the app, which the old exit closed with it.
+- **A `decide` choice longer than eight tokens is scored** (#883), by its first token like every
+  other choice, where a fixed eight-token buffer refused it.
 
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static
