@@ -9,6 +9,8 @@
 #include "bmoe/routing.h"
 #include "bmoe/serving_side.h"
 
+#include "../util/units.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -228,19 +230,31 @@ struct DeviceSurvey {
     uint32_t n_accelerators = 0;               // devices that are not the CPU: the only ones an offload means
 };
 
-// The cost of one decode step on the side a configuration serves, per byte it reads: the dense part once
-// a step at the dense rate, a routed byte at the expert rate where the cache holds it and through the
-// miss path (the file into a shared device's slots, an upload to a card) where it does not. Read from
-// the probed rates of the device that computes the experts, or the host where nothing streams and no
-// device does. `ok` false where there is no price: the model streams on the cores, or a rate is
-// unmeasured.
-struct StepRates {
+// The cost of one decode step on a processor, per byte it reads: the dense part once a step at the
+// dense rate, a routed byte at the expert rate where the cache holds it and through the miss path (the
+// file into a shared device's slots, an upload to a card) and then the expert rate where it does not.
+// The one price every rule weighing a device expert cache reads (device_step_cost). `ok` false where a
+// rate is unmeasured: a price that cannot be computed decides nothing.
+struct DeviceStepCost {
     bool ok = false;
-    bool held_whole = false;       // every routed byte is in memory: no miss
     double rest_s = 0.0;           // the dense part of a step, seconds
     double dense_s_per_byte = 0.0; // what a dense byte costs, a draft model's weights read once a step
     double hit_s_per_byte = 0.0, miss_s_per_byte = 0.0;
-    uint64_t cache = 0; // the device expert cache's bytes, 0 when held whole
+    // A step that reads `routed` bytes of experts, `hit` of them from the cache.
+    double seconds(double routed, double hit) const {
+        return rest_s + routed * (hit * hit_s_per_byte + (1.0 - hit) * miss_s_per_byte);
+    }
+};
+
+// How a miss reaches a device expert cache: uploaded from where the host holds it, to a device with
+// memory of its own, or read from the file straight into the slot of one that reads the host's memory.
+enum class MissPath { Upload, Flash };
+
+// The same cost on the side a configuration serves: the device that computes the experts, or the host
+// where nothing streams and no device does. `ok` false also where the model streams on the cores.
+struct StepRates : DeviceStepCost {
+    bool held_whole = false; // every routed byte is in memory: no miss
+    uint64_t cache = 0;      // the device expert cache's bytes, 0 when held whole
 };
 // planning.cpp
 DraftFileKnob draft_file_knob(SpecConfig & spec);
@@ -273,6 +287,11 @@ double fitter_decode_ceiling(const Planning & s);
 double device_cache_decode_seconds(const Planning & s, const ComputeDevice & dev, uint64_t cache_bytes);
 double host_expert_flash_seconds(const Planning & s, uint64_t host_expert_bytes, double device_hit);
 double prompt_gather_seconds(const ComputeDevice & dev, uint64_t off_device);
+DeviceStepCost device_step_cost(const HardwareProfile & hw,
+                                const ModelProfile & m,
+                                const ComputeDevice & dev,
+                                MissPath path,
+                                uint32_t fill_lanes = 0);
 double tokens_per_verify(double alpha, int draft);
 double accept_alpha(double share, int draft);
 StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m);

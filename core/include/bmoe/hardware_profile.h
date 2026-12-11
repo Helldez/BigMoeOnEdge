@@ -269,6 +269,10 @@ struct ComputeDevice {
     // the backend can lock it, so its copies skip the bounce through a staging buffer an ordinary page
     // needs. What it is underneath is the backend's business; the rate is the fact.
     double upload_host_buffer_gibs = 0.0;
+
+    // The upload a miss in a device expert cache is priced at: the pageable rate, or the host buffer's
+    // where only that was measured. 0 where neither was.
+    double effective_upload_gibs() const { return upload_gibs > 0.0 ? upload_gibs : upload_host_buffer_gibs; }
 };
 
 // The measured read rate at one (request size, lane count) point. A curve of these is the only

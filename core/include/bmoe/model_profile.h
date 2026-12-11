@@ -311,6 +311,8 @@ struct ModelProfile {
 
     // Bytes a token must obtain if NOTHING is resident: the ceiling the plan works down from.
     uint64_t bytes_per_token() const;
+    // Of those, the bytes outside the routed experts: what every token reads whatever the router picks.
+    uint64_t dense_bytes_per_token() const;
 
     // How many expert-carrying layers one token passes through: `n_moe_layer` where each block runs
     // once, more where the graph runs blocks again. What a per-token cost paid once per routed layer

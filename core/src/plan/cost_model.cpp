@@ -49,9 +49,7 @@ double fitter_decode_ceiling(const Planning & s, uint64_t host_expert_bytes) {
     const ModelProfile & m = s.model;
     const double experts_tok = (double) m.group(WeightGroup::Experts).bytes_per_token;
     if (experts_tok <= 0.0 || m.expert_bytes == 0) return 0.0;
-    double rest_tok = 0.0;
-    for (size_t g = 0; g < (size_t) WeightGroup::count; ++g)
-        if ((WeightGroup) g != WeightGroup::Experts) rest_tok += (double) m.group((WeightGroup) g).bytes_per_token;
+    const double rest_tok = (double) m.dense_bytes_per_token();
     double device_experts = 0.0, device_dense = 0.0;
     for (const ComputeDevice & d : s.hw.devices) {
         if (d.is_cpu || d.usable == Tri::No || !d.has_own_memory()) continue;
@@ -61,10 +59,8 @@ double fitter_decode_ceiling(const Planning & s, uint64_t host_expert_bytes) {
     const double host_share = std::min(1.0, (double) host_expert_bytes / (double) m.expert_bytes);
     const double host_experts = s.hw.host_expert_rate();
     if (device_experts <= 0.0 || device_dense <= 0.0 || (host_share > 0.0 && host_experts <= 0.0)) return 0.0;
-    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
-    const double seconds = (experts_tok * host_share / host_experts +
-                            experts_tok * (1.0 - host_share) / device_experts + rest_tok / device_dense) /
-                           gib;
+    const double seconds = units::to_gib(experts_tok * host_share / host_experts +
+                                         experts_tok * (1.0 - host_share) / device_experts + rest_tok / device_dense);
     return seconds > 0.0 ? 1.0 / seconds : 0.0;
 }
 
@@ -72,26 +68,46 @@ double fitter_decode_ceiling(const Planning & s) {
     return fitter_decode_ceiling(s, s.host_expert_bytes);
 }
 
-// What a decoded token costs with a cache of `cache_bytes` of experts on `dev`, in seconds, from the
-// rates this machine measured: every other byte a token reads at the device's dense rate, the routed
-// experts the cache serves at its expert rate, and each miss uploaded from the host and then computed
-// there. The hits are the share of a token's routed bytes a cache that size serves, from this model's
-// own routing where a record was replayed and the prior otherwise (expert_share_at). 0 where a rate
-// or the model's bytes per token is unknown: a price that cannot be computed decides nothing.
+// One decode step's cost on `dev` from the rates this machine measured (DeviceStepCost): every byte
+// outside the routed experts at the device's dense rate, a routed byte the cache holds at its expert
+// rate, and a miss through `path` and then computed there. A flash miss is read at the storage's rate
+// at the model's expert slice, over `fill_lanes` lanes (0: the storage's best count).
+DeviceStepCost device_step_cost(
+    const HardwareProfile & hw, const ModelProfile & m, const ComputeDevice & dev, MissPath path, uint32_t fill_lanes) {
+    DeviceStepCost c;
+    const double ex = expert_rates(hw, dev).device, dn = dense_rates(hw, dev).device;
+    double miss = 0.0;
+    if (path == MissPath::Flash) {
+        const uint32_t slice = (uint32_t) m.expert_slice_bytes;
+        const uint32_t lanes = fill_lanes > 0 ? fill_lanes : (slice ? hw.storage.best_lanes(slice) : 0);
+        const double flash = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
+        if (flash <= 0.0) return c;
+        miss = 1.0 / (flash * units::kMiBf);
+    } else {
+        const double upload = dev.effective_upload_gibs();
+        if (upload <= 0.0) return c;
+        miss = 1.0 / (upload * units::kGiBf); // the host holds or streams it: the link is the floor
+    }
+    if (ex <= 0.0 || dn <= 0.0) return c;
+    c.rest_s = (double) m.dense_bytes_per_token() / (dn * units::kGiBf);
+    c.dense_s_per_byte = 1.0 / (dn * units::kGiBf);
+    c.hit_s_per_byte = 1.0 / (ex * units::kGiBf);
+    c.miss_s_per_byte = miss + c.hit_s_per_byte;
+    c.ok = true;
+    return c;
+}
+
+// What a decoded token costs with a cache of `cache_bytes` of experts on `dev`, in seconds: its step
+// (device_step_cost) with each miss uploaded from the host. The hits are the share of a token's routed
+// bytes a cache that size serves, from this model's own routing where a record was replayed and the
+// prior otherwise (expert_share_at). 0 where a rate or the model's bytes per token is unknown: a price
+// that cannot be computed decides nothing.
 double device_cache_decode_seconds(const Planning & s, const ComputeDevice & dev, uint64_t cache_bytes) {
     const ModelProfile & m = s.model;
-    const RatePair experts = expert_rates(s.hw, dev);
-    const double dense = dense_rates(s.hw, dev).device;
-    const double upload = dev.upload_gibs > 0.0 ? dev.upload_gibs : dev.upload_host_buffer_gibs;
+    const DeviceStepCost cost = device_step_cost(s.hw, m, dev, MissPath::Upload);
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
-    if (experts.device <= 0.0 || dense <= 0.0 || upload <= 0.0 || routed <= 0.0) return 0.0;
-    double rest = 0.0;
-    for (size_t g = 0; g < (size_t) WeightGroup::count; ++g)
-        if ((WeightGroup) g != WeightGroup::Experts) rest += (double) m.group((WeightGroup) g).bytes_per_token;
-    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
-    const double hit = std::clamp(expert_share_at(m, cache_bytes), 0.0, 1.0);
-    const double miss = (1.0 - hit) * routed / gib;
-    return rest / gib / dense + hit * routed / gib / experts.device + miss * (1.0 / upload + 1.0 / experts.device);
+    if (!cost.ok || routed <= 0.0) return 0.0;
+    return cost.seconds(routed, std::clamp(expert_share_at(m, cache_bytes), 0.0, 1.0));
 }
 
 // What a decoded token waits on storage for the experts the host holds, in seconds. The two prices
@@ -120,7 +136,7 @@ double host_expert_flash_seconds(const Planning & s, uint64_t host_expert_bytes,
     const double ram_hit = std::clamp(expert_share_at(m, (uint64_t) scaled), 0.0, 1.0);
     const double miss = 1.0 - std::max(ram_hit, std::clamp(device_hit, 0.0, 1.0));
     const double host_share = std::min(1.0, (double) host_expert_bytes / (double) m.expert_bytes);
-    return miss * routed * host_share / (1024.0 * 1024.0) / mibs;
+    return units::to_mib(miss * routed * host_share) / mibs;
 }
 
 // What gathering a prompt's experts costs a pass, in seconds: a pass as wide as a prompt routes nearly
@@ -132,8 +148,8 @@ double host_expert_flash_seconds(const Planning & s, uint64_t host_expert_bytes,
 // card with 9.5 GB, 25 s on two 16 GB cards with some 50 GB of a 284B model's. 0 where the upload
 // rate is unmeasured.
 double prompt_gather_seconds(const ComputeDevice & dev, uint64_t off_device) {
-    const double upload = dev.upload_gibs > 0.0 ? dev.upload_gibs : dev.upload_host_buffer_gibs;
-    return upload > 0.0 ? (double) off_device / (1024.0 * 1024.0 * 1024.0) / upload : 0.0;
+    const double upload = dev.effective_upload_gibs();
+    return upload > 0.0 ? units::to_gib((double) off_device) / upload : 0.0;
 }
 
 // ── what a draft is priced at ──
@@ -160,10 +176,6 @@ double accept_alpha(double share, int draft) {
 
 StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m) {
     StepRates r;
-    constexpr double gib = 1024.0 * 1024.0 * 1024.0, mib_b = 1024.0 * 1024.0;
-    double rest = 0.0;
-    for (size_t g = 0; g < (size_t) WeightGroup::count; ++g)
-        if ((WeightGroup) g != WeightGroup::Experts) rest += (double) m.group((WeightGroup) g).bytes_per_token;
     const ComputeDevice * dev = nullptr;
     for (const ComputeDevice & d : hw.devices) {
         if (d.is_cpu || d.usable == Tri::No) continue;
@@ -177,26 +189,10 @@ StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const Mode
     }
     if (c.moe.device_cache_mb > 0) {
         if (!dev) return r;
-        const double ex = expert_rates(hw, *dev).device, dn = dense_rates(hw, *dev).device;
-        double miss = 0.0;
-        if (dev->reads_host_memory()) {
-            const uint32_t slice = (uint32_t) m.expert_slice_bytes;
-            const uint32_t lanes = c.moe.device_cache_fill_lanes > 0 ? (uint32_t) c.moe.device_cache_fill_lanes
-                                                                     : hw.storage.best_lanes(slice);
-            const double flash = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
-            if (flash <= 0.0) return r;
-            miss = 1.0 / (flash * mib_b);
-        } else {
-            if (dev->upload_gibs <= 0.0) return r;
-            miss = 1.0 / (dev->upload_gibs * gib); // the host holds or streams it: the link is the floor
-        }
-        if (ex <= 0.0 || dn <= 0.0) return r;
-        r.rest_s = rest / (dn * gib);
-        r.dense_s_per_byte = 1.0 / (dn * gib);
-        r.hit_s_per_byte = 1.0 / (ex * gib);
-        r.miss_s_per_byte = miss + r.hit_s_per_byte;
-        r.cache = (uint64_t) c.moe.device_cache_mb << 20;
-        r.ok = true;
+        const MissPath path = dev->reads_host_memory() ? MissPath::Flash : MissPath::Upload;
+        static_cast<DeviceStepCost &>(r) =
+            device_step_cost(hw, m, *dev, path, (uint32_t) std::max(0, c.moe.device_cache_fill_lanes));
+        if (r.ok) r.cache = units::mib_to_bytes((uint64_t) c.moe.device_cache_mb);
         return r;
     }
     if (c.moe.enabled) return r; // streamed on the cores: a verify widens the reads from the file
@@ -205,9 +201,9 @@ StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const Mode
     const double dn = on_device ? dense_rates(hw, *dev).device : hw.host_dense_rate();
     if (ex <= 0.0 || dn <= 0.0) return r;
     r.held_whole = true;
-    r.rest_s = rest / (dn * gib);
-    r.dense_s_per_byte = 1.0 / (dn * gib);
-    r.hit_s_per_byte = r.miss_s_per_byte = 1.0 / (ex * gib);
+    r.rest_s = (double) m.dense_bytes_per_token() / (dn * units::kGiBf);
+    r.dense_s_per_byte = 1.0 / (dn * units::kGiBf);
+    r.hit_s_per_byte = r.miss_s_per_byte = 1.0 / (ex * units::kGiBf);
     r.ok = true;
     return r;
 }
@@ -234,7 +230,7 @@ double step_seconds(const StepRates & r, const ModelProfile & m, uint32_t width,
     }
     if (r.held_whole) hit = 1.0;
     hit = std::clamp(hit, 0.0, 1.0);
-    return r.rest_s + bytes * (hit * r.hit_s_per_byte + (1.0 - hit) * r.miss_s_per_byte);
+    return r.seconds(bytes, hit);
 }
 
 // ── where a draft file is computed ──

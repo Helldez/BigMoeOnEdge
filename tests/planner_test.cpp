@@ -6267,6 +6267,20 @@ int main() {
               "device-cache draft, a card: its expert cache holding a verify drafts, and times it",
               d ? d->reason : "no decision");
 
+        // The same card where only the upload from the device's own host buffer was measured: a miss is
+        // priced at that rate, as the device tier prices it, so the draft is weighed against a priced
+        // decode without one. Pricing the miss on the pageable rate alone left the speculation unpriced.
+        {
+            HardwareProfile buffered = card;
+            buffered.devices[0].upload_gibs = 0.0;
+            buffered.devices[0].upload_host_buffer_gibs = 24.0;
+            const Plan q = plan_run(base_cfg(), buffered, headed, half, keep, PlannerPolicy::defaults());
+            const Decision * dq = find(q, "spec");
+            check(q.config.moe.device_cache_mb > 0 && dq && dq->reason.find("priced without") != std::string::npos,
+                  "device-cache draft, a card with only its host buffer's upload measured: the draft is priced",
+                  dq ? dq->reason : "no decision");
+        }
+
         // The draft's own bytes on the card: its weights (the head's block inside the file), one block's
         // share of the target's KV there, and its own graph's compute at the width a draft context is
         // reserved at (the fitter's slope per token, without the target's intercept). None is in the fitter's

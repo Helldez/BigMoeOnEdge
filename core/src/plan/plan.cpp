@@ -106,6 +106,10 @@ uint64_t ModelProfile::bytes_per_token() const {
     return total;
 }
 
+uint64_t ModelProfile::dense_bytes_per_token() const {
+    return bytes_per_token() - group(WeightGroup::Experts).bytes_per_token;
+}
+
 uint32_t ModelProfile::moe_layer_runs() const {
     if (n_block == 0 || n_layer <= n_block) return n_moe_layer;
     return (uint32_t) ((uint64_t) n_moe_layer * n_layer / n_block);

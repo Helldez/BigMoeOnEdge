@@ -411,23 +411,18 @@ Plan shared_device_cache(Plan p,
         dev && !sized_by_caller ? device_private_share(*dev, stream_cache + dev->private_memory_free) : 0;
     const uint64_t cache_bytes =
         sized_by_caller ? (uint64_t) std::max(0, p.config.moe.device_cache_mb) << 20 : stream_cache + own;
+    // The device's token: every other byte at its dense rate, the hits at its expert rate, each miss read
+    // from flash into its slot and then computed there (device_step_cost). The storage's rate at the
+    // expert's slice is what the line below quotes for those reads.
     const uint32_t slice = (uint32_t) m.expert_slice_bytes;
     const uint32_t lanes = slice ? hw.storage.best_lanes(slice) : 0;
     const double flash_mibs = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
+    const DeviceStepCost cost = dev ? device_step_cost(hw, m, *dev, MissPath::Flash) : DeviceStepCost{};
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
     const double stream_s = p.allocation.seconds_per_token;
-    if (!dev || cache_bytes < m.token_cycle_bytes || flash_mibs <= 0.0 || routed <= 0.0 || stream_s <= 0.0) return p;
-
-    // The device's token: every other byte at its dense rate, the hits at its expert rate, each miss read
-    // from flash into its slot and then computed there.
-    double rest = 0.0;
-    for (size_t g = 0; g < (size_t) WeightGroup::count; ++g)
-        if ((WeightGroup) g != WeightGroup::Experts) rest += (double) m.group((WeightGroup) g).bytes_per_token;
-    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
+    if (!dev || cache_bytes < m.token_cycle_bytes || !cost.ok || routed <= 0.0 || stream_s <= 0.0) return p;
     const double hit = std::clamp(expert_share_at(m, cache_bytes), 0.0, 1.0);
-    const double ex = expert_rates(hw, *dev).device, dn = dense_rates(hw, *dev).device;
-    const double cache_s = rest / gib / dn + hit * routed / gib / ex +
-                           (1.0 - hit) * routed * (1.0 / (flash_mibs * 1024.0 * 1024.0) + 1.0 / (gib * ex));
+    const double cache_s = cost.seconds(routed, hit);
     const MeasuredKnobs & mk = m.knobs;
     // The margin keeps a measured incumbent from flipping on noise. Between two prices there is no
     // incumbent: the stream's price ran 1.7x optimistic on a 16 GB unified-memory laptop (its reads
