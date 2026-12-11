@@ -108,7 +108,7 @@ loopback RPC device).
 **Planned.** `--auto` arms it where a device has memory of its own and the fitter has given whole
 layers' experts some of it: the same bytes become a cache of the experts used most, from every
 layer, wherever the device computes the model's experts faster than the host
-(`choose_device_tier` in `core/src/plan/planner.cpp`, and
+(`choose_device_tier` in `core/src/plan/rule_device_tier.cpp`, and
 [measured-planning.md](measured-planning.md#step-4-device-memory-as-a-tier-of-the-expert-cache)):
 the experts used most live next to the fastest processor, as RAM holds what flash would read. The
 cache fills from use, so the first load arms it; a recorded routing says in the plan how much of a

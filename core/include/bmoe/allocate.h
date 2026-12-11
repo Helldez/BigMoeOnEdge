@@ -230,6 +230,9 @@ struct AllocationNote {
 // one-line briefs use it so every size on a screen is spelled the same way.
 std::string size_brief(uint64_t bytes);
 
+// A size in whole MiB, as a rationale's full account writes every one: "1536 MiB".
+std::string mib_text(uint64_t bytes);
+
 struct Allocation {
     GroupPlacement groups[(int) WeightGroup::count];
 

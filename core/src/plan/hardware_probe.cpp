@@ -13,6 +13,7 @@
 #include "ggml.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -29,6 +30,12 @@
 #endif
 #if defined(__linux__)
 #include <sched.h>
+#endif
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX // windows.h's max() macro would shadow std::max below
+#endif
+#include <windows.h>
 #endif
 
 namespace bmoe {
@@ -132,6 +139,89 @@ void probe_core_classes(HardwareProfile & h) {
 #else
     // Nothing here reports classes for free. A machine whose cores are alike is still describable,
     // but claiming that without evidence is exactly the guess this design refuses to make.
+    (void) h;
+#endif
+}
+
+#if defined(__linux__)
+// The CPUs a kernel CPU list names ("0-3,8,10-11"), counted; 0 where it does not parse.
+uint32_t cpu_list_count(const char * s) {
+    uint32_t n = 0;
+    while (*s && *s != '\n') {
+        char * end = nullptr;
+        const unsigned long lo = std::strtoul(s, &end, 10);
+        if (end == s) return 0;
+        unsigned long hi = lo;
+        s = end;
+        if (*s == '-') {
+            hi = std::strtoul(s + 1, &end, 10);
+            if (end == s + 1 || hi < lo) return 0;
+            s = end;
+        }
+        n += (uint32_t) (hi - lo + 1);
+        if (*s == ',') ++s;
+    }
+    return n;
+}
+#endif
+
+// How many hardware threads share a physical core, from the topology the kernel publishes. A machine
+// whose CPUs do not all say the same is left unknown, as a partial answer about core classes is.
+void probe_threads_per_core(HardwareProfile & h) {
+#if defined(__linux__)
+    std::vector<uint32_t> cpus = affinity_cpus();
+    if (cpus.empty())
+        for (uint32_t cpu = 0; cpu < std::thread::hardware_concurrency(); ++cpu)
+            cpus.push_back(cpu);
+    uint32_t per_core = 0;
+    for (uint32_t cpu : cpus) {
+        uint32_t n = 0;
+        // core_cpus_list is the current name of thread_siblings_list; older kernels have only the latter.
+        for (const char * leaf : {"core_cpus_list", "thread_siblings_list"}) {
+            char path[128];
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%u/topology/%s", cpu, leaf);
+            FILE * f = std::fopen(path, "re");
+            if (!f) continue;
+            char line[256] = {};
+            const bool read = std::fgets(line, sizeof(line), f) != nullptr;
+            std::fclose(f);
+            if (read) n = cpu_list_count(line);
+            break;
+        }
+        if (n == 0 || (per_core != 0 && n != per_core)) return;
+        per_core = n;
+    }
+    h.threads_per_core = per_core;
+#elif defined(__APPLE__)
+    int32_t logical = 0, physical = 0;
+    size_t len = sizeof(logical);
+    if (sysctlbyname("hw.logicalcpu", &logical, &len, nullptr, 0) != 0) return;
+    len = sizeof(physical);
+    if (sysctlbyname("hw.physicalcpu", &physical, &len, nullptr, 0) != 0) return;
+    if (logical > 0 && physical > 0 && logical % physical == 0) h.threads_per_core = (uint32_t) (logical / physical);
+#elif defined(_WIN32)
+    DWORD bytes = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes == 0) return;
+    std::vector<char> buf(bytes);
+    auto * info = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *>(buf.data());
+    if (!GetLogicalProcessorInformationEx(RelationProcessorCore, info, &bytes)) return;
+    uint32_t per_core = 0;
+    for (DWORD off = 0; off < bytes;) {
+        const auto * e = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *>(buf.data() + off);
+        if (e->Size == 0) return;
+        if (e->Relationship == RelationProcessorCore) {
+            uint32_t n = 0;
+            for (WORD g = 0; g < e->Processor.GroupCount; ++g)
+                for (KAFFINITY m = e->Processor.GroupMask[g].Mask; m; m &= m - 1)
+                    ++n;
+            if (n == 0 || (per_core != 0 && n != per_core)) return;
+            per_core = n;
+        }
+        off += e->Size;
+    }
+    h.threads_per_core = per_core;
+#else
     (void) h;
 #endif
 }
@@ -371,6 +461,7 @@ HardwareProfile probe_hardware(const char * model_path) {
     h.discardable_memory = pio::vm_discard_supported();
     h.n_cores = usable_cores();
     probe_core_classes(h);
+    probe_threads_per_core(h);
 
     const BackendInventory inv = backend_inventory();
     h.backends_linked = inv.linked;

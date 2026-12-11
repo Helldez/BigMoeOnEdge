@@ -395,6 +395,8 @@ add_executable(bmoe_planner_test planner_test.cpp)
 target_link_libraries(bmoe_planner_test PRIVATE bmoe_core)
 # The draft model's load parameters (draft_driver.h) follow the plan's draft home.
 target_include_directories(bmoe_planner_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/engine)
+# The rules' sources, read for the knob keys they ask the request about (pinned_keys_are_params).
+target_compile_definitions(bmoe_planner_test PRIVATE BMOE_PLAN_SOURCE_DIR="${CMAKE_SOURCE_DIR}/core/src/plan")
 # The planner's tests are one long main() whose locals (hundreds of whole plans) share one stack frame
 # on a compiler that does not overlap disjoint scopes: past the 1 MiB a Windows executable gets by
 # default it faults on entry, before a line is printed. The size every other platform here gives a

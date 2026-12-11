@@ -126,7 +126,7 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
     // which the fitter places the whole model is taken. The device's share of its memory (a policy
     // fraction, device_share_width) was the one width asked before, and says nothing of what the model
     // leaves free: where it equalled the probed width, a fit one halving away was never asked. Measured on 24 GB
-    // cards with Qwen3.6-35B at a 16384 context: Q4_K_M fit whole at 8192 tokens (decode 137-139 ->
+    // cards with a 35B MoE model at a 16384 context: Q4_K_M fit whole at 8192 tokens (decode 137-139 ->
     // 155-156 tok/s, a 9714-token prefill 4789 -> 5594 tok/s); UD-Q4_K_XL, one layer's experts larger
     // with its MTP block, left one layer behind the cache at 8192, which was also its share, and fit
     // whole at 4096 (decode 133.6 -> 147.3 tok/s, a 4.6k prefill 5277 -> 6190). The search stops where
@@ -233,7 +233,7 @@ void restate(
 // What gives way to the expert cache. The context checkpoints and the context's KV are held for the
 // whole run beside the cache, and where the person set neither, an amount that leaves the cache under
 // one token cycle (an eviction per read, no hits) has bought insurance and history with every decoded
-// token's speed. Measured on a 12 GB phone: Gemma 4 26B-A4B at the server's 16384 context kept no
+// token's speed. Measured on a 12 GB phone: a 26B MoE model at the server's 16384 context kept no
 // expert cache and no NPU prefill, and decoded at 0.5 s a token. So, in this order, while the cache is
 // under its floor: the checkpoints halve, down to one (the end of the last prompt, where a follow-up
 // most often diverges), then the context halves, the fitter placing again at each length, down to
@@ -332,27 +332,29 @@ Plan plan_on_facts(const AutoPlan & facts, const RunConfig & cfg, const PlanRequ
     return p;
 }
 
-} // namespace
-
-AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const AutoPlanOptions & opt) {
-    AutoPlan r;
-    const char * path = cfg.model_path.c_str();
+// The stages of one probe_and_plan, as a caller watching it sees them: each says what it took as the
+// next starts, so a plan's time before a load can be told apart, and a measurement a person stopped
+// stops asking the machine between two of them.
+struct PlanStages {
+    const RunConfig & cfg;
+    const AutoPlanOptions & opt;
+    AutoPlan & r;
     int step = 0;
-    // Each stage says what it took as the next starts, so a plan's time before a load can be told apart.
-    auto t_step = std::chrono::steady_clock::now();
-    const auto took = [&] {
+    std::chrono::steady_clock::time_point t_step = std::chrono::steady_clock::now();
+
+    void took() {
         const auto now = std::chrono::steady_clock::now();
         if (step > 0 && step <= k_plan_step_count)
             log_printf(LogLevel::Info, "plan: the %s stage took %.1f s", k_plan_steps[step - 1],
                        std::chrono::duration<double>(now - t_step).count());
         t_step = now;
-    };
+    }
     // dt:plan.facts.stop
     // A measurement a person stopped stops asking the machine. Asked between two stages rather than
     // inside one: the stage that was running has ended, and nothing is left half-read. The plan it
     // returns declined and says why, which is the shape a caller already handles for a machine that
     // cannot be read. The caller must not continue an auto-load with a cancelled measurement.
-    const auto stopped = [&] {
+    bool stopped() {
         if (!opt.stop || !opt.stop->load(std::memory_order_relaxed)) return false;
         // A refusal is still a plan: the config it carries stays runnable, unchanged from the request,
         // and the reason stops a caller concluding the engine is broken. A stopped measurement decided
@@ -362,14 +364,16 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
         r.plan.streaming_declined = true;
         r.plan.decline_reason = "the measurement was stopped";
         return true;
-    };
-    const auto starting = [&]() -> bool {
+    }
+    bool starting() {
         took();
         if (opt.on_step && step < k_plan_step_count) opt.on_step(k_plan_steps[step], step, k_plan_step_count);
         ++step;
         return !stopped();
-    };
+    }
+};
 
+void settle_memory() {
     // Every figure below is read once memory has stopped coming back (io/memory_settle.h): a plan made
     // while a process that just ended, or a driver freeing a device's buffers, is still returning
     // memory sizes the run to the part that has arrived.
@@ -380,8 +384,49 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
         log_printf(LogLevel::Info, "plan: available memory rose from %llu to %llu MiB in %.1f s before the probes%s",
                    (unsigned long long) (avail.first >> 20), (unsigned long long) (avail.settled >> 20),
                    avail.waited_ms / 1000.0, avail.capped ? ", and was still rising" : "");
-    detail::log_memory_snapshot("auto-probe-begin");
-    if (!starting()) return r; // devices
+}
+
+// The files the run pairs with the model, by their sizes: what placing each costs.
+void probe_paired_files(const RunConfig & cfg, ModelProfile & model) {
+    // A draft file (the head's, or a drafter) is a file like the model: its size is what placing it costs.
+    if (cfg.spec.has_draft_file()) {
+        std::error_code ec;
+        const auto draft_size = std::filesystem::file_size(cfg.spec.draft_file(), ec);
+        if (!ec) model.draft_file_bytes = (uint64_t) draft_size;
+    }
+    // A draft model the run names, drafting or paired: what its header says it costs beside the model,
+    // its blocks and the model's layers whose input it reads (draft_device_bytes).
+    if (!cfg.spec.drafter_file.empty()) {
+        const GgufHeaderFacts h = probe_gguf_header(cfg.spec.drafter_file.c_str());
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(cfg.spec.drafter_file, ec);
+        if (h.ok && h.reads_target) {
+            model.drafter.path = cfg.spec.drafter_file;
+            model.drafter.bytes = ec ? 0 : (uint64_t) size;
+            model.drafter.n_block = (uint32_t) std::max(0, h.n_block);
+            model.drafter.target_layers = (uint32_t) std::max(0, h.n_target_layers);
+        }
+    }
+    // An MTP head's file paired with the model: its size is what placing it costs, should the plan arm it.
+    if (!cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp()) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(cfg.spec.mtp_head, ec);
+        if (!ec) model.mtp_head_file = {cfg.spec.mtp_head, (uint64_t) size};
+    }
+    // The projector the same: held whole for the run, so its size is what it costs where it goes.
+    if (!cfg.mmproj.empty()) {
+        std::error_code ec;
+        const auto proj_size = std::filesystem::file_size(cfg.mmproj, ec);
+        if (!ec) model.projector_bytes = (uint64_t) proj_size;
+    }
+}
+
+// The machine and the model, stage by stage: devices, the model, compute, storage and memory. False
+// where a person stopped the measurement between two of them.
+bool probe_facts(PlanStages & st, const RunConfig & cfg, const AutoPlanOptions & opt) {
+    AutoPlan & r = st.r;
+    const char * path = cfg.model_path.c_str();
+    if (!st.starting()) return false; // devices
     register_backends();
     // The probes load the model too; asked for, their DEBUG lines are wanted as much as the run's.
     detail::set_llama_log_debug(cfg.llama_debug_log);
@@ -396,39 +441,9 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
     // dt:plan.facts.isolated
     if (opt.isolated_probe_args)
         probe_devices_isolated(r.hw, self_process_runner(opt.isolated_probe_args, opt.isolated_probe_seconds));
-    if (!starting()) return r; // model
+    if (!st.starting()) return false; // model
     r.model = probe_model(path, probe_engine_layers(path));
-    // A draft file (the head's, or a drafter) is a file like the model: its size is what placing it costs.
-    if (cfg.spec.has_draft_file()) {
-        std::error_code ec;
-        const auto draft_size = std::filesystem::file_size(cfg.spec.draft_file(), ec);
-        if (!ec) r.model.draft_file_bytes = (uint64_t) draft_size;
-    }
-    // A draft model the run names, drafting or paired: what its header says it costs beside the model,
-    // its blocks and the model's layers whose input it reads (draft_device_bytes).
-    if (!cfg.spec.drafter_file.empty()) {
-        const GgufHeaderFacts h = probe_gguf_header(cfg.spec.drafter_file.c_str());
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(cfg.spec.drafter_file, ec);
-        if (h.ok && h.reads_target) {
-            r.model.drafter.path = cfg.spec.drafter_file;
-            r.model.drafter.bytes = ec ? 0 : (uint64_t) size;
-            r.model.drafter.n_block = (uint32_t) std::max(0, h.n_block);
-            r.model.drafter.target_layers = (uint32_t) std::max(0, h.n_target_layers);
-        }
-    }
-    // An MTP head's file paired with the model: its size is what placing it costs, should the plan arm it.
-    if (!cfg.spec.mtp_head.empty() && !cfg.spec.is_mtp()) {
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(cfg.spec.mtp_head, ec);
-        if (!ec) r.model.mtp_head_file = {cfg.spec.mtp_head, (uint64_t) size};
-    }
-    // The projector the same: held whole for the run, so its size is what it costs where it goes.
-    if (!cfg.mmproj.empty()) {
-        std::error_code ec;
-        const auto proj_size = std::filesystem::file_size(cfg.mmproj, ec);
-        if (!ec) r.model.projector_bytes = (uint64_t) proj_size;
-    }
+    probe_paired_files(cfg, r.model);
     // The model's own routing, from an earlier run the front-end kept: what its cache will hit.
     // dt:plan.facts.routing
     if (opt.routing)
@@ -444,7 +459,7 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
     probe_device_support(r.hw, r.model);
     detail::log_memory_snapshot("auto-device-support");
     llama_backend_init();
-    if (!starting()) return r; // compute
+    if (!st.starting()) return false; // compute
     probe_bandwidth(r.hw, r.model);
     detail::log_memory_snapshot("auto-bandwidth");
     // Only route-ahead reads this fact, and route-ahead arms only when the caller sets it, so a plan
@@ -453,7 +468,7 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
     if (cfg.moe.route_ahead > 0) probe_gate_gemv(r.hw, r.model);
     probe_device_costs(r.hw, r.model);
     detail::log_memory_snapshot("auto-device-costs");
-    if (!starting()) return r; // storage
+    if (!st.starting()) return false; // storage
     // Where the expert reads land, which on a split model is not the file the caller named.
     // dt:plan.facts.storage
     if (opt.probe_io)
@@ -462,11 +477,18 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
     detail::log_memory_snapshot("auto-storage");
     // What the run must at least hold: the dense set and the cache FLOOR the engine will enforce,
     // which is the larger of one token cycle and the generic guard - not one token cycle alone.
-    if (!starting()) return r; // memory
+    if (!st.starting()) return false; // memory
     const uint64_t guard = (uint64_t) MoeStreamConfig::cache_min_mb << 20;
     probe_headroom(r.hw, opt.probe_mem, r.model.dense_bytes + (std::max)(r.model.token_cycle_bytes, guard));
     detail::log_memory_snapshot("auto-headroom");
-    if (!starting()) return r; // placement
+    return true;
+}
+
+// Where the fitter puts the model on the backends the plan will choose, then the rules over all of it.
+void place_and_plan(PlanStages & st, const RunConfig & cfg, const PlanRequest & req) {
+    AutoPlan & r = st.r;
+    const char * path = cfg.model_path.c_str();
+    if (!st.starting()) return; // placement
     // The fitter places on the backends the plan will choose, one per card, or on the caller's list:
     // left empty there, it would place on llama.cpp's default list and the split would name devices
     // the caller left out.
@@ -483,10 +505,20 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
                                   cfg.cache_type_k, cfg.cache_type_v, fitter_devices, &cfg.spec, r.fit_host_only);
     r.backends = fitter_devices;
     detail::log_memory_snapshot("auto-probe-end");
-    if (!starting()) return r; // rules
+    if (!st.starting()) return; // rules
     r.plan = plan_on_facts(r, cfg, req, r.model);
-    stopped(); // also discard a result cancelled while the rules or their re-fits ran
-    took();
+    st.stopped(); // also discard a result cancelled while the rules or their re-fits ran
+    st.took();
+}
+
+} // namespace
+
+AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const AutoPlanOptions & opt) {
+    AutoPlan r;
+    PlanStages st{cfg, opt, r};
+    settle_memory();
+    detail::log_memory_snapshot("auto-probe-begin");
+    if (probe_facts(st, cfg, opt)) place_and_plan(st, cfg, req);
     return r;
 }
 

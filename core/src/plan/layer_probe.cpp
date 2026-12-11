@@ -41,6 +41,7 @@
 #include "../io/platform_io.h"
 #include "../moe/tensor_names.h"
 #include "../moe/weight_matmul.h"
+#include "../util/units.h"
 
 #include "bmoe/log.h"
 #include "ggml-backend.h"
@@ -606,8 +607,6 @@ double blended(const Part & dev, double host_rate) {
     return (dev.applied + dev.unsupported) / (dev.applied / dev.rate() + dev.unsupported / host_rate);
 }
 
-constexpr double k_gib = 1024.0 * 1024.0 * 1024.0;
-
 // The layer at prefill width, as one rate: the expert half priced for a prompt of k_wide_batch
 // tokens over the whole expert set (the per-expert batch is the prompt's, so the rate carries over),
 // the dense half at that width as measured.
@@ -640,9 +639,9 @@ bool probe_real_layer(HardwareProfile & hw, const ModelProfile & model) {
 
     const double host_e = ref.dec_e.rate(), host_d = ref.dec_d.rate();
     const double host_we = ref.wide_e.rate(), host_wd = ref.wide_d.rate();
-    hw.host_expert_gibs = host_e / k_gib;
-    hw.host_dense_gibs = host_d / k_gib;
-    hw.host_wide_matmul_gibs = wide_rate(L, host_we, host_wd) / k_gib;
+    hw.host_expert_gibs = units::to_gib(host_e);
+    hw.host_dense_gibs = units::to_gib(host_d);
+    hw.host_wide_matmul_gibs = units::to_gib(wide_rate(L, host_we, host_wd));
     hw.wide_batch = (uint32_t) k_wide_batch;
     host->expert_gibs = hw.host_expert_gibs;
     host->dense_gibs = hw.host_dense_gibs;
@@ -671,8 +670,8 @@ bool probe_real_layer(HardwareProfile & hw, const ModelProfile & model) {
         if (d.has_own_memory() && d.memory_free && d.memory_free < needed * 4) continue;
         const LayerRun run = run_layer(dev, L, 0);
         if (!run.ok) continue;
-        d.expert_gibs = blended(run.dec_e, host_e) / k_gib;
-        d.dense_gibs = blended(run.dec_d, host_d) / k_gib;
+        d.expert_gibs = units::to_gib(blended(run.dec_e, host_e));
+        d.dense_gibs = units::to_gib(blended(run.dec_d, host_d));
         // Correctness first: at decode width a device that computes something else is refused for
         // good, whatever the synthetic probe concluded on its one matrix. Judged against the exact
         // result where the host itself meets the bound on it: two backends round differently (a device
@@ -689,7 +688,7 @@ bool probe_real_layer(HardwareProfile & hw, const ModelProfile & model) {
         const double we = run.wide_e.rate() > 0.0 ? blended(run.wide_e, host_we) : host_we;
         const double wd = run.wide_d.rate() > 0.0 ? blended(run.wide_d, host_wd) : host_wd;
         if (run.wide_e.rate() > 0.0 || run.wide_d.rate() > 0.0) {
-            d.wide_matmul_gibs = wide_rate(L, we, wd) / k_gib;
+            d.wide_matmul_gibs = units::to_gib(wide_rate(L, we, wd));
             const Tri ae = judged(run.wide_e, ref.wide_e, ex.wide_e, d.name.c_str(), "experts, wide", /*wide*/ true);
             const Tri ad = judged(run.wide_d, ref.wide_d, ex.wide_d, d.name.c_str(), "dense, wide", /*wide*/ true);
             d.wide_identity_ok = (ae == Tri::No || ad == Tri::No)     ? Tri::No

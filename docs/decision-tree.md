@@ -101,7 +101,7 @@ flowchart LR
 
 #### `cfg.graph-width` — The graph width a configuration asks for
 - parent: —
-- code: `core/include/bmoe/config.h` · `graph_width`
+- code: `core/include/bmoe/config/run_config.h` · `graph_width`
 - condition: `int w = n_ubatch > 0 ? n_ubatch : ubatch_auto_max;`
 - condition: `if (n_ubatch <= 0 && w < graph_width_floor()) w = graph_width_floor();`
 - An `n_ubatch` that was set is the width. Unset, the width is `ubatch_auto_max` (8192).
@@ -1069,7 +1069,7 @@ flowchart TD
 
 #### `plan.shared-cache` — Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]
 - parent: —
-- code: `core/src/plan/planner.cpp` · `shared_device_cache`
+- code: `core/src/plan/rule_shared_device.cpp` · `shared_device_cache`
 - condition: `if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;`
 - It runs on a plan that streams experts, on a machine whose devices read the host's memory, when no
   whole-model placement was taken (`plan.held-whole`).
@@ -1096,7 +1096,7 @@ flowchart TD
 
 #### `plan.record-unstreamed` — A run that does not stream records its routing where no record exists
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_record_unstreamed`
+- code: `core/src/plan/rule_cache_warm.cpp` · `choose_record_unstreamed`
 - condition: `if (!req.measure_knobs || !m.is_moe || c.moe.enabled || c.moe.routing_record_tokens <= 0) return;`
 - Asked by `plan_run` last. Only the streamer observes the routing by itself, so a run that serves
   from a device expert cache or holds the model whole records nothing. Where the front-end keeps
@@ -1108,7 +1108,7 @@ flowchart TD
 
 #### `plan.cache-warm` — A device expert cache warmed at load from the model's routing record [EXPERIMENTAL]
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_cache_warm`
+- code: `core/src/plan/rule_cache_warm.cpp` · `choose_cache_warm`
 - condition: `if (c.moe.device_cache_mb <= 0 || m.hottest.empty() || !m.hit_curve.measured) return;`
 - Asked by `plan_run` on any plan with a device expert cache and a routing record
   of the model's own (`ModelProfile::hottest`, `hottest_experts`). `device-cache-warm` pinned → the
@@ -1125,7 +1125,7 @@ flowchart TD
 
 #### `plan.failed-width` — A device that failed under the graph is handed half its width
 - parent: —
-- code: `core/src/plan/planner.cpp` · `cap_failed_width`
+- code: `core/src/plan/rule_graph_width.cpp` · `cap_failed_width`
 - condition: `if (failed <= 0 || req.is_pinned("ubatch")) return;`
 - Asked by `plan_run` right after the placed plan, before every later rule, so none widens past it.
 - An earlier load of this model on this machine recorded a compute backend failing while a device ran
@@ -1138,7 +1138,7 @@ flowchart TD
 
 #### `plan.unplannable` — Nothing to plan: unknown model, dense model, unknown memory
 - parent: —
-- code: `core/src/plan/planner.cpp` · `declines_unplannable`
+- code: `core/src/plan/rule_residency.cpp` · `declines_unplannable`
 - condition: `if (!s.model.ok) {`
 - condition: `if (!s.model.is_moe) {`
 - condition: `if (s.hw.residency_budget == 0) {`
@@ -1150,8 +1150,8 @@ flowchart TD
 
 #### `plan.tier` — Device memory as a tier of the expert cache
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
-- condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return;`
+- code: `core/src/plan/rule_device_tier.cpp` · `device_tier_eligible`
+- condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return false;`
 - It applies to a device with memory of its own, once every layer's dense part is on it. The
   device's spare memory then holds experts (`device_cache_mb`, llama.cpp's MoE cache), less a typed
   draft's bytes and what the device kept after a context on an earlier load
@@ -1169,14 +1169,14 @@ flowchart TD
 #### `plan.tier.rates` — The device must read experts faster than the host
 - parent: `plan.tier`
 - when: a device qualifies
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `choose_device_tier`
 - condition: `if (rates.device <= rates.host * (1.0 + (double) s.pol.min_backend_win)) {`
 - not 10% faster → `device_cache_mb = 0`, Measured.
 
 #### `plan.tier.measured` — Cache on the device or not: priced, then measured
 - parent: `plan.tier.rates`
 - when: faster
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `device_tier_priced`
 - condition: `if (fitter_wins && lost(mk.device_cache_unviable)) {`
 - condition: `if (fitter_wins) {`
 - Each side's rate is the measured tps where one exists, else the price. The cache is the side in
@@ -1194,7 +1194,7 @@ flowchart TD
 #### `plan.tier.arm` — Arm the device cache
 - parent: `plan.tier.measured`
 - when: cache wins
-- code: `core/src/plan/planner.cpp` · `choose_device_tier`
+- code: `core/src/plan/rule_device_tier.cpp` · `arm_device_tier`
 - condition: `if (tier.resplit) {`
 - Every expert layer goes to the host overrides, and the cache is armed on the device.
 - A better split across cards is applied when it holds more.
@@ -1203,7 +1203,7 @@ flowchart TD
 
 #### `plan.width` — The graph width (`n_ubatch`)
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_graph_width`
+- code: `core/src/plan/rule_graph_width.cpp` · `choose_graph_width`
 - condition: `if (s.req.is_pinned("ubatch")) {`
 - The width is the widest graph whose compute buffers fit two limits:
   - 10% of the holdable memory;
@@ -1214,7 +1214,7 @@ flowchart TD
 
 #### `plan.draft-home` — A draft file goes on the device that computes it fastest
 - parent: —
-- code: `core/src/plan/planner.cpp` · `place_draft_file`
+- code: `core/src/plan/rule_draft_home.cpp` · `place_draft_file`
 - condition: `if (!knob.on_devices || s.req.is_pinned(knob.param)) return;`
 - Asked after `plan.width`, on any side that serves, where the run names a draft file (an MTP head
   file, a draft model) and its placement (`mtp-head-on-devices`, `drafter-on-devices`) is not pinned.
@@ -1237,7 +1237,7 @@ flowchart TD
 #### `plan.width.bound` — The device bound or the full width: weigh across loads
 - parent: `plan.width`
 - when: not pinned
-- code: `core/src/plan/planner.cpp` · `choose_graph_width`
+- code: `core/src/plan/rule_graph_width.cpp` · `choose_graph_width`
 - condition: `if (bound > 0 && w == top && top < full) {`
 - condition: `if (w == full) {`
 - At the device bound, or at the full width → `plan.width.loads` may still pick the narrow side.
@@ -1246,7 +1246,7 @@ flowchart TD
 #### `plan.width.loads` — Narrow (layers on the device) or wide (prompts faster)
 - parent: `plan.width.bound`
 - when: bound or full
-- code: `core/src/plan/planner.cpp` · `width_across_loads`
+- code: `core/src/plan/rule_graph_width.cpp` · `width_across_loads`
 - condition: `if (s.req.is_pinned("ubatch") || devices_share_host_memory(s.hw) || !pl.fitted || pl.n_gpu_layers == 0 ||`
 - condition: `if (same && (lost(mk.narrow_unviable) || lost(mk.wide_unviable))) {`
 - The narrow width frees device memory for more layers or cache. The wide one prefills faster.
@@ -1258,7 +1258,7 @@ flowchart TD
 
 #### `plan.regime` — Does the model fit, stream its experts, or not even hold its dense part?
 - parent: —
-- code: `core/src/plan/planner.cpp` · `residency_regime`
+- code: `core/src/plan/rule_residency.cpp` · `residency_regime`
 - condition: `s.held_all() <= s.usable ? Regime::Fits : s.held_dense() <= s.usable ? Regime::ExpertsStream : Regime::DenseOversized;`
 - `usable` is the holdable memory less a margin. The margin depends on how the system overflows:
   10% when it compresses, 4% when it swaps, 20% when it kills, 15% otherwise, and never under
@@ -1269,7 +1269,7 @@ flowchart TD
 
 #### `plan.placement` — Apply the fitter's placement
 - parent: —
-- code: `core/src/plan/planner.cpp` · `apply_placement`
+- code: `core/src/plan/rule_residency.cpp` · `apply_placement`
 - condition: `if (!placement.fitted) {`
 - fitted → `n_gpu_layers`, `buft_overrides` and `device_split` come from the placement (or from
   `plan.tier.arm`), and `n_ctx` comes from the placement unless pinned.
@@ -1277,7 +1277,7 @@ flowchart TD
 
 #### `plan.layers-home` — Price bringing the split layers home to the host
 - parent: —
-- code: `core/src/plan/planner.cpp` · `price_layers_home`
+- code: `core/src/plan/rule_layers_home.cpp` · `price_layers_home`
 - condition: `if (!s.home.considered || !pl.fitted || pl.n_gpu_layers == 0 || m.n_layer == 0) return;`
 - It looks at split layers: the fitter put their dense part on a device and their experts on the
   host, so each costs two crossings a token.
@@ -1289,7 +1289,7 @@ flowchart TD
 
 #### `plan.staging` — Copy the experts into the device's host buffer
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_expert_staging`
+- code: `core/src/plan/rule_expert_staging.cpp` · `choose_expert_staging`
 - condition: `if (moe.device_cache_mb <= 0 || s.p.regime != Regime::Fits || s.req.is_pinned("expert-host-buffer")) return;`
 - It applies to a resident model with a device cache, where the device has host memory of its own
   and the copy fits.
@@ -1312,7 +1312,7 @@ flowchart TD
 
 #### `plan.resident` — The model is held resident: no streaming
 - parent: —
-- code: `core/src/plan/planner.cpp` · `declines_residency`
+- code: `core/src/plan/rule_residency.cpp` · `declines_residency`
 - condition: `if (s.placement.fitted && s.host_layers == 0) {`
 - condition: `if (s.p.regime == Regime::Fits) {`
 - Every expert layer is on devices, or the model fits → streaming is declined. Three stages then run
@@ -1322,7 +1322,7 @@ flowchart TD
 #### `plan.shared` — A shared-memory device computes the whole resident model
 - parent: `plan.resident`
 - when: resident
-- code: `core/src/plan/planner.cpp` · `choose_shared_device`
+- code: `core/src/plan/rule_shared_device.cpp` · `choose_shared_device`
 - condition: `if (s.placement.fitted || !s.devices_share_host_memory) return;`
 - It is for an iGPU or Metal, when no other side is being timed. A candidate is refused in any of
   these cases:
@@ -1337,7 +1337,7 @@ flowchart TD
 #### `plan.shared.sides` — Device or cores: lost, unmeasured, priced
 - parent: `plan.shared`
 - when: a candidate
-- code: `core/src/plan/planner.cpp` · `choose_shared_device`
+- code: `core/src/plan/rule_shared_device.cpp` · `choose_shared_device`
 - condition: `if (challenger_wins({0.0, device_lost}, {0.0, cores_lost}, m)) {`
 - condition: `if (cores_lost) {`
 - The device is the side in force (`challenger_wins`). The device lost twice and the cores not →
@@ -1350,7 +1350,7 @@ flowchart TD
 
 #### `plan.dense` — How the dense weights are held
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_dense_policy`
+- code: `core/src/plan/rule_ledger.cpp` · `choose_dense_policy`
 - condition: `if (hw.reclaim_exempt_max > 0 && hw.lockable_bytes_known && hw.anon_overflow == Overflow::Compress) {`
 - On a system that compresses, with lockable memory known → Pinned, as a candidate settled by the
   ledger (`plan.dense.settle`).
@@ -1358,7 +1358,7 @@ flowchart TD
 
 #### `plan.decode-cost` — Calibrate the price on what an earlier load measured
 - parent: —
-- code: `core/src/plan/planner.cpp` · `calibrate_decode_cost`
+- code: `core/src/plan/rule_ledger.cpp` · `calibrate_decode_cost`
 - condition: `if (mk.decode_gpu_layers != c.n_gpu_layers || (mk.decode_device_cache_mb > 0) != (c.moe.device_cache_mb > 0)) {`
 - Measured on the same placement → the compute price and the hit credit are scaled to the measured
   ones (`compute_scale`, `hit_scale`).
@@ -1366,7 +1366,7 @@ flowchart TD
 
 #### `plan.prefill` — A prefill device (prompts on a device, answers on the cores)
 - parent: —
-- code: `core/src/plan/planner.cpp` · `plan_prefill`
+- code: `core/src/plan/rule_prefill.cpp` · `plan_prefill`
 - condition: `if (s.req.is_pinned("prefill-device")) {`
 - condition: `if (p.config.moe.device_cache_mb > 0) {`
 - Pinned, or a device cache armed → off.
@@ -1374,7 +1374,7 @@ flowchart TD
 #### `plan.prefill.survey` — Which device, if any, prefills faster
 - parent: `plan.prefill`
 - when: not pinned
-- code: `core/src/plan/planner.cpp` · `plan_prefill`
+- code: `core/src/plan/rule_prefill.cpp` · `plan_prefill`
 - condition: `if (v.n_accel == 0) {`
 - The first of these that applies decides:
   1. no device, or all broken → off;
@@ -1390,7 +1390,7 @@ flowchart TD
 #### `plan.prefill.fit` — Fit the prefill device's slots
 - parent: `plan.prefill.survey`
 - when: a faster device
-- code: `core/src/plan/planner.cpp` · `fit_prefill_device`
+- code: `core/src/plan/rule_prefill.cpp` · `fit_prefill_device`
 - condition: `if (!own_short && keeps_cache && keeps_dense && fits_held && armed.turn_fits) {`
 - It tries 2 expert slots, then 1. The first count kept is the one that:
   - keeps the expert cache;
@@ -1424,27 +1424,27 @@ flowchart TD
 #### `plan.dense.settle` — Keep the dense pin only if the ledger could pin it
 - parent: `plan.dense`
 - when: Pinned candidate
-- code: `core/src/plan/planner.cpp` · `settle_dense_pin`
+- code: `core/src/plan/rule_cache.cpp` · `settle_dense_pin`
 - condition: `if (alloc.dense_pinned) {`
 - pinned → Pinned. not → Anonymous.
 
 #### `plan.tables` — Leave the embedding tables mapped
 - parent: —
-- code: `core/src/plan/planner.cpp` · `settle_mapped_tables`
+- code: `core/src/plan/rule_cache.cpp` · `settle_mapped_tables`
 - condition: `if (ranked_resident && (charged || fits_uncharged)) return;`
 - Under Anonymous/Pinned, the tables are copied only when the ledger ranked them resident and
   funded them. Otherwise `dense_mapped` = the embedding tables, which stay mapped.
 
 #### `plan.cache-lock` — Lock the cache only if the ledger could lock it
 - parent: —
-- code: `core/src/plan/planner.cpp` · `settle_cache_lock`
+- code: `core/src/plan/rule_cache.cpp` · `settle_cache_lock`
 - condition: `if (!s.req.is_pinned("cache-pin") && c.moe.cache_pin && !attempt && !cache_by_caller) {`
 - A discardable cache → unchanged. Otherwise `cache_pin_fit` follows the ledger's attempt, and
   `cache_pin` goes off when no lock was attempted.
 
 #### `plan.cache` — Stream, and with what cache
 - parent: —
-- code: `core/src/plan/planner.cpp` · `size_cache`
+- code: `core/src/plan/rule_cache.cpp` · `size_cache`
 - condition: `if (cycle == 0) {`
 - condition: `if (s.req.is_pinned("moe-stream") && !p.config.moe.enabled) {`
 - condition: `} else if (budget < cycle) {`
@@ -1459,20 +1459,20 @@ flowchart TD
 
 #### `plan.io-lanes` — Read lanes
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_io_lanes`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_io_lanes`
 - condition: `if (want > 0) {`
 - measured → the fewest lanes within 95% of the best rate for an expert slice, from 1 to 8.
 - unmeasured → the default.
 
 #### `plan.direct-io` — Direct I/O
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_direct_io`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_direct_io`
 - condition: `if (s.hw.storage.direct_ok == Tri::Yes) {`
 - It works → on. It failed → off. Unprobed → unchanged.
 
 #### `plan.release-mmap` — Hand the model's mapping back
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_release_mmap`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_release_mmap`
 - condition: `if (!safe_shape) {`
 - condition: `} else if (card_holds_model(s)) {`
 - condition: `} else if (storage.mapping_serialises_reads == Tri::Yes) {`
@@ -1484,21 +1484,21 @@ flowchart TD
 
 #### `plan.lossy` — Lossy knobs stay off
 - parent: —
-- code: `core/src/plan/planner.cpp` · `disarm_lossy`
+- code: `core/src/plan/rule_io_runtime.cpp` · `disarm_lossy`
 - condition: `if (lossy_pinned) {`
 - Pinned → kept. Otherwise → `drop_cold_frac`, `substitute_lambda` and `route_ahead` are 0. The
   planner never arms a lossy knob.
 
 #### `plan.gate-mirror` — Route-ahead's gate: int8 or float, as timed
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_gate_mirror`
+- code: `core/src/plan/rule_io_runtime.cpp` · `choose_gate_mirror`
 - condition: `if (f > 0.0 && q > 0.0) {`
 - It is reached only with a pinned route-ahead. Both timed → int8 when it is no slower. Otherwise
   → auto, timed at load (`open.hook.gate-mirror`).
 
 #### `plan.devices` — Leave out failed devices; no device in use → CPU only
 - parent: —
-- code: `core/src/plan/planner.cpp` · `leave_out_failed_devices`
+- code: `core/src/plan/rule_devices.cpp` · `leave_out_failed_devices`
 - condition: `if (!broken.empty()) {`
 - A device whose probe failed:
   - pinned devices → a note;
@@ -1509,7 +1509,7 @@ flowchart TD
 
 #### `plan.overlap` — Overlap I/O with compute
 - parent: —
-- code: `core/src/plan/planner.cpp` · `note_overlap`
+- code: `core/src/plan/rule_io_runtime.cpp` · `note_overlap`
 - condition: `if (c.moe.device_cache_mb > 0) return;`
 - condition: `if (mk.overlap >= 0 && overlap_switchable(c)) {`
 - Pinned → kept. With a device cache → unchanged (already off).
@@ -1520,14 +1520,14 @@ flowchart TD
 #### `plan.overlap.prompts` — Overlap would keep prompts off the device
 - parent: `plan.overlap`
 - when: not pinned
-- code: `core/src/plan/planner.cpp` · `overlap_keeps_prompts_on_host`
+- code: `core/src/plan/rule_io_runtime.cpp` · `overlap_keeps_prompts_on_host`
 - condition: `if (!c.moe.overlap || offloads_wide_matmuls(c)) return false;`
 - Overlap streaming next to device layers, with no prefill device, would disable llama.cpp's op
   offload (`cfg.wide-matmuls`) → overlap off.
 
 #### `plan.threads` — Threads
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_threads`
+- code: `core/src/plan/rule_threads.cpp` · `choose_threads`
 - condition: `if (s.model.knobs.threads > 0) {`
 - measured verdict → those threads. The batch threads stay at the sweep's best when that differs.
 - unmeasured → the bandwidth sweep's best count, else the default.
@@ -1535,14 +1535,14 @@ flowchart TD
 #### `plan.threads.trial` — Time other thread counts on this load
 - parent: `plan.threads`
 - when: unmeasured
-- code: `core/src/plan/planner.cpp` · `arm_thread_trial`
+- code: `core/src/plan/rule_threads.cpp` · `arm_thread_trial`
 - condition: `if (!s.req.measure_knobs || s.req.is_pinned("trial-threads") || !c.trial.threads.empty()) return;`
 - Up to 2 candidates nearest the incumbent, from the core classes' running sums. Candidates the
   sweep already answered are left out.
 
 #### `plan.spec` — A model drafts where its verify is priced faster than no draft
 - parent: —
-- code: `core/src/plan/planner.cpp` · `choose_spec`
+- code: `core/src/plan/rule_spec.cpp` · `choose_spec`
 - condition: `if (all.empty() || !req.measure_knobs) return;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
 - condition: `if (armed.spec.enabled() && (armed.sampling.temp > 0.0f || armed.sampling.penalized())) {`
@@ -1573,7 +1573,7 @@ flowchart TD
 #### `plan.spec.sides` — Which draft, or none: lost, untimed, measured
 - parent: `plan.spec`
 - when: asked
-- code: `core/src/plan/planner.cpp` · `choose_spec`
+- code: `core/src/plan/rule_spec.cpp` · `pick_and_arm`
 - condition: `if (alive.empty()) {`
 - condition: `if (a->o.tps <= 0.0) {`
 - condition: `if (off > 0.0) {`

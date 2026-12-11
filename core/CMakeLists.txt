@@ -8,6 +8,11 @@
 add_library(bmoe_core STATIC
     src/config.cpp
     src/params.cpp
+    src/params_json.cpp
+    src/params_rows_lossy.cpp
+    src/params_rows_model.cpp
+    src/params_rows_prefill.cpp
+    src/params_rows_streaming.cpp
     src/log.cpp
     src/moe/expert_layout.cpp
     src/moe/tensor_names.cpp
@@ -15,6 +20,23 @@ add_library(bmoe_core STATIC
     src/plan/plan.cpp
     src/plan/allocate.cpp
     src/plan/planner.cpp
+    src/plan/planning.cpp
+    src/plan/cost_model.cpp
+    src/plan/rule_device_tier.cpp
+    src/plan/rule_expert_staging.cpp
+    src/plan/rule_layers_home.cpp
+    src/plan/rule_residency.cpp
+    src/plan/rule_graph_width.cpp
+    src/plan/rule_shared_device.cpp
+    src/plan/rule_devices.cpp
+    src/plan/rule_ledger.cpp
+    src/plan/rule_prefill.cpp
+    src/plan/rule_cache.cpp
+    src/plan/rule_cache_warm.cpp
+    src/plan/rule_io_runtime.cpp
+    src/plan/rule_threads.cpp
+    src/plan/rule_draft_home.cpp
+    src/plan/rule_spec.cpp
     src/plan/backend_choice.cpp
     src/plan/routing.cpp
     src/plan/serving_side.cpp

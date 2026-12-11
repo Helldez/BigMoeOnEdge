@@ -386,7 +386,7 @@ its own, and on a shared pool there is no second tier to fill.
 plan without it, interleaved, on #321's desktop and on a single small card like #330's. On machines
 without a device of their own, an unchanged plan.
 
-**Status: built, judgement owed.** What landed (`choose_device_tier` in `core/src/plan/planner.cpp`):
+**Status: built, judgement owed.** What landed (`choose_device_tier` in `core/src/plan/rule_device_tier.cpp`):
 
 - **Correctness.** Gates G25a-c: the device cache over resident experts, over streamed experts, and
   over streamed experts under n-gram speculation, each byte-identical to the same placement with the
@@ -513,7 +513,7 @@ without a device of their own, an unchanged plan.
   layer, a model held whole on its devices) and `decode_device_cache_mb`. They are keys of the same `bmoe-measured-knobs 1` line, which an older
   engine reads past and which, missing, read as not measured. A later load's figure replaces the
   whole measurement, never half of it, and it counts in `verdicts()`, so the front-end keeps it.
-- **How the plan uses it** (`planner.cpp`, `calibrate_decode_cost`). Only for the configuration it
+- **How the plan uses it** (`rule_ledger.cpp`, `calibrate_decode_cost`). Only for the configuration it
   was measured under: the plan's decode thread count (the one `choose_threads` will settle on) and the
   same placement on the devices; otherwise a `decode-cost` decision says the decode is priced from
   the probes and why. Compute: the ratio between the measured compute and what the cost model prices

@@ -69,7 +69,7 @@ struct ComputeDevice {
     std::string physical_id;
     uint64_t memory_free = 0;
     uint64_t memory_total = 0;
-    // True when this device IS the CPU backend. Kept separate from `host_memory` on purpose: an
+    // True when this device IS the CPU backend. Kept separate from `shares_host_memory` on purpose: an
     // integrated accelerator also reads host memory, and treating the two as one is how an iGPU
     // gets silently excluded from a question that was only ever meant to exclude the CPU.
     bool is_cpu = false;
@@ -233,11 +233,15 @@ struct ComputeDevice {
     // hidden state copied from host memory into the device, one op run on it there, and copied back,
     // each leg waited for, half of the round trip per crossing. See core/src/plan/device_probe.cpp.
     double split_seconds = 0.0;
+    // A layer split between this device and the host crosses twice a token: into the half on one side
+    // and back out of it. What a split layer's crossings cost a token is that many split_seconds.
+    static constexpr uint32_t crossings_per_split_layer = 2;
+    double split_layer_seconds() const { return crossings_per_split_layer * split_seconds; }
 
     // What a host half costs a layer of this device's graph, in seconds, 0 when unmeasured: a device
     // op, a host op at the decode's thread count, and a device op again, run through the scheduler as
     // a decode runs them, less the same ops all on the device. It is what a device cache's CPU share
-    // adds to every MoE layer whatever the share computes (planner.cpp, choose_device_cache_cpu_share),
+    // adds to every MoE layer whatever the share computes (rule_expert_staging.cpp, choose_device_cache_cpu_share),
     // and `split_seconds` does not see it: a copy timed on its own misses the host's thread pool waking
     // and the device's graph being cut. Measured on a 32 GB card: a share took a 48-layer decode graph
     // from 50 to 146 splits, about 58 us each, where the copy alone read 11 us.
@@ -269,6 +273,10 @@ struct ComputeDevice {
     // the backend can lock it, so its copies skip the bounce through a staging buffer an ordinary page
     // needs. What it is underneath is the backend's business; the rate is the fact.
     double upload_host_buffer_gibs = 0.0;
+
+    // The upload a miss in a device expert cache is priced at: the pageable rate, or the host buffer's
+    // where only that was measured. 0 where neither was.
+    double effective_upload_gibs() const { return upload_gibs > 0.0 ? upload_gibs : upload_host_buffer_gibs; }
 };
 
 // The measured read rate at one (request size, lane count) point. A curve of these is the only
@@ -394,6 +402,11 @@ struct HardwareProfile {
     // slower class can cost throughput rather than add it. One entry means every core is alike.
     std::vector<uint32_t> core_classes;
 
+    // How many hardware threads share one physical core (simultaneous multithreading), as the kernel
+    // reports its topology; 1 on a machine without it, 0 when unknown. A thread per physical core is a
+    // count worth timing on a machine whose cores are alike (rule_threads.cpp, thread_candidates).
+    uint32_t threads_per_core = 0;
+
     // The thread count that reached the highest rate on this machine's own memory-bound matmul,
     // 0 when unmeasured. It is a measurement rather than a rule for a reason: the rule that read
     // core classes instead - fast class only, because a barrier waits for its slowest participant -
@@ -405,7 +418,7 @@ struct HardwareProfile {
     // Every rung of that sweep, at the rate it reached: the counts the machine was asked about and
     // its answer for each, empty when unmeasured. A count past `best_threads` whose rate is here was
     // asked and lost, with every core left to it; the knob trial does not ask it again under a
-    // decode, where the expert reads take cores of their own (planner.cpp, thread_candidates).
+    // decode, where the expert reads take cores of their own (rule_threads.cpp, thread_candidates).
     struct ThreadRate {
         uint32_t threads = 0;
         double gibs = 0.0;

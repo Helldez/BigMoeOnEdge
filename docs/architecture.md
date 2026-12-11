@@ -105,7 +105,9 @@ packaging/      the installers release-host builds from the staged app folder: m
                 release's signed feed.json
 core/
   include/bmoe/ ports (interfaces) + config, pure policy, no llama.cpp dependency
-    config.h        RunConfig + validate()
+    config.h        RunConfig + validate(), the umbrella over config/: sampling.h, moe_stream.h
+                    (the expert streamer), spec.h (drafting), prefill_device.h, trial.h (the knobs a
+                    load measures) and run_config.h (the run, the checks over it)
     params.h        the parameter table: every RunConfig tunable described once (flag, type,
                     bounds, help); the CLI parses from it, front-ends render settings from its JSON
     expert_source.h IExpertSource — the residency strategy port
@@ -233,7 +235,11 @@ core/
                 decide/ — Session::decide() (see decide.md): pure policy over an IDecideBackend
                   port (prompt split, choice scoring, IPrefixCache), plus one llama.cpp adapter
     plan/       the hardware planner (hardware-planning.md). Two halves that must not mix:
-                planner, allocate, plan - pure rules over the profiles; no I/O, no platform names
+                planner, allocate, plan - pure rules over the profiles; no I/O, no platform names.
+                  planner is the order the rules run in; planning.h the state they share;
+                  cost_model the prices they compare sides on; rule_* one file per rule family
+                  (device_tier, expert_staging, layers_home, residency, graph_width, shared_device,
+                  devices, ledger, prefill, cache, cache_warm, io_runtime, threads, draft_home, spec)
                 backend_choice - which backend drives each card where two can (CUDA and Vulkan,
                   HIP and Vulkan), the faster measured; pure as the rules
                 routing - the routing record's text form, the LRU replay over it, the hit curve
@@ -257,7 +263,13 @@ core/
                   replan() runs its planning half again on the same facts, which is what the
                   server plans a plan's other side with (the side a load opens when the one the
                   plan names does not)
-    params.cpp  the parameter table's rows (see params.h)
+    params.cpp  the parameter table (see params.h): built from its rows, searched, parsed into a
+                  RunConfig and spelled back as flags
+    params_rows_model, params_rows_streaming, params_rows_prefill, params_rows_lossy - the
+                  table's rows, one function per section, appended in form order
+    params_json the table as a settings form describes it, and a run's values (config_json)
+    config.cpp  validate(): plain ranges read from the table's rows, then the rules that
+                  relate knobs, one function per family
     log.cpp     the log port's default sink and level filter (see log.h)
     metrics/    csv_metrics_sink, route_trace_sink, decode_trace_sink; memory_snapshot (the
                   process's memory on each token's row, and diagnostics in the log that never move a
