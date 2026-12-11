@@ -254,6 +254,22 @@ export interface RunEntry {
   changed: { key: string; label: string; value_text: string }[];
 }
 
+/** One per-token metrics record the server keeps (`GET /api/metrics/records`). */
+export interface MetricsRecordEntry {
+  name: string;
+  bytes: number;
+  /** Unix seconds. */
+  modified: number;
+  /** The record being written now, for the model loaded. */
+  current: boolean;
+}
+
+/** Whether the server records, and what it kept, newest first. */
+export interface MetricsRecords {
+  recording: boolean;
+  records: MetricsRecordEntry[];
+}
+
 /** What the rules would make of a model here, before it is downloaded. */
 export interface ModelEstimate {
   regime: string;

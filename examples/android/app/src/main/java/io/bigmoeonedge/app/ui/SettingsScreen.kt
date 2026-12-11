@@ -33,7 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.bigmoeonedge.app.chat.Words
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.engine.ConfigState
 import io.bigmoeonedge.app.engine.ContextWarning
@@ -107,10 +107,10 @@ fun SettingsScreen(
     var confirmReset by remember { mutableStateOf(false) }
 
     fun set(key: String, value: Any?) = scope.launch {
-        Engine.setConfig(mapOf(key to value)).onFailure { snackbar.showSnackbar(it.message ?: "not saved") }
+        ConfigSaves.save(mapOf(key to value)).onFailure { snackbar.showSnackbar(failed(Words.t("settings.saveFailed"), it)) }
     }
     fun reset(keys: List<String>) = scope.launch {
-        Engine.setConfig(emptyMap(), keys).onFailure { snackbar.showSnackbar(it.message ?: "not reset") }
+        ConfigSaves.save(emptyMap(), keys).onFailure { snackbar.showSnackbar(failed(Words.t("settings.saveFailed"), it)) }
     }
 
     val params = engine.params
@@ -138,7 +138,7 @@ fun SettingsScreen(
 
     Scaffold(
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = { Box(Modifier.padding(start = 16.dp)) { BrandMark(wordmark = false) } }, colors = shellTopBarColors()) },
+        topBar = { TopAppBar(title = { Text(Words.t("nav.settings")) }, actions = { SavingNote(Modifier.padding(end = 16.dp)) }, navigationIcon = { Box(Modifier.padding(start = 16.dp)) { BrandMark(wordmark = false) } }, colors = shellTopBarColors()) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(
@@ -156,11 +156,11 @@ fun SettingsScreen(
             if (cfg != null && engine.ready && (cfg.reloadRequired || cfg.reloadKeys.isNotEmpty())) {
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Some changes only take effect after the model is reloaded.", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(Words.t("settings.reloadNeeded"), fontSize = 13.sp, modifier = Modifier.weight(1f))
                         TextButton(
                             shape = Corner, enabled = cfg.valid,
-                            onClick = { scope.launch { Engine.load(null).onFailure { snackbar.showSnackbar(it.message ?: "reload failed") } } },
-                        ) { Text("Reload") }
+                            onClick = { scope.launch { Engine.load(null).onFailure { snackbar.showSnackbar(failed(Words.t("settings.reloadFailed"), it)) } } },
+                        ) { Text(Words.t("settings.reload")) }
                     }
                 }
             }
@@ -238,17 +238,17 @@ fun SettingsScreen(
                     if (settable.any { it.onMachine() }) {
                         BmoeCard(Modifier.clickable(onClick = onOpenMachine), padding = 12.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(Words.ON_MACHINE, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                Text(Words.ON_MACHINE_OPEN + " >", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                                Text(Words.t("settings.onMachine"), fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                Text(Words.t("settings.onMachine.open") + " >", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                             }
-                            Hint(Words.ON_MACHINE_HELP)
+                            Hint(Words.t("settings.onMachine.help"))
                         }
                     }
                     if (advanced.isNotEmpty()) {
                         val advOpen = openCards[ADVANCED_SECTION] == true
                         FoldCard(
                             "Advanced settings, ${advanced.sumOf { it.params.size }}",
-                            Words.ADVANCED_HELP,
+                            Words.t("settings.advanced.help"),
                             advOpen, onToggle = { openCards = openCards + (ADVANCED_SECTION to !advOpen) },
                         ) {
                             advanced.forEach { c ->
@@ -338,7 +338,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
     // Said while folded too: that this phone is a server other devices and apps may use is the
     // card's point, not a detail behind it.
     FoldCard(
-        Words.SERVE_NETWORK, Words.SERVE_NETWORK_LEAD, open, onToggle = { onOpen(!open) },
+        Words.t("network.title"), Words.t("network.help"), open, onToggle = { onOpen(!open) },
         status = {
             val (text, colour) = when {
                 !share -> "Off" to MaterialTheme.colorScheme.onSurfaceVariant
@@ -350,7 +350,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
         },
     ) {
         SwitchRow(
-            Words.SERVE_NETWORK,
+            Words.t("network.title"),
             "Other devices on this network use this phone's engine as an OpenAI-compatible server. Changing this restarts the engine.",
             share,
         ) { on ->
@@ -501,10 +501,10 @@ private fun Appearance() {
     val context = LocalContext.current
     val theme by AppPrefs.theme(context).collectAsStateWithLifecycle()
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(Words.THEME, fontSize = 15.sp)
-        Hint(Words.themeHint(SystemLightPalette, SystemDarkPalette))
+        Text(Words.t("settings.theme"), fontSize = 15.sp)
+        Hint(Words.t("settings.theme.help", "light" to paletteName(SystemLightPalette), "dark" to paletteName(SystemDarkPalette)))
         AppPrefs.THEMES.forEach { value ->
-            val label = if (value == AppPrefs.SYSTEM_THEME) Words.THEME_SYSTEM else Words.paletteName(value)
+            val label = if (value == AppPrefs.SYSTEM_THEME) Words.t("settings.theme.system") else paletteName(value)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 44.dp)
                     .selectable(selected = theme == value, role = Role.RadioButton, onClick = { AppPrefs.setTheme(context, value) }),
@@ -667,31 +667,36 @@ internal fun ParamRow(
 }
 
 /**
- * A number (or `auto`, where the row accepts it) or free text. Saved by the check beside the field,
- * shown while the typed text differs from the saved value, by Done, or when the field is left. Not
- * on a pause: a pause saved a value still being typed ("0" on the way to "0.5"), and the field,
- * rebuilt from the saved value, took the text from under the person's fingers.
+ * A number (or `auto`, where the row accepts it) or free text, saved after a pause in the typing
+ * ([AUTOSAVE_MS], the web UI's), by Done, or when the field is left. The text is the person's while
+ * the field has the focus: a saved value comes back into it only once they leave, so a save made on
+ * the way to "0.5" never takes the text from under their fingers. The bounds are the server's to
+ * check: its refusal is what the screen says.
  */
 @Composable
 private fun NumberOrTextField(spec: ParamSpec, value: Any?, focus: FocusRequester, onSet: (Any?) -> Unit) {
-    var text by remember(spec.key, value) { mutableStateOf(paramValueText(value)) }
+    var text by remember(spec.key) { mutableStateOf(paramValueText(value)) }
+    var focused by remember(spec.key) { mutableStateOf(false) }
     var error by remember(spec.key) { mutableStateOf<String?>(null) }
-    fun commit() {
-        if (text == paramValueText(value)) return
+    // The value last sent, so a pause and the Done after it send it once.
+    var sent by remember(spec.key) { mutableStateOf(paramValueText(value)) }
+    LaunchedEffect(value) { if (!focused) { text = paramValueText(value); sent = text } }
+    // [quiet]: a pause in the typing says nothing of a value that is not one yet ("0." or "").
+    fun commit(quiet: Boolean = false) {
+        if (text == sent) return
         val v = paramValueFromText(spec, text)
         if (v == null) {
-            error = "not a ${spec.type}" + if (spec.acceptsAuto) " (or auto)" else ""
-            return
-        }
-        val n = (v as? Number)?.toDouble()
-        if (n != null && ((spec.min != null && n < spec.min) || (spec.max != null && n > spec.max))) {
-            // The limits appear only here, when a value is refused; the field otherwise shows what is usual.
-            error = if (spec.max != null) "between ${paramValueText(spec.min)} and ${paramValueText(spec.max)}"
-            else "at least ${paramValueText(spec.min)}"
+            if (!quiet) error = if (spec.acceptsAuto) Words.t("settings.notA.auto", "type" to spec.type) else Words.t("settings.notA", "type" to spec.type)
             return
         }
         error = null
+        sent = text
         onSet(v)
+    }
+    LaunchedEffect(text) {
+        if (!focused || text == sent) return@LaunchedEffect
+        delay(AUTOSAVE_MS)
+        commit(quiet = true)
     }
     // Below the field: the problem, else what the value means (= off) and what is usual.
     val hint = error ?: listOfNotNull(spec.specialLabel(value)?.let { "= $it" }, spec.typicalText()).joinToString(", ").ifEmpty { null }
@@ -702,15 +707,10 @@ private fun NumberOrTextField(spec: ParamSpec, value: Any?, focus: FocusRequeste
         suffix = spec.unit?.let { { Text(it, fontSize = 12.sp) } },
         isError = error != null,
         supportingText = hint?.let { { Text(it) } },
-        // Compose keeps the focus when the person taps beside the field or leaves the screen, so
-        // Done and the focus alone could lose a typed value: the check saves it in one tap.
-        trailingIcon = if (text != paramValueText(value)) {
-            { IconButton(onClick = { commit() }) { Icon(Icons.Filled.Check, contentDescription = "Save") } }
-        } else null,
         singleLine = spec.type != "text",
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { commit() }),
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { if (!it.isFocused) commit() },
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused; if (!it.isFocused) commit() },
     )
 }
 
@@ -750,3 +750,14 @@ private fun ChoiceExtras(spec: ParamSpec, choice: String, current: String?, onBa
         }
     }
 }
+
+/**
+ * A palette's name, under the web's key `settings.theme.<id>`; an id the dictionary lacks reads as
+ * itself, capitalised, rather than as its key.
+ */
+// words-family: settings.theme.
+internal fun paletteName(id: String): String =
+    Words.t("settings.theme.$id").takeIf { it != "settings.theme.$id" } ?: id.replaceFirstChar { it.uppercaseChar() }
+
+/** The pause in typing after which a field saves itself: the web UI's. */
+private const val AUTOSAVE_MS = 400L

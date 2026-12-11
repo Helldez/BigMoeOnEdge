@@ -224,15 +224,8 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(list.catalog[0].received, 14_230_000_000)
         XCTAssertFalse(list.catalog[1].partial)
         XCTAssertEqual(list.catalog[1].received, 0)
-        XCTAssertEqual(ByteText.resume(received: 14_230_000_000, total: 47_000_000_000), "Resume (14.2 of 47.0 GB)")
-        XCTAssertEqual(ByteText.resume(received: 0, total: 1_500_000_000), "Resume (0.0 of 1.5 GB)")
-    }
-
-    func testSizesBelowAGigabyteKeepTheirDigits() {
-        XCTAssertEqual(ByteText.gb(22_285_080_192), "22.3 GB")
-        XCTAssertEqual(ByteText.gb(7_340_032), "7 MB") // a test model read as "0.0 GB" (#359)
-        XCTAssertEqual(ByteText.gb(512_000), "512 KB")
-        XCTAssertEqual(ByteText.gb(0), "0 KB")
+        XCTAssertEqual(ByteText.resume(received: 14_230_000_000, total: 47_000_000_000), "Resume (13.3 GiB of 43.8 GiB)")
+        XCTAssertEqual(ByteText.resume(received: 0, total: 1_500_000_000), "Resume (0 B of 1.4 GiB)")
     }
 
     func testTheFirstTokenIsThisTurnsNotTheLoads() throws {

@@ -98,7 +98,7 @@ final class AdvisorTests: XCTestCase {
     func testWhatARowSays() throws {
         let r = try row("m", "ok", 12.34, 30e9, good: true, bytes: 18_000_000_000, title: "Qwen3-30B-A3B-Q4_K_M.gguf", quant: "Q4_K_M")
         XCTAssertEqual(r.name, "Qwen3 30B A3B")
-        XCTAssertEqual(r.detail, "Q4_K_M · 4.8 bits · 18.0 GB")
+        XCTAssertEqual(r.detail, "Q4_K_M · 4.8 bits · 16.8 GiB")
         XCTAssertEqual(r.speedText, "12.3 tok/s")
         XCTAssertEqual(try row("u", "ok", nil, 0).speedText, "After a first load")
         XCTAssertNil(Advisor.Row(id: "p", title: "p", quant: "", bytes: 1, check: nil).speedText)

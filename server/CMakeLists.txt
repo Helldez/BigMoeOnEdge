@@ -91,6 +91,7 @@ add_library(bmoe_server_core STATIC
     image_part.cpp
     turn_queue.cpp
     event_bus.cpp
+    metrics_records.cpp
     json_util.cpp
     model_files.cpp
     download_policy.cpp
@@ -143,6 +144,7 @@ add_library(bmoe_server STATIC
     llama_routes.cpp
     model_routes.cpp
     plan_routes.cpp
+    metrics_routes.cpp
     system_routes.cpp
     server_run.cpp
     engine_host.cpp

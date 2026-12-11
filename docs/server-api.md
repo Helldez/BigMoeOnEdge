@@ -1758,6 +1758,55 @@ name another model, the layer is left out of the config and `plan` is `null`, wi
 Returning to the plan's model brings the layer back. A load whose plan fails drops the layer, so no
 earlier plan opens in its place.
 
+## Metrics records and the engine log
+
+What the server keeps of its runs for a person to read. Every UI shows the same: the web and desktop
+UI in Settings → Metrics, the phone apps on their Metrics screen.
+
+### `GET /api/metrics/records`
+
+`{"recording": bool, "records": [{"name", "bytes", "modified", "current"}]}`, newest first.
+`modified` is unix seconds; `current` marks the record being written now. A record is one CSV per
+model loaded, written while recording is on: it starts when a model becomes ready (or when
+recording is turned on with one ready) and ends when the model stops being ready. Kept in
+`metrics/` in the data folder, named `bmoe-YYYYMMDD-HHMMSS.csv` by its start time. The shape is the
+one the phone apps wrote before the server did, read by the same parsers
+([telemetry.md](telemetry.md#server-records)): a first line
+`# bmoe_metrics v=server engine=<version> model=<file> arch=… n_ctx=… n_expert_used=… streaming=0|1
+compute_threads=… busy_threads=…`, a second line with every configuration value (`# key=value`, the
+parameter's key with `_` for `-`), the column header, one row per token with the
+[`token` event](#get-apievents)'s columns and `turn`, and a `# summary turn=… tokens=… tok/s=…
+prefill_s=… n_prompt=… n_past=… cache_hit_pct=… read_mib=… majflt_tok=… cpu_s_tok=…` line per answer
+(` cancelled=1` when it was stopped).
+
+### `POST /api/metrics/recording`
+
+`{"on": bool}` turns recording on or off and keeps the choice in the data folder
+(`metrics.json`). Off by default: a record is a write to storage per token. Answers
+`{"recording": bool}`.
+
+### `GET /api/metrics/records/<name>`
+
+The record, `text/csv`, as an attachment. The rows of the current record written so far are
+included. `404` for a name the server did not give a record: a name never reaches outside the
+records folder.
+
+### `DELETE /api/metrics/records/<name>`
+
+Deletes the record (the current one is ended first). `{"ok": true}`, or `404`.
+
+### `GET /api/log`
+
+`{"lines": [string]}`: the last lines the engine logged (`?lines=N`, default 400, at most 4000),
+oldest first, as its stderr has them (`bmoe: …`). Kept in memory for the server's life, the last
+4000, so a long-running server writes nothing for it. The same lines arrive live as
+[`log` events](#get-apievents).
+
+### `GET /api/log/text`
+
+The same lines (all that are kept) as `text/plain`, an attachment named `bmoe-engine.log`, for a
+report.
+
 ## Backend packs and updates
 
 The desktop app's side of the release ([desktop-app.md](desktop-app.md)): the signed feed, read

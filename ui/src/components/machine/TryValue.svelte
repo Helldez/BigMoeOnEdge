@@ -3,6 +3,7 @@
   // on/off, one of its choices, several of them, a number within its bounds, or text. Nothing is
   // saved here: the value goes to the plan as a question first.
   import type { ParamSpec } from '../../lib/types';
+  import { formatMib } from '../../lib/format';
   import { t } from '../../lib/text';
 
   let { spec, value = $bindable() }: { spec: ParamSpec; value: string } = $props();
@@ -20,7 +21,7 @@
     const next = on ? [...ticked, v] : ticked.filter((x) => x !== v);
     value = next.length ? next.join(',') : (spec.empty_value ?? '');
   }
-  const gib = $derived(spec.unit === 'MiB' && Number(value) >= 1024 ? `${(Number(value) / 1024).toFixed(1)} GiB` : '');
+  const gib = $derived(spec.unit === 'MiB' && Number(value) >= 1024 ? formatMib(Number(value)) : '');
 </script>
 
 <div class="try">

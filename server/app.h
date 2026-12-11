@@ -13,6 +13,7 @@
 #include "event_bus.h"
 #include "http_fetch.h"
 #include "mcp.h"
+#include "metrics_records.h"
 #include "model_discover.h"
 #include "model_inspect.h"
 #include "model_library.h"
@@ -64,6 +65,9 @@ struct App {
     // made, for a person to set a plan beside (GET /api/runs).
     DevicePictures pictures;
     RunLog runs;
+    // The per-token metrics records (GET /api/metrics/records). Declared after the bus it listens to,
+    // so it stops listening before the bus goes.
+    std::unique_ptr<MetricsRecords> records;
 
     // The plan a change is tried against (POST /api/plan/try): the one the loaded model runs, else the
     // last one measured, as long as it is for the model the settings name. Not ok when there is none.

@@ -71,7 +71,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-import io.bigmoeonedge.app.chat.Words
+import io.bigmoeonedge.app.data.formatBytes
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.engine.planModelName
 import java.util.Locale
 
@@ -118,8 +119,8 @@ fun PlanScreen(
         if (params == null || cfg == null) null
         else DecisionEditor(
             params, cfg,
-            set = { k, v -> scope.launch { Engine.setConfig(mapOf(k to v)).onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_SAVED) } } },
-            reset = { k -> scope.launch { Engine.setConfig(emptyMap(), listOf(k)).onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_RESET) } } },
+            set = { k, v -> scope.launch { ConfigSaves.save(mapOf(k to v)).onFailure { snackbar.showSnackbar(failed(Words.t("settings.saveFailed"), it)) } } },
+            reset = { k -> scope.launch { ConfigSaves.save(emptyMap(), listOf(k)).onFailure { snackbar.showSnackbar(failed(Words.t("settings.saveFailed"), it)) } } },
         )
     }
     val busy = engine.measuring
@@ -137,7 +138,8 @@ fun PlanScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("Machine") },
+                title = { Text(Words.t("nav.plan")) },
+                actions = { SavingNote(Modifier.padding(end = 16.dp)) },
                 navigationIcon = { Box(Modifier.padding(start = 16.dp)) { BrandMark(wordmark = false) } },
                 colors = shellTopBarColors(),
             )
@@ -206,7 +208,7 @@ fun PlanScreen(
                             // Applying is using: the server loads the plan's model when it needs to.
                             Engine.applyPlan(load = true).onSuccess { c ->
                                 applied = appliedChanges(before, c.values, engine.params.orEmpty())
-                            }.onFailure { snackbar.showSnackbar(it.message ?: Words.NOT_APPLIED) }
+                            }.onFailure { snackbar.showSnackbar(failed(Words.t("plan.applyFailed"), it)) }
                             applying = false
                         }
                     },
@@ -220,7 +222,7 @@ fun PlanScreen(
                     editor = editor,
                     target = target,
                     onLanded = onLanded,
-                    onCopied = { scope.launch { snackbar.showSnackbar("Copied: the command and the planner's account") } },
+                    onCopied = { scope.launch { snackbar.showSnackbar(Words.t("plan.diagnostic.copied")) } },
                 )
             }
             // With nothing loaded and no plan to show, the decisions the configuration carries from the
@@ -278,6 +280,7 @@ private fun PlanBody(
     onLanded: () -> Unit,
     onCopied: () -> Unit,
 ) {
+    val clipboard = LocalClipboardManager.current
     if (p.warning.isNotEmpty()) Text(p.warning, fontSize = 13.sp, color = MaterialTheme.colorScheme.tertiary)
     val f = planFigures(p)
     // The verdict in a sentence, then the way to act on it; the speed is the mat's last part.
@@ -296,10 +299,10 @@ private fun PlanBody(
                 Text(if (measuring) "Measuring..." else "Measure again")
             }
             Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(if (applying) Words.APPLYING else Words.APPLY_PLAN)
+                Text(if (applying) Words.t("plan.applying") else Words.t("plan.apply"))
             }
         }
-        Text(Words.APPLY_HELP, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Words.t("plan.apply.help"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         applied?.let { changes ->
             if (changes.isEmpty()) {
                 Text("Plan applied: every setting already had the plan's value.", fontSize = 13.sp, color = okColor())
@@ -330,8 +333,8 @@ private fun PlanBody(
         Text("Decided, but not a setting this app can hold: ${p.notApplicable.joinToString("; ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
     }
 
-    Text(Words.CHOICES, style = MaterialTheme.typography.titleMedium)
-    Hint(Words.CHOICES_HINT)
+    Text(Words.t("machine.tab.choices"), style = MaterialTheme.typography.titleMedium)
+    Hint(Words.t("machine.choices.hint"))
     val groups = remember(p.decisions, editor) {
         editor?.let { e -> machineGroups(p.decisions, e.params, e.cfg.userKeys) }.orEmpty()
     }
@@ -340,19 +343,24 @@ private fun PlanBody(
     val walked = remember(groups) { groups.flatMap { g -> g.decisions.map { it.knob } }.toSet() }
     Decisions(p.decisions.filter { it.knob !in walked }, onOpenSetting, editor)
 
-    if (p.args.isNotEmpty()) Folded("Command") {
+    Folded(Words.t("machine.tab.runs")) { RecentRuns() }
+
+    // The one place a run is copied as a command, on every UI: folded, with the diagnostic beside it.
+    Text(Words.t("machine.dev"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (p.args.isNotEmpty()) Folded(Words.t("plan.section.command")) {
         SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = MonoFont, fontSize = 11.sp) }
+        OutlinedButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString("bmoe-cli " + p.args.joinToString(" "))); onCopied() }) { Text(Words.t("action.copy")) }
     }
     // The planner's whole account is not shown (every line of it has a worded twin above); it goes on
     // the clipboard with the command, for a bug report.
-    val clipboard = LocalClipboardManager.current
     val uri = LocalUriHandler.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(diagnosticText(p.args, p.explain))); onCopied() }, modifier = Modifier.weight(1f)) {
-            Text("Copy diagnostic")
+            Text(Words.t("plan.diagnostic"))
         }
-        TextButton(shape = Corner, onClick = { runCatching { uri.openUri(PLANNING_DOC) } }, modifier = Modifier.weight(1f)) { Text("How the planner decides") }
+        TextButton(shape = Corner, onClick = { runCatching { uri.openUri(PLANNING_DOC) } }, modifier = Modifier.weight(1f)) { Text(Words.t("plan.howItDecides")) }
     }
+    Text(Words.t("plan.diagnostic.help"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 private const val PLANNING_DOC = "https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/hardware-planning.md"
@@ -406,7 +414,7 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
         MatPart(
             Role.STORAGE, p.host?.storagePicture, "Storage",
             figure = f.storageGbs?.let { String.format(Locale.US, "%.1f", it) }, unit = "GB/s",
-            sub = if (p.modelFileBytes > 0) "Holds the model, ${bytesLabel(p.modelFileBytes)}" else "Holds the model",
+            sub = if (p.modelFileBytes > 0) "Holds the model, ${formatBytes(p.modelFileBytes)}" else "Holds the model",
             out = Role.STORAGE,
         )
         MatConnector(
@@ -417,10 +425,10 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
         val host = p.pools.firstOrNull { it.name == "host" } ?: p.pools.firstOrNull()
         val used = p.devices.filter { it.status == "used" }
         var memoryOpen by remember { mutableStateOf(false) }
-        val held = f.heldBytes?.let { bytesLabel(it) }
+        val held = f.heldBytes?.let { formatBytes(it) }
         MatPart(
             Role.MEMORY, p.host?.memoryPicture,
-            host?.let { if (it.capBytes > 0) "Memory, ${bytesLabel(it.capBytes)}" else it.label } ?: "Memory",
+            host?.let { if (it.capBytes > 0) "Memory, ${formatBytes(it.capBytes)}" else it.label } ?: "Memory",
             figure = held?.substringBefore(' '), unit = held?.let { "${it.substringAfter(' ')} held" }.orEmpty(),
             sub = host?.takeIf { it.estimated }?.let { "An even share of the devices' sum" }.orEmpty(),
             open = if (p.pools.isNotEmpty()) memoryOpen else null,
@@ -443,7 +451,7 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth()) {
                             Text(pool.label + if (pool.estimated) " (an even share of the devices' sum)" else "", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            if (pool.capBytes > 0) Text("of " + bytesLabel(pool.capBytes), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (pool.capBytes > 0) Text("of " + formatBytes(pool.capBytes), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         MemoryBar(pool)
                         MemoryRows(pool)
@@ -727,18 +735,18 @@ private fun MemoryRows(pool: PlanPool) {
                 Text(r.label, fontSize = 13.sp)
                 if (r.locked) StatusBadge("locked", MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                Text(bytesLabel(r.bytes), fontFamily = MonoFont, fontSize = 13.sp)
+                Text(formatBytes(r.bytes), fontFamily = MonoFont, fontSize = 13.sp)
             }
         }
         if (free > 0) {
             if (held.isNotEmpty()) HorizontalDivider(color = tokens.line)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Free", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Text(bytesLabel(free), fontFamily = MonoFont, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatBytes(free), fontFamily = MonoFont, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         pool.rows.filter { it.inTurn }.forEach {
-            Text("${it.label}: ${bytesLabel(it.bytes)} borrowed from the expert cache while a prompt runs, given back after.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${it.label}: ${formatBytes(it.bytes)} borrowed from the expert cache while a prompt runs, given back after.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -762,12 +770,12 @@ private fun WhyThisPlan(p: PlanResult) {
     val host = p.host
     val regime = p.decisions.firstOrNull { it.knob == "regime" }
     Tile {
-        GroupTitle(Words.WHY_PLAN, null)
+        GroupTitle(Words.t("machine.why"), null)
         if (host != null && host.memoryTotal > 0) {
-            WhyStep(Words.STORY_MEMORY, "${bytesLabel(host.holdable)} of ${bytesLabel(host.memoryTotal)}", host.text)
+            WhyStep(Words.t("machine.story.memory"), "${formatBytes(host.holdable)} of ${formatBytes(host.memoryTotal)}", host.text)
         }
-        if (p.modelFileBytes > 0) WhyStep(Words.STORY_MODEL, bytesLabel(p.modelFileBytes), p.modelSizeText)
-        WhyStep(Words.STORY_SO, p.sentence.ifEmpty { p.regime }, regime?.brief.orEmpty(), last = true)
+        if (p.modelFileBytes > 0) WhyStep(Words.t("machine.story.model"), formatBytes(p.modelFileBytes), p.modelSizeText)
+        WhyStep(Words.t("machine.story.so"), p.sentence.ifEmpty { p.regime }, regime?.brief.orEmpty(), last = true)
     }
 }
 
@@ -824,6 +832,8 @@ private fun Chevron(open: Boolean) {
 private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor: DecisionEditor?, landing: Boolean = false) {
     var open by remember(landing) { mutableStateOf(landing) }
     var why by remember { mutableStateOf(false) }
+    // What Keep this or Back to automatic did, said under the row until it is closed.
+    var said by remember(d.knob) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
@@ -844,14 +854,12 @@ private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor
                     }
                     if (why) Text(d.reason, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                // The row Settings draws for this knob, here: a choice changed where it is read. A knob
-                // the table has no editable row for still links to Settings.
+                // A choice is changed where it is read: a value tried against the plan first, then kept.
+                // A knob the table has no editable row for still links to Settings.
                 val spec = editor?.params?.firstOrNull { it.key == d.knob && it.type != "path" && !it.groupReadOnly }
                 if (spec != null && d.group != "notes") {
-                    ParamRow(
-                        spec, editor.cfg, d, readOnly = false, landing = false,
-                        onSet = { editor.set(spec.key, it) }, onReset = { editor.reset(spec.key) },
-                    )
+                    TryDecision(spec, d, yours = spec.key in editor.cfg.userKeys) { said = it }
+                    if (said.isNotEmpty()) Text(said, fontSize = 12.sp, color = okColor())
                 } else if (d.label.isNotEmpty() && d.group != "notes") {
                     Text("${d.label} in Settings", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onOpenSetting(d.knob) })
                 }
@@ -900,7 +908,7 @@ private fun MachineWalk(
     }
 
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).semantics { contentDescription = Words.PATH },
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).semantics { contentDescription = Words.t("machine.path") },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         groups.forEachIndexed { i, s ->
@@ -919,7 +927,7 @@ private fun MachineWalk(
                     PartPlate(partPicture(p, s.part), 32.dp)
                     Text("${i + 1}", style = FigureStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(s.label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-                    if (s.yours > 0) Text(Words.stepYours(s.yours), fontSize = 11.sp, color = tokens.accent, maxLines = 1)
+                    if (s.yours > 0) Text(Words.t("machine.step.yours", "n" to s.yours), fontSize = 11.sp, color = tokens.accent, maxLines = 1)
                 }
             }
         }
@@ -928,26 +936,26 @@ private fun MachineWalk(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PartPlate(partPicture(p, g.part), 56.dp)
             Column(Modifier.weight(1f)) {
-                Text(Words.stepOf(step + 1, groups.size), style = FigureStyle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(Words.t("machine.step.of", "n" to step + 1, "total" to groups.size), style = FigureStyle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(g.label, style = MaterialTheme.typography.titleMedium)
                 if (g.help.isNotEmpty()) Text(g.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (g.decisions.isNotEmpty()) {
-            GroupTitle(Words.STEP_DECIDED, null)
+            GroupTitle(Words.t("machine.step.decided"), null)
             g.decisions.forEachIndexed { i, d ->
                 if (i > 0) HorizontalDivider(color = tokens.line)
                 key(d.knob) { DecisionRow(d, onOpenSetting, ed, landing = d.knob == landedOn) }
             }
         }
         if (g.rows.isNotEmpty()) {
-            GroupTitle(Words.STEP_SETTINGS, null)
+            GroupTitle(Words.t("machine.step.settings"), null)
             g.rows.forEach { field(it, false) }
         }
         if (g.more.isNotEmpty()) {
             var open by remember(g.group, landedOn) { mutableStateOf(g.more.any { it.key == landedOn }) }
             Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { GroupTitle(Words.stepMore(g.more.size), null) }
+                Box(Modifier.weight(1f)) { GroupTitle(Words.t("machine.step.more", "n" to g.more.size), null) }
                 Chevron(open)
             }
             if (open) g.more.forEach { field(it, true) }
@@ -955,14 +963,14 @@ private fun MachineWalk(
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step > 0) {
                 OutlinedButton(shape = Corner, onClick = { at = step - 1 }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(Words.stepBack(groups[step - 1].label), maxLines = 2, textAlign = TextAlign.Center)
+                    Text(Words.t("machine.step.back", "label" to groups[step - 1].label), maxLines = 2, textAlign = TextAlign.Center)
                 }
             } else {
                 Spacer(Modifier.weight(1f))
             }
             if (step < groups.size - 1) {
                 Button(shape = Corner, colors = primaryButtonColors(), onClick = { at = step + 1 }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(Words.stepNext(groups[step + 1].label), maxLines = 2, textAlign = TextAlign.Center)
+                    Text(Words.t("machine.step.next", "label" to groups[step + 1].label), maxLines = 2, textAlign = TextAlign.Center)
                 }
             } else {
                 Spacer(Modifier.weight(1f))
@@ -973,7 +981,7 @@ private fun MachineWalk(
 
 /** A part's picture on a small plate, or a gear for a step about no one part (diagnostics). */
 @Composable
-private fun PartPlate(picture: PlanPicture?, size: Dp) {
+internal fun PartPlate(picture: PlanPicture?, size: Dp) {
     if (picture != null && DevicePictures[picture.name] != null) {
         Plate(picture, size, size)
     } else {
@@ -1083,14 +1091,6 @@ private fun deviceColour(d: PlanDevice): Color = when (d.status) {
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-/** Binary units, as the web UI shows them, so a figure reads the same on both. */
-private fun bytesLabel(bytes: Long): String {
-    val units = listOf("B", "KiB", "MiB", "GiB", "TiB")
-    var v = bytes.toDouble()
-    var u = 0
-    while (v >= 1024 && u < units.size - 1) {
-        v /= 1024
-        u++
-    }
-    return String.format(Locale.US, if (u == 0 || v >= 100) "%.0f %s" else "%.1f %s", v, units[u])
-}
+
+/** What a failed call says: the dictionary's sentence, then the server's own message when it sent one. */
+internal fun failed(what: String, e: Throwable): String = listOfNotNull(what, e.message?.takeIf { it.isNotBlank() }).joinToString(" ")

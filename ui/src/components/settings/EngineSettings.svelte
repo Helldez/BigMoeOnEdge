@@ -1,9 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { copier, type CopyState } from '../../lib/clipboard';
   import ConfigField from './ConfigField.svelte';
   import { api, isStopped, errorText } from '../../lib/api';
-  import { commandLine } from '../../lib/format';
   import { advancedCards, onMachine, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
   import { href } from '../../lib/route';
   import { router } from '../../stores/router.svelte';
@@ -15,7 +13,6 @@
   let params = $derived(server.params ?? []);
   let userKeys = $derived(new Set(config?.user_keys ?? []));
   let resettable = $derived(resettableKeys(config?.user_keys ?? [], config?.launch_keys ?? [], params));
-  let command = $derived(config ? commandLine(config.args) : '');
 
   // What the person set is one card of its own, form or not, so it is all in view and resettable;
   // the group cards hold the rest of the form.
@@ -55,11 +52,8 @@
     });
   });
 
-  let copied = $state<CopyState>('idle');
   let reloadError = $state('');
   let confirmReset = $state(false);
-
-  const copy = copier((_, state) => (copied = state));
 
   async function reload() {
     reloadError = '';
@@ -91,17 +85,7 @@
       <button type="button" onclick={() => (confirmReset = true)}>{t('settings.reset.all')}</button>
     {/if}
   {/if}
-  <button type="button" onclick={() => copy(command)} disabled={!config}>{t('settings.copyCommand')}</button>
 </div>
-
-{#if copied === 'ok'}
-  <p class="banner ok" role="status">{t('settings.copied')}</p>
-{:else if copied === 'failed'}
-  <div class="banner warn">
-    <span>{t('settings.copyByHand')}</span>
-    <pre class="cmd">{command}</pre>
-  </div>
-{/if}
 
 {#if server.paramsError}
   <p class="banner error" role="alert">{t('settings.schemaFailed')} {server.paramsError}</p>
@@ -277,13 +261,6 @@
   .advanced > summary::after {
     order: 1;
     align-self: center;
-  }
-  .cmd {
-    width: 100%;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    user-select: all;
-    margin: 0;
   }
   .skel {
     display: flex;

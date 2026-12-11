@@ -204,7 +204,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         )
         val notif: Notification = Notification.Builder(applicationContext, CHANNEL)
             .setContentTitle(title)
-            .setContentText(if (total > 0) "$name, ${gbLabel(done)} of ${gbLabel(total)}" else name)
+            .setContentText(if (total > 0) "$name, ${formatBytes(done)} of ${formatBytes(total)}" else name)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .setProgress(100, (frac * 100).toInt().coerceIn(0, 100), frac < 0f)

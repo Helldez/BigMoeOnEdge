@@ -6,8 +6,8 @@
   // list of whatever the plan holds. The plan itself lives in the server store, which reads it
   // again when a session opens and when a turn ends, so this page only draws it.
   import { onMount } from 'svelte';
-  import { copier, type CopyState } from '../lib/clipboard';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
+  import PlanCommand from '../components/plan/PlanCommand.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
   import MachineStory from '../components/machine/MachineStory.svelte';
   import MemoryBand from '../components/machine/MemoryBand.svelte';
@@ -15,8 +15,7 @@
   import DecisionWizard from '../components/machine/DecisionWizard.svelte';
   import RecentRuns from '../components/machine/RecentRuns.svelte';
   import { api, isStopped, errorText } from '../lib/api';
-  import { commandLine } from '../lib/format';
-  import { appliedChanges, diagnosticText, planDecisions, type AppliedChange } from '../lib/plan';
+  import { appliedChanges, planDecisions, type AppliedChange } from '../lib/plan';
   import { href, settingHref } from '../lib/route';
   import { server } from '../stores/server.svelte';
   import { router } from '../stores/router.svelte';
@@ -85,12 +84,6 @@
   const carried = $derived(planDecisions(server.config?.plan));
   const showCarried = $derived(!server.ready && carried.length > 0 && (!plan || !plan.available || plan.none || !!plan.error));
 
-  // The planner's whole account stays in the API for a bug report; it is copied, not shown.
-  let diag = $state<CopyState>('idle');
-  const copy = copier((_, state) => (diag = state));
-  function copyDiagnostic() {
-    if (avail) void copy(diagnosticText(avail.args ?? [], avail.explain ?? ''));
-  }
   // The plan in detail, one view at a time: the choices to change, the runs it made, its reasons.
   // Why the plan is what it is reads under the board, never behind a tab: the tabs are what a
   // person does next with it.
@@ -107,7 +100,6 @@
     tab = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
     document.getElementById(`mtab-${tab}`)?.focus();
   }
-  const PLANNING_DOC = 'https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/hardware-planning.md';
   import { t, tp } from '../lib/text';
 </script>
 
@@ -245,28 +237,7 @@
       <RecentRuns />
     </div>
 
-    <details class="dev">
-      <summary>{t('machine.dev')}</summary>
-      {#if avail.not_applicable?.length}
-        <p class="warn-text">{t('plan.notApplicable')} {avail.not_applicable.join(', ')}</p>
-      {/if}
-      {#if avail.args?.length}
-        <h3>{t('plan.section.command')}</h3>
-        <pre>{commandLine(avail.args)}</pre>
-      {/if}
-      <div class="apply diag">
-        <button type="button" onclick={copyDiagnostic}>{t('plan.diagnostic')}</button>
-        <span class="muted">{t('plan.diagnostic.help')}</span>
-        {#if diag === 'ok'}<span class="ok-text" role="status">{t('plan.diagnostic.copied')}</span>{/if}
-        <a class="doc" href={PLANNING_DOC} target="_blank" rel="noopener noreferrer">{t('plan.howItDecides')}</a>
-      </div>
-      {#if diag === 'failed'}
-        <div class="banner warn">
-          <span>{t('plan.clipboard')}</span>
-          <pre class="cmd">{diagnosticText(avail.args ?? [], avail.explain ?? '')}</pre>
-        </div>
-      {/if}
-    </details>
+    <PlanCommand plan={avail} />
   {/if}
 {/if}
 
@@ -386,13 +357,6 @@
     margin: var(--s3) 0 0;
     font-size: var(--fs-md);
   }
-  .dev {
-    margin-top: var(--s6);
-  }
-  .dev summary {
-    cursor: pointer;
-    color: var(--muted);
-  }
   .skel {
     display: flex;
     flex-direction: column;
@@ -417,34 +381,11 @@
     max-width: 34ch;
     text-wrap: balance;
   }
-  .doc {
-    font-size: var(--fs-md);
-  }
-  .diag {
-    margin-top: 0.75rem;
-  }
-  .cmd {
-    width: 100%;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    user-select: all;
-    margin: 0;
-    max-height: 16rem;
-    overflow: auto;
-  }
   .apply {
     display: flex;
     align-items: center;
     gap: 0.75rem;
     flex-wrap: wrap;
-  }
-  .warn-text {
-    color: var(--warn);
-    margin: 0;
-  }
-  .ok-text {
-    color: var(--ok);
-    margin: 0;
   }
   @media (max-width: 640px) {
     .actions {

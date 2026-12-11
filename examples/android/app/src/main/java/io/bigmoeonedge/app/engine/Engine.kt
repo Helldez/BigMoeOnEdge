@@ -14,7 +14,6 @@ import io.bigmoeonedge.app.data.HfModels
 import io.bigmoeonedge.app.data.HfSearch
 import io.bigmoeonedge.app.data.hfSearchBody
 import io.bigmoeonedge.app.data.hfRequestBody
-import io.bigmoeonedge.app.data.MetricsRecorder
 import io.bigmoeonedge.app.data.ModelCheck
 import io.bigmoeonedge.app.data.Telemetry
 import io.bigmoeonedge.app.data.applyDone
@@ -537,7 +536,6 @@ object Engine {
     private val api: Api get() = client ?: throw ConnectException("the engine is not listening yet")
     @Volatile private var connector: Job? = null
     @Volatile private var idleUnload: Job? = null
-    @Volatile private var recorder: MetricsRecorder? = null
     @Volatile private var appContext: Context? = null
 
     // Each start of the server is a launch with its own number; what a process reports about itself
@@ -565,12 +563,11 @@ object Engine {
         ContextCompat.startForegroundService(app, Intent(app, EngineService::class.java).setAction(EngineService.ACTION_START))
     }
 
-    /** What follows the server from this process: the event stream and the recorder. */
+    /** What follows the server from this process: the event stream. */
     @Synchronized
     private fun attach(ctx: Context): Context {
         val app = ctx.applicationContext
         appContext = app
-        if (recorder == null) recorder = MetricsRecorder(app)
         if (connector == null) connector = scope.launch { connectForever() }
         return app
     }
@@ -620,7 +617,6 @@ object Engine {
         serving = false
         currentLaunch = launches.incrementAndGet()
         client = null
-        recorder?.close()
         _state.update { it.copy(serverUp = false, serverError = "The engine was stopped.", info = null, port = null) }
     }
 
@@ -633,7 +629,6 @@ object Engine {
     @Synchronized
     internal fun serverExited(launch: Long, code: Int, stderrTail: String): Boolean {
         if (launch != currentLaunch) return false // a server already stopped or replaced
-        recorder?.close()
         val why = if (code == 0) "The engine stopped." else "The engine process ended (exit $code)."
         val tail = stderrTail.trim().takeLast(1500)
         val now = SystemClock.elapsedRealtime()
@@ -771,13 +766,11 @@ object Engine {
                     )
                 }
                 if (info.ready && (before?.model?.path != info.model?.path || before?.model?.loadS != info.model?.loadS)) {
-                    // A new session: a fresh metrics file for it, and the models list may have changed.
-                    recorder?.sessionOpened(info, _state.value.config)
+                    // A new session: the models list may have changed.
                     scope.launch { refreshModels() }
                     // A new session runs a plan of its own (an auto load's, or the settings as they were).
                     refreshPlan()
                 }
-                if (info.state == "empty" || info.state == "error") recorder?.close()
                 if (info.generating) {
                     cancelIdleUnload()
                 } else if (info.ready) {
@@ -793,14 +786,12 @@ object Engine {
                     t.busyThreads = m.busyThreads
                 }
                 if (t.step <= 1) t.avgTokensPerSecond = -1.0
-                recorder?.token(o)
                 // The server reads the CPU's sensors where the platform has them (`cpu_temp_c`).
                 val temp = o.optDouble("cpu_temp_c", Double.NaN).takeIf { it > 0 }
                 _state.update { it.copy(live = t, cpuTempC = temp ?: it.cpuTempC) }
             }
             "done" -> {
                 val t = _state.value.live.copy().applyDone(o)
-                recorder?.done(o)
                 _state.update { it.copy(live = t, lastDone = o, turnsDone = it.turnsDone + 1) }
                 Chat.onTurnDone(o, _state.value.info?.model?.nCtx ?: 0, choosing = Decisions.state.value?.running == true)
                 // A finished turn is a new measurement beside the plan the model runs with.

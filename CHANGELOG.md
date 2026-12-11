@@ -6,6 +6,23 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **The server keeps the per-token metrics records, and every UI reads them** (#880). One CSV per
+  model loaded, written by the server from its own events while Record is on (off by default), in
+  the shape the phone apps wrote themselves until now: `GET /api/metrics/records`, `POST
+  /api/metrics/recording`, and each record read or deleted by name. The web and desktop UI gets the
+  Records the phones had (list, one chart per column, two columns of one record, one column of two
+  records, a glossary, download), and the iOS app the views only Android had. The phone apps no
+  longer write a CSV of their own.
+- **The engine log on every UI** (#880): `GET /api/log` (and `/api/log/text` for a report) gives the
+  engine's last 4000 lines, kept in memory. The web shows them with Copy and Download, iOS gets the
+  Share `docs/screens.md` promised, and Android shows them beside the log files it keeps.
+- **One dictionary for the three UIs** (#880). The phone apps' words are written from the web UI's
+  (`ui/src/lib/text/en.ts`, with the phones' own in `phone.ts`) by `scripts/words.py`, which CI runs
+  with `--check`. Android's `Words.kt` and iOS's `ScreenWords.swift`, kept by hand, are gone, and
+  with them the drift: "Engine not reachable" against "The engine is not running.", "Reasoning"
+  against "Thinking", three wordings of the reload notice.
+
 ### Fixed
 - **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
   session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
@@ -21,6 +38,15 @@ Semantic Versioning.
   other choice, where a fixed eight-token buffer refused it.
 
 ### Changed
+- **The phone apps and the web/desktop UI behave the same where the platform allows** (#880). Sizes
+  are written in binary units everywhere (one file no longer reads 16.1 GiB on the desktop and
+  17.3 GB on a phone), and a token's time split adds to exactly 100 on every UI, both checked against
+  one set of cases (`ui/src/lib/parity.json`). An answer keeps the reader where they scrolled, with
+  Jump to latest, on all three (iOS always scrolled to the bottom). The phones get the conversation
+  search, Thinking per message, Settings that save on a typing pause with a "Saving…" note and the
+  server's own refusal, the web's setup steps, the CPU temperature where iOS dropped it, and on
+  Machine a value tried before it is kept, with what it changes and the recent runs. The command a
+  person copies sits in one place on every UI, folded on Machine.
 - **The code is split by concern, and what was written several times is written once** (#883).
   The largest files are now groups of files named for what they hold: the planner (one file per
   rule family, `planner.cpp` keeps the order they run in), the session (its load, bind, trial and

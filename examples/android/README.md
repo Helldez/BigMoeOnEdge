@@ -116,12 +116,14 @@ Load. With nothing on the phone the screen is three steps (find, check it fits, 
 load).
 
 **First run.** When the first listing of a launch finds no model on the phone and none coming, the
-app opens on **Get started** instead of an empty Chat (the web UI's first run): the phone's memory and
-processor threads, then three steps whose number follows the model's state. **Pick a model**: every
+app opens on **Get started** instead of an empty Chat (the web UI's first run, its steps and words).
+**This machine**: the phone as the planner found it, what a model may hold in memory and its parts
+with their pictures, every figure the plan's (`GET /api/plan`), then Choose a model or I already have
+one. **A model**: every
 catalog model, the smallest first, the one picked checked by the server before its download
 (`POST /api/models/inspect`: one plain sentence, in the server's colour), and Download (or Resume). **Download**: progress, the time left over a 20 s window ("about
 12 min left · 8.4 MB/s"), and Pause; a paused download stays on this step, with Resume and Pick
-another model. **Start**: the model loads by itself when the download ends, and
+another model; the model then loads by itself, and
 the conversation opens once the engine reports it ready, with three questions to try. Under it: pick
 a gguf already on the phone, Models, or Skip for now.
 
@@ -214,9 +216,17 @@ when an answer ends, whichever screen is open, so the figures are there when you
 **Choices**: a walk through the phone's parts, one step per group of settings the plan decides
 (where it runs, streaming, the cache, memory, speculative decoding...), each with its part's
 picture, Back and Next. A step lists what the plan chose, then the group's other settings; a row
-opens to the fact behind it. Settings keeps what the answer is (length, thinking, context,
-sampling) and a card that opens Machine. Copy diagnostic puts the
-command and the planner's whole account on the clipboard for a bug report. The screen shows which
+opens to the fact behind it and to **Change**, as on the web: a value to try, which the planner
+prices on the facts it measured (`POST /api/plan/try`: what it would be, the speed against the plan,
+the memory, the answers' quality, what else it moves), then Keep this, Back to automatic or Cancel;
+nothing is kept until Keep this. **Last runs** (`GET /api/runs`) lists the runs this server made,
+the speed each was expected at against the one it wrote at. Settings keeps what the answer is
+(length, thinking, context, sampling) and a card that opens Machine. At the foot, for developers,
+the folded **Command** with Copy, and Copy diagnostic, which puts the command and the planner's
+whole account on the clipboard for a bug report: the one place a run is copied as a command, on
+every UI. A field saves itself after a 400 ms pause in the typing (or on Done, or when left), with
+"Saving…" in the top bar while it goes, here and in Settings; the server checks the value, and its
+refusal is the message shown. The screen shows which
 stage of the measurement is running; a value you set yourself in Settings is never overridden.
 With nothing loaded and no plan measured, it shows the decisions the settings carry from the last
 applied plan. A model is unloaded after ten
@@ -243,7 +253,7 @@ The app starts its server with `--chat-only`: the conversations are held by the 
 the background and the same conversations are there for any client of the phone's server, but they
 are plain chat, with no tools, no workspaces and no tasks. The agent is the desktop's: a small model
 on a phone is not one. The drawer lists the conversations, newest first, with a mark on one that is
-being answered; a row's menu renames or deletes it.
+being answered, under a search that filters them by title; a row's menu renames or deletes it.
 
 - **No strip over the chat.** The top bar holds the drawer, the open conversation's title ("New
   chat" before it has one), the system prompt and New chat. While the conversation is being
@@ -270,7 +280,10 @@ being answered; a row's menu renames or deletes it.
 - **The composer.** The prompt, across the whole sheet, and under it the + and Send, or Stop while
   an answer is written, as on the web and iOS; the + holds **Image** and **Take a photo**, when the loaded model reads images (a projector file beside
   it; otherwise the two say so, disabled), at most 8 in a message, shown as thumbnails above the
-  prompt until sent and on the message after, and **Choose from options** (below). With no model loaded the status line says so, and the
+  prompt until sent and on the message after, **Thinking** for this message when the loaded model can
+  think (its state said beside + when it differs from the setting; sent as the message's `think`), and
+  **Choose from options** (below). Scrolled up while an answer streams, the transcript stays where it
+  is and **Jump to latest** appears; tapping it follows the answer again. With no model loaded the status line says so, and the
   engine's line above the navigation bar leads to Models.
 
 The conversations earlier versions kept on the phone are handed to the server once, on the first
@@ -376,17 +389,23 @@ tab says why. The app names no device: the list and its words are the server's. 
 
 ## Metrics
 
-The Metrics screen, opened from Settings, has the **Record** switch (off by default: one per-token
-CSV file per model loaded while it is on), a **Share** for the engine's log (every line the server
-wrote during this start and the one before, kept whether or not Record is on: what a report of a
-model that never loaded can carry) and shows the live card for the current or last generation (the rate; while it writes, the share of
+The Metrics screen, opened from Settings, has the **Record each run** switch, the server's
+(`POST /api/metrics/recording`, off by default, remembered by the server): while it is on the server
+writes one per-token CSV per model loaded, the same file every UI lists (`GET /api/metrics/records`).
+Opening, sharing or comparing a record first copies it from the server into the app's cache
+(`GET /api/metrics/records/<name>`), from where the share sheet takes it; Delete asks the server.
+The **Engine log** shows the server's recent lines (`GET /api/log`), and its Share sends the app's
+own copy, every line the server wrote during this start and the one before, kept in files because
+the server is a child process that may go down with the phone. The screen shows the live card for the current or last generation (the rate; while it writes, the share of
 each token's time spent waiting for the disk and what it finds in memory; for the last answer, each
 token's time split into computing, waiting for the disk, managing the cache and what nothing claims,
-as whole shares that add up to 100%), then the CSV files: view one, share one, correlate its
+as whole shares that add up to 100%, and the processor's temperature where the phone reports it),
+then the records: view one, share one, correlate its
 columns, or compare two on one axis. The chat shows the writing speed under an answer while it streams. The flash term and the threads
 the CPU figures divide by are the server's (`flash_wait_ms`, `compute_threads`, `busy_threads`),
 never read from the settings. The fields are documented in `../../docs/telemetry.md` and in the
-screen's glossary, whose settings half is the engine's parameter table: each setting a file was
+screen's glossary, whose columns half is the shared dictionary's (`metrics.column.*` in
+`ui/src/lib/text/en.ts`) and whose settings half is the engine's parameter table: each setting a file was
 recorded with is shown under the table's label, typed and with its unit, and a run's identity names
 every setting that changes the reply and is off its default.
 

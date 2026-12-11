@@ -40,7 +40,7 @@ import io.bigmoeonedge.app.data.ModelDownloader
 import io.bigmoeonedge.app.data.ModelManager
 import io.bigmoeonedge.app.data.RowState
 import io.bigmoeonedge.app.data.SafImport
-import io.bigmoeonedge.app.data.gbLabel
+import io.bigmoeonedge.app.data.formatBytes
 import io.bigmoeonedge.app.data.libraryRows
 import io.bigmoeonedge.app.data.resumeLabel
 import io.bigmoeonedge.app.engine.Advisor
@@ -348,7 +348,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isLoaded) Text("This model is loaded. Unload it first.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                    t.files.forEach { f -> Text("${f.name}, ${gbLabel(f.length())}", fontSize = 12.sp) }
+                    t.files.forEach { f -> Text("${f.name}, ${formatBytes(f.length())}", fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -447,7 +447,7 @@ private fun ModelRow(
         Text(
             listOfNotNull(
                 e?.quant?.ifEmpty { null },
-                gbLabel(size),
+                formatBytes(size),
                 m?.arch?.ifEmpty { null },
                 // How it runs is the header's to say: nothing while shards are missing or it is unread.
                 m?.takeIf { it.complete && it.arch.isNotEmpty() }?.let { if (it.streamable) "streams" else "not a MoE this build streams" },
@@ -538,7 +538,7 @@ private fun CompanionRow(m: LocalModel, onDelete: (() -> Unit)?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Hint(listOfNotNull(FileRole.label(m.role), gbLabel(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(", "))
+            Hint(listOfNotNull(FileRole.label(m.role), formatBytes(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(", "))
         }
         if (onDelete != null) TextButton(shape = Corner, onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
     }

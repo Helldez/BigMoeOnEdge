@@ -250,10 +250,20 @@ public final class APIClient: @unchecked Sendable {
         try await exchange(request(method, path, body: body, timeout: timeout))
     }
 
-    private func exchange(_ r: URLRequest) async throws -> JSON {
+    /// A body that is not JSON (a record's CSV, the log as text), as the server sent it.
+    func data(_ path: String, timeout: TimeInterval) async throws -> Data {
+        try await raw(request("GET", path, body: nil, timeout: timeout))
+    }
+
+    private func raw(_ r: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: r)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw APIError(status: status, body: data) }
+        return data
+    }
+
+    private func exchange(_ r: URLRequest) async throws -> JSON {
+        let data = try await raw(r)
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return .object([:]) }
         return try JSON(parsing: data)
     }

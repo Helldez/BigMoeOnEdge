@@ -55,6 +55,10 @@
     <p class="note muted">{last && last.cache_budget_mib > 0 ? t('metrics.cache.budget', { size: formatMib(last.cache_budget_mib) }) : t('metrics.waiting')}</p>
   </section>
 </div>
+<!-- Only where the platform reports the processor's sensors; a hot processor slows itself down. -->
+{#if last?.cpu_temp_c !== undefined && last.cpu_temp_c > 0}
+  <p class="note muted temp figure">{t('metrics.cpuTemp', { temp: formatNum(last.cpu_temp_c, 1) })}</p>
+{/if}
 
 {/if}
 
@@ -151,6 +155,9 @@
   }
   meter {
     width: 100%;
+  }
+  .temp {
+    margin: calc(-1 * var(--s1)) 0 var(--s3);
   }
   .block {
     margin-bottom: var(--s3);

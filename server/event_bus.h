@@ -18,6 +18,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -52,6 +53,13 @@ public:
 
     void publish(const std::string & event, const json & data, Audience audience = Audience::Everyone);
 
+    // One in-process reader of every event, called on the publishing thread before the streams get
+    // it: what the server itself keeps of the events (the metrics records). It must be quick and
+    // must not publish. An empty function removes it; set_listener returns once no call to the old
+    // one is under way, so its owner may go.
+    using Listener = std::function<void(const std::string & event, const json & data)>;
+    void set_listener(Listener l);
+
     // Wake every subscriber and make next() report closed: the server is stopping.
     void close_all();
 
@@ -66,6 +74,8 @@ private:
     const size_t max_subs_;
     std::mutex m_;
     std::vector<std::shared_ptr<Queue>> subs_;
+    std::mutex listener_m_;
+    Listener listener_;
 };
 
 } // namespace bmoe::server

@@ -74,7 +74,7 @@ public enum DownloadPlan {
     /// Why a start is refused for want of space, worded as the server words it, or nil when it fits.
     public static func spaceRefusal(needed: Int64, free: Int64?) -> String? {
         guard let free, needed > free else { return nil }
-        return "needs \(ByteText.gb(needed)) more, only \(ByteText.gb(free)) free"
+        return "needs \(ByteText.format(needed)) more, only \(ByteText.format(free)) free"
     }
 
     static func size(of url: URL) -> Int64? {

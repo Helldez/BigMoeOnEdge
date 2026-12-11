@@ -31,12 +31,11 @@ struct SettingsView: View {
                 // While the engine is down (a sharing change restarts it) the rows stay where they are, so
                 // the page keeps its length and its scroll; a line above says why a change waits.
                 if !engine.serverUp || engine.params.isEmpty {
-                    Text(engine.params.isEmpty ? (engine.serverUp ? "Reading the parameter table…" : "The engine is not running.")
-                        : "The engine is not running; changes apply once it is back.")
+                    Text(engine.serverUp ? Words.t("status.connecting") : Words.t("buddy.unreachable"))
                         .font(.ui(15)).foregroundStyle(Palette.muted)
                 }
                 if !engine.params.isEmpty {
-                    Text(ScreenWords.engineLead).font(.ui(13)).foregroundStyle(Palette.muted)
+                    Text(Words.t("settings.engine.lead")).font(.ui(13)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     tools
                     let mine = SettingsForm.setByYou(engine.params, config: engine.config)
@@ -52,11 +51,11 @@ struct SettingsView: View {
                 NavigationLink {
                     MetricsView()
                         .background(Palette.bg.ignoresSafeArea())
-                        .navigationTitle("Metrics")
+                        .navigationTitle(Words.t("settings.section.metrics"))
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     HStack(spacing: Grid.s) {
-                        Text("Metrics").font(.display(18)).foregroundStyle(Palette.accentInk)
+                        Text(Words.t("settings.section.metrics")).font(.display(18)).foregroundStyle(Palette.accentInk)
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(Palette.muted)
                     }
@@ -72,10 +71,10 @@ struct SettingsView: View {
             .onDisappear { focusKey = nil }
         }
         .confirmationDialog(resetTitle, isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset", role: .destructive) { resetAll() }
-            Button("Keep", role: .cancel) {}
+            Button(Words.t("settings.reset"), role: .destructive) { resetAll() }
+            Button(Words.t("action.keep"), role: .cancel) {}
         } message: {
-            Text("The server's defaults and the plan apply to them again. The launch options and the model stay.")
+            Text(Words.t("settings.mine.help"))
         }
     }
 
@@ -84,23 +83,22 @@ struct SettingsView: View {
     }
 
     private var resetTitle: String {
-        let n = resettable.count
-        return "Remove your \(n) \(n == 1 ? "value" : "values")?"
+        Words.tp("settings.reset.confirm", resettable.count)
     }
 
     @ViewBuilder
     private var banners: some View {
         if let c = engine.config {
-            if !c.valid { Banner(text: "This configuration does not validate, and a load is refused until it does: \(c.error)", color: Palette.err) }
+            if !c.valid { Banner(text: Words.t("settings.invalid", ["error": c.error.isEmpty ? "" : ": \(c.error)"]), color: Palette.err) }
             if c.reloadRequired, engine.ready {
-                Banner(text: "Some changes apply when the model is loaded again: the rows marked needs reload.") {
-                    Button("Reload") { reload() }.buttonStyle(.appPrimary).disabled(!c.valid)
+                Banner(text: Words.t("settings.reloadNeeded")) {
+                    Button(Words.t("settings.reload")) { reload() }.buttonStyle(.appPrimary).disabled(!c.valid)
                 }
             }
         }
         if let failure {
             Banner(text: failure, color: Palette.err) {
-                Button("Dismiss") { self.failure = nil }.buttonStyle(.appSecondary)
+                Button(Words.t("action.dismiss")) { self.failure = nil }.buttonStyle(.appSecondary)
             }
         }
     }
@@ -109,7 +107,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var tools: some View {
         if !resettable.isEmpty {
-            Button("Reset all my values (\(resettable.count))") { confirmReset = true }.buttonStyle(.appSecondary)
+            Button("\(Words.t("settings.reset.all")) (\(resettable.count))") { confirmReset = true }.buttonStyle(.appSecondary)
         }
     }
 
@@ -120,11 +118,11 @@ struct SettingsView: View {
     private var machineCard: some View {
         Button { nav.open(.plan) } label: {
             VStack(alignment: .leading, spacing: Grid.s) {
-                Text(ScreenWords.onMachine).font(.display(18)).foregroundStyle(Palette.text)
-                Text(ScreenWords.onMachineHelp).font(.ui(12)).foregroundStyle(Palette.muted)
+                Text(Words.t("settings.onMachine")).font(.display(18)).foregroundStyle(Palette.text)
+                Text(Words.t("settings.onMachine.help")).font(.ui(12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                 HStack(spacing: 4) {
-                    Text(ScreenWords.onMachineOpen).font(.ui(15, bold: true)).foregroundStyle(Palette.accentInk)
+                    Text(Words.t("settings.onMachine.open")).font(.ui(15, bold: true)).foregroundStyle(Palette.accentInk)
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Palette.accentInk)
                 }
             }
@@ -139,8 +137,8 @@ struct SettingsView: View {
     /// groups: the experimental and debug rows among them.
     private func advancedSection(_ cards: [SettingsForm.Card]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            CardHeader(title: "Advanced settings, \(cards.reduce(0) { $0 + $1.rows.count })",
-                       detail: ScreenWords.advancedHelp,
+            CardHeader(title: "\(Words.t("settings.advanced")), \(cards.reduce(0) { $0 + $1.rows.count })",
+                       detail: Words.t("settings.advanced.help"),
                        open: $advancedOpen)
             if advancedOpen { ForEach(cards) { c in card(c, key: Self.advancedKey(c.group), showLevel: true) } }
         }
@@ -175,7 +173,7 @@ struct SettingsView: View {
     /// Every value the person set, wherever its row sits in the table: one place to see and undo them.
     private func setByYouCard(_ specs: [ParamSpec]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            CardHeader(title: "Set by you, \(specs.count)", open: $mineOpen)
+            CardHeader(title: "\(Words.t("settings.mine")), \(specs.count)", open: $mineOpen)
             if mineOpen { rows(specs, readOnly: false) }
         }
         .card(padding: 12)
@@ -261,6 +259,13 @@ struct ParamRow: View {
     @State private var text = ""
     @State private var more = false
     @FocusState private var focused: Bool
+    /// A typed value waits for a pause, then saves (the web's form): the pending save, and whether
+    /// one is under way, which the row says.
+    @State private var pending: Task<Void, Never>?
+    @State private var saving = false
+
+    /// The typing pause a value saves after: the web form's.
+    static let saveDelay: UInt64 = 400_000_000
 
     private var value: JSON { engine.config?[spec.key] ?? .null }
     private var userSet: Bool { engine.config?.userKeys.contains(spec.key) == true }
@@ -348,7 +353,7 @@ struct ParamRow: View {
                     Text($0).font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Button(more ? "Less" : "More") { more.toggle() }
+            Button(more ? Words.t("action.hideDetails") : Words.t("param.more")) { more.toggle() }
                 .font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
         }
     }
@@ -416,7 +421,7 @@ struct ParamRow: View {
         case .path:
             // A path a client may set: one of the files the server lists.
             Picker(spec.label, selection: Binding(get: { value.display }, set: { set(.string($0)) })) {
-                Text("None").tag("")
+                Text(Words.t("param.none")).tag("")
                 ForEach(engine.models.local) { Text($0.name).tag($0.path) }
             }
             .pickerStyle(.menu)
@@ -431,17 +436,13 @@ struct ParamRow: View {
                     .focused($focused)
                     .onSubmit { commit() }
                     .onChange(of: focused) { f in if !f { commit() } }
+                    .onChange(of: text) { _ in schedule() }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).strokeBorder(focused ? Palette.focus : Palette.lineStrong, lineWidth: Grid.line))
                 if let unit = spec.unit { Text(unit).font(.ui(14)).foregroundStyle(Palette.muted) }
-                // Tapping beside the field or leaving the screen keeps the focus, so Return and the
-                // focus alone could lose a typed value: the check saves it in one tap. Not a pause in
-                // typing, which saved a value still being typed ("0" on the way to "0.5").
-                if text != value.display {
-                    Button { commit() } label: { Image(systemName: "checkmark") }
-                        .buttonStyle(.appSecondary)
-                        .accessibilityLabel("Save")
+                if saving || pending != nil {
+                    Text(Words.t("settings.saving")).font(.ui(12)).foregroundStyle(Palette.muted)
                 }
                 if spec.acceptsAuto && value.string != "auto" {
                     Button("auto") { set(.string("auto")) }.buttonStyle(.appSecondary)
@@ -470,18 +471,18 @@ struct ParamRow: View {
                 if showLevel, spec.level == .experimental || spec.level == .debug {
                     Badge(text: spec.level.rawValue, color: Palette.warn)
                 }
-                if spec.lossy { Badge(text: "changes the reply", color: Palette.warn) }
-                if spec.scope == .request { Badge(text: "per message", color: Palette.accentInk) }
-                if needsReload { Badge(text: "needs reload", color: Palette.warn) }
+                if spec.lossy { Badge(text: Words.t("param.lossy"), color: Palette.warn) }
+                if spec.scope == .request { Badge(text: Words.t("param.request"), color: Palette.accentInk) }
+                if needsReload { Badge(text: Words.t("param.reload"), color: Palette.warn) }
             }
             if userSet, !readOnly {
                 // Taking the plan's value is removing the person's: the plan's layer is beneath it.
                 if SettingsForm.differsFromPlan(value, decision) {
-                    link("Use plan value" + (planText.isEmpty ? "" : ": \(planText)"))
+                    link(planText.isEmpty ? Words.t("param.usePlan") : Words.t("param.usePlan.value", ["value": planText]))
                 } else if decision?.isSet == true {
-                    link("Let the plan set it")
+                    link(Words.t("param.letPlan"))
                 } else {
-                    link("Reset to default")
+                    link(Words.t("param.reset"))
                 }
             }
         }
@@ -491,21 +492,36 @@ struct ParamRow: View {
         Button(title) { reset() }.font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
     }
 
-    /// Saves the typed value: the check, Return, or leaving the field. A value that does not parse is
-    /// refused with the reason.
-    private func commit() {
-        guard text != value.display else { return }
-        guard let v = spec.value(fromText: text) else {
-            onError("\(spec.label): \"\(text)\" is not a \(spec.kind == .float ? "number" : spec.kind == .int ? "whole number" : "value") here.")
-            text = value.display
+    /// A save once typing pauses, replacing the one a key before asked for.
+    private func schedule() {
+        pending?.cancel()
+        guard focused, text != value.display else {
+            pending = nil
             return
         }
-        set(v)
+        pending = Task {
+            try? await Task.sleep(nanoseconds: Self.saveDelay)
+            guard !Task.isCancelled else { return }
+            pending = nil
+            commit()
+        }
+    }
+
+    /// Saves the typed value: a pause in typing, Return, or leaving the field. The server is the one
+    /// to refuse it, and its reason shows under the row (the config's `rejected`): a text that is not
+    /// a number goes as it is, so the refusal is the server's, in the server's words.
+    private func commit() {
+        pending?.cancel()
+        pending = nil
+        guard text != value.display else { return }
+        set(spec.value(fromText: text) ?? .string(text))
     }
 
     private func set(_ v: JSON) {
+        saving = true
         Task {
-            do { try await engine.setConfig([spec.key: v]) } catch { onError(error.localizedDescription) }
+            defer { saving = false }
+            do { try await engine.setConfig([spec.key: v]) } catch { onError("\(Words.t("settings.saveFailed")) \(error.localizedDescription)") }
         }
     }
 
@@ -555,7 +571,7 @@ struct PortField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Port").font(.ui(13)).foregroundStyle(Palette.muted).padding(.top, 4)
+            Text(Words.t("app.port")).font(.ui(13)).foregroundStyle(Palette.muted).padding(.top, 4)
             TextField("Default", text: $text)
                 .font(.mono(15))
                 .keyboardType(.numberPad)
@@ -616,14 +632,15 @@ struct ShareSection: View {
         let urls = on ? urls : []
         let starting = on && engine.port == nil && !NetworkAddress.all().isEmpty
         VStack(alignment: .leading, spacing: Grid.m) {
-            CardHeader(title: ScreenWords.serveNetwork,
-                       detail: !on ? "Off" : starting ? "On, starting" : urls.first.map { "On, \($0)" } ?? "On, not on a network",
+            CardHeader(title: Words.t("network.title"),
+                       detail: !on ? Words.t("network.off") : starting ? Words.t("status.connecting")
+                           : urls.first.map { Words.t("network.on", ["address": $0]) } ?? Words.t("network.noNetwork"),
                        detailColor: on && urls.isEmpty && !starting ? Palette.warn : Palette.muted,
                        open: $open)
             // Said while folded too: that this phone is a server other devices and apps may use is
             // the card's point, not a detail behind it.
             if !open {
-                Text(ScreenWords.serveNetworkLead)
+                Text(Words.t("network.help"))
                     .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             if open {
@@ -632,9 +649,8 @@ struct ShareSection: View {
                     engine.restart()
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(ScreenWords.serveNetwork).foregroundStyle(Palette.text)
-                        Text("Other devices on this network use this phone's engine as an OpenAI-compatible server. "
-                            + "Changing this restarts the engine.")
+                        Text(Words.t("network.title")).foregroundStyle(Palette.text)
+                        Text(Words.t("network.help"))
                             .font(.ui(12)).foregroundStyle(Palette.muted)
                     }
                 }
@@ -649,10 +665,10 @@ struct ShareSection: View {
         VStack(alignment: .leading, spacing: Grid.s) {
             Text("Address").font(.ui(13)).foregroundStyle(Palette.muted)
             if engine.port == nil {
-                Text("The engine is starting; its address appears once it listens.")
+                Text(Words.t("status.connecting"))
                     .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             } else if urls.isEmpty {
-                Text("Not on a Wi-Fi or wired network: no other device can reach the engine until this one joins one.")
+                Text(Words.t("network.noNetwork.help"))
                     .font(.ui(12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(urls, id: \.self) { url in
@@ -669,16 +685,16 @@ struct ShareSection: View {
                 .font(.mono(15)).foregroundStyle(Palette.text).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Grid.s) {
-                Button(showKey ? "Hide" : "Show") { showKey.toggle() }.buttonStyle(.appSecondary)
+                Button(showKey ? Words.t("network.hide") : Words.t("network.show")) { showKey.toggle() }.buttonStyle(.appSecondary)
                 copyButton(engine.networkKey, id: "key")
-                Button("New key") {
+                Button(Words.t("network.newKey")) {
                     copied = nil
                     engine.newNetworkKey()
                 }
                 .buttonStyle(.appSecondary)
             }
             if let first = urls.first {
-                Text("In a client: base URL \(first)/v1, and the key above.")
+                Text(Words.t("network.client", ["url": "\(first)/v1"]))
                     .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             // Where the clients are switched on, what they need: said here whether or not the
@@ -688,12 +704,12 @@ struct ShareSection: View {
                     Text(ctx.warning).font(.ui(12)).foregroundStyle(Palette.warn)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button("Raise \(ctx.label)") { nav.openSetting(ctx.key) }
+                    Button(Words.t("context.raise", ["label": ctx.label])) { nav.openSetting(ctx.key) }
                         .font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
                 }
             }
             PortField()
-            Text("Prompts and answers cross the network unencrypted: use it on a network you trust.")
+            Text(Words.t("network.unencrypted"))
                 .font(.ui(12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -711,7 +727,7 @@ struct ShareSection: View {
     }
 
     private func copyButton(_ text: String, id: String) -> some View {
-        Button(copied == id ? "Copied" : "Copy") {
+        Button(copied == id ? Words.t("network.copied") : Words.t("network.copy")) {
             UIPasteboard.general.string = text
             copied = id
         }
@@ -726,12 +742,12 @@ struct AppearanceSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            CardHeader(title: "Appearance", open: $open)
+            CardHeader(title: Words.t("settings.appearance"), open: $open)
             if open {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Theme").foregroundStyle(Palette.text)
-                    Text("System follows the device: \(ThemeChoices.label(Palettes.systemLight)) by day, "
-                        + "\(ThemeChoices.label(Palettes.systemDark)) by night.")
+                    Text(Words.t("settings.theme")).foregroundStyle(Palette.text)
+                    Text(Words.t("settings.theme.help", ["light": ThemeChoices.label(Palettes.systemLight),
+                                                         "dark": ThemeChoices.label(Palettes.systemDark)]))
                         .font(.ui(13)).foregroundStyle(Palette.muted)
                     VStack(spacing: 0) {
                         ForEach(ThemeChoices.app.choices, id: \.self) { c in row(c) }
@@ -788,20 +804,20 @@ struct UpdatesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            Text("Updates").font(.display(18)).foregroundStyle(Palette.accentInk)
+            Text(Words.t("updates.title")).font(.display(18)).foregroundStyle(Palette.accentInk)
             HStack(spacing: Grid.s) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let i = info {
-                        Text("This is version \(i.current)").foregroundStyle(Palette.text)
-                        Text(i.available ? "Version \(i.latest) is available." : "It is the latest.")
+                        Text(Words.t("updates.current", ["version": i.current])).foregroundStyle(Palette.text)
+                        Text(i.available ? Words.t("updates.available", ["version": i.latest]) : Words.t("updates.latest"))
                             .font(.ui(12)).foregroundStyle(Palette.muted)
                     } else {
-                        Text("Nothing checks in the background. Check when you want to.")
+                        Text(Words.t("updates.check.help"))
                             .font(.ui(12)).foregroundStyle(Palette.muted)
                     }
                 }
                 Spacer()
-                Button(checking ? "Checking…" : "Check for updates") { check() }
+                Button(checking ? Words.t("updates.checking") : Words.t("updates.check")) { check() }
                     .buttonStyle(.appSecondary)
                     .disabled(!engine.serverUp || checking)
             }
@@ -810,7 +826,7 @@ struct UpdatesSection: View {
                 Text("Pull the release and build the app again in Xcode.").font(.ui(12)).foregroundStyle(Palette.muted)
             }
             if let e = error {
-                Text("The check did not work. Check the connection and try again: \(e)")
+                Text("\(Words.t("updates.failed")) \(e)")
                     .font(.ui(12)).foregroundStyle(Palette.warn)
             }
         }

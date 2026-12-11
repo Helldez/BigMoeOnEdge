@@ -47,17 +47,16 @@ final class Engine: ObservableObject {
     @Published private(set) var stopped: StatusWords.Stopped?
     /// What Stop was asked of, until the engine says how it ended.
     private var stopAsked: StatusWords.Stopped?
-    /// The engine's last diagnostics (`log` events), newest last.
-    @Published private(set) var log: [String] = []
     /// Answers finished since launch: each is a timed run that sets the model list's speeds right.
     @Published private(set) var turnsDone = 0
+    /// `log` events since launch: the engine log on Metrics reads its lines again (`GET /api/log`).
+    @Published private(set) var logEvents = 0
     /// `discover` events since launch: the server's found models changed.
     @Published private(set) var discoveries = 0
 
     let paths = AppPaths.current
     let preferences = Preferences()
     private let server = EngineServer()
-    private let recorder: MetricsRecorder
     private let downloader: ModelDownloader
     /// The client of the server this launch started, made once that server has said which port it
     /// took: until then there is none, so the key is never sent to a port the app only assumed.
@@ -80,10 +79,7 @@ final class Engine: ObservableObject {
     /// The server was reached (again): what the chat keeps of the server is read anew.
     var connected: (() -> Void)?
 
-    static let logLines = 200
-
     init() {
-        recorder = MetricsRecorder(directory: paths.metrics)
         downloader = ModelDownloader(modelsDir: paths.documents, resumeDir: paths.downloads)
         downloader.onChange = { [weak self] progress in
             Task { @MainActor in self?.downloads = progress }
@@ -163,15 +159,13 @@ final class Engine: ObservableObject {
     /// Stops the server (and frees the model). `start()` brings it back.
     func stop() {
         restartAfterExit = false
-        recorder.close()
-        if !server.stop() { serverError = "The engine is not running." }
+        if !server.stop() { serverError = Words.t("buddy.unreachable") }
     }
 
     /// A changed sharing setting: the server stops and starts again on the other address.
     func restart() {
         guard server.running else { return start() }
         restartAfterExit = true
-        recorder.close()
         server.stop()
     }
 
@@ -186,7 +180,7 @@ final class Engine: ObservableObject {
             return
         }
         // Exit 1 at start is every port in reach held by other programs (the server says so on its log).
-        serverError = code == 0 ? "The engine was stopped." : "The engine stopped (exit \(code))."
+        serverError = code == 0 ? Words.t("engine.stopped") : Words.t("engine.exited", ["code": code])
     }
 
     // MARK: the event stream
@@ -204,9 +198,7 @@ final class Engine: ObservableObject {
                     // Something answers on the port and it is not the server this launch started. The
                     // server holds its port alone and wrote it once bound, so this is not expected; a
                     // conversation is still not handed to it.
-                    serverError = "Port \(port.map(String.init) ?? "?") answers as a server this app did not start, so "
-                        + "the engine is not used there. Start the engine again; if it persists, choose another "
-                        + "port under Serve on the network."
+                    serverError = Words.t("engine.portTaken", ["port": port.map(String.init) ?? "?"])
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
                     continue
                 }
@@ -224,7 +216,7 @@ final class Engine: ObservableObject {
             } catch {
                 // A closed port while the server starts or after it ended is not news; anything
                 // else is what a person needs to read.
-                if server.running, !(error is URLError) { serverError = "Engine not reachable: \(error.localizedDescription)" }
+                if server.running, !(error is URLError) { serverError = "\(Words.t("status.unreachable")): \(error.localizedDescription)" }
             }
             serverUp = false
             try? await Task.sleep(nanoseconds: backoff)
@@ -329,13 +321,11 @@ final class Engine: ObservableObject {
                 loadBase = nil
             }
             if next.ready, before?.model?.path != next.model?.path || before?.model?.loadSeconds != next.model?.loadSeconds {
-                // A new session: a fresh metrics file for it, and the models list may have changed.
-                if preferences.metricsCSV { recorder.sessionOpened(info: next, config: config) }
+                // A new session: the models list may have changed.
                 Task { await refreshModels() }
                 // A new session runs a plan of its own (an auto load's, or the settings as they were).
                 Task { await refreshPlan() }
             }
-            if next.state == .empty || next.state == .error { recorder.close() }
         case "config":
             config = ConfigState(o)
         case "token":
@@ -348,13 +338,11 @@ final class Engine: ObservableObject {
             }
             if t.step <= 1 { t.avgTokensPerSecond = -1 }
             live = t
-            recorder.token(o)
         case "done":
             var t = live
             t.apply(done: o)
             live = t
             lastDone = o
-            recorder.done(o)
             // The turn's figures belong to the answer it wrote: the chat puts them under it.
             conversationEvents?("done", o)
             // A finished turn is a new measurement beside the plan the model runs with.
@@ -365,8 +353,7 @@ final class Engine: ObservableObject {
         case "plan_progress":
             planProgress = PlanProgress(o)
         case "log":
-            log.append("\(o["level"].string(or: "info")): \(o["message"].string(or: ""))")
-            if log.count > Self.logLines { log.removeFirst(log.count - Self.logLines) }
+            logEvents += 1
         case "conversation", "item", "delta", "prefill":
             conversationEvents?(e.event, o)
         default:
@@ -516,7 +503,7 @@ final class Engine: ObservableObject {
         // An entry the app may not fetch (not https, a file name or a digest it refuses) is not
         // listed, so it is said rather than left waiting.
         guard let entry = models.catalog.first(where: { $0.id == id }) else {
-            throw APIError(status: 0, message: "The server added the model, but its files are not ones this app can download.")
+            throw APIError(status: 0, message: Words.t("models.addedNotFetchable"))
         }
         // A refusal (no space) throws back to the card that asked, which says why where the person looks.
         try download(entry)
@@ -556,16 +543,11 @@ final class Preferences: ObservableObject {
         }
     }
 
-    /// Metrics: write a per-token CSV for every loaded model and show Metrics in Settings. Off until
-    /// asked for, so a person who only chats gets no files and no screen of measurements.
-    @Published var metricsCSV: Bool {
-        didSet { defaults.set(metricsCSV, forKey: "metricsCSV") }
-    }
-
     init() {
         shareOnNetwork = defaults.bool(forKey: "shareOnNetwork")
         port = ListenPort.chosen(String(defaults.integer(forKey: "BmoePort"))) ?? 0
-        metricsCSV = defaults.object(forKey: "metricsCSV") as? Bool ?? false
+        // Recording is the server's now, which keeps the choice itself.
+        defaults.removeObject(forKey: "metricsCSV")
         // Read back through the rule, which carries the old "light" and "dark" over to their
         // palettes, and stored again so the old value is gone.
         theme = ThemeChoices.app.restore(defaults.string(forKey: "theme"))

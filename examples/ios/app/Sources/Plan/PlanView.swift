@@ -61,17 +61,17 @@ struct PlanView: View {
 
     private var page: some View {
         Page {
-            if !planner { Banner(text: "This build does not include the hardware planner.", color: Palette.err) }
+            if !planner { Banner(text: Words.t("plan.unavailable"), color: Palette.err) }
             if let target {
                 // Which model Measure plans for, said before anything else on the screen.
                 HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
-                    (Text("For ") + Text(target).font(.ui(15, bold: true)))
+                    (Text(Words.t("plan.for") + " ") + Text(target).font(.ui(15, bold: true)))
                         .font(.ui(15)).foregroundStyle(Palette.text).lineLimit(2)
                     Spacer(minLength: Grid.s)
-                    Button("Change") { nav.open(.models) }.buttonStyle(.appSecondary)
+                    Button(Words.t("plan.change")) { nav.open(.models) }.buttonStyle(.appSecondary)
                 }
             } else if !chosen, !engine.params.isEmpty {
-                Text("Choose a model from Models: a plan is for one model on this device.")
+                Text(Words.t("plan.noModel"))
                     .font(.ui(15)).foregroundStyle(Palette.muted)
             }
             if let shownError {
@@ -102,11 +102,10 @@ struct PlanView: View {
                 lastApplied // the error is in the banner above
             } else if p.none {
                 VStack(alignment: .leading, spacing: Grid.s) {
-                    Text("Not measured yet.").font(.display(22)).foregroundStyle(Palette.text)
-                    Text("Measure this device for \(target ?? "the chosen model"). The probes read "
-                        + "storage and run a matmul on every device; on a phone that takes a while.")
+                    Text(Words.t("plan.notMeasured")).font(.display(22)).foregroundStyle(Palette.text)
+                    Text(target.map { Words.t("plan.measureFor", ["name": $0]) } ?? Words.t("plan.measureNeedsModel"))
                         .font(.ui(15)).foregroundStyle(Palette.muted)
-                    Button(measuring ? "Measuring…" : "Measure") { Task { await measure() } }
+                    Button(measuring ? Words.t("plan.measuring") : Words.t("plan.measure")) { Task { await measure() } }
                         .buttonStyle(.appPrimary).disabled(!canMeasure)
                 }
                 .card()
@@ -124,7 +123,7 @@ struct PlanView: View {
     @ViewBuilder
     private var lastApplied: some View {
         if let decisions = engine.config?.plan, !decisions.isEmpty {
-            SectionTitle("Last applied plan")
+            SectionTitle(Words.t("plan.carried"))
             PlanDecisions(decisions: decisions, openSetting: nav.openSetting)
         }
     }
@@ -134,8 +133,8 @@ struct PlanView: View {
                              set: { on in Task { try? await engine.setAutoPlan(on) } }))
         {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Plan before every load").font(.ui(15)).foregroundStyle(Palette.text)
-                Text("The previous model is unloaded first. Values you set yourself are kept.")
+                Text(Words.t("plan.auto")).font(.ui(15)).foregroundStyle(Palette.text)
+                Text(Words.t("plan.auto.help").trimmingCharacters(in: CharacterSet(charactersIn: ", ")))
                     .font(.ui(12)).foregroundStyle(Palette.muted)
             }
         }
@@ -144,7 +143,7 @@ struct PlanView: View {
     }
 
     private func measureButton(primary: Bool) -> some View {
-        Button(measuring ? "Measuring…" : "Measure again") { Task { await measure() } }
+        Button(measuring ? Words.t("plan.measuring") : Words.t("plan.measureAgain")) { Task { await measure() } }
             .buttonStyle(primary ? .appPrimary : .appSecondary).disabled(!canMeasure)
     }
 
@@ -160,22 +159,26 @@ struct PlanView: View {
         if !others.isEmpty { OtherDevices(devices: others) }
         WhyThisPlan(plan: p)
         hits(p.figures)
-        SectionTitle(ScreenWords.choices)
-        Text(ScreenWords.choicesHint)
+        SectionTitle(Words.t("machine.tab.choices"))
+        Text(Words.t("machine.choices.hint"))
             .font(.ui(13)).foregroundStyle(Palette.muted)
         MachineWalkView(plan: p)
-        if !p.args.isEmpty { Fold(title: "Command") { CommandText(text: p.reproduceLine) } }
-        // The planner's whole account is copied for a bug report, not shown: every line of it has
-        // a worded twin on this screen.
-        HStack(spacing: Grid.s) {
-            Button(copied ? "Copied" : "Copy diagnostic") {
+        RecentRuns()
+        // Copy as command lives here only, on every UI: the command, and the planner's whole account
+        // for a bug report (not shown: every line of it has a worded twin on this screen).
+        Fold(title: Words.t("machine.dev")) {
+            if !p.args.isEmpty {
+                Text(Words.t("plan.section.command")).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text)
+                CommandText(text: p.reproduceLine)
+            }
+            Button(copied ? Words.t("plan.diagnostic.copied") : Words.t("plan.diagnostic")) {
                 UIPasteboard.general.string = p.diagnostic
                 copied = true
             }
             .buttonStyle(.appSecondary)
-            Text("The command and the planner's whole account, for a bug report.").font(.ui(12)).foregroundStyle(Palette.muted)
+            Text(Words.t("plan.diagnostic.help")).font(.ui(12)).foregroundStyle(Palette.muted)
+            Link(Words.t("plan.howItDecides"), destination: Self.planningDoc).font(.ui(12)).foregroundStyle(Palette.accentInk)
         }
-        Link("How the planner decides", destination: Self.planningDoc).font(.ui(12)).foregroundStyle(Palette.accentInk)
     }
 
     /// The verdict in a sentence, above the mat whose last part is the speed.
@@ -183,13 +186,13 @@ struct PlanView: View {
         VStack(alignment: .leading, spacing: Grid.s) {
             if engine.loading {
                 // While a model loads, the plan the server holds is the previous session's.
-                Text("Loading the model; the plan of this load shows once the session opens. Below: the previous plan.")
+                Text(Words.t("plan.loading"))
                     .font(.ui(13)).foregroundStyle(Palette.muted)
-                Badge(text: "From before this load")
+                Badge(text: Words.t("plan.badge.before"))
             } else if p.fromLastLoad {
-                Badge(text: "The loaded model runs this plan", color: Palette.ok)
+                Badge(text: Words.t("plan.badge.runs"), color: Palette.ok)
             } else if p.cached {
-                Badge(text: "The last plan measured")
+                Badge(text: Words.t("plan.badge.last"))
             }
             Text(p.sentence.isEmpty ? "Regime: \(p.regime)" : p.sentence)
                 .font(.ui(17)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
@@ -198,7 +201,7 @@ struct PlanView: View {
                 Text(p.declineReason).font(.ui(12)).foregroundStyle(Palette.warn)
             }
             if !p.notApplicable.isEmpty {
-                Text("Decided, but not a setting this app can hold: " + p.notApplicable.joined(separator: "; "))
+                Text(Words.t("plan.notApplicable") + " " + p.notApplicable.joined(separator: "; "))
                     .font(.ui(12)).foregroundStyle(Palette.warn)
             }
         }
@@ -229,15 +232,15 @@ struct PlanView: View {
         VStack(alignment: .leading, spacing: Grid.s) {
             HStack(spacing: Grid.s) {
                 measureButton(primary: false)
-                Button(applying ? ScreenWords.applying : ScreenWords.applyPlan) { Task { await apply() } }
+                Button(applying ? Words.t("plan.applying") : Words.t("plan.apply")) { Task { await apply() } }
                     .buttonStyle(.appPrimary).disabled(applying || measuring)
             }
-            Text(ScreenWords.applyHelp).font(.ui(12)).foregroundStyle(Palette.muted)
+            Text(Words.t("plan.apply.help")).font(.ui(12)).foregroundStyle(Palette.muted)
             if let applied { appliedList(applied) }
             if engine.config?.reloadRequired == true, engine.ready {
                 HStack(spacing: Grid.s) {
-                    Text("Some applied values need a model reload.").font(.ui(12)).foregroundStyle(Palette.muted)
-                    Button("Settings") { nav.open(.settings) }.font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
+                    Text(Words.t("settings.reloadNeeded")).font(.ui(12)).foregroundStyle(Palette.muted)
+                    Button(Words.t("nav.settings")) { nav.open(.settings) }.font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
                 }
             }
         }
@@ -247,10 +250,10 @@ struct PlanView: View {
     @ViewBuilder
     private func appliedList(_ changes: [AppliedChange]) -> some View {
         if changes.isEmpty {
-            Text("Plan applied: every setting already had the plan's value.").font(.ui(12)).foregroundStyle(Palette.ok)
+            Text(Words.t("plan.applied.none")).font(.ui(12)).foregroundStyle(Palette.ok)
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Plan applied. \(changes.count == 1 ? "One setting changed" : "\(changes.count) settings changed"):")
+                Text(Words.tp("plan.applied", changes.count))
                     .font(.ui(12)).foregroundStyle(Palette.ok)
                 ForEach(changes) { c in
                     Button { nav.openSetting(c.key) } label: {
@@ -300,7 +303,7 @@ private struct CommandText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Grid.s) {
             Text(text).font(.code).foregroundStyle(Palette.text).textSelection(.enabled)
-            Button(copied ? "Copied" : "Copy") {
+            Button(copied ? Words.t("action.copied") : Words.t("action.copy")) {
                 UIPasteboard.general.string = text
                 copied = true
             }
@@ -417,18 +420,17 @@ private struct MachineMat: View {
         let f = p.figures
         let hostAt = p.pools.firstIndex { $0.name == "host" } ?? (p.pools.isEmpty ? nil : 0)
         let pool = hostAt.map { p.pools[$0] }
-        let held = f.heldBytes.map { Bytes.label($0) }
+        let held = f.heldBytes.map { ByteText.format($0) }
         let used = p.devices.filter { $0.status == "used" }
         VStack(alignment: .leading, spacing: 0) {
-            MatPart(colour: Palette.storage, picture: p.host?.storagePicture, title: "Storage",
+            MatPart(colour: Palette.storage, picture: p.host?.storagePicture, title: Words.t("machine.storage"),
                     figure: f.storageGbs.map { String(format: "%.1f", $0) }, unit: "GB/s",
-                    sub: p.modelFileBytes > 0 ? "Holds the model, \(Bytes.label(p.modelFileBytes))" : "Holds the model",
+                    sub: p.modelFileBytes > 0 ? Words.t("machine.storage.holds", ["size": ByteText.format(p.modelFileBytes)]) : "",
                     out: Palette.storage) {}
             MatConnector(colour: Palette.storage,
-                         caption: p.streamingDeclined ? "The model is read from here once, as it loads."
-                             : "The parts of the model not in memory are read from here while it writes.")
+                         caption: p.streamingDeclined ? Words.t("machine.storage.once") : Words.t("machine.storage.streams"))
             MatPart(colour: Palette.memory, picture: p.host?.memoryPicture,
-                    title: pool.map { $0.capBytes > 0 ? "Memory, \(Bytes.label($0.capBytes))" : $0.label } ?? "Memory",
+                    title: pool.map { $0.capBytes > 0 ? Words.t("machine.memory.name", ["size": ByteText.format($0.capBytes)]) : $0.label } ?? Words.t("machine.memory"),
                     figure: held.map { String($0.split(separator: " ").first ?? "") },
                     unit: held.map { "\($0.split(separator: " ").last ?? "") held" } ?? "",
                     sub: pool?.estimated == true ? "An even share of the devices' sum" : "",
@@ -450,7 +452,7 @@ private struct MachineMat: View {
                                     .font(.ui(14)).foregroundStyle(Palette.text)
                                 Spacer()
                                 if other.capBytes > 0 {
-                                    Text("of " + Bytes.label(other.capBytes)).font(.ui(13)).foregroundStyle(Palette.muted)
+                                    Text("of " + ByteText.format(other.capBytes)).font(.ui(13)).foregroundStyle(Palette.muted)
                                 }
                             }
                             PoolBar(pool: other)
@@ -624,7 +626,7 @@ private struct MatSpeed: View {
                 }
             }
         } else {
-            Text("No speed yet: it shows here once the model answers.").font(.ui(13)).foregroundStyle(Palette.muted).onMat()
+            Text(Words.t("machine.result.none")).font(.ui(13)).foregroundStyle(Palette.muted).onMat()
         }
     }
 }
@@ -769,19 +771,19 @@ private struct PoolRows: View {
                     Text(held[i].label).font(.ui(13)).foregroundStyle(Palette.text)
                     if held[i].locked { Badge(text: "locked") }
                     Spacer()
-                    Text(Bytes.label(held[i].bytes)).font(.mono(13)).foregroundStyle(Palette.text)
+                    Text(ByteText.format(held[i].bytes)).font(.mono(13)).foregroundStyle(Palette.text)
                 }
             }
             if free > 0 {
                 if !held.isEmpty { Rectangle().fill(Palette.line).frame(height: 1) }
                 HStack(spacing: Grid.s) {
-                    Text("Free").font(.ui(13)).foregroundStyle(Palette.muted)
+                    Text(Words.t("machine.band.free")).font(.ui(13)).foregroundStyle(Palette.muted)
                     Spacer()
-                    Text(Bytes.label(free)).font(.mono(13)).foregroundStyle(Palette.muted)
+                    Text(ByteText.format(free)).font(.mono(13)).foregroundStyle(Palette.muted)
                 }
             }
             ForEach(lent.indices, id: \.self) { i in
-                Text("\(lent[i].label): \(Bytes.label(lent[i].bytes)) borrowed from the expert cache while a prompt runs, given back after.")
+                Text("\(lent[i].label): \(ByteText.format(lent[i].bytes)) borrowed from the expert cache while a prompt runs, given back after.")
                     .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -798,17 +800,17 @@ private struct WhyThisPlan: View {
 
     var body: some View {
         let regime = plan.decisions.first { $0.knob == "regime" }
-        Fold(title: ScreenWords.whyPlan, open: true) {
+        Fold(title: Words.t("machine.why"), open: true) {
             VStack(alignment: .leading, spacing: Grid.s) {
                 if let h = plan.host, h.memoryTotal > 0 {
-                    step(ScreenWords.storyMemory, "\(Bytes.label(h.holdable)) of \(Bytes.label(h.memoryTotal))", h.text)
+                    step(Words.t("machine.story.memory"), "\(ByteText.format(h.holdable)) of \(ByteText.format(h.memoryTotal))", h.text)
                     arrow
                 }
                 if plan.modelFileBytes > 0 {
-                    step(ScreenWords.storyModel, Bytes.label(plan.modelFileBytes), plan.modelSizeText)
+                    step(Words.t("machine.story.model"), ByteText.format(plan.modelFileBytes), plan.modelSizeText)
                     arrow
                 }
-                step(ScreenWords.storySo, plan.sentence.isEmpty ? plan.regime : plan.sentence, regime?.brief ?? "")
+                step(Words.t("machine.story.so"), plan.sentence.isEmpty ? plan.regime : plan.sentence, regime?.brief ?? "")
             }
         }
     }
@@ -839,15 +841,15 @@ struct PlanDecisions: View {
     var body: some View {
         let g = PlanDecision.grouped(decisions)
         if !g.set.isEmpty {
-            Fold(title: "Set by the plan", count: g.set.count, open: true) { rows(g.set) }
+            Fold(title: Words.t("plan.group.set"), count: g.set.count, open: true) { rows(g.set) }
         }
         if !g.kept.isEmpty {
-            Fold(title: "Left as is", count: g.kept.count, hint: "Settings the plan looked at and left as they were.") {
+            Fold(title: Words.t("plan.group.kept"), count: g.kept.count, hint: Words.t("plan.group.kept.hint")) {
                 rows(g.kept)
             }
         }
         if !g.notes.isEmpty {
-            Fold(title: "Notes", count: g.notes.count, hint: "What the plan measured and weighed. None of these is a setting.") {
+            Fold(title: Words.t("plan.group.notes"), count: g.notes.count, hint: Words.t("plan.group.notes.hint")) {
                 rows(g.notes)
             }
         }
@@ -866,7 +868,7 @@ struct PlanDecisions: View {
 /// part it is about (`group_part`), in a row of numbered steps that scrolls sideways. The open step
 /// lists the plan's decisions in it first, each changed where it is read as before, then the group's
 /// other settings, the deeper ones folded, with Back and Next naming the steps on either side. The
-/// plan's notes close the walk. Every word is the server's or `ScreenWords`'. The web UI's
+/// plan's notes close the walk. Every word is the server's or the dictionary's. The web UI's
 /// `DecisionWizard.svelte`.
 private struct MachineWalkView: View {
     @EnvironmentObject private var engine: Engine
@@ -889,14 +891,14 @@ private struct MachineWalkView: View {
         let others = MachineWalk.outside(plan.decisions, params: engine.params, steps: all)
         VStack(alignment: .leading, spacing: Grid.m) {
             if all.isEmpty && others.isEmpty {
-                Text("The plan made no choice that is a setting.").font(.ui(15)).foregroundStyle(Palette.muted)
+                Text(Words.t("plan.decisions.none")).font(.ui(15)).foregroundStyle(Palette.muted)
             } else if !all.isEmpty {
                 let i = min(at, all.count - 1)
                 path(all, open: i)
                 step(all[i], index: i, all: all).id(Self.stepAnchor)
             }
             if !others.isEmpty {
-                heading(ScreenWords.machineOthers)
+                heading(Words.t("machine.others"))
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(others, id: \.knob) { d in
                         DecisionRow(decision: d, openSetting: nav.openSetting, editable: true, startOpen: d.knob == landed)
@@ -904,7 +906,7 @@ private struct MachineWalkView: View {
                 }
             }
             if !notes.isEmpty {
-                Fold(title: "Notes", count: notes.count, hint: "What the plan measured and weighed. None of these is a setting.") {
+                Fold(title: Words.t("machine.notes", ["n": notes.count]), hint: Words.t("plan.group.notes.hint")) {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(notes.indices, id: \.self) { DecisionRow(decision: notes[$0], openSetting: nav.openSetting) }
                     }
@@ -951,7 +953,7 @@ private struct MachineWalkView: View {
             .onAppear { row.scrollTo(all[open].id, anchor: .center) }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(ScreenWords.machinePath)
+        .accessibilityLabel(Words.t("machine.path"))
     }
 
     private func chip(_ s: MachineWalk.Step, number: Int, on: Bool, action: @escaping () -> Void) -> some View {
@@ -963,7 +965,7 @@ private struct MachineWalkView: View {
                 Text(s.label).font(.ui(14, weight: .semibold)).foregroundStyle(on ? Palette.text : Palette.muted)
                     .lineLimit(1)
                 if s.yours > 0 {
-                    Text(ScreenWords.stepYours(s.yours)).font(.ui(11)).foregroundStyle(Palette.accentInk).lineLimit(1)
+                    Text(Words.t("machine.step.yours", ["n": s.yours])).font(.ui(11)).foregroundStyle(Palette.accentInk).lineLimit(1)
                 }
             }
             .padding(.vertical, 6)
@@ -997,7 +999,7 @@ private struct MachineWalkView: View {
             HStack(alignment: .center, spacing: Grid.m) {
                 picture(s.part, size: CGSize(width: 72, height: 48))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(ScreenWords.stepOf(i + 1, all.count)).font(.figure(12)).foregroundStyle(Palette.muted)
+                    Text(Words.t("machine.step.of", ["n": i + 1, "total": all.count])).font(.figure(12)).foregroundStyle(Palette.muted)
                     Text(s.label).font(.display(18)).foregroundStyle(Palette.text)
                     if !s.help.isEmpty {
                         Text(s.help).font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
@@ -1005,7 +1007,7 @@ private struct MachineWalkView: View {
                 }
             }
             if !s.decisions.isEmpty {
-                heading(ScreenWords.stepDecided)
+                heading(Words.t("machine.step.decided"))
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(s.decisions, id: \.knob) { d in
                         DecisionRow(decision: d, openSetting: nav.openSetting, editable: true, startOpen: d.knob == landed)
@@ -1013,22 +1015,22 @@ private struct MachineWalkView: View {
                 }
             }
             if !s.rows.isEmpty {
-                heading(ScreenWords.stepSettings)
+                heading(Words.t("machine.step.settings"))
                 rows(s.rows, showLevel: false)
             }
             if !s.more.isEmpty {
-                Fold(title: ScreenWords.stepMore(s.more.count), open: s.more.contains { $0.key == landed }, boxed: false) {
+                Fold(title: Words.t("machine.step.more", ["n": s.more.count]), open: s.more.contains { $0.key == landed }, boxed: false) {
                     rows(s.more, showLevel: true)
                 }
             }
             if let failure { Text(failure).font(.ui(12)).foregroundStyle(Palette.err) }
             HStack(spacing: Grid.s) {
                 if i > 0 {
-                    Button(ScreenWords.stepBack(all[i - 1].label)) { go(i - 1) }.buttonStyle(.appSecondary)
+                    Button(Words.t("machine.step.back", ["label": all[i - 1].label])) { go(i - 1) }.buttonStyle(.appSecondary)
                 }
                 Spacer(minLength: 0)
                 if i < all.count - 1 {
-                    Button(ScreenWords.stepNext(all[i + 1].label)) { go(i + 1) }.buttonStyle(.appPrimary)
+                    Button(Words.t("machine.step.next", ["label": all[i + 1].label])) { go(i + 1) }.buttonStyle(.appPrimary)
                 }
             }
             .padding(.top, Grid.s)
@@ -1063,7 +1065,6 @@ private struct DecisionRow: View {
     var editable = false
     @State private var open: Bool
     @State private var why = false
-    @State private var failure: String?
 
     init(decision: PlanDecision, openSetting: @escaping (String) -> Void, editable: Bool = false, startOpen: Bool = false) {
         self.decision = decision
@@ -1107,7 +1108,7 @@ private struct DecisionRow: View {
                     if !d.brief.isEmpty, d.brief != d.reason, !d.reason.isEmpty {
                         Button { why.toggle() } label: {
                             HStack(spacing: 4) {
-                                Text("Why").font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk)
+                                Text(Words.t("plan.why")).font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk)
                                 Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(Palette.accentInk)
                                     .rotationEffect(.degrees(why ? 180 : 0))
                             }
@@ -1121,12 +1122,9 @@ private struct DecisionRow: View {
                     // The setting itself, here: a choice changed where it is read. A knob the table has
                     // no editable row for still opens Settings, its card and fold opened.
                     if let spec {
-                        ParamRow(spec: spec, decision: d,
-                                 needsReload: engine.config?.reloadKeys.contains(spec.key) == true,
-                                 onError: { failure = $0 })
-                        if let failure { Text(failure).font(.ui(12)).foregroundStyle(Palette.err) }
+                        DecisionTry(spec: spec, decision: d)
                     } else if !d.label.isEmpty, d.group != "notes" {
-                        Button("Open \(d.title) in Settings") { openSetting(d.knob) }.buttonStyle(.appSecondary)
+                        Button(Words.t("plan.inSettings", ["label": d.title])) { openSetting(d.knob) }.buttonStyle(.appSecondary)
                     }
                 }
             }
@@ -1137,11 +1135,11 @@ private struct DecisionRow: View {
     /// Where a value came from, in words (the web UI's Machine words).
     static func sourceWords(_ s: String) -> String {
         switch s {
-        case "measured": return "Measured here"
-        case "derived": return "Worked out"
-        case "policy": return "Rule"
-        case "operator": return "Your setting"
-        case "unprobed": return "Not measured yet"
+        case "measured": return Words.t("machine.source.measured")
+        case "derived": return Words.t("machine.source.derived")
+        case "policy": return Words.t("machine.source.policy")
+        case "operator": return Words.t("machine.source.operator")
+        case "unprobed": return Words.t("machine.source.unprobed")
         default: return s
         }
     }
@@ -1156,7 +1154,7 @@ struct PlanProgressCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Measuring this device").font(.display(18)).foregroundStyle(Palette.text)
+            Text(Words.t("plan.progress.title")).font(.display(18)).foregroundStyle(Palette.text)
             Meter(fraction: progress?.fraction ?? 0, height: 10)
             ForEach(done, id: \.self) { step(state: "done", colour: Palette.ok, label: $0) }
             if let p = progress {
@@ -1181,19 +1179,5 @@ struct PlanProgressCard: View {
             Badge(text: state, color: colour).frame(minWidth: 80, alignment: .leading)
             Text(label).font(.ui(15)).foregroundStyle(Palette.text)
         }
-    }
-}
-
-/// Binary units, as the web UI and the Android app show them, so a figure reads the same on all three.
-enum Bytes {
-    static func label(_ bytes: Int64) -> String {
-        let units = ["B", "KiB", "MiB", "GiB", "TiB"]
-        var v = Double(bytes)
-        var u = 0
-        while v >= 1024, u < units.count - 1 {
-            v /= 1024
-            u += 1
-        }
-        return String(format: u == 0 || v >= 100 ? "%.0f %@" : "%.1f %@", v, units[u])
     }
 }

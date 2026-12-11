@@ -72,10 +72,10 @@ public struct TimeShare: Equatable, Sendable {
     /// The part in the figure's words: "computing 70%".
     public var text: String {
         switch key {
-        case .compute: return "computing \(pct)%"
-        case .disk: return "waiting for the disk \(pct)%"
-        case .mgmt: return "managing the cache \(pct)%"
-        case .other: return "other \(pct)%"
+        case .compute: return Words.t("figure.time.compute", ["pct": pct])
+        case .disk: return Words.t("figure.time.disk", ["pct": pct])
+        case .mgmt: return Words.t("figure.time.mgmt", ["pct": pct])
+        case .other: return Words.t("figure.time.other", ["pct": pct])
         }
     }
 }
@@ -83,21 +83,23 @@ public struct TimeShare: Equatable, Sendable {
 public enum TurnFigures {
     /// The line under a finished answer: `tg 12.4 tok/s · pp 140 tok/s`, pp left out when unknown.
     public static func line(_ s: TurnSummary) -> String {
-        var parts = ["tg \(fixed(s.tokS, 1)) tok/s"]
+        var parts = ["tg " + Words.t("figure.rate", ["rate": fixed(s.tokS, 1)])]
         let pp = s.promptTokS
-        if pp > 0 { parts.append("pp \(fixed(pp, 0)) tok/s") }
+        if pp > 0 { parts.append("pp " + Words.t("figure.rate", ["rate": fixed(pp, 0)])) }
         return parts.joined(separator: ", ")
     }
 
     /// The same place while an answer streams: the rate the engine writes at now.
-    public static func liveLine(rate: Double) -> String { "tg \(fixed(rate, 1)) tok/s" }
+    public static func liveLine(rate: Double) -> String { "tg " + Words.t("figure.rate", ["rate": fixed(rate, 1)]) }
 
     /// Whole percentages of `values` that add up to exactly 100 (largest remainder), in their
-    /// order; empty when they sum to nothing. Ties go to the earlier part, as the web's stable sort.
+    /// order; all zeros when they sum to nothing. Ties go to the earlier part (the web's stable sort;
+    /// Swift's sort is not stable, so the index breaks the tie). ui/src/lib/parity.json holds the cases.
     public static func wholeShares(_ values: [Double]) -> [Int] {
-        let total = values.reduce(0, +)
-        guard total > 0 else { return [] }
-        let exact = values.map { 100 * $0 / total }
+        let clean = values.map { $0.isFinite && $0 > 0 ? $0 : 0 }
+        let total = clean.reduce(0, +)
+        guard total > 0 else { return clean.map { _ in 0 } }
+        let exact = clean.map { 100 * $0 / total }
         var pct = exact.map { Int($0.rounded(.down)) }
         var left = 100 - pct.reduce(0, +)
         let order = exact.indices.sorted { a, b in
@@ -121,48 +123,43 @@ public enum TurnFigures {
         let other = max(0, wall - compute - disk - mgmt)
         let keys: [TimeShare.Key] = [.compute, .disk, .mgmt, .other]
         let pct = wholeShares([compute, disk, mgmt, other])
-        guard !pct.isEmpty else { return [] }
         return zip(keys, pct).map { TimeShare(key: $0, pct: $1) }.filter { $0.pct > 0 }
     }
 
     /// Every figure of the turn, in order, each only when the turn measured it.
     public static func figures(_ s: TurnSummary, nCtx: Int, expectedTokS: Double?) -> [TurnFigure] {
         var out: [TurnFigure] = []
-        let expected = expectedTokS.flatMap { $0 > 0 ? ", plan expected \(fixed($0, 1))" : nil } ?? ""
-        out.append(TurnFigure(id: .speed, label: "Answer speed", value: "\(fixed(s.tokS, 1)) tok/s" + expected,
-                              hint: "Tokens written per second. A token is a piece of a word: about three quarters of a word in "
-                                  + "English. The plan expected rate is what the plan predicted for this phone."))
+        let expected = expectedTokS.flatMap { $0 > 0 ? Words.t("figure.speed.expected", ["rate": fixed($0, 1)]) : nil } ?? ""
+        out.append(TurnFigure(id: .speed, label: Words.t("figure.speed"),
+                              value: Words.t("figure.rate", ["rate": fixed(s.tokS, 1)]) + expected, hint: Words.t("figure.speed.hint")))
         let shares = timeShares(s)
         if !shares.isEmpty {
-            out.append(TurnFigure(id: .time, label: "Where each token's time went",
-                                  value: shares.map(\.text).joined(separator: ", "),
-                                  hint: "The time it took to write each token, split into what it was spent on. The parts add "
-                                      + "up to 100%."))
+            out.append(TurnFigure(id: .time, label: Words.t("figure.time"), value: shares.map(\.text).joined(separator: ", "),
+                                  hint: Words.t("figure.time.hint")))
         }
         if s.cacheHitPct >= 0 {
-            out.append(TurnFigure(id: .cache, label: "Found in memory", value: "\(Int(s.cacheHitPct.rounded())) of every 100 parts",
-                                  hint: "Of the parts of the model each token needed, how many were already in memory instead "
-                                      + "of read from the disk (the expert cache). More is faster."))
+            out.append(TurnFigure(id: .cache, label: Words.t("figure.cache"),
+                                  value: Words.t("figure.cache.value", ["n": Int(s.cacheHitPct.rounded())]),
+                                  hint: Words.t("figure.cache.hint")))
         }
         if s.prefillS > 0 {
-            out.append(TurnFigure(id: .prompt, label: "Reading the message",
-                                  value: "\(fixed(s.promptTokS, 1)) tok/s, \(max(0, s.nPrompt)) tokens in \(fixed(s.prefillS, 1)) s",
-                                  hint: "How fast the engine read what was new in this turn before writing. Earlier turns kept "
-                                      + "in the context are not read again."))
+            out.append(TurnFigure(id: .prompt, label: Words.t("figure.prompt"),
+                                  value: Words.t("figure.prompt.value", ["rate": fixed(s.promptTokS, 1), "n": max(0, s.nPrompt),
+                                                                         "s": fixed(s.prefillS, 1)]),
+                                  hint: Words.t("figure.prompt.hint")))
         }
         if s.nPast >= 0, nCtx > 0 {
-            out.append(TurnFigure(id: .context, label: "Context used", value: "\(grouped(s.nPast)) of \(grouped(nCtx)) tokens",
-                                  hint: "How much of the model's memory for text (its context) this conversation takes. When "
-                                      + "it is full, the conversation cannot go on: start a new one, or raise the context in "
-                                      + "Settings."))
+            out.append(TurnFigure(id: .context, label: Words.t("figure.context"),
+                                  value: Words.t("figure.context.value", ["used": grouped(s.nPast), "total": grouped(nCtx)]),
+                                  hint: Words.t("figure.context.hint")))
         }
         if s.mtpDecodes > 0, s.mtpDrafted > 0 {
-            out.append(TurnFigure(id: .drafts, label: "Guesses kept", value: "\(s.mtpAccepted) of \(s.mtpDrafted) guesses",
-                                  hint: "The share of tokens guessed ahead that the model confirmed. More kept means faster "
-                                      + "answers."))
+            out.append(TurnFigure(id: .drafts, label: Words.t("figure.drafts"),
+                                  value: Words.t("figure.drafts.value", ["kept": s.mtpAccepted, "drafted": s.mtpDrafted]),
+                                  hint: Words.t("figure.drafts.hint")))
         }
         if s.cancelled {
-            out.append(TurnFigure(id: .stopped, label: "Stopped", value: "", hint: "The answer was stopped before it finished."))
+            out.append(TurnFigure(id: .stopped, label: Words.t("figure.stopped"), value: "", hint: Words.t("figure.stopped.hint")))
         }
         return out
     }
@@ -204,15 +201,10 @@ public enum StatusWords {
     public enum Mood: Sendable { case idle, busy, alert, sleep }
 
     /// A model ready to answer: the promise that nothing leaves the phone.
-    public static let greeting = "Private: everything stays on this phone."
+    public static var greeting: String { Words.t("buddy.hello") }
 
-    /// A measurement asked for on Machine, which loads nothing after (web `status.measuring.long`).
-    public static let measuringPlan = "Measuring this phone for the plan…"
-    /// Stop on a measurement or a load, and the words while it takes effect (web `status.stop*`).
-    public static let stop = "Stop"
-    public static let stopping = "Stopping…"
-    /// Load the model again after a Stop (web `setup.startAgain`).
-    public static let startAgain = "Load it again"
+    /// A measurement asked for on Machine, which loads nothing after.
+    public static var measuringPlan: String { Words.t("status.measuring.long") }
 
     /// What a Stop ended: a load (an auto load's measurement included) or a measurement on its own.
     public enum Stopped: Sendable, Equatable { case load, measure }
@@ -220,19 +212,19 @@ public enum StatusWords {
     /// What a Stop ended, said like a failed load but not as an error (web `status.stopped.*`).
     public static func stopped(_ what: Stopped) -> String {
         switch what {
-        case .load: return "The load was stopped. Load a model again from Models when you want one."
-        case .measure: return "The measurement was stopped. The plan shown is the one held before it."
+        case .load: return Words.t("status.stopped.load")
+        case .measure: return Words.t("status.stopped.measure")
         }
     }
 
     public static func say(_ i: Input) -> (text: String, mood: Mood) {
-        guard i.reachable else { return ("The engine is not running.", .sleep) }
-        guard let state = i.engine else { return ("Connecting…", .busy) }
+        guard i.reachable else { return (Words.t("buddy.unreachable"), .sleep) }
+        guard let state = i.engine else { return (Words.t("buddy.waking"), .busy) }
         switch state {
-        case .planning: return ("Measuring this phone…", .busy)
-        case .loading: return ("Loading the model…", .busy)
-        case .error: return ("The model did not load. See Models.", .alert)
-        case .empty: return ("No model loaded", .sleep)
+        case .planning: return (Words.t("buddy.measuring"), .busy)
+        case .loading: return (Words.t("buddy.loading"), .busy)
+        case .error: return (Words.t("buddy.error"), .alert)
+        case .empty: return (Words.t("buddy.noModel"), .sleep)
         case .ready: return (greeting, .idle)
         }
     }

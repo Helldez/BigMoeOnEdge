@@ -112,9 +112,9 @@ public enum SettingsForm {
         /// The chip's words.
         public var text: String {
             switch self {
-            case .you: return "set by you"
-            case .plan: return "from the plan"
-            case .standard: return "default"
+            case .you: return Words.t("param.source.you")
+            case .plan: return Words.t("param.source.plan")
+            case .standard: return Words.t("param.source.default")
             }
         }
     }

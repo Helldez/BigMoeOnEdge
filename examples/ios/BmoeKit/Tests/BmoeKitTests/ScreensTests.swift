@@ -90,7 +90,7 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(DownloadPlan.bytesNeeded(files, in: dir, resumeDir: dir), 3_000_000_004)
         try Data("abcd".utf8).write(to: dir.appendingPathComponent("b.gguf"))
         XCTAssertEqual(DownloadPlan.bytesNeeded(files, in: dir, resumeDir: dir), 3_000_000_000)
-        XCTAssertEqual(DownloadPlan.spaceRefusal(needed: 3_000_000_000, free: 1_000_000_000), "needs 3.0 GB more, only 1.0 GB free")
+        XCTAssertEqual(DownloadPlan.spaceRefusal(needed: 3_000_000_000, free: 1_000_000_000), "needs 2.8 GiB more, only 954 MiB free")
         XCTAssertNil(DownloadPlan.spaceRefusal(needed: 3, free: 3))
         XCTAssertNil(DownloadPlan.spaceRefusal(needed: 3, free: nil)) // unreadable: the transfer says
         XCTAssertEqual(DownloadPlan.bytesNeeded([CatalogFile(name: "u.gguf", bytes: 0, url: "https://x/u")], in: dir, resumeDir: dir), 0)

@@ -4,7 +4,7 @@ import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.chat.ConversationStatus.Facts
 import io.bigmoeonedge.app.chat.ConversationStatus.Mood
 import io.bigmoeonedge.app.chat.TurnFigures
-import io.bigmoeonedge.app.chat.Words
+import io.bigmoeonedge.app.text.Words
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -63,7 +63,7 @@ class TurnFiguresTest {
         // No figure but the time split is a percentage.
         assertEquals(emptyList<Any>(), f.filter { it.id != "time" && it.value.contains('%') })
         f.forEach { assertTrue(it.hint.isNotEmpty()) }
-        assertEquals(Words.TIME_HINT, by.getValue("time").hint)
+        assertEquals(Words.t("figure.time.hint"), by.getValue("time").hint)
     }
 
     /** A model held whole in memory (the web's resident fixture): both speeds, all of its time computing. */
@@ -98,13 +98,13 @@ class TurnFiguresTest {
     @Test
     fun theWelcomeSaysWhatTheEngineDoes() {
         fun say(f: Facts) = ConversationStatus.of(f)
-        assertEquals(ConversationStatus(Words.UNREACHABLE, Mood.SLEEP), say(Facts(serverUp = false, infoKnown = true, engineState = "ready")))
-        assertEquals(Words.CONNECTING, say(Facts(serverUp = true, infoKnown = false, engineState = "")).text)
-        assertEquals(Words.MEASURING, say(ready.copy(engineState = "planning")).text)
-        assertEquals(Words.LOADING, say(ready.copy(engineState = "loading")).text)
-        assertEquals(ConversationStatus(Words.LOAD_ERROR, Mood.ALERT), say(ready.copy(engineState = "error")))
-        assertEquals(Words.NO_MODEL, say(ready.copy(engineState = "empty")).text)
-        assertEquals(ConversationStatus(Words.PRIVATE, Mood.IDLE), say(ready))
+        assertEquals(ConversationStatus(Words.t("buddy.unreachable"), Mood.SLEEP), say(Facts(serverUp = false, infoKnown = true, engineState = "ready")))
+        assertEquals(Words.t("buddy.waking"), say(Facts(serverUp = true, infoKnown = false, engineState = "")).text)
+        assertEquals(Words.t("buddy.measuring"), say(ready.copy(engineState = "planning")).text)
+        assertEquals(Words.t("buddy.loading"), say(ready.copy(engineState = "loading")).text)
+        assertEquals(ConversationStatus(Words.t("buddy.error"), Mood.ALERT), say(ready.copy(engineState = "error")))
+        assertEquals(Words.t("buddy.noModel"), say(ready.copy(engineState = "empty")).text)
+        assertEquals(ConversationStatus(Words.t("buddy.hello"), Mood.IDLE), say(ready))
     }
 
     @Test

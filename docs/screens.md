@@ -20,8 +20,9 @@ appears in every UI with no UI change. The exceptions are the one the composer i
 **Words.** Every word on a screen is plain: what a thing does, never a bare term of art. A figure
 says what it measures ("Answer speed 12 tok/s"), with a tooltip, or a line under it on a phone,
 that explains the unit ("a token is a piece of a word"). Every error says what to do next. The UIs
-are in English; the web UI keeps its words in one dictionary, and a key the code names that the
-dictionary lacks fails its tests.
+are in English, in one dictionary for every UI (`ui/src/lib/text/en.ts`, with the phones' own few in
+`phone.ts`: "this phone" where the web says "this computer"). The phone apps' dictionaries are
+written from it by `scripts/words.py`; a key any UI names that the dictionary lacks fails its checks.
 
 ## Layout
 
@@ -114,7 +115,9 @@ conversation with no folder.
   verbatim, with Copy and Edit: editing a past question and sending it again removes it and
   everything after it (`/edit`), and the screen says so before. The model's answer as sanitised
   Markdown (no scripts, forms or styles from the model), code blocks highlighted with a Copy button;
-  its reasoning folded above it ("Reasoning", open while it streams). Under a finished answer: Copy,
+  its thinking folded above it ("Thinking", open while it streams). While it streams the view
+  stays pinned to the bottom until the reader scrolls up; then it stays where they are and **Jump
+  to latest** pins it again. The same on every UI. Under a finished answer: Copy,
   Answer again on the last one (the last question sent again), and, on the local model, **the
   answer's figures** from the turn's own summary. On the web UI they sit behind one closed
   disclosure, "How it ran", with no figure showing until it is opened: then the writing speed, the
@@ -153,7 +156,7 @@ conversation with no folder.
   typed path elsewhere), the **mode** (Ask first, Read only, Full access, each with a line saying
   what it allows; Full access warns above the composer while a folder is set), the **model**
   (the local model, or a saved provider's model, saying that messages then go there). What changes
-  one message rather than the conversation is behind one **+**: **Reasoning** where the local model
+  one message rather than the conversation is behind one **+**: **Thinking** where the local model
   has a switch for it, **Attach an image** (below), and **Pick from options** (below, "Choose");
   one that is on is said in words beside the +. Under a finger every chip is 44 px and the
   placeholder does not mention keys; at a phone's width the bar is one row: the agent, folder and
@@ -550,7 +553,8 @@ server's, beside a code the app reads for a colour.
   its value came from, and the value; a tap opens the brief, the full reason behind Why, and the way
   to the setting's own control, the row Settings draws for it from the parameter table, so a value
   is changed in place and kept as the person's (a choice with no row in the table still leads to
-  Settings). The phone apps have no priced editor: a change applies at the next load as in Settings.
+  Settings). A value is tried before it is kept, as on the web: what it changes, priced against the
+  plan, and the recent runs set beside it.
 - **Why this plan**, after the other devices: the free memory of the whole (`host.holdable`,
   `host.text`), the model (its size and `model_facts.size_text`), and what follows (the plan's
   sentence with the regime's brief), as a chain; the speed is the mat's foot, just above.
@@ -710,17 +714,17 @@ figures it cannot have.
   after the run, the prefill rate, time to first token, the bytes streamed and the cache's
   resident size against its budget; under speculation, what the guesses bought. The figures come
   from the `token` and `done` events and nowhere else.
-- **Records.** The desktop server writes its own per-token CSV when launched with one, which the
-  web UI does not read yet; the phone writes one per loaded model from the same events, in the
-  same shape, once **Record** is on (off by default, the switch at the top of the phone's Records,
-beside the files it writes). The phone's screen lists them,
-  shows one with its configuration preamble and per-turn summaries, correlates columns of one
-  file, compares one column of two files on one axis, and shares a file. A glossary names every
+- **Records.** The server writes one per-token CSV per loaded model once **Record** is on (off by
+  default, the switch at the top of Records, beside the files it writes;
+  [server-api.md](server-api.md#metrics-records-and-the-engine-log)). Every UI lists them, shows one
+  with its configuration preamble and per-turn summaries, correlates columns of one file, compares
+  one column of two files on one axis, and downloads or shares a file. A glossary names every
   column and every configuration key.
-- **Engine log (phone).** Under the switch, a **Share** for the engine's own log: every line the
-  server wrote during this start and the one before, kept in a file whether or not Record is on. A
-  model that never finished loading leaves no CSV, and a phone that went down while loading leaves no
-  in-memory tail; the start after is the one that comes next, so it keeps the earlier file beside its own.
+- **Engine log.** The engine's last lines, as the server keeps them (`GET /api/log`), with Copy and
+  Download on the web and Share on a phone. The Android app also keeps every line its server wrote
+  during this start and the one before in a file, whether or not Record is on, and shares those: its
+  server is a process of its own, and a phone that went down while loading leaves no in-memory
+  tail; the start after is the one that comes next, so it keeps the earlier file beside its own.
 
 ## What is deliberately not a screen
 
@@ -738,11 +742,11 @@ only that:
 
 - **No agent.** No workspaces, mode, model route or providers in the composer; no tool calls,
   approvals or file preview in the transcript; no Skills, Tasks or Server & apps screens,
-  and no notification of a run. The conversation list is by date, its rows marked while they are
-  being answered or after an error.
+  and no notification of a run. The conversation list is by date, with the same title search, its
+  rows marked while they are being answered or after an error.
 - **Messages as above.** The person's text with Copy and Edit and send again (on a long press),
   the answer as Markdown with its reasoning folded above it, a Copy on each code block (above the
-  code, with its language), Copy under it and Answer again on the last one, the server's notices, Stop, and the System prompt from the top bar (none under
+  code, with its language), Copy under it and Answer again on the last one, the server's notices, Stop, Thinking per message behind the composer's + where the model can think, and the System prompt from the top bar (none under
   `--chat-only`, and it says so). Choose from options stays, in the composer, and so does
   Image: the composer's + offers an image from the photos or the camera, disabled with the reason
   while the loaded model reads none, and a message shows the images it carried.

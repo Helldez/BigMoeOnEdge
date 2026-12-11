@@ -28,6 +28,7 @@ import type {
   HfModelsResponse,
   HfSearchResponse,
   Info,
+  MetricsRecords,
   ModelsResponse,
   ParamSpec,
   Plan,
@@ -146,6 +147,20 @@ export async function request<T>(method: string, path: string, body?: unknown, g
   return data as T;
 }
 
+/** A text answer (a record, the log), with the key the page holds; fails as `request` does. */
+export async function requestText(path: string): Promise<string> {
+  const res = await fetch(path, { headers: auth.headers() });
+  if (!res.ok) throw await failed(res);
+  return res.text();
+}
+
+function isMetricsRecords(v: unknown): v is MetricsRecords {
+  const o = v as Partial<MetricsRecords> | null;
+  return typeof o === 'object' && o !== null && typeof o.recording === 'boolean' && Array.isArray(o.records);
+}
+
+const recordPath = (name: string) => `api/metrics/records/${encodeURIComponent(name)}`;
+
 export const api = {
   info: () => request<Info>('GET', 'api/info', undefined, isInfo),
   params: () => request<ParamSpec[]>('GET', 'api/params', undefined, isParamSpecList),
@@ -207,6 +222,21 @@ export const api = {
   runs: () =>
     request<{ runs: RunEntry[] }>('GET', 'api/runs', undefined, (v): v is { runs: RunEntry[] } =>
       typeof v === 'object' && v !== null && Array.isArray((v as { runs?: unknown }).runs)),
+  /** The per-token metrics records the server keeps, and whether it writes one for each load. */
+  metricsRecords: () => request<MetricsRecords>('GET', 'api/metrics/records', undefined, isMetricsRecords),
+  /** Record (or stop recording) from the next load on; the server keeps the choice. */
+  setRecording: (on: boolean) =>
+    request<{ recording: boolean }>('POST', 'api/metrics/recording', { on }, (v): v is { recording: boolean } =>
+      typeof (v as { recording?: unknown } | null)?.recording === 'boolean'),
+  /** One record as the CSV the server wrote. */
+  metricsRecord: (name: string) => requestText(recordPath(name)),
+  deleteMetricsRecord: (name: string) => request<unknown>('DELETE', recordPath(name)),
+  /** The last `lines` lines the engine logged. */
+  log: (lines = 400) =>
+    request<{ lines: string[] }>('GET', `api/log?lines=${lines}`, undefined, (v): v is { lines: string[] } =>
+      Array.isArray((v as { lines?: unknown } | null)?.lines)),
+  /** The same lines as one text, for a file. */
+  logText: () => requestText('api/log/text'),
   /** A decision: the model picks one of `choices` from a single prefill (docs/decide.md). */
   decide: (body: { prefix: string; suffix: string; choices: string[]; reuse_prefix?: boolean }) =>
     request<DecideResult>('POST', 'api/decide', body, isDecideResult),

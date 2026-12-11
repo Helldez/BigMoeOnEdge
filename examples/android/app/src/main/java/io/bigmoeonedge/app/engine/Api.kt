@@ -104,8 +104,23 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
     fun applyPlan(load: Boolean = false): JSONObject =
         send("POST", "/api/plan/apply", if (load) JSONObject().put("load", true) else null, if (load) SLOW_MS else QUICK_MS)
 
+    /** The plan again with [values] pinned (a null value: back to the plan) and what that does; nothing is kept. */
+    fun tryPlan(values: JSONObject): JSONObject = send("POST", "/api/plan/try", JSONObject().put("values", values), SLOW_MS)
+    /** The runs this server made, newest first. */
+    fun runs(): JSONObject = getJson("/api/runs", QUICK_MS)
+
     /** Reads the release feed, the one network request the app makes only when a person asks. */
     fun update(): JSONObject = getJson("/api/update", SLOW_MS)
+
+    // ── per-token metrics records and the engine's log (written and kept by the server) ──
+
+    fun metricsRecords(): JSONObject = getJson("/api/metrics/records", QUICK_MS)
+    fun setMetricsRecording(on: Boolean): JSONObject = send("POST", "/api/metrics/recording", JSONObject().put("on", on), QUICK_MS)
+    /** One record's CSV text: small (a row per token), so it is read whole. */
+    fun metricsRecord(name: String): String = get("/api/metrics/records/" + seg(name), SLOW_MS)
+    fun deleteMetricsRecord(name: String): JSONObject = send("DELETE", "/api/metrics/records/" + seg(name), null, QUICK_MS)
+    /** The last [lines] lines the server logged, oldest first. */
+    fun log(lines: Int): JSONObject = getJson("/api/log?lines=$lines", QUICK_MS)
 
     // ── conversations (docs/agent.md): held by the server, plain chat under --chat-only ──
 
@@ -118,8 +133,8 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
     }
 
     /** Answers `202 {item}` at once; the answer streams on the event stream. [images]: data URLs, sent only when there are any. */
-    fun sendMessage(id: String, text: String, images: List<String> = emptyList()): JSONObject =
-        send("POST", "/api/conversations/" + seg(id) + "/messages", ItemReducer.messageBody(text, images), QUICK_MS)
+    fun sendMessage(id: String, text: String, images: List<String> = emptyList(), think: Boolean? = null): JSONObject =
+        send("POST", "/api/conversations/" + seg(id) + "/messages", ItemReducer.messageBody(text, images, think), QUICK_MS)
 
     /** Drops [item] and what follows it, then sends [text] and [images] in its place: edit, and Answer again. */
     fun editMessage(id: String, item: String, text: String, images: List<String> = emptyList()): JSONObject =
