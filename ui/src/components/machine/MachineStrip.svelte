@@ -160,7 +160,7 @@
     display: flex;
     align-items: baseline;
     gap: var(--s1);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     line-height: 1.25;
   }
@@ -173,7 +173,7 @@
     overflow: hidden;
   }
   .fact {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     padding-left: calc(0.5rem + var(--s1));
     white-space: nowrap;
@@ -219,7 +219,7 @@
     margin-bottom: var(--words-h);
   }
   .said {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     max-width: 8rem;
     margin-top: var(--s1);

@@ -92,12 +92,12 @@
     gap: var(--s1) var(--s3);
   }
   .title {
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
     font-weight: 650;
   }
   .status {
     color: var(--muted);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .status.on {
     color: var(--ok);
@@ -108,7 +108,7 @@
   }
   h3 {
     margin: var(--s4) 0 var(--s2);
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
   }
   .row {
     display: flex;
@@ -121,7 +121,7 @@
     flex: 1 1 16rem;
     min-width: 0;
     overflow-wrap: anywhere;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
   }
   .key {
     display: block;
@@ -129,8 +129,5 @@
   }
   .key span + span {
     margin-left: 0.5ch;
-  }
-  .small {
-    font-size: 0.8125rem;
   }
 </style>

@@ -247,7 +247,7 @@
 <style>
   .hf h3 {
     margin: 0 0 var(--s2);
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   .steps {
     list-style: none;
@@ -256,7 +256,7 @@
     gap: 0.25rem;
     padding: 0;
     margin: 0 0 0.5rem;
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   /* Where the search is: plain words along the top, the current one in ink. */
   .steps li {

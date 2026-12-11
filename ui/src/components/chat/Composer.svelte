@@ -16,6 +16,7 @@
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
   import { href } from '../../lib/route';
+  import { TOUCH_OR_NARROW } from '../../lib/media';
 
   let text = $state('');
   let options = $state('');
@@ -89,7 +90,7 @@
   // A finger has no Enter key to learn about: the placeholder says so only where there is a keyboard.
   let coarse = $state(false);
   $effect(() => {
-    const q = matchMedia('(pointer: coarse), (max-width: 640px)');
+    const q = matchMedia(TOUCH_OR_NARROW);
     coarse = q.matches;
     const on = () => (coarse = q.matches);
     q.addEventListener('change', on);
@@ -392,7 +393,7 @@
   }
   /* A per-message extra that is on: said in words beside the "+", so it is not forgotten. */
   .state {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     color: var(--accent-ink);
     font-weight: 550;
   }
@@ -508,7 +509,7 @@
     gap: var(--s2);
     margin: 0;
     padding: var(--s1) var(--s3);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     color: var(--warn);
     background: var(--warn-tint);
     border-radius: var(--radius);

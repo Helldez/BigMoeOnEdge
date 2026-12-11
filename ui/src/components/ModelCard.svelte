@@ -124,11 +124,6 @@
   .card-link:active {
     background: var(--surface);
   }
-  @media (prefers-reduced-motion: reduce) {
-    .card-link {
-      transition: none;
-    }
-  }
   .card-link.compact {
     justify-content: center;
     padding: 0;
@@ -144,7 +139,7 @@
     min-height: 44px;
     padding: 0 var(--s2);
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     text-decoration: none;
     white-space: nowrap;
   }
@@ -155,7 +150,7 @@
     overflow: hidden;
   }
   .name {
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -166,7 +161,7 @@
     grid-template-columns: auto 1fr auto;
     gap: 3px var(--s2);
     margin-top: var(--s1);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
   }
   .meter {
     --role: var(--series-3);
@@ -201,13 +196,8 @@
     color: var(--text);
     text-align: right;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .fill {
-      transition: none;
-    }
-  }
   .state {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -457,7 +457,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--s3);
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   /* Where the person is: three plain steps, the current one in ink, no numbered circles. */
   .steps {
@@ -468,7 +468,7 @@
     gap: var(--s5);
     flex-wrap: wrap;
     color: var(--muted);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .steps li {
     display: inline-flex;
@@ -498,13 +498,13 @@
     overflow-wrap: break-word;
     min-width: 0;
     margin: 0;
-    font-size: 1.5rem;
+    font-size: var(--fs-2xl);
     letter-spacing: -0.02em;
   }
   .lead {
     max-width: 40rem;
     color: var(--muted);
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
   }
   .lead p {
     margin: 0 0 var(--s1);
@@ -560,7 +560,7 @@
   }
   .sub {
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .gfx {
     display: flex;
@@ -574,7 +574,7 @@
   }
   .gfx h2 {
     margin: 0;
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   .gfx p {
     margin: 0;
@@ -585,7 +585,7 @@
   }
   .sub-title {
     margin: var(--s2) 0 0;
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   .check {
     display: flex;
@@ -601,7 +601,7 @@
   }
   .verdict {
     font-weight: 650;
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
   }
   .verdict.ok {
     color: var(--ok);
@@ -612,27 +612,6 @@
   .verdict.err,
   .bad {
     color: var(--err);
-  }
-  .spinner {
-    display: inline-block;
-    width: 0.9em;
-    height: 0.9em;
-    margin-right: 0.5em;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    vertical-align: -0.1em;
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation: none;
-    }
   }
   .single {
     display: flex;

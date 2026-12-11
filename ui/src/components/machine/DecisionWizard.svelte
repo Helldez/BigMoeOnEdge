@@ -184,7 +184,7 @@
     color: var(--muted);
   }
   .yours {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--accent-ink);
   }
   .pic {
@@ -212,11 +212,11 @@
     margin: 0;
   }
   .count {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   h4 {
     margin: var(--s4) 0 var(--s2);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     color: var(--muted);
     font-weight: 600;
   }
@@ -248,7 +248,7 @@
     padding-bottom: var(--s2);
     border-bottom: var(--edge) solid var(--line);
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
   }
   .nv {
@@ -272,7 +272,7 @@
   .more summary {
     cursor: pointer;
     color: var(--accent-ink);
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     font-weight: 550;
   }
   .notes {
@@ -280,7 +280,7 @@
     display: grid;
     grid-template-columns: minmax(10rem, 16rem) minmax(0, 1fr);
     gap: var(--s2) var(--s4);
-    font-size: 0.88rem;
+    font-size: var(--fs-md);
   }
   .notes dt {
     font-weight: 600;

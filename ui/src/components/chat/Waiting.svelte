@@ -68,7 +68,7 @@
   }
   p {
     margin: 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     font-weight: 550;
     color: var(--muted);
   }
@@ -86,17 +86,7 @@
     transform-origin: left;
     transition: transform 0.6s ease-out;
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .mark {
-      animation: breathe 1.4s ease-in-out infinite alternate;
-    }
-    @keyframes breathe {
-      from {
-        opacity: 1;
-      }
-      to {
-        opacity: 0.45;
-      }
-    }
+  .mark {
+    animation: pulse 1.4s ease-in-out infinite alternate;
   }
 </style>

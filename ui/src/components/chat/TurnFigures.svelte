@@ -49,7 +49,7 @@
 
 <style>
   .turn {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   /* Opened, it takes the row under the answer's actions instead of squeezing beside them. */
   .turn[open] {

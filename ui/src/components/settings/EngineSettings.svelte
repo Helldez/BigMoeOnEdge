@@ -223,7 +223,7 @@
   }
   .saving {
     margin-right: auto;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   /* The groups are folds on the ground, one hairline between them, each opening onto its rows: no
      sheet around them, so a row is never a box in a box. */
@@ -260,15 +260,15 @@
   }
   .title {
     flex: 1;
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
     font-weight: 650;
   }
   .advanced > summary .title {
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   .ghelp {
     flex-basis: 100%;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     order: 2;
   }
   /* The title takes the row, the count and the opening chevron (app.css) sit at its end, the help

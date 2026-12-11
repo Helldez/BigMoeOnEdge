@@ -52,13 +52,13 @@
   .runs {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
   }
   th {
     text-align: left;
     font-weight: 500;
     color: var(--muted);
-    font-size: 0.78rem;
+    font-size: var(--fs-sm);
     padding: 0 var(--s2) var(--s2);
     border-bottom: var(--edge) solid var(--line);
   }
@@ -74,13 +74,10 @@
   .chip {
     display: inline-block;
     margin: 0.15rem 0.25rem 0 0;
-    font-size: 0.78rem;
+    font-size: var(--fs-sm);
     padding: 0.05rem 0.45rem;
     border-radius: var(--pill);
     background: var(--accent-tint);
     color: var(--accent-ink);
-  }
-  .small {
-    font-size: 0.8rem;
   }
 </style>

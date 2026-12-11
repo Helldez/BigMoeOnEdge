@@ -136,7 +136,7 @@
     min-width: 0;
   }
   .hint {
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   h4 {
     margin: 0.5rem 0 0;

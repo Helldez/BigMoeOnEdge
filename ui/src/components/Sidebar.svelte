@@ -309,7 +309,7 @@
     align-items: center;
     gap: var(--s1);
     margin: var(--s3) var(--s2) var(--s1);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     font-weight: 600;
     color: var(--muted);
     letter-spacing: 0;
@@ -341,7 +341,7 @@
     border-radius: var(--radius);
     color: var(--text);
     text-decoration: none;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .title {
     flex: 1;
@@ -358,21 +358,11 @@
     border-radius: 1px;
     background: var(--series-3);
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .writing {
-      animation: tick 1s steps(2, jump-none) infinite;
-    }
-    @keyframes tick {
-      from {
-        opacity: 1;
-      }
-      to {
-        opacity: 0.25;
-      }
-    }
+  .writing {
+    animation: tick 1s steps(2, jump-none) infinite;
   }
   .when {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
   }
   .row-actions {
     display: none;
@@ -437,7 +427,7 @@
     border-radius: var(--radius);
     color: var(--muted);
     text-decoration: none;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     font-weight: 500;
   }
   .nav.rail a {

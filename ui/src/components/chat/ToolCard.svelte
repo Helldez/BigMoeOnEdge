@@ -120,7 +120,7 @@
     gap: var(--s2);
     min-height: 2.5rem;
     padding: var(--s1) var(--s2) var(--s1) var(--s3);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .ico {
     color: var(--muted);
@@ -133,7 +133,7 @@
   }
   .stat {
     font-family: var(--mono);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
   }
   .add {
     color: var(--ok);
@@ -171,12 +171,12 @@
     align-items: flex-start;
     margin: 0;
     color: var(--text);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .cmd,
   .result {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     max-height: 18rem;
     overflow: auto;
     white-space: pre-wrap;

@@ -116,7 +116,7 @@
     margin: 0;
     display: flex;
     gap: var(--s3);
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   .link {
     border: 0;

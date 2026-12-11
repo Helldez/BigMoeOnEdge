@@ -270,7 +270,7 @@
   }
   .server h2 {
     margin: 0;
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   .server p {
     margin: 0;
@@ -282,7 +282,7 @@
     gap: var(--s2);
   }
   .url code {
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
   }
   .apis {
     list-style: none;
@@ -310,7 +310,7 @@
     border-radius: var(--radius);
   }
   .section {
-    font-size: 1rem;
+    font-size: var(--fs-base);
     margin: var(--s5) 0 var(--s3);
   }
   .sub {
@@ -393,7 +393,7 @@
   }
   .client h3 {
     margin: 0;
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   .client p {
     margin: 0;
@@ -440,7 +440,7 @@
   .snippet pre {
     margin: 0;
     padding-right: 5.5rem;
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     max-height: 14rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

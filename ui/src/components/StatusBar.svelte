@@ -93,7 +93,7 @@
 <style>
   .notices .banner {
     margin: var(--s3) var(--s4) 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     padding: var(--s2) var(--s3);
   }
   .grow {

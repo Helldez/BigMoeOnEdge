@@ -57,8 +57,8 @@
   // A list of models to get shows the ones good here (fit, and at a reader's pace once the machine
   // is priced; only the fit before): the rest wait behind one button. A row not checked yet stays,
   // so the list fills in as answers come instead of starting empty.
-  const machinePriced = $derived(rows.some((r) => r.tokS));
-  const suits = (r: (typeof rows)[number]) => !r.check || (machinePriced ? r.good : r.check.verdict?.runs_here === true);
+  const priced = $derived(rows.some((r) => r.tokS));
+  const suits = (r: (typeof rows)[number]) => !r.check || (priced ? r.good : r.check.verdict?.runs_here === true);
   let showAll = $state(false);
   const shown = $derived(dominated === 'hide' && !showAll ? rows.filter(suits) : rows);
   const hiddenCount = $derived(rows.length - shown.length);
@@ -66,7 +66,6 @@
   // it, cyan for what this computer holds in memory, blue for what it would read from storage.
   const ruler = $derived(Math.max(1, ...rows.map((r) => r.bytes || 0)));
   const byId = $derived(new Map(entries.map((e) => [e.id, e])));
-  const priced = $derived(rows.some((r) => r.tokS));
   const pending = $derived(entries.some((e) => !advisor.checks[e.id] || advisor.checks[e.id].state === 'pending'));
   // The row the panel speaks of: the one picked, else the first of the order.
   const focus = $derived(rows.find((r) => r.id === selected) ?? (compact ? undefined : rows[0]));
@@ -219,7 +218,7 @@
     border-radius: var(--pill);
     min-height: 2rem;
     padding: 0 var(--s3);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .seg button.on {
     background: var(--accent-fill);
@@ -250,7 +249,7 @@
     overflow-x: auto;
   }
   table {
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
   }
   th {
     padding: var(--s2) var(--s3);
@@ -291,9 +290,13 @@
   .pick strong {
     font-weight: 650;
   }
+  /* One second line in every row: quantization, bits a weight, size, each kept whole. */
   .sub {
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   /* The word under its bar, so the column stays as narrow as the bar and the row's action keeps
      its place beside the table instead of scrolling out of it. */
@@ -335,15 +338,9 @@
     margin-top: 2px;
     padding-top: 2px;
     border-top: var(--edge) solid var(--line-strong);
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     font-weight: 500;
     color: var(--muted);
-  }
-  /* One second line in every row: quantization, bits a weight, size, each kept whole. */
-  .sub {
-    display: flex;
-    flex-wrap: wrap;
-    min-width: 0;
   }
   .nw {
     flex: none;
@@ -351,13 +348,13 @@
   }
   .word {
     white-space: nowrap;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .bad {
     color: var(--err);
   }
   .speed strong {
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
     font-weight: 700;
   }
   .speed,
@@ -399,7 +396,7 @@
     overflow-wrap: break-word;
     min-width: 0;
     margin: 0;
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   .focus {
     display: flex;
@@ -441,30 +438,6 @@
   }
   .why p {
     margin-top: var(--s1);
-  }
-  .small {
-    font-size: 0.8125rem;
-  }
-  .spinner {
-    display: inline-block;
-    width: 0.9em;
-    height: 0.9em;
-    margin-right: 0.5em;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    vertical-align: -0.1em;
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation: none;
-    }
   }
   /* A narrow column: each model is a block, its fit under its name, the figures beside. */
   @container (max-width: 36rem) {

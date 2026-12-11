@@ -49,7 +49,7 @@
     min-width: 0;
   }
   .hint {
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
     margin: 0.4rem 0 0;
   }
 </style>

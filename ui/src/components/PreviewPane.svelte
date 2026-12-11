@@ -159,12 +159,12 @@
   }
   .name {
     font-weight: 600;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     white-space: nowrap;
   }
   .path {
     font-family: var(--mono);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -218,7 +218,7 @@
     border: none;
     border-radius: 0;
     flex: 1;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .skel {
     display: flex;

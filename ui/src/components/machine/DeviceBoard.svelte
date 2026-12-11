@@ -307,13 +307,13 @@
     border-radius: var(--pill);
     background: var(--bg);
     color: var(--text);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 550;
     line-height: 1.3;
   }
   .flow-note {
     margin: var(--s3) 0 0 calc(6.5rem + var(--s4));
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--text);
   }
@@ -358,21 +358,21 @@
   .said {
     margin: 0;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     line-height: 1.45;
     max-width: 22ch;
     text-wrap: pretty;
   }
   .none {
     margin: 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .lanes {
     display: flex;
     flex-wrap: wrap;
     gap: var(--s2) var(--s5);
     margin: var(--s5) 0 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     color: var(--muted);
   }
   .lanes strong {

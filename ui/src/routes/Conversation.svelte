@@ -200,7 +200,7 @@
   }
   .head h1 {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;

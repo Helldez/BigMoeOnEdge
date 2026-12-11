@@ -43,7 +43,7 @@
     display: flex;
     gap: var(--s2);
     align-items: flex-start;
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
     line-height: 1.4;
   }
   .ic {
@@ -89,6 +89,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
 </style>

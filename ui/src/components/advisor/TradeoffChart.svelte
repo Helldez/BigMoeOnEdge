@@ -84,7 +84,7 @@
     max-width: 22rem;
     height: auto;
     display: block;
-    font-size: 11px;
+    font-size: var(--fs-2xs);
     font-family: var(--ui);
   }
   .zone {
@@ -96,7 +96,7 @@
   }
   .pace-label {
     fill: var(--muted);
-    font-size: 10px;
+    font-size: 0.625rem;
   }
   .axis {
     stroke: var(--line-strong);
@@ -107,11 +107,11 @@
   .tick {
     fill: var(--muted);
     font-variant-numeric: tabular-nums;
-    font-size: 10px;
+    font-size: 0.625rem;
   }
   .axis-label {
     fill: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-2xs);
   }
   .pt {
     cursor: pointer;

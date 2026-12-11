@@ -71,7 +71,7 @@
   }
   .title {
     flex: 1;
-    font-size: 1.05rem;
+    font-size: var(--fs-lg);
   }
   .row {
     border-top: var(--edge) solid var(--line);
@@ -146,7 +146,7 @@
   }
   .hint {
     flex-basis: 100%;
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   .why > summary {
     color: var(--accent-ink);

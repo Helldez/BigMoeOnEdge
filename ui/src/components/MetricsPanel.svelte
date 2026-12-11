@@ -94,14 +94,14 @@
 <style>
   .empty h2 {
     margin: 0 0 var(--s1);
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   .empty p {
     margin: 0;
   }
   .meaning {
     margin-top: var(--s3);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .meaning dl {
     display: grid;
@@ -130,24 +130,24 @@
   .tile h2,
   .block h2 {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--muted);
   }
   .value {
     margin: 0;
-    font-size: 1.75rem;
+    font-size: var(--fs-3xl);
     font-weight: 600;
     letter-spacing: -0.02em;
   }
   .value small {
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     color: var(--muted);
     font-weight: 500;
   }
   .note {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   meter {
     width: 100%;
@@ -191,7 +191,7 @@
     flex-wrap: wrap;
     padding: 0;
     margin: var(--s3) 0 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .legend li {
     display: flex;

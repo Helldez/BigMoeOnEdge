@@ -123,13 +123,13 @@
   }
   h3 {
     margin: 0;
-    font-size: 1rem;
+    font-size: var(--fs-base);
     font-weight: 600;
   }
   .brief {
     margin: 0.125rem 0 0;
     color: var(--muted);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     line-height: 1.4;
   }
   .value {
@@ -137,7 +137,7 @@
     overflow-wrap: anywhere;
   }
   .src {
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     color: var(--muted);
   }
   .src.measured {
@@ -172,7 +172,7 @@
   }
   .help {
     margin: 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .answer {
     display: flex;
@@ -181,7 +181,7 @@
   }
   .lead {
     margin: 0;
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
   }
   .actions {
     display: flex;
@@ -191,7 +191,7 @@
   }
   .warn-text {
     color: var(--warn);
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   .err-text {
     color: var(--err);

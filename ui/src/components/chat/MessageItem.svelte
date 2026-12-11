@@ -179,18 +179,8 @@
     background: var(--series-3);
     box-shadow: 0 0 0 1px var(--shadow);
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .writing :global(.md > :last-child)::after {
-      animation: tick 1s steps(2, jump-none) infinite;
-    }
-    @keyframes tick {
-      from {
-        opacity: 1;
-      }
-      to {
-        opacity: 0.25;
-      }
-    }
+  .writing :global(.md > :last-child)::after {
+    animation: tick 1s steps(2, jump-none) infinite;
   }
   .thinking {
     margin-bottom: var(--s3);
@@ -199,7 +189,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--s1);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     color: var(--muted);
     font-weight: 550;
     list-style: none;
@@ -210,7 +200,7 @@
   .reasoning {
     margin-top: var(--s2);
     color: var(--muted);
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
   }
   .waiting {
     display: flex;
@@ -234,7 +224,7 @@
   .foot button {
     color: var(--muted);
     font-weight: 500;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .notice {
     display: flex;
@@ -244,7 +234,7 @@
     padding: var(--s2) var(--s3);
     border-radius: var(--radius);
     background: var(--surface-2);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .notice.warn {
     background: var(--warn-tint);

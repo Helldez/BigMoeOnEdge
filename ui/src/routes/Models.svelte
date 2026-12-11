@@ -448,14 +448,14 @@
   }
   .block > h2 {
     margin: 0 0 var(--s1);
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   .lead {
     margin: 0 0 var(--s4);
     max-width: 44rem;
   }
   .state-word {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .name {
     overflow-wrap: anywhere;
@@ -513,7 +513,7 @@
   .note,
   .err {
     margin: var(--s1) 0 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     overflow-wrap: anywhere;
   }
   .err {
@@ -550,7 +550,7 @@
   .small {
     min-height: 2rem;
     padding: 0 var(--s2);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .have {
     margin: 0 0 var(--s3);
@@ -577,6 +577,6 @@
   .sub {
     margin-left: var(--s2);
     font-weight: 400;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
 </style>

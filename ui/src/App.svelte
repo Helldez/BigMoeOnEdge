@@ -265,7 +265,7 @@
     flex: 1;
     min-width: 0;
     font-weight: 600;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

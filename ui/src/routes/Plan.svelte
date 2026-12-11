@@ -299,7 +299,7 @@
   }
   .verdict {
     margin: var(--s1) 0 0;
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
     color: var(--muted);
     max-width: 60ch;
     text-wrap: pretty;
@@ -310,7 +310,7 @@
     align-items: center;
     gap: var(--s1) var(--s3);
     margin: var(--s2) 0 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     overflow-wrap: anywhere;
   }
   .actions {
@@ -323,7 +323,7 @@
     gap: 0.6rem;
     align-items: flex-start;
     margin: 0 0 var(--s5);
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
   }
   .auto input {
     margin-top: 0.125rem;
@@ -376,7 +376,7 @@
   }
   .why h2 {
     margin: 0;
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   /* A panel not shown stays mounted (an open change keeps its draft) but takes no room. */
   .panel[hidden] {
@@ -384,7 +384,7 @@
   }
   .foot {
     margin: var(--s3) 0 0;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .dev {
     margin-top: var(--s6);
@@ -418,7 +418,7 @@
     text-wrap: balance;
   }
   .doc {
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
   }
   .diag {
     margin-top: 0.75rem;

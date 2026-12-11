@@ -69,7 +69,7 @@
   .md :global(h1),
   .md :global(h2),
   .md :global(h3) {
-    font-size: 1.05rem;
+    font-size: var(--fs-lg);
     margin: var(--s4) 0 var(--s2);
   }
   .md :global(blockquote) {
@@ -82,7 +82,7 @@
     display: block;
     overflow-x: auto;
     margin: 0 0 var(--s3);
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
   }
   .md :global(.code-block) {
     margin: 0 0 var(--s3);
@@ -103,7 +103,7 @@
     justify-content: space-between;
     padding: 2px var(--s1) 2px var(--s3);
     border-bottom: var(--edge) solid var(--line);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     font-family: var(--mono);
   }
