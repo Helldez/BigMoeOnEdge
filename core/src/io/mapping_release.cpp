@@ -1,6 +1,6 @@
 #include "mapping_release.h"
 
-// System headers at global scope, as in platform_io.cpp.
+// System headers at global scope, as in pio_internal.h.
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX // windows.h's max() macro would shadow std::max below

@@ -43,7 +43,12 @@ target_compile_definitions(bmoe_core PUBLIC BMOE_VERSION="${PROJECT_VERSION}")
 
 if(BMOE_HAVE_LLAMA)
     target_sources(bmoe_core PRIVATE
-        src/io/platform_io.cpp
+        src/io/pio_cgroup.cpp
+        src/io/pio_file.cpp
+        src/io/pio_lock.cpp
+        src/io/pio_memory.cpp
+        src/io/pio_process.cpp
+        src/io/pio_vm.cpp
         src/io/file_reader.cpp
         src/io/mapping_release.cpp
         src/io/parallel_copy.cpp
@@ -147,12 +152,15 @@ if(BMOE_HAVE_LLAMA)
         # `--dense-weights pinned` (pio::pinned_alloc; Darwin's needs no extra library).
         target_link_libraries(bmoe_core PUBLIC android)
         # The API is 26 and up. A build for an older minimum (Termux's toolchain targets 24, where the
-        # header marks the calls unavailable) binds it weakly, and platform_io.cpp asks the device in
-        # one place before any use. The error turns a call without that check into a build failure
-        # instead of a crash on an older device. At a minimum of 26 or more neither changes anything.
-        set_property(SOURCE src/io/platform_io.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        # header marks the calls unavailable) binds it weakly, and pio_lock.cpp asks the device in one
+        # place before any use. The error turns a call without that check into a build failure instead
+        # of a crash on an older device. At a minimum of 26 or more neither changes anything. Every
+        # platform_io file gets both: they share one header block (pio_internal.h).
+        set(_bmoe_pio_sources src/io/pio_cgroup.cpp src/io/pio_file.cpp src/io/pio_lock.cpp src/io/pio_memory.cpp
+                              src/io/pio_process.cpp src/io/pio_vm.cpp)
+        set_property(SOURCE ${_bmoe_pio_sources} APPEND PROPERTY COMPILE_DEFINITIONS
                      __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__)
-        set_property(SOURCE src/io/platform_io.cpp APPEND PROPERTY COMPILE_OPTIONS -Werror=unguarded-availability)
+        set_property(SOURCE ${_bmoe_pio_sources} APPEND PROPERTY COMPILE_OPTIONS -Werror=unguarded-availability)
     endif()
     if(WIN32)
         # QueryWorkingSetEx, behind the dense residency sensor (pio::vm_resident_sample). Newer SDKs
