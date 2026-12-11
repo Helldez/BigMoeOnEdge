@@ -4,6 +4,8 @@
 #include "../thinking_control.h"
 #include "../../moe/router_hook.h"
 
+#include "common.h"
+
 #include <algorithm>
 #include <exception>
 
@@ -17,14 +19,7 @@ LlamaDecideBackend::~LlamaDecideBackend() {
 }
 
 std::vector<Token> LlamaDecideBackend::tokenize(const std::string & text, bool special) const {
-    std::vector<Token> t(text.size() + 8);
-    int n = llama_tokenize(d_.vocab, text.c_str(), (int) text.size(), t.data(), (int) t.size(), special, special);
-    if (n < 0) {
-        t.resize(-n);
-        n = llama_tokenize(d_.vocab, text.c_str(), (int) text.size(), t.data(), (int) t.size(), special, special);
-    }
-    t.resize(std::max(0, n));
-    return t;
+    return common_tokenize(d_.vocab, text, special, special);
 }
 
 bool LlamaDecideBackend::render(const std::string & content, std::vector<Token> & out, std::string & error) {

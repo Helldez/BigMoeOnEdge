@@ -39,6 +39,9 @@
 #include "../io/mapping_release.h"
 #include "../io/parallel_copy.h"
 #include "../metrics/memory_snapshot.h"
+#include "../util/clock.h"
+#include "../util/stats.h"
+#include "../util/units.h"
 
 #include "ggml-backend.h"
 #include "llama.h"
@@ -93,10 +96,6 @@ using clock_t_ = std::chrono::steady_clock;
 // appends after the answer must still fit, or the next turn's prompt would not.
 constexpr int k_turn_end_reserve = 8;
 
-// The tokenizer's first guess at a prompt's length: its byte count plus the special tokens
-// add_special may put around it. A longer result is reported, and the buffer resized to it.
-constexpr int k_tokenize_slack = 8;
-
 // What a system with a commit limit keeps uncommitted beside what the session allocates to open: a run
 // allocates after it opens (a driver's own buffers, the decode's), and a session that opened with
 // 509 MiB to spare failed its first request (#759).
@@ -112,24 +111,6 @@ double secs(clock_t_::time_point a, clock_t_::time_point b) {
     return std::chrono::duration<double>(b - a).count();
 }
 
-// Graph width for the MTP draft context, and it wants to be SMALL.
-//
-// llama.cpp reserves a context's compute buffers for its widest ubatch, and the dominant term is the
-// output buffer, which scales with ubatch x vocabulary — at 256 on a 152k-vocab model that alone is
-// ~156 MB, inside a reservation measured at 493 MiB on device. The draft context never needs it:
-// at decode time it evaluates ONE token per draft step, the catch-up hands it at most 1 + draft_max
-// positions, and that catch-up asks for no logits at all. Only prefill ever feeds it a wide batch,
-// and that is one layer, so splitting it into more ubatches costs very little.
-//
-// The width was 256 until the device A/B showed what it cost. Half a gigabyte of reservation is what
-// tipped the phone past its memory budget: major faults per token went from ~69 without speculation
-// to 632 at draft 3, as the kernel swapped and dropped file pages to find the room. On this engine
-// memory is never free — it is the expert cache's, and the cache is what decides whether the wider
-// verify read set is a hit or a flash read.
-//
-// Raised to 1 + draft_max when a very wide draft asks for more, and clamped down to the target's own
-// ubatch so it is never the wider of the two.
-
 // The chosen token's log-probability at a position and the `n` most likely tokens there, most likely
 // first, from the raw logits: the distribution before any sampling stage, as llama.cpp's server
 // reports it.
@@ -140,14 +121,10 @@ struct PositionLogprobs {
 PositionLogprobs
 position_logprobs(const float * logits, int n_vocab, const llama_vocab * vocab, llama_token chosen, int n) {
     PositionLogprobs out;
-    float max_l = -INFINITY;
-    for (int v = 0; v < n_vocab; ++v)
-        max_l = std::max(max_l, logits[v]);
-    double sum = 0.0;
-    for (int v = 0; v < n_vocab; ++v)
-        sum += std::exp((double) logits[v] - max_l);
-    const float log_z = max_l + (float) std::log(sum);
-    if (chosen >= 0 && chosen < n_vocab) out.chosen = logits[chosen] - log_z;
+    // The normaliser perplexity and decide share, so a token's reported log-probability agrees with
+    // theirs to the last bit.
+    const detail::LogNorm z = detail::log_norm(logits, n_vocab);
+    if (chosen >= 0 && chosen < n_vocab) out.chosen = (float) z.logp(logits[chosen]);
     std::vector<int32_t> ids((size_t) n_vocab);
     for (int v = 0; v < n_vocab; ++v)
         ids[(size_t) v] = v;
@@ -155,19 +132,12 @@ position_logprobs(const float * logits, int n_vocab, const llama_vocab * vocab, 
     std::partial_sort(ids.begin(), ids.begin() + (ptrdiff_t) k, ids.end(),
                       [&](int32_t a, int32_t b) { return logits[a] > logits[b]; });
     for (size_t i = 0; i < k; ++i)
-        out.top.push_back({ids[i], common_token_to_piece(vocab, ids[i], true), logits[ids[i]] - log_z});
+        out.top.push_back({ids[i], common_token_to_piece(vocab, ids[i], true), (float) z.logp(logits[ids[i]])});
     return out;
 }
 
 llama_token argmax(const float * logits, int n_vocab) {
-    llama_token best = 0;
-    float best_v = logits[0];
-    for (int v = 1; v < n_vocab; ++v)
-        if (logits[v] > best_v) {
-            best_v = logits[v];
-            best = v;
-        }
-    return best;
+    return detail::argmax(logits, n_vocab);
 }
 
 // The generation phase's running measurement state, and the one place a generated token's cost is
@@ -314,8 +284,6 @@ int prefill_piece(const SessionConfig & cfg) {
 
 } // namespace
 
-// All native state lives here, behind the pimpl. Built once by Session::open(); every
-// generate() reuses the loaded model, the live context and the warm expert cache.
 namespace {
 // A run that does not stream keeps its routing only where it was asked to, and only for a MoE model.
 bool records_unstreamed(const SessionConfig & cfg) {
@@ -324,6 +292,8 @@ bool records_unstreamed(const SessionConfig & cfg) {
 
 } // namespace
 
+// All native state lives here, behind the pimpl. Built once by Session::open(); every
+// generate() reuses the loaded model, the live context and the warm expert cache.
 struct Session::Impl {
     SessionConfig cfg;
     std::string arch;
@@ -753,26 +723,11 @@ bool Session::vision() const {
     return impl_->media && impl_->media->vision();
 }
 std::vector<int32_t> Session::tokenize(const std::string & text, bool add_special, bool parse_special) const {
-    std::vector<llama_token> tokens(text.size() + k_tokenize_slack);
-    int n = llama_tokenize(impl_->vocab, text.c_str(), (int) text.size(), tokens.data(), (int) tokens.size(),
-                           add_special, parse_special);
-    if (n < 0) {
-        tokens.resize((size_t) -n);
-        n = llama_tokenize(impl_->vocab, text.c_str(), (int) text.size(), tokens.data(), (int) tokens.size(),
-                           add_special, parse_special);
-    }
-    tokens.resize((size_t) std::max(n, 0));
-    return tokens;
+    return common_tokenize(impl_->vocab, text, add_special, parse_special);
 }
 std::string Session::token_piece(int32_t token) const {
     if (token < 0 || token >= impl_->n_vocab) return "";
-    char buf[256];
-    const int n = llama_token_to_piece(impl_->vocab, token, buf, (int) sizeof(buf), 0, /*special*/ true);
-    if (n >= 0) return std::string(buf, (size_t) n);
-    std::string big((size_t) -n, '\0');
-    const int m = llama_token_to_piece(impl_->vocab, token, big.data(), (int) big.size(), 0, true);
-    big.resize((size_t) std::max(m, 0));
-    return big;
+    return common_token_to_piece(impl_->vocab, token, /*special*/ true);
 }
 bool Session::detokenize(const std::vector<int32_t> & tokens, std::string & text) const {
     for (const int32_t t : tokens)
@@ -822,19 +777,13 @@ PplResult Session::perplexity(const PplRequest & req) {
     const auto t0 = clock_t_::now();
     llama_context * ctx = im.ctx.get();
 
-    std::vector<llama_token> tokens(req.text.size() + 8);
-    int n = llama_tokenize(im.vocab, req.text.c_str(), (int) req.text.size(), tokens.data(), (int) tokens.size(),
-                           /*add_special*/ true, /*parse_special*/ false);
-    if (n < 0) {
-        tokens.resize(-n);
-        n = llama_tokenize(im.vocab, req.text.c_str(), (int) req.text.size(), tokens.data(), (int) tokens.size(), true,
-                           false);
-    }
+    std::vector<llama_token> tokens =
+        common_tokenize(im.vocab, req.text, /*add_special*/ true, /*parse_special*/ false);
+    const int n = (int) tokens.size();
     if (n < 2) {
         r.error = "text too short to score";
         return r;
     }
-    tokens.resize(n);
     if (n > im.cfg.n_ctx) {
         r.error =
             "text of " + std::to_string(n) + " tokens exceeds the session n_ctx (" + std::to_string(im.cfg.n_ctx) + ")";
@@ -952,9 +901,8 @@ PplResult Session::perplexity(const PplRequest & req) {
         }
         const detail::LogNorm z = detail::log_norm(lg, im.n_vocab);
         for (const std::string & c : req.choices) {
-            llama_token ct[8];
-            const int nc = llama_tokenize(im.vocab, c.c_str(), (int) c.size(), ct, 8, false, false);
-            if (nc < 1) {
+            const std::vector<llama_token> ct = common_tokenize(im.vocab, c, false, false);
+            if (ct.empty()) {
                 r.error = "choice '" + c + "' does not tokenize";
                 return r;
             }
@@ -973,7 +921,7 @@ PplResult Session::perplexity(const PplRequest & req) {
     r.experts_dropped = im.hook->experts_dropped() - dropped0;
     r.experts_reranked = im.hook->experts_reranked() - reranked0;
     r.experts_substituted = im.hook->experts_substituted() - substituted0;
-    r.seconds = secs(t0, clock_t_::now());
+    r.seconds = clock::seconds_since(t0);
     r.ok = true;
     return r;
 }
@@ -1414,7 +1362,7 @@ detail::DeviceAnswer Session::Impl::compare_device_answer(Opening & o) {
     const auto t0 = clock_t_::now();
     const bool timed = cfg.trial.answer_prompt_per_token >= 0.0f;
     const detail::DeviceAnswer a = detail::check_device_answer(ctx.get(), ref, cfg.trial.test_answer_differs, timed);
-    const double check_s = secs(t0, clock_t_::now());
+    const double check_s = clock::seconds_since(t0);
     const char * dev = cfg.trial.answer_device.c_str();
     if (a.verdict == detail::DeviceAnswer::Verdict::Unchecked) {
         log_printf(LogLevel::Warn,
@@ -1874,9 +1822,6 @@ bool Session::Impl::create_contexts(Opening & o) {
                    cfg.moe.device_cache_fill_lanes);
     }
 
-    // The draft context. For the model's own head: the same model and the same eval callback, in a
-    // context of the kind llama.cpp builds the head's graph in. For a draft file: that file's model.
-    // Either way it keeps its own narrow graph and KV (detail::draft_context_params).
     // The draft context opened with the target above (open_draft_context).
     if (ctx_dft) llama_set_n_threads(ctx_dft.get(), cfg.n_threads, n_threads_batch);
     return true;
@@ -2554,7 +2499,7 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                            "expert host buffer: %zu expert tensors, %.0f MiB, copied and pinned for %s (%.1f s "
                            "copying, %.1f s pinning); %.0f MiB of the mapping handed back",
                            experts.size(), mib(total), ggml_backend_dev_name(dev), secs(t0, t_copied),
-                           secs(t_copied, clock_t_::now()), mib(handed_back));
+                           clock::seconds_since(t_copied), mib(handed_back));
                 return true;
             }
         }
@@ -2586,7 +2531,7 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
                "expert host buffer: %zu expert tensors, %.0f MiB, copied into %s (%.1f s allocating, %.1f s "
                "copying); %.0f MiB of the mapping handed back",
                experts.size(), mib(total), ggml_backend_buft_name(buft), secs(t_alloc, t_copy),
-               secs(t_copy, clock_t_::now()), mib(handed_back));
+               clock::seconds_since(t_copy), mib(handed_back));
     return true;
 }
 
@@ -3413,7 +3358,7 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
                    "the model could not be opened on %s (%s, %llu MiB free there); the plan's other configuration "
                    "is opened instead",
                    placed_on.c_str(), error.c_str(), (unsigned long long) free_mib);
-        const double first_s = secs(t0, clock_t_::now());
+        const double first_s = clock::seconds_since(t0);
         const std::string first_error = error;
         self = place(*cfg.fallback, nullptr);
         // dt:open.unopened.stopped
@@ -3442,7 +3387,7 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     // device whose answers for this model were never compared with the cores' is exactly what the
     // check exists to keep from serving, and "could not compare" has not compared them. The next load
     // asks again.
-    const double first_s = secs(t0, clock_t_::now());
+    const double first_s = clock::seconds_since(t0);
     // The plan's own other part where it has one (SessionConfig::fallback), else this same
     // configuration on the cores.
     // dt:open.reopen
@@ -3556,7 +3501,7 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
         const auto t0 = clock_t_::now();
         const std::vector<uint32_t> & hot = *cfg.moe.device_cache_warm_experts;
         const size_t n = llama_moe_cache_warm(im.ctx.get(), hot.data(), hot.size());
-        const double s = secs(t0, clock_t_::now());
+        const double s = clock::seconds_since(t0);
         if (n > 0) {
             im.trials.result.warm_experts = (int) n;
             im.trials.result.warm_s = s;
@@ -3593,7 +3538,7 @@ std::unique_ptr<Session> Session::open_placed(const SessionConfig & cfg,
 
     im.fit_cache_to_free(cfg.moe);
 
-    im.load_seconds = secs(t_load0, clock_t_::now());
+    im.load_seconds = clock::seconds_since(t_load0);
     detail::log_memory_snapshot("session-ready");
     return self;
 }
@@ -4020,15 +3965,8 @@ struct Session::Impl::Turn {
             }
             n_prompt = (int) tokens.size();
         } else {
-            tokens.resize(prompt.size() + k_tokenize_slack);
-            n_prompt = llama_tokenize(im.vocab, prompt.c_str(), (int) prompt.size(), tokens.data(), (int) tokens.size(),
-                                      /*add_special*/ true, /*parse_special*/ true);
-            if (n_prompt < 0) {
-                tokens.resize(-n_prompt);
-                n_prompt = llama_tokenize(im.vocab, prompt.c_str(), (int) prompt.size(), tokens.data(),
-                                          (int) tokens.size(), true, true);
-            }
-            if (n_prompt > 0) tokens.resize(n_prompt);
+            tokens = common_tokenize(im.vocab, prompt, /*add_special*/ true, /*parse_special*/ true);
+            n_prompt = (int) tokens.size();
         }
         if (n_prompt < 1) {
             undo_history();
@@ -4230,7 +4168,7 @@ struct Session::Impl::Turn {
         const auto progress = [&](int i) {
             if (req.on_prefill)
                 req.on_prefill(
-                    PrefillProgress{n_prompt, (int) n_common, i - (int) n_common, secs(t_prefill0, clock_t_::now())});
+                    PrefillProgress{n_prompt, (int) n_common, i - (int) n_common, clock::seconds_since(t_prefill0)});
         };
         progress((int) n_common);
         for (int i = (int) n_common; i < n_prompt;) {
@@ -4326,7 +4264,7 @@ struct Session::Impl::Turn {
         // has actually got, so calling it before prefill would warn about a gap that is about to close.
         if (driver_on) common_speculative_begin(im.draft_driver.get(), /*seq_id*/ 0, tokens);
         llama_synchronize(ctx); // the last chunk may still be queued on a device, as in the decode bracket
-        prefill_seconds = secs(t_prefill0, clock_t_::now());
+        prefill_seconds = clock::seconds_since(t_prefill0);
         // Prefill attribution, closed here (the begin() snapshot sits above the chunk loop): deltas
         // of the cumulative counters across the prompt, the quantities the decode phase reports per
         // token. Read with the same rules: io is summed lane busy time under overlap, stall is the
@@ -4495,7 +4433,7 @@ struct Session::Impl::Turn {
         }
         im.mtp_drafted += s.n_draft;
         if (s.n_draft > 0) ++im.drafted_steps;
-        s.draft_s += secs(d0, clock_t_::now());
+        s.draft_s += clock::seconds_since(d0);
         if (moe.enabled) im.mtp_draft_read_bytes += im.source.stats().read_bytes - db0;
         return true;
     }
@@ -4617,7 +4555,7 @@ struct Session::Impl::Turn {
             batch_fill(im.mtp_batch, verify_toks.data(), 1 + s.n_acc, n_past, /*all_logits*/ false);
             if (!common_speculative_process(im.draft_driver.get(), to_common_batch(im.mtp_batch)))
                 return fail(RunError::Failed, "the draft context failed to process the verify batch");
-            s.draft_s += secs(p0, clock_t_::now());
+            s.draft_s += clock::seconds_since(p0);
             if (moe.enabled) im.mtp_draft_read_bytes += im.source.stats().read_bytes - pb0;
         }
         im.mtp_draft_seconds += s.draft_s;
@@ -4656,10 +4594,7 @@ struct Session::Impl::Turn {
         }
         for (size_t e = 0; e < confirmed.size() && n_gen < n_predict; ++e) {
             const llama_token out = confirmed[e];
-            char piece[256];
-            int np = llama_token_to_piece(im.vocab, out, piece, sizeof(piece), 0, true);
-            std::string delta = np > 0 ? std::string(piece, np) : std::string();
-            if (np < 0 && constrained()) delta = common_token_to_piece(im.vocab, out, true);
+            const std::string delta = common_token_to_piece(im.vocab, out, true);
             const size_t before = gen.size();
             gen += delta;
             if (!delta.empty()) gen_in.append(delta, out);
@@ -4862,7 +4797,7 @@ struct Session::Impl::Turn {
         s.s_per_token = n_gen ? gen_seconds / n_gen : 0.0;
         s.tokens_per_second = gen_seconds > 0 ? n_gen / gen_seconds : 0.0;
         // Close the accounting: the tail after the last decode belongs to no row, so add it here.
-        loop_overhead_s += secs(loop_mark, clock_t_::now());
+        loop_overhead_s += clock::seconds_since(loop_mark);
         s.loop_overhead_s_per_token = n_gen ? loop_overhead_s / n_gen : 0.0;
         s.n_prompt = n_prompt - (int) n_common; // tokens actually prefilled this turn (after KV reuse)
         s.n_past = chat_on ? (int) im.kv.size() : n_prompt + n_gen; // total context length now
