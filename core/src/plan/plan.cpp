@@ -1,5 +1,5 @@
 // Value-type helpers for the planning inputs and output: rate-curve lookup, device accounting, and
-// the rendered rationale. No rules live here — those are in planner.cpp.
+// the rendered rationale. No rules live here — those are in planner.cpp and its rule_*.cpp files.
 
 #include "bmoe/hardware_profile.h"
 #include "bmoe/model_profile.h"

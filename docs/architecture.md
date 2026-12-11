@@ -199,7 +199,11 @@ core/
                 decide/ — Session::decide() (see decide.md): pure policy over an IDecideBackend
                   port (prompt split, choice scoring, IPrefixCache), plus one llama.cpp adapter
     plan/       the hardware planner (hardware-planning.md). Two halves that must not mix:
-                planner, allocate, plan - pure rules over the profiles; no I/O, no platform names
+                planner, allocate, plan - pure rules over the profiles; no I/O, no platform names.
+                  planner is the order the rules run in; planning.h the state they share;
+                  cost_model the prices they compare sides on; rule_* one file per rule family
+                  (device_tier, expert_staging, layers_home, residency, graph_width, shared_device,
+                  devices, ledger, prefill, cache, cache_warm, io_runtime, threads, draft_home, spec)
                 backend_choice - which backend drives each card where two can (CUDA and Vulkan,
                   HIP and Vulkan), the faster measured; pure as the rules
                 routing - the routing record's text form, the LRU replay over it, the hit curve

@@ -237,7 +237,7 @@ struct ComputeDevice {
     // What a host half costs a layer of this device's graph, in seconds, 0 when unmeasured: a device
     // op, a host op at the decode's thread count, and a device op again, run through the scheduler as
     // a decode runs them, less the same ops all on the device. It is what a device cache's CPU share
-    // adds to every MoE layer whatever the share computes (planner.cpp, choose_device_cache_cpu_share),
+    // adds to every MoE layer whatever the share computes (rule_expert_staging.cpp, choose_device_cache_cpu_share),
     // and `split_seconds` does not see it: a copy timed on its own misses the host's thread pool waking
     // and the device's graph being cut. Measured on a 32 GB card: a share took a 48-layer decode graph
     // from 50 to 146 splits, about 58 us each, where the copy alone read 11 us.
@@ -405,7 +405,7 @@ struct HardwareProfile {
     // Every rung of that sweep, at the rate it reached: the counts the machine was asked about and
     // its answer for each, empty when unmeasured. A count past `best_threads` whose rate is here was
     // asked and lost, with every core left to it; the knob trial does not ask it again under a
-    // decode, where the expert reads take cores of their own (planner.cpp, thread_candidates).
+    // decode, where the expert reads take cores of their own (rule_threads.cpp, thread_candidates).
     struct ThreadRate {
         uint32_t threads = 0;
         double gibs = 0.0;
