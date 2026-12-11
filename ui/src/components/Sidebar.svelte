@@ -8,11 +8,12 @@
   import ModelCard from './ModelCard.svelte';
   import { timeMs, type ConversationSummary } from '../lib/agent';
   import { groupConversations } from '../lib/items';
-  import { href, type Route } from '../lib/route';
+  import { href, type Route, conversationHref } from '../lib/route';
   import { agent } from '../stores/agent.svelte';
   import { prefs } from '../stores/prefs.svelte';
   import { LOCALE, t } from '../lib/text';
   import { router } from '../stores/router.svelte';
+  import { clock } from '../stores/clock.svelte';
 
   let { drawer = false, onNavigate = () => {} }: { drawer?: boolean; onNavigate?: () => void } = $props();
 
@@ -21,11 +22,8 @@
   let renameText = $state('');
   let confirmDelete = $state('');
   let collapsed = $derived(prefs.sidebarCollapsed && !drawer);
-  let now = $state(Date.now());
-  $effect(() => {
-    const id = setInterval(() => (now = Date.now()), 60_000);
-    return () => clearInterval(id);
-  });
+  // Once a minute is enough for the day groups and the times beside each entry.
+  let now = $derived(clock.minute);
   let groups = $derived(groupConversations(agent.conversations, agent.workspaces, now, query));
 
   // The screens, the machine first: it is what the app is about. One column, open or folded.
@@ -40,7 +38,7 @@
 
   function newConversation() {
     agent.newConversation();
-    location.hash = '#/chat';
+    location.hash = href('chat');
     onNavigate();
   }
 
@@ -74,7 +72,7 @@
 
 <nav class="side" class:collapsed aria-label={t('nav.label')}>
   <div class="brand-row">
-    <a class="brand" href="#/chat" onclick={onNavigate} aria-label={t('app.name')}>
+    <a class="brand" href={href('chat')} onclick={onNavigate} aria-label={t('app.name')}>
       <span class="mark"><Logo size={24} /></span>
       {#if !collapsed}<span>{WORDMARK.name}</span>{/if}
     </a>
@@ -152,7 +150,7 @@
                   <input id="rename-{c.id}" type="text" bind:value={renameText} autofocus onblur={() => commitRename(c.id)} onkeydown={(e) => e.key === 'Escape' && (renaming = '')} />
                 </form>
               {:else}
-                <a class="entry" href="#/chat/{encodeURIComponent(c.id)}" onclick={onNavigate} aria-current={isOpen(c.id) ? 'page' : undefined}>
+                <a class="entry" href={conversationHref(c.id)} onclick={onNavigate} aria-current={isOpen(c.id) ? 'page' : undefined}>
                   <span class="title">{c.title || t('conversation.untitled')}</span>
                   {#if c.state === 'running'}
                     <span class="writing" title={t('state.running')}></span><span class="visually-hidden">{t('state.running')}</span>

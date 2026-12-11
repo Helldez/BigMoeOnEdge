@@ -22,6 +22,10 @@ export const en = {
   'action.save': 'Save',
   'action.showDetails': 'Show details',
 
+  // Units a figure is shown in.
+  'unit.tokPerSec': 'tok/s',
+  'unit.gbPerSec': 'GB/s',
+
   // Navigation and the frame.
   'nav.label': 'Conversations and screens',
   'nav.chat': 'Conversation',
@@ -101,7 +105,7 @@ export const en = {
   'conversation.welcome': 'What shall we do?',
   'conversation.welcome.here': 'Everything runs on this computer.',
   'conversation.welcome.loaded': '{name} is loaded. Nothing you write leaves this computer: ask a question, or pick a folder below and give it a job on your files.',
-  'strip.storage': 'reads {rate} GB/s',
+  'strip.storage': 'reads {rate}',
   'strip.memory': '{held} held',
   'conversation.machine': 'This computer: storage, memory and the devices that compute. Opens the Machine screen.',
   'conversation.try': 'Questions to try',
@@ -288,7 +292,6 @@ export const en = {
   'figure.stopped': 'Stopped',
   'figure.stopped.hint': 'The answer was stopped before it finished.',
   'figure.open': 'How it ran',
-  'figure.tg': '{rate} tok/s',
   'figure.pp': 'Read your message at {rate} tok/s',
   'figure.toPlan': 'See the plan',
   'figure.toMetrics': 'All figures',
@@ -887,7 +890,6 @@ export const en = {
   'machine.story.expected': 'Expected speed',
   'machine.story.measured': 'Measured speed',
   'machine.story.afterLoad': 'Measured once the model answers.',
-  'machine.tokensPerSecond': 'tok/s',
   'machine.band.memory': 'Memory',
   'machine.band.model': 'The model',
   'machine.band.other': 'System and other apps',
@@ -896,7 +898,7 @@ export const en = {
   'machine.band.onStorage': 'Read from storage as it writes',
   'machine.band.edge': "Where this computer's memory ends",
   'machine.storage': 'Storage',
-  'machine.storage.rate': 'Reads {rate} GB/s',
+  'machine.storage.rate': 'Reads {rate}',
   'machine.storage.holds': 'Holds the model, {size}',
   'machine.storage.streams': 'The parts of the model not in memory are read from here while it writes.',
   'machine.storage.once': 'The model is read from here once, as it loads.',
@@ -944,7 +946,6 @@ export const en = {
   'machine.runs.note': 'Words a second, the last answer of each run. Kept while the app runs.',
   'machine.dev': "For developers: the command line and the planner's full account",
   'machine.stage': 'How the model moves through this machine',
-  'machine.storage.unit': 'GB/s',
   'machine.memory.held': 'held',
   'machine.flow.streams': '{size} read as it writes',
   'machine.result.measured': 'tokens a second on the last answer',

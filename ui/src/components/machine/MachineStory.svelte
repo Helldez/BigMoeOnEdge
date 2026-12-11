@@ -39,7 +39,7 @@
   {#if rate !== null}
     <li>
       <span class="k">{check.measuredTokS !== null ? t('machine.story.measured') : t('machine.story.expected')}</span>
-      <span class="fig figure">{rateText(rate)} <span class="of">{t('machine.tokensPerSecond')}</span></span>
+      <span class="fig figure">{rateText(rate)} <span class="of">{t('unit.tokPerSec')}</span></span>
       <span class="txt">
         {#if plan.speed_check}<span class="badge {plan.speed_check.tone === 'ok' ? 'ok' : 'warn'}">{plan.speed_check.badge}</span> {plan.speed_check.against}
         {:else if check.measuredTokS === null}{t('machine.story.afterLoad')}{/if}

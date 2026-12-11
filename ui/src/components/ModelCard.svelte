@@ -9,7 +9,7 @@
   // storage's read rate and the compute's share of each token live while the model writes, and
   // the memory the run holds; at rest the two live meters read empty, never a made-up figure.
   import Moe, { type Mood } from './Moe.svelte';
-  import { formatBytes } from '../lib/format';
+  import { formatBytes, formatRate } from '../lib/format';
   import { downloadSummary } from '../lib/library';
   import { heldBytes } from '../lib/machine';
   import { modelTitle } from '../lib/modelName';
@@ -62,7 +62,7 @@
     const held = heldBytes(p);
     const idle = t('meter.idle');
     return [
-      { role: 'storage', label: t('machine.storage'), frac: p.host.storage_mibs > 0 ? clamp(read / p.host.storage_mibs) : 0, value: read > 0 ? `${((read * 1048576) / 1e9).toFixed(1)} ${t('machine.storage.unit')}` : idle },
+      { role: 'storage', label: t('machine.storage'), frac: p.host.storage_mibs > 0 ? clamp(read / p.host.storage_mibs) : 0, value: read > 0 ? formatRate(read) : idle },
       { role: 'memory', label: t('machine.memory'), frac: p.host.memory_total > 0 ? clamp(held / p.host.memory_total) : 0, value: held > 0 ? formatBytes(held) : idle },
       { role: 'compute', label: t('meter.compute'), frac: clamp(busy), value: live && busy > 0 ? t('meter.busy', { pct: Math.round(clamp(busy) * 100) }) : idle },
     ];

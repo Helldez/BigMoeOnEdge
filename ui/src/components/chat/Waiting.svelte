@@ -8,6 +8,7 @@
   import { agent } from '../../stores/agent.svelte';
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
+  import { clock } from '../../stores/clock.svelte';
 
   // Past this many seconds of reading, the words say a long message takes a while: what moves is
   // then the bar, and the words own up to the wait.
@@ -20,14 +21,10 @@
   let reading = $derived(p !== null && share < 1);
   let bar = $derived(p !== null && p.total - p.cached >= BAR_MIN_TOKENS);
 
+  // When this read began; the shared clock says how long it has run.
   let since = $state(Date.now());
-  let now = $state(Date.now());
-  $effect(() => {
-    if (!reading) return;
-    since = Date.now();
-    now = since;
-    const id = setInterval(() => (now = Date.now()), 1000);
-    return () => clearInterval(id);
+  $effect.pre(() => {
+    if (reading) since = Date.now();
   });
 
   let words = $derived.by(() => {
@@ -36,7 +33,7 @@
     const state = server.info?.state;
     if (agent.route === 'local' && (state === 'loading' || state === 'planning')) return t('buddy.loading');
     if (agent.sending) return t('waiting.sending');
-    if (reading) return (now - since) / 1000 > LONG_READ_S ? t('waiting.readingLong') : t('waiting.reading');
+    if (reading) return (clock.now - since) / 1000 > LONG_READ_S ? t('waiting.readingLong') : t('waiting.reading');
     return t('buddy.thinking');
   });
 </script>

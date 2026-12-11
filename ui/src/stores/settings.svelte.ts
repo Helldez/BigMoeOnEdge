@@ -1,6 +1,6 @@
 // Settings form state: debounced config writes and the per-field rejection reasons from the
 // last response.
-import { api } from '../lib/api';
+import { api, errorText } from '../lib/api';
 import type { ParamValue } from '../lib/types';
 import { server } from './server.svelte';
 
@@ -51,7 +51,7 @@ class SettingsStore {
       this.requestError = '';
       server.setConfig(cfg);
     } catch (e) {
-      this.requestError = e instanceof Error ? e.message : String(e);
+      this.requestError = errorText(e);
     } finally {
       this.saving = false;
     }

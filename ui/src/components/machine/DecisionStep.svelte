@@ -5,7 +5,7 @@
   // change on the facts it measured: nothing is kept until the person says so.
   import TryValue from './TryValue.svelte';
   import EffectList from './EffectList.svelte';
-  import { api } from '../../lib/api';
+  import { api, errorText } from '../../lib/api';
   import { worstTone, type Step } from '../../lib/machine';
   import type { PlanTry } from '../../lib/types';
   import { server } from '../../stores/server.svelte';
@@ -33,7 +33,7 @@
     try {
       tried = await api.tryPlan({ [step.spec.key]: draft });
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
       tried = null;
     } finally {
       busy = false;
@@ -55,7 +55,7 @@
       open = false;
       onKept(t('machine.kept', { label: step.spec.label }));
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -67,7 +67,7 @@
       open = false;
       onKept(t('machine.reset', { label: step.spec.label }));
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }

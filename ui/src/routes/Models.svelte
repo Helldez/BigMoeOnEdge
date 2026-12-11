@@ -8,20 +8,24 @@
   import PlanProgress from '../components/plan/PlanProgress.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
   import StreamingBadge from '../components/StreamingBadge.svelte';
-  import { api, isStopped } from '../lib/api';
+  import { api } from '../lib/api';
   import { formatBytes, resumeLabel } from '../lib/format';
   import { companionRow, foldedRows, libraryRows, type LibraryRow, type RowState } from '../lib/library';
   import { router } from '../stores/router.svelte';
   import { href } from '../lib/route';
   import { roleLabel, splitByRole } from '../lib/roles';
-  import type { CatalogEntry, DiscoveredModel, ModelsResponse } from '../lib/types';
+  import type { CatalogEntry, DiscoveredModel } from '../lib/types';
   import { advisor } from '../stores/advisor.svelte';
   import { server } from '../stores/server.svelte';
+  import { LibraryActions, library } from '../stores/library.svelte';
 
-  let data = $state<ModelsResponse | null>(null);
-  let error = $state('');
-  let actionError = $state('');
-  let pending = $state<Record<string, boolean>>({});
+  const actions = new LibraryActions();
+  let data = $derived(library.data);
+  let error = $derived(library.error);
+  let actionError = $derived(actions.error);
+  let pending = $derived(actions.pending);
+  const refresh = () => library.refresh();
+  const act = (key: string, fn: () => Promise<unknown>) => actions.run(key, fn);
   // The row a delete waits on a second press for, by key.
   let confirming = $state('');
   // The entry the person just started: its row is scrolled to, now and again when it lands on disk.
@@ -43,24 +47,19 @@
   let planning = $derived(server.info?.state === 'planning');
   let loading = $derived(server.info?.state === 'loading' || planning);
 
-  async function refresh() {
-    try {
-      data = await api.models();
-      error = '';
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    }
-  }
-
   // The catalog and, after it, what the server found at its sources (GET /api/discover): nobody
   // edits a list for a new model to be offered. A found model is a row like the catalog's, with the
   // same check; Get adds it at the commit it was found at, then downloads it.
   onMount(() => {
-    refresh();
+    const stop = library.follow();
     advisor.discover();
-    return server.subscribe((ev) => {
+    const off = server.subscribe((ev) => {
       if (ev.event === 'discover') advisor.discover();
     });
+    return () => {
+      stop();
+      off();
+    };
   });
   let found = $derived(
     new Map(
@@ -88,28 +87,6 @@
     });
   }
 
-  // A download that ends (done, error or cancelled) changes the local list and the statuses.
-  let seenFinished = server.downloadsFinished;
-  $effect(() => {
-    if (server.downloadsFinished !== seenFinished) {
-      seenFinished = server.downloadsFinished;
-      refresh();
-    }
-  });
-
-  async function act(key: string, fn: () => Promise<unknown>) {
-    pending = { ...pending, [key]: true };
-    actionError = '';
-    try {
-      await fn();
-    } catch (e) {
-      // A load the person stopped is said by the status bar, not as this action's error.
-      if (!isStopped(e)) actionError = e instanceof Error ? e.message : String(e);
-    } finally {
-      pending = { ...pending, [key]: false };
-    }
-  }
-
   function download(entry: CatalogEntry) {
     focusId = entry.id;
     act(`dl:${entry.id}`, async () => {
@@ -124,11 +101,9 @@
   async function added(id: string) {
     focusId = id;
     await refresh();
-    pending = { ...pending, [`dl:${id}`]: true };
     try {
-      await api.download(id);
+      await actions.pend(`dl:${id}`, () => api.download(id));
     } finally {
-      pending = { ...pending, [`dl:${id}`]: false };
       await refresh();
     }
   }
@@ -443,9 +418,9 @@
 
   <details class="where">
     <summary class="muted">{t('models.where')}</summary>
-    <ModelFolders {data} onChanged={(next) => (data = next)} onAdd={addFolder} />
+    <ModelFolders {data} onChanged={(next) => (library.data = next)} onAdd={addFolder} />
   </details>
-  <AddFolder bind:open={folderOpen} {data} onChanged={(next) => (data = next)} />
+  <AddFolder bind:open={folderOpen} {data} onChanged={(next) => (library.data = next)} />
 {:else if !error}
   <div class="skel" aria-hidden="true">{#each [0, 1, 2] as i (i)}<span class="skeleton"></span>{/each}</div>
 {/if}

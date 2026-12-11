@@ -54,6 +54,7 @@ const info = () => ({
   error: '',
   model: engine.model,
   generating: engine.generating,
+  load_model: engine.model?.path ?? '',
 });
 
 const workspaces = [{ id: 'w1', name: 'website', path: '/home/me/projects/website' }];
@@ -487,6 +488,7 @@ async function handle(req: Req, res: Res, next: () => void) {
     return send(res, 200, {
       tools: true,
       commands: true,
+      image_limits: { max_images: 8, max_bytes: 16 * 1024 * 1024 },
       agents: [
         { id: 'builtin', name: 'Built-in', available: true },
         { id: 'claude-code', name: 'Claude Code', available: true, missing: [] },

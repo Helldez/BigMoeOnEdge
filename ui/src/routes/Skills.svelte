@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import Dialog from '../components/Dialog.svelte';
   import Icon from '../components/Icon.svelte';
-  import { ApiError } from '../lib/api';
+  import { ApiError, errorText } from '../lib/api';
   import type { Skill } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
   import { t } from '../lib/text';
@@ -29,7 +29,7 @@
       skills = await agentApi.skills();
       error = '';
     } catch (e) {
-      error = e instanceof ApiError && e.status === 404 ? t('skills.unavailable') : e instanceof Error ? e.message : String(e);
+      error = e instanceof ApiError && e.status === 404 ? t('skills.unavailable') : errorText(e);
     }
   }
   onMount(load);
@@ -58,7 +58,7 @@
       open = false;
       await load();
     } catch (err) {
-      formError = err instanceof Error ? err.message : String(err);
+      formError = errorText(err);
     } finally {
       saving = false;
     }
@@ -70,7 +70,7 @@
     try {
       await agentApi.enableSkill(s.name, enabled);
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
       await load();
     }
   }
@@ -85,7 +85,7 @@
       await agentApi.deleteSkill(s.name);
       await load();
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
     }
   }
 

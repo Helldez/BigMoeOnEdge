@@ -6,7 +6,7 @@
   // list of whatever the plan holds. The plan itself lives in the server store, which reads it
   // again when a session opens and when a turn ends, so this page only draws it.
   import { onMount } from 'svelte';
-  import { COPIED_FEEDBACK_MS, copyText } from '../lib/clipboard';
+  import { copier, type CopyState } from '../lib/clipboard';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
   import MachineStory from '../components/machine/MachineStory.svelte';
@@ -14,7 +14,7 @@
   import DeviceBoard from '../components/machine/DeviceBoard.svelte';
   import DecisionWizard from '../components/machine/DecisionWizard.svelte';
   import RecentRuns from '../components/machine/RecentRuns.svelte';
-  import { api, isStopped } from '../lib/api';
+  import { api, isStopped, errorText } from '../lib/api';
   import { commandLine } from '../lib/format';
   import { appliedChanges, diagnosticText, planDecisions, type AppliedChange } from '../lib/plan';
   import { href, settingHref } from '../lib/route';
@@ -43,7 +43,7 @@
       server.setConfig(cfg);
       applied = appliedChanges(before, cfg.values, server.params ?? []);
     } catch (e) {
-      if (!isStopped(e)) error = e instanceof Error ? e.message : String(e);
+      if (!isStopped(e)) error = errorText(e);
     } finally {
       applying = false;
     }
@@ -56,7 +56,7 @@
     try {
       server.setConfig(await api.updateConfig({ auto_plan: on }));
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       savingAuto = false;
     }
@@ -73,7 +73,7 @@
   const loading = $derived(server.info?.state === 'loading' || server.info?.state === 'planning');
   // The model the page is about: the one the shown plan measured, else the one a load would open.
   const modelPath = $derived(
-    (plan?.available ? plan.model : '') || String(server.config?.values?.model ?? '') || server.info?.model?.path || '',
+    (plan?.available ? plan.model : '') || server.info?.load_model || server.info?.model?.path || '',
   );
   const modelName = $derived(modelPath.split(/[\\/]/).pop() ?? '');
   const measuring = $derived(server.measuring);
@@ -86,16 +86,10 @@
   const showCarried = $derived(!server.ready && carried.length > 0 && (!plan || !plan.available || plan.none || !!plan.error));
 
   // The planner's whole account stays in the API for a bug report; it is copied, not shown.
-  let diag = $state<'idle' | 'ok' | 'failed'>('idle');
-  async function copyDiagnostic() {
-    if (!avail) return;
-    try {
-      await copyText(diagnosticText(avail.args ?? [], avail.explain ?? ''));
-      diag = 'ok';
-    } catch {
-      diag = 'failed';
-    }
-    setTimeout(() => (diag = diag === 'ok' ? 'idle' : diag), COPIED_FEEDBACK_MS);
+  let diag = $state<CopyState>('idle');
+  const copy = copier((_, state) => (diag = state));
+  function copyDiagnostic() {
+    if (avail) void copy(diagnosticText(avail.args ?? [], avail.explain ?? ''));
   }
   // The plan in detail, one view at a time: the choices to change, the runs it made, its reasons.
   // Why the plan is what it is reads under the board, never behind a tab: the tabs are what a
@@ -197,7 +191,7 @@
   <div class="card">
     <p><strong>{t('plan.unavailable')}</strong></p>
     <p class="muted">{plan.reason}</p>
-    <p>{t('plan.unavailable.help')} <a href="#/settings">{t('nav.settings')}</a>.</p>
+    <p>{t('plan.unavailable.help')} <a href={href('settings')}>{t('nav.settings')}</a>.</p>
   </div>
 {:else}
   {#if plan.none}

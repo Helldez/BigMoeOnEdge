@@ -12,36 +12,32 @@
   import ProgressBar from '../components/ProgressBar.svelte';
   import ModelAdvisor from '../components/advisor/ModelAdvisor.svelte';
   import { advisor } from '../stores/advisor.svelte';
-  import { api, isStopped } from '../lib/api';
+  import { api, isStopped, errorText } from '../lib/api';
   import type { Backends } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
   import { desktop, isDesktop } from '../lib/desktop';
   import { graphicsState } from '../lib/graphics';
   import { readProgress, type Progress } from '../lib/progressEvent';
   import { addSample, humanDuration, rate, secondsLeft, type Sample } from '../lib/eta';
-  import { formatBytes, resumeLabel } from '../lib/format';
+  import { formatBytes, resumeLabel, formatRate } from '../lib/format';
   import { libraryRows, recommendedEntry, setupChoices } from '../lib/library';
   import { checkSentence, checkTone, mayDownload } from '../lib/modelCheck';
-  import { fileUrl, href } from '../lib/route';
-  import type { CatalogEntry, ModelsResponse } from '../lib/types';
+  import { href } from '../lib/route';
+  import type { CatalogEntry } from '../lib/types';
   import { agent } from '../stores/agent.svelte';
   import { t } from '../lib/text';
   import { server } from '../stores/server.svelte';
+  import { library } from '../stores/library.svelte';
+  import { deviceBackend, machineParts, type MachinePart } from '../lib/machine';
+  import PartPicture from '../components/machine/PartPicture.svelte';
 
-  let data = $state<ModelsResponse | null>(null);
-  let error = $state('');
+  let data = $derived(library.data);
+  let error = $derived(library.error);
+  const refresh = () => library.refresh();
   let pick = $state('');
   let busy = $state(false);
   let actionError = $state('');
 
-  async function refresh() {
-    try {
-      data = await api.models();
-      error = '';
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    }
-  }
   // The graphics: read with the release feed, since a first run is online anyway (it downloads a
   // model), so the pack a card needs is known before the model is picked.
   let backends = $state<Backends | null>(null);
@@ -53,13 +49,17 @@
     }
   }
   onMount(() => {
-    refresh();
+    const stop = library.follow();
     readBackends(true);
-    return server.subscribe((ev) => {
+    const off = server.subscribe((ev) => {
       if (ev.event !== 'backend' || !installing) return;
       const p = readProgress(ev.data);
       if (p && (!p.id || p.id === installing)) packProgress = p;
     });
+    return () => {
+      stop();
+      off();
+    };
   });
   let gfx = $derived(backends ? graphicsState(backends) : null);
   // The graphics step is on the path when a pack was offered at the start of this visit; it is done
@@ -85,18 +85,11 @@
       if (isDesktop()) await desktop.restartServer();
       await readBackends(false);
     } catch (e) {
-      packError = e instanceof Error ? e.message : String(e);
+      packError = errorText(e);
     } finally {
       installing = '';
     }
   }
-  let seenFinished = server.downloadsFinished;
-  $effect(() => {
-    if (server.downloadsFinished !== seenFinished) {
-      seenFinished = server.downloadsFinished;
-      refresh();
-    }
-  });
 
   let host = $derived(server.info?.host ?? null);
   let ramBytes = $derived((host?.ram_total_mib ?? 0) * 1024 * 1024);
@@ -173,7 +166,7 @@
       await api.download(chosen.id);
       await refresh();
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
     } finally {
       busy = false;
     }
@@ -194,7 +187,7 @@
       // A load the person stopped is no failure, and is not started again by itself (below).
       if (isStopped(e)) return;
       started = false;
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
     } finally {
       busy = false;
     }
@@ -221,35 +214,32 @@
   // This computer as the planner found it: what a model may hold, and its parts as pictures, each
   // picture the server's (a photo, or a drawing it names); no part is named here.
   let holdable = $derived(plan?.host?.holdable ?? 0);
-  interface Part {
-    key: string;
+  interface Part extends MachinePart {
     name: string;
     sub: string;
-    picture?: { src: string; alt?: string; credit?: string };
   }
+  // The devices first (the cards before the processor), then the memory and the storage.
   let parts = $derived.by<Part[]>(() => {
     if (!plan) return [];
-    const out: Part[] = [];
-    const devs = [...(plan.devices ?? [])].sort((a, b) => Number(a.cpu) - Number(b.cpu));
-    for (const d of devs)
-      out.push({
-        key: d.name,
-        name: d.description || d.name,
-        sub: d.cpu
-          ? plan.host?.cores
-            ? t('setup.part.threads', { n: plan.host.cores })
+    const p = plan;
+    const all = machineParts(p);
+    const order = (x: MachinePart) => (x.device ? Number(x.device.cpu) : x.role === 'memory' ? 2 : 3);
+    const words = (x: MachinePart): Part => {
+      const d = x.device;
+      const h = p.host;
+      if (d) {
+        const sub = d.cpu
+          ? h?.cores
+            ? t('setup.part.threads', { n: h.cores })
             : ''
-          : [d.own_memory && d.memory_total > 0 ? formatBytes(d.memory_total) : '', d.backend && d.backend !== d.description ? d.backend : ''].filter(Boolean).join(', '),
-        picture: d.picture,
-      });
-    const h = plan.host;
-    if (h) {
-      out.push({ key: 'memory', name: t('setup.part.memory'), sub: t('setup.part.memory.sub', { total: formatBytes(h.memory_total), free: formatBytes(h.holdable) }), picture: h.memory_picture });
-      out.push({ key: 'storage', name: t('machine.storage'), sub: h.storage_mibs > 0 ? t('machine.storage.rate', { rate: ((h.storage_mibs * 1048576) / 1e9).toFixed(1) }) : '', picture: h.storage_picture });
-    }
-    return out;
+          : [d.own_memory && d.memory_total > 0 ? formatBytes(d.memory_total) : '', deviceBackend(d)].filter(Boolean).join(', ');
+        return { ...x, name: d.description || d.name, sub };
+      }
+      if (x.role === 'memory') return { ...x, name: t('setup.part.memory'), sub: h ? t('setup.part.memory.sub', { total: formatBytes(h.memory_total), free: formatBytes(h.holdable) }) : '' };
+      return { ...x, name: t('machine.storage'), sub: h && h.storage_mibs > 0 ? t('machine.storage.rate', { rate: formatRate(h.storage_mibs) }) : '' };
+    };
+    return [...all].sort((a, b) => order(a) - order(b)).map(words);
   });
-  let brokenPictures = $state<Record<string, boolean>>({});
   // Moe says the engine's state beside the title: working, in trouble, or asleep with no model yet.
   let mood = $derived<'idle' | 'busy' | 'alert' | 'sleep'>(
     error || packError || actionError || dl?.state === 'error'
@@ -308,14 +298,8 @@
           {#each parts as p (p.key)}
             <li>
               <div class="pic" class:drawing={!!p.picture && !p.picture.credit}>
-                {#if p.picture && !brokenPictures[p.key]}
-                  {#if p.picture.credit}
-                    <img src={p.picture.src} alt={p.picture.alt ?? p.name} loading="lazy" onerror={() => (brokenPictures = { ...brokenPictures, [p.key]: true })} />
-                  {:else}
-                    <!-- A drawing takes the ink of the words, as Moe does: drawn as a mask. -->
-                    <span class="mask" role="img" aria-label={p.picture.alt ?? p.name} style:--pic="url('{fileUrl(p.picture.src)}')"></span>
-                  {/if}
-                {/if}
+                <!-- A drawing takes the ink of the words, as Moe does. -->
+                {#if p.picture}<span class="art"><PartPicture picture={p.picture} alt={p.name} /></span>{/if}
               </div>
               <strong>{p.name}</strong>
               {#if p.sub}<span class="sub figure">{p.sub}</span>{/if}
@@ -453,7 +437,7 @@
       <a href="{href('models')}/add-folder">{t('setup.have')}</a>
       <a href={href('models')}>{t('setup.more')}</a>
     {/if}
-    <a href="#/chat">{t('setup.skip')}</a>
+    <a href={href('chat')}>{t('setup.skip')}</a>
   </p>
 </div>
 
@@ -553,23 +537,22 @@
     margin-bottom: var(--s2);
   }
   /* Laid over the tile, not in its grid track, so a square photo cannot grow past the tile. */
-  .pic img {
+  .art {
     position: absolute;
     inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
     padding: var(--s2);
     box-sizing: border-box;
+  }
+  .art :global(img) {
     border-radius: var(--radius-sm);
   }
   /* The server's drawings are coloured files: shown in the ink of the words instead. */
-  .mask {
+  .drawing .art {
+    position: static;
     width: 60%;
     height: 60%;
-    background: var(--muted);
-    mask: var(--pic) center / contain no-repeat;
-    -webkit-mask: var(--pic) center / contain no-repeat;
+    padding: 0;
+    color: var(--muted);
   }
   .parts strong {
     font-weight: 650;

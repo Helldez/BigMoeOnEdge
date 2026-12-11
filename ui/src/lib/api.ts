@@ -46,10 +46,35 @@ export const CODE_BAD_RESPONSE = 'bad_response';
 export const CODE_NOT_A_REPO = 'not_a_repo';
 /** A load a person stopped (`POST /api/cancel` while it measured or loaded): no error to show. */
 export const CODE_STOPPED = 'stopped';
+/** Refused while the server is busy with another run. */
+export const CODE_BUSY = 'busy';
+/** Refused to a client that is not on this machine. */
+export const CODE_LOCAL_ONLY = 'local_only';
+/** A workspace path that is not a folder. */
+export const CODE_NOT_A_FOLDER = 'not_a_folder';
+
+/** The codes the UI says in its own words, by dictionary key; any other shows the server's message. */
+const ERROR_KEYS: Record<string, string> = {
+  [CODE_BUSY]: 'error.busy',
+  [CODE_NO_MODEL]: 'error.noModel',
+  [CODE_LOCAL_ONLY]: 'error.localOnly',
+  [CODE_CONTEXT_FULL]: 'error.contextFull',
+  [CODE_NOT_A_FOLDER]: 'error.notAFolder',
+};
+
+/** The dictionary key for `code`, or undefined when the UI has no words of its own for it. */
+export function errorKey(code: string): string | undefined {
+  return ERROR_KEYS[code];
+}
 
 /** The request failed only because the person stopped the load it asked for. */
 export function isStopped(e: unknown): boolean {
   return e instanceof ApiError && e.code === CODE_STOPPED;
+}
+
+/** What went wrong, in the words the error carries: an Error's message, anything else as text. */
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 export class ApiError extends Error {

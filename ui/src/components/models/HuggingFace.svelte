@@ -6,7 +6,7 @@
   verdict's headline and its colour are the server's (`verdict.headline`, `verdict.fit`).
 -->
 <script lang="ts">
-  import { api, ApiError, CODE_NOT_A_REPO } from '../../lib/api';
+  import { api, ApiError, CODE_NOT_A_REPO, errorText } from '../../lib/api';
   import { formatBytes, formatNum } from '../../lib/format';
   import { fitTone } from '../../lib/library';
   import { isoDate, roleLabel, splitByRole } from '../../lib/roles';
@@ -42,7 +42,7 @@
     try {
       await fn();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = '';
     }

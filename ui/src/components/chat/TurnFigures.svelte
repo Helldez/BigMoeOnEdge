@@ -7,7 +7,7 @@
   import RoleSplit from './RoleSplit.svelte';
   import { formatNum } from '../../lib/format';
   import { speedCheck } from '../../lib/plan';
-  import { href } from '../../lib/route';
+  import { href, keyHref } from '../../lib/route';
   import { t } from '../../lib/text';
   import { timeShares, turnFigures } from '../../lib/turnMetrics';
   import type { DoneSummary } from '../../lib/types';
@@ -29,7 +29,7 @@
   <!-- Closed, the answer carries no figure: only the way in. Open, the receipt leads the figures. -->
   <summary><span class="open">{t('figure.open')}</span></summary>
   <div class="receipt figure">
-    <span class="rate" title={t('figure.speed')}>{t('figure.tg', { rate: formatNum(summary.tok_s, 1) })}</span>
+    <span class="rate" title={t('figure.speed')}>{t('figure.rate', { rate: formatNum(summary.tok_s, 1) })}</span>
     <RoleSplit {shares} legend />
     {#if pp > 0}<span class="pp" title={t('figure.prompt')}>{t('figure.pp', { rate: formatNum(pp, 0) })}</span>{/if}
   </div>
@@ -43,7 +43,7 @@
   </dl>
   <p class="links">
     <a href={href('plan')}>{t('figure.toPlan')}</a>
-    <a href="{href('settings')}/metrics">{t('figure.toMetrics')}</a>
+    <a href={keyHref('settings', 'metrics')}>{t('figure.toMetrics')}</a>
   </p>
 </details>
 

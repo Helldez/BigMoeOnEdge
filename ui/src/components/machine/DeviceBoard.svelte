@@ -9,8 +9,8 @@
   // narrow window stacks the same parts and the same flows top to bottom.
   import DevicePlate from './DevicePlate.svelte';
   import Readout from '../Readout.svelte';
-  import { formatBytes } from '../../lib/format';
-  import { heldBytes, modelSpan } from '../../lib/machine';
+  import { formatBytes, gbPerSec } from '../../lib/format';
+  import { heldBytes, heldRows, modelSpan } from '../../lib/machine';
   import { deviceTone, rateText, speedCheck } from '../../lib/plan';
   import type { PlanAvailable } from '../../lib/types';
   import { t } from '../../lib/text';
@@ -19,9 +19,9 @@
 
   const host = $derived(plan.host);
   const streamed = $derived(plan.regime === 'experts-stream' && !plan.streaming_declined);
-  const gbs = $derived(host && host.storage_mibs > 0 ? (host.storage_mibs * 1048576) / 1e9 : 0);
+  const gbs = $derived(host && host.storage_mibs > 0 ? gbPerSec(host.storage_mibs) : 0);
   const span = $derived(modelSpan(plan));
-  const rows = $derived((plan.memory?.pools?.find((p) => p.name === 'host') ?? plan.memory?.pools?.[0])?.rows.filter((r) => !r.in_turn && r.bytes > 0) ?? []);
+  const rows = $derived(heldRows(plan));
   const held = $derived(heldBytes(plan));
   const devices = $derived(
     [...(plan.devices ?? [])].sort((a, b) => Number(b.status === 'used') - Number(a.status === 'used')),
@@ -173,7 +173,7 @@
         picture={host.storage_picture}
         name={t('machine.storage')}
         figure={gbs > 0 ? gbs.toFixed(1) : ''}
-        unit={gbs > 0 ? t('machine.storage.unit') : ''}
+        unit={gbs > 0 ? t('unit.gbPerSec') : ''}
         sub={t('machine.storage.holds', { size: formatBytes(plan.model_facts?.file_bytes ?? 0) })}
         why={streamed ? t('machine.storage.streams') : t('machine.storage.once')}
         bind:anchor={storageEl}

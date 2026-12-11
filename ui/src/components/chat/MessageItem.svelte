@@ -3,7 +3,7 @@
   // editable and sent again from there; the model's as sanitised Markdown with its reasoning folded
   // above and the turn's figures under; a notice as a line that says why something did not happen.
   import Icon from '../Icon.svelte';
-  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
+  import { copier } from '../../lib/clipboard';
   import Markdown from './Markdown.svelte';
   import TurnFigures from './TurnFigures.svelte';
   import type { AssistantItem, NoticeItem, UserItem } from '../../lib/agent';
@@ -15,16 +15,7 @@
   let editing = $state(false);
   let draft = $state('');
   let copied = $state(false);
-
-  async function copy(text: string) {
-    try {
-      await copyText(text);
-      copied = true;
-      setTimeout(() => (copied = false), COPIED_FEEDBACK_MS);
-    } catch {
-      copied = false;
-    }
-  }
+  const copy = copier((_, state) => (copied = state === 'ok'));
   function startEdit(text: string) {
     draft = text;
     editing = true;

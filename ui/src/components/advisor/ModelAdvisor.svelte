@@ -130,7 +130,7 @@
               </td>
               <td class="num speed figure">
                 {#if r.tokS}
-                  <strong>{rateText(r.tokS)}</strong> <span class="muted">{t('machine.tokensPerSecond')}</span>
+                  <strong>{rateText(r.tokS)}</strong> <span class="muted">{t('unit.tokPerSec')}</span>
                 {:else if c?.state === 'done'}
                   <span class="muted small">{t('advisor.speed.unmeasured')}</span>
                 {:else if !c || c.state === 'pending'}

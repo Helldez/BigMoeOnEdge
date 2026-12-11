@@ -112,6 +112,8 @@ export interface Info {
   generating: boolean;
   /** While `planning` or `loading`: seconds since that load began (absent from an older server). */
   load_elapsed_s?: number;
+  /** The model a load would open now (the settings' model), "" for none. */
+  load_model: string;
 }
 
 export type PlanSource = 'measured' | 'derived' | 'policy' | 'operator' | 'unprobed';

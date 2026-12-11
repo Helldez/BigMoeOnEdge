@@ -15,6 +15,7 @@
   import { agent } from '../../stores/agent.svelte';
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
+  import { href } from '../../lib/route';
 
   let text = $state('');
   let options = $state('');
@@ -22,8 +23,8 @@
   let images = $state<string[]>([]);
   let imageError = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
-  const MAX_IMAGES = 8;
-  const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+  // The server's limits (GET /api/agent): a file it would refuse is refused here, before the send.
+  let limits = $derived(agent.caps.image_limits);
   let choose = $state(false);
   let think = $state<boolean | null>(null);
   let area: HTMLTextAreaElement | undefined = $state();
@@ -114,17 +115,17 @@
         refuse(t('composer.image.notImage'));
         continue;
       }
-      if (f.size > MAX_IMAGE_BYTES) {
-        refuse(t('composer.image.tooLarge', { mb: String(MAX_IMAGE_BYTES / (1024 * 1024)) }));
+      if (f.size > limits.max_bytes) {
+        refuse(t('composer.image.tooLarge', { mb: String(Math.floor(limits.max_bytes / (1024 * 1024))) }));
         continue;
       }
-      if (images.length >= MAX_IMAGES) {
-        refuse(t('composer.image.max', { n: String(MAX_IMAGES) }));
+      if (images.length >= limits.max_images) {
+        refuse(t('composer.image.max', { n: String(limits.max_images) }));
         break;
       }
       const reader = new FileReader();
       reader.onload = () => {
-        if (typeof reader.result === 'string' && images.length < MAX_IMAGES) images = [...images, reader.result];
+        if (typeof reader.result === 'string' && images.length < limits.max_images) images = [...images, reader.result];
       };
       reader.readAsDataURL(f);
     }
@@ -339,7 +340,7 @@
     {#if server.info?.state === 'loading' || server.info?.state === 'planning'}
       <p class="hint muted small">{t('composer.loading')}</p>
     {:else}
-      <p class="hint muted small">{t('composer.noModel')} <a href="#/models">{t('nav.models')}</a></p>
+      <p class="hint muted small">{t('composer.noModel')} <a href={href('models')}>{t('nav.models')}</a></p>
     {/if}
   {/if}
   {#if needsFolder}

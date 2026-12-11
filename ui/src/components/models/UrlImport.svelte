@@ -5,7 +5,7 @@
   server decides what it takes, and says why when it does not.
 -->
 <script lang="ts">
-  import { api } from '../../lib/api';
+  import { api, errorText } from '../../lib/api';
   import { t } from '../../lib/text';
 
   let { onAdded }: { onAdded: (id: string) => Promise<void> | void } = $props();
@@ -23,7 +23,7 @@
       url = '';
       await onAdded(r.id);
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorText(err);
     } finally {
       busy = false;
     }

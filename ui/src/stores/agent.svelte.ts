@@ -2,7 +2,7 @@
 // its items, kept current by the `conversation`, `item` and `delta` events of the one event stream
 // the app holds (stores/server). A run goes on in the server whether this page is open or not, so
 // this store only mirrors it: a reload, or a reconnection, reads the open conversation again.
-import { ApiError } from '../lib/api';
+import { ApiError, api, errorText } from '../lib/api';
 import { agentApi, type NewConversation } from '../lib/agentApi';
 import {
   BUILTIN_AGENT,
@@ -25,11 +25,11 @@ import { applyDelta, lastUserItem, truncateFrom, upsertItem, upsertSummary, sort
 import { LEGACY_INDEX_KEY, importLegacy } from '../lib/legacyImport';
 import { browserStorage, readKey } from '../lib/storage';
 import type { SseEvent } from '../lib/sse';
-import { api } from '../lib/api';
 import type { ChoiceScore, DoneSummary } from '../lib/types';
 import { t } from '../lib/text';
 import { desktopState } from './desktop.svelte';
 import { server } from './server.svelte';
+import { href, conversationHref } from '../lib/route';
 
 export type ListState = 'loading' | 'ready' | 'error' | 'unavailable';
 
@@ -56,10 +56,6 @@ export interface Draft {
 
 const BUSY: ReadonlySet<string> = new Set(['running', 'waiting']);
 let nextDecision = 1;
-
-function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 class AgentStore {
   conversations = $state<ConversationSummary[]>([]);
@@ -88,8 +84,9 @@ class AgentStore {
 
   /** What a new conversation starts with: the composer's chips before the first message. */
   draft = $state<Draft>({ workspace: null, mode: 'ask', route: 'local', agent: BUILTIN_AGENT, system: '' });
-  /** What conversations here can do; until the server says, plain chat with the built-in agent. */
-  caps = $state<AgentCapabilities>({ tools: true, commands: false, agents: [] });
+  /** What conversations here can do; until the server says, plain chat with the built-in agent and
+   *  no image taken (no limit is known before the answer, which comes at start). */
+  caps = $state<AgentCapabilities>({ tools: true, commands: false, agents: [], image_limits: { max_images: 0, max_bytes: 0 } });
 
   /** How far the open conversation's round is through reading its prompt: live, until its answer starts. */
   prefill = $state<PrefillEvent | null>(null);
@@ -137,7 +134,7 @@ class AgentStore {
       if (e instanceof ApiError && (e.status === 404 || e.status === 405)) this.listState = 'unavailable';
       else {
         this.listState = this.listState === 'ready' ? 'ready' : 'error';
-        this.listError = messageOf(e);
+        this.listError = errorText(e);
       }
     }
   }
@@ -211,7 +208,7 @@ class AgentStore {
       this.items = items;
     } catch (e) {
       if (ticket !== this.opening) return;
-      this.currentError = messageOf(e);
+      this.currentError = errorText(e);
     } finally {
       if (ticket === this.opening) this.loadingCurrent = false;
     }
@@ -223,7 +220,7 @@ class AgentStore {
   }
 
   private fail(e: unknown): void {
-    this.actionError = messageOf(e);
+    this.actionError = errorText(e);
     this.actionCode = e instanceof ApiError ? e.code : '';
   }
 
@@ -243,7 +240,7 @@ class AgentStore {
       { id: c.id },
     );
     // The address names the conversation, so a reload opens it again.
-    history.replaceState(null, '', `#/chat/${encodeURIComponent(c.id)}`);
+    history.replaceState(null, '', conversationHref(c.id));
     return c.id;
   }
 
@@ -364,7 +361,7 @@ class AgentStore {
       this.conversations = this.conversations.filter((c) => c.id !== id);
       if (id === this.currentId) {
         this.newConversation();
-        history.replaceState(null, '', '#/chat');
+        history.replaceState(null, '', href('chat'));
       }
     } catch (e) {
       this.fail(e);
@@ -400,7 +397,7 @@ class AgentStore {
       if (r.cancelled) set({ pending: false, error: t('choose.cancelled') });
       else set({ pending: false, choices: scores(r, options), best: r.best, metrics: decideMetrics(r) });
     } catch (e) {
-      set({ pending: false, error: messageOf(e) });
+      set({ pending: false, error: errorText(e) });
     }
   }
 

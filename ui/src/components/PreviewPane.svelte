@@ -12,6 +12,7 @@
   import { extOf, FRAMED, PREVIEW_TEXT_LIMIT, previewKind, type PreviewKind } from '../lib/preview';
   import { preview } from '../stores/preview.svelte';
   import { t } from '../lib/text';
+  import { errorText } from '../lib/api';
 
   let kind = $state<PreviewKind>('text');
   let text = $state('');
@@ -77,7 +78,7 @@
       }
     } catch (e) {
       if (signal.aborted) return;
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       if (!signal.aborted) loading = false;
     }

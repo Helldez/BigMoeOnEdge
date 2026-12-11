@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { advisorRow, groupOfKey, hideDominated, machineGroups, outsideWalk, memoryBand, modelSpan, paramsShort, planSteps, sortAdvisor, worstTone, type AdvisorRow } from './machine';
+import {
+  advisorRow,
+  groupOfKey,
+  heldBytes,
+  heldRows,
+  hideDominated,
+  hostPool,
+  machineGroups,
+  machineParts,
+  outsideWalk,
+  memoryBand,
+  modelSpan,
+  paramsShort,
+  planSteps,
+  sortAdvisor,
+  worstTone,
+  type AdvisorRow,
+} from './machine';
 import type { ParamSpec, PlanAvailable, PlanDecision } from './types';
 
 const GiB = 1024 ** 3;
@@ -38,6 +55,28 @@ describe('memoryBand', () => {
   });
   it('is empty without the machine facts', () => {
     expect(memoryBand(plan({ host: undefined }), 'o', 'f')).toEqual([]);
+  });
+});
+
+describe('the host pool', () => {
+  it('is the pool named host, else the first, and holds its rows outside a turn', () => {
+    expect(hostPool(plan())?.name).toBe('host');
+    const unnamed = plan({ memory: { pools: [{ ...plan().memory!.pools![0], name: 'ram' }] } as PlanAvailable['memory'] });
+    expect(hostPool(unnamed)?.name).toBe('ram');
+    expect(heldRows(plan()).map((r) => r.name)).toEqual(['dense', 'expert cache', 'kv']);
+    expect(heldBytes(plan())).toBe(7 * GiB);
+  });
+});
+
+describe('machineParts', () => {
+  it('lists the storage, the memory and the devices, or only the used ones', () => {
+    const devices = [
+      { name: 'CPU', cpu: true, status: 'used' },
+      { name: 'GPU0', cpu: false, status: 'unused' },
+    ] as unknown as PlanAvailable['devices'];
+    expect(machineParts(plan({ devices })).map((p) => p.key)).toEqual(['storage', 'memory', 'CPU', 'GPU0']);
+    expect(machineParts(plan({ devices }), 'used').map((p) => p.role)).toEqual(['storage', 'memory', 'compute']);
+    expect(machineParts(plan({ devices, host: undefined })).map((p) => p.key)).toEqual(['CPU', 'GPU0']);
   });
 });
 
