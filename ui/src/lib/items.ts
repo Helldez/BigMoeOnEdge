@@ -1,7 +1,24 @@
 // A conversation's items as the server sends them (docs/agent.md, "Items" and "Events"), folded
 // into what the screen draws. Pure functions over plain arrays: the store keeps the state, these
 // say how an event changes it, and the tests pin the rules.
-import { timeMs, type AssistantItem, type ConversationEvent, type ConversationSummary, type DeltaEvent, type Item, type ToolItem, type Workspace } from './agent';
+import {
+  isConversationEvent,
+  isDeltaEvent,
+  isItemEvent,
+  isPrefillEvent,
+  timeMs,
+  type AssistantItem,
+  type ConversationEvent,
+  type ConversationSummary,
+  type DeltaEvent,
+  type Item,
+  type PrefillEvent,
+  type ToolItem,
+  type Workspace,
+} from './agent';
+import { isDoneSummary } from './guards';
+import type { SseEvent } from './sse';
+import type { DoneSummary } from './types';
 
 /** An `item` event: the item replaces the one with its id where it stands, or joins at the end. */
 export function upsertItem(items: readonly Item[], item: Item): Item[] {
@@ -342,4 +359,109 @@ export function groupConversations(
   }
   const order: DateBucket[] = ['today', 'yesterday', 'week', 'month', 'older'];
   return [...wsGroups, ...order.flatMap((b) => (byDate.has(b) ? [byDate.get(b)!] : []))];
+}
+
+/** A conversation's states while its round goes on. */
+export const BUSY_STATES: ReadonlySet<string> = new Set(['running', 'waiting']);
+
+/** The engine's summary of a local answer (its `done` event) and the context size then. */
+export interface AnswerFigures {
+  summary: DoneSummary;
+  nCtx: number;
+}
+
+/** What the conversation events change: the agent store's mirror of the server. */
+export interface AgentView {
+  conversations: ConversationSummary[];
+  /** The open conversation's id; '' while a new one is being written. */
+  currentId: string;
+  current: ConversationSummary | null;
+  items: Item[];
+  /** Approvals sent and not answered by an event yet, by item id. */
+  answering: Record<string, boolean>;
+  prefill: PrefillEvent | null;
+  metrics: Record<string, AnswerFigures>;
+}
+
+/** What a person away from the page is told: an approval wanted, or a round that ended. */
+export type AgentNotice = { kind: 'approval'; conversation: string; what: string } | { kind: 'finished'; conversation: string; failed: boolean };
+
+/**
+ * One event of the server's stream applied to the view: the fields it changed (the others are left
+ * out), and what to tell a person who is away. Events of other kinds, and a payload that is not the
+ * documented shape, change nothing. `route` and `nCtx` are the open conversation's route and the
+ * loaded model's context, which a `done` event's figures are filed with.
+ */
+export function applyAgentEvent(
+  view: AgentView,
+  ev: SseEvent,
+  ctx: { route: string; nCtx: number },
+): { patch: Partial<AgentView>; notices: AgentNotice[] } {
+  const patch: Partial<AgentView> = {};
+  const notices: AgentNotice[] = [];
+  const out = { patch, notices };
+  if (ev.event !== 'conversation' && ev.event !== 'item' && ev.event !== 'delta' && ev.event !== 'done' && ev.event !== 'prefill') return out;
+  let data: unknown;
+  try {
+    data = JSON.parse(ev.data);
+  } catch {
+    return out;
+  }
+  switch (ev.event) {
+    case 'conversation':
+      if (isConversationEvent(data)) {
+        const before = view.conversations.find((c) => c.id === data.id)?.state ?? view.current?.state;
+        patch.conversations = upsertSummary(view.conversations, data);
+        if (data.id === view.currentId && data.state && !BUSY_STATES.has(data.state)) patch.prefill = null;
+        if (data.id === view.currentId && view.current) {
+          patch.current = {
+            ...view.current,
+            title: data.title ?? view.current.title,
+            state: data.state ?? view.current.state,
+            updated: data.updated ?? view.current.updated,
+          };
+        }
+        // A round that ran and ended, done or failed.
+        if (data.state && before && BUSY_STATES.has(before) && !BUSY_STATES.has(data.state))
+          notices.push({ kind: 'finished', conversation: data.id, failed: data.state === 'error' });
+      }
+      break;
+    case 'item':
+      if (isItemEvent(data)) {
+        if (data.conversation === view.currentId) {
+          // Something of the round shows: what was read is behind it.
+          if (data.item.kind !== 'user') patch.prefill = null;
+          patch.items = upsertItem(view.items, data.item);
+          if (data.item.kind === 'tool' && data.item.state !== 'waiting' && view.answering[data.item.id]) {
+            const { [data.item.id]: _gone, ...rest } = view.answering;
+            patch.answering = rest;
+          }
+        }
+        if (data.item.kind === 'tool' && data.item.state === 'waiting') notices.push({ kind: 'approval', conversation: data.conversation, what: data.item.title });
+      }
+      break;
+    case 'delta':
+      if (isDeltaEvent(data) && data.conversation === view.currentId) {
+        patch.prefill = null;
+        patch.items = applyDelta(view.items, data);
+      }
+      break;
+    case 'prefill':
+      if (isPrefillEvent(data) && data.conversation === view.currentId) patch.prefill = data;
+      break;
+    case 'done':
+      // The engine's figures for the turn that just ended: they belong to the open conversation's
+      // newest answer when it runs on the local model.
+      if (isDoneSummary(data) && view.current && ctx.route === 'local') {
+        for (let i = view.items.length - 1; i >= 0; i--) {
+          const it = view.items[i];
+          if (it.kind === 'assistant') {
+            patch.metrics = { ...view.metrics, [it.id]: { summary: data, nCtx: ctx.nCtx } };
+            break;
+          }
+        }
+      }
+      break;
+  }
+  return out;
 }

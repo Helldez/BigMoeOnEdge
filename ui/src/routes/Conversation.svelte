@@ -19,6 +19,7 @@
   import { server } from '../stores/server.svelte';
   import { CODE_CONTEXT_FULL, CODE_NO_MODEL, errorKey } from '../lib/api';
   import { href } from '../lib/route';
+  import { decisions } from '../stores/decisions.svelte';
 
   let log: HTMLElement | undefined = $state();
   let showSystem = $state(false);
@@ -63,7 +64,7 @@
   }
   $effect.pre(() => {
     void agent.items;
-    void agent.decisions.length;
+    void decisions.list.length;
     if (!log || !pinned) return;
     queueMicrotask(() => log && (log.scrollTop = log.scrollHeight));
   });
@@ -106,7 +107,7 @@
           <span class="skeleton user-skel"></span>
           <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span>
         </div>
-      {:else if agent.items.length === 0 && agent.decisions.length === 0}
+      {:else if agent.items.length === 0 && decisions.list.length === 0}
         <div class="welcome" class:machine={!!machinePlan}>
           {#if machinePlan}
             <MachineStrip plan={machinePlan} />
@@ -139,7 +140,7 @@
 
       {#if waiting}<Waiting />{/if}
 
-      {#each agent.decisions as d (d.id)}
+      {#each decisions.list as d (d.id)}
         <section class="decision card" aria-label={t('choose.result')}>
           <p class="q"><strong>{d.question}</strong></p>
           {#if d.pending}
@@ -159,7 +160,7 @@
             </ul>
             {#if d.metrics}<p class="muted small figure">{d.metrics}</p>{/if}
           {/if}
-          <button type="button" class="ghost small" onclick={() => agent.dismissDecision(d.id)}>{t('action.dismiss')}</button>
+          <button type="button" class="ghost small" onclick={() => decisions.dismiss(d.id)}>{t('action.dismiss')}</button>
         </section>
       {/each}
     </div>

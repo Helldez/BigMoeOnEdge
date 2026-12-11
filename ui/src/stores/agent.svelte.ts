@@ -1,49 +1,32 @@
 // The conversations the server holds (docs/agent.md): the list for the sidebar, the open one with
 // its items, kept current by the `conversation`, `item` and `delta` events of the one event stream
 // the app holds (stores/server). A run goes on in the server whether this page is open or not, so
-// this store only mirrors it: a reload, or a reconnection, reads the open conversation again.
-import { ApiError, api, errorText } from '../lib/api';
+// this store only mirrors it: a reload, or a reconnection, reads the open conversation again. How
+// each event changes the mirror is lib/items' applyAgentEvent, pure and tested; decisions (Choose
+// from options) are the page's own, in stores/decisions.
+import { ApiError, errorText } from '../lib/api';
 import { agentApi, type NewConversation } from '../lib/agentApi';
 import {
   BUILTIN_AGENT,
-  isConversationEvent,
-  isDeltaEvent,
-  isPrefillEvent,
   type PrefillEvent,
-  isItemEvent,
   type AgentCapabilities,
-  type ConversationState,
   type ConversationSummary,
   type Item,
   type Mode,
   type Provider,
   type Workspace,
 } from '../lib/agent';
-import { decideMetrics, decideRequest, parseOptions, scores } from '../lib/decide';
-import { isDoneSummary } from '../lib/guards';
-import { applyDelta, lastUserItem, truncateFrom, upsertItem, upsertSummary, sortNewest } from '../lib/items';
+import { BUSY_STATES, applyAgentEvent, lastUserItem, truncateFrom, upsertItem, upsertSummary, sortNewest, type AnswerFigures } from '../lib/items';
 import { LEGACY_INDEX_KEY, importLegacy } from '../lib/legacyImport';
 import { browserStorage, readKey } from '../lib/storage';
 import type { SseEvent } from '../lib/sse';
-import type { ChoiceScore, DoneSummary } from '../lib/types';
 import { t } from '../lib/text';
+import { decisions } from './decisions.svelte';
 import { desktopState } from './desktop.svelte';
 import { server } from './server.svelte';
 import { href, conversationHref } from '../lib/route';
 
 export type ListState = 'loading' | 'ready' | 'error' | 'unavailable';
-
-/** A decision (Choose from options): not a conversation turn, so it is the page's own and not saved. */
-export interface Decision {
-  id: number;
-  question: string;
-  options: string[];
-  choices: ChoiceScore[] | null;
-  best: number;
-  metrics: string;
-  error: string;
-  pending: boolean;
-}
 
 export interface Draft {
   workspace: string | null;
@@ -54,8 +37,6 @@ export interface Draft {
   system: string;
 }
 
-const BUSY: ReadonlySet<string> = new Set(['running', 'waiting']);
-let nextDecision = 1;
 
 class AgentStore {
   conversations = $state<ConversationSummary[]>([]);
@@ -77,8 +58,7 @@ class AgentStore {
   /** Approvals sent and not answered by an event yet, by item id. */
   answering = $state<Record<string, boolean>>({});
   /** The engine's summary of a local answer (its `done` event) and the context size then, by item id. */
-  metrics = $state<Record<string, { summary: DoneSummary; nCtx: number }>>({});
-  decisions = $state<Decision[]>([]);
+  metrics = $state<Record<string, AnswerFigures>>({});
   /** How many conversations the first start moved from this browser to the server. */
   imported = $state(0);
 
@@ -91,7 +71,7 @@ class AgentStore {
   /** How far the open conversation's round is through reading its prompt: live, until its answer starts. */
   prefill = $state<PrefillEvent | null>(null);
 
-  running = $derived(this.current !== null && BUSY.has(this.current.state));
+  running = $derived(this.current !== null && BUSY_STATES.has(this.current.state));
   /** The settings in force for the composer: the open conversation's, else the draft's. */
   workspace = $derived(this.current ? this.current.workspace || null : this.draft.workspace);
   mode = $derived<Mode>(((this.current?.mode as Mode) ?? this.draft.mode) || 'ask');
@@ -173,7 +153,7 @@ class AgentStore {
     this.prefill = null;
     this.current = null;
     this.items = [];
-    this.decisions = [];
+    decisions.clear();
     this.currentError = '';
     this.clearError();
     // A system prompt is the conversation's own: a new one starts without, as llama.cpp's web UI does.
@@ -190,7 +170,7 @@ class AgentStore {
     this.prefill = null;
     this.current = this.conversations.find((c) => c.id === id) ?? null;
     this.items = [];
-    this.decisions = [];
+    decisions.clear();
     this.clearError();
     await this.reloadCurrent();
   }
@@ -380,107 +360,17 @@ class AgentStore {
     }
   }
 
-  /** Choose from options (docs/decide.md): the model picks one; shown under the conversation, not kept. */
-  async decide(question: string, optionsText: string): Promise<void> {
-    const options = parseOptions(optionsText);
-    const d: Decision = { id: nextDecision++, question, options, choices: null, best: -1, metrics: '', error: '', pending: true };
-    if (options.length < 2) {
-      d.error = t('choose.needTwo');
-      d.pending = false;
-      this.decisions = [...this.decisions, d];
-      return;
-    }
-    this.decisions = [...this.decisions, d];
-    const set = (patch: Partial<Decision>) => (this.decisions = this.decisions.map((x) => (x.id === d.id ? { ...x, ...patch } : x)));
-    try {
-      const r = await api.decide(decideRequest(question, options));
-      if (r.cancelled) set({ pending: false, error: t('choose.cancelled') });
-      else set({ pending: false, choices: scores(r, options), best: r.best, metrics: decideMetrics(r) });
-    } catch (e) {
-      set({ pending: false, error: errorText(e) });
-    }
-  }
-
-  dismissDecision(id: number): void {
-    this.decisions = this.decisions.filter((d) => d.id !== id);
-  }
-
   private onEvent(ev: SseEvent): void {
-    let data: unknown;
-    if (ev.event !== 'conversation' && ev.event !== 'item' && ev.event !== 'delta' && ev.event !== 'done' && ev.event !== 'prefill') return;
-    try {
-      data = JSON.parse(ev.data);
-    } catch {
-      return;
-    }
-    switch (ev.event) {
-      case 'conversation':
-        if (isConversationEvent(data)) {
-          const before = this.conversations.find((c) => c.id === data.id)?.state ?? this.current?.state;
-          this.conversations = upsertSummary(this.conversations, data);
-          if (data.id === this.currentId && data.state && !BUSY.has(data.state)) this.prefill = null;
-          if (data.id === this.currentId && this.current) {
-            this.current = {
-              ...this.current,
-              title: data.title ?? this.current.title,
-              state: data.state ?? this.current.state,
-              updated: data.updated ?? this.current.updated,
-            };
-          }
-          if (data.state) this.notifyFinished(data.id, before, data.state);
-        }
-        break;
-      case 'item':
-        if (isItemEvent(data)) {
-          if (data.conversation === this.currentId) {
-            // Something of the round shows: what was read is behind it.
-            if (data.item.kind !== 'user') this.prefill = null;
-            this.items = upsertItem(this.items, data.item);
-            if (data.item.kind === 'tool' && data.item.state !== 'waiting' && this.answering[data.item.id]) {
-              const { [data.item.id]: _gone, ...rest } = this.answering;
-              this.answering = rest;
-            }
-          }
-          if (data.item.kind === 'tool' && data.item.state === 'waiting') this.notifyApproval(data.conversation, data.item.title);
-        }
-        break;
-      case 'delta':
-        if (isDeltaEvent(data) && data.conversation === this.currentId) {
-          this.prefill = null;
-          this.items = applyDelta(this.items, data);
-        }
-        break;
-      case 'prefill':
-        if (isPrefillEvent(data) && data.conversation === this.currentId) this.prefill = data;
-        break;
-      case 'done':
-        // The engine's figures for the turn that just ended: they belong to the open conversation's
-        // newest answer when it runs on the local model.
-        if (isDoneSummary(data) && this.current && this.route === 'local') {
-          for (let i = this.items.length - 1; i >= 0; i--) {
-            const it = this.items[i];
-            if (it.kind === 'assistant') {
-              this.metrics = { ...this.metrics, [it.id]: { summary: data, nCtx: server.info?.model?.n_ctx ?? 0 } };
-              break;
-            }
-          }
-        }
-        break;
+    const { patch, notices } = applyAgentEvent(this, ev, { route: this.route, nCtx: server.info?.model?.n_ctx ?? 0 });
+    Object.assign(this, patch);
+    for (const n of notices) {
+      if (n.kind === 'approval') void desktopState.notifyIfAway(t('notify.approval.title'), `${this.titleOf(n.conversation)}: ${n.what}`);
+      else void desktopState.notifyIfAway(n.failed ? t('notify.failed.title') : t('notify.done.title'), this.titleOf(n.conversation));
     }
   }
 
   private titleOf(id: string): string {
     return this.conversations.find((c) => c.id === id)?.title || t('conversation.untitled');
-  }
-
-  private notifyApproval(conversation: string, what: string): void {
-    void desktopState.notifyIfAway(t('notify.approval.title'), `${this.titleOf(conversation)}: ${what}`);
-  }
-
-  private notifyFinished(id: string, before: ConversationState | undefined, after: ConversationState): void {
-    if (!before || !BUSY.has(before) || BUSY.has(after)) return;
-    const title = after === 'error' ? t('notify.failed.title') : t('notify.done.title');
-    void desktopState.notifyIfAway(title, this.titleOf(id));
   }
 }
 

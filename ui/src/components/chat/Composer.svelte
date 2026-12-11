@@ -17,6 +17,7 @@
   import { t } from '../../lib/text';
   import { href } from '../../lib/route';
   import { TOUCH_OR_NARROW } from '../../lib/media';
+  import { decisions } from '../../stores/decisions.svelte';
 
   let text = $state('');
   let options = $state('');
@@ -172,7 +173,7 @@
     const msg = text;
     if (choose) {
       text = '';
-      await agent.decide(msg.trim(), options);
+      await decisions.decide(msg.trim(), options);
       return;
     }
     text = '';
