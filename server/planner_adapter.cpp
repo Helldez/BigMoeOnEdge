@@ -1,4 +1,5 @@
 #include "planner_adapter.h"
+#include "param_keys.h"
 
 #include "plan_view.h"
 
@@ -189,7 +190,7 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
         args.push_back(a);
     // Tensor-placement patterns are a list the parameter table has no type for: named, not dropped.
     // Only when the table cannot carry them: with a `tensor-overrides` row they are ordinary values.
-    if (!find_param("tensor-overrides"))
+    if (!find_param(param_key::tensor_overrides))
         for (const std::string & p : plan.config.buft_overrides)
             not_applicable.push_back("tensor override " + p);
     for (const Decision & d : plan.decisions)

@@ -1,5 +1,6 @@
 #include "model_inspect.h"
 
+#include "fs_util.h"
 #include "atomic_file.h"
 #include "model_files.h"
 #include "model_pick.h"
@@ -33,12 +34,6 @@ constexpr uint64_t k_other_shard_bytes = 4ull << 20;
 // set's first carries little else, so they sit in its first bytes; a file whose header does not
 // fit (a whole model, with its vocabulary) does not parse here, and is no shard of anything.
 constexpr uint64_t k_split_part_bytes = 1ull << 20;
-
-uint64_t file_size_or_zero(const fs::path & p) {
-    std::error_code ec;
-    const auto n = fs::file_size(p, ec);
-    return ec ? 0 : (uint64_t) n;
-}
 
 bool fetch_head(HttpFetch & net,
                 const std::string & url,

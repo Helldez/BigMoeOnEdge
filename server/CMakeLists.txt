@@ -77,6 +77,8 @@ target_include_directories(bmoe_monocypher SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/thi
 # edges and the plan as a person reads it (plan_view).
 add_library(bmoe_server_core STATIC
     access.cpp
+    adapter_util.cpp
+    server_options.cpp
     agent_protocol.cpp
     cpu_thermal.cpp
     anthropic_messages.cpp
@@ -134,7 +136,15 @@ target_include_directories(bmoe_server_core SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/th
 # adapter, the platform and the HTTP API. The executable is main() over it; an app that may not
 # start a process links it instead and calls run() on a thread.
 add_library(bmoe_server STATIC
-    http_server.cpp
+    http_reply.cpp
+    app.cpp
+    app_load.cpp
+    chat_routes.cpp
+    llama_routes.cpp
+    model_routes.cpp
+    plan_routes.cpp
+    system_routes.cpp
+    server_run.cpp
     engine_host.cpp
     model_library.cpp
     model_inspect.cpp

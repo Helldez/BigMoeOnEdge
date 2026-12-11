@@ -1,4 +1,5 @@
 #include "agent_protocol.h"
+#include "text_util.h"
 
 namespace bmoe::server {
 
@@ -11,10 +12,6 @@ namespace {
 constexpr size_t kEstimateBytesPerToken = 3;
 // What a template adds around each message (its role header and end marker), in bytes of text.
 constexpr size_t kEstimateMessageOverheadBytes = 16;
-
-bool starts_with(const std::string & s, const std::string & prefix) {
-    return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
-}
 
 } // namespace
 
@@ -118,6 +115,14 @@ std::vector<ToolCallEvent> ToolCallStream::finish(std::vector<ChatToolCall> & ca
 
 std::string sse_event(const std::string & name, const json & data) {
     return "event: " + name + "\ndata: " + data.dump(-1, ' ', false, json::error_handler_t::replace) + "\n\n";
+}
+
+std::string sse_data(const json & data) {
+    return "data: " + data.dump(-1, ' ', false, json::error_handler_t::replace) + "\n\n";
+}
+
+std::string sse_done() {
+    return "data: [DONE]\n\n";
 }
 
 void place_system_messages(std::vector<ChatMessage> & messages) {

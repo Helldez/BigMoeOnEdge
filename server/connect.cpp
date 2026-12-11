@@ -1,5 +1,6 @@
 #include "connect.h"
 
+#include "fs_util.h"
 #include "api_paths.h"
 #include "atomic_file.h"
 
@@ -68,12 +69,7 @@ bool read_file(const std::string & path, std::string & out, bool & exists) {
     exists = fs::exists(fs::u8path(path), ec);
     out.clear();
     if (!exists) return true;
-    std::ifstream in(fs::u8path(path), std::ios::binary);
-    if (!in) return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out = ss.str();
-    return true;
+    return read_file_bytes(fs::u8path(path), out);
 }
 
 void strip_legacy_block(std::string & text) {

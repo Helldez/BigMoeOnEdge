@@ -1,5 +1,7 @@
 #include "listen_port.h"
 
+#include "server.h"
+
 #include <cpp-httplib/httplib.h>
 
 #include <cctype>
@@ -22,7 +24,7 @@ int take_first_port(int preferred, int tries, const std::function<bool(int port)
 }
 
 std::string probe_host(const std::string & bind_host) {
-    if (bind_host.empty() || bind_host == "0.0.0.0") return "127.0.0.1";
+    if (bind_host.empty() || bind_host == "0.0.0.0") return kDefaultHost;
     if (bind_host == "::" || bind_host == "[::]") return "::1";
     return bind_host;
 }

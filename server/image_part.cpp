@@ -16,6 +16,12 @@ bool images_allowed(const ChatMessage & msg, std::string & err) {
               std::to_string(msg.images.size()) + ")";
         return false;
     }
+    for (const ChatImage & im : msg.images)
+        if (im.bytes.size() > k_max_image_bytes) {
+            err = "an image may be at most " + std::to_string(k_max_image_bytes >> 20) + " MiB (this one is " +
+                  std::to_string((im.bytes.size() + (1u << 20) - 1) >> 20) + " MiB)";
+            return false;
+        }
     return true;
 }
 

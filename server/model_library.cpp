@@ -1,5 +1,6 @@
 #include "model_library.h"
 
+#include "fs_util.h"
 #include "download_policy.h"
 #include "model_delete.h"
 #include "model_files.h"
@@ -24,12 +25,6 @@ namespace fs = std::filesystem;
 namespace bmoe::server {
 
 namespace {
-
-uint64_t file_size_or_zero(const fs::path & p) {
-    std::error_code ec;
-    const auto n = fs::file_size(p, ec);
-    return ec ? 0 : (uint64_t) n;
-}
 
 bool has_exact_size(const fs::path & p, uint64_t bytes) {
     std::error_code ec;

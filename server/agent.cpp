@@ -1,4 +1,7 @@
 #include "agent.h"
+
+#include "text_util.h"
+
 #include "agent_protocol.h"
 #include "image_part.h"
 #include "agent_run.h"
@@ -74,10 +77,6 @@ const ToolSpec * find_tool(const std::string & name) {
     for (const ToolSpec & t : kTools)
         if (name == t.name) return &t;
     return nullptr;
-}
-
-bool starts_with(const std::string & s, const std::string & p) {
-    return s.size() >= p.size() && s.compare(0, p.size(), p) == 0;
 }
 
 std::string arg(const json & args, const char * key) {
@@ -1081,6 +1080,9 @@ Refusal Agent::start(const std::string & conversation,
             std::string err;
             if (!im.is_string() || !image_from_data_url(im.get<std::string>(), probe, err))
                 return {400, "images must be data URLs: " + (err.empty() ? std::string("not a string") : err),
+                        "invalid_request"};
+            if (probe.bytes.size() > k_max_image_bytes)
+                return {400, "an image may be at most " + std::to_string(k_max_image_bytes >> 20) + " MiB",
                         "invalid_request"};
         }
     json conv;

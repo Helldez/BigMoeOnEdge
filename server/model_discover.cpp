@@ -1,5 +1,6 @@
 #include "model_discover.h"
 
+#include "text_util.h"
 #include "agent_store.h"
 
 #include <algorithm>
@@ -134,12 +135,6 @@ bool parse_discover_sources(const json & doc,
 }
 
 namespace {
-
-std::string lower(std::string s) {
-    for (char & c : s)
-        c = (char) std::tolower((unsigned char) c);
-    return s;
-}
 
 // What a variant is called with its quantization, shard number, extension and folder taken off,
 // lowercased: the name every quantization of one model shares ("qwen4-35b-a3b").

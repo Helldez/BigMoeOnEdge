@@ -1,5 +1,6 @@
 #include "update_service.h"
 
+#include "fs_util.h"
 #include "download_policy.h"
 #include "sha256.h"
 
@@ -21,15 +22,6 @@ namespace {
 constexpr const char * kFeedCacheDir = "feed";
 constexpr const char * kFeedFile = "feed.json";
 constexpr const char * kSignatureSuffix = ".sig";
-
-bool read_file(const fs::path & p, std::string & out) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out = ss.str();
-    return true;
-}
 
 bool write_file(const fs::path & p, const std::string & data) {
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
@@ -174,7 +166,8 @@ bool UpdateService::load_cached_feed() {
     }
     const fs::path dir = fs::u8path(cfg_.data_dir) / kFeedCacheDir;
     std::string body, sig, err;
-    if (!read_file(dir / kFeedFile, body) || !read_file(dir / (std::string(kFeedFile) + kSignatureSuffix), sig))
+    if (!read_file_bytes(dir / kFeedFile, body) ||
+        !read_file_bytes(dir / (std::string(kFeedFile) + kSignatureSuffix), sig))
         return false;
     auto feed = std::make_unique<Feed>();
     if (!read_signed_feed(body, sig, key_, *feed, err)) return false;

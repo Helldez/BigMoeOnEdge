@@ -2,6 +2,7 @@
 
 #include "platform.h"
 #include "server_flags.h"
+#include "server_options.h"
 #include "service_spec.h"
 
 #include "bmoe/params.h"
@@ -284,8 +285,7 @@ int report(const Exec & e, const char * what) {
 // Whether `arg` is a flag whose value is a path: one of the server's own, or an engine parameter
 // the table types as a path (by its long or short flag).
 bool takes_path(const std::string & arg) {
-    for (const char * f : flag::path_valued)
-        if (arg == f) return true;
+    if (server_flag_takes_path(arg)) return true;
     for (const ParamDesc & d : params())
         if (d.type == ParamType::Path && (arg == d.flag || (!d.short_flag.empty() && arg == d.short_flag))) return true;
     return false;
