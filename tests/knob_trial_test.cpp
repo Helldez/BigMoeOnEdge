@@ -1283,6 +1283,173 @@ int main() {
         check(w == rp.settle_windows_max, "rate settle: a cache out of view waits the longest");
     }
 
+    // ── the record's text, byte for byte: every key a record carries, and a merge of two ──
+    {
+        MeasuredKnobs f;
+        f.hardware = "hw";
+        f.engine = "0.0.0";
+        f.threads = 6;
+        f.threads_tried = {4, 6, 8};
+        f.threads_gain = 0.12345;
+        f.overlap = 1;
+        f.overlap_incumbent = 0;
+        f.overlap_gain = 0.0712;
+        f.rounds = 3;
+        double rate = 1.0;
+        for (double * d : {&f.device_cache_tps,
+                           &f.no_device_cache_tps,
+                           &f.device_cache_prompt_tps,
+                           &f.no_device_cache_prompt_tps,
+                           &f.device_cache_prompt_at,
+                           &f.no_device_cache_prompt_at,
+                           &f.shared_device_tps,
+                           &f.no_shared_device_tps,
+                           &f.shared_device_prompt_tps,
+                           &f.no_shared_device_prompt_tps,
+                           &f.spec_tps,
+                           &f.no_spec_tps,
+                           &f.drafter_tps,
+                           &f.spec_prompt_tps,
+                           &f.drafter_prompt_tps,
+                           &f.no_spec_prompt_tps,
+                           &f.spec_prompt_at,
+                           &f.drafter_prompt_at,
+                           &f.no_spec_prompt_at,
+                           &f.staging_tps,
+                           &f.no_staging_tps,
+                           &f.wide_decode_tps,
+                           &f.narrow_decode_tps,
+                           &f.wide_prefill_tps,
+                           &f.narrow_prefill_tps})
+            *d = (rate += 1.0625);
+        f.spec_accept = 0.75;
+        f.drafter_accept = 0.5;
+        f.spec_draft = 3;
+        f.drafter_draft = 5;
+        f.drafter_pass_device_s = 0.0015;
+        f.drafter_pass_host_s = 0.02;
+        f.drafter_pass_device_draft = 5;
+        f.drafter_pass_host_draft = 4;
+        f.head_context_mb = 36.5;
+        f.drafter_context_mb = 17.25;
+        f.device_pool_residue_mb = 300.125;
+        f.width_narrow = 512;
+        f.usage_gen_tokens = 300.5;
+        f.usage_long_prompt_tokens = 4096.25;
+        f.usage_requests = 7;
+        f.width_held = 1;
+        f.device_failed_width = 4096;
+        f.decode_compute_s = 0.0371234;
+        f.decode_threads = 6;
+        f.decode_hit = 0.8512;
+        f.decode_cache_mib = 5983.25;
+        f.decode_gpu_layers = -1;
+        f.decode_device_cache_mb = 955;
+        f.mix_requests = 9;
+        f.mix_gen_tokens = 250.5;
+        f.mix_wide_prompt_tokens = 1500.75;
+        f.host_prefill_tps = 470.125;
+        f.warm_experts = 128;
+        f.warm_s = 1.5;
+        f.device_cache_unviable = 1;
+        f.no_spec_unviable = 2;
+        f.shared_device_unviable = 1;
+        f.shared_device_unviable_free_mib = 7941;
+        f.prefill = {{"NPU0", 1, 0}, {"GPU0", 0, 2}, {"GPU1", -1, 0}, {"GPU2", 0, 1}};
+        f.device_answers = {{"MTL0", 1}, {"GPU1", -1}};
+        MeasuredKnobs bare;
+        bare.hardware = "hw2";
+        bare.engine = "0.0.1";
+        const std::string want =
+            "bmoe-measured-knobs 1\n"
+            "hardware=hw engine=0.0.0 threads=6 threads_tried=4,6,8 threads_gain=0.1235 overlap=1 "
+            "overlap_incumbent=0 overlap_gain=0.0712 rounds=3 device_cache_tps=2.062 "
+            "device_cache_prompt_tps=4.188 device_cache_prompt_at=6.312 no_device_cache_tps=3.125 "
+            "no_device_cache_prompt_tps=5.250 no_device_cache_prompt_at=7.375 wide_decode_tps=24.375 "
+            "wide_prefill_tps=26.500 narrow_decode_tps=25.438 narrow_prefill_tps=27.562 "
+            "shared_device_tps=8.438 shared_device_prompt_tps=10.562 no_shared_device_tps=9.500 "
+            "no_shared_device_prompt_tps=11.625 staging_tps=22.250 no_staging_tps=23.312 spec_tps=12.688 "
+            "spec_prompt_tps=15.875 spec_prompt_at=19.062 no_spec_tps=13.750 no_spec_prompt_tps=18.000 "
+            "no_spec_prompt_at=21.188 drafter_tps=14.812 drafter_prompt_tps=16.938 drafter_prompt_at=20.125 "
+            "width_narrow=512 usage_gen_tokens=300.500 usage_long_prompt_tokens=4096.250 usage_requests=7 "
+            "width_held=1 warm_experts=128 warm_s=1.500 spec_accept=0.7500 spec_draft=3 "
+            "drafter_accept=0.5000 drafter_draft=5 head_context_mb=36.50 drafter_context_mb=17.25 "
+            "device_pool_residue_mb=300.12 device_failed_width=4096 drafter_pass_device_s=0.001500 "
+            "drafter_pass_device_draft=5 drafter_pass_host_s=0.020000 drafter_pass_host_draft=4 "
+            "decode_compute_s=0.037123 decode_threads=6 decode_hit=0.8512 decode_cache_mib=5983.2 "
+            "decode_gpu_layers=-1 decode_device_cache_mb=955 mix_requests=9 mix_gen_tokens=250.500 "
+            "mix_wide_prompt_tokens=1500.750 host_prefill_tps=470.125 "
+            "unviable=device_cache:1,shared_device:1,no_spec:2 shared_device_unviable_free_mib=7941 "
+            "prefill=NPU0:kept,GPU0:unconfirmed-2,GPU1:refused,GPU2:unconfirmed "
+            "device_answer=MTL0:confirmed,GPU1:differs\n"
+            "hardware=hw2 engine=0.0.1 threads=0 threads_gain=0.0000 overlap=-1 overlap_incumbent=-1 "
+            "overlap_gain=0.0000 rounds=0 width_narrow=0 usage_gen_tokens=0.000 "
+            "usage_long_prompt_tokens=0.000 usage_requests=0 width_held=-1 decode_compute_s=0.000000 "
+            "decode_threads=0 decode_hit=-1.0000 decode_cache_mib=0.0 decode_gpu_layers=0 "
+            "decode_device_cache_mb=0 mix_requests=0 mix_gen_tokens=0.000 mix_wide_prompt_tokens=0.000 "
+            "host_prefill_tps=0.000\n";
+        const std::string got = format_measured_knobs({f, bare});
+        if (got != want) std::printf("%s", got.c_str());
+        check(got == want, "record text: every key in its place and precision");
+        std::vector<MeasuredKnobs> back;
+        std::string err;
+        check(parse_measured_knobs(got, back, err) && back.size() == 2 && format_measured_knobs(back) == got,
+              "record text: read back, it writes the same bytes");
+        check(f.verdicts() == 58 && bare.verdicts() == 0, "record text: every measurement counted");
+        // A merge: what the later record carries replaces, what it does not is kept.
+        MeasuredKnobs later;
+        later.hardware = "hw";
+        later.engine = "0.0.0";
+        later.overlap = 0;
+        later.overlap_incumbent = 1;
+        later.overlap_gain = 0.25;
+        later.rounds = 4;
+        later.device_pool_residue_mb = 100.0;
+        later.device_failed_width = 8192;
+        later.decode_hit = 0.5;
+        later.decode_compute_s = 0.05;
+        later.mix_requests = 2;
+        later.mix_gen_tokens = 10.0;
+        later.host_prefill_tps = 99.0;
+        later.spec_tps = 50.0;
+        later.drafter_draft = 2;
+        later.drafter_accept = 0.25;
+        later.head_context_mb = 40.0;
+        std::vector<MeasuredKnobs> kept = back;
+        keep_measured_knobs(kept, later);
+        const std::string merged = format_measured_knobs(kept);
+        const std::string want_merged =
+            "bmoe-measured-knobs 1\n"
+            "hardware=hw engine=0.0.0 threads=6 threads_tried=4,6,8 threads_gain=0.1235 overlap=0 "
+            "overlap_incumbent=1 overlap_gain=0.2500 rounds=4 device_cache_tps=2.062 "
+            "device_cache_prompt_tps=4.188 device_cache_prompt_at=6.312 no_device_cache_tps=3.125 "
+            "no_device_cache_prompt_tps=5.250 no_device_cache_prompt_at=7.375 wide_decode_tps=24.375 "
+            "wide_prefill_tps=26.500 narrow_decode_tps=25.438 narrow_prefill_tps=27.562 "
+            "shared_device_tps=8.438 shared_device_prompt_tps=10.562 no_shared_device_tps=9.500 "
+            "no_shared_device_prompt_tps=11.625 staging_tps=22.250 no_staging_tps=23.312 spec_tps=50.000 "
+            "spec_prompt_tps=15.875 spec_prompt_at=19.062 no_spec_tps=13.750 no_spec_prompt_tps=18.000 "
+            "no_spec_prompt_at=21.188 drafter_tps=14.812 drafter_prompt_tps=16.938 drafter_prompt_at=20.125 "
+            "width_narrow=512 usage_gen_tokens=300.500 usage_long_prompt_tokens=4096.250 usage_requests=7 "
+            "width_held=1 warm_experts=128 warm_s=1.500 spec_accept=0.7500 spec_draft=3 "
+            "drafter_accept=0.2500 drafter_draft=2 head_context_mb=40.00 drafter_context_mb=17.25 "
+            "device_pool_residue_mb=300.12 device_failed_width=4096 drafter_pass_device_s=0.001500 "
+            "drafter_pass_device_draft=5 drafter_pass_host_s=0.020000 drafter_pass_host_draft=4 "
+            "decode_compute_s=0.050000 decode_threads=0 decode_hit=0.5000 decode_cache_mib=0.0 "
+            "decode_gpu_layers=0 decode_device_cache_mb=0 mix_requests=2 mix_gen_tokens=10.000 "
+            "mix_wide_prompt_tokens=0.000 host_prefill_tps=99.000 "
+            "unviable=device_cache:1,shared_device:1,no_spec:2 shared_device_unviable_free_mib=7941 "
+            "prefill=NPU0:kept,GPU0:unconfirmed-2,GPU1:refused,GPU2:unconfirmed "
+            "device_answer=MTL0:confirmed,GPU1:differs\n"
+            "hardware=hw2 engine=0.0.1 threads=0 threads_gain=0.0000 overlap=-1 overlap_incumbent=-1 "
+            "overlap_gain=0.0000 rounds=0 width_narrow=0 usage_gen_tokens=0.000 "
+            "usage_long_prompt_tokens=0.000 usage_requests=0 width_held=-1 decode_compute_s=0.000000 "
+            "decode_threads=0 decode_hit=-1.0000 decode_cache_mib=0.0 decode_gpu_layers=0 "
+            "decode_device_cache_mb=0 mix_requests=0 mix_gen_tokens=0.000 mix_wide_prompt_tokens=0.000 "
+            "host_prefill_tps=0.000\n";
+        if (merged != want_merged) std::printf("%s", merged.c_str());
+        check(merged == want_merged, "record text: a merge keeps what the later record does not carry");
+    }
+
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

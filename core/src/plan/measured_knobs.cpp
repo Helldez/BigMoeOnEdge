@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -64,6 +65,7 @@ bool parse_ints(const std::string & s, std::vector<int> & out) {
 // new decision is one more group of rows here and its fields in MeasuredKnobs, never a new branch in
 // each of them. The groups are in the order a load names its one decision (record_side_rate).
 using MK = MeasuredKnobs;
+using Pred = bool (*)(const MK &);
 struct LoadSide {
     int KnobTrialConfig::*decision;
     int value;
@@ -147,8 +149,6 @@ bool parse_unviable(const std::string & s, MeasuredKnobs & r) {
     return true;
 }
 
-// A rate measured against another narrow width answers another comparison: a new narrow width
-// starts the width's record afresh.
 // `prefill=<device>:<word>[,<device>:<word>...]`, a word being kept, refused, unconfirmed or
 // unconfirmed-<n> (n loads in a row), the device the part before the last colon. A word it cannot read
 // (a later engine's) is read past, as an unknown key is, and the record still holds.
@@ -199,6 +199,8 @@ bool parse_device_answers(const std::string & s, MeasuredKnobs & r) {
     return true;
 }
 
+// A rate measured against another narrow width answers another comparison: a new narrow width
+// starts the width's record afresh.
 void set_width_narrow(MeasuredKnobs & r, int narrow) {
     if (narrow <= 0 || narrow == r.width_narrow) return;
     r.width_narrow = narrow;
@@ -207,112 +209,336 @@ void set_width_narrow(MeasuredKnobs & r, int narrow) {
     r.width_held = -1;
 }
 
-} // namespace
+// When a field is written, or taken from the record a load hands on: one test over a record each, the
+// same for every field of a group that is written or kept together.
+bool threads_measured(const MK & r) {
+    return r.threads > 0;
+}
+bool overlap_measured(const MK & r) {
+    return r.overlap >= 0;
+}
+bool rounds_measured(const MK & r) {
+    return r.threads > 0 || r.overlap >= 0;
+}
+bool usage_seen(const MK & r) {
+    return r.usage_requests > 0;
+}
+bool width_held_set(const MK & r) {
+    return r.width_held >= 0;
+}
+bool warmed(const MK & r) {
+    return r.warm_experts > 0;
+}
+bool draft_side_measured(const MK & r) {
+    return r.spec_tps > 0.0 || r.no_spec_tps > 0.0 || r.drafter_tps > 0.0;
+}
+bool head_accept_measured(const MK & r) {
+    return r.spec_draft > 0;
+}
+bool drafter_accept_measured(const MK & r) {
+    return r.drafter_draft > 0;
+}
+bool contexts_measured(const MK & r) {
+    return r.head_context_mb > 0.0 || r.drafter_context_mb > 0.0;
+}
+bool head_context_measured(const MK & r) {
+    return r.head_context_mb > 0.0;
+}
+bool drafter_context_measured(const MK & r) {
+    return r.drafter_context_mb > 0.0;
+}
+bool residue_measured(const MK & r) {
+    return r.device_pool_residue_mb >= 0.0;
+}
+bool width_failed(const MK & r) {
+    return r.device_failed_width > 0;
+}
+bool drafter_pass_measured(const MK & r) {
+    return r.drafter_pass_device_s > 0.0 || r.drafter_pass_host_s > 0.0;
+}
+bool device_pass_measured(const MK & r) {
+    return r.drafter_pass_device_s > 0.0;
+}
+bool host_pass_measured(const MK & r) {
+    return r.drafter_pass_host_s > 0.0;
+}
+bool decode_measured(const MK & r) {
+    return r.decode_compute_s > 0.0 || r.decode_hit >= 0.0;
+}
+bool mix_seen(const MK & r) {
+    return r.mix_requests > 0;
+}
+bool host_prefill_measured(const MK & r) {
+    return r.host_prefill_tps > 0.0;
+}
+bool free_mib_known(const MK & r) {
+    return r.shared_device_unviable_free_mib > 0;
+}
 
-std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
-    std::string out = std::string(k_header) + "\n";
+// What a field holds, and so how it is written and read. The last four are parts of a record with a
+// format of their own (the load sides, the failed opens, the prefill and answer words), placed in the
+// table where the line carries them.
+enum class Kind { Text, Int, Real, U64, Ints, Sides, Unviable, Prefill, Answers };
+// How keep_measured_knobs merges a field: `ByHand` is left to its own code (or never merged), the
+// others apply when the handed-on record passes the field's `taken` test.
+enum class Merge { ByHand, Take, Max, MinPositive };
+// What a field adds to MeasuredKnobs::verdicts(): nothing, one where it is above 0 or at least 0, or
+// its own value (a count of requests).
+enum class Verdict { None, Positive, NonNegative, Value };
+
+constexpr double k_unbounded = std::numeric_limits<double>::infinity();
+
+// One key of a record's line, as everything that handles it needs it: its name and member, the
+// precision it is written at, when it is written (null: always; a list or part: when not empty), the
+// range a read accepts (none where `ranged` is false), how a merge takes it and what it counts.
+// Every place that writes, reads, merges, checks or counts a record walks this table in its order,
+// which is the order of the line: a new figure is one row here and its field in MeasuredKnobs.
+struct FieldSpec {
+    const char * key = "";
+    Kind kind = Kind::Int;
+    std::string MK::*text = nullptr;
+    int MK::*whole = nullptr;
+    double MK::*real = nullptr;
+    uint64_t MK::*u64 = nullptr;
+    std::vector<int> MK::*list = nullptr;
+    int precision = 0;
+    Pred written = nullptr;
+    bool ranged = false;
+    double lo = 0.0, hi = 0.0;
+    Merge merge = Merge::ByHand;
+    Pred taken = nullptr;
+    Verdict verdict = Verdict::None;
+
+    constexpr FieldSpec range(double l, double h) const {
+        FieldSpec f = *this;
+        f.ranged = true;
+        f.lo = l;
+        f.hi = h;
+        return f;
+    }
+    constexpr FieldSpec written_if(Pred p) const {
+        FieldSpec f = *this;
+        f.written = p;
+        return f;
+    }
+    constexpr FieldSpec taken_if(Pred p, Merge m = Merge::Take) const {
+        FieldSpec f = *this;
+        f.taken = p;
+        f.merge = m;
+        return f;
+    }
+    constexpr FieldSpec counts(Verdict v) const {
+        FieldSpec f = *this;
+        f.verdict = v;
+        return f;
+    }
+};
+
+constexpr FieldSpec text_field(const char * key, std::string MK::*m) {
+    FieldSpec f;
+    f.key = key;
+    f.kind = Kind::Text;
+    f.text = m;
+    return f;
+}
+constexpr FieldSpec int_field(const char * key, int MK::*m) {
+    FieldSpec f;
+    f.key = key;
+    f.kind = Kind::Int;
+    f.whole = m;
+    return f;
+}
+constexpr FieldSpec real_field(const char * key, double MK::*m, int precision) {
+    FieldSpec f;
+    f.key = key;
+    f.kind = Kind::Real;
+    f.real = m;
+    f.precision = precision;
+    return f;
+}
+constexpr FieldSpec u64_field(const char * key, uint64_t MK::*m) {
+    FieldSpec f;
+    f.key = key;
+    f.kind = Kind::U64;
+    f.u64 = m;
+    return f;
+}
+constexpr FieldSpec list_field(const char * key, std::vector<int> MK::*m) {
+    FieldSpec f;
+    f.key = key;
+    f.kind = Kind::Ints;
+    f.list = m;
+    return f;
+}
+constexpr FieldSpec part(const char * key, Kind kind) {
+    FieldSpec f;
+    f.key = key;
+    f.kind = kind;
+    return f;
+}
+
+constexpr double k_draft_limit = SpecConfig::draft_max_limit;
+
+constexpr FieldSpec k_fields[] = {
+    text_field("hardware", &MK::hardware),
+    text_field("engine", &MK::engine),
+    int_field("threads", &MK::threads).range(0, k_unbounded).taken_if(threads_measured).counts(Verdict::Positive),
+    list_field("threads_tried", &MK::threads_tried).taken_if(threads_measured),
+    real_field("threads_gain", &MK::threads_gain, 4).taken_if(threads_measured),
+    int_field("overlap", &MK::overlap).range(-1, 1).taken_if(overlap_measured).counts(Verdict::NonNegative),
+    int_field("overlap_incumbent", &MK::overlap_incumbent).range(-1, 1).taken_if(overlap_measured),
+    real_field("overlap_gain", &MK::overlap_gain, 4).taken_if(overlap_measured),
+    int_field("rounds", &MK::rounds).taken_if(rounds_measured),
+    // Each side of a decision fixed at load, its decode and prompt rates, written only once measured:
+    // a key that is missing reads as not measured, and an older engine reads past one it does not know.
+    part("", Kind::Sides),
+    // A new narrow width clears the width's sides (set_width_narrow), so it is merged by hand.
+    int_field("width_narrow", &MK::width_narrow).range(0, k_unbounded),
+    real_field("usage_gen_tokens", &MK::usage_gen_tokens, 3).range(0, k_unbounded).taken_if(usage_seen),
+    real_field("usage_long_prompt_tokens", &MK::usage_long_prompt_tokens, 3).range(0, k_unbounded).taken_if(usage_seen),
+    int_field("usage_requests", &MK::usage_requests).range(0, k_unbounded).taken_if(usage_seen).counts(Verdict::Value),
+    int_field("width_held", &MK::width_held).range(-1, 1).taken_if(width_held_set).counts(Verdict::NonNegative),
+    // The last warm of a device expert cache: later keys still, written once a load warmed one.
+    int_field("warm_experts", &MK::warm_experts)
+        .written_if(warmed)
+        .range(0, k_unbounded)
+        .taken_if(warmed)
+        .counts(Verdict::Positive),
+    real_field("warm_s", &MK::warm_s, 3).written_if(warmed).range(0, k_unbounded).taken_if(warmed),
+    // What each draft accepted, beside the draft sides' rates: written once a side is measured.
+    real_field("spec_accept", &MK::spec_accept, 4)
+        .written_if(draft_side_measured)
+        .range(0, 1)
+        .taken_if(head_accept_measured),
+    int_field("spec_draft", &MK::spec_draft)
+        .written_if(draft_side_measured)
+        .range(0, k_draft_limit)
+        .taken_if(head_accept_measured),
+    real_field("drafter_accept", &MK::drafter_accept, 4)
+        .written_if(draft_side_measured)
+        .range(0, 1)
+        .taken_if(drafter_accept_measured),
+    int_field("drafter_draft", &MK::drafter_draft)
+        .written_if(draft_side_measured)
+        .range(0, k_draft_limit)
+        .taken_if(drafter_accept_measured),
+    // What a draft's context and the pool took on the device: later keys, written once measured.
+    real_field("head_context_mb", &MK::head_context_mb, 2)
+        .written_if(contexts_measured)
+        .range(0, k_unbounded)
+        .taken_if(head_context_measured)
+        .counts(Verdict::Positive),
+    real_field("drafter_context_mb", &MK::drafter_context_mb, 2)
+        .written_if(contexts_measured)
+        .range(0, k_unbounded)
+        .taken_if(drafter_context_measured)
+        .counts(Verdict::Positive),
+    // The most a load found kept: a load whose first context ran fewer decodes grows the pool less,
+    // and the margin is for the run that grows it most.
+    real_field("device_pool_residue_mb", &MK::device_pool_residue_mb, 2)
+        .written_if(residue_measured)
+        .range(-1, k_unbounded)
+        .taken_if(residue_measured, Merge::Max)
+        .counts(Verdict::NonNegative),
+    // The narrowest width a backend failed at: a failure is never forgotten by a load that did not
+    // fail, which ran narrower because of it.
+    int_field("device_failed_width", &MK::device_failed_width)
+        .written_if(width_failed)
+        .range(0, k_unbounded)
+        .taken_if(width_failed, Merge::MinPositive)
+        .counts(Verdict::Positive),
+    // The draft model's pass by its home: later keys, written once one is measured.
+    real_field("drafter_pass_device_s", &MK::drafter_pass_device_s, 6)
+        .written_if(drafter_pass_measured)
+        .range(0, k_unbounded)
+        .taken_if(device_pass_measured)
+        .counts(Verdict::Positive),
+    int_field("drafter_pass_device_draft", &MK::drafter_pass_device_draft)
+        .written_if(drafter_pass_measured)
+        .range(0, k_draft_limit)
+        .taken_if(device_pass_measured),
+    real_field("drafter_pass_host_s", &MK::drafter_pass_host_s, 6)
+        .written_if(drafter_pass_measured)
+        .range(0, k_unbounded)
+        .taken_if(host_pass_measured)
+        .counts(Verdict::Positive),
+    int_field("drafter_pass_host_draft", &MK::drafter_pass_host_draft)
+        .written_if(drafter_pass_measured)
+        .range(0, k_draft_limit)
+        .taken_if(host_pass_measured),
+    // The decode's own cost: later keys of the same format, which an older engine reads past. It is
+    // one measurement of one configuration: the latest replaces it whole, so a figure is never paired
+    // with the thread count or the cache of another load.
+    real_field("decode_compute_s", &MK::decode_compute_s, 6)
+        .range(0, k_unbounded)
+        .taken_if(decode_measured)
+        .counts(Verdict::Positive),
+    int_field("decode_threads", &MK::decode_threads).range(0, k_unbounded).taken_if(decode_measured),
+    real_field("decode_hit", &MK::decode_hit, 4).range(-1, 1).taken_if(decode_measured).counts(Verdict::NonNegative),
+    real_field("decode_cache_mib", &MK::decode_cache_mib, 1).range(0, k_unbounded).taken_if(decode_measured),
+    int_field("decode_gpu_layers", &MK::decode_gpu_layers).range(-1, k_unbounded).taken_if(decode_measured),
+    int_field("decode_device_cache_mb", &MK::decode_device_cache_mb).range(0, k_unbounded).taken_if(decode_measured),
+    // The request mix: later keys again, read past by an older engine and missing as not recorded. It
+    // is the latest load's that served a request, whole: a front-end hands on a load's record each time
+    // it grows, so the figures are already that load's running means, and adding them to the stored
+    // ones would count the same requests again. The host's prefill rate is kept from an earlier load
+    // where this one ran every long prompt on a device.
+    int_field("mix_requests", &MK::mix_requests).range(0, k_unbounded).taken_if(mix_seen).counts(Verdict::Value),
+    real_field("mix_gen_tokens", &MK::mix_gen_tokens, 3).range(0, k_unbounded).taken_if(mix_seen),
+    real_field("mix_wide_prompt_tokens", &MK::mix_wide_prompt_tokens, 3).range(0, k_unbounded).taken_if(mix_seen),
+    real_field("host_prefill_tps", &MK::host_prefill_tps, 3)
+        .range(0, k_unbounded)
+        .taken_if(host_prefill_measured)
+        .counts(Verdict::Positive),
+    // Failed opens: written only when there is one, so a record without any reads as it always did;
+    // an older engine reads past the key.
+    part("unviable", Kind::Unviable),
+    // What the shared device reported free when it failed: beside its count, once there is one. It goes
+    // with the failure it was reported at, so it is merged by hand beside the sides.
+    u64_field("shared_device_unviable_free_mib", &MK::shared_device_unviable_free_mib).written_if(free_mib_known),
+    // Each prefill device's word, and each device's answer word, likewise only when there is one.
+    part("prefill", Kind::Prefill),
+    part("device_answer", Kind::Answers),
+};
+
+// A numeric field's value, for the tests a merge, a range and a count apply.
+double number(const FieldSpec & f, const MK & r) {
+    switch (f.kind) {
+    case Kind::Int:
+        return r.*f.whole;
+    case Kind::Real:
+        return r.*f.real;
+    case Kind::U64:
+        return (double) (r.*f.u64);
+    default:
+        return 0.0;
+    }
+}
+
+// The key's value as the line writes it, empty for a list or part with nothing to write.
+std::string written_value(const FieldSpec & f, const MK & r) {
     char num[32];
-    for (const MeasuredKnobs & r : records) {
-        out += "hardware=" + r.hardware + " engine=" + r.engine;
-        out += " threads=" + std::to_string(r.threads);
-        if (!r.threads_tried.empty()) out += " threads_tried=" + ints(r.threads_tried);
-        std::snprintf(num, sizeof(num), "%.4f", r.threads_gain);
-        out += std::string(" threads_gain=") + num;
-        out += " overlap=" + std::to_string(r.overlap);
-        out += " overlap_incumbent=" + std::to_string(r.overlap_incumbent);
-        std::snprintf(num, sizeof(num), "%.4f", r.overlap_gain);
-        out += std::string(" overlap_gain=") + num;
-        out += " rounds=" + std::to_string(r.rounds);
-        // Each side of a decision fixed at load, its decode and prompt rates, written only once
-        // measured: a key that is missing reads as not measured, and an older engine reads past one it
-        // does not know.
-        for (const LoadSide & d : k_load_sides) {
-            const std::pair<const char *, double> rates[] = {
-                {d.decode_key, r.*d.decode},
-                {d.prompt_key, d.prompt ? r.*d.prompt : 0.0},
-                {d.prompt_at_key, d.prompt_at && d.prompt && r.*d.prompt > 0.0 ? r.*d.prompt_at : 0.0}};
-            for (const auto & kv : rates)
-                if (kv.second > 0.0) {
-                    std::snprintf(num, sizeof(num), "%.3f", kv.second);
-                    out += std::string(" ") + kv.first + "=" + num;
-                }
-        }
-        out += " width_narrow=" + std::to_string(r.width_narrow);
-        const std::pair<const char *, double> usage[] = {{"usage_gen_tokens", r.usage_gen_tokens},
-                                                         {"usage_long_prompt_tokens", r.usage_long_prompt_tokens}};
-        for (const auto & kv : usage) {
-            std::snprintf(num, sizeof(num), "%.3f", kv.second);
-            out += std::string(" ") + kv.first + "=" + num;
-        }
-        out += " usage_requests=" + std::to_string(r.usage_requests);
-        out += " width_held=" + std::to_string(r.width_held);
-        // The last warm of a device expert cache: later keys still, written once a load warmed one.
-        if (r.warm_experts > 0) {
-            out += " warm_experts=" + std::to_string(r.warm_experts);
-            std::snprintf(num, sizeof(num), "%.3f", r.warm_s);
-            out += std::string(" warm_s=") + num;
-        }
-        // What each draft accepted, beside the draft sides' rates: written once a side is measured.
-        if (r.spec_tps > 0.0 || r.no_spec_tps > 0.0 || r.drafter_tps > 0.0) {
-            std::snprintf(num, sizeof(num), "%.4f", r.spec_accept);
-            out += std::string(" spec_accept=") + num;
-            out += " spec_draft=" + std::to_string(r.spec_draft);
-            std::snprintf(num, sizeof(num), "%.4f", r.drafter_accept);
-            out += std::string(" drafter_accept=") + num;
-            out += " drafter_draft=" + std::to_string(r.drafter_draft);
-        }
-        // What a draft's context and the pool took on the device: later keys, written once measured.
-        if (r.head_context_mb > 0.0 || r.drafter_context_mb > 0.0) {
-            std::snprintf(num, sizeof(num), "%.2f", r.head_context_mb);
-            out += std::string(" head_context_mb=") + num;
-            std::snprintf(num, sizeof(num), "%.2f", r.drafter_context_mb);
-            out += std::string(" drafter_context_mb=") + num;
-        }
-        if (r.device_pool_residue_mb >= 0.0) {
-            std::snprintf(num, sizeof(num), "%.2f", r.device_pool_residue_mb);
-            out += std::string(" device_pool_residue_mb=") + num;
-        }
-        if (r.device_failed_width > 0) out += " device_failed_width=" + std::to_string(r.device_failed_width);
-        // The draft model's pass by its home: later keys, written once one is measured.
-        if (r.drafter_pass_device_s > 0.0 || r.drafter_pass_host_s > 0.0) {
-            std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_device_s);
-            out += std::string(" drafter_pass_device_s=") + num;
-            out += " drafter_pass_device_draft=" + std::to_string(r.drafter_pass_device_draft);
-            std::snprintf(num, sizeof(num), "%.6f", r.drafter_pass_host_s);
-            out += std::string(" drafter_pass_host_s=") + num;
-            out += " drafter_pass_host_draft=" + std::to_string(r.drafter_pass_host_draft);
-        }
-        // The decode's own cost: later keys of the same format, which an older engine reads past.
-        std::snprintf(num, sizeof(num), "%.6f", r.decode_compute_s);
-        out += std::string(" decode_compute_s=") + num;
-        out += " decode_threads=" + std::to_string(r.decode_threads);
-        std::snprintf(num, sizeof(num), "%.4f", r.decode_hit);
-        out += std::string(" decode_hit=") + num;
-        std::snprintf(num, sizeof(num), "%.1f", r.decode_cache_mib);
-        out += std::string(" decode_cache_mib=") + num;
-        out += " decode_gpu_layers=" + std::to_string(r.decode_gpu_layers);
-        out += " decode_device_cache_mb=" + std::to_string(r.decode_device_cache_mb);
-        // The request mix: later keys again, read past by an older engine and missing as not recorded.
-        out += " mix_requests=" + std::to_string(r.mix_requests);
-        const std::pair<const char *, double> mix[] = {{"mix_gen_tokens", r.mix_gen_tokens},
-                                                       {"mix_wide_prompt_tokens", r.mix_wide_prompt_tokens},
-                                                       {"host_prefill_tps", r.host_prefill_tps}};
-        for (const auto & kv : mix) {
-            std::snprintf(num, sizeof(num), "%.3f", kv.second);
-            out += std::string(" ") + kv.first + "=" + num;
-        }
-        // Failed opens: written only when there is one, so a record without any reads as it always
-        // did; an older engine reads past the key.
+    switch (f.kind) {
+    case Kind::Text:
+        return r.*f.text;
+    case Kind::Int:
+        return std::to_string(r.*f.whole);
+    case Kind::Real:
+        std::snprintf(num, sizeof(num), "%.*f", f.precision, r.*f.real);
+        return num;
+    case Kind::U64:
+        return std::to_string((unsigned long long) (r.*f.u64));
+    case Kind::Ints:
+        return ints(r.*f.list);
+    case Kind::Unviable: {
         std::string unviable;
         for (const LoadSide & u : k_load_sides)
             if (u.unviable && r.*u.unviable > 0)
                 unviable +=
                     (unviable.empty() ? "" : ",") + std::string(u.unviable_name) + ":" + std::to_string(r.*u.unviable);
-        if (!unviable.empty()) out += " unviable=" + unviable;
-        // What the shared device reported free when it failed: beside its count, once there is one.
-        if (r.shared_device_unviable_free_mib > 0)
-            out += " shared_device_unviable_free_mib=" + std::to_string(r.shared_device_unviable_free_mib);
-        // Each prefill device's word, likewise only when there is one.
+        return unviable;
+    }
+    case Kind::Prefill: {
         std::string words;
         for (const MeasuredKnobs::PrefillWord & w : r.prefill) {
             const std::string word = w.verdict > 0       ? "kept"
@@ -321,13 +547,144 @@ std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
                                                          : "unconfirmed";
             words += (words.empty() ? "" : ",") + w.device + ":" + word;
         }
-        if (!words.empty()) out += " prefill=" + words;
-        // Each device's answer word, likewise.
+        return words;
+    }
+    case Kind::Answers: {
         std::string answers;
         for (const MeasuredKnobs::AnswerWord & w : r.device_answers)
             answers += (answers.empty() ? "" : ",") + w.device + ":" + (w.verdict > 0 ? "confirmed" : "differs");
-        if (!answers.empty()) out += " device_answer=" + answers;
-        out += "\n";
+        return answers;
+    }
+    case Kind::Sides:
+        break;
+    }
+    return "";
+}
+
+// The load sides' keys, each written once its rate is measured.
+void write_sides(const MK & r, std::string & line) {
+    char num[32];
+    for (const LoadSide & d : k_load_sides) {
+        const std::pair<const char *, double> rates[] = {
+            {d.decode_key, r.*d.decode},
+            {d.prompt_key, d.prompt ? r.*d.prompt : 0.0},
+            {d.prompt_at_key, d.prompt_at && d.prompt && r.*d.prompt > 0.0 ? r.*d.prompt_at : 0.0}};
+        for (const auto & kv : rates)
+            if (kv.second > 0.0) {
+                std::snprintf(num, sizeof(num), "%.3f", kv.second);
+                line += std::string(" ") + kv.first + "=" + num;
+            }
+    }
+}
+
+// Reads `v` into the field `f` names. False where the value is not one this field holds.
+bool read_value(const FieldSpec & f, const std::string & v, MK & r) {
+    char * end = nullptr;
+    switch (f.kind) {
+    case Kind::Text:
+        r.*f.text = v;
+        return true;
+    case Kind::Int:
+        r.*f.whole = (int) std::strtol(v.c_str(), &end, 10);
+        return !v.empty() && !*end;
+    case Kind::Real:
+        r.*f.real = std::strtod(v.c_str(), &end);
+        return !v.empty() && !*end;
+    case Kind::U64:
+        r.*f.u64 = (uint64_t) std::strtoull(v.c_str(), &end, 10);
+        return !v.empty() && v[0] != '-' && !*end;
+    case Kind::Ints:
+        return parse_ints(v, r.*f.list);
+    case Kind::Unviable:
+        return parse_unviable(v, r);
+    case Kind::Prefill:
+        return parse_prefill(v, r);
+    case Kind::Answers:
+        return parse_device_answers(v, r);
+    case Kind::Sides:
+        break;
+    }
+    return true;
+}
+
+// A side's rate, read into its field. False where `k` names no side's rate.
+bool read_side(const std::string & k, const std::string & v, MK & r, bool & ok) {
+    for (const LoadSide & d : k_load_sides)
+        if (k == d.decode_key || (d.prompt && k == d.prompt_key) || (d.prompt_at && k == d.prompt_at_key)) {
+            double & dst = k == d.decode_key ? r.*d.decode : k == d.prompt_key ? r.*d.prompt : r.*d.prompt_at;
+            char * end = nullptr;
+            dst = std::strtod(v.c_str(), &end);
+            ok = !v.empty() && !*end;
+            return true;
+        }
+    return false;
+}
+
+const FieldSpec * field_named(const std::string & k) {
+    for (const FieldSpec & f : k_fields)
+        if (f.kind != Kind::Sides && k == f.key) return &f;
+    return nullptr;
+}
+
+bool in_range(const MK & r) {
+    for (const LoadSide & d : k_load_sides)
+        if (!(r.*d.decode >= 0.0 && (!d.prompt || r.*d.prompt >= 0.0) && (!d.prompt_at || r.*d.prompt_at >= 0.0)))
+            return false;
+    for (const FieldSpec & f : k_fields)
+        if (f.ranged) {
+            const double v = number(f, r);
+            if (!(v >= f.lo && v <= f.hi)) return false;
+        }
+    return true;
+}
+
+// `rec`'s figure of the field `f` into `r`, by the field's merge.
+void merge_field(const FieldSpec & f, MK & r, const MK & rec) {
+    if (f.merge == Merge::ByHand || !f.taken(rec)) return;
+    switch (f.kind) {
+    case Kind::Int:
+        if (f.merge == Merge::MinPositive)
+            r.*f.whole = r.*f.whole > 0 ? std::min(r.*f.whole, rec.*f.whole) : rec.*f.whole;
+        else if (f.merge == Merge::Max)
+            r.*f.whole = std::max(r.*f.whole, rec.*f.whole);
+        else
+            r.*f.whole = rec.*f.whole;
+        break;
+    case Kind::Real:
+        if (f.merge == Merge::MinPositive)
+            r.*f.real = r.*f.real > 0.0 ? std::min(r.*f.real, rec.*f.real) : rec.*f.real;
+        else if (f.merge == Merge::Max)
+            r.*f.real = std::max(r.*f.real, rec.*f.real);
+        else
+            r.*f.real = rec.*f.real;
+        break;
+    case Kind::Ints:
+        r.*f.list = rec.*f.list;
+        break;
+    default:
+        break;
+    }
+}
+
+} // namespace
+
+std::string format_measured_knobs(const std::vector<MeasuredKnobs> & records) {
+    std::string out = std::string(k_header) + "\n";
+    for (const MeasuredKnobs & r : records) {
+        std::string line;
+        for (const FieldSpec & f : k_fields) {
+            if (f.kind == Kind::Sides) {
+                write_sides(r, line);
+                continue;
+            }
+            if (f.written && !f.written(r)) continue;
+            const std::string v = written_value(f, r);
+            // A list or a part with nothing in it is not written, so a record without any reads as it
+            // always did.
+            if (v.empty() && f.kind != Kind::Text) continue;
+            line += std::string(" ") + f.key + "=" + v;
+        }
+        out += line.substr(1) + "\n";
     }
     return out;
 }
@@ -354,115 +711,12 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
                 return false;
             }
             const std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
-            auto as_int = [&v](int & dst) {
-                char * end = nullptr;
-                dst = (int) std::strtol(v.c_str(), &end, 10);
-                return !v.empty() && !*end;
-            };
-            auto as_double = [&v](double & dst) {
-                char * end = nullptr;
-                dst = std::strtod(v.c_str(), &end);
-                return !v.empty() && !*end;
-            };
-            auto as_u64 = [&v](uint64_t & dst) {
-                char * end = nullptr;
-                dst = (uint64_t) std::strtoull(v.c_str(), &end, 10);
-                return !v.empty() && v[0] != '-' && !*end;
-            };
             bool ok = true;
-            bool side_key = false;
-            for (const LoadSide & d : k_load_sides)
-                if (k == d.decode_key || (d.prompt && k == d.prompt_key) || (d.prompt_at && k == d.prompt_at_key)) {
-                    ok = as_double(k == d.decode_key ? r.*d.decode : k == d.prompt_key ? r.*d.prompt : r.*d.prompt_at);
-                    side_key = true;
-                }
-            if (side_key)
-                ; // a side's rate, read above
-            else if (k == "hardware")
-                r.hardware = v;
-            else if (k == "engine")
-                r.engine = v;
-            else if (k == "threads")
-                ok = as_int(r.threads);
-            else if (k == "threads_tried")
-                ok = parse_ints(v, r.threads_tried);
-            else if (k == "threads_gain")
-                ok = as_double(r.threads_gain);
-            else if (k == "overlap")
-                ok = as_int(r.overlap);
-            else if (k == "overlap_incumbent")
-                ok = as_int(r.overlap_incumbent);
-            else if (k == "overlap_gain")
-                ok = as_double(r.overlap_gain);
-            else if (k == "rounds")
-                ok = as_int(r.rounds);
-            else if (k == "warm_experts")
-                ok = as_int(r.warm_experts);
-            else if (k == "warm_s")
-                ok = as_double(r.warm_s);
-            else if (k == "spec_accept")
-                ok = as_double(r.spec_accept);
-            else if (k == "drafter_accept")
-                ok = as_double(r.drafter_accept);
-            else if (k == "spec_draft")
-                ok = as_int(r.spec_draft);
-            else if (k == "drafter_draft")
-                ok = as_int(r.drafter_draft);
-            else if (k == "head_context_mb")
-                ok = as_double(r.head_context_mb);
-            else if (k == "drafter_context_mb")
-                ok = as_double(r.drafter_context_mb);
-            else if (k == "device_pool_residue_mb")
-                ok = as_double(r.device_pool_residue_mb);
-            else if (k == "device_failed_width")
-                ok = as_int(r.device_failed_width);
-            else if (k == "drafter_pass_device_s")
-                ok = as_double(r.drafter_pass_device_s);
-            else if (k == "drafter_pass_device_draft")
-                ok = as_int(r.drafter_pass_device_draft);
-            else if (k == "drafter_pass_host_s")
-                ok = as_double(r.drafter_pass_host_s);
-            else if (k == "drafter_pass_host_draft")
-                ok = as_int(r.drafter_pass_host_draft);
-            else if (k == "width_narrow")
-                ok = as_int(r.width_narrow);
-            else if (k == "usage_gen_tokens")
-                ok = as_double(r.usage_gen_tokens);
-            else if (k == "usage_long_prompt_tokens")
-                ok = as_double(r.usage_long_prompt_tokens);
-            else if (k == "usage_requests")
-                ok = as_int(r.usage_requests);
-            else if (k == "width_held")
-                ok = as_int(r.width_held);
-            else if (k == "decode_compute_s")
-                ok = as_double(r.decode_compute_s);
-            else if (k == "decode_threads")
-                ok = as_int(r.decode_threads);
-            else if (k == "decode_hit")
-                ok = as_double(r.decode_hit);
-            else if (k == "decode_cache_mib")
-                ok = as_double(r.decode_cache_mib);
-            else if (k == "decode_gpu_layers")
-                ok = as_int(r.decode_gpu_layers);
-            else if (k == "decode_device_cache_mb")
-                ok = as_int(r.decode_device_cache_mb);
-            else if (k == "mix_requests")
-                ok = as_int(r.mix_requests);
-            else if (k == "mix_gen_tokens")
-                ok = as_double(r.mix_gen_tokens);
-            else if (k == "mix_wide_prompt_tokens")
-                ok = as_double(r.mix_wide_prompt_tokens);
-            else if (k == "host_prefill_tps")
-                ok = as_double(r.host_prefill_tps);
-            else if (k == "unviable")
-                ok = parse_unviable(v, r);
-            else if (k == "shared_device_unviable_free_mib")
-                ok = as_u64(r.shared_device_unviable_free_mib);
-            else if (k == "prefill")
-                ok = parse_prefill(v, r);
-            else if (k == "device_answer")
-                ok = parse_device_answers(v, r);
-            // An unknown key is a later engine's addition: read past it, the record still holds.
+            if (!read_side(k, v, r, ok)) {
+                // An unknown key is a later engine's addition: read past it, the record still holds.
+                const FieldSpec * f = field_named(k);
+                if (f) ok = read_value(*f, v, r);
+            }
             if (!ok) {
                 error = "line " + std::to_string(n) + ": bad value for " + k;
                 return false;
@@ -472,24 +726,7 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
             error = "line " + std::to_string(n) + ": a record names its machine and engine";
             return false;
         }
-        bool sides_in_range = true;
-        for (const LoadSide & d : k_load_sides)
-            sides_in_range = sides_in_range && r.*d.decode >= 0.0 && (!d.prompt || r.*d.prompt >= 0.0) &&
-                             (!d.prompt_at || r.*d.prompt_at >= 0.0);
-        if (!sides_in_range || r.overlap < -1 || r.overlap > 1 || r.overlap_incumbent < -1 || r.overlap_incumbent > 1 ||
-            r.threads < 0 || r.width_narrow < 0 || !(r.usage_gen_tokens >= 0.0) ||
-            !(r.usage_long_prompt_tokens >= 0.0) || r.usage_requests < 0 || r.width_held < -1 || r.width_held > 1 ||
-            !(r.decode_compute_s >= 0.0) || r.decode_threads < 0 || !(r.decode_hit >= -1.0 && r.decode_hit <= 1.0) ||
-            !(r.decode_cache_mib >= 0.0) || r.decode_gpu_layers < -1 || r.decode_device_cache_mb < 0 ||
-            r.mix_requests < 0 || !(r.mix_gen_tokens >= 0.0) || !(r.mix_wide_prompt_tokens >= 0.0) ||
-            !(r.host_prefill_tps >= 0.0) || r.warm_experts < 0 || !(r.warm_s >= 0.0) ||
-            !(r.spec_accept >= 0.0 && r.spec_accept <= 1.0) || !(r.drafter_accept >= 0.0 && r.drafter_accept <= 1.0) ||
-            r.spec_draft < 0 || r.spec_draft > SpecConfig::draft_max_limit || r.drafter_draft < 0 ||
-            r.drafter_draft > SpecConfig::draft_max_limit || !(r.drafter_pass_device_s >= 0.0) ||
-            !(r.drafter_pass_host_s >= 0.0) || !(r.head_context_mb >= 0.0) || !(r.drafter_context_mb >= 0.0) ||
-            !(r.device_pool_residue_mb >= -1.0) || r.device_failed_width < 0 || r.drafter_pass_device_draft < 0 ||
-            r.drafter_pass_device_draft > SpecConfig::draft_max_limit || r.drafter_pass_host_draft < 0 ||
-            r.drafter_pass_host_draft > SpecConfig::draft_max_limit) {
+        if (!in_range(r)) {
             error = "line " + std::to_string(n) + ": a value out of range";
             return false;
         }
@@ -499,11 +736,14 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
 }
 
 int MeasuredKnobs::verdicts() const {
-    int n = (threads > 0) + (overlap >= 0) + usage_requests + (width_held >= 0) + (decode_compute_s > 0.0) +
-            (decode_hit >= 0.0) + mix_requests + (host_prefill_tps > 0.0) + (warm_experts > 0) +
-            (drafter_pass_device_s > 0.0) + (drafter_pass_host_s > 0.0) + (head_context_mb > 0.0) +
-            (drafter_context_mb > 0.0) + (device_pool_residue_mb >= 0.0) + (device_failed_width > 0) +
-            (int) prefill.size() + (int) device_answers.size();
+    int n = 0;
+    for (const FieldSpec & f : k_fields) {
+        if (f.kind == Kind::Prefill) n += (int) prefill.size();
+        if (f.kind == Kind::Answers) n += (int) device_answers.size();
+        if (f.verdict == Verdict::None) continue;
+        const double v = number(f, *this);
+        n += f.verdict == Verdict::Value ? (int) v : f.verdict == Verdict::Positive ? v > 0.0 : v >= 0.0;
+    }
     for (const LoadSide & d : k_load_sides)
         n += (this->*d.decode > 0.0) + (d.prompt && this->*d.prompt > 0.0) + (d.unviable && this->*d.unviable > 0);
     return n;
@@ -518,19 +758,8 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
         records.end());
     for (MeasuredKnobs & r : records)
         if (r.hardware == rec.hardware && r.engine == rec.engine) {
-            if (rec.threads > 0) {
-                r.threads = rec.threads;
-                r.threads_tried = rec.threads_tried;
-                r.threads_gain = rec.threads_gain;
-            }
-            if (rec.overlap >= 0) {
-                r.overlap = rec.overlap;
-                r.overlap_incumbent = rec.overlap_incumbent;
-                r.overlap_gain = rec.overlap_gain;
-            }
-            if (rec.threads > 0 || rec.overlap >= 0) r.rounds = rec.rounds;
             // A different narrow width is a different comparison: what was measured against the old
-            // one no longer answers it.
+            // one no longer answers it. Before the fields below, which may set the width's own.
             set_width_narrow(r, rec.width_narrow);
             // Each side's figures, each replaced by the one a load handed on. A failed-open count only
             // grows from what a load handed on (a failed open starts from the kept count and adds its
@@ -554,64 +783,9 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
             if (rec.shared_device_unviable > 0 && rec.shared_device_unviable_free_mib > 0)
                 r.shared_device_unviable_free_mib = rec.shared_device_unviable_free_mib;
             if (r.shared_device_unviable == 0) r.shared_device_unviable_free_mib = 0;
-            if (rec.warm_experts > 0) {
-                r.warm_experts = rec.warm_experts;
-                r.warm_s = rec.warm_s;
-            }
-            if (rec.spec_draft > 0) {
-                r.spec_accept = rec.spec_accept;
-                r.spec_draft = rec.spec_draft;
-            }
-            if (rec.drafter_draft > 0) {
-                r.drafter_accept = rec.drafter_accept;
-                r.drafter_draft = rec.drafter_draft;
-            }
-            if (rec.head_context_mb > 0.0) r.head_context_mb = rec.head_context_mb;
-            if (rec.drafter_context_mb > 0.0) r.drafter_context_mb = rec.drafter_context_mb;
-            // The most a load found kept: a load whose first context ran fewer decodes grows the pool less,
-            // and the margin is for the run that grows it most.
-            if (rec.device_pool_residue_mb >= 0.0)
-                r.device_pool_residue_mb = std::max(r.device_pool_residue_mb, rec.device_pool_residue_mb);
-            // The narrowest width a backend failed at: a failure is never forgotten by a load that did not
-            // fail, which ran narrower because of it.
-            if (rec.device_failed_width > 0)
-                r.device_failed_width = r.device_failed_width > 0
-                                            ? std::min(r.device_failed_width, rec.device_failed_width)
-                                            : rec.device_failed_width;
-            if (rec.drafter_pass_device_s > 0.0) {
-                r.drafter_pass_device_s = rec.drafter_pass_device_s;
-                r.drafter_pass_device_draft = rec.drafter_pass_device_draft;
-            }
-            if (rec.drafter_pass_host_s > 0.0) {
-                r.drafter_pass_host_s = rec.drafter_pass_host_s;
-                r.drafter_pass_host_draft = rec.drafter_pass_host_draft;
-            }
-            if (rec.width_held >= 0) r.width_held = rec.width_held;
-            if (rec.usage_requests > 0) {
-                r.usage_requests = rec.usage_requests;
-                r.usage_gen_tokens = rec.usage_gen_tokens;
-                r.usage_long_prompt_tokens = rec.usage_long_prompt_tokens;
-            }
-            // The decode's cost is one measurement of one configuration: the latest replaces it whole,
-            // so a figure is never paired with the thread count or the cache of another load.
-            if (rec.decode_compute_s > 0.0 || rec.decode_hit >= 0.0) {
-                r.decode_compute_s = rec.decode_compute_s;
-                r.decode_threads = rec.decode_threads;
-                r.decode_hit = rec.decode_hit;
-                r.decode_cache_mib = rec.decode_cache_mib;
-                r.decode_gpu_layers = rec.decode_gpu_layers;
-                r.decode_device_cache_mb = rec.decode_device_cache_mb;
-            }
-            // The mix is the latest load's that served a request, whole: a front-end hands on a load's
-            // record each time it grows, so the figures are already that load's running means, and
-            // adding them to the stored ones would count the same requests again. The host's prefill
-            // rate is kept from an earlier load where this one ran every long prompt on a device.
-            if (rec.mix_requests > 0) {
-                r.mix_requests = rec.mix_requests;
-                r.mix_gen_tokens = rec.mix_gen_tokens;
-                r.mix_wide_prompt_tokens = rec.mix_wide_prompt_tokens;
-            }
-            if (rec.host_prefill_tps > 0.0) r.host_prefill_tps = rec.host_prefill_tps;
+            // Every other figure the load handed on, each group replaced whole by the table's rule.
+            for (const FieldSpec & f : k_fields)
+                merge_field(f, r, rec);
             // Each device's word is the latest load's: an armed load says unconfirmed, and the session
             // that opened says what came of it. A session that could not open the device (verdict 0, no
             // count) is one more load that did not keep it: the count the front-end wrote stands, or
