@@ -135,6 +135,14 @@ add_executable(bmoe_params_test params_test.cpp)
 target_link_libraries(bmoe_params_test PRIVATE bmoe_core)
 add_test(NAME params_table COMMAND bmoe_params_test)
 
+# bmoe-cli's own policy: the session's request lines read as JSON, and a bad command line ending
+# the run with an exit code rather than inside the parser. No model.
+if(TARGET bmoe_cli_lib)
+    add_executable(bmoe_cli_test cli_test.cpp)
+    target_link_libraries(bmoe_cli_test PRIVATE bmoe_cli_lib)
+    add_test(NAME cli_policy COMMAND bmoe_cli_test)
+endif()
+
 # bmoe-server's policy: the chat protocol, the turn queue, the settings layers and the JSON edges.
 # No HTTP, no session, no model.
 if(TARGET bmoe_server_core)

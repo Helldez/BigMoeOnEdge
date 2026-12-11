@@ -688,7 +688,9 @@ Requests (stdin):
 {"cmd":"close"}           # end the session (EOF on stdin does the same)
 ```
 
-`prompt` is JSON-escaped (newlines as `\n`); `n_predict`/`think`/`clear_kv`/`reasoning_effort`/
+Each line is one JSON object, read as JSON: `prompt` is JSON-escaped (newlines as `\n`), and a
+`\uXXXX` escape, a surrogate pair included, is the character it names; a line that is not a JSON
+object is skipped. `n_predict`/`think`/`clear_kv`/`reasoning_effort`/
 `reasoning_budget` are optional and default to the process's flags / `true`. `reasoning_effort` is
 passed to the chat template as `reasoning_effort` and, unless the line also carries `think`, decides
 it (`none`/`off` off, any other level on); `reasoning_budget` is `--reasoning-budget` for this turn. `clear_kv:true` starts a **new chat** (drops the KV and
