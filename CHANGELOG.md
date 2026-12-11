@@ -38,7 +38,7 @@ Semantic Versioning.
   other choice, where a fixed eight-token buffer refused it.
 
 ### Changed
-- **Machine is now the Configurator, and every measurement or load opens it** (#880): on the web,
+- **Machine is now the Engine room, and every measurement or load opens it** (#880): on the web,
   desktop, Android and iOS, a load or measurement that starts, from any screen or any client, takes
   the person to the screen that shows its progress and the plan it runs on. The first run keeps its
   own steps.

@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class Navigator: ObservableObject {
     enum Screen: String, CaseIterable, Identifiable {
-        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Configurator (the plan)").
+        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Engine room (the plan)").
         case chat, plan, models, settings
         var id: String { rawValue }
 
@@ -24,7 +24,7 @@ final class Navigator: ObservableObject {
             switch self {
             case .chat: return "bubble.left.and.bubble.right"
             case .models: return "shippingbox"
-            case .plan: return "speedometer" // the gauge the web sidebar shows for the Configurator
+            case .plan: return "speedometer" // the gauge the web sidebar shows for the Engine room
             case .settings: return "slider.horizontal.3"
             }
         }
@@ -109,7 +109,7 @@ struct RootView: View {
         .preferredColorScheme(ThemeChoices.colorScheme(preferences.theme))
         .onAppear { applyTheme() }
         .onChange(of: preferences.theme) { _ in applyTheme() }
-        // A measurement or a load that starts, from any screen or client, opens the Configurator, where
+        // A measurement or a load that starts, from any screen or client, opens the Engine room, where
         // its progress and the plan it runs on are shown (as on every UI). The first run keeps its own
         // steps.
         .onChange(of: engine.starts) { _ in

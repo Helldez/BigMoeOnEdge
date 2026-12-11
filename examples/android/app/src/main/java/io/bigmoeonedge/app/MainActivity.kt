@@ -101,7 +101,7 @@ private val MachineIcon: ImageVector = ImageVector.Builder("machine", 24.dp, 24.
 /** A screen and the bar item that shows it as current: Metrics has no item of its own, it sits under Settings. */
 private enum class Screen(val label: String, val icon: ImageVector?) {
     CHAT("Chat", Icons.Filled.Email),
-    /** The plan, shown as the machine it runs on (docs/screens.md, "Configurator (the plan)"). */
+    /** The plan, shown as the machine it runs on (docs/screens.md, "Engine room (the plan)"). */
     PLAN(Words.t("nav.plan"), MachineIcon),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
     SETTINGS("Settings", Icons.Filled.Settings),
@@ -145,7 +145,7 @@ private fun Root() {
             screen = Screen.SETUP
         }
     }
-    // A measurement or a load that starts, from any screen or client, opens the Configurator, where its
+    // A measurement or a load that starts, from any screen or client, opens the Engine room, where its
     // progress and the plan it runs on are shown (as on every UI). The first run keeps its own steps.
     val starts by remember { Engine.state.map { it.starts }.distinctUntilChanged() }.collectAsStateWithLifecycle(0)
     // Only a start seen after this screen was composed: one counted before (a rotation, a return to

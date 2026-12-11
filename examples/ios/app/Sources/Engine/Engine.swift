@@ -42,7 +42,7 @@ final class Engine: ObservableObject {
     /// A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic.
     @Published private(set) var measuring = false
     /// How many measurements and loads were seen starting, by this app or any other client: the app
-    /// opens the Configurator on each, where its progress and its plan are shown (as every UI does).
+    /// opens the Engine room on each, where its progress and its plan are shown (as every UI does).
     @Published private(set) var starts = 0
     /// Stop was asked for the measurement or load under way; cleared once the engine has settled.
     @Published private(set) var stopping = false

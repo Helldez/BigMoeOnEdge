@@ -39,7 +39,7 @@ class ServerStore {
   /** The stage a measurement is in, null when none runs (a `done` stage clears it). */
   planProgress = $state<PlanProgress | null>(null);
   /** How many measurements and loads were seen starting, by any client: the app opens the
-   *  Configurator on each, where its progress and its plan are shown. */
+   *  Engine room on each, where its progress and its plan are shown. */
   starts = $state(0);
   /** The load under way: the seconds the server reported and when; a screen counts on from them. */
   loadBase = $state<{ elapsed: number; at: number } | null>(null);

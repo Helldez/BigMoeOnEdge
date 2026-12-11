@@ -65,7 +65,7 @@
     });
   });
 
-  // A measurement or a load that starts, from any screen or client, opens the Configurator, where its
+  // A measurement or a load that starts, from any screen or client, opens the Engine room, where its
   // progress and the plan it runs on are shown. The first-run setup keeps its own steps: it opens
   // the conversation once the model can answer.
   $effect(() => {

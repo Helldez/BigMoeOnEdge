@@ -94,7 +94,7 @@ Three families, all SIL OFL 1.1 and bundled with their licences (`design/fonts/`
   path, a key, a diff.
 - **Doto** (readout, 800; a static cut of the variable face, Basic Latin only): a dot matrix, the
   look of an instrument's display, for **one figure per view**, the one measured speed (the
-  welcome's strip, the Configurator), at reading size only (40 px and up; `.readout`). Its own
+  welcome's strip, the Engine room), at reading size only (40 px and up; `.readout`). Its own
   point is a five-dot cross that reads as a plus, so the point is drawn as one cell of the matrix
   (`ui/src/components/Readout.svelte`). Every other figure is Onest, tabular: dot-matrix figures
   everywhere would be wallpaper, and would be another product's look.
@@ -120,7 +120,7 @@ is relative to it.
 - **The cutting mat**: a hairline grid in `line` (a fine line every 16 px, a firmer one every 80
   px, ruler ticks along the top and the left; `.mat` in `ui/src/app.css`, drawn through masks in
   `ui/public/mat/`, so it is a token's colour and never a gradient). The machine's parts lie on it,
-  framed in `line-strong` (the welcome's strip, the Configurator's stage); behind a conversation
+  framed in `line-strong` (the welcome's strip, the Engine room's stage); behind a conversation
   only its fine lines show (`.mat.quiet`), never anything more. Words never sit on the firm lines.
 - **The parts are drawn**, not photographed: a storage drive, a memory module, a card, a
   processor, a chip that shares its memory, an NPU (`ui/public/devices/*.svg`, chosen by
@@ -196,7 +196,7 @@ for the rest; a cell for a device the run does not use fills in `line-strong`. A
 (what the plan credited) outlines its cell, 2 px in `text`. The figure is always written beside the
 cells. The plan's memory pools are cells too, 40 to a row, each part a run of cells in its series
 colour and the free part in `surface-2`; every part held keeps at least one cell. The Android and
-iOS apps draw these. The web UI's Configurator draws the memory instead as one continuous bar of
+iOS apps draw these. The web UI's Engine room draws the memory instead as one continuous bar of
 the machine's whole memory with the model's file on the same ruler beside it
 (`ui/src/components/machine/MemoryBand.svelte`, `memoryBand` and `modelSpan` in
 `ui/src/lib/machine.ts`), since the point there is the model against the memory, not a share.
