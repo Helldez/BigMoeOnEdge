@@ -8,6 +8,11 @@
 add_library(bmoe_core STATIC
     src/config.cpp
     src/params.cpp
+    src/params_json.cpp
+    src/params_rows_lossy.cpp
+    src/params_rows_model.cpp
+    src/params_rows_prefill.cpp
+    src/params_rows_streaming.cpp
     src/log.cpp
     src/moe/expert_layout.cpp
     src/moe/tensor_names.cpp

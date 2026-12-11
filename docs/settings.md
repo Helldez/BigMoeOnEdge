@@ -1,10 +1,10 @@
 # Settings reference
 
 Every streaming setting: the name every UI shows, the flag it maps to, and what it does. The names,
-bounds and help come from one parameter table (`core/src/params.cpp`), which the CLI parses its
-flags from and every UI renders its Settings from: one card per group holding the rows a person
-usually sets, then **Advanced settings**, one fold holding every other row in the same groups.
-Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
+bounds and help come from one parameter table (`core/src/params.cpp`, its rows in
+`params_rows_*.cpp`), which the CLI parses its flags from and every UI renders its Settings from:
+one card per group holding the rows a person usually sets, then **Advanced settings**, one fold
+holding every other row in the same groups. Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
 `--describe-params` prints them as JSON.
 
 A default is the CLI's unless the row says otherwise. `bmoe-server`, which both the desktop and the

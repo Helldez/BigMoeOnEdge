@@ -42,8 +42,9 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
 - `core/src/metrics/` — the metrics sinks (per-token CSV, routing and decode traces) and
   `memory_snapshot` (the process's memory per token; `docs/telemetry.md`).
 - `core/include/bmoe/params.h` + `core/src/params.cpp` — the parameter table: every tunable of a
-  `RunConfig`, described once. The CLI parses and documents its flags from it; front-ends render
-  their settings from its JSON (`bmoe-cli --describe-params`).
+  `RunConfig`, described once (its rows in `params_rows_*.cpp`, its JSON in `params_json.cpp`).
+  The CLI parses and documents its flags from it; front-ends render their settings from its JSON
+  (`bmoe-cli --describe-params`).
 - `frontend/`: what every front-end does the same way: `user_dirs` (the per-user data folder) and
   `backend_env` (the one table of what the compute backends read from their environment, set before
   any loads; `docs/backends.md`). A backend default is an entry there, measured, never an ad-hoc `setenv`.
@@ -103,8 +104,9 @@ Android CLI: `pwsh scripts/build-android.ps1` (needs the NDK), then build the AP
    repacking breaks it. This is load-bearing, not a tunable.
 3. **No env vars in the library.** `core/` never calls `getenv`. Config flows through
    `RunConfig`; the CLI resolves any env overrides before building it.
-4. **No hardcoding.** A new tunable is a `RunConfig` field plus one row in `params.cpp` (its flag,
-   bounds from named constants, help); never a hand-written flag, usage line or UI control.
+4. **No hardcoding.** A new tunable is a `RunConfig` field plus one row of the parameter table
+   (`params_rows_*.cpp`: its flag, bounds from named constants, help); never a hand-written flag,
+   usage line or UI control.
    There is no table of architectures: which tensors are the routed experts is read from the file
    (`expert_layout`: a block's 3-D weights indexed by the declared expert count), as are expert
    counts, strides and offsets. A new expert layout gets a byte-identity gate, never a row. No
