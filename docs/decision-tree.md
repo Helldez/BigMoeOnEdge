@@ -101,7 +101,7 @@ flowchart LR
 
 #### `cfg.graph-width` — The graph width a configuration asks for
 - parent: —
-- code: `core/include/bmoe/config.h` · `graph_width`
+- code: `core/include/bmoe/config/run_config.h` · `graph_width`
 - condition: `int w = n_ubatch > 0 ? n_ubatch : ubatch_auto_max;`
 - condition: `if (n_ubatch <= 0 && w < graph_width_floor()) w = graph_width_floor();`
 - An `n_ubatch` that was set is the width. Unset, the width is `ubatch_auto_max` (8192).

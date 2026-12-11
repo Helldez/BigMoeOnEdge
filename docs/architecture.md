@@ -92,7 +92,9 @@ packaging/      the installers release-host builds from the staged app folder: m
                 release's signed feed.json
 core/
   include/bmoe/ ports (interfaces) + config, pure policy, no llama.cpp dependency
-    config.h        RunConfig + validate()
+    config.h        RunConfig + validate(), the umbrella over config/: sampling.h, moe_stream.h
+                    (the expert streamer), spec.h (drafting), prefill_device.h, trial.h (the knobs a
+                    load measures) and run_config.h (the run, the checks over it)
     params.h        the parameter table: every RunConfig tunable described once (flag, type,
                     bounds, help); the CLI parses from it, front-ends render settings from its JSON
     expert_source.h IExpertSource — the residency strategy port
