@@ -10,7 +10,7 @@ namespace plan_rules {
 // The routing record is what prices the expert cache at every size and a draft's verify (verify_curves),
 // and only the streamer observes the routing by itself: a run that serves from a device expert cache or
 // holds the model whole recorded nothing, so a model that only ever ran there was planned on the prior
-// curve and its drafts were never priced (Flash-Next on a 16 GB laptop, served from the device cache on
+// curve and its drafts were never priced (a 125B MoE model on a 16 GB laptop, served from the device cache on
 // every load). Where the front-end keeps records and this model has none of its own, the run records
 // unstreamed: one barrier per MoE layer per token until the record is full, and nothing after; lossless.
 // Only on a load that times nothing: a rate measured beside those barriers would carry them into the
@@ -41,7 +41,7 @@ void choose_record_unstreamed(Plan & p, const ModelProfile & m, const PlanReques
 // ── a device expert cache warmed at load ──
 // A device expert cache starts empty and fills on its misses, so a short session pays every expert it
 // will hold as a miss inside a decode step, and a load timed on such a session times those first
-// touches. On a rented 32 GB card with Qwen3.8-Flash-Next, a cold cache served 91.5% of its first 256
+// touches. On a rented 32 GB card with a 125B MoE model, a cold cache served 91.5% of its first 256
 // tokens' experts, where the same cache warm served 97.8% (11.0 ms a step against 8.8); on a 24 GB card
 // the hit was the same at a 19 GB cache, so those misses were first touches, not a cache too small. On a
 // 12 GB card warming bought nothing for its load time: there the misses were the cache's size. So the
@@ -73,7 +73,7 @@ void choose_cache_warm(
     d.knob = "device-cache-warm";
     d.value = "off";
     d.source = Source::Derived;
-    const auto mib_s = [](double b) { return u64s((uint64_t) (b / (1024.0 * 1024.0))); };
+    const auto mib_s = [](double b) { return u64s((uint64_t) units::to_mib(b)); };
     const uint64_t cache = (uint64_t) c.moe.device_cache_mb << 20;
     if (c.moe.device_cache_lend) {
         d.brief = "The device cache starts empty: a prompt's wide passes empty it before the first answer.";
@@ -89,8 +89,8 @@ void choose_cache_warm(
     const double miss_path = r.ok ? r.miss_s_per_byte - r.hit_s_per_byte : 0.0;
     if (miss_path <= 0.0) {
         d.brief = "The device cache starts empty: what a miss costs here is unmeasured.";
-        d.reason = "warming it would fill " + mib_s((double) held) +
-                   " MiB at load, and with no measured rate for its misses there is no price to weigh that by";
+        d.reason = "warming it would fill " + mib_text((double) held) +
+                   " at load, and with no measured rate for its misses there is no price to weigh that by";
         p.decisions.push_back(std::move(d));
         return;
     }

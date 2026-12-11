@@ -69,7 +69,7 @@ namespace {
 // stays the price's until both are measured, and is then the measurements'). Taken on the decode
 // alone, as it was, the narrow graph won everywhere it decoded faster: +40% decode and -40% on a
 // 4.6k-token prompt on an 8 GB card, -28% on a 12 GB one, -47% on two 16 GB cards with a 284B model.
-// Measured on two 24 GB cards with GLM-4.5-Air: 14.2 tok/s decoded at 16384 tokens wide against 19.4 at
+// Measured on two 24 GB cards with a 106B MoE model: 14.2 tok/s decoded at 16384 tokens wide against 19.4 at
 // 512, where the wide graph prefilled a 9.5k-token prompt at 610 tok/s and a 512-wide one at 104.
 // True when it decided the width and said so.
 bool width_across_loads(Planning & s, uint32_t full) {
@@ -155,7 +155,7 @@ bool width_across_loads(Planning & s, uint32_t full) {
     if (dec_wide <= 0.0 || dec_narrow <= 0.0 || wide_rate <= 0.0 || token_bytes <= 0.0 ||
         (off_wide > 0 && gather_wide <= 0.0))
         return false; // a rate is unmeasured: nothing to price the two widths with
-    const double prefill_token = token_bytes / (1024.0 * 1024.0 * 1024.0) / wide_rate;
+    const double prefill_token = units::to_gib(token_bytes) / wide_rate;
     // The requests: this machine's own, weighed with the default mix. A prompt of l tokens takes
     // ceil(l / w) passes, about l / w + 1/2, so a request's passes at a width are one and, for its
     // long prompts, their tokens over the width less a half for each. The mean prompt would not do:
@@ -203,7 +203,7 @@ bool width_across_loads(Planning & s, uint32_t full) {
                       ? "priced from the probed rates, corrected by the width measured on a load here"
                       : "priced from the probed rates",
                   t_wide, t_narrow);
-    const std::string margin = u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "%";
+    const std::string margin = margin_pct(s);
     // The load times the width it serves where that side has no decode of its own yet, and records the
     // requests it serves against the narrow width either way. One decision's rate a load: the device
     // tier's goes first.
@@ -291,7 +291,7 @@ void choose_graph_width(Planning & s) {
     // probe_and_plan, since only a placement can say it.
     const uint64_t device_memory = device_in_pool ? 0 : s.hw.device_local_memory();
     // No layer on the card at all is the shortest of all: the wide graph's buffers took the room the
-    // first layer needed. Measured on a 24 GB card with 12 GiB left free, Qwen3.6-35B Q4_K_M at a 40960
+    // first layer needed. Measured on a 24 GB card with 12 GiB left free, a 35B MoE model at 4 bits at a 40960
     // context: the full width reserved 11.8 GiB of device buffers, the fitter placed 0 of 41 layers and
     // the decode ran on the host at 12.5 tok/s; at 10240 tokens it placed all 41 and decoded at 75-81.
     const bool device_short = device_memory > 0 && s.placement.fitted && s.placement.device_compute_per_token > 0 &&
@@ -314,9 +314,8 @@ void choose_graph_width(Planning & s) {
         s.note("ubatch", u64s((uint64_t) p.config.n_ubatch), Source::Operator,
                u64s((uint64_t) p.config.n_ubatch) + " tokens per pass, as you set it.",
                "set by the caller; the planner leaves it alone" +
-                   (probed
-                        ? ", and the compute buffers are counted at that width: " + u64s(mib(buffers(probed))) + " MiB"
-                        : std::string()));
+                   (probed ? ", and the compute buffers are counted at that width: " + mib_text(buffers(probed))
+                           : std::string()));
         return;
     }
     if (probed == 0 || s.placement.host_compute_per_token == 0) {
@@ -353,15 +352,15 @@ void choose_graph_width(Planning & s) {
         p.placement = s.placement;
         if (width != default_width) p.config.n_ubatch = (int) width;
     };
-    const std::string pct = u64s((uint64_t) (s.pol.compute_share_max * 100.0f + 0.5f)) + "%";
-    const std::string share = pct + " of the " + u64s(mib(s.holdable)) + " MiB this process may hold";
+    const std::string pct = pct_text(s.pol.compute_share_max);
+    const std::string share = pct + " of the " + mib_text(s.holdable) + " this process may hold";
     const bool device_bound = device_short && device_over(full);
     // What the widest graph is, said as it is, and how its buffers were priced when it is wider than
     // the probe measured.
     const std::string widest =
         full >= n_ctx ? "a graph as wide as the context (" + u64s(full) + " tokens" +
-                            (full > probed ? ", its buffers priced by extending the " + u64s(mib(buffers(probed))) +
-                                                 " MiB measured " + u64s(probed) +
+                            (full > probed ? ", its buffers priced by extending the " + mib_text(buffers(probed)) +
+                                                 " measured " + u64s(probed) +
                                                  " tokens wide at this context along the cost of a token of width "
                                                  "measured there)"
                                            : std::string(")"))
@@ -389,14 +388,14 @@ void choose_graph_width(Planning & s) {
                (full < n_ctx ? "A prompt up to " + u64s(full) + " tokens runs in one pass: that takes only "
                              : std::string("A prompt runs in one pass: that takes only ")) +
                    size_brief(buffers(full)) + ".",
-               widest + " reserves " + u64s(mib(buffers(full))) + " MiB of compute buffers, inside " + share +
+               widest + " reserves " + mib_text(buffers(full)) + " of compute buffers, inside " + share +
                    ": a prompt that wide is computed in one pass." + images);
         return;
     }
     const uint64_t before = device_bound ? device_buffers(full) : buffers(full);
     const uint64_t after = device_bound ? device_buffers(w) : buffers(w);
-    const std::string where = device_bound ? pct + " of the " + u64s(mib(device_memory)) +
-                                                 " MiB of device memory, where the fitter left layers on the host"
+    const std::string where = device_bound ? pct + " of the " + mib_text(device_memory) +
+                                                 " of device memory, where the fitter left layers on the host"
                                            : share;
     // Held at the floor an image sets, past the share: said, since the share alone would go narrower.
     const std::string image_floor =
@@ -407,10 +406,10 @@ void choose_graph_width(Planning & s) {
     s.note("ubatch", u64s(w), Source::Policy,
            u64s(w) + " tokens per pass; wider would take " + size_brief(before) +
                (device_bound ? " of the device's memory." : " from the cache."),
-           widest + " would reserve " + u64s(mib(before)) + " MiB of compute buffers" +
+           widest + " would reserve " + mib_text(before) + " of compute buffers" +
                (device_bound ? " on the devices" : "") + ", more than " + where + "; at " + u64s(w) + " tokens it is " +
-               u64s(mib(after)) +
-               " MiB. A prompt takes more passes and the expert cache keeps the rest: a prompt is paid once and a "
+               mib_text(after) +
+               ". A prompt takes more passes and the expert cache keeps the rest: a prompt is paid once and a "
                "token every time." +
                image_floor + images + " " + flag_spelling("ubatch") + " sets it by hand");
 }

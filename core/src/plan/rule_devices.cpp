@@ -95,8 +95,8 @@ void note_extra_offload(Planning & s, const DeviceSurvey & v) {
                               "which is the number that would say whether an offload pays at all");
     } else if (v.candidate && v.candidate->memory_bandwidth_gibs <= 0.0) {
         s.note("extra-offload", "none", Source::Unprobed, "Nothing more moves to the device: its speed is unmeasured.",
-               "a device with " + u64s(mib(v.own_memory)) +
-                   " MiB of its own is present and the fitter has already used it; moving anything FURTHER "
+               "a device with " + mib_text(v.own_memory) +
+                   " of its own is present and the fitter has already used it; moving anything FURTHER "
                    "would turn on its memory bandwidth, which is unmeasured here");
     } else {
         s.note("extra-offload", "none", Source::Policy, "Nothing beyond the layer placement moves to a device.",
@@ -251,21 +251,21 @@ void choose_devices(Planning & s) {
 void note_shared_pool(Planning & s) {
     const Placement & placement = s.placement;
     if (s.device_on_host > 0)
-        s.note("shared-pool", u64s(mib(s.device_on_host)) + " MiB", Source::Derived,
+        s.note("shared-pool", mib_text(s.device_on_host), Source::Derived,
                "The " + size_brief(s.device_on_host) + " meant for the device is counted against this same memory.",
                "every device here reads this host's own memory, so what the fitter placed on one is in the "
                "same pool as what it left here and is charged to it: " +
-                   u64s(mib(s.device_on_host)) + " MiB added to the " + u64s(mib(placement.host_resident_bytes)) +
-                   " MiB host set before anything was sized, because the fitter counts the two as separate");
+                   mib_text(s.device_on_host) + " added to the " + mib_text(placement.host_resident_bytes) +
+                   " host set before anything was sized, because the fitter counts the two as separate");
 
     if (placement.shared_memory_placement)
-        s.note("placement-declined", u64s(mib(placement.device_bytes)) + " MiB", Source::Derived,
+        s.note("placement-declined", mib_text(placement.device_bytes), Source::Derived,
                "Not applied: placing " + size_brief(placement.device_bytes) +
                    " on the device would count this memory twice.",
-               "the capacity fitter would have placed " + u64s(mib(placement.device_bytes)) +
-                   " MiB on a device whose memory is this host's own, counting it as separate from the " +
-                   u64s(mib(placement.host_resident_bytes)) +
-                   " MiB it left here - the same pool, twice. Acting on that overcommits the pool; charging it "
+               "the capacity fitter would have placed " + mib_text(placement.device_bytes) +
+                   " on a device whose memory is this host's own, counting it as separate from the " +
+                   mib_text(placement.host_resident_bytes) +
+                   " it left here - the same pool, twice. Acting on that overcommits the pool; charging it "
                    "instead reads as a model twice its real size and declines a run that works. So the "
                    "placement is quoted and not applied: using such a device is a bandwidth decision, not a "
                    "capacity one");

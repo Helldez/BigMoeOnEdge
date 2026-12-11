@@ -15,6 +15,27 @@ std::string u64s(uint64_t v) {
     return std::to_string((unsigned long long) v);
 }
 
+bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs) {
+    for (const char * k : knobs)
+        if (req.is_pinned(k)) return true;
+    return false;
+}
+
+// A fraction as a whole percentage, as every rationale writes a margin or a share: "10%".
+std::string pct_text(double frac) {
+    return u64s((uint64_t) (frac * 100.0 + 0.5)) + "%";
+}
+
+std::string gain_pct(double gain) {
+    char b[16];
+    std::snprintf(b, sizeof(b), "%+.0f%%", 100.0 * (gain - 1.0));
+    return b;
+}
+
+std::string margin_pct(const Planning & s) {
+    return pct_text(s.pol.min_backend_win);
+}
+
 // What this process may hold. The measured figure wins where it exists, because it answers the
 // question the rules are actually asking - what can be KEPT - while the reported one answers what
 // could be allocated at this instant. They differ by more than rounding wherever a reclaim

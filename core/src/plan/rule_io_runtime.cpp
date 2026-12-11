@@ -194,15 +194,6 @@ bool overlap_switchable(const RunConfig & c) {
 }
 } // namespace
 
-std::string gain_pct(double gain) {
-    char b[16];
-    std::snprintf(b, sizeof(b), "%+.0f%%", 100.0 * (gain - 1.0));
-    return b;
-}
-
-std::string margin_pct(const Planning & s) {
-    return u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "%";
-}
 namespace {
 
 // With layers on a device and no device cache, overlap is what keeps a prompt on the host: it turns

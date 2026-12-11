@@ -36,11 +36,11 @@ std::vector<DraftOption> draft_options(const ModelProfile & m) {
 //   rows of the target's hidden states it reads, kept on the target's output device the same way.
 // A draft file on the host leaves its weights and its KV there; the card still holds the draft
 // context's compute buffer (the scheduler offloads its ops) and the target's layer input, which the
-// draft reads from the device whatever its home. Measured on a rented 16 GB card with a DFlash drafter
+// draft reads from the device whatever its home. Measured on a rented 16 GB card with a block-diffusion drafter
 // on the host: 24 MiB of KV on the CPU, a 31 MiB compute buffer and the 800 MiB layer input on the card.
 // The compute is the draft's own graph: the fitter's slope per token at its width, without the
 // target's intercept, which is the target's graph of every layer (on a rented 24 GB card the target
-// reserved 3035 MiB at 8192 positions and its DFlash drafter 32 MiB at 32).
+// reserved 3035 MiB at 8192 positions and its block-diffusion drafter 32 MiB at 32).
 // 0 where no draft that runs on weights is armed.
 uint64_t draft_device_bytes(
     const RunConfig & c, const ModelProfile & m, const Placement & pl, int draft, uint64_t file_weights) {
@@ -65,7 +65,7 @@ uint64_t draft_device_bytes(
     // What a load measured the draft's context at on the device, where its blocks are, replaces both.
     const double measured_mb = c.spec.is_mtp() ? m.knobs.head_context_mb : m.knobs.drafter_context_mb;
     const uint64_t context =
-        blocks_on_device && measured_mb > 0.0 ? (uint64_t) (measured_mb * 1048576.0) : kv + compute;
+        blocks_on_device && measured_mb > 0.0 ? (uint64_t) (measured_mb * units::kMiBf) : kv + compute;
     // The target's batch is its context (session_config_from: a prompt that fits prefills in one batch),
     // so this buffer grows with the context.
     const uint64_t layer_input = c.spec.is_drafter() ? (uint64_t) sizeof(float) * m.drafter.target_layers * m.n_embd *
@@ -74,7 +74,7 @@ uint64_t draft_device_bytes(
     // An MTP head reads the target's hidden states from a buffer the target keeps on its output device,
     // F32, one row of the model's width per batch row and per sequence (llama.cpp's h_nextn_dev_alloc,
     // n_embd_out x (n_batch + n_seq_max)), whatever the head's own home. On a rented 16 GB card a 9842 MiB
-    // cache left no room for its 128 MiB beside Qwen3.6-35B at a 16k context: llama.cpp fell back to host
+    // cache left no room for its 128 MiB beside a 35B MoE model at a 16k context: llama.cpp fell back to host
     // rows, and the next allocation on the card aborted the decode.
     const uint64_t hidden_rows =
         c.spec.is_mtp() ? (uint64_t) sizeof(float) * m.n_embd * ((uint64_t) std::max(1, c.n_ctx) + 1) : 0;
@@ -167,7 +167,6 @@ void place_draft_file(Planning & s) {
     if (devs.empty())
         return on_host("no device with memory of its own here computes dense weights faster than the host");
 
-    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
     const int draft = std::max(1, c.spec.draft_max);
     const uint32_t width = (uint32_t) (1 + draft);
     bool host_known = false;
@@ -208,7 +207,7 @@ void place_draft_file(Planning & s) {
         const uint64_t home_kv = m.draft_context_bytes > 0 ? 0 : kv; // a stated context was charged whole
         const uint64_t lent = std::min(cache, cache_for_one_card(pl, d.name, weights + home_kv));
         if (cache - lent < std::max<uint64_t>(m.token_cycle_bytes, 1))
-            return on_host("its " + mib_s(weights) + " MiB do not fit in the cache's " + mib_s(cache) + " MiB on " +
+            return on_host("its " + mib_text(weights) + " do not fit in the cache's " + mib_text(cache) + " on " +
                            d.name + " above one token cycle");
         const StepRates r = step_rates(c, s.hw, m);
         const double with = r.ok ? step_seconds(r, m, width, cache) : -1.0;
@@ -225,17 +224,16 @@ void place_draft_file(Planning & s) {
                                           "priced by, so it goes on the fastest device, and the host is weighed "
                                           "once a load has timed it there";
         if (priced && host_known && host_s - pass_of(d) <= loss)
-            return on_host("on " + d.name + " its " + mib_s(lent) + " MiB would come out of the device expert cache: " +
+            return on_host("on " + d.name + " its " + mib_text(lent) + " would come out of the device expert cache: " +
                            price + ", past the " + ms(host_s - pass_of(d)) + " the faster pass saves");
         c.moe.device_cache_mb = (int) mib(cache - lent);
         for (Decision & x : s.p.decisions)
             if (x.knob == "device-cache-mb" && x.value != "0") {
                 x.value = u64s((uint64_t) c.moe.device_cache_mb);
-                x.reason += "; " + mib_s(lent) + " MiB of it go to the " + what + ", computed on " + d.name;
+                x.reason += "; " + mib_text(lent) + " of it go to the " + what + ", computed on " + d.name;
             }
         return place(d, weights,
-                     "its " + mib_s(lent) + " MiB come out of the cache's " + mib_s(cache) + " MiB; " + price +
-                         unknown);
+                     "its " + mib_text(lent) + " come out of the cache's " + mib_text(cache) + "; " + price + unknown);
     }
 
     // Beside the fitter's layers, or a model held whole there. The fitter fitted the draft's context on the
@@ -265,7 +263,7 @@ void place_draft_file(Planning & s) {
         o.dev = d;
         o.cost = pass_of(*d);
         if (need <= spare) {
-            o.room = "its " + mib_s(need) + " MiB fit in the " + mib_s(spare) + " MiB the plan leaves free there";
+            o.room = "its " + mib_text(need) + " fit in the " + mib_text(spare) + " the plan leaves free there";
             options.push_back(o);
             continue;
         }
@@ -273,7 +271,7 @@ void place_draft_file(Planning & s) {
         const uint64_t k = per_layer ? (need - spare + per_layer - 1) / per_layer : 0;
         const RatePair er = expert_rates(s.hw, *d);
         const std::string lacks =
-            d->name + " has " + mib_s(spare) + " MiB free beside the plan for its " + mib_s(need) + " MiB, ";
+            d->name + " has " + mib_text(spare) + " free beside the plan for its " + mib_text(need) + ", ";
         bool named = k > 0 && k <= layers.size();
         for (uint64_t i = 0; named && i < k; ++i)
             named = !expert_pattern_of(pl, m, layers[i]).empty();
@@ -285,7 +283,7 @@ void place_draft_file(Planning & s) {
             short_of += (short_of.empty() ? "" : "; ") + lacks + "and what its experts cost on the host is unmeasured";
             continue;
         }
-        double per_byte = 1.0 / (er.host * gib) - 1.0 / (er.device * gib);
+        double per_byte = 1.0 / (er.host * units::kGiBf) - 1.0 / (er.device * units::kGiBf);
         const uint64_t home = s.host_expert_bytes + k * per_layer;
         if (s.usable > 0 && pl.host_resident_bytes + home > s.usable) {
             const uint32_t slice = (uint32_t) m.expert_slice_bytes;
@@ -295,14 +293,14 @@ void place_draft_file(Planning & s) {
                             "and the experts it would move stream from a storage whose rate is unmeasured";
                 continue;
             }
-            per_byte += 1.0 / (flash * 1024.0 * 1024.0);
+            per_byte += 1.0 / (flash * units::kMiBf);
         }
         const double loss = step_bytes * (double) k / (double) std::max<uint32_t>(1, s.n_moe_layer) * per_byte;
         o.cost += loss;
         o.moved.assign(layers.begin(), layers.begin() + (long) k);
-        o.room = u64s(k) + " layer" + (k == 1 ? "" : "s") + "' experts there (" + mib_s(k * per_layer) +
-                 " MiB) move to the host to make its " + mib_s(need) + " MiB of room, which costs a verify " +
-                 ms(loss) + (m.verify_curves.empty() ? " at most (its positions' tokens, with no routing record)" : "");
+        o.room = u64s(k) + " layer" + (k == 1 ? "" : "s") + "' experts there (" + mib_text(k * per_layer) +
+                 ") move to the host to make its " + mib_text(need) + " of room, which costs a verify " + ms(loss) +
+                 (m.verify_curves.empty() ? " at most (its positions' tokens, with no routing record)" : "");
         options.push_back(o);
     }
     // A device with the room beside the plan takes it, the fastest such first (devs is fastest first):

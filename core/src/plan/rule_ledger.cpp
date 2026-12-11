@@ -158,7 +158,7 @@ void calibrate_decode_cost(Planning & s) {
     }
     // Hits, at the budget the load ran with, on the same expert set this plan caches.
     std::string hits;
-    const uint64_t budget = (uint64_t) (mk.decode_cache_mib * 1024.0 * 1024.0);
+    const uint64_t budget = (uint64_t) (mk.decode_cache_mib * units::kMiBf);
     if (mk.decode_hit >= 0.0 && budget > 0 && s.host_expert_bytes > 0 && s.model.is_moe) {
         const HitCurve & curve = s.model.hit_curve;
         const bool from_curve = curve.credited() && s.model.expert_bytes > 0;

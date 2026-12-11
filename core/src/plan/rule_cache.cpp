@@ -15,18 +15,18 @@ void settle_dense_pin(Planning & s, bool pin_candidate, const Allocation & alloc
         s.note("dense-weights", dense_weights_mode_name(DenseWeightsMode::Pinned), Source::Derived,
                "Dense weights (" + size_brief(dense_pending) + ") are pinned, so memory pressure cannot take them.",
                "anonymous memory here is " + std::string(overflow_name(s.hw.anon_overflow)) + ", and the " +
-                   u64s(mib(dense_pending)) + " MiB dense set fits whole in the " + u64s(mib(ai.lockable_bytes)) +
-                   " MiB this process may hold reclaim-exempt (up to " + u64s(mib(s.hw.reclaim_exempt_max)) +
-                   " MiB per buffer)");
+                   mib_text(dense_pending) + " dense set fits whole in the " + mib_text(ai.lockable_bytes) +
+                   " this process may hold reclaim-exempt (up to " + mib_text(s.hw.reclaim_exempt_max) +
+                   " per buffer)");
         return;
     }
     s.p.config.moe.dense_weights = DenseWeightsMode::Anonymous;
     s.note("dense-weights", dense_weights_mode_name(DenseWeightsMode::Anonymous), Source::Derived,
            "Dense weights are copied into RAM: " + size_brief(alloc.pinned_shortfall_bytes) + " too big to pin whole.",
            "anonymous memory here is " + std::string(overflow_name(s.hw.anon_overflow)) +
-               " and a reclaim-exempt store exists, but the " + u64s(mib(dense_pending)) + " MiB dense set is " +
-               u64s(mib(alloc.pinned_shortfall_bytes)) +
-               " MiB more than can still be held that way: pinned part way it would be reclaimed from the "
+               " and a reclaim-exempt store exists, but the " + mib_text(dense_pending) + " dense set is " +
+               mib_text(alloc.pinned_shortfall_bytes) +
+               " more than can still be held that way: pinned part way it would be reclaimed from the "
                "part that was refused, so it is held whole as ordinary memory");
 }
 
@@ -91,7 +91,7 @@ void settle_mapped_tables(Planning & s, const Allocation & alloc) {
            "The embedding tables (" + size_brief(bytes) + ") stay mapped: the graph gathers rows from them.",
            "the allocation priced the embedding group as " + std::string(lane_name(emb.lane)) + " (" + emb.reason +
                "), and the " + dense_weights_mode_name(c.moe.dense_weights) + " policy would otherwise copy its " +
-               u64s(mib(bytes)) + " MiB into memory the ledger did not charge");
+               mib_text(bytes) + " into memory the ledger did not charge");
 }
 
 // The plan and the run must agree about the cache's lock. Where the ledger sized it to what can be
@@ -134,8 +134,8 @@ void charge_caller_cache(Planning & s) {
         s.note("memory-ledger", "over", Source::Operator,
                "Your cache size brings the run to " + size_brief(l.held) + ", over the " + size_brief(l.holdable_cap) +
                    " it may hold.",
-               "the cache the caller set takes what is held to " + u64s(mib(l.held)) + " MiB, over the " +
-                   u64s(mib(l.holdable_cap)) + " MiB this process may hold: charged as asked");
+               "the cache the caller set takes what is held to " + mib_text(l.held) + ", over the " +
+                   mib_text(l.holdable_cap) + " this process may hold: charged as asked");
 }
 
 // A cache the caller sized is also what the token is priced with: the allocation the rules ranked holds
@@ -163,12 +163,11 @@ void note_ledger(Planning & s, const Allocation & alloc) {
     std::string lines;
     for (const LedgerRow & r : ledger.rows)
         lines += (lines.empty() ? "" : ", ") + r.name + " " + u64s(mib(r.bytes)) + (r.locked ? " locked" : "");
-    const std::string lock_cap = ledger.lockable_cap_known ? u64s(mib(ledger.lockable_cap)) + " MiB" : "unmeasured";
-    s.note("memory-ledger", u64s(mib(ledger.held)) + " MiB", Source::Derived,
+    const std::string lock_cap = ledger.lockable_cap_known ? mib_text(ledger.lockable_cap) : "unmeasured";
+    s.note("memory-ledger", mib_text(ledger.held), Source::Derived,
            "This run holds " + size_brief(ledger.held) + " of the " + size_brief(ledger.holdable_cap) + " it may use.",
-           "held " + u64s(mib(ledger.held)) + " of " + u64s(mib(ledger.holdable_cap)) +
-               " MiB holdable, of which locked " + u64s(mib(ledger.locked)) + " MiB of " + lock_cap +
-               " lockable: " + lines);
+           "held " + u64s(mib(ledger.held)) + " of " + mib_text(ledger.holdable_cap) + " holdable, of which locked " +
+               mib_text(ledger.locked) + " of " + lock_cap + " lockable: " + lines);
 
     // Each of the cost model's notes under its own name: a column of identical "cost" rows is a list
     // nobody can tell apart.
@@ -195,9 +194,9 @@ void note_hit_curve(Planning & s, const Allocation & alloc) {
                    size_brief(alloc.cache_bytes) + ".",
                "measured on this model: an LRU replay of the routing it recorded on an earlier run (" +
                    u64s(curve.decode_tokens) + " decoded and " + u64s(curve.prefill_tokens) +
-                   " prompt tokens) at every cache size up to the whole expert set; at " +
-                   u64s(mib(alloc.cache_bytes)) + " MiB it serves " + value +
-                   " of the decode lookups, where the linear credit would have said " + linear_pct +
+                   " prompt tokens) at every cache size up to the whole expert set; at " + mib_text(alloc.cache_bytes) +
+                   " it serves " + value + " of the decode lookups, where the linear credit would have said " +
+                   linear_pct +
                    (s.hit_scale != 1.0 ? std::string("; scaled to the hits a load measured here (decode-cost)")
                                        : std::string()));
     } else if (curve.prior && alloc.cache_bytes > 0 && s.host_model.token_cycle_bytes > 0) {
@@ -250,8 +249,8 @@ std::string context_suggestion(const Placement & placement, uint64_t cycle, uint
     while (pow2 * 2 <= suggest)
         pow2 *= 2;
     if (pow2 >= (uint64_t) placement.n_ctx) return "";
-    return ". The context reserves " + u64s(mib(kv)) + " MiB here and the cache is " + u64s(mib(shortfall)) +
-           " MiB short, so " + flag_spelling("ctx-size", u64s(pow2)) +
+    return ". The context reserves " + mib_text(kv) + " here and the cache is " + mib_text(shortfall) + " short, so " +
+           flag_spelling("ctx-size", u64s(pow2)) +
            " would clear the floor and keep a cache: the first stage shrinks the context only until the model fits, "
            "which is not the same as until it runs well";
 }
@@ -299,21 +298,20 @@ bool size_cache(Planning & s, const Allocation & alloc) {
     std::string cache_off_brief;
 
     if (budget < cycle && s.req.is_pinned("cache-mb")) {
-        s.note("cache-floor", u64s(mib(cycle)) + " MiB", Source::Derived,
+        s.note("cache-floor", mib_text(cycle), Source::Derived,
                "Your cache is under the " + size_brief(cycle) + " one token reads; kept as you set it.",
-               "the derived budget (" + u64s(mib(budget)) +
-                   " MiB) is under this model's token cycle, but the caller "
+               "the derived budget (" + mib_text(budget) +
+                   ") is under this model's token cycle, but the caller "
                    "pinned cache-mb and a pin is the caller's authority: proceeding with the pinned value");
     } else if (budget < cycle) {
         // Short by the person's own ceiling rather than by the memory: no context would clear it.
         const uint64_t ceiling = (uint64_t) std::max(0, p.config.moe.cache_ceil_mb) << 20;
         const bool by_ceiling = ceiling > 0 && ceiling < cycle;
-        std::string why =
-            (by_ceiling ? "the cache ceiling of " + u64s(mib(ceiling)) + " MiB you set"
-                        : "the " + u64s(mib(alloc.cache_available_bytes)) + " MiB left for the expert cache") +
-            " is below this model's worst-case token cycle of " + u64s(mib(cycle)) +
-            " MiB: under that floor the cache evicts what the same token still needs, "
-            "so it costs its memory and returns no hits at all";
+        std::string why = (by_ceiling ? "the cache ceiling of " + mib_text(ceiling) + " you set"
+                                      : "the " + mib_text(alloc.cache_available_bytes) + " left for the expert cache") +
+                          " is below this model's worst-case token cycle of " + mib_text(cycle) +
+                          ": under that floor the cache evicts what the same token still needs, "
+                          "so it costs its memory and returns no hits at all";
         if (!by_ceiling) why += context_suggestion(s.placement, cycle, alloc.cache_available_bytes);
         if (!stream_priced(alloc)) {
             s.decline(why + ". This storage's read rate was not measured, so a stream with no cache has no price "
@@ -366,11 +364,11 @@ bool size_cache(Planning & s, const Allocation & alloc) {
         p.config.moe.cache_mb = (int) mib(budget);
         s.note("cache-mb", u64s(mib(budget)), Source::Derived,
                size_brief(budget) + ": what the cache earns most with, after the dense weights.",
-               "what the cache is worth out of " + u64s(mib(s.usable)) +
-                   " MiB usable, ranked against the resident groups by seconds saved per byte of RAM, with "
+               "what the cache is worth out of " + mib_text(s.usable) +
+                   " usable, ranked against the resident groups by seconds saved per byte of RAM, with "
                    "what none of them wanted added: " +
-                   u64s(mib(alloc.resident_bytes)) + " MiB committed in total, of which " + u64s(mib(budget)) +
-                   " MiB is cache, over a floor of " + u64s(mib(cycle)) + " MiB");
+                   mib_text(alloc.resident_bytes) + " committed in total, of which " + mib_text(budget) +
+                   " is cache, over a floor of " + mib_text(cycle));
 
         // The generic 1500 MiB guard predates the per-model floor and is the weaker of the two: a
         // budget above this model's own token cycle is not pathological however small it looks.
@@ -379,8 +377,8 @@ bool size_cache(Planning & s, const Allocation & alloc) {
             s.note("force-cache", "on", Source::Derived,
                    "Allows this cache below the engine's usual " +
                        size_brief((uint64_t) MoeStreamConfig::cache_min_mb << 20) + " minimum: it still helps.",
-                   "the budget clears this model's token cycle of " + u64s(mib(cycle)) +
-                       " MiB but sits under the generic " + u64s(MoeStreamConfig::cache_min_mb) +
+                   "the budget clears this model's token cycle of " + mib_text(cycle) + " but sits under the generic " +
+                       u64s(MoeStreamConfig::cache_min_mb) +
                        " MiB guard, so the derived floor is used as the authority");
         }
     }
@@ -401,12 +399,12 @@ void note_kv_budget(Planning & s) {
     const uint64_t compute = placement.raw_host_compute_bytes;
     const std::string types =
         std::string(kv_cache_type_name(s.p.config.cache_type_k)) + "/" + kv_cache_type_name(s.p.config.cache_type_v);
-    s.note("kv-budget", u64s(mib(kv)) + " MiB", Source::Measured,
+    s.note("kv-budget", mib_text(kv), Source::Measured,
            "The context takes " + size_brief(kv) + " (K/V " + types + "); a shorter one would give that to the cache.",
-           "the context reserves " + u64s(mib(kv)) + " MiB on the host at K/V " + types +
+           "the context reserves " + mib_text(kv) + " on the host at K/V " + types +
                " and its compute buffers another " + u64s(mib(compute)) + ", against " +
-               u64s(mib(s.p.cache_budget_bytes)) +
-               " MiB left for the expert cache: the two come out of the same memory, and a shorter context "
+               mib_text(s.p.cache_budget_bytes) +
+               " left for the expert cache: the two come out of the same memory, and a shorter context "
                "is the caller's cheapest way to buy cache. The cache type is set by {cache-type-k} and "
                "{cache-type-v}, never by this plan: f16 is lossless, q8_0 (the default) halves the bytes");
 }
@@ -417,10 +415,10 @@ void note_kv_budget(Planning & s) {
 void note_checkpoint_budget(Planning & s) {
     if (s.checkpoint_bytes == 0) return;
     const RunConfig & c = s.p.config;
-    s.note("checkpoint-budget", u64s(mib(s.checkpoint_bytes)) + " MiB", Source::Measured,
+    s.note("checkpoint-budget", mib_text(s.checkpoint_bytes), Source::Measured,
            "Context checkpoints may take " + size_brief(s.checkpoint_bytes) + "; that is kept out of the cache.",
            std::to_string(c.ctx_checkpoints) + " checkpoints ({ctx-checkpoints}) of " +
-               u64s(mib(s.placement.context_fixed_bytes)) + " MiB each, " +
+               mib_text(s.placement.context_fixed_bytes) + " each, " +
                (s.placement.n_swa && (s.placement.host_window_cell_bytes || s.placement.device_window_cell_bytes)
                     ? "the model's sliding window of " + u64s(s.placement.n_swa) +
                           " positions at what a cell of it costs (measured at two graph widths)"

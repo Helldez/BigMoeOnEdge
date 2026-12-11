@@ -17,9 +17,9 @@ bool verify_reads_held(const RunConfig & c, const ModelProfile & m, int draft, s
     const uint64_t cache = (uint64_t) std::max(0, c.moe.device_cache_mb) << 20;
     if (cache > 0) {
         const uint64_t need = (uint64_t) (1 + std::max(0, draft)) * m.token_cycle_bytes;
-        why = "a " + u64s(mib(cache)) + " MiB device expert cache " +
+        why = "a " + mib_text(cache) + " device expert cache " +
               (need > 0 && cache >= need ? "holds" : "does not hold") + " a verify's experts (" +
-              u64s((uint64_t) (1 + draft)) + " token cycles, " + u64s(mib(need)) + " MiB at most)";
+              u64s((uint64_t) (1 + draft)) + " token cycles, " + mib_text(need) + " at most)";
         return need > 0 && cache >= need;
     }
     why = c.moe.enabled ? "the model streams: a verify widens the experts a step reads from the file"
@@ -54,8 +54,7 @@ void choose_spec(Plan & p,
     if (!m.hit_curve.credited() && m.is_moe && m.expert_bytes > 0 && m.token_cycle_bytes > 0) return;
     // A typed mtp-head is not a pin here: without spec=mtp it is the head file the front-end paired
     // (plan_on_facts), and with it spec is pinned.
-    for (const char * knob : {"spec", "trial-spec"})
-        if (req.is_pinned(knob)) return;
+    if (any_pinned(req, {"spec", "trial-spec"})) return;
     for (const Decision & x : p.decisions)
         if (x.knob == "spec") return; // a plan made again from this one already asked
     RunConfig & c = p.config;
@@ -101,8 +100,8 @@ void choose_spec(Plan & p,
     for (const ComputeDevice & d : hw.devices)
         any_own = any_own || (!d.is_cpu && d.usable != Tri::No && d.has_own_memory());
     const bool place_drafter = !req.is_pinned("drafter-on-devices") && !fast.empty();
-    const double host_dense_s = hw.host_dense_rate() > 0.0 ? 1.0 / (hw.host_dense_rate() * 1073741824.0) : 0.0;
-    const double fast_dense_s = fast.empty() ? 0.0 : 1.0 / (dense_rates(hw, *fast.front()).device * 1073741824.0);
+    const double host_dense_s = hw.host_dense_rate() > 0.0 ? 1.0 / (hw.host_dense_rate() * units::kGiBf) : 0.0;
+    const double fast_dense_s = fast.empty() ? 0.0 : 1.0 / (dense_rates(hw, *fast.front()).device * units::kGiBf);
     std::vector<Armed> options;
     for (const DraftOption & o : all) {
         const bool head = o.source == DraftSource::mtp;
@@ -214,8 +213,8 @@ void choose_spec(Plan & p,
                                                  m.drafter.bytes, d)
                             : (double) m.drafter.bytes * dense_s;
                     a.priced = tokens_per_verify(alpha, d) / (verify_s + draft_s);
-                    a.where = at.held_whole ? "the model is held whole"
-                                            : "a " + u64s(mib(cache)) + " MiB device expert cache";
+                    a.where =
+                        at.held_whole ? "the model is held whole" : "a " + mib_text(cache) + " device expert cache";
                 } else if (!verify_reads_held(a.config, m, d, a.where)) {
                     continue; // unpriced: the coarse bound, a cache of 1 + draft token cycles
                 }
@@ -237,7 +236,7 @@ void choose_spec(Plan & p,
     const char * knob = "spec";
     const double off = mk.no_spec_tps;
     const double margin_f = (double) pol.min_draft_win;
-    const std::string margin = u64s((uint64_t) (margin_f * 100.0 + 0.5)) + "%";
+    const std::string margin = pct_text(margin_f);
     std::string sides;
     for (const Armed & a : options) {
         char r[160];
@@ -285,7 +284,7 @@ void choose_spec(Plan & p,
             for (Decision & x : p.decisions)
                 if (x.knob == "device-cache-mb" && x.value != "0") {
                     x.value = u64s((uint64_t) c.moe.device_cache_mb);
-                    x.reason += "; " + u64s(mib(a.lent)) + " MiB of it go to the draft, which opens beside the target";
+                    x.reason += "; " + mib_text(a.lent) + " of it go to the draft, which opens beside the target";
                 }
         return true;
     };
@@ -306,8 +305,8 @@ void choose_spec(Plan & p,
         if (arm(a, side))
             note(c.spec.source_name(), src, brief,
                  reason + "; " + u64s((uint64_t) a.draft) + " tokens drafted per verify, with " + a.o.words +
-                     (a.lent > 0 ? "; the device expert cache gives the draft " + u64s(mib(a.lent)) +
-                                       " MiB (its weights, KV, compute and the layer input it reads), " +
+                     (a.lent > 0 ? "; the device expert cache gives the draft " + mib_text(a.lent) +
+                                       " (its weights, KV, compute and the layer input it reads), " +
                                        u64s((uint64_t) c.moe.device_cache_mb) + " MiB left"
                                  : std::string()));
         else
@@ -340,7 +339,7 @@ void choose_spec(Plan & p,
     // Every side is weighed on a request of this machine's mix (request_costs): its decoded tokens, and
     // its prompt where loads here served prompts on each side (MeasuredKnobs::spec_prompt_tps). A draft
     // computes every prompt again in a context of its own, so it can decode faster and serve a request
-    // slower: on a rented pair of 16 GB cards holding Qwen3.6-35B whole the head decoded 107 tok/s
+    // slower: on a rented pair of 16 GB cards holding a 35B MoE model whole the head decoded 107 tok/s
     // against 83 and computed a 4612-token prompt at 1390 tok/s against 3208.
     const RequestMix mix = request_mix(mk, pol, 0);
     const double per_token = mix.prompt_per_token();

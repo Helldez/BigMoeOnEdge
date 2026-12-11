@@ -126,7 +126,7 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
     // which the fitter places the whole model is taken. The device's share of its memory (a policy
     // fraction, device_share_width) was the one width asked before, and says nothing of what the model
     // leaves free: where it equalled the probed width, a fit one halving away was never asked. Measured on 24 GB
-    // cards with Qwen3.6-35B at a 16384 context: Q4_K_M fit whole at 8192 tokens (decode 137-139 ->
+    // cards with a 35B MoE model at a 16384 context: Q4_K_M fit whole at 8192 tokens (decode 137-139 ->
     // 155-156 tok/s, a 9714-token prefill 4789 -> 5594 tok/s); UD-Q4_K_XL, one layer's experts larger
     // with its MTP block, left one layer behind the cache at 8192, which was also its share, and fit
     // whole at 4096 (decode 133.6 -> 147.3 tok/s, a 4.6k prefill 5277 -> 6190). The search stops where
@@ -233,7 +233,7 @@ void restate(
 // What gives way to the expert cache. The context checkpoints and the context's KV are held for the
 // whole run beside the cache, and where the person set neither, an amount that leaves the cache under
 // one token cycle (an eviction per read, no hits) has bought insurance and history with every decoded
-// token's speed. Measured on a 12 GB phone: Gemma 4 26B-A4B at the server's 16384 context kept no
+// token's speed. Measured on a 12 GB phone: a 26B MoE model at the server's 16384 context kept no
 // expert cache and no NPU prefill, and decoded at 0.5 s a token. So, in this order, while the cache is
 // under its floor: the checkpoints halve, down to one (the end of the last prompt, where a follow-up
 // most often diverges), then the context halves, the fitter placing again at each length, down to

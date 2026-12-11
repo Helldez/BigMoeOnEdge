@@ -14,7 +14,7 @@ namespace plan_rules {
 // session hands them back (Session::Impl::stage_experts_in_host_buffer), so the host holds the experts
 // once, not twice. What changes is that the copy cannot be paged out, which the regime's margin
 // already covers. Charging both sides refused the copy on every 64 GB machine a 32 GB expert set runs
-// on (three rented cards, Qwen3.8-Flash-Next Q2_0): misses arrived at half the rate, decode 20.7 tok/s
+// on (three rented cards, a 125B MoE model at 2 bits): misses arrived at half the rate, decode 20.7 tok/s
 // on a 12 GB card where a machine with the room for both took the copy and decoded 29-32. The experts
 // streamed instead live in the streamer's slots, which this does not move.
 //
@@ -33,7 +33,7 @@ void choose_expert_staging(Planning & s) {
     const ComputeDevice * dev = device_tier_device(s, why);
     if (!dev) return;
     const auto mib_s = [](uint64_t b) { return u64s(mib(b)); };
-    const std::string pct = u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "%";
+    const std::string pct = margin_pct(s);
     const MeasuredKnobs & mk = s.model.knobs;
     KnobTrialConfig & t = s.p.config.trial;
     char rates[200];
@@ -59,13 +59,13 @@ void choose_expert_staging(Planning & s) {
     // The copy in place of the mapped experts host_all counts (see above): the same total, held once.
     const uint64_t held = s.held_all() - std::min(s.held_all(), s.host_expert_bytes) + copy;
     if (held > s.usable) {
-        from_mapping(Source::Derived, std::string(rates) + ", but with the copy's " + mib_s(copy) +
-                                          " MiB in place of the mapped experts the host would hold " + mib_s(held) +
-                                          " MiB, past the " + mib_s(s.usable) + " MiB it may");
+        from_mapping(Source::Derived, std::string(rates) + ", but with the copy's " + mib_text(copy) +
+                                          " in place of the mapped experts the host would hold " + mib_text(held) +
+                                          ", past the " + mib_text(s.usable) + " it may");
         return;
     }
-    const std::string room = "; the copy's " + mib_s(copy) + " MiB takes the place of the experts' pages in the " +
-                             "file's mapping, which are handed back, so the host holds " + mib_s(held) + " MiB of " +
+    const std::string room = "; the copy's " + mib_text(copy) + " takes the place of the experts' pages in the " +
+                             "file's mapping, which are handed back, so the host holds " + mib_text(held) + " of " +
                              "the " + mib_s(s.usable) + " it may";
     // A load that drafts decodes at a rate no side timed without drafting can be compared with
     // (record_side_rate), so it times nothing and serves the side a timing load would leave.

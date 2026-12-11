@@ -233,6 +233,10 @@ struct ComputeDevice {
     // hidden state copied from host memory into the device, one op run on it there, and copied back,
     // each leg waited for, half of the round trip per crossing. See core/src/plan/device_probe.cpp.
     double split_seconds = 0.0;
+    // A layer split between this device and the host crosses twice a token: into the half on one side
+    // and back out of it. What a split layer's crossings cost a token is that many split_seconds.
+    static constexpr uint32_t crossings_per_split_layer = 2;
+    double split_layer_seconds() const { return crossings_per_split_layer * split_seconds; }
 
     // What a host half costs a layer of this device's graph, in seconds, 0 when unmeasured: a device
     // op, a host op at the decode's thread count, and a device op again, run through the scheduler as

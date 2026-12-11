@@ -28,12 +28,51 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <regex>
 #include <string>
 #include <tuple>
 
 using namespace bmoe;
 
 static int failures = 0;
+
+// Every knob key the rules ask the request about (pinned, is_pinned, any_pinned), read off their
+// sources as the string literals inside those calls, with the draft file's placement knobs
+// (draft_file_knob). A key the table does not have is a pin no caller can ever set: the rule it
+// guards would silently ignore the flag the person typed.
+static std::vector<std::string> pinned_keys_in_sources() {
+    std::vector<std::string> keys;
+    namespace fs = std::filesystem;
+    const std::regex call(R"(\b(is_|any_)?pinned\()");
+    const std::regex literal(R"re("([^"\\]*)")re");
+    const std::regex draft_knob(R"re(\{&spec\.\w+, "([^"]+)")re");
+    for (const fs::directory_entry & e : fs::directory_iterator(BMOE_PLAN_SOURCE_DIR)) {
+        if (e.path().extension() != ".cpp") continue;
+        std::ifstream f(e.path());
+        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), call); it != std::sregex_iterator(); ++it) {
+            // The call's own arguments: up to the parenthesis that closes it.
+            size_t i = (size_t) (it->position() + it->length()), depth = 1, end = i;
+            for (; end < text.size() && depth > 0; ++end)
+                depth += text[end] == '(' ? 1 : text[end] == ')' ? -1 : 0;
+            const std::string args = text.substr(i, end - i);
+            // A declaration or definition names a parameter, not a key.
+            if (args.find('"') == std::string::npos) continue;
+            // Planning::pinned(knob, value) names its key first and the value it reports after it.
+            const bool first_only = !(*it)[1].matched;
+            for (auto l = std::sregex_iterator(args.begin(), args.end(), literal); l != std::sregex_iterator(); ++l) {
+                keys.push_back((*l)[1]);
+                if (first_only) break;
+            }
+        }
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), draft_knob); it != std::sregex_iterator(); ++it)
+            keys.push_back((*it)[1]);
+    }
+    return keys;
+}
 
 static void check(bool cond, const std::string & name, const std::string & detail = "") {
     if (cond) {
@@ -6645,6 +6684,16 @@ int main() {
         PlanRequest no_keep;
         const Plan nk = plan_run(long_ctx, uma, quiet, pl, no_keep, pol);
         check(!nk.config.moe.record_unstreamed, "routing record: a front-end that keeps no records records nothing");
+    }
+
+    // ── every key a rule asks about is a parameter table key ──
+    {
+        const std::vector<std::string> keys = pinned_keys_in_sources();
+        std::string unknown;
+        for (const std::string & k : keys)
+            if (!find_param(k)) unknown += (unknown.empty() ? "" : ", ") + k;
+        check(keys.size() >= 40 && unknown.empty(), "pinned keys: every key a rule asks about is a table key",
+              std::to_string(keys.size()) + " keys read; not in the table: " + (unknown.empty() ? "none" : unknown));
     }
 
     return failures ? 1 : 0;

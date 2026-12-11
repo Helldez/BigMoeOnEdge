@@ -23,8 +23,19 @@ namespace {
 // The expert slots are the part with a choice in it: two read a layer while the one before it
 // computes, one waits for each layer and costs a layer less. Same result, so it is a trade of
 // prefill time for memory and the ledger decides it - two where they fit, one where only one does.
+// A layer's other weights always take the two slots: the layer computing and the one loading behind it.
+constexpr uint64_t k_prefill_dense_slots = 2;
+
+uint64_t prefill_expert_bytes(const ModelProfile & model, int slots) {
+    return (uint64_t) slots * model.largest_expert_layer_bytes;
+}
+
+uint64_t prefill_dense_bytes(const ModelProfile & model) {
+    return k_prefill_dense_slots * model.largest_layer_dense_bytes;
+}
+
 uint64_t prefill_need(const ModelProfile & model, int slots) {
-    return (uint64_t) slots * model.largest_expert_layer_bytes + 2 * model.largest_layer_dense_bytes;
+    return prefill_expert_bytes(model, slots) + prefill_dense_bytes(model);
 }
 
 // "Its own memory" is believed only where it comes with a size. A device measured as not drawing on
@@ -40,7 +51,7 @@ bool own_pool(const ComputeDevice * dev) {
 // standing beside it: they are charged as such, and what stays for the session is the rest.
 void charge_prefill(const Planning & s, const ComputeDevice * dev, AllocationInputs & in, int slots, bool on_demand) {
     if (own_pool(dev)) return;
-    const uint64_t experts = (uint64_t) slots * s.model.largest_expert_layer_bytes;
+    const uint64_t experts = prefill_expert_bytes(s.model, slots);
     // The compute buffer is the one the fitter projected for THIS device. A device it never places
     // layers on has none in the projection, and charging it the others' - a GPU's 467 MiB charged to
     // an NPU beside it on a phone - is memory the expert cache never gets. One the profile does not
@@ -52,7 +63,7 @@ void charge_prefill(const Planning & s, const ComputeDevice * dev, AllocationInp
     // a 4096 context reserved 450 MiB of compute buffer beside a cache sized as if it had none, the
     // process was reclaimed down to a few MiB, and the load never finished.
     if (dev && compute == 0) compute = s.placement.raw_host_compute_bytes;
-    const uint64_t rest = 2 * s.model.largest_layer_dense_bytes + compute;
+    const uint64_t rest = prefill_dense_bytes(s.model) + compute;
     in.device_bytes = on_demand ? rest : rest + experts;
     in.device_turn_bytes = on_demand ? experts : 0;
     // Device buffers compete with locks wherever that pool may grant them. A known zero cannot
@@ -305,8 +316,8 @@ Allocation fit_prefill_device(Planning & s,
                "Prompts run on the CPU: " + best.name + " has " + size_brief(best.memory_free) + " free, needs " +
                    size_brief(least) + ".",
                best.name + " computes a wide prefill at " + ratio + " the host's rate and has " +
-                   u64s(mib(best.memory_free)) + " MiB free of the " + u64s(mib(least)) +
-                   " MiB even one layer of this model takes there: refused on memory" + unweighed);
+                   mib_text(best.memory_free) + " free of the " + mib_text(least) +
+                   " even one layer of this model takes there: refused on memory" + unweighed);
         return refused();
     }
     // The cache is the only thing the device takes: a trade, settled by the price where there is one.
@@ -328,12 +339,11 @@ Allocation fit_prefill_device(Planning & s,
                    " (" + ratio + " faster).",
                best.name + " computes a wide prefill at " + ratio + " the host's rate, and with " +
                    (traded_slots == 1 ? "a single expert slot" : "two expert slots") + " it would hold " +
-                   u64s(mib(with.device_bytes + with.device_turn_bytes)) +
-                   " MiB of this pool, which leaves the expert cache " + u64s(mib(armed.cache_bytes)) +
-                   " MiB against a token cycle of " + u64s(mib(cycle)) + " MiB, where it had " +
-                   u64s(mib(alloc.cache_bytes)) + " MiB without the device; " + trade.account +
-                   ", so the cache is kept: the device is not cheaper by the " +
-                   u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "% margin" + unweighed);
+                   mib_text(with.device_bytes + with.device_turn_bytes) +
+                   " of this pool, which leaves the expert cache " + mib_text(armed.cache_bytes) +
+                   " against a token cycle of " + mib_text(cycle) + ", where it had " + mib_text(alloc.cache_bytes) +
+                   " without the device; " + trade.account +
+                   ", so the cache is kept: the device is not cheaper by the " + margin_pct(s) + " margin" + unweighed);
         return refused();
     }
     if (slots == 0) {
@@ -345,12 +355,12 @@ Allocation fit_prefill_device(Planning & s,
                                    : ", more than this run may hold."),
                best.name + " computes a wide prefill at " + ratio +
                    " the host's rate and is refused on memory: with a single expert slot it would still hold " +
-                   u64s(mib(with.device_bytes + with.device_turn_bytes)) +
-                   " MiB of this pool (a layer of this model and its compute buffer), " +
-                   (!keeps_cache ? "which leaves the expert cache " + u64s(mib(armed.cache_bytes)) +
-                                       " MiB against a token cycle of " + u64s(mib(cycle)) + ", where it had " +
-                                       u64s(mib(alloc.cache_bytes)) +
-                                       " MiB without the device. That is paid on every decoded token, and a "
+                   mib_text(with.device_bytes + with.device_turn_bytes) +
+                   " of this pool (a layer of this model and its compute buffer), " +
+                   (!keeps_cache ? "which leaves the expert cache " + mib_text(armed.cache_bytes) +
+                                       " against a token cycle of " + u64s(mib(cycle)) + ", where it had " +
+                                       mib_text(alloc.cache_bytes) +
+                                       " without the device. That is paid on every decoded token, and a "
                                        "prefill is paid once" +
                                        (trade.account.empty() ? std::string() : "; " + trade.account)
                     : !keeps_dense ? "which leaves the dense set or the cache without the protection it has. That "
@@ -371,20 +381,18 @@ Allocation fit_prefill_device(Planning & s,
            "Prompts run on " + best.name + ", " + ratio + " faster than the CPU, same results" +
                (cache_traded ? ": on this machine's requests that is worth more than the expert cache." : "."),
            "computes this model's matmul " + width + " at " + ratio + " the host's rate with the same result; its " +
-               u64s(mib(with.device_bytes)) + " MiB" +
-               (with.device_turn_bytes ? ", plus " + u64s(mib(with.device_turn_bytes)) +
-                                             " MiB of expert slots that take turns with the cache,"
-                                       : "") +
+               mib_text(with.device_bytes) +
+               (with.device_turn_bytes
+                    ? ", plus " + mib_text(with.device_turn_bytes) + " of expert slots that take turns with the cache,"
+                    : "") +
                " fit with " +
                (slots == PrefillDeviceConfig::slots_max
                     ? "two expert slots, so a layer is read while the one before it computes"
                     : "one expert slot - two did not fit - so the device waits for each layer's read") +
                ", and the expert cache gives up " +
-               u64s(mib(alloc.cache_bytes > armed.cache_bytes ? alloc.cache_bytes - armed.cache_bytes : 0)) +
-               " MiB for it" +
-               (cache_traded ? ", which leaves it under the token cycle of " + u64s(mib(cycle)) +
-                                   " MiB, so it is off: " + trade.account + ", cheaper with the device by the " +
-                                   u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "% margin"
+               mib_text(alloc.cache_bytes > armed.cache_bytes ? alloc.cache_bytes - armed.cache_bytes : 0) + " for it" +
+               (cache_traded ? ", which leaves it under the token cycle of " + mib_text(cycle) + ", so it is off: " +
+                                   trade.account + ", cheaper with the device by the " + margin_pct(s) + " margin"
                              : std::string()) +
                ". Decode stays on the host, and so does the prefill if the device cannot be set up at "
                "load. A device's arithmetic is not the host's to the last bit, so the text can differ from a host "
@@ -413,7 +421,7 @@ Allocation plan_prefill(Planning & s, AllocationInputs & ai) {
                "Prompts run on " + p.config.prefill.device + ", as you set it; it takes " +
                    size_brief(ai.device_bytes + ai.device_turn_bytes) + ".",
                "set by the caller; the planner leaves it alone and charges it " +
-                   u64s(mib(ai.device_bytes + ai.device_turn_bytes)) + " MiB in the ledger");
+                   mib_text(ai.device_bytes + ai.device_turn_bytes) + " in the ledger");
         return alloc;
     }
     const Allocation alloc = allocate(hw, s.host_model, ai, s.pol);

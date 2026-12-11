@@ -82,7 +82,7 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
     // A layer's dense part and context. The split is contiguous from the first device slot, so a
     // split names exactly which layers each card holds, and where the file's per-layer bytes are known
     // a card is charged the layers it takes on and credited the ones it gives up, byte for byte: on
-    // GLM-4.5-Air layer 0 is twice the average. The context is the model's average per layer. Where
+    // one 106B MoE model's layer 0 is twice the average. The context is the model's average per layer. Where
     // the per-layer bytes are unknown, a layer a card takes on is charged the file's largest dense
     // layer, since llama.cpp loads it before any cache is made and a load past the card's memory has
     // nothing to fall back on; a layer a card gives up is credited the average, since a cache past a
@@ -220,8 +220,8 @@ void choose_device_tier(Planning & s) {
     const ModelProfile & m = s.model;
     // dt:plan.tier
     if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return;
-    for (const char * knob : {"device-cache-mb", "gpu-layers", "tensor-overrides"})
-        if (s.req.is_pinned(knob)) return; // the caller placed it; the fitter's or theirs stands
+    // the caller placed it; the fitter's or theirs stands
+    if (any_pinned(s.req, {"device-cache-mb", "gpu-layers", "tensor-overrides"})) return;
     // The cache computes the experts on the device, and overlap waits for them inside the CPU's own
     // matmul: a caller who asked for overlap keeps the fitter's placement, and overlap they did not
     // ask for (a front-end's default) is turned off below where the cache is armed.
@@ -264,7 +264,7 @@ void choose_device_tier(Planning & s) {
     // too: a later allocation of the run finds it missing otherwise (MeasuredKnobs::device_pool_residue_mb).
     const uint64_t residue =
         !devices_share_host_memory(s.hw) && m.knobs.device_pool_residue_mb > 0.0
-            ? std::min(tier.budget - projector - draft, (uint64_t) (m.knobs.device_pool_residue_mb * 1048576.0))
+            ? std::min(tier.budget - projector - draft, (uint64_t) (m.knobs.device_pool_residue_mb * units::kMiBf))
             : 0;
     if (residue > 0) s.p.config.moe.device_cache_headroom_mb = (int) mib(residue);
     const uint64_t budget = tier.budget - projector - draft - residue;
@@ -275,21 +275,21 @@ void choose_device_tier(Planning & s) {
     const auto mib_s = [](uint64_t b) { return u64s(mib(b)); };
     const std::string held =
         tier.budget >= on_devices
-            ? mib_s(budget) + " MiB (" + mib_s(on_devices) + " the capacity fitter gave " +
+            ? mib_text(budget) + " (" + mib_s(on_devices) + " the capacity fitter gave " +
                   u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) + " layers' experts, " +
-                  (projector > 0 ? "less the projector's " + mib_s(projector) + " MiB, " : "") +
-                  (draft > 0 ? "less the draft's " + mib_s(draft) + " MiB, " : "") +
+                  (projector > 0 ? "less the projector's " + mib_text(projector) + ", " : "") +
+                  (draft > 0 ? "less the draft's " + mib_text(draft) + ", " : "") +
                   (residue > 0
-                       ? "less the " + mib_s(residue) + " MiB the device kept after a context on an earlier load, "
+                       ? "less the " + mib_text(residue) + " the device kept after a context on an earlier load, "
                        : "") +
                   mib_s(spare) + " it left free under one more whole layer)"
-            : mib_s(budget) + " MiB (what every card can take its share of, by its layers, of the " +
-                  mib_s(on_devices) + " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " +
-                  u64s(s.n_moe_layer) + " layers' experts and what it left free" +
-                  (projector > 0 ? ", less the projector's " + mib_s(projector) + " MiB" : "") +
-                  (draft > 0 ? ", less the draft's " + mib_s(draft) + " MiB" : "") +
+            : mib_text(budget) + " (what every card can take its share of, by its layers, of the " + mib_s(on_devices) +
+                  " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) +
+                  " layers' experts and what it left free" +
+                  (projector > 0 ? ", less the projector's " + mib_text(projector) : "") +
+                  (draft > 0 ? ", less the draft's " + mib_text(draft) : "") +
                   (residue > 0
-                       ? ", less the " + mib_s(residue) + " MiB the device kept after a context on an earlier load"
+                       ? ", less the " + mib_text(residue) + " the device kept after a context on an earlier load"
                        : "") +
                   ")";
     std::string why;
@@ -310,8 +310,8 @@ void choose_device_tier(Planning & s) {
         s.note("device-cache-mb", "0", Source::Derived,
                "The device has less room than one token's experts: it keeps the fitter's whole layers.",
                "a cache of experts on " + dev->name + " could hold " + held + ", under this model's token cycle of " +
-                   mib_s(m.token_cycle_bytes) +
-                   " MiB, below which a cache evicts an expert before the same token "
+                   mib_text(m.token_cycle_bytes) +
+                   ", below which a cache evicts an expert before the same token "
                    "needs it again");
         return;
     }
@@ -327,7 +327,7 @@ void choose_device_tier(Planning & s) {
     if (rates.device <= rates.host * (1.0 + (double) s.pol.min_backend_win)) {
         s.note("device-cache-mb", "0", Source::Measured,
                "The host computes the experts as fast as the device: they stay where the fitter put them.",
-               std::string(nums) + ", inside the " + u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "%" +
+               std::string(nums) + ", inside the " + margin_pct(s) +
                    " margin of each other, so the fastest processor is not the device and nothing moves");
         return;
     }
@@ -348,7 +348,7 @@ void choose_device_tier(Planning & s) {
     // and a side tried on a served load cost that whole session its rate (37 tok/s against 68).
     {
         const MeasuredKnobs & mk = s.model.knobs;
-        const std::string margin = u64s((uint64_t) (s.pol.min_backend_win * 100.0f + 0.5f)) + "%";
+        const std::string margin = margin_pct(s);
         // Each side's compute, and what its host's experts wait on flash for where they stream. With
         // the cache every expert is the host's; the fitter's placement leaves it the layers it did.
         const double cache_compute = device_cache_decode_seconds(s, *dev, budget);
@@ -379,7 +379,7 @@ void choose_device_tier(Planning & s) {
         // machine's mix, its prompt at each side's rate where loads here served prompts on both
         // (MeasuredKnobs::device_cache_prompt_tps): a cache computes a wide pass from the host's
         // experts, so it can decode as fast as the fitter's placement and compute a prompt slower. On a
-        // rented 16 GB card with Qwen3.6-35B the cache decoded 52 tok/s against the fitter's 56.8 and
+        // rented 16 GB card with a 35B MoE model the cache decoded 52 tok/s against the fitter's 56.8 and
         // computed a 4612-token prompt at 1252 tok/s, where the fitter's placement had computed it at 1896.
         const RequestMix mix = request_mix(s, 0);
         // The prompt counts only where both sides' prompt rates were measured on prompts alike in
@@ -442,8 +442,8 @@ void choose_device_tier(Planning & s) {
                "card's room under the cache (what it had free, the experts the fitter put on it, and its layers' "
                "dense part and context): " +
                    list(tier.split) + " in place of the fitter's " + list(pl.device_split) +
-                   ", so every card can take its share of " + mib_s(budget) +
-                   " MiB; each layer a card takes on is charged the file's largest dense layer and its "
+                   ", so every card can take its share of " + mib_text(budget) +
+                   "; each layer a card takes on is charged the file's largest dense layer and its "
                    "context, since it is loaded before the cache and a card it overfills cannot fall back");
         pl.device_split = tier.split;
     }

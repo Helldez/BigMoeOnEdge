@@ -21,6 +21,7 @@
 #include "bmoe/probe.h"
 
 #include "../io/file_reader.h"
+#include "../util/units.h"
 
 #include <algorithm>
 #include <chrono>
@@ -236,7 +237,7 @@ timed_read(FileReader & rd, uint64_t block, int lanes, int per_lane, uint64_t se
     long long bytes = 0;
     for (long long g : got)
         bytes += g;
-    return (double) bytes / (1024.0 * 1024.0) / secs;
+    return units::to_mib((double) bytes) / secs;
 }
 
 // The median of `repeats` measurements of the same point. A drive's answer to the same question

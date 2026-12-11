@@ -212,12 +212,11 @@ void apply_placement(Planning & s) {
            layers + " on a device; " + u64s(s.host_layers) + " of " + u64s(s.n_moe_layer) +
                " layers keep their experts on the CPU.",
            placement.outcome + "; " + u64s(s.host_layers) + " of " + u64s(s.n_moe_layer) +
-               " MoE layers keep their experts on the host, host-resident " + u64s(mib(placement.host_resident_bytes)) +
-               " MiB, on devices " + u64s(mib(placement.device_bytes)) + " MiB, context " + u64s(placement.n_ctx) +
+               " MoE layers keep their experts on the host, host-resident " + mib_text(placement.host_resident_bytes) +
+               ", on devices " + mib_text(placement.device_bytes) + ", context " + u64s(placement.n_ctx) +
                " (fitter's host breakdown: model " + u64s(mib(placement.raw_host_model_bytes)) + ", context " +
-               u64s(mib(placement.raw_host_context_bytes)) + ", compute " +
-               u64s(mib(placement.raw_host_compute_bytes)) + " MiB; file " + u64s(mib(s.model.file_bytes)) +
-               ", experts " + u64s(mib(s.model.expert_bytes)) + ")");
+               u64s(mib(placement.raw_host_context_bytes)) + ", compute " + mib_text(placement.raw_host_compute_bytes) +
+               "; file " + u64s(mib(s.model.file_bytes)) + ", experts " + u64s(mib(s.model.expert_bytes)) + ")");
     // The context is NOT the fitter's decision, and this line used to claim it was. Upstream
     // modifies the context if and ONLY if it is handed a zero, and the placement adapter always
     // pins it to the caller's - so what comes back is the number that went in. Reporting that as
@@ -280,20 +279,20 @@ void note_regime(Planning & s) {
         break;
     }
     const uint64_t tables = s.host_dense - s.held_dense();
-    const std::string left_out = tables ? ", of which " + u64s(mib(tables)) +
-                                              " MiB are embedding tables the run may leave mapped, weighed without"
-                                        : "";
+    const std::string left_out =
+        tables ? ", of which " + mib_text(tables) + " are embedding tables the run may leave mapped, weighed without"
+               : "";
     s.note("regime", regime_name(s.p.regime), Source::Derived, brief,
-           "on the host " + u64s(mib(s.host_all)) + " MiB (dense " + u64s(mib(s.host_dense)) + left_out + ") against " +
-               u64s(mib(s.usable)) + " MiB usable, which is the " + u64s(mib(s.holdable)) +
-               " MiB this process may hold (" + headroom_name(s.hw.holdable_from) + ") less a " + u64s(mib(s.margin)) +
-               " MiB margin (" + overflow_name(s.hw.anon_overflow) + ")");
+           "on the host " + mib_text(s.host_all) + " (dense " + u64s(mib(s.host_dense)) + left_out + ") against " +
+               mib_text(s.usable) + " usable, which is the " + mib_text(s.holdable) + " this process may hold (" +
+               headroom_name(s.hw.holdable_from) + ") less a " + mib_text(s.margin) + " margin (" +
+               overflow_name(s.hw.anon_overflow) + ")");
 
     if (s.air_short)
         s.note("residency", "not verified", Source::Derived,
                "Experts stream anyway: the model would fit with only " + size_brief(s.air) + " to spare.",
-               "the host set fits with " + u64s(mib(s.air)) + " MiB to spare against the " + u64s(mib(s.held_all())) +
-                   " MiB it would hold, and a reclaim is cheap here (" + overflow_name(s.hw.anon_overflow) +
+               "the host set fits with " + mib_text(s.air) + " to spare against the " + mib_text(s.held_all()) +
+                   " it would hold, and a reclaim is cheap here (" + overflow_name(s.hw.anon_overflow) +
                    "): a model that fits only just is reclaimed from underneath and refaults its weights one page "
                    "at a time, so the experts stream instead. Run without the planner to keep plain residency");
 }

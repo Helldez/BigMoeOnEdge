@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,6 +27,8 @@ namespace plan_rules {
 // planning.cpp: the helpers every rule reads.
 uint64_t mib(uint64_t bytes);
 std::string u64s(uint64_t v);
+std::string pct_text(double frac);
+std::string gain_pct(double gain);
 uint64_t budget_bytes(const HardwareProfile & hw);
 float margin_frac(const HardwareProfile & hw, const PlannerPolicy & pol);
 uint64_t margin_bytes(const HardwareProfile & hw, const PlannerPolicy & pol);
@@ -33,6 +36,9 @@ bool reclaim_is_cheap(Overflow o);
 const char * headroom_name(Headroom h);
 const char * overflow_name(Overflow o);
 bool devices_share_host_memory(const HardwareProfile & hw);
+// Whether the caller set any of `knobs`. Every key a rule asks about is a parameter table key, by a
+// literal at the call (pinned, is_pinned, any_pinned), which planner_test checks against the table.
+bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs);
 
 // The draft file a run names, as the one placement decision it carries: the field the plan sets, the
 // parameter it reports it under and what to call the file in a sentence. on_devices is null where the
@@ -259,6 +265,7 @@ struct StepRates : DeviceStepCost {
 // planning.cpp
 DraftFileKnob draft_file_knob(SpecConfig & spec);
 void share_of_host(Planning & s);
+std::string margin_pct(const Planning & s);
 RequestMix request_mix(const MeasuredKnobs & mk, const PlannerPolicy & pol, uint32_t narrow);
 RequestMix request_mix(const Planning & s, uint32_t narrow);
 SideRates side_rates(double decode_tps, double prompt_tps, double prompt_at);
@@ -391,8 +398,6 @@ void choose_direct_io(Planning & s);
 void choose_release_mmap(Planning & s);
 void disarm_lossy(Planning & s);
 void choose_gate_mirror(Planning & s);
-std::string gain_pct(double gain);
-std::string margin_pct(const Planning & s);
 void note_overlap(Planning & s);
 
 // rule_threads.cpp

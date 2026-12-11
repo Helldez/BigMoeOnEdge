@@ -3,6 +3,8 @@
 
 #include "bmoe/routing.h"
 
+#include "../util/units.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -526,9 +528,8 @@ void attach_routing(ModelProfile & m,
     const double set = (double) t.expert_set_bytes();
     const double file = (double) m.expert_bytes;
     if (file <= 0.0 || set < file * (1.0 - k_routing_bytes_tolerance) || set > file * (1.0 + k_routing_bytes_tolerance))
-        return reject("the trace's expert set is " + std::to_string((unsigned long long) (set / (1024.0 * 1024.0))) +
-                      " MiB and this model's is " + std::to_string((unsigned long long) (file / (1024.0 * 1024.0))) +
-                      " MiB");
+        return reject("the trace's expert set is " + std::to_string((unsigned long long) units::to_mib(set)) +
+                      " MiB and this model's is " + std::to_string((unsigned long long) units::to_mib(file)) + " MiB");
     m.hit_curve = hit_curve(t, k_hit_curve_points, half_life);
     if (!m.hit_curve.measured) return reject("the trace has no decoded tokens");
     m.hottest = hottest_experts(t);

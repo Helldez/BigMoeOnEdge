@@ -35,8 +35,7 @@ void price_layers_home(Planning & s) {
     const ModelProfile & m = s.model;
     // dt:plan.layers-home
     if (!s.home.considered || !pl.fitted || pl.n_gpu_layers == 0 || m.n_layer == 0) return;
-    for (const char * knob : {"gpu-layers", "tensor-overrides", "devices", "device-cache-mb"})
-        if (s.req.is_pinned(knob)) return;
+    if (any_pinned(s.req, {"gpu-layers", "tensor-overrides", "devices", "device-cache-mb"})) return;
     if (s.p.config.moe.device_cache_mb > 0) return; // the device tier keeps every layer on the device
 
     // The device slots, top down as llama.cpp fills them: the layers and, last, the output.
@@ -107,7 +106,6 @@ void price_layers_home(Planning & s) {
 
     // Per token, only what differs: those layers' dense matmuls on the device plus two crossings each,
     // against the same matmuls on the host.
-    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
     const double dense_tok =
         (double) (m.group(WeightGroup::Attention).bytes_per_token + m.group(WeightGroup::DenseFfn).bytes_per_token) /
         (double) m.n_layer;
@@ -115,8 +113,8 @@ void price_layers_home(Planning & s) {
     for (const Part & q : parts) {
         if (q.dense_only == 0) continue;
         const RatePair r = dense_rates(s.hw, *q.dev);
-        on_device += q.dense_only * (dense_tok / (r.device * gib) + 2.0 * q.dev->split_seconds);
-        on_host += q.dense_only * dense_tok / (r.host * gib);
+        on_device += q.dense_only * (dense_tok / (r.device * units::kGiBf) + q.dev->split_layer_seconds());
+        on_host += q.dense_only * dense_tok / (r.host * units::kGiBf);
     }
     char nums[256];
     std::snprintf(nums, sizeof(nums),
@@ -144,8 +142,8 @@ void price_layers_home(Planning & s) {
         const uint64_t bound = (uint64_t) q.whole * layer_bound + (q.output ? m.group(WeightGroup::Output).bytes : 0) +
                                kv + pl.device_compute_of(q.dev->name);
         if (q.dev->memory_free == 0 || bound > q.dev->memory_free)
-            refused = q.dev->name + " could not be shown to hold its whole layers at the top (" + mib_s(bound) +
-                      " MiB bound against " + mib_s(q.dev->memory_free) + " MiB free)";
+            refused = q.dev->name + " could not be shown to hold its whole layers at the top (" + mib_text(bound) +
+                      " bound against " + mib_text(q.dev->memory_free) + " free)";
     }
     if (!refused.empty()) {
         d.brief = u64s(dense_only) + " layers stay split: bringing them home cannot be accounted here.";
@@ -181,8 +179,8 @@ void price_layers_home(Planning & s) {
     d.brief = u64s(dense_only) + " layers keep their dense part on the device: the RAM to bring them home buys more "
                                  "as cache.";
     s.home.measured = std::string("measured, ") + nums;
-    d.reason = home_reason(s.home, "bringing them home costs the host " + mib_s(s.home.bytes) +
-                                       " MiB (their dense part and, bounded by all of it, the context), which the "
+    d.reason = home_reason(s.home, "bringing them home costs the host " + mib_text(s.home.bytes) +
+                                       " (their dense part and, bounded by all of it, the context), which the "
                                        "ranking weighed against the cache and did not fund");
 }
 } // namespace plan_rules

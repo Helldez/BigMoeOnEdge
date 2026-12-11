@@ -18,7 +18,7 @@ namespace plan_rules {
 // cache fills from use, so it needs no record of the routing to be right; a record says how much of
 // a token it serves.
 //
-// Measured once both ways on a 24 GB card, Qwen3.8-Flash-Next 125B: 63-81 tok/s from the cache
+// Measured once both ways on a 24 GB card, a 125B MoE model: 63-81 tok/s from the cache
 // against 28-47 for the fitter's layers, where a price of the two (the cache's misses at the
 // measured upload rate against the host's compute) had called them a tie and kept the layers.
 
@@ -162,12 +162,15 @@ double tokens_per_verify(double alpha, int draft) {
     return sum;
 }
 
+// The bisection's steps: 2^-40 of the unit interval, far below any acceptance a draft is priced at.
+constexpr int k_accept_alpha_steps = 40;
+
 // The per-position acceptance that gives `share` of `draft` drafted tokens accepted on average.
 double accept_alpha(double share, int draft) {
     if (draft <= 0) return 0.0;
     share = std::clamp(share, 0.0, 1.0);
     double lo = 0.0, hi = 1.0;
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 0; i < k_accept_alpha_steps; ++i) {
         const double mid = 0.5 * (lo + hi);
         ((tokens_per_verify(mid, draft) - 1.0) / draft < share ? lo : hi) = mid;
     }
@@ -215,7 +218,7 @@ StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const Mode
 // that union is set by how consecutive tokens' routing overlaps, which only a record says. A bound from
 // the model alone (positions routed independently) puts a verify of 4 at nearly 4 tokens' bytes on a
 // 256-expert top-8 model and prices every draft out, against the measured: a head paying 18% with the
-// model resident on a 24 GB card, and Flash-Next's hit falling only from 90.6% to 84.9% at 4 positions.
+// model resident on a 24 GB card, and a 125B MoE model's hit falling only from 90.6% to 84.9% at 4 positions.
 double step_seconds(const StepRates & r, const ModelProfile & m, uint32_t width, uint64_t cache) {
     double bytes = (double) m.group(WeightGroup::Experts).bytes_per_token, hit = 1.0;
     if (width > 1) {
@@ -235,7 +238,7 @@ double step_seconds(const StepRates & r, const ModelProfile & m, uint32_t width,
 
 // ── where a draft file is computed ──
 // A draft model runs once a verify step beside the target, so the processor that computes it is in every
-// step. On a rented 32 GB card serving Qwen3.8-Flash-Next from the fitter's placement, a draft model left
+// step. On a rented 32 GB card serving a 125B MoE model from the fitter's placement, a draft model left
 // on the host cost 10-15 ms against a 5.9 ms target step and took the decode from 85.7 tok/s to 56.2. So
 // a draft file the run names goes on the device that computes dense weights fastest, by that device's
 // measured rate against the host's from the same experiment, whatever side serves: beside a device
@@ -274,7 +277,7 @@ std::vector<const ComputeDevice *> draft_devices(const HardwareProfile & hw) {
 // slower of reading its weights once, at the rate that processor applies weights one token wide, and
 // computing them once per position of the block it drafts (1 + draft), at the rate it applies them
 // many tokens wide. Its weights alone are no price for the host: on a rented 16 GB card the plan priced
-// a 345 MiB DFlash drafter's pass there 1.47 ms below the device's, and it took 16-24 ms a token on the
+// a 345 MiB block-diffusion drafter's pass there 1.47 ms below the device's, and it took 16-24 ms a token on the
 // CPU against 1-2 ms on a 24 GB card's device. `known` says whether the pass is measured or priced by its
 // compute; the host's, priced by its weights alone, is not known, and then a device that holds the draft
 // takes it (the drafter goes on the fastest device; the host is a measured choice only).
@@ -291,7 +294,6 @@ double draft_pass_seconds(const HardwareProfile & hw,
             if (known) *known = true;
             return t;
         }
-    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
     const ComputeDevice * fast = dev;
     if (!fast) // the host's rates as the experiment that measured the devices' has them (dense_rates)
         for (const ComputeDevice & d : hw.devices)
@@ -302,8 +304,9 @@ double draft_pass_seconds(const HardwareProfile & hw,
     const double read =
         fast ? (dev ? dense_rates(hw, *fast).device : dense_rates(hw, *fast).host) : hw.host_dense_rate();
     const double wide = dev ? dev->wide_matmul_gibs : hw.host_wide_matmul_gibs;
-    const double read_s = read > 0.0 ? (double) weights / (read * gib) : 0.0;
-    const double compute_s = wide > 0.0 ? (double) weights * (double) (1 + std::max(1, draft)) / (wide * gib) : 0.0;
+    const double read_s = read > 0.0 ? (double) weights / (read * units::kGiBf) : 0.0;
+    const double compute_s =
+        wide > 0.0 ? (double) weights * (double) (1 + std::max(1, draft)) / (wide * units::kGiBf) : 0.0;
     if (known) *known = dev != nullptr || compute_s > 0.0;
     return std::max(read_s, compute_s);
 }

@@ -22,8 +22,8 @@ namespace {
 //
 // A probe of one layer does not always predict the whole model's decode: on a unified-memory laptop
 // the one-token probe read the cores 60% ahead (109 GiB/s against 67) while the model itself decoded
-// 54 tok/s on the GPU against 40 on the cores; a laptop iGPU through Vulkan decoded a 1.7B model 28%
-// faster than its cores, and one through OpenCL 37% slower (#602, #375). Timing both sides as loads of
+// 54 tok/s on the GPU against 40 on the cores; a laptop iGPU through one backend decoded a 1.7B model 28%
+// faster than its cores, and one through another 37% slower (#602, #375). Timing both sides as loads of
 // their own caught those, and cost every first load the model's reopening, so no load is opened to
 // try the device: a machine like that laptop keeps the cores unless its prompts decide it.
 //
@@ -40,7 +40,7 @@ namespace {
 // The probes are a filter, not the guarantee. Each computes a part of a model in isolation (a
 // synthetic matmul, one layer's matrices where the model has experts, nothing of the model at all
 // where it has none), and a device can pass every one and still not compute a given model: on a 16 GB
-// Apple-silicon laptop SmolVLM-256M Q8_0 wrote one repeated character with every layer on the GPU and
+// unified-memory laptop a 256M vision model at 8 bits wrote one repeated character with every layer on the GPU and
 // sane text on the cores, where two other dense models were correct on the same GPU and the probes
 // passed for all three. What a model answers on a device is only known by decoding the model there, so
 // the load that moves it compares the two before it serves (KnobTrialConfig::answer_device) and the
@@ -107,7 +107,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         // memory of the device's own that the host never counted.
         const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
         const uint64_t pooled = resident + compute - own;
-        const std::string besides = own > 0 ? " (less the " + u64s(mib(own)) + " MiB of it held in " + d.name +
+        const std::string besides = own > 0 ? " (less the " + mib_text(own) + " of it held in " + d.name +
                                                   "'s own memory, which the host does not count)"
                                             : std::string();
         if (d.has_own_memory())
@@ -132,19 +132,19 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         else if (s.whole_room > 0 && pooled > s.whole_room)
             // Weighed against the plan that streams: on the device the whole model is this process's
             // memory, as that plan's cache and dense set are, so it may take what that plan would.
-            why = "the " + u64s(mib(resident)) + " MiB the model holds whole and its compute buffer of " +
-                  u64s(mib(compute)) + " MiB" + besides + " are past the " + u64s(mib(s.whole_room)) +
-                  " MiB the plan that streams it may hold of this memory";
+            why = "the " + mib_text(resident) + " the model holds whole and its compute buffer of " +
+                  mib_text(compute) + besides + " are past the " + mib_text(s.whole_room) +
+                  " the plan that streams it may hold of this memory";
         else if (s.whole_room > 0)
             ; // inside what the streaming plan may hold: the margin is already off that ceiling
         else if (pooled > s.usable)
-            why = "its compute buffer of " + u64s(mib(compute)) + " MiB beside the " + u64s(mib(resident)) +
-                  " MiB the model holds" + besides + " is past the " + u64s(mib(s.usable)) + " MiB usable";
+            why = "its compute buffer of " + mib_text(compute) + " beside the " + mib_text(resident) +
+                  " the model holds" + besides + " is past the " + mib_text(s.usable) + " usable";
         else if (cheap && s.usable - pooled < air_needed(d, compute))
-            why = "its compute buffer of " + u64s(mib(compute)) + " MiB beside the " + u64s(mib(resident)) +
-                  " MiB the model holds" + besides + " leaves " + u64s(mib(s.usable - pooled)) + " of the " +
-                  u64s(mib(s.usable)) + " MiB usable, short of the " + u64s(mib(air_needed(d, compute))) +
-                  " MiB this machine's reclaim asks to be left beside " +
+            why = "its compute buffer of " + mib_text(compute) + " beside the " + mib_text(resident) +
+                  " the model holds" + besides + " leaves " + u64s(mib(s.usable - pooled)) + " of the " +
+                  mib_text(s.usable) + " usable, short of the " + mib_text(air_needed(d, compute)) +
+                  " this machine's reclaim asks to be left beside " +
                   (could_stream ? std::string("a model held whole") : std::string("what the move adds"));
         if (!why.empty()) {
             c.refused += (c.refused.empty() ? "" : "; ") + d.name + ": " + why;
@@ -163,8 +163,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
 void choose_shared_device(Planning & s, uint64_t resident) {
     // dt:plan.shared
     if (s.placement.fitted || !s.devices_share_host_memory) return;
-    for (const char * knob : {"gpu-layers", "device-split", "devices", "device-list", "tensor-overrides"})
-        if (s.req.is_pinned(knob)) return;
+    if (any_pinned(s.req, {"gpu-layers", "device-split", "devices", "device-list", "tensor-overrides"})) return;
     // One decision is timed a load: another one this plan left pending goes first.
     const KnobTrialConfig & pending = s.p.config.trial;
     if (pending.device_tier >= 0 || pending.width_side >= 0) return;
@@ -190,16 +189,16 @@ void choose_shared_device(Planning & s, uint64_t resident) {
     const MeasuredKnobs & mk = s.model.knobs;
     const double on = mk.shared_device_tps, off = mk.no_shared_device_tps;
     const double m = (double) s.pol.min_backend_win;
-    const std::string margin = u64s((uint64_t) (m * 100.0 + 0.5)) + "%";
+    const std::string margin = pct_text(m);
     const std::string held = is_yes(dev.host_ptr_verified) && is_yes(dev.host_ptr_buffers)
                                  ? "its weights stay the file's mapping, which the device reads in place"
                                  : "its weights are copied into the device's own buffers, which are this same "
                                    "memory, and the mapping's pages are left for the system to reclaim";
     const std::string place =
         "every layer could run on " + dev.name + " at no cost in capacity, since it reads this memory: " + held +
-        ", and its compute " + "buffer, " + u64s(mib(cand.compute)) + " MiB, fits beside the model" +
+        ", and its compute " + "buffer, " + mib_text(cand.compute) + ", fits beside the model" +
         (cand.own > 0
-             ? ", " + u64s(mib(cand.own)) + " MiB of it in " + dev.name + "'s own memory, which the host does not count"
+             ? ", " + mib_text(cand.own) + " of it in " + dev.name + "'s own memory, which the host does not count"
              : std::string());
     char measured[128];
     std::snprintf(measured, sizeof(measured), "%.2f tok/s on %s against %.2f on the CPU", on, dev.name.c_str(), off);
@@ -239,8 +238,8 @@ void choose_shared_device(Planning & s, uint64_t resident) {
     if (challenger_wins({0.0, device_lost}, {0.0, cores_lost}, m)) {
         on_cores(Source::Measured, "The model runs on the CPU: loads with it on " + dev.name + " failed here.",
                  "loads of this model with every layer on " + dev.name + " failed on this machine" +
-                     (failed_free > 0 ? ", with " + u64s(mib(failed_free)) + " MiB free on it then and " +
-                                            u64s(mib(dev.memory_free)) + " MiB now"
+                     (failed_free > 0 ? ", with " + mib_text(failed_free) + " free on it then and " +
+                                            mib_text(dev.memory_free) + " now"
                                       : std::string()));
         return;
     }
@@ -383,8 +382,7 @@ Plan shared_device_cache(Plan p,
     if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;
     if (!devices_share_host_memory(hw) || m.n_moe_layer == 0 || m.n_expert_used == 0) return p;
     if (projected.all_expert_patterns.empty()) return p; // no adapter said how to name the experts
-    for (const char * knob : {"moe-stream", "gpu-layers", "tensor-overrides", "device-split", "cache-mb"})
-        if (req.is_pinned(knob)) return p;
+    if (any_pinned(req, {"moe-stream", "gpu-layers", "tensor-overrides", "device-split", "cache-mb"})) return p;
     if (req.is_pinned("devices") && p.config.device_use == DeviceUse::CpuOnly) return p;
     // A size given by hand asks for this side at that size: the placement is still the plan's to make.
     // Skipping the side left the experts streamed on the cores beside a cache size nothing could use,
@@ -441,10 +439,9 @@ Plan shared_device_cache(Plan p,
                   mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", 100.0 * hit,
                   expert_share_source(m), flash_mibs, lanes, stream_at,
                   mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "the stream's own price");
-    const std::string margin =
-        any_measured ? "the " + u64s((uint64_t) (pol.min_backend_win * 100.0f + 0.5f)) + "% margin" : "the other price";
+    const std::string margin = any_measured ? "the " + pct_text(pol.min_backend_win) + " margin" : "the other price";
     // A request is its decoded tokens and its prompt, and the two sides do not rank the same on both: on
-    // a 16 GB unified-memory laptop the device cache decoded Qwen3.6-35B 40% faster than the stream and
+    // a 16 GB unified-memory laptop the device cache decoded a 35B MoE model 40% faster than the stream and
     // computed a 1505-token prompt at 255 tok/s against 470. Where both sides served prompts here
     // (MeasuredKnobs::device_cache_prompt_tps), a request's time on each decides, its prompt as this
     // machine's requests bring one (request_mix), where both prompts were measured at lengths alike
@@ -500,7 +497,7 @@ Plan shared_device_cache(Plan p,
     // A prompt's wide passes borrow the cache's memory while they run (the cache empties before each and refills from
     // the misses after), so a pass as wide as the cache and the small batches' buffers hold together costs the answer
     // nothing; and on this side every pass re-reads each expert the cache does not hold, so a pass fewer is that read
-    // fewer. Measured on a 16 GB laptop, Qwen3.6-35B, 2959-token prompt: 215 tok/s in 1024-token passes, 390 in one
+    // fewer. Measured on a 16 GB laptop, a 35B MoE model, 2959-token prompt: 215 tok/s in 1024-token passes, 390 in one
     // pass, the decode's cache unchanged.
     //
     // The lend binds the cache inside the device's compute buffer, past what small batches use there, so
@@ -546,17 +543,17 @@ Plan shared_device_cache(Plan p,
         (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) + weighed +
         (sized_by_caller ? std::string() : ", past " + margin) +
         "; the streaming plan's expert cache becomes the device's (the same memory)" +
-        (own > 0 ? ", with " + u64s(mib(own)) + " MiB of " + dev->name +
-                       "'s own memory beside it, which the host does not count"
-                 : std::string()) +
+        (own > 0
+             ? ", with " + mib_text(own) + " of " + dev->name + "'s own memory beside it, which the host does not count"
+             : std::string()) +
         ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " + u64s(m.n_expert_used) +
         " experts per token read ahead; where the device cannot open the model the session reopens as "
         "the stream" +
         (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
         (!c.moe.device_cache_lend && !lend_fits
              ? "; a prompt does not borrow the cache's memory: the cache and the small batches' buffers (" +
-                   u64s(mib(cache_bytes + small_bytes)) + " MiB) are not one buffer " + dev->name + " allocates (" +
-                   (dev->buffer_max_bytes ? u64s(mib(dev->buffer_max_bytes)) + " MiB at most"
+                   mib_text(cache_bytes + small_bytes) + ") are not one buffer " + dev->name + " allocates (" +
+                   (dev->buffer_max_bytes ? mib_text(dev->buffer_max_bytes) + " at most"
                                           : std::string("its size unread")) +
                    "), so the cache is held beside the compute buffer and the passes keep their width"
              : std::string()) +

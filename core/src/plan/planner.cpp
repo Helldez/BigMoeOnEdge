@@ -119,8 +119,8 @@ Plan plan_once(const RunConfig & base,
             home.decision.value = u64s(home.layers) + " home";
             home.decision.brief =
                 u64s(home.layers) + " layers come home whole: the hops to the device cost more than it saves.";
-            home.decision.reason = home_reason(home, "they come onto the host whole, for " + u64s(mib(home.bytes)) +
-                                                         " MiB the ranking funded, and the devices keep the layers "
+            home.decision.reason = home_reason(home, "they come onto the host whole, for " + mib_text(home.bytes) +
+                                                         " the ranking funded, and the devices keep the layers "
                                                          "they held whole");
             return plan_from(base, hw, model, home.whole, req, pol, &home);
         }
@@ -175,8 +175,8 @@ Decision not_held_whole(const Plan & whole, uint64_t room, const HardwareProfile
                       mk.shared_device_tps, mk.no_shared_device_tps);
         measured = buf;
     }
-    d.reason = "planned with " + u64s(mib(hw.residency_budget)) + " MiB available of " + u64s(mib(hw.memory_total)) +
-               " MiB, where the plan that streams the model may hold " + u64s(mib(room)) + " MiB; " +
+    d.reason = "planned with " + mib_text(hw.residency_budget) + " available of " + mib_text(hw.memory_total) +
+               ", where the plan that streams the model may hold " + mib_text(room) + "; " +
                (why ? why->reason : std::string("the pass that holds it whole placed it on no device")) + measured;
     return d;
 }
@@ -233,7 +233,7 @@ Plan plan_from(const RunConfig & base,
               size_brief((uint64_t) p.config.moe.cache_mb << 20) + " cache.";
     d.reason = "this model does not fit beside the room this machine asks for, and the plan that streams it may "
                "hold " +
-               u64s(mib(room)) + " MiB of this memory, " + u64s(mib(p.allocation.ledger.held)) + " MiB of it with a " +
+               mib_text(room) + " of this memory, " + mib_text(p.allocation.ledger.held) + " of it with a " +
                u64s((uint64_t) p.config.moe.cache_mb) + " MiB expert cache. " + dev +
                " reads this same memory, and the model held whole there with its compute buffer stays inside that, "
                "so the load decides between the two on the model itself (shared-device says how); where " +
