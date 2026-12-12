@@ -8,9 +8,6 @@ export type ParamValue = boolean | number | string;
 export interface ParamChoice {
   value: string;
   label: string;
-  /** One choice several values may stand for (a card two backends drive): each, by its own words. A
-   * form picks between them beside the choice; `value` is the one it starts on. */
-  backends?: { value: string; label: string }[];
   /** A plan's finding against it, in the server's words: short, and the sentence. */
   verdict?: { badge: string; why: string };
 }
@@ -60,15 +57,13 @@ export interface ParamSpec {
   special?: ParamSpecial[];
   lossy?: boolean;
   accepts_auto?: boolean;
-  /** A choice that also offers "let the plan decide" (`automatic_label`), first: taking it removes the
-   * person's value rather than setting one. The machine's devices are such a choice. */
-  automatic?: boolean;
+  /** Another value than the listed `choices` may be typed. */
+  custom?: boolean;
+  /** What having no value of the person's is called ("Automatic", "Default"): a form offers it first,
+   * and taking it removes theirs. Absent on a row no form edits. */
   automatic_label?: string;
-  /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
-   * `empty_value` (named `empty_label`) with none ticked. */
-  multiple?: boolean;
-  empty_value?: string;
-  empty_label?: string;
+  /** What raising the value does and what lowering it does; on and off, for a switch. */
+  effects?: { label: string; text: string }[];
 }
 
 export interface ParamSpecial {
@@ -232,16 +227,6 @@ export interface ModelFacts {
   size_text: string;
 }
 
-/** One thing a tried change does (`POST /api/plan/try`, `effects`). */
-export interface PlanEffect {
-  code: 'speed' | 'memory' | 'quality' | 'moved' | (string & {});
-  tone: 'ok' | 'warn' | 'err' | '' | (string & {});
-  text: string;
-  before?: number;
-  after?: number;
-  moved?: { knob: string; label: string; before: string; after: string }[];
-}
-
 /** One run this server made (`GET /api/runs`). */
 export interface RunEntry {
   model: string;
@@ -388,7 +373,6 @@ export interface PlanAvailable {
 export type Plan = PlanUnavailable | PlanAvailable;
 
 /** A plan with a change tried on it, and what the change does. */
-export type PlanTry = PlanAvailable & { effects: PlanEffect[]; tried: Record<string, ParamValue | null> };
 
 export interface LocalModel {
   name: string;

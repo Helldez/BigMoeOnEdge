@@ -419,13 +419,25 @@ template) and that the rows of the machine's devices list them (below). Each ele
 ```json
 {"key": "cache-mb", "label": "Expert cache", "type": "int", "group": "cache",
  "group_label": "Expert cache", "group_help": "RAM that keeps experts once read, ...",
- "group_order": 5, "group_place": "machine", "level": "basic", "form": true, "scope": "session", "help": "...",
+ "group_order": 6, "group_place": "machine", "level": "basic", "form": true, "scope": "session", "help": "...",
  "flag": "--cache-mb", "min": 0, "unit": "MiB", "typical": {"min": 1500, "max": 8192},
- "special": [{"value": 0, "label": "off"}], "accepts_auto": true, "default": "auto"}
+ "special": [{"value": 0, "label": "off"}], "accepts_auto": true,
+ "choices": [{"value": "auto", "label": "Sized at load"}, {"value": "0", "label": "off"}, {"value": "2048", "label": "2 GiB"}],
+ "custom": true, "automatic_label": "Automatic",
+ "effects": [{"label": "Higher", "text": "Faster answers, less memory for other apps."},
+             {"label": "Lower", "text": "More memory for other apps, more reads from storage."}],
+ "default": "auto"}
 ```
 
 Optional fields: `details`, `short`, `switches` (`[{flag, value, deprecated?}]`), `choices`
-(`[{value, label}]`), `min` and `max`, `unit`, `typical`, `special`, `lossy`, `accepts_auto`.
+(`[{value, label}]`), `custom`, `effects`, `automatic_label`, `min` and `max`, `unit`, `typical`,
+`special`, `lossy`, `accepts_auto`.
+`choices` is what a form's menu offers, on numbers too: the values that fit this machine (its bounds,
+its threads, its memory), each `value` as the text a person would type. `custom: true` says another
+value may be typed. `automatic_label` ("Automatic" on the machine's rows, "Default" on the
+answer's) is the menu's first entry and no value: it is selected while the key is not in `user_keys`,
+and choosing it sends `{"reset": [key]}`. `effects` says what raising the value does and what lowering
+it does (On and Off for a switch), a short sentence each.
 `details` is what a form folds under `help`: a sentence or two of plain words on when to change the
 setting and what it costs. Every row with `form: true` has one, and so do the rows the plan decides.
 `min` and `max` are limits: `max` is absent where the only upper limit is the type's, which is no
@@ -435,7 +447,7 @@ shows as the range. `special` names the values that mean something other than th
 label in place of the number.
 `level` is `basic | advanced | experimental | debug`. `form: true` marks a row a settings form
 offers: every basic row and the few deeper ones a person picks rather than the plan; the others are
-the command line's (a form shows one only when the person has set it). A plan decision's `value_text` names a special value the same way ("as wide as the context", not "0
+folded. A plan decision's `value_text` names a special value the same way ("as wide as the context", not "0
 tokens"). A form shows the groups in `group_order` (a
 row's place in the array is not its group's: a group's rows need not be contiguous), each under its
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
@@ -448,48 +460,32 @@ absent otherwise) names the part of the machine a `machine` group is about, whos
 shows beside it. The prompt's reads are their own group, `prefill`;
 the devices the prompt and the answer run on are `devices` ("Where it runs").
 
-A row whose choices are the machine's own devices (`devices`, "Writing the answer", and
-`prefill-device`, "Reading your message") is sent as `"type": "choice"` with `choices` built from
-the devices this server's backends registered (what each declares; none is opened to list it), and
-with `"automatic": true, "automatic_label": "Automatic"`:
+A row whose choices are the machine's own devices (`devices`, "Writing the answer"; `prefill-device`,
+"Reading your message"; `device-list`, `draft-device` and `trial-device-answer`) is sent as
+`"type": "choice"` with `choices` built from the devices this server's backends registered (what each
+declares; none is opened to list it):
 
 ```json
 {"key": "prefill-device", "label": "Reading your message", "type": "choice", "group": "devices",
  "choices": [{"value": "cpu", "label": "Same as writing the answer"},
-             {"value": "CUDA0", "label": "NVIDIA GeForce RTX 3060 (1)",
-              "backends": [{"value": "CUDA0", "label": "CUDA"}, {"value": "Vulkan0", "label": "Vulkan"}]},
-             {"value": "CUDA1", "label": "NVIDIA GeForce RTX 3060 (2)",
-              "backends": [{"value": "CUDA1", "label": "CUDA"}, {"value": "Vulkan1", "label": "Vulkan"}]}],
- "automatic": true, "automatic_label": "Automatic", "default": "cpu", "...": "..."}
+             {"value": "CUDA0", "label": "NVIDIA GeForce RTX 3060 (1), CUDA"},
+             {"value": "Vulkan0", "label": "NVIDIA GeForce RTX 3060 (1), Vulkan"},
+             {"value": "CUDA1", "label": "NVIDIA GeForce RTX 3060 (2), CUDA"}],
+ "automatic_label": "Automatic", "default": "cpu", "...": "..."}
 ```
 
-The choices are the machine's cards, each once, in the words the devices declare (no table of names:
-a device's description from its backend, the backend's own registry name, the processor's brand
-string as ggml reads it). Two backends that drive one card (CUDA and Vulkan on one board) declare the
-same physical id: the card is one choice whose `backends` lists each of them (`value` the device's
-name, `label` its backend's), and whose `value` is the one the plan in force keeps for that card
-(its `device-list`), else the first registered - the one llama.cpp keeps when nothing says
-otherwise. A form shows a small picker beside such a choice, and stores the backend picked. A device
-that declares no physical id (#421) is a choice of its own, its backend's name in its label. A choice
-with one backend names it after its description ("..., CUDA"); cards a person would read alike are
-numbered in registration order ("... (1)", "... (2)"). Where the plan in force found a device
-`refused` or `unusable` (`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the
-plan's own words, for a form to show beside it. `prefill-device` offers `cpu`, "Same as writing the
-answer" (no prompt device: where cards hold layers they read the prompt, otherwise the processor
-does), and each card. `devices` is `"multiple": true` however many cards there are, with
-`"empty_value": "cpu"` and `"empty_label": "Processor only"` (with the processor's own name where it
-declares one), its `choices` the cards alone: a form ticks any of them and stores their names joined
-by `,` in the choices' order (every card ticked is every name, not `all`), or `empty_value` with
-none ticked, and offers `empty_label` as an option of its own that stores `empty_value`. Every row
-with `automatic` is drawn as one list on every form, ticks where `multiple`, one pick otherwise. The rows that name devices one by one, by their backends' own names, are sent the same way:
-`device-list` ("Device backends") is `"multiple": true` over every device a backend registered,
-each backend of a card on its own and the processor left out, with `"empty_value": ""` and
-`"empty_label": "Every device it finds"`; `draft-device` and `trial-device-answer` are one device
-each, the processor included, after a first choice `""` that says what none means ("Spread over the
-model's devices", "No check"). `automatic` is not a value: a form shows `automatic_label` first, selected while the
-key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form adds
-what Automatic comes to now: the decision's `now_text` where the plan gives one (below), else the label
-of the choice the plan's decision or the value in force names.
+The labels are the words the devices declare (no table of names: a device's description from its
+backend, the backend's own registry name, the processor's brand string as ggml reads it). A card two
+backends drive is one choice per backend, and cards a person would read alike are numbered in
+registration order ("(1)", "(2)"). Where the plan in force found a device `refused` or `unusable`
+(`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the plan's own words, for a
+form to show beside it. `devices` offers `cpu` ("Processor only") and each card beside the processor;
+with up to three cards every combination of them too, as their names joined by `,`, and with more
+each one and all of them. `prefill-device` offers `cpu`, "Same as writing the answer" (no prompt
+device: where cards hold layers they read the prompt, otherwise the processor does), and each card.
+The other three start with a choice `""` that says what none means ("Every device it finds", "Spread
+over the model's devices", "No check"). A form adds to Automatic what it comes to now: the decision's
+`now_text` where the plan gives one (below), else the words of the value in force.
 
 The plan's decisions on these two rows (in `/api/plan` and `/api/config`'s `plan`) carry `now_text`:
 who computes that phase in this plan, the prompt's lane for `prefill-device` and the tokens' lane for

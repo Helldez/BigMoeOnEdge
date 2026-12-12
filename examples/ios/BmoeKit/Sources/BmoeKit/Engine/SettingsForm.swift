@@ -1,11 +1,10 @@
 import Foundation
 
-/// The settings form (docs/screens.md, "Settings"): "Set by you", every row holding a value the
-/// person set, then one card per group of the parameter table holding the other rows the table
-/// offers on a form (`form`), and where each value came from. Only the rows about the answer: the
-/// ones about how this machine runs it (`group_place: machine`) live on Machine, in `MachineWalk`.
-/// Each row appears once. All of it from `GET /api/params` and `GET /api/config`; no group or
-/// parameter is named here. The web UI's `lib/schema.ts`.
+/// The settings form (docs/screens.md, "Settings"): one card per group of the parameter table
+/// holding the rows the table offers on a form (`form`), whoever set them. Only the rows about the
+/// answer: the ones about how this machine runs it (`group_place: machine`) live on Machine, in
+/// `MachineWalk`. All of it from `GET /api/params` and `GET /api/config`; no group or parameter is
+/// named here. The web UI's `lib/schema.ts`.
 public enum SettingsForm {
     /// One settings card: a group and its shown rows, in table order.
     public struct Card: Equatable, Sendable, Identifiable {
@@ -19,13 +18,8 @@ public enum SettingsForm {
     }
 
     /// The cards for the table, in its group order (`group_order`, else where a group first
-    /// appears), rows in table order. A row is shown when the table offers it on a form or its key
-    /// is in `revealed` (a row a link points at, which has to be somewhere to land on), and its key
-    /// is not in `setByYou` (those live in "Set by you"; a reset sends one back to its group). A
-    /// card left with no row is dropped.
-    public static func cards(_ params: [ParamSpec], revealed: Set<String> = [], setByYou: Set<String> = []) -> [Card] {
-        grouped(params) { !$0.onMachine && ($0.form || revealed.contains($0.key)) && !setByYou.contains($0.key) }
-    }
+    /// appears), rows in table order. A card left with no row is dropped.
+    public static func cards(_ params: [ParamSpec]) -> [Card] { grouped(params) { !$0.onMachine && $0.form } }
 
     /// One card per group of the rows `keep` takes, groups in the table's order, rows in table order.
     static func grouped(_ params: [ParamSpec], keep: (ParamSpec) -> Bool) -> [Card] {
@@ -55,10 +49,15 @@ public enum SettingsForm {
     public static func settable(_ p: ParamSpec) -> Bool { p.kind != .path || p.groupReadOnly }
 
     /// Advanced settings: every other answer row a client may set that the form leaves out (the
-    /// experimental and debug ones among them), cut into the same group cards in the same order, less the rows in `setByYou`, so each
-    /// row still appears once on the page. The web UI's `advancedCards`.
-    public static func advancedCards(_ params: [ParamSpec], setByYou: Set<String> = []) -> [Card] {
-        grouped(params) { !$0.onMachine && !$0.form && settable($0) && !$0.groupReadOnly && !setByYou.contains($0.key) }
+    /// experimental and debug ones among them), cut into the same group cards in the same order. The
+    /// web UI's `advancedCards`.
+    public static func advancedCards(_ params: [ParamSpec]) -> [Card] {
+        grouped(params) { !$0.onMachine && !$0.form && settable($0) && !$0.groupReadOnly }
+    }
+
+    /// How many of the rows the person set: what a closed card says, so nothing they set is out of sight.
+    public static func yours(_ rows: [ParamSpec], userKeys: Set<String>) -> Int {
+        rows.filter { !$0.groupReadOnly && userKeys.contains($0.key) }.count
     }
 
     /// What "Reset all my values" removes: the person's own values, never a key the server was
@@ -97,89 +96,40 @@ public enum SettingsForm {
         return path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
     }
 
-    /// "Set by you": every row holding a value the person set, on the form or not, in table order,
-    /// so each can be seen and reset in one place. Not a row of a read-only group: the model is
-    /// chosen in Models and a reset does not remove it.
-    public static func setByYou(_ params: [ParamSpec], config: ConfigState?) -> [ParamSpec] {
-        guard let config else { return [] }
-        return params.filter { config.userKeys.contains($0.key) && !$0.groupReadOnly }
+    /// The listed choice a value is, or nil.
+    public static func choiceOf(_ spec: ParamSpec, _ value: JSON) -> ParamSpec.Choice? {
+        if value.isNull { return nil }
+        return spec.choices.first { $0.value == value.display || value.sameValue(as: .string($0.value)) }
     }
 
-    /// Where a value came from, in the one chip a row carries.
-    public enum Source: Equatable, Sendable {
-        case you, plan, standard
-
-        /// The chip's words.
-        public var text: String {
-            switch self {
-            case .you: return Words.t("param.source.you")
-            case .plan: return Words.t("param.source.plan")
-            case .standard: return Words.t("param.source.default")
-            }
-        }
+    /// A value as a person reads it: its choice's words, its name ("off"), else itself with its unit.
+    public static func valueText(_ spec: ParamSpec, _ value: JSON) -> String {
+        if value.isNull { return "" }
+        if let words = choiceOf(spec, value)?.label ?? spec.specialLabel(value) { return words }
+        guard let unit = spec.unit, value.double != nil else { return value.display }
+        return "\(value.display) \(unit)"
     }
 
-    /// The person's value wins; else a plan that decided the row; else the server's default.
-    public static func source(userSet: Bool, decision: PlanDecision?) -> Source {
-        if userSet { return .you }
-        if let decision, decision.isSet { return .plan }
-        return .standard
-    }
-
-    /// The plan decided this row and the value in force is not the one it decided: the row offers
-    /// "Use plan value", which removes the person's value so the plan's applies.
-    public static func differsFromPlan(_ value: JSON, _ decision: PlanDecision?) -> Bool {
-        guard let decision, decision.isSet, !value.isNull else { return false }
-        return !(value.sameValue(as: .string(decision.value)) || value.display == decision.value)
-    }
-
-    /// The choice a value is one of (a card by any of its backends), or nil.
-    public static func choiceOf(_ spec: ParamSpec, _ value: String) -> ParamSpec.Choice? {
-        spec.choices.first { $0.value == value || $0.values.contains(value) }
-    }
-
-    /// The values a `multiple` row's value holds, each one of its choices': its names split at ',',
-    /// every choice for `all`, none for its empty value or anything that names no choice ("auto").
-    /// Same rule as the web UI.
-    public static func multiSelected(_ spec: ParamSpec, _ value: JSON) -> [String] {
-        if value.isNull { return [] }
-        let text = value.display
-        if text == "all" { return spec.choices.map(\.value) }
-        return text.split(separator: ",").map(String.init).filter { choiceOf(spec, $0) != nil }
-    }
-
-    /// What a `multiple` row stores for the ticked values: one per choice, in the row's order, joined
-    /// by ',', or its empty value with none.
-    public static func multiValue(_ spec: ParamSpec, _ ticked: [String]) -> String {
-        let chosen = spec.choices.compactMap { c in c.values.first { ticked.contains($0) } }
-        return chosen.isEmpty ? spec.emptyValue : chosen.joined(separator: ",")
-    }
-
-    /// The ticked values with one choice moved to another of its values (a card to another backend).
-    public static func withBackend(_ ticked: [String], _ choice: ParamSpec.Choice, _ to: String) -> [String] {
-        ticked.filter { !choice.values.contains($0) && $0 != choice.value } + [to]
-    }
-
-    /// What a row's "Automatic" currently comes to: who the plan says computes it, else the row's own
-    /// choice labels for the value in force or the plan's, else the plan's words; empty when nothing
-    /// says. Same rule as the web UI.
+    /// What a row's "Automatic" currently comes to: who the plan says computes it, else the words for
+    /// the value in force, else the plan's; empty when nothing says ("auto" says nothing). Same rule
+    /// as the web UI.
     public static func automaticNow(_ spec: ParamSpec, _ value: JSON, _ decision: PlanDecision?) -> String {
-        if let now = decision?.nowText, !now.isEmpty { return now }
-        func label(_ v: String?) -> String? {
-            guard let v, !v.isEmpty else { return nil }
-            if spec.multiple {
-                if v == spec.emptyValue { return spec.emptyLabel.isEmpty ? nil : spec.emptyLabel }
-                let names = multiSelected(spec, .string(v))
-                if names.isEmpty { return nil }
-                return names.map { n in choiceOf(spec, n)?.label ?? n }.joined(separator: ", ")
-            }
-            return choiceOf(spec, v)?.label
-        }
-        return label(value.isNull ? nil : value.display) ?? label(decision?.value) ?? decision?.valueText ?? ""
+        let planned = decision.flatMap { $0.isSet ? $0.valueText : nil } ?? ""
+        let said = [decision?.nowText ?? "", choiceOf(spec, value)?.label ?? "", planned, valueText(spec, value)]
+        let text = said.first { !$0.isEmpty } ?? ""
+        return text == "auto" ? "" : text
     }
 
-    public static func isDefault(_ spec: ParamSpec, _ value: JSON) -> Bool {
-        value.isNull || spec.defaultValue.sameValue(as: value)
+    /// Why a typed text is not a value of this row, in a sentence for under its field; nil when it is
+    /// one. The bounds are the table's.
+    public static func problem(_ spec: ParamSpec, _ text: String) -> String? {
+        guard let v = spec.value(fromText: text) else {
+            return spec.acceptsAuto ? Words.t("settings.notNumber.auto") : Words.t("settings.notNumber")
+        }
+        guard let n = v.double, spec.kind == .int || spec.kind == .float else { return nil }
+        if let min = spec.min, n < min { return Words.t("settings.atLeast", ["min": JSON.double(min).display]) }
+        if let max = spec.max, n > max { return Words.t("settings.atMost", ["max": JSON.double(max).display]) }
+        return nil
     }
 }
 

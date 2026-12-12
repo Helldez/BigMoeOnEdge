@@ -213,19 +213,14 @@ plan. The devices the run leaves out fold under the mat, each with its badge; th
 rate, measured against the one the plan credited. The app reads the plan when a session opens and
 when an answer ends, whichever screen is open, so the figures are there when you look. Then the
 **Choices**: a walk through the phone's parts, one step per group of settings the plan decides
-(where it runs, streaming, the cache, memory, speculative decoding...), each with its part's
-picture, Back and Next. A step lists what the plan chose, then the group's other settings; a row
-opens to the fact behind it and to **Change**, as on the web: a value to try, which the planner
-prices on the facts it measured (`POST /api/plan/try`: what it would be, the speed against the plan,
-the memory, the answers' quality, what else it moves), then Keep this, Back to automatic or Cancel;
-nothing is kept until Keep this. **Last runs** (`GET /api/runs`) lists the runs this server made,
+(where it runs, memory, prefill, the cache, streaming, prefetch, speculative decoding), each with its
+part's picture, Back and Next. A step lists its settings as the Settings screen draws them, with the
+plan's reason for each value, and the deeper ones folded at its foot. **Last runs** (`GET /api/runs`) lists the runs this server made,
 the speed each was expected at against the one it wrote at. Settings keeps what the answer is
 (length, thinking, context, sampling) and a card that opens the Wizard. At the foot, for developers,
 the folded **Command** with Copy, and Copy diagnostic, which puts the command and the planner's
 whole account on the clipboard for a bug report: the one place a run is copied as a command, on
-every UI. A field saves itself after a 400 ms pause in the typing (or on Done, or when left), with
-"Saving…" in the top bar while it goes, here and in Settings; the server checks the value, and its
-refusal is the message shown. The screen shows which
+every UI. The screen shows which
 stage of the measurement is running; a value you set yourself in Settings is never overridden.
 With nothing loaded and no plan measured, it shows the decisions the settings carry from the last
 applied plan. A model is unloaded after ten
@@ -317,17 +312,19 @@ rows, their bounds and help text. The app names none of them, so a knob added to
 here with no app change, and the same setting means the same thing on the desktop. The page is one
 card per group, in the table's order, with the group's one line of help; every card starts folded
 and lists, in the table's order, the rows the table marks for a form (`form`; a server that does not
-send it offers its basic rows), the same rows the web UI and the iOS app show. Every value you set,
-on the form or off it, sits instead in a **Set by you** card ahead of the groups, with the count in
-its header and hidden while you set nothing: each row appears once on the page, a reset sends it back
-to its group, and a link to a value you set opens that card. Below the groups, **Advanced settings**
-folds every other parameter the app may set (the devices for the prompt and the answer, the caches,
-the reads, the experimental and debug rows, marked as such) into the same group cards; only a path,
-given at launch, stays off the page. Each row carries one chip for where its value came from (default,
-from the plan, set by you); a value you set can be reset, or, where the plan decided
-another, replaced with **Use plan value**. **Reset all my values** removes yours after asking,
-leaving what the engine was launched with and the model. A number shows its unit, the name of a
-special value and the usual range. "Needs reload" marks only a row whose value differs from the
+send it offers its basic rows), the same rows the web UI and the iOS app show. Below the groups,
+**Advanced settings** folds every other parameter about the answer (the experimental and debug rows,
+marked as such) into the same group cards; only a path, given at launch, stays off the page. The rows
+about how the phone runs the model are in the Wizard.
+
+Each row says what the setting does, what a higher and a lower value do (On and Off for a switch),
+and whether the value is yours. A switch is a switch; everything else is a menu: **Automatic** with
+what it comes to now, the values that fit this phone, and **Custom** to type another. A switch or a
+menu saves at once. A typed value saves with the check beside the field, with Done, or when the field
+is left, and never on a pause. A value that is no number or is out of bounds is not sent, and the
+reason shows under the field. Setting a value never moves its row; a closed card says how many of its
+rows you set, and **Back to automatic** gives one back. **Reset all my values** removes yours after asking,
+leaving what the engine was launched with and the model. "Needs reload" marks only a row whose value differs from the
 loaded model's, and a banner offers the Reload. A link from the Wizard tab or the context warning
 lands on its row.
 
@@ -373,13 +370,10 @@ An **Appearance** card follows **Serve on the network**, folded too:
 The engine cards come next, then a folded **This app** card with Stop and Start engine, and the
 **Metrics** entry, always there, which opens the Metrics screen; back returns to Settings.
 
-**Where it runs** is the first engine card: **Reading your message** (the prefill device) and
+**Where it runs** is the Wizard's first step: **Reading your message** (the prefill device) and
 **Writing the answer** (the devices beside the cores), each a list of this phone's own devices as
-the server reads them, and **Automatic** above them all. Both are the same list: the answer's row
-ticks its cards (one or several, as the server's `multiple` says) with **Processor only** as an
-option of its own, and the message's row picks one, with radio buttons; no drop-down. Each device is
-named as it declares itself, with its backend; a card two backends drive gets a small picker for
-the backend, and a device the plan found unusable or wrong carries the plan's words beside it. Automatic is no value:
+the server reads them, with **Automatic** first. Each device is named as it declares itself, with its
+backend, and a device the plan found unusable or wrong carries the plan's words beside it. Automatic is no value:
 choosing it removes yours, and the planner chooses, as before. It measures every compute device the
 build carries (the GPU through Vulkan or OpenCL, a Snapdragon's NPU through Hexagon, all three in
 the release APK) on the prefill's wide matmul and arms the fastest, for the prefill only; decode
