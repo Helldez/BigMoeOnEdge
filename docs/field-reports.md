@@ -19,11 +19,12 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 ### Android: high processor use with the app open and no model loaded (#869)
 
 - **Seen on** 0.54 and, by the report, several releases before it: Android 16, a phone with a
-  Snapdragon 8 Elite Gen 5. Two performance cores at full clock with no model loaded, back to normal
-  once the app is closed.
+  Snapdragon 8 Elite Gen 5. The two fastest cores at a high clock (about 80% of their top) and the
+  phone hot with no model loaded, back to normal once the app is closed.
 - **How to recognise it.** The engine is empty (no model, no download, no measurement) and the use
   ends with the app. Note which process is at the top: the app, `libbmoe-server.so` or System UI.
-- **Cause.** Not confirmed. Not reproduced on our test phone, where the app and the engine sit idle.
+- **Cause.** Not confirmed. Not reproduced on our test phone, which has a different chip and so
+  different GPU and NPU drivers; there the app and the engine sit idle.
   One suspect was found in the code: the engine's notification used the system's download icon, an
   endless animation, which Android's status bar plays for as long as the notification is shown. Our
   phone's firmware does not play it, so its cost could not be measured there.
