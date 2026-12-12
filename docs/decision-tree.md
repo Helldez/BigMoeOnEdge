@@ -110,6 +110,14 @@ flowchart LR
 - The result is capped at `n_ctx`. `session_config_from` (`core/src/engine/runtime.cpp`) makes it
   the session's `n_ubatch`, and makes `n_batch = n_ctx`.
 
+#### `cfg.prompt-device` — One device named for both phases is one placement
+- parent: —
+- code: `core/src/config.cpp` · `settle_prompt_device`
+- condition: `if (cfg.prefill.enabled() && cfg.n_gpu_layers != 0 && cfg.device_split.size() == 1 &&`
+- The prompt device holds every placed layer → no prompt device: the layers read the prompt where they
+  are. Anything else is left for `validate()`, which refuses a prompt device beside placed layers.
+- The planner runs it on the plan it hands over, the server on what a load opens and on what it judges.
+
 #### `cfg.wide-matmuls` — May llama.cpp move a wide host matmul to a device?
 - parent: —
 - code: `core/src/config.cpp` · `offloads_wide_matmuls`
@@ -279,6 +287,7 @@ flowchart TD
     srv_defaults_overlap["<b>srv.defaults.overlap</b><br/>The server's default overlap is what the backend can do"]
     srv_layers["<b>srv.layers</b><br/>Settings layers: defaults #lt; plan #lt; person #lt; launch"]
     srv_api_think["<b>srv.api-think</b><br/>An API client thinks unless the operator said otherwise"]
+    srv_config_unmet["<b>srv.config.unmet</b><br/>Which settings the plan could not follow"]
     srv_forget_missing["<b>srv.forget-missing</b><br/>A saved model that is gone is forgotten"]
     srv_autoload["<b>srv.autoload</b><br/>Load at start"]
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
@@ -350,7 +359,8 @@ flowchart TD
     srv_loader_fallback --> srv_loader_accept_fallback
     srv_load_admit --> srv_loader_stopped
     srv_defaults_overlap -.-> srv_layers
-    srv_layers -.-> srv_forget_missing
+    srv_layers -.-> srv_config_unmet
+    srv_config_unmet -.-> srv_forget_missing
     srv_forget_missing -.-> srv_autoload
     srv_autoload -.-> srv_config_paths
     srv_config_paths -.-> srv_load_auto
@@ -399,6 +409,13 @@ flowchart TD
 - when: API requests
 - code: `server/settings_store.cpp` · `SettingsStore::api_config`
 - condition: `if (!launch_.count("think") && !user_.count("think")) c.think = true;`
+
+#### `srv.config.unmet` — Which settings the plan could not follow
+- parent: —
+- code: `server/app.cpp` · `App::config_object`
+- condition: `for (const json & d : decisions.is_array() ? decisions : json::array()) {`
+- A decision marked `unmet` (`plan.devices.unused`) is listed while the setting still holds the value
+  that plan answered. Changed → gone, until the next plan.
 
 #### `srv.forget-missing` — A saved model that is gone is forgotten
 - parent: —
@@ -811,6 +828,7 @@ flowchart TD
     plan_staging_drafting["<b>plan.staging.drafting</b><br/>A draft armed after the copy's rule times nothing for the copy"]
     plan_resident["<b>plan.resident</b><br/>The model is held resident: no streaming"]
     plan_shared["<b>plan.shared</b><br/>A shared-memory device computes the whole resident model"]
+    plan_shared_named["<b>plan.shared.named</b><br/>A device named to write the answer is not weighed"]
     plan_shared_sides["<b>plan.shared.sides</b><br/>Device or cores: lost, unmeasured, priced"]
     plan_dense["<b>plan.dense</b><br/>How the dense weights are held"]
     plan_decode_cost["<b>plan.decode-cost</b><br/>Calibrate the price on what an earlier load measured"]
@@ -829,6 +847,7 @@ flowchart TD
     plan_lossy["<b>plan.lossy</b><br/>Lossy knobs stay off"]
     plan_gate_mirror["<b>plan.gate-mirror</b><br/>Route-ahead's gate: int8 or float, as timed"]
     plan_devices["<b>plan.devices</b><br/>Leave out failed devices; no device in use → CPU only"]
+    plan_devices_unused["<b>plan.devices.unused</b><br/>A device named to write the answer that got no layer"]
     plan_overlap["<b>plan.overlap</b><br/>Overlap I/O with compute"]
     plan_overlap_prompts["<b>plan.overlap.prompts</b><br/>Overlap would keep prompts off the device"]
     plan_threads["<b>plan.threads</b><br/>Threads"]
@@ -844,11 +863,13 @@ flowchart TD
     plan_width_bound -->|"bound or full"| plan_width_loads
     plan_staging --> plan_staging_drafting
     plan_resident -->|"resident"| plan_shared
+    plan_shared -->|"a candidate"| plan_shared_named
     plan_shared -->|"a candidate"| plan_shared_sides
     plan_prefill -->|"not pinned"| plan_prefill_survey
     plan_prefill_survey -->|"a faster device"| plan_prefill_fit
     plan_layers_home -->|"priced"| plan_layers_home_funded
     plan_dense -->|"Pinned candidate"| plan_dense_settle
+    plan_devices -->|"devices named by hand"| plan_devices_unused
     plan_overlap -->|"not pinned"| plan_overlap_prompts
     plan_threads -->|"unmeasured"| plan_threads_trial
     plan_spec -->|"asked"| plan_spec_sides
@@ -1099,6 +1120,9 @@ flowchart TD
 - The device must execute the model's expert matmul with the cores' result, not have differed from
   the cores on this model before (`device_answer`), and have measured dense and expert rates; nothing is pinned among `moe-stream`, `gpu-layers`, `tensor-overrides`,
   `device-cache-mb`, `device-split`, `cache-mb`; no other cross-load decision is pending.
+- Devices named to write the answer are the only candidates, and the one taken is not weighed: the
+  device side wins unless its loads failed here. A prompt device pinned elsewhere leaves none.
+- Each device left out is recorded with why (`Plan::kept_out`), which `plan.devices.unused` reads.
 - Both sides are priced: the stream at its own allocation, the device from its rates, the model's hit
   curve at the stream's cache size and the storage rate at the expert slice. A side a load measured
   (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement.
@@ -1356,13 +1380,22 @@ flowchart TD
   - it lacks the expert op;
   - the model plus its compute does not fit with air.
 - The fastest candidate left is the one weighed.
+- Pinned `devices` or `device-list` → kept, except devices named to write the answer: they are the
+  only candidates.
+
+#### `plan.shared.named` — A device named to write the answer is not weighed
+- parent: `plan.shared`
+- when: a candidate
+- code: `core/src/plan/rule_shared_device.cpp` · `choose_shared_device`
+- condition: `if (named) {`
+- It runs after the test for a device whose loads failed here, which keeps the cores for a named device
+  too. Named → every layer on it, its answers checked at load as for any device not yet confirmed.
 
 #### `plan.shared.sides` — Device or cores: lost, unmeasured, priced
 - parent: `plan.shared`
 - when: a candidate
 - code: `core/src/plan/rule_shared_device.cpp` · `choose_shared_device`
 - condition: `if (challenger_wins({0.0, device_lost}, {0.0, cores_lost}, m)) {`
-- condition: `if (cores_lost) {`
 - The device is the side in force (`challenger_wins`). The device lost twice and the cores not →
   cores, until it reports more free memory than at the failure by
   `PlannerPolicy::shared_device_regrowth`. The cores lost twice → device, both lost included.
@@ -1529,6 +1562,16 @@ flowchart TD
   - otherwise → `device_use = cpu` (unless a prefill device is set), and no device layers.
 - With no device used at all (no layers, no prefill device, devices not pinned) →
   `device_use = cpu`.
+
+#### `plan.devices.unused` — A device named to write the answer that got no layer
+- parent: `plan.devices`
+- when: devices named by hand
+- code: `core/src/plan/rule_devices.cpp` · `note_unused_named_devices`
+- condition: `if (!answer_devices_named(req, c) || (c.n_gpu_layers != 0 && c.device_split.empty())) return;`
+- It runs last, on the finished plan. A named device with no layer → the `devices` line, marked
+  `unmet`: why, and what writes the answer instead. Why, in order: the layers are on another device; it
+  failed its check; a prompt device named elsewhere; a setting of the person's that keeps the model with
+  the cores; what the rule that weighed it recorded (`Plan::kept_out`).
 
 #### `plan.overlap` — Overlap I/O with compute
 - parent: —

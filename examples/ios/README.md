@@ -86,8 +86,8 @@ card, **Set by you**, with every value of the person's, the Wizard's included; o
 each saying how many of its rows the person set; then a
 card that opens the Wizard, which walks through the rows about how this machine runs the model; then **Advanced
 settings**, one fold holding every other row a client may set, those included, in the same group cards,
-experimental and debug rows marked. Every card is closed until opened. A row says what the setting does
-and what a higher and a lower value do, and sets it with a switch or a menu (Automatic, the values that
+experimental and debug rows marked. Every card is closed until opened. A row is a name, a "?" that
+opens what the setting does, why it holds its value and its command line, and a control: it is set with a switch or a menu (Automatic, the values that
 fit this machine, Custom to type one, or a file to pick where the row names one). A switch or a menu saves at once, a typed value with the check
 beside the field, Return, or leaving the field, never on a pause; setting a value never moves its row. A
 link to a row opens its card and lands on it; a link to a row about the machine opens its step in the Wizard.

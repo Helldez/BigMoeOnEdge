@@ -322,6 +322,11 @@ const std::vector<StreamingOnlyKnob> & streaming_only_knobs();
 // Turns every streaming-only knob off, for a config that does not (or no longer) streams.
 void disable_streaming_only(RunConfig & cfg);
 
+// A prompt device that already holds every placed layer is no second device: the layers read the prompt
+// where they are. Named for both phases, the one device is the answer's, and the prompt's is cleared, so
+// the same choice made twice is the placement it asks for and not two that exclude each other.
+void settle_prompt_device(RunConfig & cfg);
+
 // Whether a reasoning-effort value asks for no reasoning at all: "none" (OpenAI's word for it) or
 // "off". The only two values the engine reads; every other one is the chat template's to interpret.
 bool reasoning_effort_off(const std::string & effort);

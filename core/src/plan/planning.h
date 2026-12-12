@@ -40,6 +40,12 @@ bool devices_share_host_memory(const HardwareProfile & hw);
 // literal at the call (pinned, is_pinned, any_pinned), which planner_test checks against the table.
 bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs);
 
+// Whether the caller named the devices that write the answer ("Writing the answer"), and whether `d` is
+// one a layer may go on: not left out by that list, and not beside a prompt device the caller named
+// elsewhere, which loads as the model's only device (validate_prefill_device).
+bool answer_devices_named(const PlanRequest & req, const RunConfig & c);
+bool may_answer(const PlanRequest & req, const RunConfig & c, const ComputeDevice & d);
+
 // The draft file a run names, as the one placement decision it carries: the field the plan sets, the
 // parameter it reports it under and what to call the file in a sentence. on_devices is null where the
 // run drafts from no file of its own.
@@ -366,6 +372,7 @@ void note_extra_offload(Planning & s, const DeviceSurvey & v);
 void note_expert_compute(Planning & s, const DeviceSurvey & v);
 bool leave_out_failed_devices(Planning & s);
 void choose_devices(Planning & s);
+void note_unused_named_devices(Plan & p, const HardwareProfile & hw, const PlanRequest & req);
 void note_shared_pool(Planning & s);
 
 // rule_ledger.cpp

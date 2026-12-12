@@ -5,6 +5,7 @@
   // notes - the facts it stood on - close the walk. Every word is the server's or the dictionary's.
   import { tick } from 'svelte';
   import ConfigField from '../settings/ConfigField.svelte';
+  import HelpButton from '../HelpButton.svelte';
   import Icon from '../Icon.svelte';
   import PartPicture from './PartPicture.svelte';
   import { groupOfKey, machineGroups, outsideWalk, partPicture, planNotes } from '../../lib/machine';
@@ -74,15 +75,17 @@
         {@render picture(g.part, true)}
         <div>
           <p class="count muted figure">{t('machine.step.of', { n: at + 1, total: groups.length })}</p>
-          <h3 id="machine-step-title">{g.label}</h3>
-          {#if g.help}<p class="muted">{g.help}</p>{/if}
+          <div class="name-row">
+            <h3 id="machine-step-title">{g.label}</h3>
+            {#if g.help}<HelpButton title={g.label}><p>{g.help}</p></HelpButton>{/if}
+          </div>
         </div>
       </header>
 
       {#if g.rows.length}
         <div class="rows">
           {#each g.rows as spec (spec.key)}
-            <ConfigField {spec} why />
+            <ConfigField {spec} />
           {/each}
         </div>
       {/if}
@@ -92,7 +95,7 @@
           <summary>{t('machine.step.more', { n: g.more.length })}</summary>
           <div class="rows">
             {#each g.more as spec (spec.key)}
-              <ConfigField {spec} why showLevel />
+              <ConfigField {spec} showLevel />
             {/each}
           </div>
         </details>
@@ -111,7 +114,7 @@
   <h4>{t('machine.others')}</h4>
   <div class="rows">
     {#each others as spec (spec.key)}
-      <ConfigField {spec} why />
+      <ConfigField {spec} />
     {/each}
   </div>
 {/if}
@@ -190,6 +193,11 @@
   }
   .step-card header p {
     margin: 0;
+  }
+  .name-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
   }
   .count {
     font-size: var(--fs-sm);

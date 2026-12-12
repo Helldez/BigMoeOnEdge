@@ -649,8 +649,9 @@ void memory_rows(std::vector<ParamDesc> & t) {
             c.device_list = std::move(names);
             return true;
         };
-        d.details = "Automatic uses a device only when the plan places part of the model on it. Processor only leaves "
-                    "other devices idle, and names keep the model to those devices.";
+        d.details =
+            "Automatic puts the model where it runs fastest. A device you pick holds the model's layers if it can, "
+            "even where it is slower; if it cannot, this setting says why.";
         t.push_back(d);
     }
 }

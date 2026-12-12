@@ -17,6 +17,7 @@
 #include "bmoe/placement.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bmoe {
@@ -43,6 +44,10 @@ struct Decision {
     // planner vocabulary. A screen leads with this and folds the reason away; the reason alone is
     // written for whoever is checking the arithmetic.
     std::string brief{};
+
+    // The caller set this knob and the plan could not give them what it asks for: `brief` says why, and
+    // what runs instead. A form shows it beside the value, since the value alone reads as obeyed.
+    bool unmet = false;
 };
 
 // What the planner was asked for, on top of the two profiles. Everything here is the caller's
@@ -85,6 +90,10 @@ struct Plan {
     Placement placement; // what the first stage decided, for the session to apply at load
     Regime regime = Regime::Unknown;
     std::vector<Decision> decisions;
+
+    // The devices a placement rule weighed for this model and left out, each with the first fact that
+    // kept it out, as the rest of a plain sentence about it. What a device named by the caller is told.
+    std::vector<std::pair<std::string, std::string>> kept_out;
 
     // Set when streaming was considered and refused. A refusal is a plan: the config it carries is
     // still runnable, and the reason is what stops the caller from concluding the engine is slow.

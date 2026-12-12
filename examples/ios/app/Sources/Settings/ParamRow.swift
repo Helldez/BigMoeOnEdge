@@ -2,7 +2,8 @@ import BmoeKit
 import SwiftUI
 
 /// One setting, drawn the same way on Settings and the Wizard (the web UI's ParamField): its name,
-/// whether the person set it, what it does, what more and less of it do, and one control. A switch
+/// a "?" that explains it (`ParamHelp`), and one control; set by the person, what it adds to the
+/// command line. Words on the row are only what went wrong with its value. A switch
 /// for on and off; a menu for the rest, Automatic first, then the values that fit this machine, then
 /// one to type (or a file to pick); ticks for devices that may work together; a field for free text. A switch, a tick or a
 /// menu saves at once, a typed value as `TypedField` says.
@@ -15,15 +16,12 @@ struct ParamRow: View {
     var showLevel = false
     /// The plan's decision on this row, if it made one.
     var decision: PlanDecision?
-    /// Add the plan's one-line reason for its value (the Wizard).
-    var showWhy = false
     /// The value differs from the one the loaded session runs with (the server says which).
     var needsReload = false
     /// A link landed here: the row is outlined.
     var landing = false
     var onError: (String) -> Void
 
-    @State private var more = false
     /// "Custom" was taken: the field to type in is open.
     @State private var typing = false
     /// A file row: the system's picker is open, or the picked file is being copied.
@@ -32,36 +30,32 @@ struct ParamRow: View {
 
     private var value: JSON { engine.config?[spec.key] ?? .null }
     private var userSet: Bool { engine.config?.userKeys.contains(spec.key) == true }
+    private var flag: String { engine.config?.flags[spec.key] ?? "" }
     private var automatic: String { spec.automaticLabel.isEmpty ? Words.t("param.source.default") : spec.automaticLabel }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: Grid.s) {
                 Text(spec.label).font(.ui(17)).foregroundStyle(Palette.text)
+                if !readOnly { ParamHelp(spec: spec, flag: flag, why: userSet ? "" : decision?.brief ?? "") }
                 Spacer(minLength: Grid.s)
                 if !readOnly {
-                    Badge(text: userSet ? Words.t("param.source.you") : automatic, color: userSet ? Palette.accent : Palette.muted)
+                    if userSet { Badge(text: Words.t("param.source.you"), color: Palette.accent) }
                     if spec.kind == .bool { toggle }
                 }
             }
             if readOnly { Text(readOnlyText).font(.ui(15)).foregroundStyle(Palette.text).lineLimit(2) }
-            if !spec.help.isEmpty { line(Text(spec.help), colour: Palette.text) }
-            if !readOnly {
-                ForEach(spec.effects, id: \.self) { e in line(Text("\(e.label): ").bold() + Text(e.text)) }
-                if spec.kind != .bool { control }
+            if !readOnly, spec.kind != .bool { control }
+            if !readOnly, userSet, !flag.isEmpty {
+                Text(flag).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
+            if let unmet = engine.config?.unmet[spec.key] { line(Text(unmet), colour: Palette.warn) }
             if let rejected = engine.config?.rejected[spec.key] {
                 // The limits appear only here, beside a value the server refused.
                 line(Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: ", ")), colour: Palette.err)
             }
-            if showWhy, !userSet, let brief = decision?.brief, !brief.isEmpty { line(Text("\(Words.t("param.why")) \(brief)")) }
             if !spec.multiple, let why = SettingsForm.choiceOf(spec, value)?.verdictWhy, !why.isEmpty { line(Text(why), colour: Palette.warn) }
             marks
-            if !spec.details.isEmpty {
-                if more { line(Text(spec.details)) }
-                Button(more ? Words.t("action.hideDetails") : Words.t("param.more")) { more.toggle() }
-                    .font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
-            }
         }
         .padding(.vertical, 10)
         .padding(.horizontal, landing ? 6 : 0)
@@ -144,7 +138,7 @@ struct ParamRow: View {
                 }
                 .disabled(!userSet)
                 .opacity(userSet ? 1 : 0.6)
-                if !c.verdictWhy.isEmpty { line(Text(c.verdictWhy), colour: Palette.warn) }
+                if userSet, on, !c.verdictWhy.isEmpty { line(Text(c.verdictWhy), colour: Palette.warn) }
             }
             if userSet, ticked.isEmpty { line(Text(spec.emptyLabel)) }
         }

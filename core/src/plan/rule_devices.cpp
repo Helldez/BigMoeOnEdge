@@ -245,6 +245,65 @@ void choose_devices(Planning & s) {
                            "twice. Measured at 61 splits a token with nothing placed");
 }
 
+namespace {
+// Why no layer of this plan went on a device the caller named to write the answer, as the rest of a
+// sentence about it: what the caller's other settings rule out, then what the rule that weighed the
+// device said of it (Plan::kept_out).
+std::string why_not_answering(const Plan & p, const ComputeDevice & d, const PlanRequest & req) {
+    const RunConfig & c = p.config;
+    if (c.n_gpu_layers != 0) return "the model's layers are all on " + c.device_split.front().first;
+    if (d.usable == Tri::No) return "it failed its check on this machine";
+    if (!may_answer(req, c, d))
+        return "{prefill-device} is set to " + c.prefill.device +
+               ", and the layers that write the answer cannot go on one device while another reads the prompt";
+    for (const char * key : {"gpu-layers", "moe-stream", "cache-mb", "tensor-overrides", "device-split"})
+        if (req.is_pinned(key)) return std::string("{") + key + "}, which you set, keeps the model with the CPU";
+    for (auto k = p.kept_out.rbegin(); k != p.kept_out.rend(); ++k)
+        if (k->first == d.name) return k->second;
+    return "the plan found no place for this model's layers on it";
+}
+} // namespace
+
+// A device named to write the answer that the plan put no layer on: said on the setting itself, with
+// why and with what writes the answer instead. A name is a wish the rules follow where they can
+// (choose_shared_device, shared_device_cache, the fitter); left unsaid, a form shows the device as
+// chosen while the cores do the work.
+void note_unused_named_devices(Plan & p, const HardwareProfile & hw, const PlanRequest & req) {
+    const RunConfig & c = p.config;
+    // dt:plan.devices.unused
+    if (!answer_devices_named(req, c) || (c.n_gpu_layers != 0 && c.device_split.empty())) return;
+    std::string brief;
+    bool reads = false; // a named one could read the prompt all the same
+    for (const ComputeDevice & d : hw.devices) {
+        if (d.is_cpu || std::find(c.device_list.begin(), c.device_list.end(), d.name) == c.device_list.end()) continue;
+        const bool used = std::any_of(c.device_split.begin(), c.device_split.end(),
+                                      [&](const std::pair<std::string, int> & x) { return x.first == d.name; });
+        if (used && c.n_gpu_layers != 0) continue;
+        brief += (brief.empty() ? "" : " ") + (d.description.empty() ? d.name : d.description + " (" + d.name + ")") +
+                 " does not write the answer: " + why_not_answering(p, d, req) + ".";
+        reads = reads || (d.wide_matmul_gibs > 0.0 && d.wide_identity_ok == Tri::Yes);
+    }
+    if (brief.empty()) return;
+    if (c.n_gpu_layers == 0) {
+        brief += c.prefill.enabled() ? " The CPU writes it, and " + c.prefill.device + " reads your message."
+                                     : " The CPU does.";
+        if (!c.prefill.enabled() && reads && req.is_pinned("prefill-device"))
+            brief += " To have it read your message, choose it in {prefill-device}.";
+    }
+    p.decisions.erase(
+        std::remove_if(p.decisions.begin(), p.decisions.end(), [](const Decision & x) { return x.knob == "devices"; }),
+        p.decisions.end());
+    Decision d;
+    d.knob = "devices";
+    for (const std::string & n : c.device_list)
+        d.value += (d.value.empty() ? "" : ",") + n;
+    d.source = Source::Operator;
+    d.brief = brief;
+    d.reason = "named by the caller, and the plan places no layer there: " + brief;
+    d.unmet = true;
+    p.decisions.push_back(std::move(d));
+}
+
 // A placement the fitter made and this planner did not apply, because on shared memory its capacity
 // arithmetic counts the same pool twice. Said out loud: "no layers on devices" on a machine that has
 // one is a sentence a reader would otherwise take as "there is no device".

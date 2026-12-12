@@ -21,6 +21,16 @@ bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> kno
     return false;
 }
 
+bool answer_devices_named(const PlanRequest & req, const RunConfig & c) {
+    return req.is_pinned("devices") && c.device_use == DeviceUse::All && !c.device_list.empty();
+}
+
+bool may_answer(const PlanRequest & req, const RunConfig & c, const ComputeDevice & d) {
+    if (req.is_pinned("prefill-device") && c.prefill.enabled() && c.prefill.device != d.name) return false;
+    return !answer_devices_named(req, c) ||
+           std::find(c.device_list.begin(), c.device_list.end(), d.name) != c.device_list.end();
+}
+
 // A fraction as a whole percentage, as every rationale writes a margin or a share: "10%".
 std::string pct_text(double frac) {
     return u64s((uint64_t) (frac * 100.0 + 0.5)) + "%";

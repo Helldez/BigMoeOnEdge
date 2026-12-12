@@ -1924,6 +1924,24 @@ device is handed (`note_expert_compute`), so there the device keeps the prompt a
 plan above) and the decode stays on the cores. A device with memory of its own goes through the
 fitter as before.
 
+### A device named by hand
+
+"Writing the answer" (`--devices NAME`) is a wish the plan follows where it can, not only a
+permission. On a device that reads the host's memory, the two rules above then weigh the named devices
+alone and skip the price: the model goes there if the device can hold it whole, or compute a streamed
+model from a cache, even where the cores are faster. What guards the result stays: a device whose
+answers differed, that failed its check, or whose loads failed here gets nothing, and the load still
+compares its answers and reopens on the cores where they differ. A device with memory of its own keeps
+the layers the capacity fitter gives it.
+
+Layers on a device and another device for the prompt exclude each other (`--prefill-device` loads as
+the model's only device). The same device named for both is one placement, which reads the prompt too;
+a different one for the prompt keeps its place, and the cores write the answer.
+
+Where a named device gets no layer, the `devices` line of the plan is marked `unmet` and carries the
+first fact that kept it out, recorded by the rule that refused it, with what runs instead. Every form
+shows that sentence on the setting.
+
 ## Architecture
 
 The logical flow, as implemented. Diamonds are decisions.

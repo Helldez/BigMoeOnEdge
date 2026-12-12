@@ -1,6 +1,7 @@
 <script lang="ts">
-  // One setting, drawn the same way wherever it appears: its name, whether the person set it, what it
-  // does, what more and less of it do, and one control. A switch for on and off, a menu for the rest
+  // One setting, drawn the same way wherever it appears: its name, a "?" that explains it (ParamHelp),
+  // and one control; set by the person, what it adds to the command line. Words on the row itself are
+  // only what went wrong with its value. A switch for on and off, a menu for the rest
   // (Automatic first, then the values that fit this machine, then one to type), ticks for devices that
   // may work together, a field for free text. A switch, a tick or a menu saves at once; a typed value by its button, Enter, or leaving the field.
   import { tick, untrack } from 'svelte';
@@ -8,6 +9,7 @@
   import { AUTOMATIC, CUSTOM, automaticNow, choiceOf, hasMenu, tickedIn, valueText, withTick } from '../../lib/schema';
   import type { ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
   import { settings } from '../../stores/settings.svelte';
+  import ParamHelp from './ParamHelp.svelte';
   import { desktop, desktopHas } from '../../lib/desktop';
   import { t } from '../../lib/text';
 
@@ -20,7 +22,8 @@
     needsReload = false,
     readOnly = false,
     showLevel = false,
-    why = false,
+    flag = '',
+    unmet = '',
     place = '',
   }: {
     spec: ParamSpec;
@@ -34,9 +37,11 @@
     readOnly?: boolean;
     /** Say when the row is experimental or a debug aid. */
     showLevel?: boolean;
-    /** Say the plan's one-line reason for its value. */
-    why?: boolean;
-    /** Which list of the page this row is in, so a row on it twice has two ids. */
+    /** The value as a person types it on the command line. */
+    flag?: string;
+    /** Why the plan could not follow the person's value, and what runs instead. */
+    unmet?: string;
+    /** Which list of the page this row is in, where a row is on it twice: "Set by you" says whose value it is. */
     place?: string;
   } = $props();
 
@@ -122,7 +127,8 @@
         <span class="label">{spec.label}</span>
       {:else}
         <label class="label" for={id}>{spec.label}</label>
-        <span class="badge source" class:you={userSet}>{userSet ? t('param.source.you') : automatic}</span>
+        <ParamHelp {spec} {flag} why={userSet ? '' : (decision?.brief ?? '')} />
+        {#if userSet && !place}<span class="badge source you">{t('param.source.you')}</span>{/if}
       {/if}
       {#if showLevel && (spec.level === 'experimental' || spec.level === 'debug')}
         <span class="badge warn" title={t(`param.level.${spec.level}.title`)}>{t(`param.level.${spec.level}`)}</span>
@@ -130,13 +136,7 @@
       {#if spec.lossy}<span class="badge warn" title={t('param.lossy.title')}>{t('param.lossy')}</span>{/if}
       {#if needsReload}<span class="badge warn" title={t('param.reload.title')}>{t('param.reload')}</span>{/if}
     </div>
-    {#if spec.help}<p class="lead">{spec.help}</p>{/if}
-    {#if spec.effects?.length && !readOnly}
-      <dl class="effects">
-        {#each spec.effects as e (e.label)}<div><dt>{e.label}:</dt> <dd>{e.text}</dd></div>{/each}
-      </dl>
-    {/if}
-    {#if why && !userSet && decision?.brief}<p class="lead muted">{t('param.why')} {decision.brief}</p>{/if}
+    {#if userSet && flag && !readOnly}<code class="flag">{flag}</code>{/if}
     {#if chosen?.verdict?.why}<p class="lead warn-text">{chosen.verdict.why}</p>{/if}
     {#if typing && spec.file}<p class="lead muted">{t('param.file.typed')}</p>{/if}
     {#if localError || rejected}<p class="err" role="alert">{localError || rejected}</p>{/if}
@@ -157,7 +157,7 @@
             {c.label}
             {#if c.verdict?.badge}<span class="badge warn">{c.verdict.badge}</span>{/if}
           </label>
-          {#if c.verdict?.why}<p class="lead warn-text">{c.verdict.why}</p>{/if}
+          {#if c.verdict?.why && userSet && ticked.includes(c.value)}<p class="lead warn-text">{c.verdict.why}</p>{/if}
         {/each}
         {#if userSet && !ticked.length}<p class="lead muted">{spec.empty_label}</p>{/if}
       </fieldset>
@@ -198,15 +198,11 @@
     {/if}
   </div>
 
-  <details class="help">
-    <summary>{t('param.more')} <span class="visually-hidden">{t('param.more.about', { label: spec.label })}</span></summary>
-    {#if spec.details}<p>{spec.details}</p>{/if}
-    <p class="muted flag"><code>{spec.flag || (spec.switches ?? []).map((s) => s.flag).join(' ')}</code> {t('param.default')} <code>{displayValue(spec.default)}</code>{#if spec.min !== undefined && numeric}{spec.max !== undefined ? t('param.range', { min: spec.min, max: spec.max }) : t('param.rangeFrom', { min: spec.min })}{/if}</p>
-  </details>
+  {#if unmet}<p class="lead warn-text unmet" role="status">{unmet}</p>{/if}
 </div>
 
 <style>
-  /* A setting is a sentence: its name and one line of help on the left, its control at the end. */
+  /* A setting is one line: its name on the left, its control at the end. */
   .field {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -239,19 +235,8 @@
     margin: 2px 0 0;
     font-size: var(--fs-sm);
   }
-  .effects {
-    margin: var(--s1) 0 0;
-    font-size: var(--fs-sm);
-    color: var(--muted);
-  }
-  .effects dt,
-  .effects dd {
-    display: inline;
-    margin: 0;
-  }
-  .effects dt {
-    font-weight: 600;
-    color: var(--text);
+  .unmet {
+    grid-column: 1 / -1;
   }
   .warn-text {
     color: var(--warn);
@@ -261,22 +246,14 @@
     font-size: var(--fs-sm);
     margin: var(--s1) 0 0;
   }
-  /* The rest of the help comes after the control, so on a phone the field sits under its words. */
-  .help {
-    grid-column: 1;
-    margin-top: calc(-1 * var(--s1));
-    font-size: var(--fs-sm);
-  }
-  .help summary {
-    cursor: pointer;
-    color: var(--muted);
-  }
-  .help p {
-    margin: var(--s1) 0;
-    white-space: pre-line;
-  }
+  /* What the value adds to the command line. */
   .flag {
+    display: block;
+    width: fit-content;
+    margin-top: 2px;
     font-size: var(--fs-sm);
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
   .control {
     display: flex;

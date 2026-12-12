@@ -68,6 +68,10 @@ public struct ConfigState: Equatable, Sendable {
     /// The parameters whose value differs from the loaded session's, in table order: the rows
     /// marked "needs reload". Empty with no session.
     public let reloadKeys: [String]
+    /// Each setting as a person types it on the command line, where it has a flag.
+    public let flags: [String: String]
+    /// The settings the plan could not follow, each with why and what runs instead.
+    public let unmet: [String: String]
     /// The person's keys the server was launched with, which "Reset all my values" leaves alone.
     public let launchKeys: Set<String>
     /// The last applied plan's decisions, or nil when none was applied.
@@ -85,6 +89,8 @@ public struct ConfigState: Equatable, Sendable {
         reloadRequired = j["reload_required"].bool(or: false)
         reloadKeys = j["reload_keys"].strings
         launchKeys = Set(j["launch_keys"].strings)
+        flags = (j["flags"].object ?? [:]).mapValues { $0.display }
+        unmet = (j["unmet"].object ?? [:]).mapValues { $0.display }
         plan = j["plan"].isNull ? nil : PlanDecision.list(j["plan"])
         autoPlan = j["auto_plan"].bool(or: false)
         rejected = (j["rejected"].object ?? [:]).mapValues { $0.display }

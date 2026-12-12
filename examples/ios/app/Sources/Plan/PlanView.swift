@@ -995,9 +995,9 @@ private struct MachineWalkView: View {
                 picture(s.part, size: CGSize(width: 72, height: 48))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Words.t("machine.step.of", ["n": i + 1, "total": all.count])).font(.figure(12)).foregroundStyle(Palette.muted)
-                    Text(s.label).font(.display(18)).foregroundStyle(Palette.text)
-                    if !s.help.isEmpty {
-                        Text(s.help).font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 0) {
+                        Text(s.label).font(.display(18)).foregroundStyle(Palette.text)
+                        if !s.help.isEmpty { HelpButton(title: s.label) { Text(s.help) } }
                     }
                 }
             }
@@ -1026,14 +1026,14 @@ private struct MachineWalkView: View {
         Text(text).font(.ui(13, weight: .semibold)).foregroundStyle(Palette.muted).padding(.top, Grid.s)
     }
 
-    /// The rows as Settings draws them, each with the plan's reason for its value.
+    /// The rows as Settings draws them, the plan's reason for a value behind its "?".
     private func rows(_ specs: [ParamSpec], showLevel: Bool) -> some View {
         let decisions = Dictionary(((engine.config?.plan ?? []) + plan.decisions).map { ($0.knob, $0) }, uniquingKeysWith: { _, last in last })
         let reload = Set(engine.config?.reloadKeys ?? [])
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(specs.enumerated()), id: \.element.key) { n, spec in
                 if n > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
-                ParamRow(spec: spec, showLevel: showLevel, decision: decisions[spec.key], showWhy: true,
+                ParamRow(spec: spec, showLevel: showLevel, decision: decisions[spec.key],
                          needsReload: reload.contains(spec.key), landing: landed == spec.key, onError: { failure = $0 })
             }
         }

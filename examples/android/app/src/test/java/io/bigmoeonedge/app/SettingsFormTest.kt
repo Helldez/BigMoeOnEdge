@@ -72,7 +72,9 @@ class SettingsFormTest {
 
     @Test
     fun whatThePersonSetIsListedInTableOrder() {
-        val cfg = ConfigState.of(JSONObject("""{"values":{},"user_keys":["dbg","model","cache"],"launch_keys":["model"],"reload_keys":["dbg"]}"""))
+        val cfg = ConfigState.of(JSONObject("""{"values":{},"user_keys":["dbg","model","cache"],"launch_keys":["model"],"reload_keys":["dbg"],"flags":{"cache":"--cache 4"},"unmet":{"dbg":"No room."}}"""))
+        assertEquals("--cache 4", cfg.flags["cache"])
+        assertEquals(mapOf("dbg" to "No room."), cfg.unmet)
         assertEquals(setOf("model"), cfg.launchKeys)
         assertEquals(listOf("dbg"), cfg.reloadKeys)
         // The model is chosen on Models, not counted here.

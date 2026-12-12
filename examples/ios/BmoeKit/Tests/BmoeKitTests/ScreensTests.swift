@@ -364,10 +364,13 @@ final class ScreensTests: XCTestCase {
         let c = ConfigState(try JSON(parsing: #"""
             {"values":{"model":"/d/a.gguf","threads":6,"cache-mb":"auto","lanes":1,"trace":true,"spin":false},
              "user_keys":["model","threads","spin","gone"],"launch_keys":["spin"],"reload_keys":["threads"],
+             "flags":{"threads":"--threads 6"},"unmet":{"lanes":"One lane is all it has."},
              "plan":[{"knob":"threads","value":"8","group":"set"},{"knob":"cache-mb","value":"700","group":"set"},
                      {"knob":"lanes","value":"1","group":"kept"}]}
             """#))
         XCTAssertEqual(c.reloadKeys, ["threads"])
+        XCTAssertEqual(c.flags["threads"], "--threads 6")
+        XCTAssertEqual(c.unmet, ["lanes": "One lane is all it has."])
         XCTAssertEqual(c.launchKeys, ["spin"])
         // Not the launch flag, not the model a load chose: the person's own values.
         XCTAssertEqual(SettingsForm.resettable(c, params: params), ["threads", "gone"])

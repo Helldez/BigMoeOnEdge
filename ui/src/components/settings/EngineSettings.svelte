@@ -79,19 +79,18 @@
 
 </script>
 
-{#snippet summary(title: string, rows: ParamSpec[], help: string, count = true)}
+{#snippet summary(title: string, rows: ParamSpec[], count = true)}
   {@const n = count ? yoursIn(rows, userKeys).length : 0}
   <summary>
     <span class="title">{title}</span>
     <span class="badge">{rows.length}</span>
     {#if n > 0}<span class="badge info">{t('machine.step.yours', { n })}</span>{/if}
-    {#if help}<span class="muted ghelp">{help}</span>{/if}
   </summary>
 {/snippet}
 
 {#snippet group(c: SettingsCard, key: string, showLevel = false)}
   <details class="group" open={openCards[key] === true} ontoggle={(e) => toggle(key, e.currentTarget.open)}>
-    {@render summary(c.label, c.params, c.help)}
+    {@render summary(c.label, c.params)}
     {#each c.params as spec (spec.key)}
       <ConfigField {spec} readOnly={c.readOnly} {showLevel} />
     {/each}
@@ -99,7 +98,6 @@
 {/snippet}
 
 <div class="head">
-  <p class="muted lead">{t('settings.engine.lead')}</p>
   <span class="muted saving" aria-live="polite">{settings.saving ? t('settings.saving') : ''}</span>
 </div>
 
@@ -127,7 +125,7 @@
 {:else}
   {#if yourRows.length > 0}
     <details class="group" open={openCards[YOURS] === true} ontoggle={(e) => toggle(YOURS, e.currentTarget.open)}>
-      {@render summary(t('settings.yours'), yourRows, t('settings.yours.help'), false)}
+      {@render summary(t('settings.yours'), yourRows, false)}
       {#each yourRows as spec (spec.key)}
         <ConfigField {spec} showLevel place="yours-" />
       {/each}
@@ -150,13 +148,12 @@
   {#if params.some(onMachine)}
     <a class="group on-machine" href={href('plan')}>
       <span class="title">{t('settings.onMachine')}</span>
-      <span class="muted ghelp">{t('settings.onMachine.help')}</span>
       <span class="open">{t('settings.onMachine.open')} →</span>
     </a>
   {/if}
   {#if advanced.length > 0}
     <details class="advanced" open={openCards[ADVANCED] === true} ontoggle={(e) => toggle(ADVANCED, e.currentTarget.open)}>
-      {@render summary(t('settings.advanced'), advanced.flatMap((c) => c.params), t('settings.advanced.help'))}
+      {@render summary(t('settings.advanced'), advanced.flatMap((c) => c.params))}
       {#each advanced as c (c.group)}
         {@render group(c, adv(c.group), true)}
       {/each}
@@ -191,11 +188,6 @@
     gap: var(--s2);
     flex-wrap: wrap;
     padding: var(--s3) 0;
-  }
-  .lead {
-    flex-basis: 100%;
-    margin: 0 0 var(--s2);
-    max-width: 44rem;
   }
   .saving {
     margin-right: auto;
@@ -242,13 +234,7 @@
   .advanced > summary .title {
     font-size: var(--fs-xl);
   }
-  .ghelp {
-    flex-basis: 100%;
-    font-size: var(--fs-sm);
-    order: 2;
-  }
-  /* The title takes the row, the count and the opening chevron (app.css) sit at its end, the help
-     line under them. */
+  /* The title takes the row, the count and the opening chevron (app.css) sit at its end. */
   .group > summary::after,
   .advanced > summary::after {
     order: 1;

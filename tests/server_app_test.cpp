@@ -478,6 +478,8 @@ int main() {
         p.hardware = "0123456789abcdef";
         p.body = json{{"available", true}, {"model", cfg.model_path}, {"script_plan", serial}};
         p.values = {{"trial-device-cache", "1"}};
+        p.decisions =
+            json::array({{{"knob", "devices"}, {"value", "NPU0"}, {"unmet", true}, {"brief", "NPU0 cannot hold it."}}});
         if (held) {
             p.values["ctx-size"] = "16384";
             // An accepted auto plan would arm an unconfirmed verdict before the opener runs.
@@ -610,6 +612,15 @@ int main() {
         check(c.value("valid", false), "a person's measurement stands where the plan's own rules it out");
         c = set({{"reset", {"drafter-file", "trial-width", "trial-width-narrow"}}});
         check(c.value("valid", false) && config_value(cli, "trial-device-cache") == "1", "back on the plan as made");
+        // What the plan could not follow is said while the setting holds the value it answered.
+        check(c.value("unmet", json()) == json::object(), "a setting nobody set has nothing unmet");
+        c = set({{"values", {{"devices", "NPU0"}}}});
+        check(c.value("unmet", json()) == json{{"devices", "NPU0 cannot hold it."}},
+              "a device the plan could not use says why");
+        check(c["flags"].value("devices", "") == "--devices NPU0", "a setting says what it adds to the command line");
+        c = set({{"values", {{"devices", "cpu"}}}});
+        check(c.value("unmet", json()) == json::object(), "changed, the setting is no longer answered by that plan");
+        set({{"reset", {"devices"}}});
     }
 
     // A load of the model whose first `fail` opens fail.
