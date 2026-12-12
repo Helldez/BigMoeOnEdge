@@ -233,7 +233,7 @@ At the 0.56 base (`e43fe3b`) upstream's cache gained three things of its own, an
   device whose slots the host writes in place never uploads (its misses are filled), so the commit builds
   no reader for it: the `shared_device_cache` plan of a Mac leaves the experts in the mapping, and
   with a model larger than memory would otherwise have armed it beside the fill lanes. Elsewhere a large batch's uploads go
-  through the reader first, from the experts a looped layer's twin stands for, and fall back to a plain
+  through the reader first, and fall back to a plain
   upload. Where the streamer serves the experts they are outside the mapping and the reader stays off, as
   its log line (`direct I/O off`) says. Upstream switches it with `LLAMA_MOE_CACHE_DIRECT_IO`, which the
   engine never sets.
@@ -546,13 +546,13 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.56.0`, commit `7584468`: the
-staged cache fill (section 3c's cache, #877: a device whose buffers the host cannot write in place, such as one whose
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.56.0`, commit `a2924f4`: the
+device expert cache without its twins (below, #888), on the staged cache fill (section 3c's cache, #877: a device whose buffers the host cannot write in place, such as one whose
 backend lays the weights out as they arrive, has its misses read into host staging and uploaded; the staging is
 written only once the device's backend is synchronized, it holds one token's misses in a layer (`n_expert_used`
 experts) and a batch that misses more is staged in parts of that many, its start aligned to what the fill's reader
 reads into without a bounce (`llama_set_moe_cache_fill`'s `dst_align`, the reader's `buffer_align()`), and the
-read-ahead and a wide pass's expert fill stay in place only) on `bmoe/rc-0.56.0-bump` (`8248629`). Where no fill
+read-ahead and a wide pass's expert fill stay in place only; `7584468`) on `bmoe/rc-0.56.0-bump` (`8248629`). Where no fill
 function is set, a miss uploaded from the host experts still goes through upstream's direct I/O reader when the
 expert is not pinned, as on the bump alone. Below it, the six fork commits (the expert-ready hook of section 3, the Hexagon weight writes and fused-output fix of
 section 3b, the device expert cache of section 3c, the RPC shape query, the prefetch of section 3d) on top of
@@ -562,8 +562,10 @@ cache commit met upstream's direct I/O reads, its lookup inside the graph and a 
 handed, resolved as section 3c says; the fused-output fix met a rewrite of the SSM concat pass and one new
 pass, resolved as section 3b says. `llama.h` only gained `llama_model_n_layer_swa`, and `llama_decode` returns
 -1 instead of aborting on a batch past `n_batch`. The scheduler now gives a host weight read by several splits
-a copy in each (#33256), the problem the cache commit's twins solve for looped layers; both stay until the
-looped gate shows the twins can go.
+a copy in each (#33256). The cache commit used to do that for looped layers itself, with a second tensor over the
+same bytes (a twin) for each layer that runs another's experts. The twins are gone: upstream's copies also cover a
+run without the cache, and a weight's scale (NVFP4, FP8) is registered under the weight, so a twin had none and the
+graph asserted (#888). The looped gates hold it, one of them with NVFP4 experts.
 
 The previous base (`dd6b0fa`, 0.52 to 0.55) brought **Qwen 4** (#33626). Its files are the `qwen4exp` architecture Qwen3.8-Flash-Next already
 streams on, with three additions the engine takes as they come: a tokenizer pre-type `qwen4` (Qwen 3.5's
