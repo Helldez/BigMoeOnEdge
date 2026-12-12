@@ -99,9 +99,14 @@ std::string rpc_device() {
         ggml_backend_dev_t devices[] = {cpu};
         start(endpoint.c_str(), nullptr, 2, 1, devices);
     }).detach();
-    for (int i = 0; i < 200 && !listening(port); ++i)
+    // One probe that connects, then time for the server to take it: it queues a single connection, and
+    // on macOS one more on top of a probe still queued is reset, which killed the gates with SIGPIPE.
+    bool up = false;
+    for (int i = 0; i < 200 && !up; ++i) {
+        up = listening(port);
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    if (!listening(port)) return {};
+    }
+    if (!up) return {};
     auto server = add(endpoint.c_str());
     if (!server || !ggml_backend_reg_dev_count(server)) return {};
     ggml_backend_register(server);

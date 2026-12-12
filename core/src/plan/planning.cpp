@@ -339,15 +339,26 @@ SideRates side_rates(double decode_tps, double prompt_tps, double prompt_at) {
 }
 
 // What a weighing that read the prompt says about it, for a decision's reason: the request, each side's
-// prompt rate, and how much longer the challenger takes. Empty where the prompt was not weighed.
+// prompt rate, and how much longer the challenger takes; where both prompts were timed and not weighed, why.
+// Empty otherwise.
 std::string weighed_words(const RequestCosts & c,
                           const RequestMix & mix,
                           const char * in_force,
                           double in_force_prompt,
                           const char * challenger,
                           double challenger_prompt) {
-    if (!c.prompts || !(c.in_force_s > 0.0) || !(c.challenger_s > 0.0)) return std::string();
+    if (!(c.in_force_s > 0.0) || !(c.challenger_s > 0.0)) return std::string();
     char out[480];
+    if (!c.prompts) {
+        // Both prompts timed, and still not weighed: their lengths are unlike each other's or a request's.
+        if (!(in_force_prompt > 0.0) || !(challenger_prompt > 0.0) || !(mix.prompt_per_token() > 0.0))
+            return std::string();
+        std::snprintf(out, sizeof(out),
+                      "; the prompts were timed at lengths unlike each other's or a request's here (%.0f prompt "
+                      "tokens, %s), so the decode decides",
+                      mix.prompt, mix.words().c_str());
+        return out;
+    }
     std::snprintf(out, sizeof(out),
                   "; a request here is %.0f prompt tokens and %.0f decoded (%s), its prompt computed at %.1f tok/s "
                   "%s against %.1f %s (measured on loads here), so a request takes %.2fx as long %s as %s",

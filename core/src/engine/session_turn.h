@@ -168,6 +168,7 @@ struct Session::Impl::Turn {
     double arena_stall0 = 0.0;
     long long prefill_device_nodes = 0;
     double prefill_seconds = 0.0;
+    double prefill_draft_seconds = 0.0; // of it, the draft context's walk (RunSummary::prefill_draft_seconds)
     const float * logits = nullptr;
 
     // ── decode ──
@@ -203,7 +204,8 @@ struct Session::Impl::Turn {
     // one batch, and what that decode cost.
     struct Step {
         int n_draft = 0;
-        double draft_s = 0.0; // this group's drafting + catch-up
+        double draft_s = 0.0;   // this group's drafting + catch-up
+        bool undrafted = false; // a draft-off window's step: nothing drafted, by choice (Impl::draft_paused)
         bool wide = false;
         double overhead = 0.0; // everything since the previous decode returned
         clock_t_::time_point s0, s1;

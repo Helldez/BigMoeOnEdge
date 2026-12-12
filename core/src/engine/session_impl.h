@@ -189,13 +189,25 @@ struct Session::Impl {
     // The knob trial (SessionConfig::trial): the lossless knobs measured on the first decodes once
     // the cache has settled, one knob after the other, each winner kept for the rest of the session
     // and returned (Session::measured_knobs). The stages run in this order; after the knobs,
-    // the decode rate of the device tier's side this load runs (KnobTrialConfig::device_tier), timed
-    // with every knob at its winner so no switch is in its windows.
-    static constexpr int stage_threads = 0, stage_overlap = 1, stage_rate = 2, stage_done = 3;
+    // the decode without a draft on a load that times a draft (stage_draft_off), then the decode rate of
+    // the side of a decision across loads this load runs (KnobTrialConfig::device_tier and the others),
+    // timed with every knob at its winner so no switch is in its windows.
+    static constexpr int stage_threads = 0, stage_overlap = 1, stage_draft_off = 2, stage_rate = 3, stage_done = 4;
     struct Trials {
         std::vector<int> threads; // arms: the incumbent, then the candidates; empty: not measured
         std::vector<int> overlap; // arms as 0/1, the incumbent first; empty: not measured
         bool rate = false;        // the device tier's or the graph width's side is timed
+        // A load that times a draft (KnobTrialConfig::spec_side above 0) also times the decode without it,
+        // in windows of the same answer that skip the draft (stage_draft_off): the draft context still
+        // catches up on every step, so nothing reopens, and the plan after needs no load of its own without
+        // a draft. Its verdict is how fast those windows decoded against the drafting ones around them
+        // (draft_off_ratio, 0 until measured); the steps it ran without drafting are left out of the
+        // drafting side's rate (undrafted_*), and what the draft's own walk of each prompt took out of the
+        // prompt is the prompt's rate without a draft (undrafted_prompt_*).
+        bool draft_off = false;
+        double draft_off_ratio = 0.0;
+        double undrafted_tokens = 0.0, undrafted_seconds = 0.0;
+        double undrafted_prompt_tokens = 0.0, undrafted_prompt_seconds = 0.0, undrafted_prompt_sq = 0.0;
         // A width trial's usage, over this load's turns: requests, tokens decoded, and the prompts longer
         // than the narrow width (tokens prefilled after reuse, and their seconds).
         int width_requests = 0;
@@ -249,6 +261,11 @@ struct Session::Impl {
     bool apply_trial_arm(int arm);
     void set_decode_threads(int n);
     void trial_step(double seconds, int tokens);
+    // Whether the next decode step skips the draft: a window of stage_draft_off timing the decode without it.
+    bool draft_paused() const {
+        return trials.stage == stage_draft_off && trials.cur && !trials.cur->done() && trials.cur->arm() == 1;
+    }
+    void finish_draft_off_stage();
     void cost_step(double compute_seconds, int tokens, double io_seconds, uint64_t read_bytes, uint64_t faults);
     void pause_trial();
     void resume_trial();

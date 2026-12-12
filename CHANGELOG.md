@@ -150,6 +150,25 @@ Semantic Versioning.
   decode's fault cost over the bytes a fault moves on that path, which the storage probe counts beside
   its copy, ahead of the probe's timing and the one-lane stand-in. A `read-rate` line says which. This
   supersedes the unmerged #790, which saw only the lanes' reads.
+- **`--auto` no longer spends a load serving answers without a draft to time it** (#887). A load that
+  timed a draft was followed by one that served every answer without it, only to measure that side:
+  on a rented 32 GB card holding Qwen4-35B whole, the head decoded 341 and 279 tok/s and the next load
+  204 on both prompts, 30-40% slower, though the first load's numbers already showed the head winning.
+  Now the load that times a draft times the decode without one too, in windows of the same answer
+  that skip the draft once the cache has settled, alternated with drafting windows like the thread
+  count's; a skipped step is one token and the draft context still catches up, so nothing reopens. The
+  decode without a draft is kept at the drafting side's rate times what those windows measured, its
+  prompts without the draft's walk of them, and the plan after decides with no load of its own: a
+  model with a head and a draft model settles after two loads instead of three, one with only a head
+  after one instead of two.
+  A record that has every draft timed but not the decode without one times the fastest draft again.
+- **A prompt rate is weighed only against prompts of its own length** (#887). Every decision fixed at
+  load weighs a request's prompt too, and a machine that had served a few requests still priced one at
+  the default mix's long prompt (2857 tokens on that card) with prompt rates its loads had timed on
+  44-token prompts. The head, 306 tok/s against 168 without, came out at 0.96x a request's time and was
+  turned off on every load after. A side's prompt rate now counts only where it was measured within a
+  doubling of the prompt a request brings, as it already had to be of the other side's; otherwise the
+  decode decides. The device tier, the shared-memory cache and the draft follow the same rule.
 
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static

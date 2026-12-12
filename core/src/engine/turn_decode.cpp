@@ -213,6 +213,13 @@ bool Session::Impl::Turn::draft(Step & s) {
     const int room = n_predict - n_gen - 1; // tokens still wanted after `tok` itself
     // dt:req.draft
     if (!spec_on || room <= 0) return true;
+    // A window timing the decode without the draft (stage_draft_off): the step proposes nothing, the plain
+    // single-token path below, as when p_min stops the head; accept() still catches the draft context up,
+    // so the next drafting step starts from where it would have.
+    if (im.draft_paused()) {
+        s.undrafted = true;
+        return true;
+    }
     const auto d0 = clock_t_::now();
     const uint64_t db0 = moe.enabled ? im.source.stats().read_bytes : 0;
     im.draft_buf.clear();
@@ -538,7 +545,13 @@ bool Session::Impl::Turn::decode(const std::function<void(const TokenMetrics &)>
         if (im.trials.stage != im.stage_done) {
             // The decode as the knob changes it: the target's and the draft's passes, not the
             // emission around them, which a person's own client paces.
-            const double step_s = secs(s.s0, s.s1) + s.draft_s;
+            // A step that skipped the draft is timed as a load without one decodes it: the target's pass
+            // alone, not the catch-up that keeps the draft context in step (its draft_s).
+            const double step_s = secs(s.s0, s.s1) + (s.undrafted ? 0.0 : s.draft_s);
+            if (s.undrafted) {
+                im.trials.undrafted_tokens += (double) confirmed.size();
+                im.trials.undrafted_seconds += secs(s.s0, s.s1) + s.draft_s;
+            }
             trial_guarded([&] { im.trial_step(step_s, (int) confirmed.size()); });
         } else {
             im.cost_step(last_compute_s, (int) confirmed.size(), last_io_s, last_read_bytes, last_majflt);

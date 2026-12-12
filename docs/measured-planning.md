@@ -455,7 +455,8 @@ without a device of their own, an unchanged plan.
   a request's time decides, on a card as on shared memory (`request_costs`): on a rented 16 GB card
   with Qwen3.6-35B the cache decoded 52 tok/s against the fitter's 56.8 and computed a 4612-token
   prompt at 1252 tok/s against 1896. The two prompt rates count only where they were measured on
-  prompts alike in length, within a doubling (`prompt_lengths_alike`, `*_prompt_at`): a prompt's rate
+  prompts alike in length, within a doubling, and alike to the prompt a request brings
+  (`prompt_lengths_alike`, `prompt_rate_answers`, `*_prompt_at`): a prompt's rate
   grows with its length, and on another rented 16 GB card a cache timed on a 40-token prompt read 63
   tok/s against the fitter's 571 on 4612 tokens, where it computed those 4612 at 1890. Otherwise the
   decode decides; no load is opened only to time a prompt. On a machine whose devices read the host's memory (`shared_device_cache`),

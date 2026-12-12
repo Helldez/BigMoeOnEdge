@@ -21,6 +21,7 @@ void Session::Impl::Turn::summarize(IMetricsSink * sink) {
     s.n_past = chat_on ? (int) im.kv.size() : n_prompt + n_gen; // total context length now
     s.load_seconds = im.load_seconds;
     s.prefill_seconds = prefill_seconds;
+    s.prefill_draft_seconds = prefill_draft_seconds;
     s.prefill_device_tokens = prefill_device_tokens;
     s.prefill_device_nodes = prefill_device_nodes;
     if (im.prefill) {

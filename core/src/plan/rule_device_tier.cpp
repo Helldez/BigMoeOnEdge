@@ -365,9 +365,10 @@ bool device_tier_priced(Planning & s, const ComputeDevice & dev, uint64_t budget
     const RequestMix mix = request_mix(s, 0);
     // The prompt counts only where both sides' prompt rates were measured on prompts alike in
     // length (prompt_lengths_alike); otherwise the decode decides, and no load is opened to time one.
-    const RequestCosts rc = request_costs(
-        side_rates(cache_at, mk.device_cache_prompt_tps, mk.device_cache_prompt_at),
-        side_rates(fitter_at, mk.no_device_cache_prompt_tps, mk.no_device_cache_prompt_at), mix.prompt_per_token());
+    const RequestCosts rc =
+        request_costs(side_rates(cache_at, mk.device_cache_prompt_tps, mk.device_cache_prompt_at),
+                      side_rates(fitter_at, mk.no_device_cache_prompt_tps, mk.no_device_cache_prompt_at),
+                      mix.prompt_per_token(), mix.prompt);
     const std::string weighed = weighed_words(rc, mix, "from a device cache", mk.device_cache_prompt_tps,
                                               "with the fitter's placement", mk.no_device_cache_prompt_tps);
     const bool fitter_wins =

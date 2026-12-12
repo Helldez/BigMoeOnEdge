@@ -406,9 +406,19 @@ bool Session::Impl::Turn::prefill() {
         // or the first draft is made from a hidden state that never saw the prompt. It is a second
         // context on the host's backends, so the weights go home for its walk, slots kept, and the
         // next wide chunk takes them out again.
-        if (driver_on && im.prefill) im.place_prefill(false, /*hold_slots*/ true);
-        if (driver_on && !common_speculative_process(im.draft_driver.get(), to_common_batch(pf)))
-            return fail(RunError::Failed, "MTP draft context failed to process the prefill batch");
+        if (driver_on) {
+            const auto d0 = clock_t_::now();
+            if (im.prefill) im.place_prefill(false, /*hold_slots*/ true);
+            if (!common_speculative_process(im.draft_driver.get(), to_common_batch(pf)))
+                return fail(RunError::Failed, "MTP draft context failed to process the prefill batch");
+            // Timed only where a load times the decode without a draft (Trials::draft_off): queued on a device
+            // like the target's chunks, it is waited for here so its time is its own, a wait no other load
+            // pays.
+            if (im.trials.draft_off && im.ctx_dft) {
+                llama_synchronize(im.ctx_dft.get());
+                prefill_draft_seconds += clock::seconds_since(d0);
+            }
+        }
     }
     im.place_prefill(false); // decode reads the host bindings
     prefill_device_nodes = im.hook->device_nodes() - device_nodes0;
