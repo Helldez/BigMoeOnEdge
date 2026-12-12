@@ -93,6 +93,9 @@ Semantic Versioning.
 - **The disk read rate in the metrics panel is in GB/s**, like everywhere else in the UI.
 
 ### Fixed
+- **Back no longer puts the Android app away from the Wizard, Models or Settings** (#880). It returns
+  to the conversation, and leaves the app only from there. One Back too many after typing a setting
+  sent the app to the home screen, which looked like it had closed.
 - **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
   session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
   "café" or a dash sent by a script (Python escapes them by default) arrived garbled. It reads them

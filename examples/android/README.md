@@ -226,6 +226,8 @@ With nothing loaded and no plan measured, it shows the decisions the settings ca
 applied plan. A model is unloaded after ten
 idle minutes to give the phone its memory back; the next message reloads it.
 
+The system's Back returns from any tab to the conversation, and leaves the app only from there.
+
 The status line above the navigation bar, on every screen, shows only while there is something to
 know or act on: the engine unreachable, connecting, measuring, loading, failed or without a model,
 in words and never a figure, and the running downloads ("Downloading 42%", or "2 downloads 42%"),
