@@ -315,9 +315,11 @@ here with no app change, and the same setting means the same thing on the deskto
 card per group, in the table's order, with the group's one line of help; every card starts folded
 and lists, in the table's order, the rows the table marks for a form (`form`; a server that does not
 send it offers its basic rows), the same rows the web UI and the iOS app show. Below the groups,
-**Advanced settings** folds every other parameter about the answer (the experimental and debug rows,
-marked as such) into the same group cards; only a path, given at launch, stays off the page. The rows
-about how the phone runs the model are in the Wizard.
+**Advanced settings** folds every other parameter (the experimental and debug rows, marked as such) into
+the same group cards; only a path, given at launch, stays off the page. The rows about how the phone
+runs the model are there too, and in the Wizard step by step. **Set by you**, first, lists every value
+of yours in one card. A draft model or MTP head is chosen from the ones found, or picked with the system's file
+picker and copied into the app's storage.
 
 Each row says what the setting does, what a higher and a lower value do (On and Off for a switch),
 and whether the value is yours. A switch is a switch; everything else is a menu: **Automatic** with

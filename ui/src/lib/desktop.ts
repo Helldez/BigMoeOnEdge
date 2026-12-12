@@ -27,6 +27,7 @@ export interface DesktopInfo {
 export interface DesktopBridge {
   info(): DesktopInfo | Promise<DesktopInfo>;
   pickFolder(): string | null | Promise<string | null>;
+  pickFile(): string | null | Promise<string | null>;
   notify(title: string, body: string): unknown;
   openExternal(url: string): unknown;
   setPrefs(prefs: DesktopPrefs): unknown;
@@ -35,7 +36,11 @@ export interface DesktopBridge {
   applyUpdate(path: string): unknown;
 }
 
-const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate'];
+const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate'];
+
+/** Whether the app has this call: an older one may not. */
+export const desktopHas = (name: keyof DesktopBridge, scope: unknown = globalThis): boolean =>
+  typeof (desktopBridge(scope) as Record<string, unknown> | null)?.[name] === 'function';
 
 /** The bridge when this page runs in the app, null in a browser. `scope` is for tests. */
 export function desktopBridge(scope: unknown = globalThis): DesktopBridge | null {
@@ -64,6 +69,8 @@ export const desktop = {
   info: (scope: unknown = globalThis) => call<DesktopInfo>('info', [], scope),
   /** The chosen folder; null when the person cancelled or there is no app. */
   pickFolder: (scope: unknown = globalThis) => call<string>('pickFolder', [], scope),
+  /** The chosen model file; null when the person cancelled or the app has no such call (desktopHas). */
+  pickFile: (scope: unknown = globalThis) => call<string>('pickFile', [], scope),
   /** True when the app took the notification. */
   notify: async (title: string, body: string, scope: unknown = globalThis) => {
     if (!isDesktop(scope)) return false;

@@ -229,10 +229,16 @@ final class Engine: ObservableObject {
 
     /// What does not travel on the stream: the parameter table, the config and the models.
     private func refreshStatic() async {
-        if let p = try? await api.params() { params = p }
+        await refreshParams()
         if let c = try? await api.config() { config = c }
         await refreshModels()
         await refreshPlan()
+    }
+
+    /// The parameter table. Its rows that name a file list the ones found for the model in use, so it is
+    /// read again when the model or the files on the phone change.
+    private func refreshParams() async {
+        if let p = try? await api.params(), p != params { params = p }
     }
 
     /// The plan held, without measuring; skipped while a measurement runs, which answers instead.
@@ -297,6 +303,7 @@ final class Engine: ObservableObject {
             models = m
             modelsListed = true
         }
+        if !params.isEmpty { await refreshParams() }
         // The app downloads for itself here, so what a stopped transfer kept is its own to report.
         var p: [String: Int64] = [:]
         for e in models.catalog { if let got = downloader.partial(e) { p[e.id] = got } }
@@ -332,7 +339,9 @@ final class Engine: ObservableObject {
                 Task { await refreshPlan() }
             }
         case "config":
+            let before = SettingsForm.loadTarget(params, config: config)
             config = ConfigState(o)
+            if !params.isEmpty, SettingsForm.loadTarget(params, config: config) != before { Task { await refreshParams() } }
         case "token":
             var t = live
             t.apply(token: o)
@@ -457,11 +466,12 @@ final class Engine: ObservableObject {
     /// Copies a file the person picked into the models folder, where the server lists it. The copy
     /// lands under a hidden name first and replaces a same-named model only once it is whole, so an
     /// import that fails (no space, the picked file goes away) leaves the model that was there. A
-    /// file picked from the models folder itself is already in place.
-    func importModel(from url: URL) async throws {
+    /// file picked from the models folder itself is already in place. Answers where it is.
+    @discardableResult
+    func importModel(from url: URL) async throws -> URL {
         let dest = paths.documents.appendingPathComponent(url.lastPathComponent)
         guard url.standardizedFileURL.resolvingSymlinksInPath() != dest.standardizedFileURL.resolvingSymlinksInPath()
-        else { return }
+        else { return dest }
         try await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             let scoped = url.startAccessingSecurityScopedResource()
@@ -482,6 +492,7 @@ final class Engine: ObservableObject {
             }
         }.value
         await refreshModels()
+        return dest
     }
 
     func hfSearch(_ query: String, token: String) async throws -> HFSearch { try await api.hfSearch(query: query, token: token) }

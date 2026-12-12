@@ -10,6 +10,8 @@ export interface ParamChoice {
   label: string;
   /** A plan's finding against it, in the server's words: short, and the sentence. */
   verdict?: { badge: string; why: string };
+  /** Entries of one physical card (one per backend that drives it) share this: of them, one is ticked. */
+  card?: string;
 }
 
 export interface ParamSwitch {
@@ -59,6 +61,14 @@ export interface ParamSpec {
   accepts_auto?: boolean;
   /** Another value than the listed `choices` may be typed. */
   custom?: boolean;
+  /** The value is a file that goes with the model: `choices` are the ones found, and another is picked
+   * with the system's file dialog. */
+  file?: boolean;
+  /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
+   * `empty_value` (named `empty_label`) with none ticked. */
+  multiple?: boolean;
+  empty_value?: string;
+  empty_label?: string;
   /** What having no value of the person's is called ("Automatic", "Default"): a form offers it first,
    * and taking it removes theirs. Absent on a row no form edits. */
   automatic_label?: string;

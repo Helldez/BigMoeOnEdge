@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -31,7 +33,9 @@ import io.bigmoeonedge.app.engine.automaticNow
 import io.bigmoeonedge.app.engine.choiceOf
 import io.bigmoeonedge.app.engine.paramValueFromText
 import io.bigmoeonedge.app.engine.paramValueText
+import io.bigmoeonedge.app.engine.tickedIn
 import io.bigmoeonedge.app.engine.valueText
+import io.bigmoeonedge.app.engine.withTick
 import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.delay
 
@@ -39,7 +43,8 @@ import kotlinx.coroutines.delay
  * One setting, drawn the same way on Settings and the Wizard (the web UI's ParamField): its name,
  * whether the person set it, what it does, what more and less of it do, and one control. A switch
  * for on and off; a menu for the rest, Automatic first, then the values that fit this machine, then
- * one to type; a field for free text. A switch or a menu saves at once, a typed value as
+ * one to type (or a file to pick); ticks for devices that may work together; a field for free text. A switch, a tick or a
+ * menu saves at once, a typed value as
  * [TypedField] says. A row a link is [landing] on scrolls into view and is outlined. [why] adds the
  * plan's one-line reason for its value.
  */
@@ -90,7 +95,7 @@ internal fun ParamRow(
         if (why && !mine && decision != null && decision.brief.isNotEmpty()) {
             Text("${Words.t("param.why")} ${decision.brief}", fontSize = 13.sp, color = quiet)
         }
-        choiceOf(spec, value)?.let { spec.choiceVerdicts[it.first] }?.second?.takeIf { it.isNotEmpty() }?.let {
+        if (!spec.multiple) choiceOf(spec, value)?.let { spec.choiceVerdicts[it.first] }?.second?.takeIf { it.isNotEmpty() }?.let {
             Text(it, fontSize = 13.sp, color = warnColor())
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -99,7 +104,7 @@ internal fun ParamRow(
             if (spec.lossy) Chip(Words.t("param.lossy"), warnColor())
             if (spec.key in cfg.reloadKeys) Chip(Words.t("param.reload"), warnColor())
             Spacer(Modifier.weight(1f))
-            if (!readOnly && mine) {
+            if (!readOnly && mine && !spec.multiple) { // ticks have Automatic among them
                 TextButton(shape = Corner, onClick = onReset, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Text(Words.t("param.backTo", "label" to automatic.lowercase()), fontSize = 13.sp)
                 }
@@ -127,23 +132,31 @@ private fun ValueControl(
     onSet: (Any?) -> Unit,
     onReset: () -> Unit,
 ) {
-    if (spec.choices.isEmpty()) {
+    if (spec.choices.isEmpty() && !spec.file) {
         TypedField(spec, value, takeFocus = false, onSet = onSet, onDone = {})
         return
     }
-    var typing by remember(spec.key) { mutableStateOf(false) }
     val now = if (mine) "" else automaticNow(spec, value, decision)
+    val automaticText = if (now.isEmpty()) automatic else Words.t("param.automatic.now", "label" to automatic, "value" to now)
+    if (spec.multiple) {
+        Ticks(spec, value, mine, automaticText, onSet, onReset)
+        return
+    }
+    var failure by remember(spec.key) { mutableStateOf("") }
+    val import = if (spec.file) rememberGgufImport(onFailed = { failure = it }) { onSet(it.path) } else null
+    var typing by remember(spec.key) { mutableStateOf(false) }
     val chosen = if (mine) choiceOf(spec, value) else null
     // Each entry: what it says, and what taking it does.
     val entries = buildList<Pair<String, () -> Unit>> {
-        add((if (now.isEmpty()) automatic else Words.t("param.automatic.now", "label" to automatic, "value" to now)) to { typing = false; onReset() })
+        add(automaticText to { typing = false; onReset() })
         spec.choices.forEach { (v, label) ->
             val badge = spec.choiceVerdicts[v]?.first.orEmpty()
             add((if (badge.isEmpty()) label else "$label ($badge)") to { typing = false; onSet(paramValueFromText(spec, v)) })
         }
         // A value of the person's that is not on the list stays in it while it is theirs.
         if (mine && chosen == null) add(valueText(spec, value) to { typing = false })
-        if (spec.custom) add(Words.t("param.custom") to { typing = true })
+        if (import != null) add(Words.t("param.file") to { failure = ""; import.pick() })
+        else if (spec.custom) add(Words.t("param.custom") to { typing = true })
     }
     val at = when {
         typing -> entries.lastIndex
@@ -153,6 +166,40 @@ private fun ValueControl(
     }
     LabeledDropdown("", entries.map { it.first }, at) { i -> entries[i].second() }
     if (typing) TypedField(spec, value, takeFocus = true, onSet = onSet, onDone = { typing = false })
+    if (import != null) ImportProgress(import)
+    if (failure.isNotEmpty()) Text(failure, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+}
+
+/**
+ * Devices that may work together. Automatic ticked leaves them to the plan and shows what it holds;
+ * cleared, they are the person's, starting from what was in force.
+ */
+@Composable
+private fun Ticks(spec: ParamSpec, value: Any?, mine: Boolean, automaticText: String, onSet: (Any?) -> Unit, onReset: () -> Unit) {
+    val ticked = tickedIn(spec, value)
+    Column {
+        TickRow(automaticText, !mine, true) { on -> if (on) onReset() else onSet(ticked.joinToString(",").ifEmpty { spec.emptyValue }) }
+        spec.choices.forEach { (v, label) ->
+            val verdict = spec.choiceVerdicts[v]
+            val badge = verdict?.first.orEmpty()
+            TickRow(if (badge.isEmpty()) label else "$label ($badge)", v in ticked, mine) { on -> onSet(withTick(spec, ticked, v, on)) }
+            verdict?.second?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 13.sp, color = warnColor()) }
+        }
+        if (mine && ticked.isEmpty()) Hint(spec.emptyLabel)
+    }
+}
+
+/** One of several choices that may hold together: the box and its words are one target. */
+@Composable
+private fun TickRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.6f))
+    }
 }
 
 /**

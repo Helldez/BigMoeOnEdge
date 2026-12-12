@@ -81,6 +81,15 @@ enum class DeviceChoices {
     One,      // one device by its backend's own name, the processor included, or none
 };
 
+// Which file that goes with the model a row names, where it names one. The table cannot list them:
+// they are whatever the front-end finds beside the model in use, so params_json() is handed them
+// (ParamMachine::files) and offers the ones of the row's kind.
+enum class CompanionKind {
+    None,
+    Drafter,   // a draft model trained for it
+    DraftHead, // its prediction head, in a file of its own
+};
+
 // A compute device as a settings form names it: what the backend calls it and what it says it is.
 // Built by its constructor, positionally, never as a partial aggregate: the fields after `is_cpu` are
 // optional facts, and a brace list that leaves them out is what -Wmissing-field-initializers refuses.
@@ -119,6 +128,8 @@ struct ParamChoice {
 
     std::string value; // as typed on the command line and stored by a front-end
     std::string label; // as shown in a form
+    // Entries of one physical card (one per backend that drives it) share this: of them, one is ticked.
+    std::string card;
     // The plan's finding against the device (ParamDevice::verdict), shown beside the choice.
     std::string verdict, verdict_why;
 };
@@ -190,6 +201,8 @@ struct ParamDesc {
     // Its choices are the machine's devices (params_json with a device list). Such a row also offers
     // "Automatic", which is no value at all: the person's value removed, so the plan decides.
     DeviceChoices device_choices = DeviceChoices::None;
+    // The row names a file of this kind: a form lists the ones found and opens a file picker for another.
+    CompanionKind companion = CompanionKind::None;
     // Its help on a form that lists the machine's devices, where `help` names the flag's values.
     std::string device_help;
     // What no device means on a Backends or One row, in a form's words ("" is its value).
@@ -272,20 +285,27 @@ std::string name_params(const std::string & message, ParamNames how);
 // The table as a JSON array, one object per parameter, with `default` read from `defaults` — so a
 // front-end that resolves its own defaults (the CLI turns the cache on with streaming) can say so.
 std::string params_json(const RunConfig & defaults);
+// A file found to go with the model in use.
+struct ParamFile {
+    CompanionKind kind = CompanionKind::None;
+    std::string path;
+};
+
 // What a form needs to know of the machine to offer values that fit it: its devices, its processor's
-// threads and its memory (0: unknown, nothing is dropped).
+// threads and its memory (0: unknown, nothing is dropped), and the files that go with its model.
 struct ParamMachine {
     std::vector<ParamDevice> devices;
+    std::vector<ParamFile> files;
     int threads = 0;
     uint64_t memory_bytes = 0;
 };
 
 // The same, for the machine a form runs on. Every row a person sets from a menu carries `choices`,
 // the values to offer with their words, and `custom` where another value may be typed. A row with
-// device_choices offers the machine's devices: each one, by each backend that drives it, and, where
-// several may hold together, their combinations, so one menu covers them all. Cards described alike
-// are numbered. A form puts Automatic first (`automatic_label`), which removes the person's value.
-// Without a machine it is params_json(defaults).
+// device_choices offers the machine's devices: each one, by each backend that drives it. Where several
+// may hold together the row says `multiple`: a form ticks them and stores their names joined by ',', or
+// `empty_value` with none. Cards described alike are numbered. A form puts Automatic first (`automatic_label`), which
+// removes the person's value. Without a machine it is params_json(defaults).
 std::string params_json(const RunConfig & defaults, const ParamMachine & machine);
 // Every device by the words a form uses for it, keyed by its name: a card as its entry reads
 // ("NVIDIA GeForce RTX 3060 (1) · CUDA"), the CPU by what it declares itself ("Apple M5

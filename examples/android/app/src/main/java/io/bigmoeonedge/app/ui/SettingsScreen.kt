@@ -57,6 +57,7 @@ private const val APP_SECTION = " app"
 private const val SHARE_SECTION = " share"
 private const val LOOK_SECTION = " appearance"
 private const val ADVANCED_SECTION = " advanced"
+private const val YOURS_SECTION = " yours"
 private fun advancedCard(group: String) = " advanced:$group"
 
 /**
@@ -85,6 +86,7 @@ fun SettingsScreen(
     // Open state per card, by group: every card starts folded, so the page opens as a short list of
     // what can be set and a person opens the one they came for.
     var openCards by remember { mutableStateOf(mapOf<String, Boolean>()) }
+    var yoursListed by remember { mutableStateOf(emptyList<String>()) }
     var landedOn by remember { mutableStateOf("") }
     // A link from inside this screen (the context line under "Serve on the network") lands the same way.
     var jump by remember { mutableStateOf("") }
@@ -112,8 +114,8 @@ fun SettingsScreen(
         jump = ""
         if (spec == null) return@LaunchedEffect
         openCards = openCards + when {
-            spec.form || spec.groupReadOnly -> mapOf(spec.group to true)
-            else -> mapOf(ADVANCED_SECTION to true, advancedCard(spec.group) to true)
+            advancedCards(settable).any { c -> spec in c.params } -> mapOf(ADVANCED_SECTION to true, advancedCard(spec.group) to true)
+            else -> mapOf(spec.group to true)
         }
         landedOn = spec.key
     }
@@ -164,13 +166,37 @@ fun SettingsScreen(
                 else -> {
                     val decisions = remember(cfg.plan) { cfg.plan.orEmpty().associateBy { it.knob } }
                     val cards = remember(settable) { settingsCards(settable) }
-                    // Every other row about the answer, behind one fold and cut into the same groups.
+                    // Every other row, behind one fold and cut into the same groups.
                     val advanced = remember(settable) { advancedCards(settable) }
                     val resettable = remember(settable, cfg) { resettableKeys(cfg.userKeys, cfg.launchKeys, settable) }
 
-                    if (resettable.isNotEmpty()) {
-                        TextButton(shape = Corner, onClick = { confirmReset = true }, contentPadding = PaddingValues(horizontal = 0.dp)) {
-                            Text("Reset all my values (${resettable.size})", fontSize = 13.sp)
+                    @Composable
+                    fun rows(specs: List<ParamSpec>, readOnly: Boolean = false, landing: String = "", showLevel: Boolean = false) = specs.forEach { spec ->
+                        key(spec.key) {
+                            ParamRow(
+                                spec, cfg, decisions[spec.key], readOnly = readOnly, landing = spec.key == landing,
+                                onSet = { set(spec.key, it) }, onReset = { reset(listOf(spec.key)) }, showLevel = showLevel,
+                            )
+                        }
+                    }
+
+                    // Every value the person set, in one list. The list is taken as the card opens: a row
+                    // set or reset while it is open stays where it is, so nothing moves under the finger,
+                    // and one just reset can be set again.
+                    val mine = remember(settable, cfg) { yoursIn(settable, cfg.userKeys) }
+                    val yoursOpen = openCards[YOURS_SECTION] == true
+                    val listed = if (yoursOpen) settable.filter { it.key in yoursListed } else mine
+                    if (listed.isNotEmpty()) {
+                        FoldCard(
+                            "${Words.t("settings.yours")}, ${listed.size}", Words.t("settings.yours.help"), yoursOpen,
+                            onToggle = { yoursListed = mine.map { it.key }; openCards = openCards + (YOURS_SECTION to !yoursOpen) },
+                        ) {
+                            rows(listed, showLevel = true)
+                            if (resettable.isNotEmpty()) {
+                                TextButton(shape = Corner, onClick = { confirmReset = true }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                                    Text("${Words.t("settings.reset.all")} (${resettable.size})", fontSize = 13.sp)
+                                }
+                            }
                         }
                     }
                     if (confirmReset) {
@@ -192,15 +218,10 @@ fun SettingsScreen(
                     cards.forEach { c ->
                         val open = openCards[c.group] == true
                         FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (c.group to !open) }, status = yoursNote(c.params, cfg)) {
-                            c.params.forEach { spec ->
-                                ParamRow(
-                                    spec, cfg, decisions[spec.key], readOnly = c.readOnly, landing = spec.key == landedOn,
-                                    onSet = { set(spec.key, it) }, onReset = { reset(listOf(spec.key)) },
-                                )
-                            }
+                            rows(c.params, readOnly = c.readOnly, landing = landedOn)
                         }
                     }
-                    // How this machine runs the model is set on Machine, beside the plan that chooses it.
+                    // The Wizard walks through how this machine runs the model, beside the plan that chooses it.
                     if (settable.any { it.onMachine() }) {
                         BmoeCard(Modifier.clickable(onClick = onOpenMachine), padding = 12.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -213,7 +234,7 @@ fun SettingsScreen(
                     if (advanced.isNotEmpty()) {
                         val advOpen = openCards[ADVANCED_SECTION] == true
                         FoldCard(
-                            "Advanced settings, ${advanced.sumOf { it.params.size }}",
+                            "${Words.t("settings.advanced")}, ${advanced.sumOf { it.params.size }}",
                             Words.t("settings.advanced.help"),
                             advOpen, onToggle = { openCards = openCards + (ADVANCED_SECTION to !advOpen) },
                             status = yoursNote(advanced.flatMap { it.params }, cfg),
@@ -222,12 +243,7 @@ fun SettingsScreen(
                                 val key = advancedCard(c.group)
                                 val open = openCards[key] == true
                                 FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (key to !open) }, status = yoursNote(c.params, cfg)) {
-                                    c.params.forEach { spec ->
-                                        ParamRow(
-                                            spec, cfg, decisions[spec.key], readOnly = false, landing = spec.key == landedOn,
-                                            onSet = { set(spec.key, it) }, onReset = { reset(listOf(spec.key)) }, showLevel = true,
-                                        )
-                                    }
+                                    rows(c.params, landing = landedOn, showLevel = true)
                                 }
                             }
                         }
@@ -257,7 +273,7 @@ fun SettingsScreen(
 
 /** "2 set by you" beside a card's title, nothing where the person set none of its [rows]. */
 private fun yoursNote(rows: List<ParamSpec>, cfg: ConfigState): (@Composable () -> Unit)? {
-    val n = yoursIn(rows, cfg.userKeys)
+    val n = yoursIn(rows, cfg.userKeys).size
     return if (n == 0) null else ({ Text(Words.t("machine.step.yours", "n" to n), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary) })
 }
 

@@ -59,6 +59,16 @@ data class ParamSpec(
     val effects: List<Pair<String, String>> = emptyList(),
     /** A plan's finding against a choice, by its value: short to the sentence. */
     val choiceVerdicts: Map<String, Pair<String, String>> = emptyMap(),
+    /** The value is a file that goes with the model (`file`): [choices] are the ones found, and another
+     *  is picked with the system's file picker. */
+    val file: Boolean = false,
+    /** Several choices may hold at once (`multiple`): a form ticks them and stores their values joined by
+     *  ',', or [emptyValue] (named [emptyLabel]) with none ticked. */
+    val multiple: Boolean = false,
+    val emptyValue: String = "",
+    val emptyLabel: String = "",
+    /** The physical card a choice is an entry of, by its value: of one card's entries, one is ticked. */
+    val choiceCards: Map<String, String> = emptyMap(),
 ) {
     /** The name of [value] when it is a special one ("off" for 0), or null. */
     fun specialLabel(value: Any?): String? {
@@ -77,9 +87,11 @@ data class ParamSpec(
                 }
             }.orEmpty()
             val verdicts = mutableMapOf<String, Pair<String, String>>()
+            val cards = mutableMapOf<String, String>()
             o.optJSONArray("choices")?.let { c ->
                 for (i in 0 until c.length()) {
                     val x = c.getJSONObject(i)
+                    x.optString("card").takeIf { it.isNotEmpty() }?.let { cards[x.optString("value")] = it }
                     x.optJSONObject("verdict")?.let { v ->
                         verdicts[x.optString("value")] = v.optString("badge") to v.optString("why")
                     }
@@ -99,6 +111,7 @@ data class ParamSpec(
             }.orEmpty()
             return ParamSpec(
                 key = o.getString("key"),
+                file = o.optBoolean("file", false),
                 label = o.optString("label", o.getString("key")),
                 type = o.optString("type", "text"),
                 group = o.optString("group", ""),
@@ -127,6 +140,10 @@ data class ParamSpec(
                 automaticLabel = o.optString("automatic_label", ""),
                 effects = effects,
                 choiceVerdicts = verdicts,
+                multiple = o.optBoolean("multiple", false),
+                emptyValue = o.optString("empty_value", ""),
+                emptyLabel = o.optString("empty_label", ""),
+                choiceCards = cards,
             )
         }
 

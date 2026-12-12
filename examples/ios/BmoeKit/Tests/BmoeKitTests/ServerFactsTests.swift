@@ -136,6 +136,23 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(SettingsForm.automaticNow(device, .null, nil), "")
     }
 
+    func testDevicesTickedTogetherReadAndStoreAsTheirNames() throws {
+        let row = ParamSpec(try JSON(parsing: #"""
+        {"key": "devices", "type": "choice", "multiple": true, "empty_value": "cpu", "empty_label": "Processor only",
+         "choices": [{"value": "A0", "label": "Card (1), One", "card": "1"}, {"value": "B0", "label": "Card (1), Two", "card": "1"},
+                     {"value": "A1", "label": "Card (2), One"}], "default": "auto"}
+        """#))
+        XCTAssertEqual(SettingsForm.tickedIn(row, .string("A1,B0")), ["B0", "A1"])
+        XCTAssertEqual(SettingsForm.tickedIn(row, .string("all")), ["A0", "A1"])
+        XCTAssertEqual(SettingsForm.tickedIn(row, .string("cpu")), [])
+        XCTAssertEqual(SettingsForm.withTick(row, ["A1"], row.choices[0], true), "A0,A1")
+        XCTAssertEqual(SettingsForm.withTick(row, ["A0", "A1"], row.choices[1], true), "B0,A1") // one card, one backend
+        XCTAssertEqual(SettingsForm.withTick(row, ["A1"], row.choices[2], false), "cpu")
+        XCTAssertEqual(SettingsForm.valueText(row, .string("A0,A1")), "Card (1), One + Card (2), One")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("cpu"), nil), "Processor only")
+        XCTAssertEqual(SettingsForm.automaticNow(row, .string("auto"), nil), "")
+    }
+
     func testATypedValueIsCheckedAgainstItsTypeAndBounds() throws {
         let row = ParamSpec(try JSON(parsing: #"{"key": "n", "type": "int", "min": 1, "max": 16}"#))
         XCTAssertNil(SettingsForm.problem(row, "8"))

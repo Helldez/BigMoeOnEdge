@@ -21,13 +21,14 @@ answer. Each row is a menu of the machine's own devices by the names they declar
 its own ("Processor only: Apple M5"; "Processor" where it declares nothing more), each card by its
 description and its backend ("NVIDIA GeForce RTX 3060 (1), CUDA"). **Automatic** comes first: no
 value at all, so the plan decides (choosing it removes yours), and it says who runs that phase now.
-A card that two backends drive is listed once per backend. With two or three cards, **Writing the
-answer** also lists their combinations; with more, each card and all of them, and the command line
-takes any set. Cards of one model are numbered, "(1)", "(2)". Where the plan found a device unusable
-or giving wrong results, its words go beside that choice. **Device backends**, **Draft device** and
-**Check the device's answers** are menus too, over the same devices. The server builds the lists from
-the devices it found (`GET /api/params`, [server-api.md](server-api.md#get-apiparams)); the CLI takes
-the same values as flags.
+A card that two backends drive is listed once per backend. With two or more cards, **Writing the
+answer** is a list to tick, since they can work together: clear Automatic, then tick the cards, or
+none for the processor alone. Of one card's backends, one is ticked at a time. Cards of one model
+are numbered, "(1)", "(2)". Where the plan found a device unusable or giving wrong results, its
+words go beside that choice. **Device backends** is a list to tick too; **Draft device** and **Check
+the device's answers** are menus over the same devices. The server builds the lists from the devices
+it found (`GET /api/params`, [server-api.md](server-api.md#get-apiparams)); the CLI takes the same
+values as flags.
 
 | Setting | Flag and values | What it does |
 |---|---|---|

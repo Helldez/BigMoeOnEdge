@@ -140,10 +140,18 @@ void set_zoom(webview::webview & w, double scale) {
     if (WebKitWebView * v = webview_of(w)) webkit_web_view_set_zoom_level(v, scale);
 }
 
-std::string pick_folder(webview::webview & w) {
+std::string pick_path(webview::webview & w, Pick what) {
+    const bool folder = what == Pick::Folder;
     GtkWidget * dlg =
-        gtk_file_chooser_dialog_new("Choose a folder", window_of(w), GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Cancel",
-                                    GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, nullptr);
+        gtk_file_chooser_dialog_new(folder ? "Choose a folder" : "Choose a model file", window_of(w),
+                                    folder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN,
+                                    "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, nullptr);
+    if (!folder) {
+        GtkFileFilter * gguf = gtk_file_filter_new();
+        gtk_file_filter_set_name(gguf, "GGUF");
+        gtk_file_filter_add_pattern(gguf, "*.gguf");
+        gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), gguf);
+    }
     std::string out;
     if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         gchar * path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));

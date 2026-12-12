@@ -4,8 +4,8 @@ import SwiftUI
 /// One setting, drawn the same way on Settings and the Wizard (the web UI's ParamField): its name,
 /// whether the person set it, what it does, what more and less of it do, and one control. A switch
 /// for on and off; a menu for the rest, Automatic first, then the values that fit this machine, then
-/// one to type; a field for free text. A switch or a menu saves at once, a typed value as
-/// `TypedField` says.
+/// one to type (or a file to pick); ticks for devices that may work together; a field for free text. A switch, a tick or a
+/// menu saves at once, a typed value as `TypedField` says.
 struct ParamRow: View {
     @EnvironmentObject private var engine: Engine
     let spec: ParamSpec
@@ -26,6 +26,9 @@ struct ParamRow: View {
     @State private var more = false
     /// "Custom" was taken: the field to type in is open.
     @State private var typing = false
+    /// A file row: the system's picker is open, or the picked file is being copied.
+    @State private var picking = false
+    @State private var copying = false
 
     private var value: JSON { engine.config?[spec.key] ?? .null }
     private var userSet: Bool { engine.config?.userKeys.contains(spec.key) == true }
@@ -52,7 +55,7 @@ struct ParamRow: View {
                 line(Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: ", ")), colour: Palette.err)
             }
             if showWhy, !userSet, let brief = decision?.brief, !brief.isEmpty { line(Text("\(Words.t("param.why")) \(brief)")) }
-            if let why = SettingsForm.choiceOf(spec, value)?.verdictWhy, !why.isEmpty { line(Text(why), colour: Palette.warn) }
+            if !spec.multiple, let why = SettingsForm.choiceOf(spec, value)?.verdictWhy, !why.isEmpty { line(Text(why), colour: Palette.warn) }
             marks
             if !spec.details.isEmpty {
                 if more { line(Text(spec.details)) }
@@ -84,7 +87,7 @@ struct ParamRow: View {
 
     /// One entry of the menu: no value of the person's, a value, or the field to type one in.
     private enum Entry: Hashable {
-        case automatic, value(String), custom
+        case automatic, value(String), custom, file
     }
 
     private var automaticText: String {
@@ -96,8 +99,10 @@ struct ParamRow: View {
     /// for free text.
     @ViewBuilder
     private var control: some View {
-        if spec.choices.isEmpty {
+        if spec.choices.isEmpty, !spec.file {
             TypedField(spec: spec, value: value, takeFocus: false, onSet: set, onDone: {})
+        } else if spec.multiple {
+            ticks
         } else {
             let chosen = userSet ? SettingsForm.choiceOf(spec, value) : nil
             let current: Entry = typing ? .custom : !userSet ? .automatic : .value(chosen?.value ?? value.display)
@@ -108,13 +113,55 @@ struct ParamRow: View {
                 }
                 // A value of the person's that is not on the list stays in it while it is theirs.
                 if userSet, chosen == nil { Text(SettingsForm.valueText(spec, value)).tag(Entry.value(value.display)) }
-                if spec.custom { Text(Words.t("param.custom")).tag(Entry.custom) }
+                if spec.file {
+                    Text(Words.t("param.file")).tag(Entry.file)
+                } else if spec.custom {
+                    Text(Words.t("param.custom")).tag(Entry.custom)
+                }
             }
             .pickerStyle(.menu)
             .labelsHidden()
             .tint(Palette.accent)
+            .disabled(copying)
+            .ggufImporter(isPresented: $picking, onPick: copy)
+            if copying { ProgressView(Words.t("param.file.copying")).font(.ui(13)) }
             if typing { TypedField(spec: spec, value: value, takeFocus: true, onSet: set, onDone: { typing = false }) }
         }
+    }
+
+    /// Devices that may work together. Automatic ticked leaves them to the plan and shows what it holds;
+    /// cleared, they are the person's, starting from what was in force.
+    private var ticks: some View {
+        let ticked = SettingsForm.tickedIn(spec, value)
+        return VStack(alignment: .leading, spacing: 2) {
+            tick(automaticText, on: !userSet) {
+                if userSet { reset() } else { set(.string(ticked.isEmpty ? spec.emptyValue : ticked.joined(separator: ","))) }
+            }
+            ForEach(spec.choices, id: \.value) { c in
+                let on = ticked.contains(c.value)
+                tick(c.verdict.isEmpty ? c.label : "\(c.label) (\(c.verdict))", on: on) {
+                    set(.string(SettingsForm.withTick(spec, ticked, c, !on)))
+                }
+                .disabled(!userSet)
+                .opacity(userSet ? 1 : 0.6)
+                if !c.verdictWhy.isEmpty { line(Text(c.verdictWhy), colour: Palette.warn) }
+            }
+            if userSet, ticked.isEmpty { line(Text(spec.emptyLabel)) }
+        }
+    }
+
+    private func tick(_ label: String, on: Bool, _ flip: @escaping () -> Void) -> some View {
+        Button(action: flip) {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Palette.accent : Palette.muted)
+                Text(label).font(.ui(15)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func take(_ e: Entry) {
@@ -123,6 +170,16 @@ struct ParamRow: View {
         case .automatic: if userSet { reset() }
         case let .value(v): set(spec.value(fromText: v) ?? .string(v))
         case .custom: break
+        case .file: picking = true
+        }
+    }
+
+    /// The picked file, copied where the engine can open it, is the value.
+    private func copy(_ url: URL) {
+        copying = true
+        Task {
+            do { set(.string(try await engine.importModel(from: url).path)) } catch { onError(error.localizedDescription) }
+            copying = false
         }
     }
 
@@ -134,7 +191,7 @@ struct ParamRow: View {
             if spec.lossy { Badge(text: Words.t("param.lossy"), color: Palette.warn) }
             if needsReload { Badge(text: Words.t("param.reload"), color: Palette.warn) }
             Spacer(minLength: 0)
-            if userSet, !readOnly {
+            if userSet, !readOnly, !spec.multiple { // ticks have Automatic among them
                 Button(Words.t("param.backTo", ["label": automatic.lowercased()])) { reset() }
                     .font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
             }

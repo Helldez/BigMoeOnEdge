@@ -251,9 +251,12 @@ void speculation_rows(std::vector<ParamDesc> & t) {
     }
     {
         ParamDesc d = row("mtp-head", "MTP head file", G::Speculation, L::Advanced,
-                          "A separate GGUF with the model's MTP head, for a model file without one. Empty uses the "
-                          "head inside the model.");
+                          "The model's MTP head, where it comes in a file of its own. Empty uses the head inside the "
+                          "model.");
+        d.details = "Automatic uses the head inside the model, or the one file beside it that holds its head. "
+                    "A file is read where drafts come from the model's head, or where a plan finds that faster.";
         d.type = ParamType::Text;
+        d.companion = CompanionKind::DraftHead;
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.mtp_head; });
         t.push_back(d);
@@ -270,9 +273,12 @@ void speculation_rows(std::vector<ParamDesc> & t) {
     }
     {
         ParamDesc d = row("drafter-file", "Draft model file", G::Speculation, L::Advanced,
-                          "A GGUF draft model trained for this model, such as a DFlash or DSpark drafter. Its header "
-                          "names the kind.");
+                          "A small model trained to guess this model's next tokens, such as a DFlash or DSpark "
+                          "drafter.");
+        d.details = "Automatic uses the one draft model beside this model that was trained for it; with several, "
+                    "choose one. It is read where drafts come from a draft model, or where a plan finds that faster.";
         d.type = ParamType::Text;
+        d.companion = CompanionKind::Drafter;
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.spec.drafter_file; });
         t.push_back(d);

@@ -1,6 +1,5 @@
 import BmoeKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Models (docs/screens.md): what is on this device, how to get a model onto it, and which one is
 /// loaded. In that order of need: the search of Hugging Face first (the list below is what this
@@ -103,10 +102,7 @@ struct ModelsView: View {
         .onChange(of: engine.discoveries) { _ in Task { await advisor.discover(engine: engine) } }
         .onAppear { nav.setupShowing = setup }
         .onChange(of: setup) { nav.setupShowing = $0 }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data, .data]) { result in
-            guard case let .success(url) = result else { return }
-            run("import") { try await engine.importModel(from: url) }
-        }
+        .ggufImporter(isPresented: $importing) { url in run("import") { try await engine.importModel(from: url) } }
         .confirmationDialog("Delete this model?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                             titleVisibility: .visible, presenting: confirmDelete)
         { d in

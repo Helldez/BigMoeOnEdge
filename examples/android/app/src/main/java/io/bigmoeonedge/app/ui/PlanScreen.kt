@@ -34,7 +34,7 @@ import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.PlanFigures
 import io.bigmoeonedge.app.engine.appliedChanges
 import io.bigmoeonedge.app.engine.diagnosticText
-import io.bigmoeonedge.app.engine.loadTargetChosen
+import io.bigmoeonedge.app.engine.loadTarget
 import io.bigmoeonedge.app.engine.planFigures
 import io.bigmoeonedge.app.engine.rateText
 import io.bigmoeonedge.app.engine.PlanDecision
@@ -129,7 +129,7 @@ fun PlanScreen(
     var applying by remember { mutableStateOf(false) }
     val planner = engine.info?.plannerAvailable ?: true
     // A plan is for the model a load opens: chosen on Models, which the table marks as a read-only group.
-    val chosen = engine.info?.model != null || loadTargetChosen(engine.params, cfg)
+    val chosen = engine.info?.model != null || loadTarget(engine.params, cfg).isNotEmpty()
     val canMeasure = planner && chosen && !busy && engine.serverUp
     val modelName = planModelName(plan, engine.params, cfg, engine.info?.model?.path)
     // One banner for whatever went wrong: the request, or a plan the server could not make.

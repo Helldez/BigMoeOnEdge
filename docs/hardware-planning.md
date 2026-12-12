@@ -1648,8 +1648,8 @@ is asked on the plan as it will serve, after every other rule, and only where:
 - the model has a draft (`draft_options`): its own head, inside the file or in a file of its own the
   front-end paired with it (`ModelProfile::mtp_head_file`: an `--mtp-head` typed with `--auto` and without
   `--mtp`, `plan.facts.head-file`), and a draft model the front-end paired with it
-  (`ModelProfile::drafter`). The server pairs the draft model of the model's folder from the headers
-  (`drafter_for`); with the CLI, a `--drafter-file` typed with `--auto` and without `--drafter` is the
+  (`ModelProfile::drafter`). The server pairs either file of the model's folder from the headers
+  (`companion_for`); with the CLI, a `--drafter-file` typed with `--auto` and without `--drafter` is the
   pairing (`plan.facts.drafter`). A head's file is placed by the plan made again with it armed
   (`place_draft_file`). The engine never looks for a file;
 - the side keeps a verify's reads in memory (`verify_reads_held`): the model held whole, or a device

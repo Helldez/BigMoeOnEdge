@@ -93,9 +93,14 @@ public:
     // folder (model_files.h: projector_for); "" when none does. What a load uses when {mmproj} is
     // not set by hand, and what the listing shows as the model's `projector`.
     std::string projector_for(const std::string & path);
-    // The draft model paired with the model at `path`, from the headers of its folder
-    // (model_files.h: drafter_for); "" when none is.
-    std::string drafter_for(const std::string & path);
+    // The file of `kind` paired with the model at `path`, from the headers of its folder (model_files.h:
+    // companion_for); "" when none is.
+    std::string companion_for(CompanionKind kind, const std::string & path);
+    // Whether `file` fits the model at `path` (model_files.h: companion_fits); false for one that is gone.
+    bool fits(CompanionKind kind, const std::string & path, const std::string & file);
+    // Every file that fits the model at `path` (model_files.h: companion_fits): its folder's first, then
+    // those of the folders models are listed from. What a form offers.
+    std::vector<ParamFile> companions_of(const std::string & path);
 
     // Add (or replace, by id) an entry the server built, and keep it. "" when kept; otherwise
     // why it was not.
@@ -189,6 +194,11 @@ private:
         ModelFacts facts;
     };
     std::map<std::string, FactsCacheEntry> facts_cache_;
+    // A file's header facts, read once per state of the file on disk.
+    GgufHeaderFacts header(const std::string & path);
+    // The other gguf files of the folder of the model at `path`, with their headers.
+    std::vector<CompanionFile> beside(const std::string & path);
+    std::map<std::string, std::pair<FileStamp, GgufHeaderFacts>> headers_;
 };
 
 } // namespace bmoe::server

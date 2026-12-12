@@ -430,11 +430,16 @@ template) and that the rows of the machine's devices list them (below). Each ele
 ```
 
 Optional fields: `details`, `short`, `switches` (`[{flag, value, deprecated?}]`), `choices`
-(`[{value, label}]`), `custom`, `effects`, `automatic_label`, `min` and `max`, `unit`, `typical`,
-`special`, `lossy`, `accepts_auto`.
+(`[{value, label, card?, verdict?}]`), `custom`, `file`, `multiple`, `empty_value`,
+`empty_label`, `effects`, `automatic_label`, `min` and `max`, `unit`, `typical`, `special`, `lossy`,
+`accepts_auto`.
 `choices` is what a form's menu offers, on numbers too: the values that fit this machine (its bounds,
 its threads, its memory), each `value` as the text a person would type. `custom: true` says another
-value may be typed. `automatic_label` ("Automatic" on the machine's rows, "Default" on the
+value may be typed. `file: true` says the row names a file made for the model in use (a draft model, an
+MTP head): its `choices` are the ones found in the model's folder and the folders models are listed
+from, as paths with the file's name for a label, absent with none found; a form offers to pick another
+with the system's file dialog. They are the model's own, so read the table again when the `model` value
+or the files change. `automatic_label` ("Automatic" on the machine's rows, "Default" on the
 answer's) is the menu's first entry and no value: it is selected while the key is not in `user_keys`,
 and choosing it sends `{"reset": [key]}`. `effects` says what raising the value does and what lowering
 it does (On and Off for a switch), a short sentence each.
@@ -479,11 +484,14 @@ backend, the backend's own registry name, the processor's brand string as ggml r
 backends drive is one choice per backend, and cards a person would read alike are numbered in
 registration order ("(1)", "(2)"). Where the plan in force found a device `refused` or `unusable`
 (`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the plan's own words, for a
-form to show beside it. `devices` offers `cpu` ("Processor only") and each card beside the processor;
-with up to three cards every combination of them too, as their names joined by `,`, and with more
-each one and all of them. `prefill-device` offers `cpu`, "Same as writing the answer" (no prompt
+form to show beside it. With one card, `devices` offers `cpu` ("Processor only") and the card
+beside the processor; with two or more it is `"multiple": true`, with `"empty_value": "cpu"` and
+`"empty_label": "Processor only"`: its choices are the cards, a form ticks them, and the value is
+their names joined by `,`, or `empty_value` with none. Entries that are one card on two backends carry
+the same `card`, and ticking one clears the other. `device-list` is `multiple` over every device a
+backend registered, from two up, with `empty_value` `""` ("Every device it finds"). `prefill-device` offers `cpu`, "Same as writing the answer" (no prompt
 device: where cards hold layers they read the prompt, otherwise the processor does), and each card.
-The other three start with a choice `""` that says what none means ("Every device it finds", "Spread
+`draft-device` and `trial-device-answer` start with a choice `""` that says what none means ("Spread
 over the model's devices", "No check"). A form adds to Automatic what it comes to now: the decision's
 `now_text` where the plan gives one (below), else the words of the value in force.
 
@@ -578,14 +586,19 @@ model is never paired, however alone it is in the folder; the folder's only proj
 model only when one of the two headers has no name to check. Or name it with the `mmproj`
 parameter.
 
-**Draft models.** Where no draft is set, the server pairs the model with the draft model of its folder,
-by the facts llama.cpp's speculative driver checks the pair by, read from both headers: a file that
-names layers of another model it reads (`<arch>.target_layers`), with the model's vocabulary (the same
-token count and the same hash of every token's text), the model's hidden width, and only layers the
-model has. Exactly one such file is paired; none or several is no choice. No name decides: a drafter's
-`general.name` is whatever its conversion wrote. The plan then times it beside the model's own head and
-no draft, and arms it only where it decodes faster
-([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)). Any model llama.cpp's projector library knows, in any quantization of either
+**Draft models and head files.** A file drafts for a model by the facts llama.cpp's speculative driver
+checks the pair by, read from both headers: the model's vocabulary (the same token count and the same
+hash of every token's text) and its hidden width, and then, for a draft model, layers of another model it
+reads (`<arch>.target_layers`), all of them layers this model has; for an MTP head in a file of its own,
+the model's architecture and nothing but prediction blocks. No name decides: a drafter's `general.name` is
+whatever its conversion wrote. A run that drafts with one, and a plan being made with no source of
+drafts named, uses the file the person named where it fits the model, else the one such file in the
+model's folder; none or several is no choice, and a model that carries its head gets no head file. A
+file named for a source the run does not draft with is kept in the settings and not used. The plan times
+what it was given against no draft, and arms it only where it decodes faster
+([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
+
+**Image limits.** Any model llama.cpp's projector library knows, in any quantization of either
 file: nothing here names a family. An image travels inline, as a data URL on every protocol; a URL
 to fetch is refused with `400`, since a server on a network must not be made to fetch what a client
 names. Only a user message carries images, at most 8 of them and each at most 16 MiB decoded

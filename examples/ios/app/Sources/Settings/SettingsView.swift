@@ -4,10 +4,11 @@ import SwiftUI
 /// Settings (docs/screens.md): the engine tunables a form offers, rendered from the parameter
 /// table, and the few settings that are the app's own. One card per group of the table, in its order,
 /// listing the rows the table puts on a form; every card starts closed and says how many of its rows
-/// the person set. Below them, a card that opens Machine, where the rows about how this machine runs
-/// the model live (`group_place: machine`), and Advanced settings: every other answer row a client
-/// may set, folded and cut into the same groups. A link (`Navigator.openSetting`) opens its row's
-/// card and lands on it. Each row appears once, whoever set it.
+/// the person set. Above them, Set by you: every value of the person's in one list. Below them, a card
+/// that opens the Wizard, which walks through the rows about how this machine runs the model
+/// (`group_place: machine`), and Advanced settings: every other row a client may set, those among them,
+/// folded and cut into the same groups. A link (`Navigator.openSetting`) opens its row's card and lands
+/// on it.
 struct SettingsView: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var nav: Navigator
@@ -17,6 +18,10 @@ struct SettingsView: View {
     @State private var appOpen = false
     @State private var shareOpen = false
     @State private var advancedOpen = false
+    @State private var yoursOpen = false
+    /// What Set by you lists, taken as it opens: a row set or reset while it is open stays where it is,
+    /// so nothing moves under the finger, and one just reset can be set again.
+    @State private var yoursListed: [String] = []
     @State private var focusKey: String?
     @State private var failure: String?
     @State private var confirmReset = false
@@ -36,7 +41,7 @@ struct SettingsView: View {
                 if !engine.params.isEmpty {
                     Text(Words.t("settings.engine.lead")).font(.ui(13)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    tools
+                    yoursSection
                     ForEach(SettingsForm.cards(engine.params)) { c in card(c) }
                     if engine.params.contains(where: \.onMachine) { machineCard }
                     let advanced = SettingsForm.advancedCards(engine.params)
@@ -98,18 +103,33 @@ struct SettingsView: View {
         }
     }
 
-    /// Reset all my values, when there is one.
+    /// Every value the person set, wherever its row is, and the way to take them all back.
     @ViewBuilder
-    private var tools: some View {
-        if !resettable.isEmpty {
-            Button("\(Words.t("settings.reset.all")) (\(resettable.count))") { confirmReset = true }.buttonStyle(.appSecondary)
+    private var yoursSection: some View {
+        let mine = SettingsForm.yours(engine.params, userKeys: engine.config?.userKeys ?? [])
+        let listed = yoursOpen ? engine.params.filter { yoursListed.contains($0.key) } : mine
+        if !listed.isEmpty {
+            VStack(alignment: .leading, spacing: Grid.s) {
+                CardHeader(title: "\(Words.t("settings.yours")), \(listed.count)", detail: Words.t("settings.yours.help"),
+                           open: Binding(get: { yoursOpen }, set: {
+                               yoursListed = mine.map(\.key)
+                               yoursOpen = $0
+                           }))
+                if yoursOpen {
+                    rows(listed, readOnly: false, showLevel: true, place: "yours-")
+                    if !resettable.isEmpty {
+                        Button("\(Words.t("settings.reset.all")) (\(resettable.count))") { confirmReset = true }.buttonStyle(.appSecondary)
+                    }
+                }
+            }
+            .card(padding: 12)
         }
     }
 
     // MARK: a card
 
-    /// The way to Machine, where the rows about how this machine runs the model live, beside the plan
-    /// that chooses them.
+    /// The way to the Wizard, which walks through how this machine runs the model beside the plan that
+    /// chooses it.
     private var machineCard: some View {
         Button { nav.open(.plan) } label: {
             VStack(alignment: .leading, spacing: Grid.s) {
@@ -128,8 +148,7 @@ struct SettingsView: View {
         .card(padding: 12)
     }
 
-    /// Everything else about the answer a client may set, behind one fold and cut into the same
-    /// groups: the experimental and debug rows among them.
+    /// Everything else a client may set, behind one fold and cut into the same groups.
     private func advancedSection(_ cards: [SettingsForm.Card]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
             CardHeader(title: "\(Words.t("settings.advanced")), \(cards.reduce(0) { $0 + $1.rows.count })",
@@ -152,7 +171,7 @@ struct SettingsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
                     Text(c.label).font(.display(18)).foregroundStyle(Palette.accentInk)
                     Spacer()
-                    let yours = SettingsForm.yours(c.rows, userKeys: engine.config?.userKeys ?? [])
+                    let yours = SettingsForm.yours(c.rows, userKeys: engine.config?.userKeys ?? []).count
                     if yours > 0 {
                         Text(Words.t("machine.step.yours", ["n": yours])).font(.ui(12)).foregroundStyle(Palette.accentInk)
                     }
@@ -169,15 +188,17 @@ struct SettingsView: View {
         .card(padding: 12)
     }
 
-    private func rows(_ specs: [ParamSpec], readOnly: Bool, showLevel: Bool = false) -> some View {
+    /// `place`: which list of the page this is, where a row is on it twice. A link lands on the row in
+    /// its own card.
+    private func rows(_ specs: [ParamSpec], readOnly: Bool, showLevel: Bool = false, place: String = "") -> some View {
         let decisions = Dictionary((engine.config?.plan ?? []).map { ($0.knob, $0) }, uniquingKeysWith: { _, last in last })
         let reload = Set(engine.config?.reloadKeys ?? [])
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(specs.enumerated()), id: \.element.key) { i, spec in
                 if i > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
                 ParamRow(spec: spec, readOnly: readOnly, showLevel: showLevel, decision: decisions[spec.key],
-                         needsReload: reload.contains(spec.key), landing: focusKey == spec.key, onError: { failure = $0 })
-                    .id("param-\(spec.key)")
+                         needsReload: reload.contains(spec.key), landing: place.isEmpty && focusKey == spec.key, onError: { failure = $0 })
+                    .id("param-\(place)\(spec.key)")
             }
         }
     }

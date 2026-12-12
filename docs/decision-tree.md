@@ -284,7 +284,9 @@ flowchart TD
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
     srv_load_projector["<b>srv.load.projector</b><br/>A vision model plans with its projector"]
-    srv_load_drafter["<b>srv.load.drafter</b><br/>A model plans with the draft model of its folder"]
+    srv_load_draft_file["<b>srv.load.draft-file</b><br/>A draft file is used only by the source that reads it"]
+    srv_load_draft_file_kept["<b>srv.load.draft-file-kept</b><br/>The file named, else the one beside the model"]
+    srv_load_moot_trial["<b>srv.load.moot-trial</b><br/>A measurement the person's settings rule out is given up"]
     srv_load_plan_ok["<b>srv.load.plan-ok</b><br/>The plan replaces the plan layer"]
     srv_load_other_side["<b>srv.load.other-side</b><br/>A plan that names a side gets its other side"]
     srv_plan_other_same["<b>srv.plan.other-same</b><br/>The re-plan chose the same side: no fallback"]
@@ -323,7 +325,9 @@ flowchart TD
     srv_cancel_job["<b>srv.cancel.job</b><br/>Cancellation reaches work that has no session yet"]
     srv_layers -->|"API requests"| srv_api_think
     srv_load_auto -->|"planning"| srv_load_projector
-    srv_load_auto -->|"planning"| srv_load_drafter
+    srv_load_auto -->|"planning, and again as the load opens"| srv_load_draft_file
+    srv_load_draft_file -->|"a draft file is used"| srv_load_draft_file_kept
+    srv_load_auto -->|"the load opens, or the settings are checked"| srv_load_moot_trial
     srv_load_auto -->|"planned"| srv_load_plan_ok
     srv_load_plan_ok -->|"ok"| srv_load_other_side
     srv_load_other_side -->|"names a side"| srv_plan_other_same
@@ -436,15 +440,34 @@ flowchart TD
 - condition: `if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);`
 - The projector is the companion `.gguf` in the same folder.
 
-#### `srv.load.drafter` — A model plans with the draft model of its folder
+#### `srv.load.draft-file` — A draft file is used only by the source that reads it
 - parent: `srv.load.auto`
-- when: planning
-- code: `server/app_load.cpp` · `measure_plan`
-- condition: `if (!cfg.spec.enabled() && cfg.spec.drafter_file.empty()) cfg.spec.drafter_file = lib.drafter_for(cfg.model_path);`
-- Where no draft is named, the folder's one draft model with the model's vocabulary (token count and
-  hash), hidden width and target layers within its blocks (`drafter_for`) is paired; none or several
-  is no choice, and no name decides. The plan weighs it (`plan.facts.drafter`, `plan.spec`)
-  and names it in the run only where it arms it.
+- when: planning, and again as the load opens
+- code: `server/app_load.cpp` · `pair_draft`
+- condition: `if (!drafts && !open) return "";`
+- A run that drafts with a draft model or with the model's head gets its file, and so does a plan
+  being made with no source named: it weighs each (`plan.facts.drafter`, `plan.facts.head-file`,
+  `plan.spec`) and the run keeps one only where the plan arms it. Any other run gets none.
+
+#### `srv.load.draft-file-kept` — The file named, else the one beside the model
+- parent: `srv.load.draft-file`
+- when: a draft file is used
+- code: `server/app_load.cpp` · `pair_draft`
+- condition: `return found.empty() && drafts ? named : found;`
+- The file the person named is used where it fits the model (`companion_fits`): the same vocabulary
+  (token count and hash) and hidden width, target layers within the model's blocks for a draft model,
+  the same architecture for a head. Otherwise the one file of the model's folder that fits is
+  (`companion_for`); none or several is no choice, and no name decides. A named file that does not fit
+  is kept only where the run was told to draft with it, so the load says what is wrong.
+
+#### `srv.load.moot-trial` — A measurement the person's settings rule out is given up
+- parent: `srv.load.auto`
+- when: the load opens, or the settings are checked
+- code: `server/app_load.cpp` · `drop_moot_trial`
+- condition: `if (validate(cfg).ok) return;`
+- The plan times one side a load (`trial-*`). A setting the person changes after it can contradict that
+  side, such as another source of drafts: the configuration is then judged without the plan's
+  measurement, and opens so where that makes it valid. A measurement the person set is kept.
 
 #### `srv.load.plan-ok` — The plan replaces the plan layer
 - parent: `srv.load.auto`

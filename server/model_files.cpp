@@ -102,7 +102,10 @@ std::vector<std::string> file_names_in(const std::filesystem::path & where) {
     return names;
 }
 
-FileStamp stamp_of(const std::filesystem::path & p) {
+} // namespace
+
+FileStamp file_stamp(const std::string & path) {
+    const std::filesystem::path p = std::filesystem::u8path(path);
     std::error_code ec;
     FileStamp s;
     s.name = p.filename().u8string();
@@ -113,8 +116,6 @@ FileStamp stamp_of(const std::filesystem::path & p) {
     return s;
 }
 
-} // namespace
-
 std::vector<FileStamp> model_set_stamp(const std::string & path) {
     namespace fs = std::filesystem;
     const fs::path p = fs::u8path(path);
@@ -123,11 +124,11 @@ std::vector<FileStamp> model_set_stamp(const std::string & path) {
         if (m.first != name) continue;
         std::vector<FileStamp> out;
         for (const std::string & f : m.files)
-            out.push_back(stamp_of(p.parent_path() / fs::u8path(f)));
+            out.push_back(file_stamp((p.parent_path() / fs::u8path(f)).u8string()));
         return out;
     }
     // Not the first file of a model the folder makes (a lone shard, a missing file): itself alone.
-    return {stamp_of(p)};
+    return {file_stamp(path)};
 }
 
 std::vector<ModelFiles> scan_model_files(const std::string & dir) {
@@ -224,16 +225,30 @@ std::string projector_for(const GgufHeaderFacts & model, const std::vector<Compa
     return unnamed_side.size() == 1 && projectors.size() == 1 ? unnamed_side.front()->path : "";
 }
 
-std::string drafter_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
-    if (model.n_vocab <= 0 || model.n_embd <= 0 || model.n_block <= 0) return "";
+bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const GgufHeaderFacts & file) {
+    if (model.n_vocab <= 0 || model.n_embd <= 0 || model.n_block <= 0) return false;
+    if (!file.ok || file_role(file) != FileRole::Draft) return false;
+    if (file.n_vocab != model.n_vocab || file.vocab_hash != model.vocab_hash || file.n_embd != model.n_embd)
+        return false;
+    switch (kind) {
+    case CompanionKind::Drafter:
+        return file.reads_target && file.target_layer_max >= 0 && file.target_layer_max < model.n_block;
+    case CompanionKind::DraftHead:
+        return !file.reads_target && file.arch == model.arch;
+    case CompanionKind::None:
+        break;
+    }
+    return false;
+}
+
+std::string
+companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
+    // A model that carries its own head needs no file for it.
+    if (kind == CompanionKind::DraftHead && model.n_nextn > 0) return "";
     const CompanionFile * pick = nullptr;
     for (const CompanionFile & f : folder) {
-        const GgufHeaderFacts & d = f.header;
-        if (!d.ok || !d.reads_target || file_role(d) != FileRole::Draft) continue;
-        if (d.n_vocab != model.n_vocab || d.vocab_hash != model.vocab_hash) continue;
-        if (d.n_embd != model.n_embd) continue;
-        if (d.target_layer_max < 0 || d.target_layer_max >= model.n_block) continue;
-        if (pick) return ""; // two draft models fit: the person's choice
+        if (!companion_fits(kind, model, f.header)) continue;
+        if (pick) return ""; // two that fit: the person's choice
         pick = &f;
     }
     return pick ? pick->path : "";
