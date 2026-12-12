@@ -630,7 +630,18 @@ decision weighs a prompt, its prompt rate: `device_cache_tps`, `no_device_cache_
 `spec_tps`, `no_spec_tps`, `drafter_tps` and their `*_prompt_tps`. The device tier's and the draft's
 prompt rates keep the prompt length they were measured at beside them (`*_prompt_at`, the
 token-weighted mean of that load's prompts), written with the rate. Until 0.51.1 the device tier's and the width's decode rates
-were written as `0.000` when unmeasured, which reads the same. `prefill=` is what came of
+were written as `0.000` when unmeasured, which reads the same. The decode's own flash is written with
+its cost, once measured: `decode_read_mibs` and `decode_io_lanes` (the lanes' rate over the timed
+steps, and their count) and `decode_fault_s` (the seconds a step spent per major fault, fitted on the
+CSV's own `majflt`), with these lines:
+
+```
+bmoe: decode cost: flash read at <f> MiB/s on <n> lane(s), <f> MiB over the same steps
+bmoe: decode cost: <f> us per major fault, fitted over <n> steps
+bmoe: decode cost: a fault's cost unmeasured, this platform counts no major faults
+```
+
+`prefill=` is what came of
 each prefill device a load armed for this model, one word per device ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)). The two rates are the device
 tier's sides, each timed by a load that serves it (`--trial-device-cache`), with these lines:
 

@@ -193,6 +193,10 @@ struct ModelProfile {
     // its first shard, which can be metadata alone - a few MiB that the drive answers from its
     // own cache at a rate no read of the weights will see.
     std::string expert_file;
+    // Where in `expert_file` its routed experts lie: each expert tensor's byte offset and size there.
+    // What a probe of the path a cache miss takes reads from, so it reads expert bytes and not the
+    // header or a dense table the drive may hold in its own cache.
+    std::vector<std::pair<uint64_t, uint64_t>> expert_file_spans;
 
     // Every expert tensor of the MoE layer that has the most of them, in bytes. It is the unit a
     // device prefill reserves in: the layer being computed and the one being loaded behind it each

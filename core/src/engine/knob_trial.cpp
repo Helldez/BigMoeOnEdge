@@ -270,4 +270,21 @@ void RateProbe::close_window() {
     if ((int) spt_.size() >= windows_wanted()) phase_ = Phase::Done;
 }
 
+void FaultCost::add(uint64_t faults, double seconds) {
+    if (!(seconds >= 0.0)) return;
+    const double x = (double) faults;
+    ++n_;
+    sx_ += x;
+    sy_ += seconds;
+    sxx_ += x * x;
+    sxy_ += x * seconds;
+}
+
+double FaultCost::seconds_per_fault() const {
+    const double var = (double) n_ * sxx_ - sx_ * sx_;
+    if (n_ < 2 || !(var > 0.0)) return 0.0;
+    const double slope = ((double) n_ * sxy_ - sx_ * sy_) / var;
+    return slope > 0.0 ? slope : 0.0;
+}
+
 } // namespace bmoe

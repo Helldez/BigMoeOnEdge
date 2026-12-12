@@ -93,6 +93,9 @@ void vm_drop_file_pages(void * /*p*/, size_t /*sz*/) {
     // File-backed views cannot be decommitted (MEM_DECOMMIT is only valid for VirtualAlloc'd pages),
     // and the host build never mmaps the model for streaming — so there is nothing to drop.
 }
+bool vm_drops_file_pages() {
+    return false;
+}
 
 void vm_drop_anon_pages(void * /*p*/, size_t /*sz*/) {
     // MEM_DECOMMIT would turn the owner's next write into an access violation, and MEM_RESET is only
@@ -264,6 +267,9 @@ void vm_drop_file_pages(void * p, size_t sz) {
     // next access refaults them from the file. The tensor was rebound onto its anon copy, so nothing
     // touches this range again — the drop just reclaims the double residency, it does not lose data.
     if (sz) madvise(p, sz, MADV_DONTNEED);
+}
+bool vm_drops_file_pages() {
+    return true;
 }
 
 void vm_drop_anon_pages(void * p, size_t sz) {

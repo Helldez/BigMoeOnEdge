@@ -119,6 +119,25 @@ Semantic Versioning.
   experts the model streams, and the plan says why. A model held whole on such a device is checked
   against the same figure before a load is asked to try it. A backend that reports nothing is held to
   the host's figures, as before. Reported by @MichelePiperno.
+- **A device that refuses the in-place cache fill is priced as the copy it does.** On a 12 GB phone
+  with a Snapdragon NPU, `--auto` put a model larger than memory on the NPU with a device expert cache
+  and priced it at about 22 tok/s; it decoded at 5.5-8.4. The plan priced each cache miss as a read
+  from the file straight into the cache on several lanes, which the NPU's backend does not allow: the
+  cache copies each miss out of the model's mapping, one page fault at a time. The hardware probe now
+  asks each device's backend whether the host can write its buffers in place (`fills_in_place`), the
+  storage probe times a copy out of the mapping whose pages were handed back (`mapped_copy_mibs`, at
+  most 64 expert slices or one second), and where the device cannot be filled in place the plan
+  prices a miss at that rate (the one-lane rate where the system could not time it, and it says so)
+  and its words say the misses are copied (#876).
+
+  Flash is now also priced at the rate a decode here read it. The windows that time the decode's cost
+  also sum the bytes the read lanes delivered and the time they took (`decode_read_mibs`,
+  `decode_io_lanes`), and fit what a major fault cost a step (`decode_fault_s`, where the platform
+  counts faults: the copies above, which no lane makes). The next plan on the same lane count scales the
+  storage curve down to the decode's rate, never up (`rate_scale`), and prices a copied miss at the
+  decode's fault cost over the bytes a fault moves on that path, which the storage probe counts beside
+  its copy, ahead of the probe's timing and the one-lane stand-in. A `read-rate` line says which. This
+  supersedes the unmerged #790, which saw only the lanes' reads.
 
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static

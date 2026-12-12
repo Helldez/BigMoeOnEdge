@@ -473,7 +473,7 @@ bool probe_facts(PlanStages & st, const RunConfig & cfg, const AutoPlanOptions &
     // dt:plan.facts.storage
     if (opt.probe_io)
         probe_storage(r.hw, r.model.expert_file.empty() ? path : r.model.expert_file.c_str(),
-                      r.model.expert_slice_bytes);
+                      r.model.expert_slice_bytes, r.model.expert_file_spans);
     detail::log_memory_snapshot("auto-storage");
     // What the run must at least hold: the dense set and the cache FLOOR the engine will enforce,
     // which is the larger of one token cycle and the generic guard - not one token cycle alone.

@@ -228,6 +228,11 @@ struct Session::Impl {
         // The decode's own cost (MeasuredKnobs::decode_compute_s), timed on every load once the trial
         // is done: its windows run with every knob at its winner, and it switches nothing.
         std::unique_ptr<RateProbe> cost_probe;
+        // The flash of the cost probe's timed steps: the seconds the lanes read and the bytes, and what a
+        // major fault cost a step (the reads no lane makes).
+        double cost_io_s = 0.0;
+        uint64_t cost_read_bytes = 0;
+        FaultCost cost_faults;
         MeasuredKnobs result;
         uint64_t lookups_seen = 0, hits_seen = 0; // the cache's counters at the last step
     } trials;
@@ -244,7 +249,7 @@ struct Session::Impl {
     bool apply_trial_arm(int arm);
     void set_decode_threads(int n);
     void trial_step(double seconds, int tokens);
-    void cost_step(double compute_seconds, int tokens);
+    void cost_step(double compute_seconds, int tokens, double io_seconds, uint64_t read_bytes, uint64_t faults);
     void pause_trial();
     void resume_trial();
     void snapshot_trial_counters();

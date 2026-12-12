@@ -16,6 +16,22 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Android, Snapdragon NPU: the plan says about 22 tok/s, the answer comes at 5-8 (#876)
+
+- **Seen on** 0.53.0 to 0.55.1, a 12 GB phone with a Snapdragon NPU, a model larger than the memory
+  available (Ling-3.0-tiny Q8_0, MiniCPM5-15B-A2.5B Q4_K_M) with `--auto`.
+- **How to recognise it.** The plan puts every layer on `HTP0` with a device expert cache and prices it
+  at about 22 tok/s; the log says `device expert cache: in-place fill refused (4 lanes asked), misses
+  copied`. Decode runs at 5.5-8.4 tok/s (1.9 on MiniCPM5), the prompt at 4-7 tok/s, and the metrics CSV
+  shows `io_ms` at 0 with hundreds of major faults per token.
+- **Cause.** Confirmed in the log, the CSV and the code: the plan priced each miss as a read from the
+  file straight into the cache's slot on several lanes, which the NPU's backend does not allow, so the
+  cache copies each miss out of the model's mapping one page fault at a time (about 270 us each).
+- **Fixed in** the next release, for the price: the plan knows which devices refuse the in-place fill and
+  prices their misses as the copy they are, so it no longer promises 22 and may stream on the cores
+  instead. Making the NPU itself faster on these misses is #877, not done yet.
+- **Workaround.** In Settings, Writing the answer: untick Automatic and every device (Processor only).
+
 ### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
 
 **Seen on** 0.50.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a 10 GB model

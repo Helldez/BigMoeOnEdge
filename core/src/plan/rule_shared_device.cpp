@@ -476,7 +476,9 @@ Plan shared_device_cache(Plan p,
     // expert's slice is what the line below quotes for those reads.
     const uint32_t slice = (uint32_t) m.expert_slice_bytes;
     const uint32_t lanes = slice ? hw.storage.best_lanes(slice) : 0;
-    const double flash_mibs = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
+    // what a miss is priced at: read into its slot on the fill's lanes, or copied out of the mapping
+    const MissRead miss = dev ? miss_read(hw, *dev, slice, 0) : MissRead{};
+    const bool copied = miss.copied();
     const DeviceStepCost cost = dev ? device_step_cost(hw, m, *dev, MissPath::Flash) : DeviceStepCost{};
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
     const double stream_s = p.allocation.seconds_per_token;
@@ -492,14 +494,15 @@ Plan shared_device_cache(Plan p,
     const double win = any_measured ? 1.0 + (double) pol.min_backend_win : 1.0;
     const double cache_at = mk.device_cache_tps > 0.0 ? mk.device_cache_tps : 1.0 / cache_s;
     const double stream_at = mk.no_device_cache_tps > 0.0 ? mk.no_device_cache_tps : 1.0 / stream_s;
-    char sides[512];
+    char sides[768];
     std::snprintf(sides, sizeof(sides),
-                  "%.2f tok/s with every layer on %s from a %s cache filled in place (%s; %.0f%% of a token's "
-                  "routed bytes served, %s; misses read at %.0f MiB/s on %u lanes) against %.2f streamed on the "
-                  "cores (%s)",
+                  "%.2f tok/s with every layer on %s from a %s cache %s (%s; %.0f%% of a token's "
+                  "routed bytes served, %s; misses %s%s) against %.2f streamed on the cores (%s)",
                   cache_at, dev->name.c_str(), size_brief(cache_bytes).c_str(),
+                  copied ? "whose misses are copied out of the model's mapping" : "filled in place",
                   mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", 100.0 * hit,
-                  expert_share_source(m), flash_mibs, lanes, stream_at,
+                  expert_share_source(m), miss.words().c_str(),
+                  copied ? ", since its backend does not let the host write its buffers in place" : "", stream_at,
                   mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "the stream's own price");
     const std::string margin = any_measured ? "the " + pct_text(pol.min_backend_win) + " margin" : "the other price";
     // A request is its decoded tokens and its prompt, and the two sides do not rank the same on both: on
@@ -600,34 +603,36 @@ Plan shared_device_cache(Plan p,
     d.source = sized_by_caller ? Source::Operator : mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
               " cache in this memory filled from the file.";
-    d.reason =
-        (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) + weighed +
-        (sized_by_caller ? std::string() : ", past " + margin) +
-        "; the streaming plan's expert cache becomes the device's (the same memory)" +
-        (own > 0
-             ? ", with " + mib_text(own) + " of " + dev->name + "'s own memory beside it, which the host does not count"
-             : std::string()) +
-        (held_to_bound
-             ? ", held to the " + mib_text(cache_bytes) + " " + dev->name + "'s backend says it can take beside the " +
-                   mib_text(beside) + " every layer holds there, less the fitter's margin"
-             : std::string()) +
-        ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " + u64s(m.n_expert_used) +
-        " experts per token read ahead; where the device cannot open the model the session reopens as "
-        "the stream" +
-        (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
-        (!c.moe.device_cache_lend && !lend_fits
-             ? "; a prompt does not borrow the cache's memory: the cache and the small batches' buffers (" +
-                   mib_text(cache_bytes + small_bytes) + ") are not one buffer " + dev->name + " allocates (" +
-                   (dev->buffer_max_bytes ? mib_text(dev->buffer_max_bytes) + " at most"
-                                          : std::string("its size unread")) +
-                   "), so the cache is held beside the compute buffer and the passes keep their width"
-             : std::string()) +
-        (lent_width > 0 ? "; a prompt borrows the cache's memory for passes " + u64s(lent_width) +
-                              " tokens wide, re-reading the experts it misses once per pass"
+    d.reason = (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) +
+               weighed + (sized_by_caller ? std::string() : ", past " + margin) +
+               "; the streaming plan's expert cache becomes the device's (the same memory)" +
+               (own > 0 ? ", with " + mib_text(own) + " of " + dev->name +
+                              "'s own memory beside it, which the host does not count"
                         : std::string()) +
-        (confirmed ? "; its answers for this model matched the cores' on this machine"
-                   : "; the load compares its answers for this model with the cores' before it serves, and "
-                     "reopens as the stream where they differ");
+               (held_to_bound ? ", held to the " + mib_text(cache_bytes) + " " + dev->name +
+                                    "'s backend says it can take beside the " + mib_text(beside) +
+                                    " every layer holds there, less the fitter's margin"
+                              : std::string()) +
+               (copied ? std::string(", its misses copied out of the model's mapping (") + dev->name +
+                             " does not let the host write its buffers in place)"
+                       : ", its misses read into the slots on " + u64s(lanes) + " lanes") +
+               " and the next layer's " + u64s(m.n_expert_used) +
+               " experts per token read ahead; where the device cannot open the model the session reopens as "
+               "the stream" +
+               (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
+               (!c.moe.device_cache_lend && !lend_fits
+                    ? "; a prompt does not borrow the cache's memory: the cache and the small batches' buffers (" +
+                          mib_text(cache_bytes + small_bytes) + ") are not one buffer " + dev->name + " allocates (" +
+                          (dev->buffer_max_bytes ? mib_text(dev->buffer_max_bytes) + " at most"
+                                                 : std::string("its size unread")) +
+                          "), so the cache is held beside the compute buffer and the passes keep their width"
+                    : std::string()) +
+               (lent_width > 0 ? "; a prompt borrows the cache's memory for passes " + u64s(lent_width) +
+                                     " tokens wide, re-reading the experts it misses once per pass"
+                               : std::string()) +
+               (confirmed ? "; its answers for this model matched the cores' on this machine"
+                          : "; the load compares its answers for this model with the cores' before it serves, and "
+                            "reopens as the stream where they differ");
     q.decisions.push_back(d);
     return q;
 }
