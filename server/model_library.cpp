@@ -216,47 +216,74 @@ ModelLibrary::ModelFacts ModelLibrary::probe(const std::string & path) {
     ModelFacts facts;
     facts.arch = m.arch;
     facts.streamable = m.ok && m.is_moe;
-    const GgufHeaderFacts header = probe_gguf_header(path.c_str());
-    facts.role = file_role_name(file_role(header));
-    facts.name = header.name;
+    const GgufHeaderFacts head = header(path);
+    facts.role = file_role_name(file_role(head));
+    facts.name = head.name;
     std::lock_guard<std::mutex> lk(m_);
     facts_cache_[path] = {stamp, facts};
     return facts;
 }
 
-std::string ModelLibrary::projector_for(const std::string & path) {
-    const GgufHeaderFacts model = probe_gguf_header(path.c_str());
-    if (!model.ok || file_role(model) != FileRole::Model) return "";
-    std::error_code ec;
-    const fs::path folder = fs::u8path(path).parent_path();
-    std::vector<CompanionFile> files;
-    for (const fs::directory_entry & e : fs::directory_iterator(folder, ec)) {
-        if (ec) break;
-        if (!e.is_regular_file(ec) || e.path().extension() != ".gguf") continue;
-        const std::string p = e.path().u8string();
-        if (p == path) continue;
-        // Headers only (no tensor bytes), of files that are not this model: cheap, and the shards
-        // of a split model are not projectors and fall out at the role check.
-        files.push_back({p, probe_gguf_header(p.c_str())});
+GgufHeaderFacts ModelLibrary::header(const std::string & path) {
+    const FileStamp stamp = file_stamp(path);
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        auto it = headers_.find(path);
+        if (it != headers_.end() && it->second.first == stamp) return it->second.second;
     }
-    return bmoe::server::projector_for(model, files);
+    const GgufHeaderFacts h = probe_gguf_header(path.c_str());
+    std::lock_guard<std::mutex> lk(m_);
+    headers_[path] = {stamp, h};
+    return h;
 }
 
-std::string ModelLibrary::drafter_for(const std::string & path) {
-    const GgufHeaderFacts model = probe_gguf_header(path.c_str());
-    if (!model.ok || file_role(model) != FileRole::Model) return "";
-    std::error_code ec;
-    const fs::path folder = fs::u8path(path).parent_path();
+// Headers only (no tensor bytes), of files that are not this model; the shards of a split model fall
+// out at the role check.
+std::vector<CompanionFile> ModelLibrary::beside(const std::string & path) {
     std::vector<CompanionFile> files;
-    for (const fs::directory_entry & e : fs::directory_iterator(folder, ec)) {
-        if (ec) break;
-        if (!e.is_regular_file(ec) || e.path().extension() != ".gguf") continue;
+    std::error_code ec;
+    for (const fs::directory_entry & e : fs::directory_iterator(fs::u8path(path).parent_path(), ec)) {
+        if (!e.is_regular_file(ec) || !is_gguf_name(e.path().filename().u8string())) continue;
         const std::string p = e.path().u8string();
-        if (p == path) continue;
-        // Headers only, as above.
-        files.push_back({p, probe_gguf_header(p.c_str())});
+        if (p != path) files.push_back({p, header(p)});
     }
-    return bmoe::server::drafter_for(model, files);
+    return files;
+}
+
+std::string ModelLibrary::projector_for(const std::string & path) {
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return "";
+    return bmoe::server::projector_for(model, beside(path));
+}
+
+std::string ModelLibrary::companion_for(CompanionKind kind, const std::string & path) {
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return "";
+    return bmoe::server::companion_for(kind, model, beside(path));
+}
+
+bool ModelLibrary::fits(CompanionKind kind, const std::string & path, const std::string & file) {
+    return companion_fits(kind, header(path), header(file));
+}
+
+std::vector<ParamFile> ModelLibrary::companions_of(const std::string & path) {
+    std::vector<ParamFile> out;
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return out;
+    std::set<std::string> seen;
+    const auto add = [&](const std::string & file, const GgufHeaderFacts & h) {
+        if (!seen.insert(fs::u8path(file).lexically_normal().generic_u8string()).second) return;
+        for (const CompanionKind kind : {CompanionKind::Drafter, CompanionKind::DraftHead})
+            if (companion_fits(kind, model, h)) out.push_back({kind, file});
+    };
+    for (const CompanionFile & f : beside(path))
+        add(f.path, f.header);
+    for (const std::string & root : model_roots())
+        for (const ModelFiles & m : scan_model_files(root)) {
+            const std::string file = (fs::u8path(root) / fs::u8path(m.folder) / fs::u8path(m.first)).u8string();
+            add(file, header(file));
+        }
+    return out;
 }
 
 const CatalogEntry * ModelLibrary::find(const std::string & id) const {

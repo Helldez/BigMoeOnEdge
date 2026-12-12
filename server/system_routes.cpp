@@ -55,6 +55,7 @@ void register_system_routes(httplib::Server & svr, App & app) {
         // it found against a device, in its own words (its `devices`).
         ParamMachine machine;
         machine.devices = machine_devices();
+        machine.files = app.lib.companions_of(app.store.config().model_path);
         const json host = platform::host_info();
         machine.threads = host.value("cpu_threads", 0);
         machine.memory_bytes = host.value("ram_total_mib", (uint64_t) 0) << 20;

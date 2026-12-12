@@ -37,7 +37,7 @@ fun machineGroups(decisions: List<PlanDecision>, params: List<ParamSpec>, userKe
             part = first.groupPart,
             rows = rows.filter(::everyday),
             more = rows.filterNot(::everyday),
-            yours = rows.count { it.key in userKeys },
+            yours = yoursIn(rows, userKeys).size,
         )
     }
 }

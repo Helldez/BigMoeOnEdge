@@ -7,7 +7,9 @@ import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.automaticNow
 import io.bigmoeonedge.app.engine.choiceOf
+import io.bigmoeonedge.app.engine.tickedIn
 import io.bigmoeonedge.app.engine.valueText
+import io.bigmoeonedge.app.engine.withTick
 import io.bigmoeonedge.app.engine.paramValueFromText
 import io.bigmoeonedge.app.engine.paramValueText
 import org.json.JSONArray
@@ -91,6 +93,27 @@ class ParamsAndConversationsTest {
         assertEquals("The NPU", automaticNow(device, "NPU0", null))
         assertEquals("cpu only", automaticNow(device, "auto", planned))
         assertEquals("", automaticNow(device, "auto", null))
+    }
+
+    @Test
+    fun devicesTickedTogetherReadAndStoreAsTheirNames() {
+        val row = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"devices","label":"Writing the answer","type":"choice","group":"devices",
+                    "multiple":true,"empty_value":"cpu","empty_label":"Processor only",
+                    "choices":[{"value":"A0","label":"Card (1), One","card":"1"},{"value":"B0","label":"Card (1), Two","card":"1"},
+                               {"value":"A1","label":"Card (2), One"}],"automatic_label":"Automatic","default":"auto"}""",
+            ),
+        )
+        assertEquals(listOf("B0", "A1"), tickedIn(row, "A1,B0"))
+        assertEquals(listOf("A0", "A1"), tickedIn(row, "all"))
+        assertEquals(emptyList<String>(), tickedIn(row, "cpu"))
+        assertEquals("A0,A1", withTick(row, listOf("A1"), "A0", true))
+        assertEquals("B0,A1", withTick(row, listOf("A0", "A1"), "B0", true)) // one card, one backend
+        assertEquals("cpu", withTick(row, listOf("A1"), "A1", false))
+        assertEquals("Card (1), One + Card (2), One", valueText(row, "A0,A1"))
+        assertEquals("Processor only", automaticNow(row, "cpu", null))
+        assertEquals("", automaticNow(row, "auto", null))
     }
 
     @Test

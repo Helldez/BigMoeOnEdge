@@ -1,6 +1,7 @@
 // App-wide server state, fed by one `GET /api/events` stream held open for the whole app.
 import { api, openEvents, errorText } from '../lib/api';
 import { auth } from '../lib/auth';
+import { loadTarget } from '../lib/schema';
 import type { SseEvent } from '../lib/sse';
 import { isConfig, isDoneSummary, isDownloadEvent, isInfo, isPlanProgress, isTokenEvent } from '../lib/guards';
 import { ema, mibPerSec, pushSample, tokPerSec, wallShare } from '../lib/metrics';
@@ -209,7 +210,9 @@ class ServerStore {
   }
 
   setConfig(c: Config): void {
+    const before = loadTarget(this.params ?? [], this.config?.values ?? {});
     this.config = c;
+    if (this.params && loadTarget(this.params, c.values) !== before) this.loadParams();
   }
 
   private connect(): void {
@@ -248,7 +251,7 @@ class ServerStore {
         this.onJson<Info>(ev, isInfo, (d) => this.onInfo(d));
         break;
       case 'config':
-        this.onJson<Config>(ev, isConfig, (d) => (this.config = d));
+        this.onJson<Config>(ev, isConfig, (d) => this.setConfig(d));
         break;
       case 'token':
         this.onJson<TokenEvent>(ev, isTokenEvent, (d) => this.onToken(d));

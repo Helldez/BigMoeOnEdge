@@ -24,6 +24,10 @@ Semantic Versioning.
   against "Thinking", three wordings of the reload notice.
 
 ### Fixed
+- **A draft file or a measurement that does not belong to a run no longer refuses its load** (#880). A
+  draft model named for one model stopped every other from loading, and so did the plan's own
+  measurement of a draft once another source was chosen: the first is replaced by the file that fits,
+  or left out, and the second is given up.
 - **Back no longer puts the Android app away from the Wizard, Models or Settings** (#880). It returns
   to the conversation, and leaves the app only from there. One Back too many after typing a setting
   sent the app to the home screen, which looked like it had closed.
@@ -48,17 +52,26 @@ Semantic Versioning.
 - **Settings say what a value does, and set it from a menu** (#880), the same on the web, desktop,
   Android and iOS. Every setting has a line for a higher and a lower value (On and Off for a
   switch), and every number and device is a menu: Automatic with what it comes to now, values that
-  fit this machine, and Custom to type one. Writing the answer and Device backends were lists to
-  tick. The Wizard's steps draw the same rows with the plan's reason beside each, in the order
-  `--auto` settles them: where it runs, memory, prefill, expert cache, expert streaming, prefetch,
+  fit this machine, and Custom to type one. Writing the answer and Device backends stay lists to tick
+  where the machine has several devices, since they can work together. The Wizard's steps draw the
+  same rows with the plan's reason beside each, in the order `--auto` settles them: where it runs, memory, prefill, expert cache, expert streaming, prefetch,
   speculative decoding; the experimental and debug rows are folded at the foot of each step. Keep
-  this, the speed and memory priced against the plan, and the Set by you card are gone: a row stays
-  where it is when it is set, and has one way back, Back to automatic.
+  this, and the speed and memory priced against the plan, are gone: a row stays where it is when it is
+  set, and has one way back, Back to automatic.
+- **Settings hold everything in one place** (#880). **Set by you**, first on the page, lists every value
+  you set, the Wizard's among them, to change or give back there; each row also stays in its own card.
+  **Advanced settings** list every other row, those about how the machine runs the model included.
+- **A draft model or an MTP head file is found, or picked, never typed** (#880). Automatic uses the one
+  file beside the model made for it, read from the headers, and the menu lists those found in your
+  model folders, with "Choose a file…" opening the system's own file dialog (a browser, which cannot
+  name a file of the machine that runs the engine, still takes a path). Choosing a draft model as the
+  source of drafts with no file named finds it instead of failing. The server pairs a head file as it
+  paired a draft model, and the plan weighs it.
 - **A typed setting saves the same way everywhere** (#880): with the check beside the field, Enter or
   Done, or on leaving it. The web saved on a typing pause, which could store half a number.
 - **`GET /api/params` carries what those menus need** (#880): `choices` on numbers too, `custom` and
-  `effects`. `automatic`, `multiple`, `empty_value`, `empty_label` and a choice's `backends` are gone:
-  a card two backends drive is one choice per backend, and several cards are offered as combinations.
+  `effects`, and `file` for a row that names a file made for the model, whose `choices` are the ones found. `automatic` and a choice's `backends` are gone: a card two backends drive is one choice
+  per backend, and those entries share a `card`.
 - **The phone apps and the web/desktop UI behave the same where the platform allows** (#880). Sizes
   are written in binary units everywhere (one file no longer reads 16.1 GiB on the desktop and
   17.3 GB on a phone), and a token's time split adds to exactly 100 on every UI, both checked against

@@ -632,8 +632,8 @@ under the words.
   updates the Play one); a newer release opens its page, since the feed carries no installer for a
   phone.
 - **Engine.** The rows of the parameter table about the answer (`group_place: answer`), below. The
-  rows about how this machine runs it live on the Wizard's Choices. A card here says so and
-  opens it, and a link to one of them (`#/settings/<key>`) lands there. A link to any other row opens it here.
+  rows about how this machine runs it are in the Wizard's Choices, which a card here opens, and in
+  Advanced settings. A link to one of them opens its step in the Wizard on the phones and its row here on the web.
 
 - **From the table** (`GET /api/params`): one fold per group, in the table's order
   (`group_order`), titled with `group_label`, its row count and its one line of `group_help`; on
@@ -642,7 +642,13 @@ under the words.
   short lines: Higher and Lower for a number, On and Off for a switch (`effects`). A switch is a
   switch. Every row that lists `choices` is a menu, numbers included: Automatic first with what it
   comes to now ("Automatic (now: 4 GiB)"; Default on the rows about the answer), then the values that
-  fit this machine, then Custom to type another (`custom`). A row with no `choices` is a field. The
+  fit this machine, then Custom to type another (`custom`). A row that names a file made for the model
+  (`file`: a draft model, an MTP head) lists the ones found, by their names, then "Choose a file…", which
+  opens the system's file picker; the phones copy the picked file where the engine can open it. Only a
+  browser, which cannot name a file of the machine that runs the engine, takes a path there. A row whose
+  choices may hold together (`multiple`: the cards the answer is written on, the devices the engine may
+  use) is a list of ticks: Automatic ticked leaves them to the plan and shows what it holds; cleared,
+  they are the person's. A row with no `choices` is a field. The
   longer `details` fold under More. A group marked `group_read_only` (the model file, chosen on the
   Models screen) shows its value with no control.
 - **No Save button for the form.** A switch or a menu saves at once. A typed value saves by the
@@ -655,11 +661,17 @@ under the words.
   trades: top-k, top-p, the context's precision, the active experts, cold-expert dropping),
   and the few deeper ones a person picks rather than the plan (which devices, speculative drafts).
   No level filter and no search: every group starts closed, with its row count.
-- **Advanced settings.** Below the groups, one fold, closed, with its row count: every other
-  answer row a client may set (all but a path, given at launch) that the form leaves out, in the
-  same groups and the same order. An experimental or debug row says so with a chip. A link to one of these rows opens the fold and its group.
-- **A row keeps its place.** Setting a value never moves its row to another card or fold. A closed
-  card says how many of its rows the person set ("2 set by you").
+- **Set by you.** First of the engine's cards, closed, with its row count, there only while the person
+  has set a value: every one of them, the Wizard's included, drawn with the same row as everywhere, to
+  change or give back; "Reset all my values" is at its foot. The list is taken as the card opens, so a
+  row set or reset while it is open stays where it is.
+- **Advanced settings.** Below the groups, one fold, closed, with its row count: every other row a
+  client may set (all but a path, given at launch), in the same groups and the same order, the rows
+  about how this machine runs the model among them. With the cards above it, the page holds every
+  setting once. An experimental or debug row says so with a chip. A link to one of these rows opens the
+  fold and its group.
+- **A row keeps its place.** Setting a value never takes its row from its card: Set by you lists it
+  as well. A closed card says how many of its rows the person set ("2 set by you").
 - **Deep links.** `#/settings/<key>` lands on that row: its group opened, the field scrolled into
   view and focused. The Wizard's decisions and the
   context warning link this way.

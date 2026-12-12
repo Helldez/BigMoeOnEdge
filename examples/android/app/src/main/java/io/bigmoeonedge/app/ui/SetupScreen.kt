@@ -1,8 +1,6 @@
 package io.bigmoeonedge.app.ui
 
 import android.os.SystemClock
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,7 +35,6 @@ import io.bigmoeonedge.app.data.Eta
 import io.bigmoeonedge.app.data.FileRole
 import io.bigmoeonedge.app.data.ModelDownloader
 import io.bigmoeonedge.app.data.RowState
-import io.bigmoeonedge.app.data.SafImport
 import io.bigmoeonedge.app.data.Setup
 import io.bigmoeonedge.app.data.Tone
 import io.bigmoeonedge.app.data.checkTone
@@ -71,7 +68,6 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
     var actionError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var pick by rememberSaveable { mutableStateOf("") }
-    var importing by remember { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(engine.serverUp) { Engine.refreshModels() }
     LaunchedEffect(Unit) {
@@ -163,15 +159,7 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
     }
 
     // A gguf already on the phone: imported into the app's storage, then loaded from Models.
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        importing = -1f
-        scope.launch {
-            SafImport.importGguf(context, uri) { copied, all -> importing = if (all > 0) (copied.toFloat() / all).coerceIn(0f, 1f) else -1f }
-                .onSuccess { importing = null; Engine.refreshModels(); onOpenModels() }
-                .onFailure { importing = null; actionError = it.message ?: "The file could not be imported." }
-        }
-    }
+    val import = rememberGgufImport(onFailed = { actionError = it }) { Engine.refreshModels(); onOpenModels() }
 
     Scaffold(
         modifier = modifier,
@@ -200,7 +188,7 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
                             Button(shape = Corner, colors = primaryButtonColors(), onClick = { machineSeen = true }, modifier = Modifier.fillMaxWidth()) {
                                 Text(Words.t("setup.machine.choose"))
                             }
-                            OutlinedButton(shape = Corner, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text(Words.t("setup.machine.have")) }
+                            OutlinedButton(shape = Corner, onClick = { import.pick() }, modifier = Modifier.fillMaxWidth()) { Text(Words.t("setup.machine.have")) }
                         }
                         chosen == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(Words.t("setup.noCatalog"), modifier = Modifier.weight(1f, fill = false))
@@ -211,7 +199,7 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
                             // Said before the list, with the two ways around it as buttons: the list is a
                             // suggestion, and a gguf already on the phone must not hide under the sheet.
                             Text(Words.t("setup.pick.any"), fontSize = 14.sp)
-                            OutlinedButton(shape = Corner, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text(Words.t("setup.other.have")) }
+                            OutlinedButton(shape = Corner, onClick = { import.pick() }, modifier = Modifier.fillMaxWidth()) { Text(Words.t("setup.other.have")) }
                             OutlinedButton(shape = Corner, onClick = onOpenModels, modifier = Modifier.fillMaxWidth()) { Text(Words.t("setup.other.find")) }
                             Text(Words.t("setup.pick.suggested"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             if (choices.isNotEmpty()) {
@@ -307,17 +295,14 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
                         }
                     }
                     if (actionError.isNotEmpty() && step != 3) Text(actionError, color = tokens.err, fontSize = 13.sp)
-                    importing?.let { f ->
-                        Text("Importing…", fontSize = 13.sp)
-                        if (f >= 0f) LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
+                    ImportProgress(import)
                 }
             }
             // The ways around the path, one tap away throughout.
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 // The pick step offers these two itself, as buttons.
                 if (shownStep != 2 || chosen == null) {
-                    TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text(Words.t("setup.have"), fontSize = 13.sp, textAlign = TextAlign.Center) }
+                    TextButton(onClick = { import.pick() }) { Text(Words.t("setup.have"), fontSize = 13.sp, textAlign = TextAlign.Center) }
                     TextButton(onClick = onOpenModels) { Text(Words.t("setup.more"), fontSize = 13.sp) }
                 }
                 TextButton(onClick = onOpenChat) { Text(Words.t("setup.skip"), fontSize = 13.sp) }

@@ -14,12 +14,16 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
         /// A plan's finding against it, in the server's words: short, and the sentence.
         public var verdict: String = ""
         public var verdictWhy: String = ""
+        /// Entries of one physical card (one per backend that drives it) share this: of them, one is
+        /// ticked. Empty for an entry on its own.
+        public var card: String = ""
 
-        public init(value: String, label: String, verdict: String = "", verdictWhy: String = "") {
+        public init(value: String, label: String, verdict: String = "", verdictWhy: String = "", card: String = "") {
             self.value = value
             self.label = label
             self.verdict = verdict
             self.verdictWhy = verdictWhy
+            self.card = card
         }
     }
 
@@ -73,6 +77,14 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public let defaultValue: JSON
     /// Another value than the listed `choices` may be typed.
     public let custom: Bool
+    /// The value is a file that goes with the model: `choices` are the ones found, and another is
+    /// picked with the system's file picker.
+    public let file: Bool
+    /// Several choices may hold at once: a form ticks them and stores their values joined by ',', or
+    /// `emptyValue` (named `emptyLabel`) with none ticked.
+    public let multiple: Bool
+    public let emptyValue: String
+    public let emptyLabel: String
     /// What having no value of the person's is called ("Automatic", "Default"): a form offers it
     /// first, and taking it removes theirs. Empty on a row no form edits.
     public let automaticLabel: String
@@ -122,10 +134,15 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
             let v = $0["value"].display
             let l = $0["label"].string(or: "")
             return Choice(value: v, label: l.isEmpty ? v : l,
-                          verdict: $0["verdict"]["badge"].string(or: ""), verdictWhy: $0["verdict"]["why"].string(or: ""))
+                          verdict: $0["verdict"]["badge"].string(or: ""), verdictWhy: $0["verdict"]["why"].string(or: ""),
+                          card: $0["card"].string(or: ""))
         }
         defaultValue = j["default"]
         custom = j["custom"].bool(or: false)
+        file = j["file"].bool(or: false)
+        multiple = j["multiple"].bool(or: false)
+        emptyValue = j["empty_value"].string(or: "")
+        emptyLabel = j["empty_label"].string(or: "")
         automaticLabel = j["automatic_label"].string(or: "")
         effects = (j["effects"].array ?? []).map { Effect(label: $0["label"].string(or: ""), text: $0["text"].string(or: "")) }
     }

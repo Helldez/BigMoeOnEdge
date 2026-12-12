@@ -734,16 +734,25 @@ object Engine {
 
     /** What does not travel on the stream: the parameter table, the config and the models. */
     private suspend fun refreshStatic() {
-        catching { ParamSpec.parse(api.params()) }.onSuccess { p -> _state.update { it.copy(params = p) } }
+        refreshParams()
         catching { ConfigState.of(api.config()) }.onSuccess { c -> _state.update { it.copy(config = c) } }
         refreshModels()
         refreshPlan()
+    }
+
+    /** The parameter table. Its rows that name a file list the ones found for the model in use, so it is
+     *  read again when the model or the files on the phone change. */
+    private suspend fun refreshParams() {
+        withContext(Dispatchers.IO) {
+            catching { ParamSpec.parse(api.params()) }.onSuccess { p -> _state.update { it.copy(params = p) } }
+        }
     }
 
     suspend fun refreshModels() {
         withContext(Dispatchers.IO) {
             catching { ModelsList.of(api.models()) }.onSuccess { m -> _state.update { it.copy(models = m) } }
         }
+        if (_state.value.params != null) refreshParams()
     }
 
     private fun onEvent(ev: SseEvent) {
@@ -782,7 +791,12 @@ object Engine {
                     scheduleIdleUnload()
                 }
             }
-            "config" -> _state.update { it.copy(config = ConfigState.of(o)) }
+            "config" -> {
+                val before = _state.value
+                val c = ConfigState.of(o)
+                _state.update { it.copy(config = c) }
+                if (before.params != null && loadTarget(before.params, c) != loadTarget(before.params, before.config)) scope.launch { refreshParams() }
+            }
             "token" -> {
                 val t = _state.value.live.copy().applyToken(o)
                 // The threads the figures are read against belong to the session that produced them.

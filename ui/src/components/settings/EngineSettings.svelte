@@ -3,6 +3,7 @@
   import ConfigField from './ConfigField.svelte';
   import { api, isStopped, errorText } from '../../lib/api';
   import { advancedCards, onMachine, resettableKeys, settingsCards, yoursIn } from '../../lib/schema';
+  import type { SettingsCard } from '../../lib/schema';
   import type { ParamSpec } from '../../lib/types';
   import { href } from '../../lib/route';
   import { router } from '../../stores/router.svelte';
@@ -16,13 +17,25 @@
   let resettable = $derived(resettableKeys(config?.user_keys ?? [], config?.launch_keys ?? [], params));
 
   let cards = $derived(settingsCards(params));
-  // Every other row about the answer, behind one fold and cut into the same groups.
+  // Every other row, behind one fold and cut into the same groups.
   let advanced = $derived(advancedCards(params));
   const ADVANCED = '__advanced';
+  const YOURS = '__yours';
   const adv = (group: string) => `__advanced:${group}`;
 
   // Open cards, keyed by group: every card starts closed, so the page opens on the groups alone.
   let openCards = $state<Record<string, boolean>>({});
+
+  // Every value the person set, in one list. The list is taken as the card opens: a row set or reset
+  // while it is open stays where it is, so nothing moves under the person, and one just reset can be
+  // set again.
+  let mine = $derived(yoursIn(params, userKeys));
+  let listed = $state<string[]>([]);
+  let yourRows = $derived(openCards[YOURS] ? params.filter((p) => listed.includes(p.key)) : mine);
+  function toggle(key: string, open: boolean) {
+    if (key === YOURS && open) listed = mine.map((p) => p.key);
+    openCards = { ...openCards, [key]: open };
+  }
 
   // A link to one setting (`#/settings/<key>`, from the Plan screen or a warning) lands on it: its
   // card opened (and Advanced settings, for a row there), the field scrolled into view and focused.
@@ -66,23 +79,28 @@
 
 </script>
 
-{#snippet yours(rows: ParamSpec[])}
-  {@const n = yoursIn(rows, userKeys)}
-  {#if n > 0}<span class="badge info">{t('machine.step.yours', { n })}</span>{/if}
+{#snippet summary(title: string, rows: ParamSpec[], help: string, count = true)}
+  {@const n = count ? yoursIn(rows, userKeys).length : 0}
+  <summary>
+    <span class="title">{title}</span>
+    <span class="badge">{rows.length}</span>
+    {#if n > 0}<span class="badge info">{t('machine.step.yours', { n })}</span>{/if}
+    {#if help}<span class="muted ghelp">{help}</span>{/if}
+  </summary>
+{/snippet}
+
+{#snippet group(c: SettingsCard, key: string, showLevel = false)}
+  <details class="group" open={openCards[key] === true} ontoggle={(e) => toggle(key, e.currentTarget.open)}>
+    {@render summary(c.label, c.params, c.help)}
+    {#each c.params as spec (spec.key)}
+      <ConfigField {spec} readOnly={c.readOnly} {showLevel} />
+    {/each}
+  </details>
 {/snippet}
 
 <div class="head">
   <p class="muted lead">{t('settings.engine.lead')}</p>
   <span class="muted saving" aria-live="polite">{settings.saving ? t('settings.saving') : ''}</span>
-  {#if resettable.length > 0}
-    {#if confirmReset}
-      <span class="muted">{tp('settings.reset.confirm', resettable.length)}</span>
-      <button type="button" class="primary" onclick={resetAll}>{t('settings.reset')}</button>
-      <button type="button" onclick={() => (confirmReset = false)}>{t('action.keep')}</button>
-    {:else}
-      <button type="button" onclick={() => (confirmReset = true)}>{t('settings.reset.all')}</button>
-    {/if}
-  {/if}
 </div>
 
 {#if server.paramsError}
@@ -107,22 +125,27 @@
 {#if !server.params || !config}
   <div class="skel" aria-hidden="true">{#each [0, 1, 2, 3] as i (i)}<span class="skeleton card-skel"></span>{/each}</div>
 {:else}
-  {#each cards as c (c.group)}
-    <details
-      class="group"
-      open={openCards[c.group] === true}
-      ontoggle={(e) => (openCards = { ...openCards, [c.group]: (e.currentTarget as HTMLDetailsElement).open })}
-    >
-      <summary>
-        <span class="title" id="group-{c.group}">{c.label}</span>
-        <span class="badge">{c.params.length}</span>
-        {@render yours(c.params)}
-        {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
-      </summary>
-      {#each c.params as spec (spec.key)}
-        <ConfigField {spec} readOnly={c.readOnly} />
+  {#if yourRows.length > 0}
+    <details class="group" open={openCards[YOURS] === true} ontoggle={(e) => toggle(YOURS, e.currentTarget.open)}>
+      {@render summary(t('settings.yours'), yourRows, t('settings.yours.help'), false)}
+      {#each yourRows as spec (spec.key)}
+        <ConfigField {spec} showLevel place="yours-" />
       {/each}
+      <div class="reset">
+        {#if resettable.length > 0}
+          {#if confirmReset}
+            <span class="muted">{tp('settings.reset.confirm', resettable.length)}</span>
+            <button type="button" class="primary" onclick={resetAll}>{t('settings.reset')}</button>
+            <button type="button" onclick={() => (confirmReset = false)}>{t('action.keep')}</button>
+          {:else}
+            <button type="button" onclick={() => (confirmReset = true)}>{t('settings.reset.all')}</button>
+          {/if}
+        {/if}
+      </div>
     </details>
+  {/if}
+  {#each cards as c (c.group)}
+    {@render group(c, c.group)}
   {/each}
   {#if params.some(onMachine)}
     <a class="group on-machine" href={href('plan')}>
@@ -132,33 +155,10 @@
     </a>
   {/if}
   {#if advanced.length > 0}
-    <details
-      class="advanced"
-      open={openCards[ADVANCED] === true}
-      ontoggle={(e) => (openCards = { ...openCards, [ADVANCED]: (e.currentTarget as HTMLDetailsElement).open })}
-    >
-      <summary>
-        <span class="title">{t('settings.advanced')}</span>
-        <span class="badge">{advanced.reduce((n, c) => n + c.params.length, 0)}</span>
-        {@render yours(advanced.flatMap((c) => c.params))}
-        <span class="muted ghelp">{t('settings.advanced.help')}</span>
-      </summary>
+    <details class="advanced" open={openCards[ADVANCED] === true} ontoggle={(e) => toggle(ADVANCED, e.currentTarget.open)}>
+      {@render summary(t('settings.advanced'), advanced.flatMap((c) => c.params), t('settings.advanced.help'))}
       {#each advanced as c (c.group)}
-        <details
-          class="group"
-          open={openCards[adv(c.group)] === true}
-          ontoggle={(e) => (openCards = { ...openCards, [adv(c.group)]: (e.currentTarget as HTMLDetailsElement).open })}
-        >
-          <summary>
-            <span class="title">{c.label}</span>
-            <span class="badge">{c.params.length}</span>
-            {@render yours(c.params)}
-            {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
-          </summary>
-          {#each c.params as spec (spec.key)}
-            <ConfigField {spec} showLevel />
-          {/each}
-        </details>
+        {@render group(c, adv(c.group), true)}
       {/each}
     </details>
   {/if}
@@ -184,6 +184,13 @@
     gap: var(--s2);
     flex-wrap: wrap;
     margin-bottom: var(--s4);
+  }
+  .reset {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    flex-wrap: wrap;
+    padding: var(--s3) 0;
   }
   .lead {
     flex-basis: 100%;

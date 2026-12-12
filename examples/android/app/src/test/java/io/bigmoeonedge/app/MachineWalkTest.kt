@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The Machine screen's walk, and Settings leaving the machine's rows to it: the web UI's rules. */
+/** The Machine screen's walk, and Settings holding its rows too under Advanced settings: the web UI's rules. */
 class MachineWalkTest {
     private val table = ParamSpec.parse(
         JSONArray(
@@ -53,9 +53,9 @@ class MachineWalkTest {
     }
 
     @Test
-    fun settingsKeepsOnlyTheAnswer() {
+    fun settingsHoldsEveryRowOnce() {
         val shown = (settingsCards(table) + advancedCards(table)).flatMap { c -> c.params.map { it.key } }
-        assertEquals(listOf("model", "think"), shown)
+        assertEquals(listOf("model", "think", "threads", "devices", "lanes", "deep", "cache"), shown)
     }
 
     @Test

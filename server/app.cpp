@@ -192,6 +192,8 @@ json App::config_object(const json * rejected) {
     // not mark the settings invalid here, nor go into the command a person copies.
     RunConfig opened = cfg;
     if (!opened.moe.enabled) disable_streaming_only(opened);
+    pair_draft(opened, /*weigh*/ false);
+    drop_moot_trial(opened);
     const ValidationResult v = validate(opened);
     const std::vector<std::string> reload = host.reload_keys(cfg);
     json o = {{"values", config_values(cfg)},

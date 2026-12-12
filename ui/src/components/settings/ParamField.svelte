@@ -1,13 +1,14 @@
 <script lang="ts">
   // One setting, drawn the same way wherever it appears: its name, whether the person set it, what it
   // does, what more and less of it do, and one control. A switch for on and off, a menu for the rest
-  // (Automatic first, then the values that fit this machine, then one to type), a field for free
-  // text. A switch or a menu saves at once; a typed value by its button, Enter, or leaving the field.
+  // (Automatic first, then the values that fit this machine, then one to type), ticks for devices that
+  // may work together, a field for free text. A switch, a tick or a menu saves at once; a typed value by its button, Enter, or leaving the field.
   import { tick, untrack } from 'svelte';
   import { coerceInput, displayValue } from '../../lib/coerce';
-  import { AUTOMATIC, CUSTOM, automaticNow, choiceOf, hasMenu, valueText } from '../../lib/schema';
+  import { AUTOMATIC, CUSTOM, automaticNow, choiceOf, hasMenu, tickedIn, valueText, withTick } from '../../lib/schema';
   import type { ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
   import { settings } from '../../stores/settings.svelte';
+  import { desktop, desktopHas } from '../../lib/desktop';
   import { t } from '../../lib/text';
 
   let {
@@ -20,6 +21,7 @@
     readOnly = false,
     showLevel = false,
     why = false,
+    place = '',
   }: {
     spec: ParamSpec;
     value: ParamValue | undefined;
@@ -34,12 +36,15 @@
     showLevel?: boolean;
     /** Say the plan's one-line reason for its value. */
     why?: boolean;
+    /** Which list of the page this row is in, so a row on it twice has two ids. */
+    place?: string;
   } = $props();
 
-  const id = $derived(`param-${spec.key}`);
+  const id = $derived(`param-${place}${spec.key}`);
   let draft = $state('');
   let localError = $state('');
   let focused = $state(false);
+  let menuEl = $state() as HTMLSelectElement;
   // Custom was taken from the menu: the field is open until its value is saved or another is picked.
   let typing = $state(false);
 
@@ -62,10 +67,26 @@
     const now = userSet ? '' : automaticNow(spec, value, decision);
     return now ? t('param.automatic.now', { label: automatic, value: now }) : automatic;
   });
-  const chosen = $derived(choiceOf(spec, value));
+  const chosen = $derived(spec.multiple ? undefined : choiceOf(spec, value));
   const selected = $derived(typing ? CUSTOM : userSet ? (chosen?.value ?? displayValue(value)) : AUTOMATIC);
 
+  // Devices that may work together: Automatic ticked leaves them to the plan and shows what it holds;
+  // cleared, they are the person's, starting from what was in force.
+  const ticked = $derived(spec.multiple ? tickedIn(spec, value) : []);
+  function tickAutomatic(on: boolean) {
+    if (on) settings.reset(spec.key);
+    else settings.set(spec.key, ticked.join(',') || (spec.empty_value ?? ''));
+  }
+
   async function pick(v: string) {
+    // The desktop app opens the system's file dialog; a browser cannot name a file of the computer that
+    // runs the engine, so there its path is typed.
+    if (v === CUSTOM && spec.file && desktopHas('pickFile')) {
+      const path = await desktop.pickFile();
+      if (path) save(path);
+      menuEl.value = selected; // cancelled, the menu shows what is in force again
+      return;
+    }
     typing = v === CUSTOM;
     if (typing) {
       draft = displayValue(value);
@@ -94,7 +115,7 @@
   }
 </script>
 
-<div class="field" class:inline={!readOnly && spec.type === 'bool'} class:block={!readOnly && !menu && (spec.type === 'path' || spec.type === 'text')}>
+<div class="field" class:inline={!readOnly && spec.type === 'bool'} class:block={!readOnly && (spec.multiple || (!menu && (spec.type === 'path' || spec.type === 'text')))}>
   <div class="what">
     <div class="head">
       {#if readOnly}
@@ -117,6 +138,7 @@
     {/if}
     {#if why && !userSet && decision?.brief}<p class="lead muted">{t('param.why')} {decision.brief}</p>{/if}
     {#if chosen?.verdict?.why}<p class="lead warn-text">{chosen.verdict.why}</p>{/if}
+    {#if typing && spec.file}<p class="lead muted">{t('param.file.typed')}</p>{/if}
     {#if localError || rejected}<p class="err" role="alert">{localError || rejected}</p>{/if}
   </div>
 
@@ -125,14 +147,28 @@
       <output {id} class="readonly figure" tabindex="-1">{displayValue(value) || t('param.none')}</output>
     {:else if spec.type === 'bool'}
       <input {id} type="checkbox" class="switch" role="switch" checked={value === true} onchange={(e) => save(e.currentTarget.checked)} />
+    {:else if spec.multiple}
+      <fieldset class="ticks" {id}>
+        <legend class="visually-hidden">{spec.label}</legend>
+        <label><input type="checkbox" checked={!userSet} onchange={(e) => tickAutomatic(e.currentTarget.checked)} /> {automaticText}</label>
+        {#each spec.choices ?? [] as c (c.value)}
+          <label class:off={!userSet}>
+            <input type="checkbox" checked={ticked.includes(c.value)} disabled={!userSet} onchange={(e) => settings.set(spec.key, withTick(spec, ticked, c, e.currentTarget.checked))} />
+            {c.label}
+            {#if c.verdict?.badge}<span class="badge warn">{c.verdict.badge}</span>{/if}
+          </label>
+          {#if c.verdict?.why}<p class="lead warn-text">{c.verdict.why}</p>{/if}
+        {/each}
+        {#if userSet && !ticked.length}<p class="lead muted">{spec.empty_label}</p>{/if}
+      </fieldset>
     {:else if menu}
-      <select {id} value={selected} onchange={(e) => pick(e.currentTarget.value)}>
+      <select {id} bind:this={menuEl} value={selected} onchange={(e) => pick(e.currentTarget.value)}>
         <option value={AUTOMATIC}>{automaticText}</option>
         {#each spec.choices ?? [] as c (c.value)}
           <option value={c.value}>{c.verdict?.badge ? `${c.label} (${c.verdict.badge})` : c.label}</option>
         {/each}
         {#if userSet && !chosen}<option value={displayValue(value)}>{valueText(spec, value)}</option>{/if}
-        {#if spec.custom}<option value={CUSTOM}>{t('param.custom')}</option>{/if}
+        {#if spec.custom || spec.file}<option value={CUSTOM}>{t(spec.file ? 'param.file' : 'param.custom')}</option>{/if}
       </select>
     {/if}
     {#if typed}
@@ -157,7 +193,7 @@
         <button type="button" disabled={!changed} onmousedown={(e) => e.preventDefault()} onclick={commit}>{t('param.save')}</button>
       </span>
     {/if}
-    {#if userSet && !readOnly}
+    {#if userSet && !readOnly && !spec.multiple}
       <button type="button" class="link" onclick={() => pick(AUTOMATIC)}>{t('param.backTo', { label: automatic.toLowerCase() })}</button>
     {/if}
   </div>
@@ -257,6 +293,24 @@
   .control input.wide {
     width: 100%;
     max-width: 40rem;
+  }
+  .ticks {
+    display: grid;
+    gap: var(--s1);
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .ticks label {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: 2rem;
+    cursor: pointer;
+  }
+  .ticks label.off {
+    color: var(--muted);
+    cursor: default;
   }
   .typed {
     display: inline-flex;

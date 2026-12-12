@@ -3,15 +3,19 @@ import {
   advancedCards,
   automaticNow,
   choiceOf,
+  hasMenu,
   helpParts,
   inForm,
   isDefault,
+  loadTarget,
   resettableKeys,
   sameValue,
   settingsCards,
   valueText,
   yoursIn,
   specialLabel,
+  tickedIn,
+  withTick,
   typicalText,
 } from './schema';
 import type { ParamSpec, PlanDecision } from './types';
@@ -45,9 +49,9 @@ const rows = [
 const keys = (ps: ParamSpec[]) => ps.map((p) => p.key);
 
 describe('yoursIn', () => {
-  it('counts what the person set, less a read-only group a form cannot set back', () => {
-    expect(yoursIn(rows, new Set(['f', 'a']))).toBe(2);
-    expect(yoursIn([spec('m', 'model', 'basic', { group_read_only: true })], new Set(['m']))).toBe(0);
+  it('holds what the person set, less a read-only group a form cannot set back', () => {
+    expect(keys(yoursIn(rows, new Set(['f', 'a'])))).toEqual(['a', 'f']);
+    expect(yoursIn([spec('m', 'model', 'basic', { group_read_only: true })], new Set(['m']))).toEqual([]);
   });
 });
 
@@ -61,9 +65,9 @@ describe('inForm', () => {
 });
 
 describe('advancedCards', () => {
-  it('leaves the rows about how this machine runs it to the Machine screen', () => {
+  it('holds the rows about how this machine runs it, so the page has every setting once', () => {
     const m = [spec('a', 'g1', 'basic'), spec('t', 'g2', 'basic', { group_place: 'machine' }), spec('u', 'g2', 'debug', { group_place: 'machine' })];
-    expect([...settingsCards(m), ...advancedCards(m)].flatMap((x) => keys(x.params))).toEqual(['a']);
+    expect([...settingsCards(m), ...advancedCards(m)].flatMap((x) => keys(x.params))).toEqual(['a', 't', 'u']);
   });
 
   it('holds every row the form leaves out, cut into the same groups in the same order', () => {
@@ -226,5 +230,58 @@ describe('the menu', () => {
     expect(automaticNow(cache, 5000, undefined)).toBe('5000 MiB');
     expect(automaticNow(devices, '', undefined)).toBe('');
     expect(automaticNow(devices, 'auto', undefined)).toBe('');
+  });
+});
+
+describe('a file that goes with the model', () => {
+  const draft = spec('draft-file', 'speculation', 'advanced', { type: 'text', file: true, choices: [{ value: '/m/a.gguf', label: 'a.gguf' }] });
+
+  it('is a menu with none found too, and words a picked file by its name', () => {
+    expect(hasMenu(draft)).toBe(true);
+    expect(hasMenu({ ...draft, choices: undefined })).toBe(true);
+    expect(valueText(draft, '/m/a.gguf')).toBe('a.gguf');
+    expect(valueText(draft, 'C:\\files\\b.gguf')).toBe('b.gguf');
+    expect(automaticNow(draft, '', undefined)).toBe('');
+  });
+
+  it('is found again for another model: the read-only path row names it', () => {
+    const table = [draft, spec('m', 'model', 'basic', { type: 'path', group_read_only: true })];
+    expect(loadTarget(table, { m: '/m/model.gguf', 'draft-file': '/m/a.gguf' })).toBe('/m/model.gguf');
+    expect(loadTarget(table, {})).toBe('');
+  });
+});
+
+describe('devices ticked together', () => {
+  const [a0, b0, a1] = [
+    { value: 'A0', label: 'Card (1), One', card: '1' },
+    { value: 'B0', label: 'Card (1), Two', card: '1' },
+    { value: 'A1', label: 'Card (2), One' },
+  ];
+  const cards = spec('devices', 'devices', 'advanced', {
+    type: 'choice',
+    multiple: true,
+    empty_value: 'cpu',
+    empty_label: 'Processor only',
+    choices: [a0, b0, a1],
+  });
+
+  it('reads a value as the devices it names, each card once for all of them', () => {
+    expect(tickedIn(cards, 'A1,B0')).toEqual(['B0', 'A1']);
+    expect(tickedIn(cards, 'all')).toEqual(['A0', 'A1']);
+    expect(tickedIn(cards, 'cpu')).toEqual([]);
+    expect(tickedIn(cards, 'auto')).toEqual([]);
+  });
+
+  it('stores the ticks in the row\'s order, one per card, the empty value with none', () => {
+    expect(withTick(cards, ['A1'], a0, true)).toBe('A0,A1');
+    expect(withTick(cards, ['A0', 'A1'], b0, true)).toBe('B0,A1');
+    expect(withTick(cards, ['A0', 'A1'], a0, false)).toBe('A1');
+    expect(withTick(cards, ['A1'], a1, false)).toBe('cpu');
+  });
+
+  it('words them together', () => {
+    expect(valueText(cards, 'A0,A1')).toBe('Card (1), One + Card (2), One');
+    expect(automaticNow(cards, 'cpu', undefined)).toBe('Processor only');
+    expect(automaticNow(cards, 'auto', undefined)).toBe('');
   });
 });

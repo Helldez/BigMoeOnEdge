@@ -29,7 +29,7 @@ public enum MachineWalk {
         return SettingsForm.grouped(params) { $0.onMachine && SettingsForm.settable($0) && !$0.groupReadOnly }.map { c in
             Step(group: c.group, label: c.label, help: c.help, part: c.rows.first?.groupPart ?? "",
                  rows: c.rows.filter(everyday), more: c.rows.filter { !everyday($0) },
-                 yours: SettingsForm.yours(c.rows, userKeys: userKeys))
+                 yours: SettingsForm.yours(c.rows, userKeys: userKeys).count)
         }
     }
 

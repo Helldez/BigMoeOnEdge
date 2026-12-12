@@ -82,13 +82,13 @@ cross the network unencrypted. Then **Appearance**: the theme, System or one of 
 Mist), each shown in its own colours and applied at once; System follows the
 device, Mist by day and Ink by night, and Ink is what a person who never chose sees. A choice
 stored by an older version as Light or Dark becomes Mist or Ink (`ThemeChoices` in BmoeKit). Then one
-card per engine group about the answer holding the rows the parameter table offers on a form (`form`),
+card, **Set by you**, with every value of the person's, the Wizard's included; one card per engine group about the answer holding the rows the parameter table offers on a form (`form`),
 each saying how many of its rows the person set; then a
-card that opens the Wizard, where the rows about how this machine runs the model live; then **Advanced
-settings**, one fold holding every other answer row a client may set in the same group cards,
+card that opens the Wizard, which walks through the rows about how this machine runs the model; then **Advanced
+settings**, one fold holding every other row a client may set, those included, in the same group cards,
 experimental and debug rows marked. Every card is closed until opened. A row says what the setting does
 and what a higher and a lower value do, and sets it with a switch or a menu (Automatic, the values that
-fit this machine, Custom to type one). A switch or a menu saves at once, a typed value with the check
+fit this machine, Custom to type one, or a file to pick where the row names one). A switch or a menu saves at once, a typed value with the check
 beside the field, Return, or leaving the field, never on a pause; setting a value never moves its row. A
 link to a row opens its card and lands on it; a link to a row about the machine opens its step in the Wizard.
 After them, "This app" (which starts and stops the engine), the updates, and **Metrics**, always

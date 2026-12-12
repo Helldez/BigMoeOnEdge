@@ -3,10 +3,11 @@ package io.bigmoeonedge.app
 import io.bigmoeonedge.app.engine.ConfigState
 import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.advancedCards
-import io.bigmoeonedge.app.engine.loadTargetChosen
+import io.bigmoeonedge.app.engine.loadTarget
 import io.bigmoeonedge.app.engine.resettableKeys
 import io.bigmoeonedge.app.engine.sameValue
 import io.bigmoeonedge.app.engine.settingsCards
+import io.bigmoeonedge.app.engine.valueText
 import io.bigmoeonedge.app.engine.yoursIn
 import org.json.JSONArray
 import org.json.JSONObject
@@ -70,21 +71,31 @@ class SettingsFormTest {
     }
 
     @Test
-    fun aCardSaysHowManyOfItsRowsThePersonSet() {
+    fun whatThePersonSetIsListedInTableOrder() {
         val cfg = ConfigState.of(JSONObject("""{"values":{},"user_keys":["dbg","model","cache"],"launch_keys":["model"],"reload_keys":["dbg"]}"""))
         assertEquals(setOf("model"), cfg.launchKeys)
         assertEquals(listOf("dbg"), cfg.reloadKeys)
         // The model is chosen on Models, not counted here.
-        assertEquals(2, yoursIn(table, cfg.userKeys))
+        assertEquals(listOf("cache", "dbg"), yoursIn(table, cfg.userKeys).map { it.key })
     }
 
     @Test
     fun whatALoadOpensIsTheReadOnlyGroupsValue() {
         val chosen = ConfigState.of(JSONObject("""{"values":{"model":"/m.gguf","io":4}}"""))
         val none = ConfigState.of(JSONObject("""{"values":{"model":"","io":4}}"""))
-        assertTrue(loadTargetChosen(table, chosen))
-        assertFalse(loadTargetChosen(table, none))
-        assertFalse(loadTargetChosen(null, chosen))
-        assertFalse(loadTargetChosen(table, null))
+        assertEquals("/m.gguf", loadTarget(table, chosen))
+        assertEquals("", loadTarget(table, none))
+        assertEquals("", loadTarget(null, chosen))
+        assertEquals("", loadTarget(table, null))
+    }
+
+    @Test
+    fun aFileThatGoesWithTheModelIsReadByItsName() {
+        val draft = ParamSpec.parse(
+            JSONArray("""[{"key":"draft","label":"Draft model","type":"text","group":"g","file":true,"choices":[{"value":"/m/a.gguf","label":"a.gguf"}]}]"""),
+        ).first()
+        assertTrue(draft.file)
+        assertEquals("a.gguf", valueText(draft, "/m/a.gguf"))
+        assertEquals("b.gguf", valueText(draft, "/elsewhere/b.gguf"))
     }
 }

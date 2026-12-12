@@ -275,13 +275,13 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(all, params.filter(SettingsForm.settable).map(\.key).sorted())
     }
 
-    func testTheRowsAboutTheMachineLeaveSettings() throws {
+    func testTheRowsAboutTheMachineAreAmongTheAdvancedSettings() throws {
         let params = ParamSpec.parse(try JSON(parsing: #"""
             [{"key":"a","group":"g1","level":"basic"},
              {"key":"t","group":"g2","level":"basic","group_place":"machine"},
              {"key":"u","group":"g2","level":"debug","group_place":"machine"}]
             """#))
-        XCTAssertEqual((SettingsForm.cards(params) + SettingsForm.advancedCards(params)).flatMap { $0.rows.map(\.key) }, ["a"])
+        XCTAssertEqual((SettingsForm.cards(params) + SettingsForm.advancedCards(params)).flatMap { $0.rows.map(\.key) }, ["a", "t", "u"])
         XCTAssertFalse(params[0].onMachine) // absent: the answer's
         XCTAssertTrue(params[1].onMachine)
     }
@@ -325,6 +325,15 @@ final class ScreensTests: XCTestCase {
         XCTAssertFalse(SettingsForm.loadTargetChosen(params.filter { !$0.groupReadOnly }, config: set, info: nil))
     }
 
+    func testAFileThatGoesWithTheModelIsReadByItsName() throws {
+        let draft = ParamSpec(try JSON(parsing: #"""
+            {"key":"draft","type":"text","group":"g","file":true,"choices":[{"value":"/m/a.gguf","label":"a.gguf"}]}
+            """#))
+        XCTAssertTrue(draft.file)
+        XCTAssertEqual(SettingsForm.valueText(draft, .string("/m/a.gguf")), "a.gguf")
+        XCTAssertEqual(SettingsForm.valueText(draft, .string("/elsewhere/b.gguf")), "b.gguf")
+    }
+
     func testWithoutFormTheBasicRowsAreTheForm() throws {
         let specs = ParamSpec.parse(try JSON(parsing: #"""
             [{"key":"a","group":"g","level":"basic"},{"key":"b","group":"g","level":"from-later"},{"key":"c","group":"g"},
@@ -363,7 +372,7 @@ final class ScreensTests: XCTestCase {
         // Not the launch flag, not the model a load chose: the person's own values.
         XCTAssertEqual(SettingsForm.resettable(c, params: params), ["threads", "gone"])
         // What a card counts as the person's: not the model (chosen in Models).
-        XCTAssertEqual(SettingsForm.yours(params, userKeys: c.userKeys), 2)
+        XCTAssertEqual(Set(SettingsForm.yours(params, userKeys: c.userKeys).map(\.key)), ["threads", "spin"])
         XCTAssertTrue(JSON.int(8).sameValue(as: .string(" 8")))
         XCTAssertFalse(JSON.string("auto").sameValue(as: .int(0)))
     }
