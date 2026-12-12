@@ -108,6 +108,17 @@ Semantic Versioning.
   error instead. On iOS the server is a thread of the app, which the old exit closed with it.
 - **A `decide` choice longer than eight tokens is scored** (#883), by its first token like every
   other choice, where a fixed eight-token buffer refused it.
+- **`--auto` no longer sizes a device past what its backend says it can take** (#860). On a machine
+  whose GPU reads the host's memory, the device expert cache was sized from the host's available
+  memory alone; on a 16 GB unified-memory desktop with Qwen4-35B-A3B that gave an 8.8 GiB cache, and
+  with the dense weights, the context and the compute buffer beside it the GPU held 70 MiB past its
+  working set: every allocation was accepted, the first command buffer failed out of memory, and the
+  CLI crashed on one drive and the server stopped answering. The plan now reads each device's own
+  figure (`ggml_backend_dev_memory`, less the room the fitter leaves on every device) and gives the
+  cache what is left of it beside what every layer holds there; where that is short of a token's
+  experts the model streams, and the plan says why. A model held whole on such a device is checked
+  against the same figure before a load is asked to try it. A backend that reports nothing is held to
+  the host's figures, as before. Reported by @MichelePiperno.
 
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static

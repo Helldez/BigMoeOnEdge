@@ -3,6 +3,8 @@
 
 #include "planning.h"
 
+#include <optional>
+
 namespace bmoe {
 namespace plan_rules {
 namespace {
@@ -68,6 +70,36 @@ uint64_t device_private_share(const ComputeDevice & d, uint64_t in_own_buffers) 
     return std::min(d.private_memory_free, in_own_buffers);
 }
 
+// What a device holds with every layer of the model on it, besides an expert cache: `weights`, the
+// whole context and the compute buffer it reserves, at the placement's width.
+uint64_t held_with_every_layer(const Placement & pl, const ComputeDevice & d, uint64_t weights) {
+    return weights + pl.raw_host_context_bytes + pl.device_context_bytes + compute_buffer_on(pl, &d);
+}
+
+// The weights a device holds with every layer on it while the routed experts stay on the host: every
+// other group, less a table the graph gathers by row, which llama.cpp keeps on the host.
+uint64_t layer_weights_without_experts(const ModelProfile & m) {
+    uint64_t bytes = 0;
+    for (size_t g = 0; g < (size_t) WeightGroup::count; ++g) {
+        const GroupDemand & group = m.group((WeightGroup) g);
+        if ((WeightGroup) g != WeightGroup::Experts && !group.row_gatherable) bytes += group.bytes;
+    }
+    return bytes;
+}
+
+// What a device's backend says it can still take (ggml_backend_dev_props::memory_free), less the room
+// the fitter leaves on every device (Placement::device_margin_bytes): the bound on everything a plan
+// puts in the buffers a device addresses, the file's pages it maps included. A device that reads the
+// host's memory has one of its own below the host's figures: its driver keeps a working set. On a 16
+// GB unified-memory desktop that was 12.1 GiB, and a device expert cache of 8.8 GiB beside the
+// model's dense weights, its context and its compute buffer overran it by 70 MiB: every allocation was
+// accepted, and the first command buffer failed (#860). Of a device whose backend states nothing (0),
+// nothing is asked here: the host's figures stay its only bound.
+std::optional<uint64_t> device_bound(const ComputeDevice & d, const Placement & pl) {
+    if (d.memory_free == 0) return std::nullopt;
+    return d.memory_free > pl.device_margin_bytes ? d.memory_free - pl.device_margin_bytes : 0;
+}
+
 // The weights of a model held on `d` that sit in buffers of its own: all of them where the backend
 // copies them, none where the device reads the file's pages in place.
 uint64_t weights_in_own_buffers(const ComputeDevice & d, uint64_t weights) {
@@ -107,6 +139,9 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         // memory of the device's own that the host never counted.
         const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
         const uint64_t pooled = resident + compute - own;
+        // What the device holds of it, against what its backend says it can take.
+        const uint64_t held = held_with_every_layer(s.placement, d, resident);
+        const std::optional<uint64_t> bound = device_bound(d, s.placement);
         const std::string besides = own > 0 ? " (less the " + mib_text(own) + " of it held in " + d.name +
                                                   "'s own memory, which the host does not count)"
                                             : std::string();
@@ -129,6 +164,10 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
             why = "it needs the weights repacked into a layout of its own, and the model loads as mapped";
         else if (compute == 0)
             why = "the compute buffer it would reserve was never projected";
+        else if (bound && held > *bound)
+            why = "the " + mib_text(held) +
+                  " it would hold (the model whole, its context and compute buffer) are past the " + mib_text(*bound) +
+                  " its backend says it can take, less the fitter's margin";
         else if (s.whole_room > 0 && pooled > s.whole_room)
             // Weighed against the plan that streams: on the device the whole model is this process's
             // memory, as that plan's cache and dense set are, so it may take what that plan would.
@@ -407,8 +446,31 @@ Plan shared_device_cache(Plan p,
     const uint64_t stream_cache = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
     const uint64_t own =
         dev && !sized_by_caller ? device_private_share(*dev, stream_cache + dev->private_memory_free) : 0;
-    const uint64_t cache_bytes =
-        sized_by_caller ? (uint64_t) std::max(0, p.config.moe.device_cache_mb) << 20 : stream_cache + own;
+    // Every layer computes on the device, so it holds the weights the experts leave, the context and its
+    // compute buffer beside the cache, and what its backend says it can take bounds the four together
+    // (device_bound): what is left of it beside the other three is the most the cache gets.
+    const uint32_t now = (uint32_t) p.config.graph_width();
+    const Placement at_now = projected.at_width(now);
+    const std::optional<uint64_t> bound = dev ? device_bound(*dev, at_now) : std::nullopt;
+    const uint64_t beside = dev ? held_with_every_layer(at_now, *dev, layer_weights_without_experts(m)) : 0;
+    const uint64_t wanted = stream_cache + own;
+    const uint64_t cache_bytes = sized_by_caller ? (uint64_t) std::max(0, p.config.moe.device_cache_mb) << 20
+                                 : bound         ? std::min(wanted, *bound > beside ? *bound - beside : 0)
+                                                 : wanted;
+    const bool held_to_bound = !sized_by_caller && cache_bytes < wanted;
+    if (dev && held_to_bound && cache_bytes < m.token_cycle_bytes) {
+        Decision d;
+        d.knob = "device-cache-mb";
+        d.value = "0";
+        d.source = Source::Derived;
+        d.brief = "Streamed on the cores: " + dev->name + " cannot hold a cache beside the rest of the model.";
+        d.reason = dev->name + "'s backend says it can take " + mib_text(*bound) +
+                   " less the fitter's margin, and every layer there holds " + mib_text(beside) +
+                   " beside a cache (the weights the experts leave, the context and the compute buffer): " +
+                   "what is left is short of the " + mib_text(m.token_cycle_bytes) + " one token's experts take";
+        p.decisions.push_back(d);
+        return p;
+    }
     // The device's token: every other byte at its dense rate, the hits at its expert rate, each miss read
     // from flash into its slot and then computed there (device_step_cost). The storage's rate at the
     // expert's slice is what the line below quotes for those reads.
@@ -506,8 +568,7 @@ Plan shared_device_cache(Plan p,
     // both: on a 12 GB phone a 2.2 GiB cache beside a 2.8 GiB compute buffer for 4096-token passes, a
     // backend whose largest buffer is 512 MiB, took the memory from under the system. A size not read
     // is not one the lend can be shown to fit.
-    const uint32_t now = (uint32_t) p.config.graph_width();
-    const uint64_t small_bytes = projected.at_width(now).device_compute_bytes;
+    const uint64_t small_bytes = at_now.device_compute_bytes;
     const bool lend_fits = dev->buffer_max_bytes > 0 && small_bytes + cache_bytes <= dev->buffer_max_bytes;
     uint32_t lent_width = 0;
     if (!req.is_pinned("device-cache-lend")) c.moe.device_cache_lend = lend_fits;
@@ -545,6 +606,10 @@ Plan shared_device_cache(Plan p,
         "; the streaming plan's expert cache becomes the device's (the same memory)" +
         (own > 0
              ? ", with " + mib_text(own) + " of " + dev->name + "'s own memory beside it, which the host does not count"
+             : std::string()) +
+        (held_to_bound
+             ? ", held to the " + mib_text(cache_bytes) + " " + dev->name + "'s backend says it can take beside the " +
+                   mib_text(beside) + " every layer holds there, less the fitter's margin"
              : std::string()) +
         ", its misses read into the slots on " + u64s(lanes) + " lanes and the next layer's " + u64s(m.n_expert_used) +
         " experts per token read ahead; where the device cannot open the model the session reopens as "

@@ -1084,6 +1084,10 @@ flowchart TD
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
   `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
   length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling); otherwise the decode decides.
+- The cache is the stream's cache plus the device's private share, held to what the device's backend
+  says it can take (`device_bound`: `memory_free` less the fitter's margin; 0 states nothing) less what
+  every layer holds there beside it: the weights the experts leave, the context and the compute buffer
+  (`held_with_every_layer`). Held below a token cycle by that bound → the stream, with a line that says so.
 - The device wins past the stream by `min_backend_win` once a side is measured, and on two prices alone
   the faster price wins → every layer on it, the experts
   overridden to the host, the stream's cache becomes `device_cache_mb`, `device_cache_fill_lanes` =
@@ -1331,7 +1335,9 @@ flowchart TD
   - it fails the identity checks;
   - it needs repacking;
   - it lacks the expert op;
-  - the model plus its compute does not fit with air.
+  - the model plus its compute does not fit with air;
+  - the model whole, its context and compute buffer are past what its backend says it can take
+    (`memory_free`, less the fitter's margin: `device_bound`; a backend that states 0 is not asked).
 - The fastest candidate left is the one weighed.
 
 #### `plan.shared.sides` — Device or cores: lost, unmeasured, priced

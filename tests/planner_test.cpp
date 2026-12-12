@@ -3944,25 +3944,26 @@ int main() {
 
         // The failure keeps what the device reported free then. It is named again only once it reports
         // more than that by the margin, with the cores behind it; the same room, or a little more, and
-        // the cores keep the model with no load paying for a second failure.
+        // the cores keep the model with no load paying for a second failure. The rooms are past what the
+        // model whole takes there, so the record is what holds it back, not the device's own bound.
         {
             ModelProfile at = failed;
-            at.knobs.shared_device_unviable_free_mib = 7941;
+            at.knobs.shared_device_unviable_free_mib = 24000;
             const auto with_free = [&](uint64_t free, PlannerPolicy pol = PlannerPolicy::defaults()) {
                 HardwareProfile h = prompts;
                 for (ComputeDevice & d : h.devices)
                     if (!d.is_cpu) d.memory_free = free;
                 return plan_run(base_cfg(), h, at, shared, PlanRequest{}, pol);
             };
-            const Plan same = with_free(7941 * MiB);
+            const Plan same = with_free(24000 * MiB);
             const Decision * ds = find(same, "shared-device");
             check(on_cores(same) && ds &&
-                      ds->reason.find("7941 MiB free on it then and 7941 MiB now") != std::string::npos,
+                      ds->reason.find("24000 MiB free on it then and 24000 MiB now") != std::string::npos,
                   "shared device failed at this room, the same room now: the cores, and the line says both",
                   ds ? ds->reason : "no line");
-            check(on_cores(with_free(8300 * MiB)),
+            check(on_cores(with_free(25000 * MiB)),
                   "shared device failed, a little more room now (inside the margin): the cores");
-            const Plan grown = with_free(12 * GiB);
+            const Plan grown = with_free(32 * GiB);
             check(on_device(grown) && grown.config.fallback && grown.config.fallback->n_gpu_layers == 0,
                   "shared device failed, more room now past the margin: named again, the cores behind it");
             check(on_cores(with_free(0)), "shared device failed, no room reported now: the cores");
@@ -3970,12 +3971,33 @@ int main() {
             // the other's answer alone.
             PlannerPolicy tight = PlannerPolicy::defaults();
             tight.shared_device_regrowth = 0.01f;
-            check(on_device(with_free(8300 * MiB, tight)),
+            check(on_device(with_free(25000 * MiB, tight)),
                   "shared device failed, a little more room now past a smaller regrowth: named again");
             PlannerPolicy wide_win = PlannerPolicy::defaults();
             wide_win.min_backend_win = 1.0f;
-            check(on_device(with_free(12 * GiB, wide_win)),
+            check(on_device(with_free(32 * GiB, wide_win)),
                   "shared device failed, more room now: a wider speed margin does not hold it back");
+        }
+
+        // A device that reads this memory has a bound of its own below the host's, its backend's figure
+        // (#860: a working set the driver keeps). The model whole, its context and compute buffer past it,
+        // and no load is asked to find out; a device whose backend states nothing is held to the host's
+        // figures alone.
+        {
+            const auto with_free = [&](uint64_t free) {
+                HardwareProfile h = prompts;
+                for (ComputeDevice & d : h.devices)
+                    if (!d.is_cpu) d.memory_free = free;
+                return plan_run(base_cfg(), h, model, shared, PlanRequest{}, PlannerPolicy::defaults());
+            };
+            const Plan short_of = with_free(16 * GiB);
+            const Decision * dsh = find(short_of, "shared-device");
+            check(on_cores(short_of) && short_of.config.trial.shared_device_side == -1 && dsh &&
+                      dsh->reason.find("its backend says it can take") != std::string::npos,
+                  "shared device whose backend says the model does not fit: the cores, and the line says why",
+                  dsh ? dsh->reason : "no line");
+            check(on_device(with_free(32 * GiB)), "shared device whose backend says the model fits: named");
+            check(on_device(with_free(0)), "shared device whose backend states no room: the host's figures decide");
         }
 
         HardwareProfile wraps = roomy;
@@ -6007,6 +6029,31 @@ int main() {
         const Decision * d = find(on, "device-cache-mb");
         const bool moved = d && on.config.moe.device_cache_mb > 0 && !on.config.moe.enabled;
         check(moved, "shared cache: the stream's cache moves onto the device", d ? d->reason : "no decision");
+        // What the device's backend says it can take bounds the cache with everything else every layer holds
+        // there (#860: a driver's working set below the host's memory, overrun at the first command buffer).
+        if (moved) {
+            const uint64_t unbounded = (uint64_t) on.config.moe.device_cache_mb * MiB;
+            const auto with_free = [&](uint64_t free) {
+                HardwareProfile h = uma;
+                h.devices[1].memory_free = free;
+                return plan_run(long_ctx, h, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            };
+            const Plan held = with_free(unbounded);
+            const Decision * dh = find(held, "device-cache-mb");
+            const uint64_t cache = (uint64_t) held.config.moe.device_cache_mb * MiB;
+            check(cache > 0 && cache + model.dense_bytes - model.group(WeightGroup::Embedding).bytes < unbounded &&
+                      dh && dh->reason.find("held to the") != std::string::npos,
+                  "shared cache, the device's own bound: the cache shrinks to what is left beside the rest",
+                  dh ? dh->reason : "no decision");
+            const Plan none = with_free(model.dense_bytes);
+            const Decision * dn = find(none, "device-cache-mb");
+            check(none.config.moe.device_cache_mb == 0 && none.config.moe.enabled && dn && dn->value == "0" &&
+                      dn->reason.find("short of the") != std::string::npos,
+                  "shared cache, no room for a token's experts beside the rest: the stream, and the line says why",
+                  dn ? dn->reason : "no decision");
+            check(with_free(0).config.moe.device_cache_mb == on.config.moe.device_cache_mb,
+                  "shared cache, a backend that states no room: sized as before");
+        }
         if (moved) {
             check(on.config.moe.device_cache_lend && on.config.graph_width() > on.config.fallback->graph_width(),
                   "shared cache: the cache is lent to a prompt, its passes widened into that memory",
