@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -159,6 +160,11 @@ private fun Root() {
     // taking the room the field being typed into needs (and covering a screen's own button). Nobody
     // switches screens mid-sentence: the bars step aside and come back when the keyboard goes.
     val typing = rememberImeVisible()
+    // Back returns to the conversation before it leaves the app: without this, the Back that closes the
+    // keyboard after a value is typed, made once too often, put the app away as if it had closed.
+    // The first run keeps the system's Back, and Metrics has its own.
+    BackHandler(enabled = screen != Screen.CHAT && screen != Screen.SETUP) { screen = Screen.CHAT }
+
     Scaffold(
         bottomBar = {
             // The status line sits on every screen, above the bar a thumb reaches: one place, one look.
