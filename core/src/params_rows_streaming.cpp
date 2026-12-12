@@ -21,6 +21,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.enabled; });
         d.details = "On, only the experts each token needs are read from storage, and recent ones stay in RAM. Turn it "
                     "off only for a model that fits in RAM with room to spare.";
+        guide(d, "Runs models larger than your memory.", "Faster only when the whole model fits in memory.");
         t.push_back(d);
     }
     {
@@ -32,6 +33,9 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_mb; });
         d.details = "Experimental. Needs the layers on that device and their experts kept on the host.";
+        guide(d, "Fewer uploads and faster answers, until the card is full.",
+              "Leaves the card's memory for other uses.",
+              {"0", "1024", "2048", "4096", "8192", "12288", "16384", "24576"});
         t.push_back(d);
     }
     {
@@ -42,6 +46,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         at_least(d, 0, "MiB");
         special(d, "0", "nothing beyond the accounted buffers");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_headroom_mb; });
+        guide(d, "Less risk that the card runs out of memory.", "More room for the cache.",
+              {"0", "256", "512", "1024", "2048"});
         t.push_back(d);
     }
     {
@@ -63,6 +69,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         special(d, "0", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.moe.device_cache_cpu_share; });
         d.details = "Experimental. Below 1 the cache keeps learning which experts are hot.";
+        guide(d, "The processor does more, which helps on a slow link to the card.",
+              "The card does more, after more uploads.", {"0", "0.25", "0.5", "0.75", "1"});
         t.push_back(d);
     }
     {
@@ -74,6 +82,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_fill_lanes; });
         d.details = "Experimental. For a machine whose graphics share the main memory.";
+        guide(d, "More reads at once, if the storage keeps up.", "0 copies the experts from memory instead.",
+              {"0", "1", "2", "4", "8"});
         t.push_back(d);
     }
     {
@@ -84,6 +94,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, 0, MoeStreamConfig::device_cache_fill_delay_us_max, "us");
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_fill_delay_us; });
+        guide(d, "Exposes a read that comes too early.", "0 adds no delay.", {"0", "100", "1000", "10000"});
         t.push_back(d);
     }
     {
@@ -95,6 +106,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         d.switches = {{"--device-cache-lend", "true"}, {"--no-device-cache-lend", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.device_cache_lend; });
         d.details = "Experimental. Needs a device cache and no misses computed on the CPU.";
+        guide(d, "Long prompts get more memory. The answer starts with an empty cache.",
+              "The cache stays warm between messages.");
         t.push_back(d);
     }
     {
@@ -106,6 +119,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         d.switches = {{"--device-cache-warm", "true"}, {"--no-device-cache-warm", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.device_cache_warm; });
         d.details = "Experimental. The plan sets it where a short session would otherwise pay those first uploads.";
+        guide(d, "The first answer is faster, the load longer.", "The load is shorter, the first answer slower.");
         t.push_back(d);
     }
     {
@@ -117,6 +131,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_read_ahead; });
         d.details = "Experimental. Works only where the host writes the cache in place.";
+        guide(d, "Fewer waits when the guesses are right, wasted reads when they are not.", "No wasted reads.",
+              {"0", "2", "4", "8", "16"});
         t.push_back(d);
     }
     {
@@ -127,6 +143,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         typical(d, usual::io_threads_lo, usual::io_threads_hi);
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.io_threads; });
         d.details = "The plan measures the storage and picks the fastest count.";
+        guide(d, "Faster on quick storage.", "Better on slow storage, which parallel reads can slow down.",
+              {"1", "2", "3", "4", "6", "8"});
         t.push_back(d);
     }
     {
@@ -137,6 +155,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         d.switches = {{"--no-odirect", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.o_direct; });
         d.details = "The plan checks that it reads correctly on this storage.";
+        guide(d, "Uses less memory.", "Can help if the storage reads badly without the system's cache.");
         t.push_back(d);
     }
     {
@@ -149,6 +168,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.overlap; });
         d.details = "Often faster. The plan keeps it only where it measures faster, and turns it off where a device "
                     "holds layers without an expert cache.";
+        guide(d, "Less waiting for storage.", "Use this if answers got slower with it on.");
         t.push_back(d);
     }
     {
@@ -159,6 +179,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         d.flag.clear();
         d.switches = {{"--io-two-wave", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.io_two_wave; });
+        guide(d, "Reading starts sooner.", "All of a layer's reads start together.");
         t.push_back(d);
     }
     {
@@ -169,6 +190,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         d.flag.clear();
         d.switches = {{"--trial-overlap", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.trial.overlap; });
+        guide(d, "The first answer also measures which way is faster.", "Nothing is measured.");
         t.push_back(d);
     }
     {
@@ -179,6 +201,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.device_tier; });
+        guide(d, "1 times the cache, 0 times running without it.", "-1 measures nothing.", {"-1", "0", "1"});
         t.push_back(d);
     }
     {
@@ -190,6 +213,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.shared_device_side; });
+        guide(d, "1 times the graphics side, 0 the processor.", "-1 measures nothing.", {"-1", "0", "1"});
         t.push_back(d);
     }
     {
@@ -201,6 +225,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, -1, KnobTrialConfig::spec_side_drafter, "side");
         special(d, "-1", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.spec_side; });
+        guide(d, "1 times the model's own head, 2 the draft model, 0 neither.", "-1 measures nothing.",
+              {"-1", "0", "1", "2"});
         t.push_back(d);
     }
     {
@@ -211,6 +237,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.staging_side; });
+        guide(d, "1 times the copy, 0 times running without it.", "-1 measures nothing.", {"-1", "0", "1"});
         t.push_back(d);
     }
     {
@@ -233,6 +260,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, -1.0, KnobTrialConfig::answer_prompt_per_token_max);
         special(d, "-1", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.trial.answer_prompt_per_token; });
+        guide(d, "Long prompts count more in the choice.", "Long answers count more. -1 is off.",
+              {"-1", "0.5", "1", "4", "16"});
         t.push_back(d);
     }
     {
@@ -244,6 +273,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, -1, 1, "side");
         special(d, "-1", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.width_side; });
+        guide(d, "1 times the plan's width, 0 the narrower one.", "-1 measures nothing.", {"-1", "0", "1"});
         t.push_back(d);
     }
     {
@@ -254,6 +284,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         bounds(d, 0, RunConfig::tokens_max, "tokens");
         special(d, "0", "none");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.width_narrow; });
+        guide(d, "Closer to the plan's width.", "A narrower pass to compare. 0 compares nothing.",
+              {"0", "128", "256", "512", "1024"});
         t.push_back(d);
     }
     {
@@ -264,6 +296,7 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         d.switches = {{"--release-mmap", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.release_mmap; });
         d.details = "Turn it on for Windows, where the open mapping slows parallel reads.";
+        guide(d, "Parallel reads are faster on Windows.", "Needed when part of the model is still read from the file.");
         t.push_back(d);
     }
 }
@@ -303,6 +336,9 @@ void cache_rows(std::vector<ParamDesc> & t) {
         d.details = "Larger means fewer reads and faster tokens, up to the size of all the experts. Below " +
                     std::to_string(MoeStreamConfig::cache_min_mb) +
                     " MiB it holds less than one token needs and only churns.";
+        guide(d, "Faster answers, less memory for other apps.", "More memory for other apps, more reads from storage.",
+              {"0", "1536", "2048", "3072", "4096", "6144", "8192", "12288", "16384", "24576", "32768", "49152",
+               "65536"});
         t.push_back(d);
     }
     {
@@ -312,6 +348,8 @@ void cache_rows(std::vector<ParamDesc> & t) {
         at_least(d, 0, "MiB");
         typical(d, usual::cache_floor_lo_mb, usual::cache_floor_hi_mb);
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.cache_floor_mb; });
+        guide(d, "Other apps stay responsive, answers may slow down.",
+              "More memory for the model. Other apps may be closed.", {"1024", "1536", "2048", "3072", "4096", "8192"});
         t.push_back(d);
     }
     {
@@ -321,6 +359,8 @@ void cache_rows(std::vector<ParamDesc> & t) {
         at_least(d, 0, "MiB");
         special(d, "0", "no cap");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.cache_ceil_mb; });
+        guide(d, "The cache may grow further.", "Keeps the cache small. 0 sets no limit.",
+              {"0", "2048", "4096", "8192", "16384", "32768"});
         t.push_back(d);
     }
     {
@@ -331,6 +371,8 @@ void cache_rows(std::vector<ParamDesc> & t) {
         bounds(d, 0, MoeStreamConfig::routing_record_tokens_max, "tokens");
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.routing_record_tokens; });
+        guide(d, "The next plan knows this model better, after a slower first answer.",
+              "Less recording, a rougher plan. 0 records nothing.", {"0", "128", "256", "512", "1024"});
         t.push_back(d);
     }
     {
@@ -341,6 +383,7 @@ void cache_rows(std::vector<ParamDesc> & t) {
         d.flag.clear();
         d.switches = {{"--record-unstreamed", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.record_unstreamed; });
+        guide(d, "The next plan knows which experts you use.", "No recording cost.");
         t.push_back(d);
     }
 }
@@ -379,6 +422,9 @@ void memory_rows(std::vector<ParamDesc> & t) {
         bind_int(d, [](RunConfig & c) -> int & { return c.n_ubatch; });
         d.details = "Wider reads long prompts faster but takes memory from the expert cache, and --auto picks it from "
                     "this machine's memory. It does not change how fast the answer is written.";
+        guide(d, "Reads long prompts faster and uses more memory.",
+              "Leaves memory for the cache, but long prompts take longer.",
+              {"0", "128", "256", "512", "1024", "2048", "4096", "8192"});
         t.push_back(d);
     }
     {
@@ -392,6 +438,8 @@ void memory_rows(std::vector<ParamDesc> & t) {
         bind_int(d, [](RunConfig & c) -> int & { return c.ctx_checkpoints; });
         d.details = "Only for models whose state cannot be cut anywhere, such as recurrent or sliding-window ones. "
                     "Each copy takes memory.";
+        guide(d, "Editing an older message restarts faster.",
+              "Uses less memory, but an edit may reread the whole chat.", {"0", "4", "8", "16", "32"});
         t.push_back(d);
     }
     {
@@ -403,6 +451,8 @@ void memory_rows(std::vector<ParamDesc> & t) {
         typical(d, usual::checkpoint_step_lo, usual::checkpoint_step_hi);
         special(d, "0", "no minimum");
         bind_int(d, [](RunConfig & c) -> int & { return c.checkpoint_min_step; });
+        guide(d, "Fewer copies, less memory.", "An edit restarts closer to where you made it.",
+              {"0", "1024", "2048", "4096", "8192", "16384"});
         t.push_back(d);
     }
     {
@@ -412,6 +462,7 @@ void memory_rows(std::vector<ParamDesc> & t) {
         d.flag.clear();
         d.switches = {{"--row-stream", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.row_stream; });
+        guide(d, "Frees the memory those tables use.", "Avoids a small read for each token.");
         t.push_back(d);
     }
     {
@@ -421,6 +472,7 @@ void memory_rows(std::vector<ParamDesc> & t) {
         at_least(d, 0, "MiB");
         typical(d, usual::row_stream_lo_mb, usual::row_stream_hi_mb);
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.row_stream_mb; });
+        guide(d, "Fewer reads from storage.", "Less memory used.", {"32", "64", "128", "256"});
         t.push_back(d);
     }
     {
@@ -434,6 +486,8 @@ void memory_rows(std::vector<ParamDesc> & t) {
         bind_int(d, [](RunConfig & c) -> int & { return c.n_gpu_layers; });
         d.details = "Much faster than streaming, since their experts stay on the device. The plan fills the device as "
                     "far as it fits.";
+        guide(d, "Faster, until the card's memory is full. Too many and the load fails.",
+              "Uses less of the card's memory and is slower.", {"0", "8", "16", "24", "32", "48", "64", "99"});
         t.push_back(d);
     }
     {
@@ -526,6 +580,7 @@ void memory_rows(std::vector<ParamDesc> & t) {
         d.type = ParamType::Text;
         d.value_hint = "NAMES";
         d.device_choices = DeviceChoices::Backends;
+        d.device_help = "The devices the engine may use at all.";
         d.device_none_label = "Every device it finds";
         d.get = [](const RunConfig & c) {
             std::string s;
@@ -553,6 +608,7 @@ void memory_rows(std::vector<ParamDesc> & t) {
         d.type = ParamType::Choice;
         d.value_hint = "auto|all|cpu|NAMES";
         d.device_choices = DeviceChoices::Answer;
+        d.device_help = "The parts of this machine that write the answer.";
         const std::vector<std::pair<DeviceUse, ParamChoice>> uses = {{DeviceUse::Auto, {"auto", "auto"}},
                                                                      {DeviceUse::All, {"all", "all"}},
                                                                      {DeviceUse::CpuOnly, {"cpu", "CPU only"}}};
