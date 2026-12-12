@@ -52,6 +52,9 @@ enum class Headroom {
 
 // A compute device the graph could run on, as ggml reports it. Kept deliberately thin: the planner
 // only ever asks "how much memory does it have of its own, and can we address it from the host".
+// How a device expert cache's misses reach its slots from the file (ComputeDevice::miss_fill).
+enum class MissFill { Unknown, InPlace, Staged };
+
 struct ComputeDevice {
     // Backend-reported name. No rule reads meaning into it; it is compared only with the device a
     // caller named themselves (`prefill.device`), to find that device's facts, and it is the name a
@@ -158,14 +161,15 @@ struct ComputeDevice {
     // negative there is not evidence of absence. See probe_devices().
     Tri host_ptr_buffers = Tri::Unknown;
 
-    // Whether the host can write this device's buffers in place, so a device expert cache's misses are
-    // read from the file straight into its slots on several reader lanes (moe/cache_fill.h). Asked of
-    // the backend, not of its name: the capability is the function its registry exports for it, the
-    // one llama.cpp's cache asks for. No where the backend exports none: the cache then copies each
-    // miss out of the model's mapping, whose expert pages were handed back, so the miss is a read the
-    // copying thread faults in on its own. Yes says the export exists, and a buffer may still refuse
-    // (a card whose memory is not managed); Unknown where it was not asked, priced as before.
-    Tri fills_in_place = Tri::Unknown;
+    // How a device expert cache's misses reach its slots when the reader lanes fill them from the file
+    // (moe/cache_fill.h). Asked of the backend, not of its name: the capability is the function its
+    // registry exports for it, the one llama.cpp's cache asks for. InPlace where it exports one: the
+    // lanes read straight into the slots (a buffer may still refuse, a card whose memory is not
+    // managed). Staged where it exports none: the lanes read into host memory and llama.cpp uploads
+    // from there, through the backend's own write, which may also lay the weights out its own way.
+    // Unknown where it was not asked, priced as in place. Without the fill (no lanes asked, or the
+    // session's install refused) every device's misses are copied out of the model's mapping instead.
+    MissFill miss_fill = MissFill::Unknown;
 
     // True when this device can copy while it computes. On a device across a link it is the
     // difference between a transfer that costs its own time and one that hides behind the previous
@@ -283,9 +287,14 @@ struct ComputeDevice {
     // needs. What it is underneath is the backend's business; the rate is the fact.
     double upload_host_buffer_gibs = 0.0;
 
-    // The upload a miss in a device expert cache is priced at: the pageable rate, or the host buffer's
-    // where only that was measured. 0 where neither was.
-    double effective_upload_gibs() const { return upload_gibs > 0.0 ? upload_gibs : upload_host_buffer_gibs; }
+    // The upload a miss in a device expert cache is priced at, in GiB/s, 0 where neither rate was measured:
+    // from ordinary host memory, where a resident or streamed expert lives, else from the device's own host
+    // memory. `from_host_buffer`: the other way round, for an upload whose source is the device's own host
+    // memory where it offers one (the staging a staged fill reads into).
+    double effective_upload_gibs(bool from_host_buffer = false) const {
+        const double first = from_host_buffer ? upload_host_buffer_gibs : upload_gibs;
+        return first > 0.0 ? first : from_host_buffer ? upload_gibs : upload_host_buffer_gibs;
+    }
 };
 
 // The measured read rate at one (request size, lane count) point. A curve of these is the only
@@ -327,13 +336,12 @@ struct StorageFacts {
     double refault_mibs = 0.0;
 
     // What a device expert cache's miss is read at where the cache copies it out of the model's mapping
-    // (a device whose backend does not let the host write its buffers in place,
-    // ComputeDevice::fills_in_place), in MiB/s, 0 when not measured. Timed on the path itself: expert
-    // slices whose pages were handed back the way the engine hands them back at load, each copied on one
-    // thread, so every byte is faulted in from the file. Neither the lanes' rate (the copy has one
-    // thread, which waits on each fault) nor the refault rate (the faults run along a slice, where the
-    // kernel reads ahead, not scattered pages) is that price. 0 where the platform cannot hand the pages
-    // back (from the mapping and from its cache of the file), or the probe had no expert spans to read.
+    // (where no fill from the file is installed, ComputeDevice::miss_fill), in MiB/s, 0 when not measured. Timed on the
+    // path itself: expert slices whose pages were handed back the way the engine hands them back at load, each copied
+    // on one thread, so every byte is faulted in from the file. Neither the lanes' rate (the copy has one thread, which
+    // waits on each fault) nor the refault rate (the faults run along a slice, where the kernel reads ahead, not
+    // scattered pages) is that price. 0 where the platform cannot hand the pages back (from the mapping and from its
+    // cache of the file), or the probe had no expert spans to read.
     double mapped_copy_mibs = 0.0;
     // The bytes the same copies moved per major fault the process took for them (getrusage), 0 when not
     // measured: how much the kernel reads in for one fault on this path (a page, or a page and what it

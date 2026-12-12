@@ -6146,72 +6146,94 @@ int main() {
                   "shared cache, reserved memory: the plan says how much of the cache is the device's own",
                   dg ? dg->reason : "no line");
         }
-        // A device whose backend does not let the host write its buffers in place: the cache copies each miss
-        // out of the mapping on the copying thread, so a miss is priced on one lane, not the fill's best count
-        // (#876: priced at about 22 tok/s on the best lanes, served at 5.5-8.4). Where the storage's one lane
-        // is slow enough, the stream serves instead.
+        // The three ways a miss reaches a slot (miss_read). In place: the fill's lanes read into the slot. Staged (a
+        // backend that does not let the host write its buffers in place): the lanes read into host memory and the
+        // backend uploads it, one after the other. Copied (no fill lanes): the cache copies each miss out of the
+        // mapping on the copying thread (#876: priced at about 22 tok/s on the best lanes, served at 5.5-8.4).
         {
             const auto priced = [](const Plan & p) {
                 const Decision * x = find(p, "device-cache-mb");
                 return x ? std::strtod(x->reason.c_str(), nullptr) : 0.0; // "N tok/s with every layer on ..."
             };
-            HardwareProfile fills = uma, copies = uma;
-            fills.devices[1].fills_in_place = Tri::Yes;
-            copies.devices[1].fills_in_place = Tri::No;
+            const auto reason = [](const Plan & p) {
+                const Decision * x = find(p, "device-cache-mb");
+                return x ? x->reason : std::string("no decision");
+            };
+            HardwareProfile fills = uma, stages = uma;
+            fills.devices[1].miss_fill = MissFill::InPlace;
+            stages.devices[1].miss_fill = MissFill::Staged;
+            stages.devices[1].upload_host_buffer_gibs = 0.5; // the backend's own write, repacking as it goes
+            stages.devices[1].upload_gibs = 4.0;             // not the staging's source: unused here
             const Plan in_place = plan_run(long_ctx, fills, model, pl, PlanRequest{}, PlannerPolicy::defaults());
-            const Plan copied = plan_run(long_ctx, copies, model, pl, PlanRequest{}, PlannerPolicy::defaults());
-            const Decision * dc = find(copied, "device-cache-mb");
-            check(priced(in_place) > 0.0 && priced(copied) > 0.0 && priced(copied) < priced(in_place),
-                  "shared cache, no in-place fill: the cache side is priced lower, its misses on one lane",
-                  std::to_string(priced(copied)) + " vs " + std::to_string(priced(in_place)) + " tok/s");
-            check(dc && dc->reason.find("copied out of the model's mapping") != std::string::npos &&
-                      dc->reason.find("on 1 lane (the copy's own rate unmeasured)") != std::string::npos,
-                  "shared cache, no in-place fill, the copy untimed: one lane stands in, and the plan says so",
-                  dc ? dc->reason : "no decision");
-            // The storage probe timed the copy itself: that rate prices the miss, and the plan says it was measured.
-            HardwareProfile timed_copy = copies;
+            const Plan staged = plan_run(long_ctx, stages, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            check(priced(in_place) > 0.0 && priced(staged) > 0.0 && priced(staged) < priced(in_place) &&
+                      reason(staged).find("read into host memory at") != std::string::npos &&
+                      reason(staged).find("uploaded at 0.5 GiB/s") != std::string::npos,
+                  "shared cache, staged: the lanes' read and the upload from the device's own host memory, in series",
+                  reason(staged));
+            check(in_place.config.moe.device_cache_read_ahead > 0 &&
+                      (staged.config.moe.device_cache_mb == 0 || staged.config.moe.device_cache_read_ahead == 0),
+                  "shared cache, staged: no read-ahead, which only a cache filled in place does");
+            HardwareProfile unmeasured = stages;
+            unmeasured.devices[1].upload_host_buffer_gibs = unmeasured.devices[1].upload_gibs = 0.0;
+            const Plan untimed = plan_run(long_ctx, unmeasured, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            check(reason(untimed).find("the upload's own rate unmeasured") != std::string::npos &&
+                      std::fabs(priced(untimed) - priced(in_place)) < 1e-6,
+                  "shared cache, staged, the upload unmeasured: the read alone prices it, and the plan says so",
+                  reason(untimed));
+            HardwareProfile slow_upload = stages;
+            slow_upload.devices[1].upload_host_buffer_gibs = 0.02;
+            const Plan slowed = plan_run(long_ctx, slow_upload, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            check(slowed.config.moe.device_cache_mb == 0 && slowed.config.moe.enabled,
+                  "shared cache, staged behind a slow upload: the stream serves", reason(slowed));
+
+            // Copied: no fill lanes, typed by hand. The copy's rate from the surest source: a decode here, the
+            // storage probe's timing, else one lane, said to be unmeasured.
+            PlanRequest no_fill;
+            no_fill.pinned = {"device-cache-fill-lanes"};
+            RunConfig unfilled = long_ctx;
+            unfilled.moe.device_cache_fill_lanes = 0;
+            const Plan copied = plan_run(unfilled, fills, model, pl, no_fill, PlannerPolicy::defaults());
+            check(priced(copied) > 0.0 && priced(copied) < priced(in_place) &&
+                      reason(copied).find("copied out of the model's mapping") != std::string::npos &&
+                      reason(copied).find("on 1 lane (the copy's own rate unmeasured)") != std::string::npos,
+                  "shared cache, no fill lanes: copied, one lane stands in, and the plan says so",
+                  std::to_string(priced(copied)) + " vs " + std::to_string(priced(in_place)) + ": " + reason(copied));
+            HardwareProfile timed_copy = fills;
             timed_copy.storage.mapped_copy_mibs = 40.0;
-            const Plan measured = plan_run(long_ctx, timed_copy, model, pl, PlanRequest{}, PlannerPolicy::defaults());
-            const Decision * dm = find(measured, "device-cache-mb");
-            check(dm && dm->reason.find("at 40 MiB/s, as the storage probe copied them") != std::string::npos &&
+            const Plan measured = plan_run(unfilled, timed_copy, model, pl, no_fill, PlannerPolicy::defaults());
+            check(reason(measured).find("at 40 MiB/s, as the storage probe copied them") != std::string::npos &&
                       priced(measured) > 0.0 && priced(measured) < priced(copied),
                   "shared cache, the copy timed by the probe: its rate prices the miss, below the one-lane stand-in",
-                  dm ? dm->reason : "no decision");
-            check(measured.config.moe.device_cache_mb == 0 && measured.config.moe.enabled,
-                  "shared cache, the copy timed slow: the stream serves", dm ? dm->reason : "no decision");
+                  reason(measured));
             // A decode here measured what a fault cost its steps: with the bytes a fault moves on that path, it
             // prices the copied miss ahead of the probe's timing; without those bytes the probe's timing stands.
             ModelProfile faulted = model;
             faulted.knobs.decode_fault_s = 100e-6;
             HardwareProfile per_fault = timed_copy;
             per_fault.storage.mapped_copy_fault_bytes = 64.0 * 1024.0; // 64 KiB a fault: 625 MiB/s at 100 us
-            const Plan decoded = plan_run(long_ctx, per_fault, faulted, pl, PlanRequest{}, PlannerPolicy::defaults());
-            const Decision * dd = find(decoded, "device-cache-mb");
-            check(dd && dd->reason.find("at 625 MiB/s, as a decode here faulted them") != std::string::npos,
-                  "shared cache, a decode's fault cost: it prices the copied miss ahead of the probe",
-                  dd ? dd->reason : "no decision");
+            const Plan decoded = plan_run(unfilled, per_fault, faulted, pl, no_fill, PlannerPolicy::defaults());
+            check(reason(decoded).find("at 625 MiB/s, as a decode here faulted them") != std::string::npos,
+                  "shared cache, a decode's fault cost: it prices the copied miss ahead of the probe", reason(decoded));
             const Decision * dr = find(decoded, "read-rate");
             check(dr && dr->reason.find("100 us per major fault") != std::string::npos &&
                       dr->source == Source::Measured,
                   "shared cache, a decode's fault cost: the read-rate line says it", dr ? dr->reason : "none");
-            const Plan unconverted =
-                plan_run(long_ctx, timed_copy, faulted, pl, PlanRequest{}, PlannerPolicy::defaults());
-            const Decision * du = find(unconverted, "device-cache-mb");
-            check(du && du->reason.find("as the storage probe copied them") != std::string::npos,
+            const Plan unconverted = plan_run(unfilled, timed_copy, faulted, pl, no_fill, PlannerPolicy::defaults());
+            check(reason(unconverted).find("as the storage probe copied them") != std::string::npos,
                   "shared cache, a fault cost with no bytes a fault moves: the probe's timing stands",
-                  du ? du->reason : "no decision");
-            HardwareProfile slow = copies;
+                  reason(unconverted));
+            // Where the storage's one lane is slow enough the copy loses to the stream; the same lane with the
+            // fill on its lanes keeps the cache.
+            HardwareProfile slow = fills;
             for (RateSample & s : slow.storage.rate_curve)
                 if (s.lanes == 1) s.mib_per_s = 20.0;
-            const Plan streamed = plan_run(long_ctx, slow, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            const Plan streamed = plan_run(unfilled, slow, model, pl, no_fill, PlannerPolicy::defaults());
             check(streamed.config.moe.device_cache_mb == 0 && streamed.config.moe.enabled,
-                  "shared cache, no in-place fill on a slow lane: the stream serves",
-                  find(streamed, "device-cache-mb") ? find(streamed, "device-cache-mb")->reason : "no decision");
-            HardwareProfile fast_fill = slow;
-            fast_fill.devices[1].fills_in_place = Tri::Yes;
-            const Plan kept = plan_run(long_ctx, fast_fill, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+                  "shared cache, copied on a slow lane: the stream serves", reason(streamed));
+            const Plan kept = plan_run(long_ctx, slow, model, pl, PlanRequest{}, PlannerPolicy::defaults());
             check(kept.config.moe.device_cache_mb > 0,
-                  "shared cache, the same slow lane with the in-place fill: the cache still serves, on the best lanes");
+                  "shared cache, the same slow lane filled in place: the cache still serves, on the best lanes");
         }
         // A size typed by hand asks for this side at that size; the placement is still the plan's. Skipping
         // the side left the stream on the cores beside a cache nothing could use, and the load failed.

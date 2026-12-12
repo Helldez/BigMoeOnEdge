@@ -2309,6 +2309,31 @@ int main(int argc, char ** argv) {
                             }
                         }
                     }
+                    // s) staged: the loopback device's buffers are not the host's to write in place, so with fill
+                    // lanes each miss is read from the file into host staging and uploaded from there (#877),
+                    // warmed at load the same way. The slot must hold the bytes the mapping's upload gave it.
+                    {
+                        RunConfig staged = cached_s;
+                        staged.moe.device_cache_fill_lanes = 2;
+                        RunConfig staged_warm = staged;
+                        staged_warm.moe.device_cache_warm = true;
+                        staged_warm.moe.device_cache_warm_experts = every_expert(model);
+                        std::string s_staged, s_staged_warm;
+                        bool warmed = false;
+                        if (!gen(staged, s_staged, err) || !gen_warm(staged_warm, s_staged_warm, warmed, err)) {
+                            std::printf("[FAIL] G25s a staged device cache run failed: %s\n", err.c_str());
+                            ++fails;
+                        } else {
+                            fails += check("G25s device cache filled through staging == resident experts", s_placed,
+                                           s_staged);
+                            fails += check("G25s device cache warmed through staging == resident experts", s_placed,
+                                           s_staged_warm);
+                            if (!warmed) {
+                                std::printf("[FAIL] G25s the staged warm filled no slot\n");
+                                ++fails;
+                            }
+                        }
+                    }
                     // d) part of the misses computed on the host from the resident copy instead of
                     // uploaded: llama.cpp builds the layer's experts on both and adds the halves, each
                     // weighted only for the experts it computed. The 4 MiB cache is full within the

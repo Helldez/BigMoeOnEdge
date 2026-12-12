@@ -6,6 +6,7 @@
 #include "ggml.h"
 #include "llama.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -162,7 +163,11 @@ CacheFill::install(llama_context * ctx, const std::string & model_path, int lane
     for (int i = 0; i < lanes; ++i) {
         impl->lanes.emplace_back([p = impl.get(), i] { p->work(i); });
     }
-    if (!llama_set_moe_cache_fill(ctx, &Impl::cb, impl.get())) {
+    // A staged fill's host memory starts where the readers read into without a bounce of their own.
+    size_t dst_align = 1;
+    for (const auto & r : impl->readers)
+        dst_align = std::max(dst_align, r->buffer_align());
+    if (!llama_set_moe_cache_fill(ctx, &Impl::cb, impl.get(), dst_align)) {
         return nullptr;
     }
     return std::unique_ptr<CacheFill>(new CacheFill(std::move(impl)));

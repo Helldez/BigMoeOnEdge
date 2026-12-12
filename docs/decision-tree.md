@@ -769,7 +769,8 @@ flowchart TD
     plan_backends["<b>plan.backends</b><br/>One backend per card"]
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
-    plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>A device that refuses the in-place fill: its cache's misses priced as the copy they are"]
+    plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>No fill lanes: the cache's misses priced as the copy they are"]
+    plan_shared_cache_staged["<b>plan.shared-cache.staged</b><br/>A device the host cannot write in place: its misses staged and uploaded"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
     plan_cache_warm["<b>plan.cache-warm</b><br/>A device expert cache warmed at load from the model's routing record [EXPERIMENTAL]"]
     plan_failed_width["<b>plan.failed-width</b><br/>A device that failed under the graph is handed half its width"]
@@ -817,6 +818,7 @@ flowchart TD
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
+    plan_shared_cache -->|"the cache side is priced on fill lanes"| plan_shared_cache_staged
     plan_tier -->|"a device qualifies"| plan_tier_rates
     plan_tier_rates -->|"faster"| plan_tier_measured
     plan_tier_measured -->|"cache wins"| plan_tier_arm
@@ -1102,19 +1104,31 @@ flowchart TD
   `trial.answer_device` unless confirmed, `fallback` = the streaming plan.
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
 
-#### `plan.shared-cache.copied` — A device that refuses the in-place fill: its cache's misses priced as the copy they are
+#### `plan.shared-cache.copied` — No fill lanes: the cache's misses priced as the copy they are
 - parent: `plan.shared-cache`
 - when: the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)
 - code: `core/src/plan/cost_model.cpp` · `miss_read`
-- condition: `if (dev.fills_in_place == Tri::No) {`
-- The device's backend exports no in-place write of its buffers (`fills_in_place`, asked of its
-  registry in `probe_devices`): the cache copies each miss out of the model's mapping, whose expert
-  pages were handed back → a miss is priced at what a decode here measured (`decode_fault_s` over
-  `mapped_copy_fault_bytes`, `plan.read-rate`), else at the storage probe's timing of that copy
-  (`mapped_copy_mibs`), else at the storage's one-lane rate at the expert slice, and the plan's
-  words say which.
-- Otherwise (Yes or Unknown) the misses are priced on the fill's lanes: the storage's best count, or
-  `device_cache_fill_lanes` where a configuration sets it.
+- condition: `if (fill_lanes == 0) {`
+- No fill from the file (`device_cache_fill_lanes` 0, typed by hand): the cache copies each miss out of
+  the model's mapping, whose expert pages were handed back → a miss is priced at what a decode here
+  measured (`decode_fault_s` over `mapped_copy_fault_bytes`, `plan.read-rate`), else at the storage
+  probe's timing of that copy (`mapped_copy_mibs`), else at the storage's one-lane rate at the expert
+  slice, and the plan's words say which. No read-ahead.
+- Otherwise the misses are priced on the fill's lanes (the storage's best count, or the count a
+  configuration sets): in place, or staged (`plan.shared-cache.staged`).
+
+#### `plan.shared-cache.staged` — A device the host cannot write in place: its misses staged and uploaded
+- parent: `plan.shared-cache`
+- when: the cache side is priced on fill lanes
+- code: `core/src/plan/cost_model.cpp` · `miss_read`
+- condition: `if (dev.miss_fill == MissFill::Staged) {`
+- The device's backend exports no in-place write of its buffers (`miss_fill`, asked of its registry in
+  `probe_devices`): llama.cpp reads each miss into host staging on the fill's lanes and uploads it →
+  priced at the lanes' rate and the device's upload rate from its own host memory
+  (`upload_rate_gibs`, measured for such a device even on a shared pool), one after the other; with
+  the upload unmeasured, at the read alone, said so. No read-ahead (only a cache filled in place reads
+  ahead).
+- InPlace or Unknown → the lanes' rate into the slots, with read-ahead.
 
 #### `plan.record-unstreamed` — A run that does not stream records its routing where no record exists
 - parent: —

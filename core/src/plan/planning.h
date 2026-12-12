@@ -290,41 +290,66 @@ Plan plan_run_placed(const RunConfig & base,
                      const PlannerPolicy & pol);
 
 // What a device expert cache's miss is read at, in MiB/s, and the words for it: the one place a miss's rate
-// is chosen, for every rule that prices one. Where the host writes the device's buffers in place the reader
-// lanes fill the slots (`asked` of them, else the storage's best count at the expert's slice), at the
-// storage's rate there. Where the backend refuses that (ComputeDevice::fills_in_place) the cache copies each
-// miss out of the model's mapping, whose expert pages were handed back, and the thread that copies faults the
-// bytes in. Its rate, from the surest source there is: a decode here (the seconds a fault cost its steps,
-// StorageFacts::decode_fault_s, over the bytes a fault moves on that path, mapped_copy_fault_bytes), else the
-// storage probe's timing of the copy (mapped_copy_mibs), else the one-lane rate at the slice, said to be
-// unmeasured. Measured on a 12 GB phone with a Snapdragon NPU, a cache priced at the best lanes at about 22
-// tok/s decoded at 5.5 to 8.4, each token's time 67 ms plus 270 us per major fault (#876).
+// is chosen, for every rule that prices one. `fill_lanes` is the fill's lanes: > 0 as asked, < 0 the storage's
+// best count at the expert's slice (the plan's own choice), 0 no fill. The three ways a miss reaches a slot:
+// - in place (ComputeDevice::miss_fill InPlace, or Unknown): the lanes read straight into the slot, at the
+//   storage's rate there;
+// - staged (Staged): the lanes read into host memory and the backend's own write uploads it, at the device's
+//   upload rate from its own host memory (effective_upload_gibs), one after the other;
+// - copied (no fill): the cache copies each miss out of the model's mapping, whose expert pages were handed
+//   back, and the thread that copies faults the bytes in. Its rate, from the surest source there is: a decode
+//   here (the seconds a fault cost its steps, StorageFacts::decode_fault_s, over the bytes a fault moves on
+//   that path, mapped_copy_fault_bytes), else the storage probe's timing of the copy (mapped_copy_mibs), else
+//   the one-lane rate at the slice, said to be unmeasured.
+// Measured on a 12 GB phone with a Snapdragon NPU before the staged fill existed, a cache priced at the best
+// lanes at about 22 tok/s decoded at 5.5 to 8.4, each token's time 67 ms plus 270 us per major fault (#876).
 struct MissRead {
-    enum class From { Lanes, Decode, Probe, OneLane };
-    double mibs = 0.0; // 0: no price
-    uint32_t lanes = 0;
+    enum class Path { InPlace, Staged, Copied };
+    enum class From { Lanes, Decode, Probe, OneLane }; // where the rate of a copied miss came from
+    Path path = Path::InPlace;
     From from = From::Lanes;
-    bool copied() const { return from != From::Lanes; }
+    double mibs = 0.0;        // the miss's whole rate; 0: no price
+    double read_mibs = 0.0;   // staged: the lanes' part of it
+    double upload_gibs = 0.0; // staged: the upload's part of it, 0 when unmeasured
+    uint32_t lanes = 0;
+    // how the misses reach the slots, in a few words
+    const char * path_words() const {
+        return path == Path::InPlace  ? "filled in place"
+               : path == Path::Staged ? "whose misses are staged in host memory and uploaded"
+                                      : "whose misses are copied out of the model's mapping";
+    }
     std::string words() const {
-        char b[220];
-        switch (from) {
-        case From::Lanes:
-            std::snprintf(b, sizeof(b), "read into the slots at %.0f MiB/s on %u lane%s", mibs, lanes,
-                          lanes == 1 ? "" : "s");
+        char b[260];
+        const char * s = lanes == 1 ? "" : "s";
+        switch (path) {
+        case Path::InPlace:
+            std::snprintf(b, sizeof(b), "read into the slots at %.0f MiB/s on %u lane%s", mibs, lanes, s);
             break;
-        case From::Decode:
-            std::snprintf(b, sizeof(b),
-                          "copied out of the model's mapping at %.0f MiB/s, as a decode here faulted them", mibs);
+        case Path::Staged:
+            if (upload_gibs > 0.0)
+                std::snprintf(b, sizeof(b),
+                              "read into host memory at %.0f MiB/s on %u lane%s and uploaded at %.1f GiB/s, %.0f MiB/s "
+                              "in all",
+                              read_mibs, lanes, s, upload_gibs, mibs);
+            else
+                std::snprintf(b, sizeof(b),
+                              "read into host memory at %.0f MiB/s on %u lane%s and uploaded (the upload's own rate "
+                              "unmeasured)",
+                              read_mibs, lanes, s);
             break;
-        case From::Probe:
-            std::snprintf(b, sizeof(b),
-                          "copied out of the model's mapping at %.0f MiB/s, as the storage probe copied them", mibs);
-            break;
-        case From::OneLane:
-            std::snprintf(b, sizeof(b),
-                          "copied out of the model's mapping, priced at %.0f MiB/s on 1 lane (the copy's own rate "
-                          "unmeasured)",
-                          mibs);
+        case Path::Copied:
+            if (from == From::Decode)
+                std::snprintf(b, sizeof(b),
+                              "copied out of the model's mapping at %.0f MiB/s, as a decode here faulted them", mibs);
+            else if (from == From::Probe)
+                std::snprintf(b, sizeof(b),
+                              "copied out of the model's mapping at %.0f MiB/s, as the storage probe copied them",
+                              mibs);
+            else
+                std::snprintf(b, sizeof(b),
+                              "copied out of the model's mapping, priced at %.0f MiB/s on 1 lane (the copy's own rate "
+                              "unmeasured)",
+                              mibs);
             break;
         }
         return b;
@@ -332,7 +357,7 @@ struct MissRead {
 };
 
 // cost_model.cpp
-MissRead miss_read(const HardwareProfile & hw, const ComputeDevice & dev, uint32_t slice, int asked);
+MissRead miss_read(const HardwareProfile & hw, const ComputeDevice & dev, uint32_t slice, int fill_lanes);
 double expert_share_at(const ModelProfile & model, uint64_t bytes);
 const char * expert_share_source(const ModelProfile & model);
 double fitter_decode_ceiling(const Planning & s, uint64_t host_expert_bytes);
@@ -340,11 +365,8 @@ double fitter_decode_ceiling(const Planning & s);
 double device_cache_decode_seconds(const Planning & s, const ComputeDevice & dev, uint64_t cache_bytes);
 double host_expert_flash_seconds(const Planning & s, uint64_t host_expert_bytes, double device_hit);
 double prompt_gather_seconds(const ComputeDevice & dev, uint64_t off_device);
-DeviceStepCost device_step_cost(const HardwareProfile & hw,
-                                const ModelProfile & m,
-                                const ComputeDevice & dev,
-                                MissPath path,
-                                uint32_t fill_lanes = 0);
+DeviceStepCost device_step_cost(
+    const HardwareProfile & hw, const ModelProfile & m, const ComputeDevice & dev, MissPath path, int fill_lanes = -1);
 double tokens_per_verify(double alpha, int draft);
 double accept_alpha(double share, int draft);
 StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m);
