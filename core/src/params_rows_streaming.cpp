@@ -193,9 +193,10 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         t.push_back(d);
     }
     {
-        ParamDesc d =
-            row("trial-spec", "Measure the draft", G::Speculation, L::Experimental,
-                trial_help("Time decode with the MTP head (1), a draft model (2) or no draft (0). -1 is off."));
+        ParamDesc d = row(
+            "trial-spec", "Measure the draft", G::Speculation, L::Experimental,
+            trial_help(
+                "Time decode with the MTP head (1) or a draft model (2), plus no-draft windows; 0 without. -1 off."));
         d.value_hint = "N";
         bounds(d, -1, KnobTrialConfig::spec_side_drafter, "side");
         special(d, "-1", "off");

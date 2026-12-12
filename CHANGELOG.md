@@ -144,6 +144,18 @@ Semantic Versioning.
   decode's fault cost over the bytes a fault moves on that path, which the storage probe counts beside
   its copy, ahead of the probe's timing and the one-lane stand-in. A `read-rate` line says which. This
   supersedes the unmerged #790, which saw only the lanes' reads.
+- **`--auto` no longer spends a load serving answers without a draft to time it** (#887). A load that
+  timed a draft was followed by one that served every answer without it, only to measure that side:
+  on a rented 32 GB card holding Qwen4-35B whole, the head decoded 341 and 279 tok/s and the next load
+  204 on both prompts, 30-40% slower, though the first load's numbers already showed the head winning.
+  Now the load that times a draft times the decode without one too, in windows of the same answer
+  that skip the draft once the cache has settled, alternated with drafting windows like the thread
+  count's; a skipped step is one token and the draft context still catches up, so nothing reopens. The
+  decode without a draft is kept at the drafting side's rate times what those windows measured, its
+  prompts without the draft's walk of them, and the plan after decides with no load of its own: a
+  model with a head and a draft model settles after two loads instead of three, one with only a head
+  after one instead of two.
+  A record that has every draft timed but not the decode without one times the fastest draft again.
 
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static

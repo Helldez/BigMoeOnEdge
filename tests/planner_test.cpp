@@ -801,13 +801,17 @@ int main() {
                   "draft head, unmeasured: the load drafts and times it", d ? d->reason : "no decision");
             check(validate(p.config).ok, "draft head, unmeasured: a valid config", validate(p.config).error);
         }
-        // The head timed: the next load times the decode without it.
+        // The head timed and the decode without it not (#887): no load of its own without the head; the head
+        // is served and timed again, and its load times the decode without it in windows that skip it.
         {
             ModelProfile m = headed;
             m.knobs.spec_tps = 30.0;
             const Plan p = plan_run(base_cfg(), big, m, keep);
-            check(!p.config.spec.enabled() && p.config.trial.spec_side == 0 && validate(p.config).ok,
-                  "draft head, one side timed: the other side is timed next");
+            const Decision * d = spec_of(p);
+            check(p.config.spec.is_mtp() && p.config.trial.spec_side == KnobTrialConfig::spec_side_head && d &&
+                      d->reason.find("windows") != std::string::npos && validate(p.config).ok,
+                  "draft head, one side timed: no load without it, the head's load times none in windows",
+                  d ? d->reason : "no decision");
         }
         // Both timed: kept only past the margin.
         for (const auto & c : {std::make_tuple(36.0, 30.0, true), std::make_tuple(32.0, 30.0, false),
@@ -6549,14 +6553,24 @@ int main() {
               "draft on a card, armed by the plan: the cache shrinks by the draft's bytes",
               std::to_string(armed.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole) + ", charge " +
                   std::to_string(charge >> 20) + " MiB");
-        // The side timed without the draft keeps the whole cache.
+        // The draft decided off on its measurements keeps the whole cache.
         {
             ModelProfile timed = block;
             timed.knobs.spec_tps = 30.0;
+            timed.knobs.no_spec_tps = 40.0;
             const Plan off = plan_run(base_cfg(), card, timed, busy, keep, PlannerPolicy::defaults());
-            check(!off.config.spec.enabled() && off.config.trial.spec_side == 0 &&
+            check(!off.config.spec.enabled() && off.config.trial.spec_side < 0 &&
                       off.config.moe.device_cache_mb == whole,
-                  "draft on a card, the side without it timed: the cache is whole");
+                  "draft on a card, no draft decided: the cache is whole");
+        }
+        // The head timed and the decode without it not: the head is timed again, beside the cache it shrank.
+        {
+            ModelProfile timed = block;
+            timed.knobs.spec_tps = 30.0;
+            const Plan again = plan_run(base_cfg(), card, timed, busy, keep, PlannerPolicy::defaults());
+            check(again.config.spec.is_mtp() && again.config.trial.spec_side == KnobTrialConfig::spec_side_head &&
+                      near(shrunk_by(again), charge),
+                  "draft on a card, the side without it untimed: the head's load times it in windows");
         }
         // A draft typed by hand is charged before the cache is sized.
         {
@@ -6753,7 +6767,7 @@ int main() {
         const auto plan_with = [&](const ModelProfile & m) { return plan_run(long_ctx, uma, m, pl, keep, pol); };
         const auto side_of = [](const Plan & p) { return p.config.trial.spec_side; };
 
-        // One draft a load, the head first, then the draft model, then none.
+        // One draft a load, the head first, then the draft model; none is timed in their windows.
         const Plan l1 = plan_with(both);
         check(l1.config.spec.is_mtp() && side_of(l1) == KnobTrialConfig::spec_side_head && validate(l1.config).ok,
               "which draft, load 1: the head, timed", find(l1, "spec") ? find(l1, "spec")->reason : std::string());
@@ -6771,9 +6785,12 @@ int main() {
         ModelProfile m3 = m2;
         m3.knobs.drafter_tps = 112.0;
         const Plan l3 = plan_with(m3);
-        check(!l3.config.spec.enabled() && side_of(l3) == 0 && l3.config.spec.drafter_file.empty() &&
+        // No load without a draft (#887): the fastest draft, the draft model at 112 against the head's 90, is
+        // served and timed again, and its windows time the decode without one.
+        check(l3.config.spec.is_drafter() && side_of(l3) == KnobTrialConfig::spec_side_drafter &&
                   validate(l3.config).ok,
-              "which draft, load 3: none, timed");
+              "which draft, load 3: the fastest draft again, its windows timing none",
+              find(l3, "spec") ? find(l3, "spec")->reason : std::string("no spec decision"));
         ModelProfile m4 = m3;
         m4.knobs.no_spec_tps = 66.0;
         const Plan l4 = plan_with(m4);

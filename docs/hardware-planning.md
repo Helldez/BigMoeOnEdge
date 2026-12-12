@@ -1692,11 +1692,20 @@ record's 256 tokens are in, then nothing. The next plan prices on it. It records
 times nothing, so no measured rate carries those barriers: until then the loads that time a side decide
 unpriced, and the record comes with the first load that times none.
 
-Then, one side a load:
+Then, one draft a load:
 - **A draft not timed:** the load arms it and times its decode: the head first (`--trial-spec 1`),
   then the draft model (`--trial-spec 2`, `spec = drafter` with the paired file, on the device that
   computes it fastest, [below](#where-a-draft-file-is-computed)).
-- **Every draft timed, not the decode without one:** the next load times it (`--trial-spec 0`).
+- **The decode without a draft** is timed by that same load, never by one of its own: once the cache has
+  settled, windows of the answer alternate drafting and skipping the draft, A B A B like the thread
+  count's ([measured-planning.md](measured-planning.md)), and the decode without one is kept at the
+  drafting side's rate times what those windows measured between them, its prompt rate at the prompts
+  less the draft's walk of them (`RunSummary::prefill_draft_seconds`). A skipped step is one token, the
+  draft context still catching up, so nothing reopens. A load of its own without a draft served every
+  answer on the slower side: on a rented 32 GB card holding Qwen4-35B whole the head decoded 341 and
+  279 tok/s, and the load after, timing no draft, 204 on both prompts (#887). Where every draft is timed
+  and the decode without one is not (a record from before, or answers that ended before the windows),
+  the fastest draft is timed again.
 - **All timed:** the fastest draft stays only where it serves a request faster than none by
   `PlannerPolicy::min_draft_win` (10%). A draft is not free when it does not win: its context holds
   memory beside the model.

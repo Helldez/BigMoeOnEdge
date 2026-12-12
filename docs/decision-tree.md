@@ -815,6 +815,7 @@ flowchart TD
     plan_threads_trial["<b>plan.threads.trial</b><br/>Time other thread counts on this load"]
     plan_spec["<b>plan.spec</b><br/>A model drafts where its verify is priced faster than no draft"]
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
+    plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
@@ -834,6 +835,7 @@ flowchart TD
     plan_overlap -->|"not pinned"| plan_overlap_prompts
     plan_threads -->|"unmeasured"| plan_threads_trial
     plan_spec -->|"asked"| plan_spec_sides
+    plan_spec_sides -->|"every draft timed, not the decode without one"| plan_spec_off_windows
     plan_facts_settle -.-> plan_facts_isolated
     plan_facts_isolated -.-> plan_facts_routing
     plan_facts_routing -.-> plan_facts_knobs
@@ -1629,7 +1631,8 @@ flowchart TD
 - condition: `if (lost(mk.no_spec_unviable)) {`
 - Every draft failed to open twice → off.
 - A draft not timed → this load arms it (`spec = mtp` or `drafter`, `trial.spec_side` 1 or 2) and
-  times it: one draft a load, the head first.
+  times it: one draft a load, the head first. Its load also times the decode without a draft, in windows
+  that skip the draft (`open.trials.draft-off`): no load is spent on the decode without one.
 - Every draft timed and the decode without one too → each side is a request's time (`request_costs`):
   its decode, and where every draft and the decode without one served prompts here
   (`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`) the prompt tokens this machine's
@@ -1637,8 +1640,19 @@ flowchart TD
   faster than none by `PlannerPolicy::min_draft_win` (10%); otherwise off. The prompts count only
   where every side's prompt rate was measured on prompts alike in length (`prompt_lengths_alike`);
   otherwise the decode alone decides, and no load is opened to time a prompt.
-- Every draft timed, not the decode without one → `trial.spec_side = 0`, unless loads without a draft
+- Every draft timed, not the decode without one → `plan.spec.off-windows`, unless loads without a draft
   failed twice (→ the fastest draft).
+
+#### `plan.spec.off-windows` — The decode without a draft is timed in a drafting load's windows
+- parent: `plan.spec.sides`
+- when: every draft timed, not the decode without one
+- code: `core/src/plan/rule_spec.cpp` · `pick_and_arm`
+- condition: `with_draft(*best, Source::Derived, "This load drafts, and times it against no draft.",`
+- The fastest draft is served and timed again (`trial.spec_side` 1 or 2), and its load's windows time
+  the decode without it (`open.trials.draft-off`). A record kept before loads timed it in windows, or a
+  load whose answers ended before its windows did, lands here. No load is armed without a draft
+  (`trial.spec_side = 0`): it would serve every answer on the side the drafts' own numbers expect to
+  lose, as on a rented 32 GB card where the head decoded 341 and 279 tok/s and that load 204.
 
 ## open — loading a model
 
@@ -1731,6 +1745,7 @@ flowchart TD
     open_prefill_record["<b>open.prefill-record</b><br/>What came of the prefill device, for this model's record"]
     open_cache_fit["<b>open.cache-fit</b><br/>The cache is fitted to what is free once open"]
     open_trials["<b>open.trials</b><br/>Which knobs this load times"]
+    open_trials_draft_off["<b>open.trials.draft-off</b><br/>A load that times a draft times the decode without it, in windows"]
     open_stopped["<b>open.stopped</b><br/>One stop predicate for every placement and opening stage"]
     open_attempt_before["<b>open.attempt.before</b><br/>Native fallbacks inherit the outer open's flag"]
     open_attempt_after["<b>open.attempt.after</b><br/>Discard a placement that succeeds after cancellation"]
@@ -1785,6 +1800,7 @@ flowchart TD
     open_prefill_open -->|"opening"| open_prefill_layer_weights
     open_prefill_open -->|"opening"| open_prefill_slots
     open_prefill_open -->|"opened"| open_prefill_confirm
+    open_trials -->|"a load times a draft"| open_trials_draft_off
     open_stopped --> open_attempt_before
     open_stopped --> open_attempt_after
     open_entry --> open_entry_stopped
@@ -2383,11 +2399,26 @@ flowchart TD
 - The stages run in order, each when armed:
   1. threads (the incumbent and the candidates);
   2. overlap (both sides, when the hook exists);
-  3. rate, timing one side (`device_tier`, `width_side`, `shared_device_side` or `spec_side`); on a load that drafts, only `spec_side` (`record_side_rate`).
+  3. the decode without a draft, on a load that times one (`open.trials.draft-off`);
+  4. rate, timing one side (`device_tier`, `width_side`, `shared_device_side` or `spec_side`); on a load that drafts, only `spec_side` (`record_side_rate`).
 - A cost probe always measures the plain decode cost (`req.trial`).
 - The side a load times is kept at what it decoded over its turns, less the rate probe's settling
   window, on every side alike: a side is compared once its cache is warm, not on the first touches of a
   cache that started empty.
+
+#### `open.trials.draft-off` — A load that times a draft times the decode without it, in windows
+- parent: `open.trials`
+- when: a load times a draft
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::arm_trials`
+- condition: `trials.draft_off = trials.rate && t.spec_side > 0 && cfg.spec.uses_driver();`
+- The side timed is the head or a draft model (`trial.spec_side` 1 or 2) → a stage between overlap and
+  the rate: windows of the answer alternate drafting (the incumbent) and skipping the draft
+  (`Impl::draft_paused`), as the thread count's do. A skipped step decodes one token and the draft
+  context still catches up, so nothing reopens; it is timed as the target's pass alone.
+- The verdict is a speed ratio, without against with (`finish_draft_off_stage`); the load goes on
+  drafting whatever it says. The steps it skipped are left out of the drafting side's rate.
+- Its prompts are timed without the draft's walk of them (`RunSummary::prefill_draft_seconds`), waited
+  for only on this load.
 
 ### Opening cancellation
 
@@ -2552,6 +2583,7 @@ flowchart TD
     req_stop_text["<b>req.stop-text</b><br/>A stop string in the answer"]
     req_brake["<b>req.brake</b><br/>A token stalled on a lost cache: brake the cache budget"]
     req_trial["<b>req.trial</b><br/>Feed the trial, or the cost probe"]
+    req_trial_draft_off["<b>req.trial.draft-off</b><br/>The decode without a draft, recorded from the drafting load's windows"]
     req_trial_window["<b>req.trial.window</b><br/>A trial window closes: settle, cut, decide"]
     req_trial_overlap_flip["<b>req.trial.overlap-flip</b><br/>Overlap can be switched only where the hook exists"]
     req_end_check["<b>req.end-check</b><br/>Stop the loop"]
@@ -2577,6 +2609,7 @@ flowchart TD
     req_verify -->|"failed"| req_decode_fail
     req_verify -->|"decoded"| req_accept
     req_accept -->|"emitting"| req_stop_text
+    req_trial -->|"draft-off windows timed"| req_trial_draft_off
     req_trial -->|"trial running"| req_trial_window
     req_trial -->|"overlap stage"| req_trial_overlap_flip
     req_new_chat -.-> req_render
@@ -2863,6 +2896,16 @@ flowchart TD
 - condition: `if (im.trials.stage != im.stage_done)`
 - A trial running → `req.trial.window`. Otherwise → the cost probe records the plain decode cost
   for the next plan (`plan.decode-cost`).
+
+#### `req.trial.draft-off` — The decode without a draft, recorded from the drafting load's windows
+- parent: `req.trial`
+- when: draft-off windows timed
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::note_request_mix`
+- condition: `if (trials.draft_off_ratio > 0.0) {`
+- Recorded where the drafting side's rate is (`record_side_rate`): `no_spec_tps` = that rate times the
+  windows' ratio, so both are a whole load's rate alike; `no_spec_prompt_tps` from the prompts less the
+  draft's walk. The plan after weighs the sides with no load of its own without a draft
+  (`plan.spec.sides`).
 
 #### `req.trial.window` — A trial window closes: settle, cut, decide
 - parent: `req.trial`

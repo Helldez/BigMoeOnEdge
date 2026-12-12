@@ -74,9 +74,12 @@ void pick_and_arm(Plan & p,
 // memory of its own. Its sides are the drafts the model has (draft_options) and none. The sign is the
 // machine's and the draft's: on a 16 GB laptop serving a 35B model from a device expert cache the head at
 // a draft of 3 took the decode from 24.2 to 34.6 tok/s and a draft model to 37.7; on a rented 24 GB card a
-// draft model took a 125B model from 66 to 110-114. So the loads measure each, one a load, and the
-// fastest is kept only past the margin over no draft. One decision is timed a load: any other this plan
-// left pending goes first, and so does a device whose answers the load compares.
+// draft model took a 125B model from 66 to 110-114. So the loads measure each draft, one a load, and the
+// fastest is kept only past the margin over no draft. The decode without a draft is timed inside a load that
+// times a draft, in windows of the same answer that skip it (the session's draft-off windows), never by a
+// load of its own: on a rented 32 GB card holding a 35B model whole, its head decoded 341 and 279 tok/s and a
+// load timing no draft served both prompts at 204. One decision is timed a load: any other this plan left
+// pending goes first, and so does a device whose answers the load compares.
 void choose_spec(Plan & p,
                  const RunConfig & base,
                  const HardwareProfile & hw,
@@ -373,15 +376,18 @@ void pick_and_arm(Plan & p,
                 "loads of this model with each of its drafts failed on this machine");
         return;
     }
-    // A draft not yet timed: this load serves it and times it, one draft a load, before the decode
-    // without one; its failure to open reopens without it (the server's other side), and counts.
+    // A draft not yet timed: this load serves it and times it, one draft a load, and the decode without
+    // one in windows between its own; its failure to open reopens without it (the server's other side), and
+    // counts.
+    const std::string windows = "the decode without a draft is timed in windows of the same answers that skip "
+                                "the draft, and the plan after keeps the fastest draft only where it decodes "
+                                "faster than none by the " +
+                                margin + " margin";
     for (const ArmedDraft * a : alive)
         if (a->o.tps <= 0.0) {
-            with_draft(*a, Source::Derived, "This load drafts, and times it.",
+            with_draft(*a, Source::Derived, "This load drafts, and times it against no draft.",
                        "no load has timed this draft on this machine (" + measured +
-                           "); every draft and the decode without one are timed, one a load, and the plan after "
-                           "keeps the fastest draft only where it decodes faster than none by the " +
-                           margin + " margin",
+                           "); every draft is timed, one a load, and " + windows,
                        a->o.side);
             return;
         }
@@ -430,13 +436,15 @@ void pick_and_arm(Plan & p,
                    measured + "; loads of this model without a draft failed on this machine", -1);
         return;
     }
-    without(Source::Derived, "This load decodes without a draft, and times it.",
-            measured +
-                "; this load times the decode without a draft, and the plan after keeps the fastest "
-                "draft only where it decodes faster by the " +
-                margin + " margin");
-    c.trial.spec_side = 0;
-    c.trial.staging_side = -1;
+    // Every draft timed and the decode without one not (a record kept before loads timed it in windows, or
+    // a load whose answers ended before its windows did): the fastest draft is served and timed again, and
+    // its windows time the decode without it. A load of its own without a draft would serve every answer on
+    // the side the drafts' own numbers expect to lose.
+    // dt:plan.spec.off-windows
+    with_draft(*best, Source::Derived, "This load drafts, and times it against no draft.",
+               measured + "; the decode without a draft is untimed, so this load serves the fastest draft and " +
+                   windows,
+               best->o.side);
 }
 
 } // namespace

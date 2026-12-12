@@ -50,6 +50,14 @@ void Session::Impl::arm_trials() {
         log_printf(LogLevel::Info, "knob trial: this load drafts, so its decode rate is not timed for a side");
         trials.rate = false;
     }
+    // A load that times a draft times the decode without one too, between its drafting windows: switching
+    // the draft off for a window costs nothing to set up, where a load of its own without a draft served a
+    // whole load of answers on the slower side to learn what one load's windows measure. On a rented 32 GB
+    // card holding a 35B model whole, its head decoded 341 and 279 tok/s, and the load after, timing no
+    // draft, served both prompts at 204. A draft a decision weighs only (the head or a draft model): the
+    // n-gram lookup is no side.
+    // dt:open.trials.draft-off
+    trials.draft_off = trials.rate && t.spec_side > 0 && cfg.spec.uses_driver();
     trials.stage = stage_done;
     next_trial_stage(/*settled*/ false);
 }
@@ -64,6 +72,8 @@ void Session::Impl::next_trial_stage(bool settled) {
         trials.stage = stage_threads;
     else if (from < stage_overlap && !trials.overlap.empty())
         trials.stage = stage_overlap;
+    else if (from < stage_draft_off && trials.draft_off)
+        trials.stage = stage_draft_off;
     else if (from < stage_rate && trials.rate)
         trials.stage = stage_rate;
     else {
@@ -85,7 +95,9 @@ void Session::Impl::next_trial_stage(bool settled) {
 void Session::Impl::start_trial_stage(bool settle) {
     KnobTrialPolicy pol;
     pol.window_tokens = cfg.trial.window_tokens;
-    const size_t arms = trials.stage == stage_threads ? trials.threads.size() : trials.overlap.size();
+    const size_t arms = trials.stage == stage_threads   ? trials.threads.size()
+                        : trials.stage == stage_overlap ? trials.overlap.size()
+                                                        : 2; // stage_draft_off: drafting, then without
     trials.cur = std::make_unique<KnobTrial>((int) arms - 1, settle, pol);
 }
 
@@ -114,7 +126,9 @@ bool Session::Impl::apply_trial_arm(int arm) {
         next_trial_stage(/*settled*/ true);
         return false;
     }
-    return true; // the rate probe switches nothing
+    // The draft's windows are switched by the decode, which asks draft_paused(); the rate probe switches
+    // nothing.
+    return true;
 }
 
 void Session::Impl::snapshot_trial_counters() {
@@ -258,6 +272,14 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
             trials.served_wide_tokens += sum.n_prompt;
             trials.served_wide_seconds += sum.prefill_seconds;
             trials.served_wide_sq += (double) sum.n_prompt * (double) sum.n_prompt;
+            // The same prompt without the draft's walk of it (RunSummary::prefill_draft_seconds): what a load
+            // without a draft computes, on a load whose windows time the decode without one.
+            const double target_s = sum.prefill_seconds - sum.prefill_draft_seconds;
+            if (trials.draft_off && sum.prefill_draft_seconds > 0.0 && target_s > 0.0) {
+                trials.undrafted_prompt_tokens += sum.n_prompt;
+                trials.undrafted_prompt_seconds += target_s;
+                trials.undrafted_prompt_sq += (double) sum.n_prompt * (double) sum.n_prompt;
+            }
         }
     }
     MeasuredKnobs & r = trials.result;
@@ -293,11 +315,24 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
     // (RunSummary::mtp_draft_s_per_token), as the trial's windows do not: read without them, a head that
     // decoded 107 tok/s on a rented pair of 16 GB cards was kept at 153, against 83 without a draft.
     trials.served_seconds += sum.gen_seconds + sum.mtp_draft_s_per_token * (double) sum.n_generated;
-    const double served_tokens = trials.served_tokens - trials.settle_tokens;
-    const double served_seconds = trials.served_seconds - trials.settle_seconds;
+    // The steps the draft-off windows ran without drafting are no part of the drafting side's rate.
+    const double served_tokens = trials.served_tokens - trials.settle_tokens - trials.undrafted_tokens;
+    const double served_seconds = trials.served_seconds - trials.settle_seconds - trials.undrafted_seconds;
     if (trials.rate && trials.rate_timed && served_seconds > 0.0 && served_tokens > 0.0) {
         const double tps = served_tokens / served_seconds;
         record_side_rate(cfg.trial, tps, r, cfg.spec.enabled());
+        // The decode without a draft at the drafting side's rate times what the matched windows measured
+        // between them, so the two sides are a whole load's rate alike; its prompt is this load's prompts
+        // without the draft's walk. A side recorded so, and the plan after needs no load without a draft.
+        // dt:req.trial.draft-off
+        if (trials.draft_off_ratio > 0.0) {
+            KnobTrialConfig off;
+            off.spec_side = 0;
+            record_side_rate(off, tps * trials.draft_off_ratio, r, /*drafted*/ false);
+            if (trials.undrafted_prompt_seconds > 0.0)
+                record_prompt_rate(off, trials.undrafted_prompt_tokens / trials.undrafted_prompt_seconds,
+                                   trials.undrafted_prompt_sq / trials.undrafted_prompt_tokens, r);
+        }
         if (!trials.served_rate_said) {
             trials.served_rate_said = true;
             log_printf(LogLevel::Info,
@@ -326,13 +361,16 @@ void Session::Impl::trial_step(double seconds, int tokens) {
     k.record(seconds, tokens, lookups, hits);
     if (settling && !k.settling())
         log_printf(LogLevel::Info, "knob trial: the cache has settled; measuring %s",
-                   trials.stage == stage_threads ? "the decode thread count" : "overlap");
+                   trials.stage == stage_threads   ? "the decode thread count"
+                   : trials.stage == stage_overlap ? "overlap"
+                                                   : "the decode without the draft, in windows that skip it");
     if (const int dead = k.last_abandoned()) {
         const std::vector<double> & w = k.window_seconds_per_token();
         const size_t n = w.size();
-        const std::string what = trials.stage == stage_threads
-                                     ? std::to_string(trials.threads[(size_t) dead]) + " decode threads"
-                                     : std::string("overlap ") + (trials.overlap[(size_t) dead] ? "on" : "off");
+        const std::string what =
+            trials.stage == stage_threads   ? std::to_string(trials.threads[(size_t) dead]) + " decode threads"
+            : trials.stage == stage_overlap ? std::string("overlap ") + (trials.overlap[(size_t) dead] ? "on" : "off")
+                                            : std::string("the decode without the draft");
         if (k.last_abandoned_cut()) {
             // Cut inside its window: the candidate's window is the last one closed, and the bar it
             // passed is the incumbent's, measured in this trial.
@@ -350,10 +388,46 @@ void Session::Impl::trial_step(double seconds, int tokens) {
         }
     }
     if (k.done()) {
-        finish_trial_stage();
+        if (trials.stage == stage_draft_off)
+            finish_draft_off_stage();
+        else
+            finish_trial_stage();
         return;
     }
     apply_trial_arm(k.arm());
+}
+
+// The decode without the draft against the drafting windows around it, as a speed ratio (below 1: slower
+// without). Kept, not served: the load goes on drafting, since the draft is the side it times, and the plan
+// after weighs the two (record_side_rate, note_request_mix). A window without the draft that ran so far past
+// the drafting ones that the trial gave it up inside its first window has no round: its own seconds per token
+// against the mean of the drafting windows timed before it is the ratio then.
+void Session::Impl::finish_draft_off_stage() {
+    KnobTrial & k = *trials.cur;
+    double ratio = k.rounds(1) > 0 ? k.gain(1) : 0.0;
+    if (!(ratio > 0.0)) {
+        const std::vector<int> & arm = k.schedule();
+        const std::vector<double> & spt = k.window_seconds_per_token();
+        double on = 0.0, off = 0.0;
+        int n_on = 0;
+        for (size_t i = 0; i < spt.size() && i < arm.size(); ++i)
+            if (arm[i] == 0) {
+                on += spt[i];
+                ++n_on;
+            } else {
+                off = spt[i];
+            }
+        if (n_on > 0 && off > 0.0) ratio = (on / n_on) / off;
+    }
+    trials.draft_off_ratio = ratio > 0.0 ? ratio : 0.0;
+    if (trials.draft_off_ratio > 0.0)
+        log_printf(LogLevel::Info,
+                   "knob trial: the decode without the draft ran at %.2fx the drafting windows' rate%s; the load "
+                   "goes on drafting",
+                   trials.draft_off_ratio, k.rounds(1) > 0 ? "" : ", in the one window it ran");
+    else
+        log_printf(LogLevel::Info, "knob trial: the decode without the draft was not timed; the load goes on drafting");
+    next_trial_stage(/*settled*/ true);
 }
 
 // A decode step once the trial is done, timed for the decode's own cost: its compute (the CSV's
