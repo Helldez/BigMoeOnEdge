@@ -228,6 +228,9 @@ struct App {
     // A plan's own measurement that the person's settings no longer allow (it times a draft they have
     // since changed) is given up rather than refusing the load. One they asked for themselves stays.
     void drop_moot_trial(RunConfig & cfg);
+    // The three things settled on any settings before they are opened or judged: a device named twice is
+    // one, the draft files fit the model, and a measurement they rule out is given up.
+    void settle(RunConfig & cfg);
 };
 
 } // namespace bmoe::server

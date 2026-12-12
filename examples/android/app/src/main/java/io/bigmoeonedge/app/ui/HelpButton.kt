@@ -23,7 +23,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.bigmoeonedge.app.engine.ParamSpec
-import io.bigmoeonedge.app.engine.paramValueText
+import io.bigmoeonedge.app.engine.defaultText
 import io.bigmoeonedge.app.text.Words
 
 /**
@@ -83,7 +83,7 @@ internal fun ParamHelp(spec: ParamSpec, flag: String, why: String) {
         if (command.isNotEmpty()) {
             Text(Words.t("param.help.command"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             SelectionContainer { Text(command, fontFamily = MonoFont, fontSize = 13.sp) }
-            Text("${Words.t("param.default")} ${paramValueText(spec.default).ifEmpty { Words.t("param.none") }}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(defaultText(spec), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

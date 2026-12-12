@@ -256,8 +256,7 @@ std::string why_not_answering(const Plan & p, const ComputeDevice & d, const Pla
     if (!may_answer(req, c, d))
         return "{prefill-device} is set to " + c.prefill.device +
                ", and the layers that write the answer cannot go on one device while another reads the prompt";
-    for (const char * key : {"gpu-layers", "moe-stream", "cache-mb", "tensor-overrides", "device-split"})
-        if (req.is_pinned(key)) return std::string("{") + key + "}, which you set, keeps the model with the CPU";
+    if (!p.kept_by_setting.empty()) return "{" + p.kept_by_setting + "}, which you set, keeps the model with the CPU";
     for (auto k = p.kept_out.rbegin(); k != p.kept_out.rend(); ++k)
         if (k->first == d.name) return k->second;
     return "the plan found no place for this model's layers on it";
@@ -275,7 +274,7 @@ void note_unused_named_devices(Plan & p, const HardwareProfile & hw, const PlanR
     std::string brief;
     bool reads = false; // a named one could read the prompt all the same
     for (const ComputeDevice & d : hw.devices) {
-        if (d.is_cpu || std::find(c.device_list.begin(), c.device_list.end(), d.name) == c.device_list.end()) continue;
+        if (d.is_cpu || !in_device_list(c, d.name)) continue;
         const bool used = std::any_of(c.device_split.begin(), c.device_split.end(),
                                       [&](const std::pair<std::string, int> & x) { return x.first == d.name; });
         if (used && c.n_gpu_layers != 0) continue;
@@ -290,9 +289,7 @@ void note_unused_named_devices(Plan & p, const HardwareProfile & hw, const PlanR
         if (!c.prefill.enabled() && reads && req.is_pinned("prefill-device"))
             brief += " To have it read your message, choose it in {prefill-device}.";
     }
-    p.decisions.erase(
-        std::remove_if(p.decisions.begin(), p.decisions.end(), [](const Decision & x) { return x.knob == "devices"; }),
-        p.decisions.end());
+    drop_decisions(p, "devices");
     Decision d;
     d.knob = "devices";
     for (const std::string & n : c.device_list)

@@ -57,8 +57,7 @@ struct ParamHelp: View {
             if !command.isEmpty {
                 Text(Words.t("param.help.command")).bold()
                 Text(command).font(.system(size: 14, design: .monospaced)).textSelection(.enabled)
-                Text("\(Words.t("param.default")) \(spec.defaultValue.display.isEmpty ? Words.t("param.none") : spec.defaultValue.display)")
-                    .font(.ui(13)).foregroundStyle(Palette.muted)
+                Text(spec.defaultText).font(.ui(13)).foregroundStyle(Palette.muted)
             }
         }
     }

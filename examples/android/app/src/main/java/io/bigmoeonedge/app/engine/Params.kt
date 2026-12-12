@@ -1,5 +1,6 @@
 package io.bigmoeonedge.app.engine
 
+import io.bigmoeonedge.app.text.Words
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -121,7 +122,10 @@ data class ParamSpec(
                 scope = o.optString("scope", "session"),
                 help = o.optString("help", ""),
                 details = o.optString("details", ""),
-                flag = o.optString("flag", ""),
+                // A switch has no flag that takes a value: its own switches name it.
+                flag = o.optString("flag", "").ifEmpty {
+                    o.optJSONArray("switches")?.let { s -> (0 until s.length()).joinToString(" ") { s.getJSONObject(it).optString("flag") } }.orEmpty()
+                },
                 min = if (o.has("min") && !o.isNull("min")) o.getDouble("min") else null,
                 max = if (o.has("max") && !o.isNull("max")) o.getDouble("max") else null,
                 unit = o.optString("unit").takeIf { it.isNotEmpty() },
@@ -170,6 +174,16 @@ data class ParamSpec(
 
 /** A row about how this machine runs the model: the Machine screen holds it, beside the plan. */
 fun ParamSpec.onMachine(): Boolean = groupPlace == "machine"
+
+/** The setting's default and the values it accepts, as the line under its command says them. */
+fun defaultText(spec: ParamSpec): String {
+    val range = when {
+        spec.min == null -> ""
+        spec.max == null -> Words.t("param.rangeFrom", "min" to paramValueText(spec.min))
+        else -> Words.t("param.range", "min" to paramValueText(spec.min), "max" to paramValueText(spec.max))
+    }
+    return "${Words.t("param.default")} ${paramValueText(spec.default).ifEmpty { Words.t("param.none") }}$range"
+}
 
 /** A value as the config carries it, rendered for a field: numbers plain, `auto` as is, bools as is. */
 fun paramValueText(v: Any?): String = when (v) {

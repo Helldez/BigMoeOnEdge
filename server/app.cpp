@@ -192,9 +192,7 @@ json App::config_object(const json * rejected) {
     // not mark the settings invalid here, nor go into the command a person copies.
     RunConfig opened = cfg;
     if (!opened.moe.enabled) disable_streaming_only(opened);
-    settle_prompt_device(opened);
-    pair_draft(opened, /*weigh*/ false);
-    drop_moot_trial(opened);
+    settle(opened);
     const ValidationResult v = validate(opened);
     const std::vector<std::string> reload = host.reload_keys(cfg);
     // What each setting adds to the command line, in the words a person would type.

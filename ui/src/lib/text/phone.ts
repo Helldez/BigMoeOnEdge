@@ -52,6 +52,7 @@ export const phone = {
   'models.downloads.one': '{n} download',
   'models.downloads.other': '{n} downloads',
   'models.addedNotFetchable': 'The server added the model, but its files are not ones this app can download.',
+  'settings.thisApp': 'This app',
   'settings.notNumber': 'Enter a number',
   'settings.notNumber.auto': 'Enter a number or auto',
   'settings.atLeast': 'At least {min}',

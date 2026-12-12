@@ -68,7 +68,7 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(cache.value(fromText: "auto"), .string("auto"))
         XCTAssertEqual(cache.value(fromText: " 512 "), .int(512))
         XCTAssertNil(cache.value(fromText: "5.5"))
-        XCTAssertEqual(cache.rangeText, "at least 0 MiB") // an older server's type limit is no range
+        XCTAssertEqual(cache.rangeText, ", accepted from 0") // an older server's type limit is no range
         XCTAssertNil(cache.typical)
         XCTAssertEqual(specs[1].value(fromText: "1"), .double(1))
         XCTAssertTrue(specs[1].lossy)
@@ -91,7 +91,7 @@ final class ServerFactsTests: XCTestCase {
             """#))
         let lanes = specs[0]
         XCTAssertEqual(lanes.typical, 2...8)
-        XCTAssertEqual(lanes.rangeText, "1 to 16 lanes")
+        XCTAssertEqual(lanes.rangeText, ", accepted from 1 to 16")
         XCTAssertEqual(lanes.specialLabel(.int(0)), "off")
         XCTAssertEqual(lanes.specialLabel(.double(0)), "off")
         XCTAssertEqual(lanes.specialLabel(.string("0")), "off")
@@ -99,7 +99,7 @@ final class ServerFactsTests: XCTestCase {
         let seed = specs[1]
         XCTAssertEqual(seed.special, [ParamSpec.Special(value: "4294967295", label: "random per run")]) // a nameless value is dropped
         XCTAssertEqual(seed.specialLabel(.int(4_294_967_295)), "random per run")
-        XCTAssertEqual(seed.rangeText, "at least 0")
+        XCTAssertEqual(seed.rangeText, ", accepted from 0")
         XCTAssertEqual(specs[2].specialLabel(.double(0)), "greedy")
         XCTAssertNil(specs[3].typical) // a range upside down is no guide
         // Each group's rows sit in its own card, in the table's group order.

@@ -3,6 +3,7 @@ package io.bigmoeonedge.app
 import io.bigmoeonedge.app.engine.ConfigState
 import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.advancedCards
+import io.bigmoeonedge.app.engine.defaultText
 import io.bigmoeonedge.app.engine.loadTarget
 import io.bigmoeonedge.app.engine.resettableKeys
 import io.bigmoeonedge.app.engine.sameValue
@@ -68,6 +69,15 @@ class SettingsFormTest {
         assertTrue(sameValue(8, "8"))
         assertTrue(sameValue(8L, 8.0))
         assertFalse(sameValue("auto", 4096))
+    }
+
+    @Test
+    fun whatAHelpDialogSaysOfTheCommandLine() {
+        val lanes = ParamSpec.of(JSONObject("""{"key":"lanes","type":"int","flag":"--lanes","min":1,"max":16,"default":4}"""))
+        assertEquals("default 4, accepted from 1 to 16", defaultText(lanes))
+        // A switch has no flag that takes a value: its switches name it.
+        val mtp = ParamSpec.of(JSONObject("""{"key":"mtp","type":"bool","switches":[{"flag":"--mtp","value":"true"},{"flag":"--no-mtp","value":"false"}]}"""))
+        assertEquals("--mtp --no-mtp", mtp.flag)
     }
 
     @Test

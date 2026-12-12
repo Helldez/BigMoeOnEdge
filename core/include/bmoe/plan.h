@@ -91,9 +91,12 @@ struct Plan {
     Regime regime = Regime::Unknown;
     std::vector<Decision> decisions;
 
-    // The devices a placement rule weighed for this model and left out, each with the first fact that
-    // kept it out, as the rest of a plain sentence about it. What a device named by the caller is told.
+    // The devices a placement rule weighed for this model and left out, each with the fact that kept it
+    // out, as the rest of a plain sentence about it; the last rule to weigh a device says it last. What a
+    // device named by the caller is told.
     std::vector<std::pair<std::string, std::string>> kept_out;
+    // The caller's own setting that kept those rules from weighing any device, empty where none did.
+    std::string kept_by_setting;
 
     // Set when streaming was considered and refused. A refusal is a plan: the config it carries is
     // still runnable, and the reason is what stops the caller from concluding the engine is slow.

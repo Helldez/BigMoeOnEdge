@@ -114,7 +114,9 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
         scope = Scope(rawValue: j["scope"].string(or: "session")) ?? .session
         help = j["help"].string(or: "")
         details = j["details"].string(or: "")
-        flag = j["flag"].string(or: "")
+        // A switch has no flag that takes a value: its own switches name it.
+        let valued = j["flag"].string(or: "")
+        flag = valued.isEmpty ? (j["switches"].array ?? []).map { $0["flag"].string(or: "") }.joined(separator: " ") : valued
         min = j["min"].double
         max = j["max"].double
         let u = j["unit"].string(or: "")
@@ -190,15 +192,20 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
         }
     }
 
-    /// The limits as a person reads them, "1 to 64 threads" or "at least 0 MiB", or nil without
-    /// any. Shown only beside a refused value: the typical range is the guide.
-    public var rangeText: String? {
-        guard let min else { return nil }
+    /// The limits as they follow a sentence (", accepted from 1 to 64"), empty without any. Shown beside
+    /// a refused value and behind the "?": the typical range is the guide.
+    public var rangeText: String {
+        guard let min else { return "" }
         let fmt: (Double) -> String = { JSON.double($0).display }
-        let u = unit.map { " \($0)" } ?? ""
         // An older server sends the type's largest value as the upper limit, which says nothing to a person.
-        guard let max, max < Double(Int32.max) else { return "at least \(fmt(min))\(u)" }
-        return "\(fmt(min)) to \(fmt(max))\(u)"
+        guard let max, max < Double(Int32.max) else { return Words.t("param.rangeFrom", ["min": fmt(min)]) }
+        return Words.t("param.range", ["min": fmt(min), "max": fmt(max)])
+    }
+
+    /// The setting's default and the values it accepts, as the line under its command says them.
+    public var defaultText: String {
+        let value = defaultValue.display
+        return "\(Words.t("param.default")) \(value.isEmpty ? Words.t("param.none") : value)\(rangeText)"
     }
 
     /// The name of `value` when it is a special one ("off" for 0), whatever JSON type carries it.
