@@ -6270,6 +6270,78 @@ int main() {
             check(kept.config.moe.device_cache_mb > 0,
                   "shared cache, the same slow lane filled in place: the cache still serves, on the best lanes");
         }
+        // A device named to write the answer gets the layers where it can take them, though it is the slower
+        // side; where it cannot, the plan says why on the setting, and what writes the answer instead.
+        {
+            const std::string acc_name = uma.devices[1].name;
+            HardwareProfile slow = uma;
+            slow.devices[1].memory_bandwidth_gibs = 2.0;
+            check(plan_run(long_ctx, slow, model, pl, PlanRequest{}, PlannerPolicy::defaults()).config.n_gpu_layers ==
+                      0,
+                  "named device: left to the plan, a slower device writes nothing");
+            RunConfig typed = long_ctx;
+            std::string err;
+            check(find_param("devices")->set(typed, acc_name, err), "named device: devices take its name", err);
+            PlanRequest named;
+            named.pinned = {"devices"};
+            const auto on_both = [&](const HardwareProfile & h, const ModelProfile & mp, RunConfig c, PlanRequest r) {
+                return plan_run(c, h, mp, pl, r, PlannerPolicy::defaults());
+            };
+            const Plan given = on_both(slow, model, typed, named);
+            check(given.config.n_gpu_layers > 0 && given.config.device_split.size() == 1 &&
+                      given.config.device_split.front().first == acc_name && !find(given, "devices"),
+                  "named device: it takes every layer though the cores are priced faster, and nothing is unmet");
+            // Named for the prompt too: one placement serves both, not two that exclude each other.
+            RunConfig both = typed;
+            both.prefill.device = acc_name;
+            PlanRequest both_named = named;
+            both_named.pinned.push_back("prefill-device");
+            const Plan two = on_both(slow, model, both, both_named);
+            check(two.config.n_gpu_layers > 0 && !two.config.prefill.enabled() && validate(two.config).ok,
+                  "named device: named for the prompt as well, its layers read the prompt", validate(two.config).error);
+            // A prompt device of the caller's elsewhere stays the only one: the answer is the cores'.
+            RunConfig split = typed;
+            split.prefill.device = "OTHER0";
+            const Plan other = on_both(slow, model, split, both_named);
+            const Decision * u = find(other, "devices");
+            check(other.config.n_gpu_layers == 0 && other.config.prefill.device == "OTHER0" && u && u->unmet &&
+                      u->brief.find("{prefill-device} is set to OTHER0") != std::string::npos,
+                  "named device: beside another prompt device it writes nothing, and the plan says so",
+                  u ? u->brief : "no decision");
+            // The facts that keep it out, each said on the setting.
+            HardwareProfile no_op = slow, wrong = slow, untimed = slow;
+            no_op.devices[1].runs_expert_op = Tri::No;
+            wrong.devices[1].identity_ok = Tri::No;
+            untimed.devices[1].memory_bandwidth_gibs = 0.0;
+            untimed.devices[1].wide_matmul_gibs = 30.0;
+            untimed.devices[1].wide_identity_ok = Tri::Yes;
+            ModelProfile failed = model;
+            failed.knobs.device_cache_unviable = MeasuredKnobs::unviable_max;
+            const struct {
+                const char * what;
+                HardwareProfile hw;
+                ModelProfile mp;
+                const char * says;
+            } kept_out[] = {{"a format it lacks", no_op, model, "in the format of this file"},
+                            {"results that differ", wrong, model, "did not match the CPU's"},
+                            {"no speed measured", untimed, model, "could not be measured"},
+                            {"loads that failed", slow, failed, "loads of this model on it failed"}};
+            for (const auto & k : kept_out) {
+                const Plan p = on_both(k.hw, k.mp, typed, named);
+                const Decision * why = find(p, "devices");
+                check(p.config.n_gpu_layers == 0 && why && why->unmet && why->value == acc_name &&
+                          why->brief.find(k.says) != std::string::npos,
+                      std::string("named device: ") + k.what + " keeps it out, and the setting says so",
+                      why ? why->brief : "no decision");
+            }
+            // A cache size of the caller's keeps the stream on the cores: the reason is that setting.
+            PlanRequest with_cache = named;
+            with_cache.pinned.push_back("cache-mb");
+            const Plan cached = on_both(slow, model, typed, with_cache);
+            const Decision * cw = find(cached, "devices");
+            check(cw && cw->brief.find("{cache-mb}, which you set") != std::string::npos,
+                  "named device: a setting of the caller's that keeps it out is named", cw ? cw->brief : "no decision");
+        }
         // A size typed by hand asks for this side at that size; the placement is still the plan's. Skipping
         // the side left the stream on the cores beside a cache nothing could use, and the load failed.
         {
@@ -6552,8 +6624,8 @@ int main() {
         // The draft's own bytes on the card: its weights (the head's block inside the file), one block's
         // share of the target's KV there, and its own graph's compute at the width a draft context is
         // reserved at (the fitter's slope per token, without the target's intercept). None is in the fitter's
-        // placement, so a cache sized without them fills the card the draft then needs (a 24 GB card ran out of memory
-        // reserving a draft of 3 beside a 15.2 GB cache).
+        // placement, so a cache sized without them fills the card the draft then needs (a 24 GB card ran out of
+        // memory reserving a draft of 3 beside a 15.2 GB cache).
         Placement busy = half;
         busy.device_context_bytes = 4 * GiB;
         busy.device_compute_bytes = 2 * GiB;
@@ -6745,7 +6817,8 @@ int main() {
                       q.config.spec.drafter_on_devices &&
                       q.config.trial.spec_side == KnobTrialConfig::spec_side_drafter && near(shrunk_by(q), want) &&
                       validate(q.config).ok,
-                  "draft model on a card: armed and timed, the cache shrinks by its file, KV, compute and layer input",
+                  "draft model on a card: armed and timed, the cache shrinks by its file, KV, compute and layer "
+                  "input",
                   std::to_string(q.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole) + ", charge " +
                       std::to_string(want >> 20) + " MiB");
         }

@@ -39,8 +39,6 @@ struct SettingsView: View {
                         .font(.ui(15)).foregroundStyle(Palette.muted)
                 }
                 if !engine.params.isEmpty {
-                    Text(Words.t("settings.engine.lead")).font(.ui(13)).foregroundStyle(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
                     yoursSection
                     ForEach(SettingsForm.cards(engine.params)) { c in card(c) }
                     if engine.params.contains(where: \.onMachine) { machineCard }
@@ -110,7 +108,7 @@ struct SettingsView: View {
         let listed = yoursOpen ? engine.params.filter { yoursListed.contains($0.key) } : mine
         if !listed.isEmpty {
             VStack(alignment: .leading, spacing: Grid.s) {
-                CardHeader(title: "\(Words.t("settings.yours")), \(listed.count)", detail: Words.t("settings.yours.help"),
+                CardHeader(title: "\(Words.t("settings.yours")), \(listed.count)",
                            open: Binding(get: { yoursOpen }, set: {
                                yoursListed = mine.map(\.key)
                                yoursOpen = $0
@@ -134,8 +132,6 @@ struct SettingsView: View {
         Button { nav.open(.plan) } label: {
             VStack(alignment: .leading, spacing: Grid.s) {
                 Text(Words.t("settings.onMachine")).font(.display(18)).foregroundStyle(Palette.text)
-                Text(Words.t("settings.onMachine.help")).font(.ui(12)).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                 HStack(spacing: 4) {
                     Text(Words.t("settings.onMachine.open")).font(.ui(15, bold: true)).foregroundStyle(Palette.accentInk)
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Palette.accentInk)
@@ -152,7 +148,6 @@ struct SettingsView: View {
     private func advancedSection(_ cards: [SettingsForm.Card]) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
             CardHeader(title: "\(Words.t("settings.advanced")), \(cards.reduce(0) { $0 + $1.rows.count })",
-                       detail: Words.t("settings.advanced.help"),
                        open: $advancedOpen)
             if advancedOpen { ForEach(cards) { c in card(c, key: Self.advancedKey(c.group), showLevel: true) } }
         }
@@ -180,9 +175,6 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if !c.help.isEmpty {
-                Text(c.help).font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            }
             if open { rows(c.rows, readOnly: c.readOnly, showLevel: showLevel) }
         }
         .card(padding: 12)

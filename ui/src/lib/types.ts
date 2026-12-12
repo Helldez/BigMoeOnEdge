@@ -317,6 +317,10 @@ export interface Config {
   reload_required: boolean;
   /** The session-scoped keys whose value differs from the loaded session's. */
   reload_keys?: string[];
+  /** Each setting as a person types it on the command line, where it has a flag. */
+  flags?: Record<string, string>;
+  /** The settings the plan could not follow, each with why and what runs instead. */
+  unmet?: Record<string, string>;
   /** The last applied plan's decisions, or null. */
   plan: PlanDecision[] | { decisions: PlanDecision[] } | null;
   /** Every load plans first (only true where the planner is built in). */

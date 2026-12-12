@@ -192,10 +192,23 @@ json App::config_object(const json * rejected) {
     // not mark the settings invalid here, nor go into the command a person copies.
     RunConfig opened = cfg;
     if (!opened.moe.enabled) disable_streaming_only(opened);
+    settle_prompt_device(opened);
     pair_draft(opened, /*weigh*/ false);
     drop_moot_trial(opened);
     const ValidationResult v = validate(opened);
     const std::vector<std::string> reload = host.reload_keys(cfg);
+    // What each setting adds to the command line, in the words a person would type.
+    json flags = json::object();
+    for (const ParamDesc & d : params())
+        if (const std::string f = flag_spelling(d.key, d.get(cfg)); !f.empty()) flags[d.key] = f;
+    // A setting the plan could not follow, with why, while it still holds the value the plan answered.
+    json unmet = json::object();
+    const json decisions = store.plan_decisions();
+    // dt:srv.config.unmet
+    for (const json & d : decisions.is_array() ? decisions : json::array()) {
+        const ParamDesc * p = d.value("unmet", false) ? find_param(d.value("knob", "")) : nullptr;
+        if (p && p->get(cfg) == d.value("value", "")) unmet[p->key] = d.value("brief", "");
+    }
     json o = {{"values", config_values(cfg)},
               {"user_keys", store.operator_keys()},
               {"launch_keys", store.launch_keys()},
@@ -204,7 +217,9 @@ json App::config_object(const json * rejected) {
               {"error", engine_message(v.error)},
               {"reload_required", !reload.empty()},
               {"reload_keys", reload},
-              {"plan", store.plan_decisions()},
+              {"plan", decisions},
+              {"flags", flags},
+              {"unmet", unmet},
               {"auto_plan", auto_plan()}};
     if (rejected) o["rejected"] = *rejected;
     return o;

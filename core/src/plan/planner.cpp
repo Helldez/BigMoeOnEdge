@@ -413,6 +413,8 @@ Plan plan_run(const RunConfig & base,
     if (p.config.spec.enabled()) p.config.trial.staging_side = -1;
     plan_rules::choose_record_unstreamed(p, model, req);
     one_trial_a_load(p.config);
+    settle_prompt_device(p.config);
+    plan_rules::note_unused_named_devices(p, hw, req);
     return p;
 }
 

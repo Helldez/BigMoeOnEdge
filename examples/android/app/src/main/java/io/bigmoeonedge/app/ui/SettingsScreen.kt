@@ -188,7 +188,7 @@ fun SettingsScreen(
                     val listed = if (yoursOpen) settable.filter { it.key in yoursListed } else mine
                     if (listed.isNotEmpty()) {
                         FoldCard(
-                            "${Words.t("settings.yours")}, ${listed.size}", Words.t("settings.yours.help"), yoursOpen,
+                            "${Words.t("settings.yours")}, ${listed.size}", "", yoursOpen,
                             onToggle = { yoursListed = mine.map { it.key }; openCards = openCards + (YOURS_SECTION to !yoursOpen) },
                         ) {
                             rows(listed, showLevel = true)
@@ -217,7 +217,7 @@ fun SettingsScreen(
 
                     cards.forEach { c ->
                         val open = openCards[c.group] == true
-                        FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (c.group to !open) }, status = yoursNote(c.params, cfg)) {
+                        FoldCard(c.label, "", open, onToggle = { openCards = openCards + (c.group to !open) }, status = yoursNote(c.params, cfg)) {
                             rows(c.params, readOnly = c.readOnly, landing = landedOn)
                         }
                     }
@@ -228,21 +228,20 @@ fun SettingsScreen(
                                 Text(Words.t("settings.onMachine"), fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                                 Text(Words.t("settings.onMachine.open") + " >", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                             }
-                            Hint(Words.t("settings.onMachine.help"))
                         }
                     }
                     if (advanced.isNotEmpty()) {
                         val advOpen = openCards[ADVANCED_SECTION] == true
                         FoldCard(
                             "${Words.t("settings.advanced")}, ${advanced.sumOf { it.params.size }}",
-                            Words.t("settings.advanced.help"),
+                            "",
                             advOpen, onToggle = { openCards = openCards + (ADVANCED_SECTION to !advOpen) },
                             status = yoursNote(advanced.flatMap { it.params }, cfg),
                         ) {
                             advanced.forEach { c ->
                                 val key = advancedCard(c.group)
                                 val open = openCards[key] == true
-                                FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (key to !open) }, status = yoursNote(c.params, cfg)) {
+                                FoldCard(c.label, "", open, onToggle = { openCards = openCards + (key to !open) }, status = yoursNote(c.params, cfg)) {
                                     rows(c.params, landing = landedOn, showLevel = true)
                                 }
                             }

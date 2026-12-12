@@ -866,12 +866,12 @@ private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit) {
     }
 }
 
-/** One setting on this screen, drawn as the Settings screen draws it, with the plan's reason for its value. */
+/** One setting on this screen, drawn as the Settings screen draws it, the plan's reason for its value behind its "?". */
 @Composable
 private fun SettingRow(spec: ParamSpec, ed: DecisionEditor, decision: PlanDecision?, landing: Boolean, showLevel: Boolean) {
     ParamRow(
         spec, ed.cfg, decision, readOnly = false, landing = landing,
-        onSet = { ed.set(spec.key, it) }, onReset = { ed.reset(spec.key) }, showLevel = showLevel, why = true,
+        onSet = { ed.set(spec.key, it) }, onReset = { ed.reset(spec.key) }, showLevel = showLevel,
     )
 }
 
@@ -934,8 +934,10 @@ private fun MachineWalk(
             PartPlate(partPicture(p, g.part), 56.dp)
             Column(Modifier.weight(1f)) {
                 Text(Words.t("machine.step.of", "n" to step + 1, "total" to groups.size), style = FigureStyle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(g.label, style = MaterialTheme.typography.titleMedium)
-                if (g.help.isNotEmpty()) Text(g.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(g.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                    if (g.help.isNotEmpty()) HelpButton(g.label) { Text(g.help, fontSize = 14.sp) }
+                }
             }
         }
         g.rows.forEachIndexed { i, spec ->

@@ -214,8 +214,8 @@ rate, measured against the one the plan credited. The app reads the plan when a 
 when an answer ends, whichever screen is open, so the figures are there when you look. Then the
 **Choices**: a walk through the phone's parts, one step per group of settings the plan decides
 (where it runs, memory, prefill, the cache, streaming, prefetch, speculative decoding), each with its
-part's picture, Back and Next. A step lists its settings as the Settings screen draws them, with the
-plan's reason for each value, and the deeper ones folded at its foot. **Last runs** (`GET /api/runs`) lists the runs this server made,
+part's picture, Back and Next. A step lists its settings as the Settings screen draws them, the
+plan's reason for a value behind its "?", and the deeper ones folded at its foot. **Last runs** (`GET /api/runs`) lists the runs this server made,
 the speed each was expected at against the one it wrote at. Settings keeps what the answer is
 (length, thinking, context, sampling) and a card that opens the Wizard. At the foot, for developers,
 the folded **Command** with Copy, and Copy diagnostic, which puts the command and the planner's
@@ -312,7 +312,7 @@ the SIL Open Font License; the APK carries each font's licence from `app/license
 Every engine tunable comes from the engine's parameter table (`GET /api/params`): the groups, the
 rows, their bounds and help text. The app names none of them, so a knob added to the engine appears
 here with no app change, and the same setting means the same thing on the desktop. The page is one
-card per group, in the table's order, with the group's one line of help; every card starts folded
+card per group, in the table's order; every card starts folded
 and lists, in the table's order, the rows the table marks for a form (`form`; a server that does not
 send it offers its basic rows), the same rows the web UI and the iOS app show. Below the groups,
 **Advanced settings** folds every other parameter (the experimental and debug rows, marked as such) into
@@ -321,8 +321,9 @@ runs the model are there too, and in the Wizard step by step. **Set by you**, fi
 of yours in one card. A draft model or MTP head is chosen from the ones found, or picked with the system's file
 picker and copied into the app's storage.
 
-Each row says what the setting does, what a higher and a lower value do (On and Off for a switch),
-and whether the value is yours. A switch is a switch; everything else is a menu: **Automatic** with
+Each row is a name, a "?" and a control. The "?" opens what the setting does, what a higher and a lower
+value do (On and Off for a switch), why the plan chose its value, and the setting on the command line. A
+row you set says so and shows what it adds to the command line; one the plan could not follow says why. A switch is a switch; everything else is a menu: **Automatic** with
 what it comes to now, the values that fit this phone, and **Custom** to type another. A switch or a
 menu saves at once. A typed value saves with the check beside the field, with Done, or when the field
 is left, and never on a pause. A value that is no number or is out of bounds is not sent, and the

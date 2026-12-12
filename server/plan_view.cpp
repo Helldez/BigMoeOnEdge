@@ -619,6 +619,7 @@ json decision_json(const Decision & d) {
             {"group", decision_group(d, p != nullptr)},
             {"value", d.value},
             {"value_text", value_text(d)},
+            {"unmet", d.unmet},
             {"source", source_name(d.source)},
             // A setting the planner's words name is the label a form shows.
             {"brief", name_params(d.brief.empty() ? d.reason : d.brief, ParamNames::Labels)},

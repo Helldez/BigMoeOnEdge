@@ -3,8 +3,8 @@
 Every streaming setting: the name every UI shows, the flag it maps to, and what it does. The names,
 bounds and help come from one parameter table (`core/src/params.cpp`, its rows in
 `params_rows_*.cpp`), which the CLI parses its flags from and every UI renders its Settings from:
-one card per group holding the rows a person usually sets, each with what a higher and a lower
-value do and a menu of values that fit the machine, then the deeper rows folded. Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
+one card per group holding the rows a person usually sets, each with a menu of values that fit the
+machine and a "?" that explains it, then the deeper rows folded. Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
 `--describe-params` prints them as JSON.
 
 A default is the CLI's unless the row says otherwise. `bmoe-server`, which both the desktop and the
@@ -33,7 +33,7 @@ values as flags.
 | Setting | Flag and values | What it does |
 |---|---|---|
 | Reading your message | `--prefill-device` &nbsp;a device's name, or `cpu` (or empty) for none &nbsp;(default `cpu`; set by `--auto`) | Computes a prompt's wide passes on an NPU or GPU while the answer is written on the processor. It holds two layers of experts and its own buffers while it works, which the plan weighs against the expert cache; `--auto` arms the fastest device that gives the processor's answers, where it wins ([how](hardware-planning.md#the-prefill-plan), [npu-prefill.md](npu-prefill.md)). `cpu` (Same as writing the answer) gives the prompt no device of its own and keeps the plan from arming one: on a machine whose cards hold layers they read the prompt, otherwise the processor does. It does not combine with row-stream tables, and with speculative drafts a verify (`--draft` + 1 tokens) must be narrower than `--prefill-min-tokens`. |
-| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
+| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device) are every device, on those only, which is `--device-list` too. With `--auto`, a named device that can hold the layers gets them even where the plan prices it slower, and reads the prompt with them (naming it in the row above as well asks for the same thing); one that cannot is left out, and the setting says why and what runs instead ([how](hardware-planning.md#a-device-named-by-hand)). Reading the prompt is the row above. |
 
 `--device-list` (which backend drives a card that two backends see) and `--draft-device` (where a
 draft file is computed) are in the same group, under Advanced settings: the plan sets both. An empty

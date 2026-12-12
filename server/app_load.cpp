@@ -241,6 +241,7 @@ RunConfig App::effective_config(const RunConfig & requested) {
     // The projector beside the model, unless one was named: a model whose folder holds its
     // mmproj file reads images with nothing set.
     if (effective.mmproj.empty()) effective.mmproj = lib.projector_for(requested.model_path);
+    settle_prompt_device(effective);
     pair_draft(effective, /*weigh*/ false);
     drop_moot_trial(effective);
     return effective;

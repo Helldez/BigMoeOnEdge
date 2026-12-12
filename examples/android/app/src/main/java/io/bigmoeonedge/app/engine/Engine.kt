@@ -176,6 +176,10 @@ data class ConfigState(
     val launchKeys: Set<String> = emptySet(),
     /** The session-scoped parameters whose value differs from the loaded session's, in table order. */
     val reloadKeys: List<String> = emptyList(),
+    /** Each setting as a person types it on the command line, where it has a flag. */
+    val flags: Map<String, String> = emptyMap(),
+    /** The settings the plan could not follow, each with why and what runs instead. */
+    val unmet: Map<String, String> = emptyMap(),
 ) {
     fun value(key: String): Any? = values[key]
     fun text(key: String): String = values[key]?.toString().orEmpty()
@@ -185,6 +189,7 @@ data class ConfigState(
             val v = o.optJSONObject("values") ?: JSONObject()
             val values = v.keys().asSequence().associateWith { k -> if (v.isNull(k)) null else v.get(k) }
             fun strings(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+            fun words(k: String) = o.optJSONObject(k)?.let { m -> m.keys().asSequence().associateWith { m.getString(it) } }.orEmpty()
             val uk = strings("user_keys")
             return ConfigState(
                 values = values,
@@ -195,6 +200,8 @@ data class ConfigState(
                 plan = if (o.isNull("plan")) null else PlanDecision.list(o.optJSONArray("plan")),
                 autoPlan = o.optBoolean("auto_plan", false),
                 launchKeys = strings("launch_keys").toSet(),
+                flags = words("flags"),
+                unmet = words("unmet"),
                 reloadKeys = strings("reload_keys"),
             )
         }

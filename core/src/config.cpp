@@ -115,6 +115,13 @@ void disable_streaming_only(RunConfig & cfg) {
         k.clear(cfg);
 }
 
+void settle_prompt_device(RunConfig & cfg) {
+    // dt:cfg.prompt-device
+    if (cfg.prefill.enabled() && cfg.n_gpu_layers != 0 && cfg.device_split.size() == 1 &&
+        cfg.device_split.front().first == cfg.prefill.device)
+        cfg.prefill = PrefillDeviceConfig();
+}
+
 namespace {
 
 // ── plain ranges ─────────────────────────────────────────────────────────────────────

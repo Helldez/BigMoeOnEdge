@@ -55,11 +55,24 @@ double layer_rate_of(const Planning & s, const ComputeDevice & d) {
     return r > 0.0 ? r : d.memory_bandwidth_gibs;
 }
 
+// Why a device was left out, in words for the person who named it (Plan::kept_out): both rules of this
+// file refuse on the same facts, so each is worded once.
+constexpr const char * k_out_failed = "it failed its check on this machine";
+constexpr const char * k_out_differs = "its results for this model did not match the CPU's";
+constexpr const char * k_out_unchecked = "it has not been shown to give the CPU's results for this model";
+constexpr const char * k_out_format = "it cannot compute this model in the format of this file";
+constexpr const char * k_out_layout =
+    "it needs the model's weights in a layout of its own, which this file does not have";
+constexpr const char * k_out_untimed = "its speed at writing this model's answer could not be measured";
+constexpr const char * k_out_room = "there is not enough free memory to hold this model's layers on it";
+constexpr const char * k_out_loads = "loads of this model on it failed on this machine";
+
 struct SharedDeviceCandidate {
     const ComputeDevice * dev = nullptr;
     uint64_t compute = 0; // the compute buffer it reserves, from the fitter's projection
     uint64_t own = 0;     // what of the move its private memory takes off this pool (device_private_share)
     std::string refused;  // why each device that is not one is not, "; "-separated
+    std::vector<std::pair<std::string, std::string>> kept_out; // the same, in a person's words
     std::string differed; // the ones the record refused: their answers for this model differed, ", "-separated
 };
 
@@ -132,8 +145,9 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
     // width: a ranking only, since the timed decode is what decides against the cores.
     const auto layer_rate = [&](const ComputeDevice & d) { return layer_rate_of(s, d); };
     for (const ComputeDevice & d : s.hw.devices) {
-        if (d.is_cpu) continue;
+        if (d.is_cpu || !may_answer(s.req, s.p.config, d)) continue;
         std::string why;
+        const char * plain = k_out_room; // the rest of the list is about room
         const uint64_t compute = s.placement.device_compute_of(d.name);
         // What the move takes from this pool: the model and its compute buffer, less what lands in
         // memory of the device's own that the host never counted.
@@ -149,26 +163,33 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
             continue; // the capacity fitter's device: not this question
         else if (s.model.knobs.device_answer(d.name) < 0) {
             why = "its answers for this model differed from the cores' on this machine";
+            plain = k_out_differs;
             c.differed += (c.differed.empty() ? "" : ", ") + d.name;
-        } else if (d.usable == Tri::No)
+        } else if (d.usable == Tri::No) {
             why = "it did not survive being probed";
-        else if (d.identity_ok != Tri::Yes)
+            plain = k_out_failed;
+        } else if (d.identity_ok != Tri::Yes) {
             why = "it has not been shown to compute the host's results on this model";
-        else if (d.wide_identity_ok != Tri::Yes)
+            plain = d.identity_ok == Tri::No ? k_out_differs : k_out_unchecked;
+        } else if (d.wide_identity_ok != Tri::Yes) {
             // The whole model there runs every prompt there too, and a backend's batched kernel is not its
             // one-token path: on a phone a GPU matched the host one token wide and wrote garbage on a prompt.
             why = "it has not been shown to compute the host's results as wide as a prompt";
-        else if (s.model.is_moe && d.runs_expert_op != Tri::Yes)
+            plain = d.wide_identity_ok == Tri::No ? k_out_differs : k_out_unchecked;
+        } else if (s.model.is_moe && d.runs_expert_op != Tri::Yes) {
             why = "it does not run this model's expert matmul in the file's own format";
-        else if (d.needs_repack == Tri::Yes)
+            plain = k_out_format;
+        } else if (d.needs_repack == Tri::Yes) {
             why = "it needs the weights repacked into a layout of its own, and the model loads as mapped";
-        else if (compute == 0)
+            plain = k_out_layout;
+        } else if (compute == 0) {
             why = "the compute buffer it would reserve was never projected";
-        else if (bound && held > *bound)
+            plain = k_out_untimed;
+        } else if (bound && held > *bound) {
             why = "the " + mib_text(held) +
                   " it would hold (the model whole, its context and compute buffer) are past the " + mib_text(*bound) +
                   " its backend says it can take, less the fitter's margin";
-        else if (s.whole_room > 0 && pooled > s.whole_room)
+        } else if (s.whole_room > 0 && pooled > s.whole_room)
             // Weighed against the plan that streams: on the device the whole model is this process's
             // memory, as that plan's cache and dense set are, so it may take what that plan would.
             why = "the " + mib_text(resident) + " the model holds whole and its compute buffer of " +
@@ -187,6 +208,7 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
                   (could_stream ? std::string("a model held whole") : std::string("what the move adds"));
         if (!why.empty()) {
             c.refused += (c.refused.empty() ? "" : "; ") + d.name + ": " + why;
+            c.kept_out.emplace_back(d.name, plain);
             continue;
         }
         if (!c.dev || layer_rate(d) > layer_rate(*c.dev)) {
@@ -202,12 +224,17 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
 void choose_shared_device(Planning & s, uint64_t resident) {
     // dt:plan.shared
     if (s.placement.fitted || !s.devices_share_host_memory) return;
-    if (any_pinned(s.req, {"gpu-layers", "device-split", "devices", "device-list", "tensor-overrides"})) return;
+    if (any_pinned(s.req, {"gpu-layers", "device-split", "tensor-overrides"})) return;
+    // Devices the caller named to write the answer ask for the model there, so the one that can take it
+    // does, whatever the cores' rate; any other list of theirs is left as it is.
+    const bool named = answer_devices_named(s.req, s.p.config);
+    if (!named && any_pinned(s.req, {"devices", "device-list"})) return;
     // One decision is timed a load: another one this plan left pending goes first.
     const KnobTrialConfig & pending = s.p.config.trial;
     if (pending.device_tier >= 0 || pending.width_side >= 0) return;
     const char * knob = "shared-device";
     const SharedDeviceCandidate cand = shared_device_candidate(s, resident);
+    s.p.kept_out = cand.kept_out;
     if (!cand.dev) {
         // A device the record refused is this machine's own measurement of this model, and the line
         // says so: it is not a device that could not, it is one that did and answered differently.
@@ -275,11 +302,18 @@ void choose_shared_device(Planning & s, uint64_t resident) {
     const bool cores_lost = lost(mk.no_shared_device_unviable);
     // dt:plan.shared.sides
     if (challenger_wins({0.0, device_lost}, {0.0, cores_lost}, m)) {
+        s.p.kept_out.emplace_back(dev.name, k_out_loads);
         on_cores(Source::Measured, "The model runs on the CPU: loads with it on " + dev.name + " failed here.",
                  "loads of this model with every layer on " + dev.name + " failed on this machine" +
                      (failed_free > 0 ? ", with " + mib_text(failed_free) + " free on it then and " +
                                             mib_text(dev.memory_free) + " now"
                                       : std::string()));
+        return;
+    }
+    // dt:plan.shared.named
+    if (named) {
+        on_device(Source::Operator, "Every layer runs on " + dev.name + ", as you set it.",
+                  "the caller named it to write the answer, so it is not weighed against the cores");
         return;
     }
     if (cores_lost) {
@@ -432,11 +466,17 @@ Plan shared_device_cache(Plan p,
     if (pending.device_tier >= 0 || pending.shared_device_side >= 0 || pending.width_side >= 0) return p;
     const ComputeDevice * dev = nullptr;
     for (const ComputeDevice & d : hw.devices) {
-        if (d.is_cpu || d.usable == Tri::No || !d.reads_host_memory()) continue;
-        if (d.runs_expert_op != Tri::Yes || d.identity_ok == Tri::No) continue;
+        if (d.is_cpu || !d.reads_host_memory() || !may_answer(req, p.config, d)) continue;
         // a device whose answers for this model differed from the cores' here is no candidate
-        if (m.knobs.device_answer(d.name) < 0) continue;
-        if (expert_rates(hw, d).device <= 0.0 || dense_rates(hw, d).device <= 0.0) continue;
+        const char * out = d.usable == Tri::No                                                     ? k_out_failed
+                           : d.identity_ok == Tri::No || m.knobs.device_answer(d.name) < 0         ? k_out_differs
+                           : d.runs_expert_op != Tri::Yes                                          ? k_out_format
+                           : expert_rates(hw, d).device <= 0.0 || dense_rates(hw, d).device <= 0.0 ? k_out_untimed
+                                                                                                   : nullptr;
+        if (out) {
+            p.kept_out.emplace_back(d.name, out);
+            continue;
+        }
         if (!dev || expert_rates(hw, d).device > expert_rates(hw, *dev).device) dev = &d;
     }
     // The stream's cache becomes the device's, and the device's own memory, which the host never
@@ -469,6 +509,7 @@ Plan shared_device_cache(Plan p,
                    " beside a cache (the weights the experts leave, the context and the compute buffer): " +
                    "what is left is short of the " + mib_text(m.token_cycle_bytes) + " one token's experts take";
         p.decisions.push_back(d);
+        p.kept_out.emplace_back(dev->name, k_out_room);
         return p;
     }
     // The device's token: every other byte at its dense rate, the hits at its expert rate, each miss read
@@ -484,7 +525,10 @@ Plan shared_device_cache(Plan p,
     const DeviceStepCost cost = dev ? device_step_cost(hw, m, *dev, MissPath::Flash, fill_lanes) : DeviceStepCost{};
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
     const double stream_s = p.allocation.seconds_per_token;
-    if (!dev || cache_bytes < m.token_cycle_bytes || !cost.ok || routed <= 0.0 || stream_s <= 0.0) return p;
+    if (!dev || cache_bytes < m.token_cycle_bytes || !cost.ok || routed <= 0.0 || stream_s <= 0.0) {
+        if (dev) p.kept_out.emplace_back(dev->name, cache_bytes < m.token_cycle_bytes ? k_out_room : k_out_untimed);
+        return p;
+    }
     const double hit = std::clamp(expert_share_at(m, cache_bytes), 0.0, 1.0);
     const double cache_s = cost.seconds(routed, hit);
     const MeasuredKnobs & mk = m.knobs;
@@ -520,9 +564,11 @@ Plan shared_device_cache(Plan p,
     const std::string weighed = weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt);
     // The stream is the incumbent: the device takes over only past it by the margin, or where the
     // stream failed to open here; a device that failed to open stays out.
-    const bool device_wins =
-        sized_by_caller || challenger_wins({rc.in_force_s, lost(mk.no_device_cache_unviable)},
-                                           {rc.challenger_s, lost(mk.device_cache_unviable)}, win - 1.0);
+    // A device the caller named to write the answer is not weighed, only kept out where its loads failed.
+    const bool named = answer_devices_named(req, p.config) && !lost(mk.device_cache_unviable);
+    const bool device_wins = sized_by_caller || named ||
+                             challenger_wins({rc.in_force_s, lost(mk.no_device_cache_unviable)},
+                                             {rc.challenger_s, lost(mk.device_cache_unviable)}, win - 1.0);
     Decision d;
     d.knob = "device-cache-mb";
     if (!device_wins) {
@@ -535,6 +581,7 @@ Plan shared_device_cache(Plan p,
                                                    : ", not past " + margin);
         // The stream serving here is timed, so the next plan reads it against the cache's price.
         if (mk.no_device_cache_tps <= 0.0) p.config.trial.device_tier = 0;
+        if (lost(mk.device_cache_unviable)) p.kept_out.emplace_back(dev->name, k_out_loads);
         p.decisions.push_back(d);
         return p;
     }
@@ -603,11 +650,15 @@ Plan shared_device_cache(Plan p,
     if (!confirmed) c.trial.answer_device = dev->name;
     c.fallback = std::make_shared<const RunConfig>(p.config);
     d.value = u64s(mib(cache_bytes));
-    d.source = sized_by_caller ? Source::Operator : mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
+    d.source = sized_by_caller || named    ? Source::Operator
+               : mk.device_cache_tps > 0.0 ? Source::Measured
+                                           : Source::Derived;
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
               " cache in this memory filled from the file.";
-    d.reason = (sized_by_caller ? "the cache's size was given by hand; " : std::string()) + std::string(sides) +
-               weighed + (sized_by_caller ? std::string() : ", past " + margin) +
+    d.reason = (sized_by_caller ? "the cache's size was given by hand; "
+                : named ? "the caller named " + dev->name + " to write the answer, so the prices do not decide; "
+                        : std::string()) +
+               std::string(sides) + weighed + (sized_by_caller || named ? std::string() : ", past " + margin) +
                "; the streaming plan's expert cache becomes the device's (the same memory)" +
                (own > 0 ? ", with " + mib_text(own) + " of " + dev->name +
                               "'s own memory beside it, which the host does not count"

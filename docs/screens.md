@@ -638,9 +638,13 @@ under the words.
 - **From the table** (`GET /api/params`): one fold per group, in the table's order
   (`group_order`), titled with `group_label`, its row count and its one line of `group_help`; on
   the web the folds lie on the page with a hairline between them, on the phones each is a card.
-  Each row has its label, a chip for whose value it has, its help, and what the value does in two
-  short lines: Higher and Lower for a number, On and Off for a switch (`effects`). A switch is a
-  switch. Every row that lists `choices` is a menu, numbers included: Automatic first with what it
+  A row is its label, a "?", and its control: no line of help on the page. The "?" opens a dialog (a
+  sheet on iOS) with what the setting does, what the value does (Higher and Lower for a number, On and
+  Off for a switch: `effects`), the longer `details`, why the plan chose the value in force, and the
+  setting as the command line takes it (`flags`). A Wizard step's "?" does the same for its group. A
+  row the person set shows what it adds to the command line under its label. Other words on a row say
+  only what is wrong: a refused value, a device with a verdict, or why the plan could not follow the
+  choice and what runs instead (`unmet`). A switch is a switch. Every row that lists `choices` is a menu, numbers included: Automatic first with what it
   comes to now ("Automatic (now: 4 GiB)"; Default on the rows about the answer), then the values that
   fit this machine, then Custom to type another (`custom`). A row that names a file made for the model
   (`file`: a draft model, an MTP head) lists the ones found, by their names, then "Choose a file…", which
@@ -648,8 +652,8 @@ under the words.
   browser, which cannot name a file of the machine that runs the engine, takes a path there. A row whose
   choices may hold together (`multiple`: the cards the answer is written on, the devices the engine may
   use) is a list of ticks: Automatic ticked leaves them to the plan and shows what it holds; cleared,
-  they are the person's. A row with no `choices` is a field. The
-  longer `details` fold under More. A group marked `group_read_only` (the model file, chosen on the
+  they are the person's. A row with no `choices` is a field.
+  A group marked `group_read_only` (the model file, chosen on the
   Models screen) shows its value with no control.
 - **No Save button for the form.** A switch or a menu saves at once. A typed value saves by the
   check (Save on the web) beside the field, shown while the text differs from the saved value, by
@@ -675,8 +679,8 @@ under the words.
 - **Deep links.** `#/settings/<key>` lands on that row: its group opened, the field scrolled into
   view and focused. The Wizard's decisions and the
   context warning link this way.
-- **Whose value it is.** One chip per row: Set by you, or Automatic (Default on the rows about the
-  answer). A value the person set has one way back, "Back to automatic", which removes it so the
+- **Whose value it is.** A chip on the rows the person set, Set by you; the others say Automatic
+  (Default on the rows about the answer) in their menu. A value the person set has one way back, "Back to automatic", which removes it so the
   plan's or the default applies. "Reset all my values" removes them after a confirmation: `user_keys` less the server's launch flags
   (`launch_keys`) and less a read-only group's rows (the model a load chose), counted as such. A row whose value changes the reply
   is marked as such, and "needs reload" marks only a row

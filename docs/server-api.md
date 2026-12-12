@@ -515,6 +515,8 @@ text), without the machine's devices.
   "error": "",
   "reload_required": false,
   "reload_keys": [],
+  "flags": {"cache-mb": "--cache-mb auto", "threads": "--threads 8"},
+  "unmet": {},
   "plan": null
 }
 ```
@@ -525,7 +527,10 @@ client's "reset all my values" leaves alone. A launch flag outranks the value an
 for its key, so `-m` and `-c` given at start are what loads; a value a client sets while the server
 runs replaces the flag's. `args` is the equivalent `bmoe-cli` command line (for "copy as
 command"). `reload_required` is true when a session-scoped value differs from the loaded
-session's, and `reload_keys` names those parameters in table order (empty with no session). `plan` is the last applied plan's decisions (see below), or `null`. `auto_plan` is
+session's, and `reload_keys` names those parameters in table order (empty with no session). `flags` is each parameter at its value
+as a person types it for `bmoe-cli`, for the ones that have a flag. `unmet` names the operator's settings
+the last plan could not follow, each with one sentence on why and on what runs instead (a device named
+to write the answer that cannot hold the layers); an entry goes once the value changes. `plan` is the last applied plan's decisions (see below), or `null`. `auto_plan` is
 whether every load plans first: on by default in a build with the planner, always false without
 one; `PUT /api/config` with `{"auto_plan": false}` turns it off, and the choice is saved. The
 server's `--auto` and `--no-auto` set it for one run, over the saved choice and without saving it,

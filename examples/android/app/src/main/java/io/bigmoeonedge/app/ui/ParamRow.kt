@@ -2,7 +2,6 @@ package io.bigmoeonedge.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -19,11 +18,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.bigmoeonedge.app.engine.ConfigState
@@ -41,12 +37,12 @@ import kotlinx.coroutines.delay
 
 /**
  * One setting, drawn the same way on Settings and the Wizard (the web UI's ParamField): its name,
- * whether the person set it, what it does, what more and less of it do, and one control. A switch
+ * a "?" that explains it ([ParamHelp]), and one control; set by the person, what it adds to the
+ * command line. Words on the row are only what went wrong with its value. A switch
  * for on and off; a menu for the rest, Automatic first, then the values that fit this machine, then
  * one to type (or a file to pick); ticks for devices that may work together; a field for free text. A switch, a tick or a
  * menu saves at once, a typed value as
- * [TypedField] says. A row a link is [landing] on scrolls into view and is outlined. [why] adds the
- * plan's one-line reason for its value.
+ * [TypedField] says. A row a link is [landing] on scrolls into view and is outlined.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -60,7 +56,6 @@ internal fun ParamRow(
     onReset: () -> Unit,
     // Say when the row is experimental or a debug aid.
     showLevel: Boolean = false,
-    why: Boolean = false,
 ) {
     val value = cfg.value(spec.key)
     val mine = spec.key in cfg.userKeys
@@ -75,26 +70,20 @@ internal fun ParamRow(
     var mod = Modifier.fillMaxWidth().padding(vertical = 8.dp).bringIntoViewRequester(bring)
     if (landing) mod = mod.border(1.dp, tokens.accent, SmallCorner).padding(6.dp)
     Column(mod, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(spec.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (!readOnly) Chip(if (mine) Words.t("param.source.you") else automatic, if (mine) MaterialTheme.colorScheme.primary else quiet)
+        val flag = cfg.flags[spec.key].orEmpty()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(spec.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                if (!readOnly) ParamHelp(spec, flag, if (mine) "" else decision?.brief.orEmpty())
+            }
+            if (!readOnly && mine) Chip(Words.t("param.source.you"), MaterialTheme.colorScheme.primary)
+            if (!readOnly && spec.type == "bool") Spacer(Modifier.width(8.dp))
             if (!readOnly && spec.type == "bool") Switch(checked = value == true, onCheckedChange = { onSet(it) })
         }
         if (readOnly) Text(paramValueText(value).substringAfterLast('/').ifEmpty { Words.t("param.none") }, fontSize = 13.sp, color = quiet)
-        if (spec.help.isNotEmpty()) Text(spec.help, fontSize = 13.sp)
-        if (!readOnly) spec.effects.forEach { (label, text) ->
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$label: ") }
-                    append(text)
-                },
-                fontSize = 13.sp, color = quiet,
-            )
-        }
         if (!readOnly && spec.type != "bool") ValueControl(spec, value, mine, automatic, decision, onSet, onReset)
-        if (why && !mine && decision != null && decision.brief.isNotEmpty()) {
-            Text("${Words.t("param.why")} ${decision.brief}", fontSize = 13.sp, color = quiet)
-        }
+        if (!readOnly && mine && flag.isNotEmpty()) Text(flag, fontFamily = MonoFont, fontSize = 12.sp, color = quiet)
+        cfg.unmet[spec.key]?.let { Text(it, fontSize = 13.sp, color = warnColor()) }
         if (!spec.multiple) choiceOf(spec, value)?.let { spec.choiceVerdicts[it.first] }?.second?.takeIf { it.isNotEmpty() }?.let {
             Text(it, fontSize = 13.sp, color = warnColor())
         }
@@ -109,14 +98,6 @@ internal fun ParamRow(
                     Text(Words.t("param.backTo", "label" to automatic.lowercase()), fontSize = 13.sp)
                 }
             }
-        }
-        if (spec.details.isNotEmpty()) {
-            var more by remember(spec.key) { mutableStateOf(false) }
-            if (more) Hint(spec.details)
-            Text(
-                if (more) "Less" else Words.t("param.more"), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable { more = !more }.padding(vertical = 4.dp),
-            )
         }
     }
 }
@@ -183,7 +164,7 @@ private fun Ticks(spec: ParamSpec, value: Any?, mine: Boolean, automaticText: St
             val verdict = spec.choiceVerdicts[v]
             val badge = verdict?.first.orEmpty()
             TickRow(if (badge.isEmpty()) label else "$label ($badge)", v in ticked, mine) { on -> onSet(withTick(spec, ticked, v, on)) }
-            verdict?.second?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 13.sp, color = warnColor()) }
+            if (mine && v in ticked) verdict?.second?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 13.sp, color = warnColor()) }
         }
         if (mine && ticked.isEmpty()) Hint(spec.emptyLabel)
     }

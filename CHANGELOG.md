@@ -50,12 +50,13 @@ Semantic Versioning.
   desktop, Android and iOS, a load or measurement that starts, from any screen or any client, takes
   the person to the screen that shows its progress and the plan it runs on. The first run keeps its
   own steps.
-- **Settings say what a value does, and set it from a menu** (#880), the same on the web, desktop,
-  Android and iOS. Every setting has a line for a higher and a lower value (On and Off for a
-  switch), and every number and device is a menu: Automatic with what it comes to now, values that
+- **Settings are a name, a "?" and a control** (#880), the same on the web, desktop, Android and iOS.
+  The "?" opens what the setting does, what a higher and a lower value do (On and Off for a switch), why
+  the plan chose the value in force, and the setting on the command line; no help is written on the
+  page. A row you set shows what it adds to the command line (`GET /api/config` `flags`). Every number and device is a menu: Automatic with what it comes to now, values that
   fit this machine, and Custom to type one. Writing the answer and Device backends stay lists to tick
   where the machine has several devices, since they can work together. The Wizard's steps draw the
-  same rows with the plan's reason beside each, in the order `--auto` settles them: where it runs, memory, prefill, expert cache, expert streaming, prefetch,
+  same rows, the plan's reason behind each "?", in the order `--auto` settles them: where it runs, memory, prefill, expert cache, expert streaming, prefetch,
   speculative decoding; the experimental and debug rows are folded at the foot of each step. Keep
   this, and the speed and memory priced against the plan, are gone: a row stays where it is when it is
   set, and has one way back, Back to automatic.
@@ -114,6 +115,12 @@ Semantic Versioning.
   (#877).
 
 ### Fixed
+- **A device picked for "Writing the answer" is used, or the setting says why not** (#880). Naming one
+  only allowed it: the plan still left the model on the processor where it priced it faster, or where it
+  could not weigh the device, and said nothing. With `--auto` a named device now gets the layers if it can
+  hold them, the prompt included; otherwise the setting shows what kept it out and what runs instead
+  (`GET /api/config` `unmet`). The same device picked for reading and writing is one placement, where
+  the two used to exclude each other.
 - **A draft file or a measurement that does not belong to a run no longer refuses its load** (#880). A
   draft model named for one model stopped every other from loading, and so did the plan's own
   measurement of a draft once another source was chosen: the first is replaced by the file that fits,
