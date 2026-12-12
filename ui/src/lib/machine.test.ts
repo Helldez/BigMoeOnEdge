@@ -12,9 +12,7 @@ import {
   memoryBand,
   modelSpan,
   paramsShort,
-  planSteps,
   sortAdvisor,
-  worstTone,
   type AdvisorRow,
 } from './machine';
 import type { ParamSpec, PlanAvailable, PlanDecision } from './types';
@@ -89,25 +87,11 @@ describe('modelSpan', () => {
   });
 });
 
-describe('planSteps', () => {
-  const spec = (key: string, level: string, extra: Partial<ParamSpec> = {}) => ({ key, level, ...extra }) as ParamSpec;
-  const dec = (knob: string, group: string, source = 'derived') => ({ knob, group, source }) as PlanDecision;
-  it('keeps parameters only, splits by level, marks the person’s own', () => {
-    const { main, more } = planSteps(
-      [dec('a', 'set'), dec('b', 'kept', 'operator'), dec('c', 'set'), dec('note', 'notes'), dec('unknown', 'set'), dec('a', 'set')],
-      [spec('a', 'basic'), spec('b', 'advanced'), spec('c', 'expert'), spec('note', 'basic')],
-      new Set(),
-    );
-    expect(main.map((s) => [s.spec.key, s.yours])).toEqual([['a', false], ['b', true]]);
-    expect(more.map((s) => s.spec.key)).toEqual(['c']);
-  });
-});
-
 describe('machineGroups', () => {
   const row = (key: string, group: string, extra: Partial<ParamSpec> = {}) =>
     ({ key, group, group_label: group.toUpperCase(), group_place: 'machine', group_part: 'compute', level: 'advanced', type: 'int', ...extra }) as ParamSpec;
   const dec = (knob: string) => ({ knob, group: 'set', source: 'derived' }) as PlanDecision;
-  it('walks the machine groups in order: decisions first, then form rows, then the deeper ones', () => {
+  it('walks the machine groups in order, rows in table order, the deeper ones apart, whoever set them', () => {
     const params = [
       row('think', 'generation', { group_place: 'answer' }),
       row('cache', 'cache', { group_order: 6, form: true }),
@@ -118,20 +102,13 @@ describe('machineGroups', () => {
     ];
     const g = machineGroups([dec('devices'), dec('think')], params, new Set(['lanes']));
     expect(g.map((x) => x.group)).toEqual(['devices', 'cache']);
-    expect(g[0].steps.map((s) => s.spec.key)).toEqual(['devices']);
-    expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'lanes']);
+    expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'devices']);
+    expect(g[0].more.map((p) => p.key)).toEqual(['lanes']);
     expect(g[0].yours).toBe(1);
     expect(g[1].rows.map((p) => p.key)).toEqual(['cache']);
     expect(groupOfKey(g, 'cache')).toBe(1);
     expect(groupOfKey(g, 'think')).toBe(-1);
-    expect(outsideWalk([dec('devices'), dec('think')], params, new Set(['lanes']), g).map((s) => s.spec.key)).toEqual(['think']);
-  });
-});
-
-describe('worstTone', () => {
-  it('picks the worst', () => {
-    expect(worstTone([{ tone: 'ok' }, { tone: 'err' }, { tone: 'warn' }] as never)).toBe('err');
-    expect(worstTone([])).toBe('');
+    expect(outsideWalk([dec('devices'), dec('think')], params).map((p) => p.key)).toEqual(['think']);
   });
 });
 
