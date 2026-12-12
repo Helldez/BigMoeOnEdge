@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Android engine's notification no longer looks like a download** (#869). It stood under the
+  system's download icon, an endless animation, for as long as the engine ran, model or not. It
+  carries the app's mark now, a still icon; a model's download keeps the download icon while it runs.
+  Whether the animation is the processor use reported in #869 is not confirmed.
+
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static
   page in the bench's look, built from the same palettes, faces and drawings as the apps
