@@ -1721,9 +1721,12 @@ machine's mix decides (`request_mix`: its prompt tokens per decoded token, the d
 until the machine's own requests replace it), weighed by the same rule as every decision fixed at load
 (`request_costs`, `challenger_wins` in `bmoe/serving_side.h`). The prompts are weighed only where the
 two rates were measured on prompts alike in length, within a doubling of each other
-(`prompt_lengths_alike`; each rate keeps its length as `*_prompt_at`), since a prompt's rate grows with
-its length; otherwise, and where one side's prompt is not timed, the decode decides, and no load is
-opened only to time a prompt. A drafting load's decode rate counts the draft's own passes
+(`prompt_lengths_alike`; each rate keeps its length as `*_prompt_at`), and within a doubling of the
+prompt a request brings (`prompt_rate_answers`, against `request_mix`'s prompt), since a prompt's rate
+grows with its length; otherwise, and where one side's prompt is not timed, the decode decides, and no
+load is opened only to time a prompt. On a rented 32 GB card holding Qwen4-35B whole both prompts were
+timed on 44-token prompts while the default mix priced a request at 2857 prompt tokens, and the head,
+306 tok/s against 168, was turned off as a request 0.96x as long with it (#887). A drafting load's decode rate counts the draft's own passes
 (`RunSummary::mtp_draft_s_per_token`), which the decode's wall clock leaves out: read without them, the
 head on that pair of cards was kept at 153 tok/s instead of 107.
 

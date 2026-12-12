@@ -1091,7 +1091,8 @@ flowchart TD
   side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
   `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
-  length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling); otherwise the decode decides.
+  length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling) and alike to a request's
+  (`prompt_rate_answers`); otherwise the decode decides.
 - The cache is the stream's cache plus the device's private share, held to what the device's backend
   says it can take (`device_bound`: `memory_free` less the fitter's margin; 0 states nothing) less what
   every layer holds there beside it: the weights the experts leave, the context and the compute buffer
@@ -1222,7 +1223,8 @@ flowchart TD
 - Each side is a request's time (`request_costs`): its decode, and where both sides served prompts
   here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`) the prompt tokens this machine's
   requests bring per decoded token (`request_mix`) at its prompt rate, where the two prompt rates were
-  measured on prompts alike in length (`prompt_lengths_alike`); otherwise the decode alone.
+  measured on prompts alike in length (`prompt_lengths_alike`) and to a request's (`prompt_rate_answers`);
+  otherwise the decode alone.
 - Device cache lost to failures (2 or more), the fitter's placement not → off.
 - The fitter's own placement serves a request 10% faster → off. With no measured tps for it,
   `trial.device_tier = 0` times it on this load.
@@ -1638,8 +1640,9 @@ flowchart TD
   (`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`) the prompt tokens this machine's
   requests bring per decoded token (`request_mix`). The fastest draft only where it serves a request
   faster than none by `PlannerPolicy::min_draft_win` (10%); otherwise off. The prompts count only
-  where every side's prompt rate was measured on prompts alike in length (`prompt_lengths_alike`);
-  otherwise the decode alone decides, and no load is opened to time a prompt.
+  where every side's prompt rate was measured on prompts alike in length (`prompt_lengths_alike`) and
+  to a request's (`prompt_rate_answers`); otherwise the decode alone decides, and no load is opened to
+  time a prompt.
 - Every draft timed, not the decode without one → `plan.spec.off-windows`, unless loads without a draft
   failed twice (→ the fastest draft).
 

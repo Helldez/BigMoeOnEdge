@@ -386,6 +386,19 @@ int main() {
                   !prompt_lengths_alike({1, 1, 2000.0}, {1, 1, 4100.0}) &&
                   !prompt_lengths_alike({1, 1, 0.0}, {1, 1, 4096.0}) && prompt_lengths_alike({1, 1, 0.0}, {1, 1, 0.0}),
               "request: lengths alike within a doubling, either way, with no edge between ranges");
+        // A rented 32 GB card holding a 35B model whole (#887): both sides' prompts timed on its first answers'
+        // 44-token prompts, the head 384.9 tok/s against 427.1 without, and a request priced at the default
+        // mix's 2857 prompt tokens per 409 decoded. A 44-token rate does not answer for a 2857-token prompt:
+        // the decode decides, and the head (306 against 168) stands.
+        const SideRates head_short{306.36, 384.9, 43.75}, none_short{168.44, 427.1, 43.75};
+        const RequestCosts far = request_costs(none_short, head_short, 2857.0 / 409.0, 2857.0);
+        check(!far.prompts && far.challenger_s < far.in_force_s,
+              "request: prompts timed far from a request's length are not weighed");
+        const RequestCosts near = request_costs(none_short, head_short, 25.0 / 659.0, 25.0);
+        check(near.prompts, "request: prompts timed near a request's length are weighed");
+        check(prompt_rate_answers({1, 1, 44.0}, 80.0) && !prompt_rate_answers({1, 1, 44.0}, 2857.0) &&
+                  prompt_rate_answers({1, 1, 0.0}, 2857.0) && prompt_rate_answers({1, 1, 44.0}, 0.0),
+              "request: a prompt rate answers within a doubling of the request's length, or where either is unknown");
         check(request_costs({0.0, 3208.0, 4612.0}, head, agent).in_force_s == 0.0,
               "request: a side without a decode rate costs nothing to weigh");
         const SideWeighing legacy = weigh_sides({83.0, 3208.0}, {107.0, 1390.0}, agent, 0.10);
@@ -811,6 +824,24 @@ int main() {
             check(p.config.spec.is_mtp() && p.config.trial.spec_side == KnobTrialConfig::spec_side_head && d &&
                       d->reason.find("windows") != std::string::npos && validate(p.config).ok,
                   "draft head, one side timed: no load without it, the head's load times none in windows",
+                  d ? d->reason : "no decision");
+        }
+        // Both timed on short prompts, the default mix's long ones not (#887): the head that decoded 306 tok/s
+        // against 168 is kept, where weighing its 44-token prompt rates at 2857 tokens turned it off.
+        {
+            ModelProfile m = headed;
+            m.knobs.spec_tps = 306.36;
+            m.knobs.no_spec_tps = 168.44;
+            m.knobs.spec_prompt_tps = 384.9;
+            m.knobs.no_spec_prompt_tps = 427.1;
+            m.knobs.spec_prompt_at = m.knobs.no_spec_prompt_at = 43.75;
+            m.knobs.mix_requests = 7;
+            m.knobs.mix_gen_tokens = 658.6;
+            m.knobs.mix_wide_prompt_tokens = 25.0;
+            const Plan p = plan_run(base_cfg(), big, m, keep);
+            const Decision * d = spec_of(p);
+            check(p.config.spec.is_mtp() && p.config.trial.spec_side < 0 && d && d->source == Source::Measured,
+                  "draft head, short prompts timed: the decode decides, the head is kept",
                   d ? d->reason : "no decision");
         }
         // Both timed: kept only past the margin.

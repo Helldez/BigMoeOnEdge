@@ -516,7 +516,7 @@ Plan shared_device_cache(Plan p,
     const double on_prompt = mk.device_cache_prompt_tps, off_prompt = mk.no_device_cache_prompt_tps;
     const RequestCosts rc =
         request_costs(side_rates(stream_at, off_prompt, mk.no_device_cache_prompt_at),
-                      side_rates(cache_at, on_prompt, mk.device_cache_prompt_at), mix.prompt_per_token());
+                      side_rates(cache_at, on_prompt, mk.device_cache_prompt_at), mix.prompt_per_token(), mix.prompt);
     const std::string weighed = weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt);
     // The stream is the incumbent: the device takes over only past it by the margin, or where the
     // stream failed to open here; a device that failed to open stays out.

@@ -156,6 +156,13 @@ Semantic Versioning.
   model with a head and a draft model settles after two loads instead of three, one with only a head
   after one instead of two.
   A record that has every draft timed but not the decode without one times the fastest draft again.
+- **A prompt rate is weighed only against prompts of its own length** (#887). Every decision fixed at
+  load weighs a request's prompt too, and a machine that had served a few requests still priced one at
+  the default mix's long prompt (2857 tokens on that card) with prompt rates its loads had timed on
+  44-token prompts. The head, 306 tok/s against 168 without, came out at 0.96x a request's time and was
+  turned off on every load after. A side's prompt rate now counts only where it was measured within a
+  doubling of the prompt a request brings, as it already had to be of the other side's; otherwise the
+  decode decides. The device tier, the shared-memory cache and the draft follow the same rule.
 
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static

@@ -405,7 +405,8 @@ void pick_and_arm(Plan & p,
         for (const ArmedDraft * b : alive)
             all_prompts = all_prompts && a->o.prompt_tps > 0.0 &&
                           prompt_lengths_alike(side_rates(a->o.tps, a->o.prompt_tps, a->o.prompt_at),
-                                               side_rates(b->o.tps, b->o.prompt_tps, b->o.prompt_at));
+                                               side_rates(b->o.tps, b->o.prompt_tps, b->o.prompt_at)) &&
+                          prompt_rate_answers(side_rates(a->o.tps, a->o.prompt_tps, a->o.prompt_at), mix.prompt);
     const auto request_s = [&](const ArmedDraft * a) {
         return request_seconds(side_rates(a->o.tps, a->o.prompt_tps, a->o.prompt_at), per_token, all_prompts);
     };
@@ -415,7 +416,7 @@ void pick_and_arm(Plan & p,
     if (off > 0.0) {
         const RequestCosts rc =
             request_costs(side_rates(off, mk.no_spec_prompt_tps, mk.no_spec_prompt_at),
-                          side_rates(best->o.tps, best->o.prompt_tps, best->o.prompt_at), per_token);
+                          side_rates(best->o.tps, best->o.prompt_tps, best->o.prompt_at), per_token, mix.prompt);
         const std::string with = std::string("with ") + best->o.words;
         const std::string weighed = measured + weighed_words(rc, mix, "without a draft", mk.no_spec_prompt_tps,
                                                              with.c_str(), best->o.prompt_tps);
