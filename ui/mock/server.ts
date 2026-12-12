@@ -445,24 +445,6 @@ async function handle(req: Req, res: Res, next: () => void) {
     return send(res, 200, CONFIG);
   }
   if (p === '/api/plan') return send(res, 200, PLAN_FIXTURE);
-  // A tried change, priced: a smaller cache is slower, a larger one does not fit; anything else moves nothing.
-  if (p === '/api/plan/try' && m === 'POST') {
-    const { values = {} } = (await body(req)) as { values?: Record<string, unknown> };
-    const cache = Number(values['cache-mb'] ?? values['cache-mib']);
-    const base = 1 / PLAN_FIXTURE.predicted.s_per_token;
-    const effects: unknown[] = [];
-    let rate = base;
-    if (cache > 0 && cache < 5000) {
-      rate = base * (0.4 + (0.6 * cache) / 5000);
-      effects.push({ code: 'speed', tone: 'warn', text: `Answers about ${Math.round((1 - rate / base) * 100)}% slower than the automatic plan.`, before: base, after: rate });
-    } else if (cache > 12000) {
-      effects.push({ code: 'memory', tone: 'err', text: 'Needs more memory than is free for it: the system may slow everything down, or close the model.' });
-    } else {
-      effects.push({ code: 'speed', tone: 'ok', text: 'About as fast as the automatic plan.', before: base, after: rate });
-    }
-    const tried = { ...PLAN_FIXTURE, predicted: { ...PLAN_FIXTURE.predicted, s_per_token: 1 / rate } };
-    return send(res, 200, { ...tried, effects, tried: values });
-  }
   if (p === '/api/runs') return send(res, 200, { runs: RUNS });
   // Metrics records and the engine log: one record, kept in memory while the mock runs.
   if (p === '/api/metrics/records' && m === 'GET')

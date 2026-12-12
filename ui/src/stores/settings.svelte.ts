@@ -1,43 +1,35 @@
-// Settings form state: debounced config writes and the per-field rejection reasons from the
-// last response.
+// Settings form state: the writes, one at a time in the order they were made, and the per-field
+// rejection reasons from the last response.
 import { api, errorText } from '../lib/api';
 import type { ParamValue } from '../lib/types';
 import { server } from './server.svelte';
-
-const DEBOUNCE_MS = 400;
 
 class SettingsStore {
   rejected = $state<Record<string, string>>({});
   saving = $state(false);
   requestError = $state('');
 
-  private pending: Record<string, ParamValue> = {};
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  // A change waits for the one before it, so the last one made is the last one stored.
+  private tail: Promise<void> = Promise.resolve();
 
-  /** Queues one value; writes are batched and sent after the user pauses typing. */
-  set(key: string, value: ParamValue): void {
-    this.pending[key] = value;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), DEBOUNCE_MS);
+  /** Saves one value: a field calls it once the person is done with it, never on each key. */
+  set(key: string, value: ParamValue): Promise<void> {
+    return this.queue({ values: { [key]: value } }, [key]);
   }
 
   /** Removes the person's value for each key: the row falls back to the plan's value, else the default. */
   async reset(...keys: string[]): Promise<void> {
-    if (keys.length === 0) return;
-    for (const k of keys) delete this.pending[k];
-    await this.send({ reset: keys }, keys);
+    if (keys.length) await this.queue({ reset: keys }, keys);
   }
 
-  async flush(): Promise<void> {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    const values = this.pending;
-    this.pending = {};
-    const keys = Object.keys(values);
-    if (keys.length === 0) return;
-    await this.send({ values }, keys);
+  /** Every change made so far, stored. */
+  flush(): Promise<void> {
+    return this.tail;
+  }
+
+  private queue(update: { values?: Record<string, ParamValue>; reset?: string[] }, keys: string[]): Promise<void> {
+    this.tail = this.tail.then(() => this.send(update, keys));
+    return this.tail;
   }
 
   private async send(update: { values?: Record<string, ParamValue>; reset?: string[] }, keys: string[]): Promise<void> {

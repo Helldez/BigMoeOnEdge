@@ -48,6 +48,7 @@ import io.bigmoeonedge.app.engine.PlanResult
 import io.bigmoeonedge.app.engine.groupOfKey
 import io.bigmoeonedge.app.engine.machineGroups
 import io.bigmoeonedge.app.engine.MachineGroup
+import io.bigmoeonedge.app.engine.outsideWalk
 import io.bigmoeonedge.app.engine.partPicture
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -231,7 +232,7 @@ fun PlanScreen(
             if (engine.info?.model == null && carried.isNotEmpty() && (p == null || p.none || p.error.isNotEmpty() || !p.available)) {
                 Text("Decisions from the last applied plan", style = MaterialTheme.typography.titleMedium)
                 Hint("What the settings carry now; Measure shows the plan in full.")
-                Decisions(carried, onOpenSetting, editor)
+                Decisions(carried, onOpenSetting)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -338,10 +339,15 @@ private fun PlanBody(
     val groups = remember(p.decisions, editor) {
         editor?.let { e -> machineGroups(p.decisions, e.params, e.cfg.userKeys) }.orEmpty()
     }
-    if (editor != null) MachineWalk(p, groups, editor, target, onLanded, onOpenSetting)
-    // What the walk does not hold: a decision outside the machine's groups, and the notes.
-    val walked = remember(groups) { groups.flatMap { g -> g.decisions.map { it.knob } }.toSet() }
-    Decisions(p.decisions.filter { it.knob !in walked }, onOpenSetting, editor)
+    if (editor != null) MachineWalk(p, groups, editor, target, onLanded)
+    // What the walk does not hold: the settings about the answer the plan decided, and its notes.
+    val others = remember(p.decisions, editor) { editor?.let { outsideWalk(p.decisions, it.params) }.orEmpty() }
+    if (editor != null && others.isNotEmpty()) Tile {
+        GroupTitle(Words.t("machine.others"), null)
+        others.forEach { spec -> key(spec.key) { SettingRow(spec, editor, p.decisions.firstOrNull { it.knob == spec.key }, landing = false, showLevel = false) } }
+    }
+    val shown = if (editor == null) emptySet() else editor.params.map { it.key }.toSet()
+    Decisions(p.decisions.filter { it.group == "notes" || it.knob !in shown }, onOpenSetting)
 
     Folded(Words.t("machine.tab.runs")) { RecentRuns() }
 
@@ -790,22 +796,22 @@ private fun WhyStep(title: String, figure: String, text: String, last: Boolean =
 }
 
 @Composable
-private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit, editor: DecisionEditor?) {
+private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit) {
     val by = all.groupBy { it.group.ifEmpty { "set" } }
     by["set"]?.let { rows ->
         Tile {
             GroupTitle("Set by the plan", rows.size)
             rows.forEachIndexed { i, d ->
                 if (i > 0) HorizontalDivider(color = tokens.line)
-                DecisionRow(d, onOpenSetting, editor)
+                DecisionRow(d, onOpenSetting)
             }
         }
     }
     by["kept"]?.let { rows ->
-        Folded("Left as is", "Settings the plan looked at and left as they were.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting, editor) } }
+        Folded("Left as is", "Settings the plan looked at and left as they were.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
     }
     by["notes"]?.let { rows ->
-        Folded("Notes", "What the plan measured and weighed. None of these is a setting.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting, null) } }
+        Folded("Notes", "What the plan measured and weighed. None of these is a setting.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
     }
 }
 
@@ -829,11 +835,9 @@ private fun Chevron(open: Boolean) {
 
 /** One choice: its label, where its value came from, the value; on a tap the brief, the full reason behind Why, and the setting. */
 @Composable
-private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor: DecisionEditor?, landing: Boolean = false) {
-    var open by remember(landing) { mutableStateOf(landing) }
+private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
     var why by remember { mutableStateOf(false) }
-    // What Keep this or Back to automatic did, said under the row until it is closed.
-    var said by remember(d.knob) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
@@ -854,13 +858,7 @@ private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor
                     }
                     if (why) Text(d.reason, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                // A choice is changed where it is read: a value tried against the plan first, then kept.
-                // A knob the table has no editable row for still links to Settings.
-                val spec = editor?.params?.firstOrNull { it.key == d.knob && it.type != "path" && !it.groupReadOnly }
-                if (spec != null && d.group != "notes") {
-                    TryDecision(spec, d, yours = spec.key in editor.cfg.userKeys) { said = it }
-                    if (said.isNotEmpty()) Text(said, fontSize = 12.sp, color = okColor())
-                } else if (d.label.isNotEmpty() && d.group != "notes") {
+                if (d.label.isNotEmpty() && d.group != "notes") {
                     Text("${d.label} in Settings", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onOpenSetting(d.knob) })
                 }
             }
@@ -868,12 +866,20 @@ private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit, editor
     }
 }
 
+/** One setting on this screen, drawn as the Settings screen draws it, with the plan's reason for its value. */
+@Composable
+private fun SettingRow(spec: ParamSpec, ed: DecisionEditor, decision: PlanDecision?, landing: Boolean, showLevel: Boolean) {
+    ParamRow(
+        spec, ed.cfg, decision, readOnly = false, landing = landing,
+        onSet = { ed.set(spec.key, it) }, onReset = { ed.reset(spec.key) }, showLevel = showLevel, why = true,
+    )
+}
+
 /**
  * How this phone runs the model, as a walk through its parts (the web UI's Choices): one step per
- * group the table places on the machine, each with its part's picture. A step shows the plan's
- * decisions in it first, each changed where it is read as before, then the group's other settings,
- * the deeper ones folded, and Back and Next naming the step on either side. A link to one of its
- * settings ([target]) opens its step and lands on the row.
+ * group the table places on the machine, in the order the plan settles them, each with its part's
+ * picture. A step lists the group's settings, the deeper ones folded, and Back and Next naming the
+ * step on either side. A link to one of its settings ([target]) opens its step and lands on the row.
  */
 @Composable
 private fun MachineWalk(
@@ -882,7 +888,6 @@ private fun MachineWalk(
     ed: DecisionEditor,
     target: String,
     onLanded: () -> Unit,
-    onOpenSetting: (String) -> Unit,
 ) {
     if (groups.isEmpty()) return
     var at by rememberSaveable { mutableStateOf(0) }
@@ -898,15 +903,7 @@ private fun MachineWalk(
     }
     val step = at.coerceIn(0, groups.size - 1)
     val g = groups[step]
-    val decided = remember(ed.cfg.plan) { ed.cfg.plan.orEmpty().associateBy { it.knob } }
-    // One setting of the step, drawn as the Settings screen draws it.
-    val field: @Composable (ParamSpec, Boolean) -> Unit = { spec, showLevel ->
-        ParamRow(
-            spec, ed.cfg, decided[spec.key], readOnly = false, landing = spec.key == landedOn,
-            onSet = { ed.set(spec.key, it) }, onReset = { ed.reset(spec.key) }, showLevel = showLevel,
-        )
-    }
-
+    val decided = remember(ed.cfg.plan, p.decisions) { (ed.cfg.plan.orEmpty() + p.decisions).associateBy { it.knob } }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).semantics { contentDescription = Words.t("machine.path") },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -941,16 +938,9 @@ private fun MachineWalk(
                 if (g.help.isNotEmpty()) Text(g.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (g.decisions.isNotEmpty()) {
-            GroupTitle(Words.t("machine.step.decided"), null)
-            g.decisions.forEachIndexed { i, d ->
-                if (i > 0) HorizontalDivider(color = tokens.line)
-                key(d.knob) { DecisionRow(d, onOpenSetting, ed, landing = d.knob == landedOn) }
-            }
-        }
-        if (g.rows.isNotEmpty()) {
-            GroupTitle(Words.t("machine.step.settings"), null)
-            g.rows.forEach { field(it, false) }
+        g.rows.forEachIndexed { i, spec ->
+            if (i > 0) HorizontalDivider(color = tokens.line)
+            key(spec.key) { SettingRow(spec, ed, decided[spec.key], landing = spec.key == landedOn, showLevel = false) }
         }
         if (g.more.isNotEmpty()) {
             var open by remember(g.group, landedOn) { mutableStateOf(g.more.any { it.key == landedOn }) }
@@ -958,7 +948,7 @@ private fun MachineWalk(
                 Box(Modifier.weight(1f)) { GroupTitle(Words.t("machine.step.more", "n" to g.more.size), null) }
                 Chevron(open)
             }
-            if (open) g.more.forEach { field(it, true) }
+            if (open) g.more.forEach { spec -> key(spec.key) { SettingRow(spec, ed, decided[spec.key], landing = spec.key == landedOn, showLevel = true) } }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step > 0) {

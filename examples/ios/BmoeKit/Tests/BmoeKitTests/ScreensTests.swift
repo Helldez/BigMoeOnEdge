@@ -263,10 +263,6 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(cards[2].help, "Who computes.")
         // `form` decides, whatever the level: an advanced row on the form, a basic one off it.
         XCTAssertEqual(cards[2].rows.map(\.key), ["threads", "layers"])
-        // A row a link points at is shown, in its place in the table.
-        let linked = SettingsForm.cards(params, revealed: ["trace", "probe"])
-        XCTAssertEqual(linked.map(\.group), ["model", "cache", "compute", "debugonly"])
-        XCTAssertEqual(linked[2].rows.map(\.key), ["threads", "trace", "layers"])
     }
 
     func testAdvancedSettingsHoldEveryOtherRowInTheSameGroups() throws {
@@ -277,8 +273,6 @@ final class ScreensTests: XCTestCase {
         // With the form's cards, every settable row appears exactly once.
         let all = (SettingsForm.cards(params) + adv).flatMap { $0.rows.map(\.key) }.sorted()
         XCTAssertEqual(all, params.filter(SettingsForm.settable).map(\.key).sorted())
-        // A row the person set lives in "Set by you" instead.
-        XCTAssertEqual(SettingsForm.advancedCards(params, setByYou: ["probe"]).map(\.group), ["compute"])
     }
 
     func testTheRowsAboutTheMachineLeaveSettings() throws {
@@ -292,7 +286,7 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(params[1].onMachine)
     }
 
-    func testTheMachineWalksItsGroupsDecisionsFirstThenFormRowsThenTheDeeperOnes() throws {
+    func testTheMachineWalksItsGroupsInTableOrderWithTheDeeperRowsFolded() throws {
         let params = ParamSpec.parse(try JSON(parsing: #"""
             [{"key":"think","group":"generation","group_place":"answer","level":"basic"},
              {"key":"cache","group":"cache","group_label":"CACHE","group_place":"machine","group_part":"memory","group_order":6,"form":true,"level":"advanced"},
@@ -308,14 +302,14 @@ final class ScreensTests: XCTestCase {
         let steps = MachineWalk.steps(decisions, params: params, userKeys: ["lanes"])
         XCTAssertEqual(steps.map(\.group), ["devices", "cache"])
         XCTAssertEqual(steps[0].part, "compute")
-        XCTAssertEqual(steps[0].decisions.map(\.knob), ["devices"])
-        XCTAssertEqual(steps[0].rows.map(\.key), ["threads", "lanes"])
-        XCTAssertEqual(steps[0].more.map(\.key), ["io"])
+        // Table order, and who set a row does not move it.
+        XCTAssertEqual(steps[0].rows.map(\.key), ["threads", "devices"])
+        XCTAssertEqual(steps[0].more.map(\.key), ["lanes", "io"])
         XCTAssertEqual(steps[0].yours, 1)
         XCTAssertEqual(MachineWalk.stepOf(steps, key: "cache"), 1)
         XCTAssertEqual(MachineWalk.stepOf(steps, key: "io"), 0)
         XCTAssertNil(MachineWalk.stepOf(steps, key: "think"))
-        XCTAssertEqual(MachineWalk.outside(decisions, params: params, steps: steps).map(\.knob), ["think"])
+        XCTAssertEqual(MachineWalk.outside(decisions, params: params).map(\.key), ["think"])
     }
 
     func testALoadTargetIsReadFromTheReadOnlyGroupNotByName() throws {
@@ -356,7 +350,7 @@ final class ScreensTests: XCTestCase {
         XCTAssertNil(SettingsForm.planTarget(nil, params: params, config: nil, info: nil))
     }
 
-    func testWhereAValueCameFromAndWhatResetAllRemoves() throws {
+    func testWhatIsThePersonsAndWhatResetAllRemoves() throws {
         let params = try table()
         let c = ConfigState(try JSON(parsing: #"""
             {"values":{"model":"/d/a.gguf","threads":6,"cache-mb":"auto","lanes":1,"trace":true,"spin":false},
@@ -368,25 +362,8 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(c.launchKeys, ["spin"])
         // Not the launch flag, not the model a load chose: the person's own values.
         XCTAssertEqual(SettingsForm.resettable(c, params: params), ["threads", "gone"])
-        // Form rows and the others alike, in table order; not the model (chosen in Models), not a key off the table.
-        XCTAssertEqual(SettingsForm.setByYou(params, config: c).map(\.key), ["threads", "spin"])
-        XCTAssertEqual(SettingsForm.setByYou(params, config: nil), [])
-        // A row in "Set by you" leaves its group card, and a card left empty goes.
-        let mine = Set(SettingsForm.setByYou(params, config: c).map(\.key))
-        XCTAssertEqual(SettingsForm.cards(params, setByYou: mine).map { $0.rows.map(\.key) }, [["model"], ["cache-mb"], ["layers"]])
-        XCTAssertEqual(SettingsForm.cards(params, setByYou: ["cache-mb"]).map(\.group), ["model", "compute"])
-
-        let plan = Dictionary(uniqueKeysWithValues: (c.plan ?? []).map { ($0.knob, $0) })
-        XCTAssertEqual(SettingsForm.source(userSet: true, decision: plan["threads"]), .you)
-        XCTAssertEqual(SettingsForm.source(userSet: false, decision: plan["cache-mb"]), .plan)
-        XCTAssertEqual(SettingsForm.source(userSet: false, decision: plan["lanes"]), .standard) // a kept row is not the plan's
-        XCTAssertEqual(SettingsForm.Source.plan.text, "from the plan")
-        XCTAssertTrue(SettingsForm.differsFromPlan(c["threads"], plan["threads"]))
-        XCTAssertFalse(SettingsForm.differsFromPlan(.int(8), plan["threads"]))
-        XCTAssertFalse(SettingsForm.differsFromPlan(.int(1), plan["lanes"]))
-        XCTAssertTrue(SettingsForm.isDefault(params[2], .string("auto")))
-        XCTAssertTrue(SettingsForm.isDefault(params[1], .double(4)))
-        XCTAssertFalse(SettingsForm.isDefault(params[1], .int(6)))
+        // What a card counts as the person's: not the model (chosen in Models).
+        XCTAssertEqual(SettingsForm.yours(params, userKeys: c.userKeys), 2)
         XCTAssertTrue(JSON.int(8).sameValue(as: .string(" 8")))
         XCTAssertFalse(JSON.string("auto").sameValue(as: .int(0)))
     }

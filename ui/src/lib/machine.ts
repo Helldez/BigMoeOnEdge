@@ -3,7 +3,7 @@
 // orders what fits. Pure, over the API's shapes: every word comes from the server or the dictionary.
 import { modelTitle } from './modelName';
 import { groupCards, inForm, onMachine, settable } from './schema';
-import type { CatalogCheck, DevicePicture, ParamSpec, PlanAvailable, PlanDecision, PlanDevice, PlanEffect, PlanMemoryPool, PlanMemoryRow } from './types';
+import type { CatalogCheck, DevicePicture, ParamSpec, PlanAvailable, PlanDecision, PlanDevice, PlanMemoryPool, PlanMemoryRow } from './types';
 
 /** A part of the machine's memory bar. `kind` picks the colour; `label` is the server's word or the dictionary's. */
 export interface BandPart {
@@ -109,51 +109,22 @@ export function modelSpan(plan: PlanAvailable): ModelSpan | null {
   return { inMemory, onStorage: file - inMemory, file, scale: total };
 }
 
-/** A decision a person may change from the Machine screen: a parameter the plan set or left. */
-export interface Step {
-  decision: PlanDecision;
-  spec: ParamSpec;
-  /** The person set it: the plan left it alone. */
-  yours: boolean;
-}
-
-/**
- * The plan's decisions that are parameters, in the plan's order, with their specs: the ones a
- * settings form offers first (`basic`, `advanced`), then the deeper ones (`more`). A note is not a
- * step; nor is a parameter the table does not know.
- */
-export function planSteps(
-  decisions: readonly PlanDecision[],
-  params: readonly ParamSpec[],
-  userKeys: ReadonlySet<string>,
-): { main: Step[]; more: Step[] } {
-  const byKey = new Map(params.map((p) => [p.key, p]));
-  const main: Step[] = [];
-  const more: Step[] = [];
-  const seen = new Set<string>();
-  for (const d of decisions) {
-    if (d.group !== 'set' && d.group !== 'kept') continue;
-    const spec = byKey.get(d.knob);
-    if (!spec || seen.has(d.knob) || spec.group_read_only) continue;
-    seen.add(d.knob);
-    const step = { decision: d, spec, yours: userKeys.has(d.knob) || d.source === 'operator' };
-    (spec.level === 'basic' || spec.level === 'advanced' ? main : more).push(step);
-  }
-  return { main, more };
+/** The plan's decisions that are settings: what it set or looked at and left, by parameter. */
+function decidedKeys(decisions: readonly PlanDecision[]): Set<string> {
+  return new Set(decisions.filter((d) => d.group === 'set' || d.group === 'kept').map((d) => d.knob));
 }
 
 /**
  * One step of the Machine screen's walk through the settings: a group of the table about how this
- * machine runs the model (`group_place: machine`), with the part of the machine it is about. Its
- * decisions come first, in the plan's order, as steps to try; then the group's other rows a person
- * may set: the ones a form offers (or the person set) in `rows`, the deeper ones in `more`.
+ * machine runs the model (`group_place: machine`), with the part of the machine it is about. Its rows
+ * are in the table's order: the ones a form offers and the ones the plan decided in `rows`, the rest
+ * in `more`. Who set a row never moves it.
  */
 export interface MachineGroup {
   group: string;
   label: string;
   help: string;
   part: string;
-  steps: Step[];
   rows: ParamSpec[];
   more: ParamSpec[];
   /** How many of its rows the person set. */
@@ -165,25 +136,19 @@ export function machineGroups(
   params: readonly ParamSpec[],
   userKeys: ReadonlySet<string>,
 ): MachineGroup[] {
-  const { main, more } = planSteps(decisions, params, userKeys);
-  const steps = [...main, ...more];
+  const decided = decidedKeys(decisions);
+  // A row for testing stays with the deeper ones even where the plan arms it.
+  const everyday = (p: ParamSpec) => inForm(p) || (decided.has(p.key) && (p.level === 'basic' || p.level === 'advanced'));
   const cards = groupCards(params, (p) => onMachine(p) && settable(p) && p.group_read_only !== true);
-  return cards.map((c) => {
-    const decided = steps.filter((s) => s.spec.group === c.group);
-    const keys = new Set(decided.map((s) => s.spec.key));
-    const left = c.params.filter((p) => !keys.has(p.key));
-    const offered = (p: ParamSpec) => inForm(p) || userKeys.has(p.key);
-    return {
-      group: c.group,
-      label: c.label,
-      help: c.help,
-      part: c.params[0].group_part ?? '',
-      steps: decided,
-      rows: left.filter(offered),
-      more: left.filter((p) => !offered(p)),
-      yours: c.params.filter((p) => userKeys.has(p.key)).length,
-    };
-  });
+  return cards.map((c) => ({
+    group: c.group,
+    label: c.label,
+    help: c.help,
+    part: c.params[0].group_part ?? '',
+    rows: c.params.filter(everyday),
+    more: c.params.filter((p) => !everyday(p)),
+    yours: c.params.filter((p) => userKeys.has(p.key)).length,
+  }));
 }
 
 /** The picture of the part a step is about, as the stage draws it; undefined for none. */
@@ -194,39 +159,20 @@ export function partPicture(plan: PlanAvailable, part: string): DevicePicture | 
   return undefined;
 }
 
-/**
- * The plan's decisions no step of the walk holds: a parameter of the answer the plan decided (the
- * context, say). They follow the walk, so every decision stays in view where it can be tried.
- */
-export function outsideWalk(
-  decisions: readonly PlanDecision[],
-  params: readonly ParamSpec[],
-  userKeys: ReadonlySet<string>,
-  groups: readonly MachineGroup[],
-): Step[] {
-  const walked = new Set(groups.flatMap((g) => g.steps.map((s) => s.spec.key)));
-  const { main, more } = planSteps(decisions, params, userKeys);
-  return [...main, ...more].filter((s) => !walked.has(s.spec.key));
+/** The settings about the answer the plan decided (the context, say): no step of the walk holds them. */
+export function outsideWalk(decisions: readonly PlanDecision[], params: readonly ParamSpec[]): ParamSpec[] {
+  const decided = decidedKeys(decisions);
+  return params.filter((p) => decided.has(p.key) && !onMachine(p) && settable(p) && p.group_read_only !== true);
 }
 
 /** The step a parameter lives in, by its index in `groups`; -1 when no step holds it. */
 export function groupOfKey(groups: readonly MachineGroup[], key: string): number {
-  return groups.findIndex(
-    (g) => g.steps.some((s) => s.spec.key === key) || g.rows.some((p) => p.key === key) || g.more.some((p) => p.key === key),
-  );
+  return groups.findIndex((g) => g.rows.some((p) => p.key === key) || g.more.some((p) => p.key === key));
 }
 
 /** The decisions that are no setting: the facts and the reasoning the plan stands on. */
 export function planNotes(decisions: readonly PlanDecision[]): PlanDecision[] {
   return decisions.filter((d) => d.group === 'notes');
-}
-
-/** The worst tone among a tried change's effects: what colours the panel's edge. */
-export function worstTone(effects: readonly PlanEffect[]): 'ok' | 'warn' | 'err' | '' {
-  const rank = { err: 3, warn: 2, ok: 1 } as Record<string, number>;
-  let best = 0;
-  for (const e of effects) best = Math.max(best, rank[e.tone] ?? 0);
-  return best === 3 ? 'err' : best === 2 ? 'warn' : best === 1 ? 'ok' : '';
 }
 
 /** A run's pace against the plan's: the measured rate over the predicted one, or null. */
