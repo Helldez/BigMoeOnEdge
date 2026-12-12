@@ -39,14 +39,14 @@ using namespace bmoe;
 
 static int failures = 0;
 
-// Every knob key the rules ask the request about (pinned, is_pinned, any_pinned), read off their
+// Every knob key the rules ask the request about (pinned, is_pinned, any_pinned, first_pinned), read off their
 // sources as the string literals inside those calls, with the draft file's placement knobs
 // (draft_file_knob). A key the table does not have is a pin no caller can ever set: the rule it
 // guards would silently ignore the flag the person typed.
 static std::vector<std::string> pinned_keys_in_sources() {
     std::vector<std::string> keys;
     namespace fs = std::filesystem;
-    const std::regex call(R"(\b(is_|any_)?pinned\()");
+    const std::regex call(R"(\b(is_|any_|first_)?pinned\()");
     const std::regex literal(R"re("([^"\\]*)")re");
     const std::regex draft_knob(R"re(\{&spec\.\w+, "([^"]+)")re");
     for (const fs::directory_entry & e : fs::directory_iterator(BMOE_PLAN_SOURCE_DIR)) {
@@ -3792,6 +3792,31 @@ int main() {
               "shared device: the line says the load decides, and on which request", d0 ? d0->reason : "no line");
         check(validate(first.config).ok, "shared device, the load decides: a valid config",
               validate(first.config).error);
+        // Named by hand, in memory: it takes every layer; where it cannot, the setting names the true cause, not
+        // another setting of the caller's that had no part in it (a cache size, on a model that does not stream).
+        {
+            RunConfig typed = base_cfg();
+            std::string err;
+            check(find_param("devices")->set(typed, "accel", err), "named device, in memory: devices take its name",
+                  err);
+            PlanRequest named;
+            named.pinned = {"devices", "cache-mb"};
+            const auto plan_named = [&](const HardwareProfile & h) {
+                return plan_run(typed, h, model, shared, named, PlannerPolicy::defaults());
+            };
+            const Plan given = plan_named(roomy);
+            check(on_device(given) && !find(given, "devices"), "named device, in memory: it takes every layer");
+            HardwareProfile repacks = roomy;
+            for (ComputeDevice & d : repacks.devices)
+                if (!d.is_cpu) d.needs_repack = Tri::Yes;
+            const Plan refused = plan_named(repacks);
+            const Decision * why = find(refused, "devices");
+            check(on_cores(refused) && why && why->unmet &&
+                      why->brief.find("a layout of its own") != std::string::npos &&
+                      why->brief.find("{cache-mb}") == std::string::npos,
+                  "named device, in memory: refused for its layout, the setting says that and nothing else",
+                  why ? why->brief : "no decision");
+        }
         // One side measured is still no comparison: the load that follows times both.
         check(asks_the_load(plan_with(0.0, 40.0)) && asks_the_load(plan_with(40.0, 0.0)),
               "shared device, one side timed: the load is still asked for both");

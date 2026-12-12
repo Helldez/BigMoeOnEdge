@@ -15,10 +15,23 @@ std::string u64s(uint64_t v) {
     return std::to_string((unsigned long long) v);
 }
 
-bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs) {
+const char * first_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs) {
     for (const char * k : knobs)
-        if (req.is_pinned(k)) return true;
-    return false;
+        if (req.is_pinned(k)) return k;
+    return nullptr;
+}
+
+bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs) {
+    return first_pinned(req, knobs) != nullptr;
+}
+
+void drop_decisions(Plan & p, const char * knob) {
+    std::vector<Decision> & ds = p.decisions;
+    ds.erase(std::remove_if(ds.begin(), ds.end(), [&](const Decision & d) { return d.knob == knob; }), ds.end());
+}
+
+bool in_device_list(const RunConfig & c, const std::string & device) {
+    return std::find(c.device_list.begin(), c.device_list.end(), device) != c.device_list.end();
 }
 
 bool answer_devices_named(const PlanRequest & req, const RunConfig & c) {
@@ -27,8 +40,7 @@ bool answer_devices_named(const PlanRequest & req, const RunConfig & c) {
 
 bool may_answer(const PlanRequest & req, const RunConfig & c, const ComputeDevice & d) {
     if (req.is_pinned("prefill-device") && c.prefill.enabled() && c.prefill.device != d.name) return false;
-    return !answer_devices_named(req, c) ||
-           std::find(c.device_list.begin(), c.device_list.end(), d.name) != c.device_list.end();
+    return !answer_devices_named(req, c) || in_device_list(c, d.name);
 }
 
 // A fraction as a whole percentage, as every rationale writes a margin or a share: "10%".

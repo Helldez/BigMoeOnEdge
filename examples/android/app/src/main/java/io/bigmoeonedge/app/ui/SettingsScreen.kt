@@ -134,7 +134,7 @@ fun SettingsScreen(
             val ctx = contextWarning(engine.info?.model.takeIf { engine.serverUp && engine.info?.ready == true }, params)
             ShareSection(openCards[SHARE_SECTION] == true, { openCards = openCards + (SHARE_SECTION to it) }, engine.port, ctx) { jump = it }
             val lookOpen = openCards[LOOK_SECTION] == true
-            FoldCard("Appearance", "", lookOpen, onToggle = { openCards = openCards + (LOOK_SECTION to !lookOpen) }) {
+            FoldCard(Words.t("settings.appearance"), lookOpen, onToggle = { openCards = openCards + (LOOK_SECTION to !lookOpen) }) {
                 Appearance()
             }
             if (cfg != null && engine.ready && (cfg.reloadRequired || cfg.reloadKeys.isNotEmpty())) {
@@ -188,7 +188,7 @@ fun SettingsScreen(
                     val listed = if (yoursOpen) settable.filter { it.key in yoursListed } else mine
                     if (listed.isNotEmpty()) {
                         FoldCard(
-                            "${Words.t("settings.yours")}, ${listed.size}", "", yoursOpen,
+                            "${Words.t("settings.yours")}, ${listed.size}", yoursOpen,
                             onToggle = { yoursListed = mine.map { it.key }; openCards = openCards + (YOURS_SECTION to !yoursOpen) },
                         ) {
                             rows(listed, showLevel = true)
@@ -217,7 +217,7 @@ fun SettingsScreen(
 
                     cards.forEach { c ->
                         val open = openCards[c.group] == true
-                        FoldCard(c.label, "", open, onToggle = { openCards = openCards + (c.group to !open) }, status = yoursNote(c.params, cfg)) {
+                        FoldCard(c.label, open, onToggle = { openCards = openCards + (c.group to !open) }, status = yoursNote(c.params, cfg)) {
                             rows(c.params, readOnly = c.readOnly, landing = landedOn)
                         }
                     }
@@ -234,14 +234,13 @@ fun SettingsScreen(
                         val advOpen = openCards[ADVANCED_SECTION] == true
                         FoldCard(
                             "${Words.t("settings.advanced")}, ${advanced.sumOf { it.params.size }}",
-                            "",
                             advOpen, onToggle = { openCards = openCards + (ADVANCED_SECTION to !advOpen) },
                             status = yoursNote(advanced.flatMap { it.params }, cfg),
                         ) {
                             advanced.forEach { c ->
                                 val key = advancedCard(c.group)
                                 val open = openCards[key] == true
-                                FoldCard(c.label, "", open, onToggle = { openCards = openCards + (key to !open) }, status = yoursNote(c.params, cfg)) {
+                                FoldCard(c.label, open, onToggle = { openCards = openCards + (key to !open) }, status = yoursNote(c.params, cfg)) {
                                     rows(c.params, landing = landedOn, showLevel = true)
                                 }
                             }
@@ -252,13 +251,13 @@ fun SettingsScreen(
 
             HorizontalDivider(color = tokens.line)
             val appOpen = openCards[APP_SECTION] == true
-            FoldCard("This app", "How this phone runs the engine.", appOpen, onToggle = { openCards = openCards + (APP_SECTION to !appOpen) }) {
+            FoldCard(Words.t("settings.thisApp"), appOpen, onToggle = { openCards = openCards + (APP_SECTION to !appOpen) }) {
                 AppSettings(engine.serverUp)
             }
             // Always here, on every front-end: a switch elsewhere hid it, and the person could not find it (#465).
             BmoeCard(Modifier.clickable(onClick = onOpenMetrics), padding = 12.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Metrics", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                    Text(Words.t("settings.section.metrics"), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                     Text(">", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Hint("The live figures of the current answer, and the CSV recording.")
@@ -280,10 +279,11 @@ private fun yoursNote(rows: List<ParamSpec>, cfg: ConfigState): (@Composable () 
 @Composable
 private fun FoldCard(
     title: String,
-    help: String,
     open: Boolean,
     onToggle: () -> Unit,
     status: (@Composable () -> Unit)? = null,
+    /** A line under the title, folded or not: only what the person must know before opening the card. */
+    note: String = "",
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BmoeCard(padding = 12.dp) {
@@ -294,7 +294,7 @@ private fun FoldCard(
                 Spacer(Modifier.width(8.dp))
                 Text(if (open) "v" else ">", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (help.isNotEmpty()) Hint(help)
+            if (note.isNotEmpty()) Hint(note)
         }
         if (open) content()
     }
@@ -326,13 +326,13 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
     // Said while folded too: that this phone is a server other devices and apps may use is the
     // card's point, not a detail behind it.
     FoldCard(
-        Words.t("network.title"), Words.t("network.help"), open, onToggle = { onOpen(!open) },
+        Words.t("network.title"), open, onToggle = { onOpen(!open) }, note = Words.t("network.help"),
         status = {
             val (text, colour) = when {
-                !share -> "Off" to MaterialTheme.colorScheme.onSurfaceVariant
-                first == null -> "On, not on a network" to warnColor()
-                port == null -> "On, starting" to MaterialTheme.colorScheme.onSurfaceVariant
-                else -> "On, ${LanAddress.address(first, port)}" to MaterialTheme.colorScheme.onSurfaceVariant
+                !share -> Words.t("network.off") to MaterialTheme.colorScheme.onSurfaceVariant
+                first == null -> Words.t("network.noNetwork") to warnColor()
+                port == null -> Words.t("status.connecting") to MaterialTheme.colorScheme.onSurfaceVariant
+                else -> Words.t("network.on", "address" to LanAddress.address(first, port)) to MaterialTheme.colorScheme.onSurfaceVariant
             }
             Text(text, fontSize = 12.sp, color = colour, maxLines = 1)
         },

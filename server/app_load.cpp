@@ -228,6 +228,12 @@ void App::drop_moot_trial(RunConfig & cfg) {
     if (validate(untimed).ok) cfg = std::move(untimed);
 }
 
+void App::settle(RunConfig & cfg) {
+    settle_prompt_device(cfg);
+    pair_draft(cfg, /*weigh*/ false);
+    drop_moot_trial(cfg);
+}
+
 RunConfig App::effective_config(const RunConfig & requested) {
     RunConfig effective = requested;
     const std::vector<std::string> ops = store.operator_keys();
@@ -241,9 +247,7 @@ RunConfig App::effective_config(const RunConfig & requested) {
     // The projector beside the model, unless one was named: a model whose folder holds its
     // mmproj file reads images with nothing set.
     if (effective.mmproj.empty()) effective.mmproj = lib.projector_for(requested.model_path);
-    settle_prompt_device(effective);
-    pair_draft(effective, /*weigh*/ false);
-    drop_moot_trial(effective);
+    settle(effective);
     return effective;
 }
 

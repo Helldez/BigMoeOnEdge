@@ -49,7 +49,7 @@ struct ParamRow: View {
             if let unmet = engine.config?.unmet[spec.key] { line(Text(unmet), colour: Palette.warn) }
             if let rejected = engine.config?.rejected[spec.key] {
                 // The limits appear only here, beside a value the server refused.
-                line(Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: ", ")), colour: Palette.err)
+                line(Text(rejected + spec.rangeText), colour: Palette.err)
             }
             if !spec.multiple, let why = SettingsForm.choiceOf(spec, value)?.verdictWhy, !why.isEmpty { line(Text(why), colour: Palette.warn) }
             marks

@@ -39,11 +39,16 @@ bool devices_share_host_memory(const HardwareProfile & hw);
 // Whether the caller set any of `knobs`. Every key a rule asks about is a parameter table key, by a
 // literal at the call (pinned, is_pinned, any_pinned), which planner_test checks against the table.
 bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs);
+// The first of them the caller set, or nullptr: for a rule that says which one stopped it.
+const char * first_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs);
+// Takes a knob's decisions back, for a rule that says it again with what it now knows.
+void drop_decisions(Plan & p, const char * knob);
 
 // Whether the caller named the devices that write the answer ("Writing the answer"), and whether `d` is
 // one a layer may go on: not left out by that list, and not beside a prompt device the caller named
 // elsewhere, which loads as the model's only device (validate_prefill_device).
 bool answer_devices_named(const PlanRequest & req, const RunConfig & c);
+bool in_device_list(const RunConfig & c, const std::string & device);
 bool may_answer(const PlanRequest & req, const RunConfig & c, const ComputeDevice & d);
 
 // The draft file a run names, as the one placement decision it carries: the field the plan sets, the

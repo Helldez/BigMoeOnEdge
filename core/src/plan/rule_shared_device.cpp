@@ -185,7 +185,10 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
 void choose_shared_device(Planning & s, uint64_t resident) {
     // dt:plan.shared
     if (s.placement.fitted || !s.devices_share_host_memory) return;
-    if (any_pinned(s.req, {"gpu-layers", "device-split", "tensor-overrides"})) return;
+    if (const char * set = first_pinned(s.req, {"gpu-layers", "device-split", "tensor-overrides"})) {
+        s.p.kept_by_setting = set;
+        return;
+    }
     // Devices the caller named to write the answer ask for the model there, so the one that can take it
     // does, whatever the cores' rate; any other list of theirs is left as it is.
     const bool named = answer_devices_named(s.req, s.p.config);
@@ -416,13 +419,20 @@ Plan shared_device_cache(Plan p,
     if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;
     if (!devices_share_host_memory(hw) || m.n_moe_layer == 0 || m.n_expert_used == 0) return p;
     if (projected.all_expert_patterns.empty()) return p; // no adapter said how to name the experts
-    if (any_pinned(req, {"moe-stream", "gpu-layers", "tensor-overrides", "device-split", "cache-mb"})) return p;
+    if (const char * set =
+            first_pinned(req, {"moe-stream", "gpu-layers", "tensor-overrides", "device-split", "cache-mb"})) {
+        p.kept_by_setting = set;
+        return p;
+    }
     if (req.is_pinned("devices") && p.config.device_use == DeviceUse::CpuOnly) return p;
     // A size given by hand asks for this side at that size: the placement is still the plan's to make.
     // Skipping the side left the experts streamed on the cores beside a cache size nothing could use,
     // and the load failed on it. A size of 0 asks for no cache.
     const bool sized_by_caller = req.is_pinned("device-cache-mb");
-    if (sized_by_caller && p.config.moe.device_cache_mb <= 0) return p;
+    if (sized_by_caller && p.config.moe.device_cache_mb <= 0) {
+        p.kept_by_setting = "device-cache-mb";
+        return p;
+    }
     const KnobTrialConfig & pending = p.config.trial;
     if (pending.device_tier >= 0 || pending.shared_device_side >= 0 || pending.width_side >= 0) return p;
     const ComputeDevice * dev = nullptr;
@@ -532,9 +542,7 @@ Plan shared_device_cache(Plan p,
     // hand also turns off the prefill device that otherwise keeps them in): every layer is on one now.
     if (c.device_use == DeviceUse::CpuOnly && !req.is_pinned("devices")) {
         c.device_use = DeviceUse::Auto;
-        q.decisions.erase(std::remove_if(q.decisions.begin(), q.decisions.end(),
-                                         [](const Decision & x) { return x.knob == "devices"; }),
-                          q.decisions.end());
+        drop_decisions(q, "devices");
     }
     q.allocation.seconds_per_token = cache_at > 0.0 ? 1.0 / cache_at : cache_s; // what this side is predicted at
     c.moe.overlap = c.moe.io_two_wave = false;

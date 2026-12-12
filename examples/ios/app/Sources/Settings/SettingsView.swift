@@ -558,7 +558,7 @@ struct AppSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            CardHeader(title: "This app", detail: "How this phone runs the engine.", open: $open)
+            CardHeader(title: Words.t("settings.thisApp"), open: $open)
             if open {
                 HStack(spacing: Grid.s) {
                     if engine.serverUp {
