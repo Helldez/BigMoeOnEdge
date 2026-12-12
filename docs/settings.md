@@ -3,8 +3,8 @@
 Every streaming setting: the name every UI shows, the flag it maps to, and what it does. The names,
 bounds and help come from one parameter table (`core/src/params.cpp`, its rows in
 `params_rows_*.cpp`), which the CLI parses its flags from and every UI renders its Settings from:
-one card per group holding the rows a person usually sets, then **Advanced settings**, one fold
-holding every other row in the same groups. Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
+one card per group holding the rows a person usually sets, each with what a higher and a lower
+value do and a menu of values that fit the machine, then the deeper rows folded. Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
 `--describe-params` prints them as JSON.
 
 A default is the CLI's unless the row says otherwise. `bmoe-server`, which both the desktop and the
@@ -16,25 +16,24 @@ setting passed by hand is left alone.
 
 ## Where it runs
 
-The first card a form shows: which parts of the machine read your message and write the answer.
-Each row lists the machine's own devices by the names they declare - the processor by its own
-("Processor only: Apple M5"; "Processor" where it declares nothing more), each card by its
-description and its backend ("NVIDIA GeForce RTX 3060 (1), CUDA") - and **Automatic** above them:
-no value at all, so the plan decides (a form takes it as removing yours, and says who runs that phase
-now, by the plan's own lanes). A card that two backends drive (one physical id) is one entry with a
-small picker for its backend, starting on the one the plan keeps (else the first registered); a
-backend that declares no physical id ([#421](https://github.com/Helldez/BigMoeOnEdge/issues/421))
-stays an entry of its own, which its backend's name tells apart. Cards of one model are numbered,
-"(1)", "(2)". Where the plan found a device unusable or giving wrong results, its words go beside
-that choice. The rows that name devices by their backends' own names are lists too: **Device
-backends** ticks any of them (none ticked is every device llama.cpp finds), **Draft device** and
-**Check the device's answers** pick one, the processor included, or none. The server builds the lists from the devices it found (`GET /api/params`,
-[server-api.md](server-api.md#get-apiparams)); the CLI takes the same values as flags.
+The first machine card a form shows: which parts of the machine read your message and write the
+answer. Each row is a menu of the machine's own devices by the names they declare: the processor by
+its own ("Processor only: Apple M5"; "Processor" where it declares nothing more), each card by its
+description and its backend ("NVIDIA GeForce RTX 3060 (1), CUDA"). **Automatic** comes first: no
+value at all, so the plan decides (choosing it removes yours), and it says who runs that phase now.
+A card that two backends drive is listed once per backend. With two or more cards, **Writing the
+answer** is a list to tick, since they can work together: clear Automatic, then tick the cards, or
+none for the processor alone. Of one card's backends, one is ticked at a time. Cards of one model
+are numbered, "(1)", "(2)". Where the plan found a device unusable or giving wrong results, its
+words go beside that choice. **Device backends** is a list to tick too; **Draft device** and **Check
+the device's answers** are menus over the same devices. The server builds the lists from the devices
+it found (`GET /api/params`, [server-api.md](server-api.md#get-apiparams)); the CLI takes the same
+values as flags.
 
 | Setting | Flag and values | What it does |
 |---|---|---|
 | Reading your message | `--prefill-device` &nbsp;a device's name, or `cpu` (or empty) for none &nbsp;(default `cpu`; set by `--auto`) | Computes a prompt's wide passes on an NPU or GPU while the answer is written on the processor. It holds two layers of experts and its own buffers while it works, which the plan weighs against the expert cache; `--auto` arms the fastest device that gives the processor's answers, where it wins ([how](hardware-planning.md#the-prefill-plan), [npu-prefill.md](npu-prefill.md)). `cpu` (Same as writing the answer) gives the prompt no device of its own and keeps the plan from arming one: on a machine whose cards hold layers they read the prompt, otherwise the processor does. It does not combine with row-stream tables, and with speculative drafts a verify (`--draft` + 1 tokens) must be narrower than `--prefill-min-tokens`. |
-| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device; with two or more cards a form ticks them) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
+| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
 
 `--device-list` (which backend drives a card that two backends see) and `--draft-device` (where a
 draft file is computed) are in the same group, under Advanced settings: the plan sets both. An empty

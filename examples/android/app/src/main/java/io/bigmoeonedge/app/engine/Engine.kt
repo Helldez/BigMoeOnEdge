@@ -14,7 +14,6 @@ import io.bigmoeonedge.app.data.HfModels
 import io.bigmoeonedge.app.data.HfSearch
 import io.bigmoeonedge.app.data.hfSearchBody
 import io.bigmoeonedge.app.data.hfRequestBody
-import io.bigmoeonedge.app.data.MetricsRecorder
 import io.bigmoeonedge.app.data.ModelCheck
 import io.bigmoeonedge.app.data.Telemetry
 import io.bigmoeonedge.app.data.applyDone
@@ -503,6 +502,11 @@ data class EngineUi(
     val stopping: Boolean = false,
     /** What the last Stop ended ([STOPPED_LOAD], [STOPPED_MEASURE]), said until the next starts; "" none. */
     val stopped: String = "",
+    /**
+     * How many measurements and loads were seen starting, by this app or any other client: the app
+     * opens the Wizard on each, where its progress and its plan are shown (as every UI does).
+     */
+    val starts: Int = 0,
 ) {
     val ready get() = serverUp && info?.ready == true
     val generating get() = info?.generating == true
@@ -537,7 +541,6 @@ object Engine {
     private val api: Api get() = client ?: throw ConnectException("the engine is not listening yet")
     @Volatile private var connector: Job? = null
     @Volatile private var idleUnload: Job? = null
-    @Volatile private var recorder: MetricsRecorder? = null
     @Volatile private var appContext: Context? = null
 
     // Each start of the server is a launch with its own number; what a process reports about itself
@@ -565,12 +568,11 @@ object Engine {
         ContextCompat.startForegroundService(app, Intent(app, EngineService::class.java).setAction(EngineService.ACTION_START))
     }
 
-    /** What follows the server from this process: the event stream and the recorder. */
+    /** What follows the server from this process: the event stream. */
     @Synchronized
     private fun attach(ctx: Context): Context {
         val app = ctx.applicationContext
         appContext = app
-        if (recorder == null) recorder = MetricsRecorder(app)
         if (connector == null) connector = scope.launch { connectForever() }
         return app
     }
@@ -620,7 +622,6 @@ object Engine {
         serving = false
         currentLaunch = launches.incrementAndGet()
         client = null
-        recorder?.close()
         _state.update { it.copy(serverUp = false, serverError = "The engine was stopped.", info = null, port = null) }
     }
 
@@ -633,7 +634,6 @@ object Engine {
     @Synchronized
     internal fun serverExited(launch: Long, code: Int, stderrTail: String): Boolean {
         if (launch != currentLaunch) return false // a server already stopped or replaced
-        recorder?.close()
         val why = if (code == 0) "The engine stopped." else "The engine process ended (exit $code)."
         val tail = stderrTail.trim().takeLast(1500)
         val now = SystemClock.elapsedRealtime()
@@ -734,16 +734,25 @@ object Engine {
 
     /** What does not travel on the stream: the parameter table, the config and the models. */
     private suspend fun refreshStatic() {
-        catching { ParamSpec.parse(api.params()) }.onSuccess { p -> _state.update { it.copy(params = p) } }
+        refreshParams()
         catching { ConfigState.of(api.config()) }.onSuccess { c -> _state.update { it.copy(config = c) } }
         refreshModels()
         refreshPlan()
+    }
+
+    /** The parameter table. Its rows that name a file list the ones found for the model in use, so it is
+     *  read again when the model or the files on the phone change. */
+    private suspend fun refreshParams() {
+        withContext(Dispatchers.IO) {
+            catching { ParamSpec.parse(api.params()) }.onSuccess { p -> _state.update { it.copy(params = p) } }
+        }
     }
 
     suspend fun refreshModels() {
         withContext(Dispatchers.IO) {
             catching { ModelsList.of(api.models()) }.onSuccess { m -> _state.update { it.copy(models = m) } }
         }
+        if (_state.value.params != null) refreshParams()
     }
 
     private fun onEvent(ev: SseEvent) {
@@ -757,7 +766,7 @@ object Engine {
                 // A load or measurement that begins clears what the last Stop said; one that ends after
                 // a Stop ended by it where the engine is empty again (a load that won the race opens as
                 // usual). A measurement this app asked for settles when its answer comes (measurePlan).
-                if (loadingNow && !loadingBefore) _state.update { it.copy(stopped = "") }
+                if (loadingNow && !loadingBefore) _state.update { it.copy(stopped = "", starts = it.starts + 1) }
                 else if (!loadingNow && !_state.value.measuring) settleStop(info.state == "empty")
                 _state.update {
                     it.copy(
@@ -771,20 +780,23 @@ object Engine {
                     )
                 }
                 if (info.ready && (before?.model?.path != info.model?.path || before?.model?.loadS != info.model?.loadS)) {
-                    // A new session: a fresh metrics file for it, and the models list may have changed.
-                    recorder?.sessionOpened(info, _state.value.config)
+                    // A new session: the models list may have changed.
                     scope.launch { refreshModels() }
                     // A new session runs a plan of its own (an auto load's, or the settings as they were).
                     refreshPlan()
                 }
-                if (info.state == "empty" || info.state == "error") recorder?.close()
                 if (info.generating) {
                     cancelIdleUnload()
                 } else if (info.ready) {
                     scheduleIdleUnload()
                 }
             }
-            "config" -> _state.update { it.copy(config = ConfigState.of(o)) }
+            "config" -> {
+                val before = _state.value
+                val c = ConfigState.of(o)
+                _state.update { it.copy(config = c) }
+                if (before.params != null && loadTarget(before.params, c) != loadTarget(before.params, before.config)) scope.launch { refreshParams() }
+            }
             "token" -> {
                 val t = _state.value.live.copy().applyToken(o)
                 // The threads the figures are read against belong to the session that produced them.
@@ -793,14 +805,12 @@ object Engine {
                     t.busyThreads = m.busyThreads
                 }
                 if (t.step <= 1) t.avgTokensPerSecond = -1.0
-                recorder?.token(o)
                 // The server reads the CPU's sensors where the platform has them (`cpu_temp_c`).
                 val temp = o.optDouble("cpu_temp_c", Double.NaN).takeIf { it > 0 }
                 _state.update { it.copy(live = t, cpuTempC = temp ?: it.cpuTempC) }
             }
             "done" -> {
                 val t = _state.value.live.copy().applyDone(o)
-                recorder?.done(o)
                 _state.update { it.copy(live = t, lastDone = o, turnsDone = it.turnsDone + 1) }
                 Chat.onTurnDone(o, _state.value.info?.model?.nCtx ?: 0, choosing = Decisions.state.value?.running == true)
                 // A finished turn is a new measurement beside the plan the model runs with.
@@ -811,7 +821,8 @@ object Engine {
                 val step = o.optString("step")
                 val p = if (step.isEmpty() || step == "done") null
                 else PlanProgress(step, o.optString("label").ifEmpty { step }, o.optInt("index"), o.optInt("count"))
-                _state.update { it.copy(planProgress = p) }
+                // A measurement with a model loaded leaves the state ready: its first stage is its start.
+                _state.update { it.copy(planProgress = p, starts = if (p != null && it.planProgress == null) it.starts + 1 else it.starts) }
             }
             // The conversations travel on the same stream (docs/agent.md).
             "conversation", "item", "delta", "prefill" -> Chat.onEvent(ev.event, o)
@@ -898,7 +909,7 @@ object Engine {
     /** Measure the phone for the chosen model: the probes run, and the plan shown is the new one. */
     fun measurePlan() {
         if (_state.value.measuring) return
-        _state.update { it.copy(measuring = true, planError = "", stopped = "") }
+        _state.update { it.copy(measuring = true, planError = "", stopped = "", starts = it.starts + 1) }
         scope.launch {
             var cancelled = false
             catching { PlanResult.of(api.plan(measure = true)) }

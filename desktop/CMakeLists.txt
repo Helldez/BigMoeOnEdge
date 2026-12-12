@@ -24,7 +24,8 @@ set(BMOE_DESKTOP_OS_LIBS "")
 set(BMOE_DESKTOP_DEFS "")
 if(APPLE)
     set(BMOE_DESKTOP_OS_SOURCES os_macos.mm)
-    set(BMOE_DESKTOP_OS_LIBS "-framework AppKit" "-framework WebKit" "-framework UserNotifications")
+    set(BMOE_DESKTOP_OS_LIBS "-framework AppKit" "-framework WebKit" "-framework UserNotifications"
+        "-framework UniformTypeIdentifiers")
 elseif(WIN32)
     # The app's icon, built into the executable (bmoe-desktop.rc.in).
     set(BMOE_DESKTOP_ICON "${CMAKE_SOURCE_DIR}/packaging/windows/bigmoeonedge.ico")

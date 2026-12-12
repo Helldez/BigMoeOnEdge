@@ -5,12 +5,13 @@ import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.advancedCards
 import io.bigmoeonedge.app.engine.groupOfKey
 import io.bigmoeonedge.app.engine.machineGroups
+import io.bigmoeonedge.app.engine.outsideWalk
 import io.bigmoeonedge.app.engine.settingsCards
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The Machine screen's walk, and Settings leaving the machine's rows to it: the web UI's rules. */
+/** The Machine screen's walk, and Settings holding its rows too under Advanced settings: the web UI's rules. */
 class MachineWalkTest {
     private val table = ParamSpec.parse(
         JSONArray(
@@ -40,9 +41,10 @@ class MachineWalkTest {
         val g = machineGroups(listOf(dec("devices"), dec("think")), table, setOf("lanes"))
         assertEquals(listOf("devices", "cache"), g.map { it.group })
         assertEquals("compute", g[0].part)
-        assertEquals(listOf("devices"), g[0].decisions.map { it.knob })
-        assertEquals(listOf("threads", "lanes"), g[0].rows.map { it.key })
-        assertEquals(listOf("deep"), g[0].more.map { it.key })
+        // Table order, and who set a row does not move it.
+        assertEquals(listOf("threads", "devices"), g[0].rows.map { it.key })
+        assertEquals(listOf("lanes", "deep"), g[0].more.map { it.key })
+        assertEquals(listOf("think"), outsideWalk(listOf(dec("devices"), dec("think")), table).map { it.key })
         assertEquals(1, g[0].yours)
         assertEquals(listOf("cache"), g[1].rows.map { it.key })
         assertEquals(1, groupOfKey(g, "cache"))
@@ -51,9 +53,9 @@ class MachineWalkTest {
     }
 
     @Test
-    fun settingsKeepsOnlyTheAnswer() {
+    fun settingsHoldsEveryRowOnce() {
         val shown = (settingsCards(table) + advancedCards(table)).flatMap { c -> c.params.map { it.key } }
-        assertEquals(listOf("model", "think"), shown)
+        assertEquals(listOf("model", "think", "threads", "devices", "lanes", "deep", "cache"), shown)
     }
 
     @Test

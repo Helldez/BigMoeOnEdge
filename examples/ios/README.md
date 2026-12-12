@@ -34,7 +34,7 @@ app/
     Chat/       the conversations over the server, the transcript, the composer and the images it
                 attaches, the answer's Markdown theme, choose-from-options
     Models/     one list of what is here and what the catalog offers, Hugging Face, a link, a file
-    Plan/       the Machine tab: the machine on the mat with the speed, the planner's decisions
+    Plan/       the Wizard tab: the machine on the mat with the speed, the planner's decisions
     Settings/   the engine parameters a form offers, one card per group of GET /api/params, and
                 the app's own
     Metrics/    the live card, the recorded runs with their Record switch, the engine's log:
@@ -66,31 +66,31 @@ server (`DELETE /api/models/local/<name>`), which removes a split set whole. The
 the running downloads and, when the context is below what a client of the server sends and the
 server serves the network or has refused a request, a warning with a link that lands on that
 setting and a ✕ that dismisses it for that model and context (a refusal brings it back); the same
-line stays in the "Serve on the network" card. The tab bar reads Chat, Machine, Models, Settings.
-Machine opens on "For <model file>" with Change (to Models), the plan's own model or else the one a
-load would open, then reads top down as the Android app does (docs/screens.md, "Machine (the
-plan)"): the plan's sentence, Measure again and Apply, the machine on the cutting mat (storage,
+line stays in the "Serve on the network" card. The tab bar reads Chat, Wizard, Models, Settings.
+The Wizard opens on "For <model file>" with Change (to Models), the plan's own model or else the one a
+load would open, then reads top down as the Android app does (docs/screens.md, "Wizard (the plan)"): the plan's sentence, Measure again and Apply, the machine on the cutting mat (storage,
 memory with its rows on a tap, the devices in use, each on its picture's plate in its role's
 colour, and the speed at its foot in the dot-matrix face), the other devices folded under it, the
 cache hits, and the Choices: a walk through the machine's parts, one step per group the server
 places on the machine (`group_place: machine`), numbered in a row that scrolls sideways, each with its
-part's picture. The open step lists what the plan chose there (each changed where it is read), then
-the group's other settings, the deeper ones folded, with Back and Next. Settings opens with **Serve on the network**, a card whose header says the
+part's picture. The open step lists the group's settings as Settings draws them, each with the plan's
+reason for its value, the deeper ones folded, with Back and Next. Settings opens with **Serve on the network**, a card whose header says the
 state even while it is closed (Off, or On and the first address, or On but not on a network); inside
 are the switch, each address with Copy, the API key masked in blocks of four on its own line, with Show, Copy and New key (which
 restarts the engine on the new key), the base URL a client takes, and that prompts and answers
 cross the network unencrypted. Then **Appearance**: the theme, System or one of the palettes (Ink,
 Mist), each shown in its own colours and applied at once; System follows the
 device, Mist by day and Ink by night, and Ink is what a person who never chose sees. A choice
-stored by an older version as Light or Dark becomes Mist or Ink (`ThemeChoices` in BmoeKit). Then **Set by you, N**, every value the person
-set, on the form or not, in table order, each with its reset or plan action, shown when there is
-one; then one card per engine group about the answer holding the other rows the parameter table
-offers on a form (`form`), so each row appears once and a reset sends it back to its group; then a
-card that opens Machine, where the rows about how this machine runs the model live; then **Advanced
-settings**, one fold holding every other answer row a client may set in the same group cards,
-experimental and debug rows marked. Every card is closed until opened; a row carries a chip for where
-its value came from. A link to a row opens its card ("Set by you" for a value the person set) and lands
-on it; a link to a row about the machine opens its step on Machine.
+stored by an older version as Light or Dark becomes Mist or Ink (`ThemeChoices` in BmoeKit). Then one
+card, **Set by you**, with every value of the person's, the Wizard's included; one card per engine group about the answer holding the rows the parameter table offers on a form (`form`),
+each saying how many of its rows the person set; then a
+card that opens the Wizard, which walks through the rows about how this machine runs the model; then **Advanced
+settings**, one fold holding every other row a client may set, those included, in the same group cards,
+experimental and debug rows marked. Every card is closed until opened. A row says what the setting does
+and what a higher and a lower value do, and sets it with a switch or a menu (Automatic, the values that
+fit this machine, Custom to type one, or a file to pick where the row names one). A switch or a menu saves at once, a typed value with the check
+beside the field, Return, or leaving the field, never on a pause; setting a value never moves its row. A
+link to a row opens its card and lands on it; a link to a row about the machine opens its step in the Wizard.
 After them, "This app" (which starts and stops the engine), the updates, and **Metrics**, always
 at the end of Settings; its **Record** switch (off by default) records a per-token CSV for every
 loaded model.
@@ -172,7 +172,7 @@ unless the system asks for less motion. Under each
 answer this app saw finish is one quiet line, `tg 12.4 tok/s · pp 140 tok/s` (the answer speed and
 the speed the message was read at), which opens to each figure with what it measures (the answer speed against
 what the plan expected; where each token's time went, in whole shares that add up to 100; what
-was found in memory, as "N of every 100 parts"), with the way to the plan (See the plan, on the Machine tab) and to Metrics; while an answer streams, its live
+was found in memory, as "N of every 100 parts"), with the way to the plan (See the plan, in the Wizard) and to Metrics; while an answer streams, its live
 `tg` is in the same place. The server keeps no figures, so an answer from an earlier launch has
 none. The words and the figures are BmoeKit's (`TurnFigures`, `StatusWords`), tested there.
 

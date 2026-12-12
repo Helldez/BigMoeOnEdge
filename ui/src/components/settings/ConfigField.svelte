@@ -8,7 +8,9 @@
   import { server } from '../../stores/server.svelte';
   import { settings } from '../../stores/settings.svelte';
 
-  let { spec, readOnly = false, showLevel = false }: { spec: ParamSpec; readOnly?: boolean; showLevel?: boolean } = $props();
+  // `why`: say the plan's one-line reason for the value it chose.
+  // `place`: which list of the page this is, where a row may be on it twice.
+  let { spec, readOnly = false, showLevel = false, why = false, place = '' }: { spec: ParamSpec; readOnly?: boolean; showLevel?: boolean; why?: boolean; place?: string } = $props();
 
   const config = $derived(server.config);
   const decision = $derived(decisionsByKnob(planDecisions(config?.plan)).get(spec.key));
@@ -24,5 +26,7 @@
     needsReload={(config.reload_keys ?? []).includes(spec.key)}
     {readOnly}
     {showLevel}
+    {why}
+    {place}
   />
 {/if}

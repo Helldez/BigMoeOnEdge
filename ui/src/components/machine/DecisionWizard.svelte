@@ -1,11 +1,9 @@
 <script lang="ts">
   // How this machine runs the model, as a walk through its parts: one step per group of the table
   // the server places on the machine (`group_place`), each with the picture of the part it is about.
-  // A step lists the plan's decisions in it first, each to try with the plan's answer beside it before
-  // anything is kept, then the group's other settings, the deeper ones folded. The plan's notes - the
-  // facts it stood on - close the walk. Every word is the server's or the dictionary's.
+  // A step lists the group's settings, each saved as it is changed, the deeper ones folded. The plan's
+  // notes - the facts it stood on - close the walk. Every word is the server's or the dictionary's.
   import { tick } from 'svelte';
-  import DecisionStep from './DecisionStep.svelte';
   import ConfigField from '../settings/ConfigField.svelte';
   import Icon from '../Icon.svelte';
   import PartPicture from './PartPicture.svelte';
@@ -19,11 +17,10 @@
   const params = $derived(server.params ?? []);
   const userKeys = $derived(new Set(server.config?.user_keys ?? []));
   const groups = $derived(machineGroups(plan.decisions, params, userKeys));
-  const others = $derived(outsideWalk(plan.decisions, params, userKeys, groups));
+  const others = $derived(outsideWalk(plan.decisions, params));
   const notes = $derived(planNotes(plan.decisions));
   let at = $state(0);
   const g = $derived(groups[Math.min(at, Math.max(0, groups.length - 1))]);
-  let message = $state('');
 
   // A link to one setting (`#/plan/<key>`, or a Settings link to a machine row) opens its step and
   // brings the row into view. Once per link, so saving a value does not jump back.
@@ -32,18 +29,17 @@
     if (!target) landedOn = '';
     if (!target || target === landedOn || groups.length === 0) return;
     const i = groupOfKey(groups, target);
-    if (i < 0 && !others.some((s) => s.spec.key === target)) return;
+    if (i < 0 && !others.some((p) => p.key === target)) return;
     landedOn = target;
     if (i >= 0) at = i;
     tick().then(() => {
-      const el = document.getElementById(`step-${target}`) ?? document.getElementById(`param-${target}`);
+      const el = document.getElementById(`param-${target}`);
       el?.scrollIntoView({ block: 'center' });
     });
   });
 
   function go(i: number) {
     at = i;
-    message = '';
     tick().then(() => document.getElementById('machine-step')?.scrollIntoView({ block: 'nearest' }));
   }
 </script>
@@ -55,9 +51,6 @@
   </span>
 {/snippet}
 
-{#if message}
-  <p class="banner ok" role="status">{message} {server.ready ? t('machine.nextLoad') : ''}</p>
-{/if}
 {#if groups.length === 0 && others.length === 0}
   <p class="muted">{t('plan.decisions.none')}</p>
 {:else if groups.length}
@@ -86,23 +79,10 @@
         </div>
       </header>
 
-      {#if g.steps.length}
-        <h4>{t('machine.step.decided')}</h4>
-        <div class="head" aria-hidden="true">
-          <span>{t('machine.col.decision')}</span><span>{t('machine.col.value')}</span><span>{t('machine.col.source')}</span><span></span>
-        </div>
-        <ol class="steps">
-          {#each g.steps as s (s.spec.key)}
-            <DecisionStep step={s} onKept={(m) => (message = m)} />
-          {/each}
-        </ol>
-      {/if}
-
       {#if g.rows.length}
-        <h4>{t('machine.step.settings')}</h4>
         <div class="rows">
           {#each g.rows as spec (spec.key)}
-            <ConfigField {spec} />
+            <ConfigField {spec} why />
           {/each}
         </div>
       {/if}
@@ -112,7 +92,7 @@
           <summary>{t('machine.step.more', { n: g.more.length })}</summary>
           <div class="rows">
             {#each g.more as spec (spec.key)}
-              <ConfigField {spec} showLevel />
+              <ConfigField {spec} why showLevel />
             {/each}
           </div>
         </details>
@@ -129,11 +109,11 @@
 
 {#if others.length}
   <h4>{t('machine.others')}</h4>
-  <ol class="steps">
-    {#each others as s (s.spec.key)}
-      <DecisionStep step={s} onKept={(m) => (message = m)} />
+  <div class="rows">
+    {#each others as spec (spec.key)}
+      <ConfigField {spec} why />
     {/each}
-  </ol>
+  </div>
 {/if}
 
 {#if notes.length}
@@ -241,30 +221,10 @@
     gap: var(--s3);
     margin-top: var(--s5);
   }
-  .head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(7rem, 13rem) 8.5rem 6rem;
-    gap: var(--s4);
-    padding-bottom: var(--s2);
-    border-bottom: var(--edge) solid var(--line);
-    color: var(--muted);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-  }
   .nv {
     margin-left: var(--s2);
     color: var(--muted);
     font-weight: 500;
-  }
-  @media (max-width: 720px) {
-    .head {
-      display: none;
-    }
-  }
-  .steps {
-    list-style: none;
-    margin: 0;
-    padding: 0;
   }
   .more {
     margin-top: var(--s4);

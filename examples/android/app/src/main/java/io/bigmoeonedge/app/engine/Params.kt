@@ -50,54 +50,30 @@ data class ParamSpec(
     /** The part of the machine a machine group is about (`group_part`: compute, memory, storage), whose
      *  picture goes beside it; empty for none. */
     val groupPart: String = "",
-    /** A choice that also offers "let the plan decide" ([automaticLabel]), first: taking it removes the
-     *  person's value rather than setting one. The machine's devices are such a choice. */
-    val automatic: Boolean = false,
+    /** Another value than the listed [choices] may be typed (`custom`). */
+    val custom: Boolean = false,
+    /** What having no value of the person's is called ("Automatic", "Default"): a form offers it first,
+     *  and taking it removes theirs. Empty on a row no form edits. */
     val automaticLabel: String = "",
-    /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
-     *  [emptyValue] (named [emptyLabel]) with none ticked. */
+    /** What raising the value does and what lowering it does (on and off, for a switch), each under its word. */
+    val effects: List<Pair<String, String>> = emptyList(),
+    /** A plan's finding against a choice, by its value: short to the sentence. */
+    val choiceVerdicts: Map<String, Pair<String, String>> = emptyMap(),
+    /** The value is a file that goes with the model (`file`): [choices] are the ones found, and another
+     *  is picked with the system's file picker. */
+    val file: Boolean = false,
+    /** Several choices may hold at once (`multiple`): a form ticks them and stores their values joined by
+     *  ',', or [emptyValue] (named [emptyLabel]) with none ticked. */
     val multiple: Boolean = false,
     val emptyValue: String = "",
     val emptyLabel: String = "",
-    /** A choice several values stand for (a card two backends drive): its value to each of them, as
-     *  value to label. A form picks between them beside the choice. */
-    val choiceBackends: Map<String, List<Pair<String, String>>> = emptyMap(),
-    /** A plan's finding against a choice, by its value: short to the sentence. */
-    val choiceVerdicts: Map<String, Pair<String, String>> = emptyMap(),
+    /** The physical card a choice is an entry of, by its value: of one card's entries, one is ticked. */
+    val choiceCards: Map<String, String> = emptyMap(),
 ) {
     /** The name of [value] when it is a special one ("off" for 0), or null. */
     fun specialLabel(value: Any?): String? {
         val text = paramValueText(value)
         return special.firstOrNull { it.first == text }?.second
-    }
-
-    /** The typical range in words, "usually 2 to 8" (the unit is the field's suffix), or null for a row with none. */
-    fun typicalText(): String? = typical?.let { r ->
-        val lo = paramValueText(r.start)
-        val hi = paramValueText(r.endInclusive)
-        "usually " + if (lo == hi) lo else "$lo to $hi"
-    }
-
-    /** The help's first sentence, always shown, and the rest, shown on demand. Same rule as the web UI. */
-    fun helpParts(): Pair<String, String> {
-        val text = help.trim()
-        var depth = 0
-        for (i in text.indices) {
-            when (text[i]) {
-                '(' -> depth++
-                ')' -> depth--
-                '.', '!', '?' -> {
-                    val next = i + 1
-                    if (depth <= 0 && next >= 24 && next < text.length && text[next].isWhitespace()) {
-                        val start = text.indexOfFirst(next) { !it.isWhitespace() }
-                        if (start > 0 && (text[start].isUpperCase() || text[start].isDigit())) {
-                            return text.substring(0, next) to text.substring(start)
-                        }
-                    }
-                }
-            }
-        }
-        return text to ""
     }
 
     companion object {
@@ -110,22 +86,20 @@ data class ParamSpec(
                     x.optString("value") to x.optString("label").ifEmpty { x.optString("value") }
                 }
             }.orEmpty()
-            val backends = mutableMapOf<String, List<Pair<String, String>>>()
             val verdicts = mutableMapOf<String, Pair<String, String>>()
+            val cards = mutableMapOf<String, String>()
             o.optJSONArray("choices")?.let { c ->
                 for (i in 0 until c.length()) {
                     val x = c.getJSONObject(i)
-                    x.optJSONArray("backends")?.let { b ->
-                        backends[x.optString("value")] = (0 until b.length()).map { k ->
-                            val y = b.getJSONObject(k)
-                            y.optString("value") to y.optString("label").ifEmpty { y.optString("value") }
-                        }
-                    }
+                    x.optString("card").takeIf { it.isNotEmpty() }?.let { cards[x.optString("value")] = it }
                     x.optJSONObject("verdict")?.let { v ->
                         verdicts[x.optString("value")] = v.optString("badge") to v.optString("why")
                     }
                 }
             }
+            val effects = o.optJSONArray("effects")?.let { e ->
+                (0 until e.length()).map { i -> e.getJSONObject(i).let { it.optString("label") to it.optString("text") } }
+            }.orEmpty()
             val typical = o.optJSONObject("typical")?.let { r ->
                 if (r.has("min") && r.has("max")) r.getDouble("min")..r.getDouble("max") else null
             }
@@ -137,6 +111,7 @@ data class ParamSpec(
             }.orEmpty()
             return ParamSpec(
                 key = o.getString("key"),
+                file = o.optBoolean("file", false),
                 label = o.optString("label", o.getString("key")),
                 type = o.optString("type", "text"),
                 group = o.optString("group", ""),
@@ -161,13 +136,14 @@ data class ParamSpec(
                 groupReadOnly = o.optBoolean("group_read_only", false),
                 groupPlace = o.optString("group_place", "").ifEmpty { "answer" },
                 groupPart = o.optString("group_part", ""),
-                automatic = o.optBoolean("automatic", false),
+                custom = o.optBoolean("custom", false),
                 automaticLabel = o.optString("automatic_label", ""),
+                effects = effects,
+                choiceVerdicts = verdicts,
                 multiple = o.optBoolean("multiple", false),
                 emptyValue = o.optString("empty_value", ""),
                 emptyLabel = o.optString("empty_label", ""),
-                choiceBackends = backends,
-                choiceVerdicts = verdicts,
+                choiceCards = cards,
             )
         }
 

@@ -463,6 +463,18 @@ Read it next to `wall_ms`: the two together are what a caller actually waits thr
 `loop_overhead_s/tok` is the same figure averaged, and includes the tail after the last token that
 no row can carry.
 
+### Server records
+
+`bmoe-server` writes a smaller CSV of its own, one per model loaded, while a person has recording on
+([server-api.md](server-api.md#metrics-records-and-the-engine-log)): the per-token metrics every UI
+lists, charts, compares and exports. It is written from the server's `token` and `done` events, so
+its columns are those events' fields (`step` … `mtp_batch`, then `cpu_temp_c` and `turn`), not the
+whole sink above. Its preamble is two lines: `# bmoe_metrics v=server engine=<ver> model=<file>
+arch=… n_ctx=… n_expert_used=… streaming=0|1 compute_threads=… busy_threads=…`, then every
+configuration value as `key=value` (the parameter key, `_` for `-`). Each answer ends with a
+`# summary turn=… tokens=… tok/s=…` line. The phone apps wrote the same shape themselves (with
+`v=app`) before the server did; their readers take both.
+
 ## Route trace
 
 `--route-trace PATH` writes the per-step, per-layer MoE routing trace. Everything above answers

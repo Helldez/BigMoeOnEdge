@@ -34,6 +34,29 @@ export function formatRate(mibs: number, digits = 1): string {
   return `${gbPerSec(mibs).toFixed(digits)} ${t('unit.gbPerSec')}`;
 }
 
+/**
+ * Shares of a whole as whole percentages that add up to exactly 100 (all zeros when the parts do):
+ * each part's floor, then the points left over to the largest remainders, ties to the earlier part.
+ * Every UI splits a token's time this way (ui/src/lib/parity.json holds the shared cases), so no
+ * screen shows a split of 99 or 101.
+ */
+export function largestRemainder(parts: readonly number[]): number[] {
+  const clean = parts.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
+  const total = clean.reduce((a, b) => a + b, 0);
+  if (total <= 0) return clean.map(() => 0);
+  const exact = clean.map((v) => (100 * v) / total);
+  const pct = exact.map((x) => Math.floor(x));
+  let left = 100 - pct.reduce((a, b) => a + b, 0);
+  // Array sort is stable, so equal remainders keep their order: the earlier part wins the tie.
+  const order = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r);
+  for (const { i } of order) {
+    if (left <= 0) break;
+    pct[i]++;
+    left--;
+  }
+  return pct;
+}
+
 export function formatPct(fraction: number, digits = 0): string {
   return `${(fraction * 100).toFixed(digits)}%`;
 }

@@ -419,13 +419,30 @@ template) and that the rows of the machine's devices list them (below). Each ele
 ```json
 {"key": "cache-mb", "label": "Expert cache", "type": "int", "group": "cache",
  "group_label": "Expert cache", "group_help": "RAM that keeps experts once read, ...",
- "group_order": 5, "group_place": "machine", "level": "basic", "form": true, "scope": "session", "help": "...",
+ "group_order": 6, "group_place": "machine", "level": "basic", "form": true, "scope": "session", "help": "...",
  "flag": "--cache-mb", "min": 0, "unit": "MiB", "typical": {"min": 1500, "max": 8192},
- "special": [{"value": 0, "label": "off"}], "accepts_auto": true, "default": "auto"}
+ "special": [{"value": 0, "label": "off"}], "accepts_auto": true,
+ "choices": [{"value": "auto", "label": "Sized at load"}, {"value": "0", "label": "off"}, {"value": "2048", "label": "2 GiB"}],
+ "custom": true, "automatic_label": "Automatic",
+ "effects": [{"label": "Higher", "text": "Faster answers, less memory for other apps."},
+             {"label": "Lower", "text": "More memory for other apps, more reads from storage."}],
+ "default": "auto"}
 ```
 
 Optional fields: `details`, `short`, `switches` (`[{flag, value, deprecated?}]`), `choices`
-(`[{value, label}]`), `min` and `max`, `unit`, `typical`, `special`, `lossy`, `accepts_auto`.
+(`[{value, label, card?, verdict?}]`), `custom`, `file`, `multiple`, `empty_value`,
+`empty_label`, `effects`, `automatic_label`, `min` and `max`, `unit`, `typical`, `special`, `lossy`,
+`accepts_auto`.
+`choices` is what a form's menu offers, on numbers too: the values that fit this machine (its bounds,
+its threads, its memory), each `value` as the text a person would type. `custom: true` says another
+value may be typed. `file: true` says the row names a file made for the model in use (a draft model, an
+MTP head): its `choices` are the ones found in the model's folder and the folders models are listed
+from, as paths with the file's name for a label, absent with none found; a form offers to pick another
+with the system's file dialog. They are the model's own, so read the table again when the `model` value
+or the files change. `automatic_label` ("Automatic" on the machine's rows, "Default" on the
+answer's) is the menu's first entry and no value: it is selected while the key is not in `user_keys`,
+and choosing it sends `{"reset": [key]}`. `effects` says what raising the value does and what lowering
+it does (On and Off for a switch), a short sentence each.
 `details` is what a form folds under `help`: a sentence or two of plain words on when to change the
 setting and what it costs. Every row with `form: true` has one, and so do the rows the plan decides.
 `min` and `max` are limits: `max` is absent where the only upper limit is the type's, which is no
@@ -435,7 +452,7 @@ shows as the range. `special` names the values that mean something other than th
 label in place of the number.
 `level` is `basic | advanced | experimental | debug`. `form: true` marks a row a settings form
 offers: every basic row and the few deeper ones a person picks rather than the plan; the others are
-the command line's (a form shows one only when the person has set it). A plan decision's `value_text` names a special value the same way ("as wide as the context", not "0
+folded. A plan decision's `value_text` names a special value the same way ("as wide as the context", not "0
 tokens"). A form shows the groups in `group_order` (a
 row's place in the array is not its group's: a group's rows need not be contiguous), each under its
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
@@ -443,52 +460,40 @@ sets with a control of its own (the model file, from the model list), which a se
 without editing; the field is absent otherwise. `group_place` says where a front-end shows the
 group: `answer` (what the reply is: its length, thinking, sampling, quality trades) in Settings,
 `machine` (how this machine runs it: devices and threads, streaming, cache, memory, speculation,
-diagnostics) on the Machine screen beside the plan. `group_part` (`compute`, `memory` or `storage`;
+diagnostics) on the Wizard beside the plan. `group_part` (`compute`, `memory` or `storage`;
 absent otherwise) names the part of the machine a `machine` group is about, whose picture a front-end
 shows beside it. The prompt's reads are their own group, `prefill`;
 the devices the prompt and the answer run on are `devices` ("Where it runs").
 
-A row whose choices are the machine's own devices (`devices`, "Writing the answer", and
-`prefill-device`, "Reading your message") is sent as `"type": "choice"` with `choices` built from
-the devices this server's backends registered (what each declares; none is opened to list it), and
-with `"automatic": true, "automatic_label": "Automatic"`:
+A row whose choices are the machine's own devices (`devices`, "Writing the answer"; `prefill-device`,
+"Reading your message"; `device-list`, `draft-device` and `trial-device-answer`) is sent as
+`"type": "choice"` with `choices` built from the devices this server's backends registered (what each
+declares; none is opened to list it):
 
 ```json
 {"key": "prefill-device", "label": "Reading your message", "type": "choice", "group": "devices",
  "choices": [{"value": "cpu", "label": "Same as writing the answer"},
-             {"value": "CUDA0", "label": "NVIDIA GeForce RTX 3060 (1)",
-              "backends": [{"value": "CUDA0", "label": "CUDA"}, {"value": "Vulkan0", "label": "Vulkan"}]},
-             {"value": "CUDA1", "label": "NVIDIA GeForce RTX 3060 (2)",
-              "backends": [{"value": "CUDA1", "label": "CUDA"}, {"value": "Vulkan1", "label": "Vulkan"}]}],
- "automatic": true, "automatic_label": "Automatic", "default": "cpu", "...": "..."}
+             {"value": "CUDA0", "label": "NVIDIA GeForce RTX 3060 (1), CUDA"},
+             {"value": "Vulkan0", "label": "NVIDIA GeForce RTX 3060 (1), Vulkan"},
+             {"value": "CUDA1", "label": "NVIDIA GeForce RTX 3060 (2), CUDA"}],
+ "automatic_label": "Automatic", "default": "cpu", "...": "..."}
 ```
 
-The choices are the machine's cards, each once, in the words the devices declare (no table of names:
-a device's description from its backend, the backend's own registry name, the processor's brand
-string as ggml reads it). Two backends that drive one card (CUDA and Vulkan on one board) declare the
-same physical id: the card is one choice whose `backends` lists each of them (`value` the device's
-name, `label` its backend's), and whose `value` is the one the plan in force keeps for that card
-(its `device-list`), else the first registered - the one llama.cpp keeps when nothing says
-otherwise. A form shows a small picker beside such a choice, and stores the backend picked. A device
-that declares no physical id (#421) is a choice of its own, its backend's name in its label. A choice
-with one backend names it after its description ("..., CUDA"); cards a person would read alike are
-numbered in registration order ("... (1)", "... (2)"). Where the plan in force found a device
-`refused` or `unusable` (`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the
-plan's own words, for a form to show beside it. `prefill-device` offers `cpu`, "Same as writing the
-answer" (no prompt device: where cards hold layers they read the prompt, otherwise the processor
-does), and each card. `devices` with one card is a list, `cpu` ("Processor only", with the
-processor's own name where it declares one) and that card ("Processor and" its label); with two or
-more it is `"multiple": true` with `"empty_value": "cpu"` and `"empty_label": "Processor only"`, its
-`choices` the cards alone: a form ticks any of them and stores their names joined by `,` in the
-choices' order (every card ticked is every name, not `all`), or `empty_value` with none ticked. The rows that name devices one by one, by their backends' own names, are sent the same way:
-`device-list` ("Device backends") is `"multiple": true` over every device a backend registered,
-each backend of a card on its own and the processor left out, with `"empty_value": ""` and
-`"empty_label": "Every device it finds"`; `draft-device` and `trial-device-answer` are one device
-each, the processor included, after a first choice `""` that says what none means ("Spread over the
-model's devices", "No check"). `automatic` is not a value: a form shows `automatic_label` first, selected while the
-key is not in `user_keys`, and choosing it sends `{"reset": [key]}` so the plan decides; a form adds
-what Automatic comes to now: the decision's `now_text` where the plan gives one (below), else the label
-of the choice the plan's decision or the value in force names.
+The labels are the words the devices declare (no table of names: a device's description from its
+backend, the backend's own registry name, the processor's brand string as ggml reads it). A card two
+backends drive is one choice per backend, and cards a person would read alike are numbered in
+registration order ("(1)", "(2)"). Where the plan in force found a device `refused` or `unusable`
+(`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the plan's own words, for a
+form to show beside it. With one card, `devices` offers `cpu` ("Processor only") and the card
+beside the processor; with two or more it is `"multiple": true`, with `"empty_value": "cpu"` and
+`"empty_label": "Processor only"`: its choices are the cards, a form ticks them, and the value is
+their names joined by `,`, or `empty_value` with none. Entries that are one card on two backends carry
+the same `card`, and ticking one clears the other. `device-list` is `multiple` over every device a
+backend registered, from two up, with `empty_value` `""` ("Every device it finds"). `prefill-device` offers `cpu`, "Same as writing the answer" (no prompt
+device: where cards hold layers they read the prompt, otherwise the processor does), and each card.
+`draft-device` and `trial-device-answer` start with a choice `""` that says what none means ("Spread
+over the model's devices", "No check"). A form adds to Automatic what it comes to now: the decision's
+`now_text` where the plan gives one (below), else the words of the value in force.
 
 The plan's decisions on these two rows (in `/api/plan` and `/api/config`'s `plan`) carry `now_text`:
 who computes that phase in this plan, the prompt's lane for `prefill-device` and the tokens' lane for
@@ -581,14 +586,19 @@ model is never paired, however alone it is in the folder; the folder's only proj
 model only when one of the two headers has no name to check. Or name it with the `mmproj`
 parameter.
 
-**Draft models.** Where no draft is set, the server pairs the model with the draft model of its folder,
-by the facts llama.cpp's speculative driver checks the pair by, read from both headers: a file that
-names layers of another model it reads (`<arch>.target_layers`), with the model's vocabulary (the same
-token count and the same hash of every token's text), the model's hidden width, and only layers the
-model has. Exactly one such file is paired; none or several is no choice. No name decides: a drafter's
-`general.name` is whatever its conversion wrote. The plan then times it beside the model's own head and
-no draft, and arms it only where it decodes faster
-([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)). Any model llama.cpp's projector library knows, in any quantization of either
+**Draft models and head files.** A file drafts for a model by the facts llama.cpp's speculative driver
+checks the pair by, read from both headers: the model's vocabulary (the same token count and the same
+hash of every token's text) and its hidden width, and then, for a draft model, layers of another model it
+reads (`<arch>.target_layers`), all of them layers this model has; for an MTP head in a file of its own,
+the model's architecture and nothing but prediction blocks. No name decides: a drafter's `general.name` is
+whatever its conversion wrote. A run that drafts with one, and a plan being made with no source of
+drafts named, uses the file the person named where it fits the model, else the one such file in the
+model's folder; none or several is no choice, and a model that carries its head gets no head file. A
+file named for a source the run does not draft with is kept in the settings and not used. The plan times
+what it was given against no draft, and arms it only where it decodes faster
+([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
+
+**Image limits.** Any model llama.cpp's projector library knows, in any quantization of either
 file: nothing here names a family. An image travels inline, as a data URL on every protocol; a URL
 to fetch is refused with `400`, since a server on a network must not be made to fetch what a client
 names. Only a user message carries images, at most 8 of them and each at most 16 MiB decoded
@@ -1757,6 +1767,55 @@ this machine: layer counts, tensor overrides, a device split, a cache budget. Wh
 name another model, the layer is left out of the config and `plan` is `null`, with Auto on or off.
 Returning to the plan's model brings the layer back. A load whose plan fails drops the layer, so no
 earlier plan opens in its place.
+
+## Metrics records and the engine log
+
+What the server keeps of its runs for a person to read. Every UI shows the same: the web and desktop
+UI in Settings → Metrics, the phone apps on their Metrics screen.
+
+### `GET /api/metrics/records`
+
+`{"recording": bool, "records": [{"name", "bytes", "modified", "current"}]}`, newest first.
+`modified` is unix seconds; `current` marks the record being written now. A record is one CSV per
+model loaded, written while recording is on: it starts when a model becomes ready (or when
+recording is turned on with one ready) and ends when the model stops being ready. Kept in
+`metrics/` in the data folder, named `bmoe-YYYYMMDD-HHMMSS.csv` by its start time. The shape is the
+one the phone apps wrote before the server did, read by the same parsers
+([telemetry.md](telemetry.md#server-records)): a first line
+`# bmoe_metrics v=server engine=<version> model=<file> arch=… n_ctx=… n_expert_used=… streaming=0|1
+compute_threads=… busy_threads=…`, a second line with every configuration value (`# key=value`, the
+parameter's key with `_` for `-`), the column header, one row per token with the
+[`token` event](#get-apievents)'s columns and `turn`, and a `# summary turn=… tokens=… tok/s=…
+prefill_s=… n_prompt=… n_past=… cache_hit_pct=… read_mib=… majflt_tok=… cpu_s_tok=…` line per answer
+(` cancelled=1` when it was stopped).
+
+### `POST /api/metrics/recording`
+
+`{"on": bool}` turns recording on or off and keeps the choice in the data folder
+(`metrics.json`). Off by default: a record is a write to storage per token. Answers
+`{"recording": bool}`.
+
+### `GET /api/metrics/records/<name>`
+
+The record, `text/csv`, as an attachment. The rows of the current record written so far are
+included. `404` for a name the server did not give a record: a name never reaches outside the
+records folder.
+
+### `DELETE /api/metrics/records/<name>`
+
+Deletes the record (the current one is ended first). `{"ok": true}`, or `404`.
+
+### `GET /api/log`
+
+`{"lines": [string]}`: the last lines the engine logged (`?lines=N`, default 400, at most 4000),
+oldest first, as its stderr has them (`bmoe: …`). Kept in memory for the server's life, the last
+4000, so a long-running server writes nothing for it. The same lines arrive live as
+[`log` events](#get-apievents).
+
+### `GET /api/log/text`
+
+The same lines (all that are kept) as `text/plain`, an attachment named `bmoe-engine.log`, for a
+report.
 
 ## Backend packs and updates
 

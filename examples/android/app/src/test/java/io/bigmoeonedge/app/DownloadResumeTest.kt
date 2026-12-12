@@ -27,7 +27,7 @@ class DownloadResumeTest {
     fun aResumeThatFitsIsNotRefusedForTheWholeModel() {
         // 47 GB model, 33 GB already in the .part, 20 GB free: the remaining 14 GB fit.
         assertNull(freeSpaceRefusal(bytesStillNeeded(47_000_000_000L, 33_000_000_000L), 20_000_000_000L))
-        assertEquals("needs 14.0 GB more, only 3.0 GB free", freeSpaceRefusal(14_000_000_000L, 3_000_000_000L))
+        assertEquals("needs 13.0 GiB more, only 2.8 GiB free", freeSpaceRefusal(14_000_000_000L, 3_000_000_000L))
     }
 
     @Test
@@ -38,7 +38,7 @@ class DownloadResumeTest {
 
     @Test
     fun theLabelMatchesTheWebUi() {
-        assertEquals("Resume (14.2 of 47.0 GB)", resumeLabel(14_230_000_000L, 47_000_000_000L))
+        assertEquals("Resume (13.3 GiB of 43.8 GiB)", resumeLabel(14_230_000_000L, 47_000_000_000L))
     }
 
     @Test

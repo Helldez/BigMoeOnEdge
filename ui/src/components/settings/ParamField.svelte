@@ -1,10 +1,14 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  // One setting, drawn the same way wherever it appears: its name, whether the person set it, what it
+  // does, what more and less of it do, and one control. A switch for on and off, a menu for the rest
+  // (Automatic first, then the values that fit this machine, then one to type), ticks for devices that
+  // may work together, a field for free text. A switch, a tick or a menu saves at once; a typed value by its button, Enter, or leaving the field.
+  import { tick, untrack } from 'svelte';
   import { coerceInput, displayValue } from '../../lib/coerce';
-  import { AUTOMATIC, automaticNow, automaticSelection, choiceOf, choiceValues, multiSelected, multiValue, withBackend, differsFromPlan, helpParts, isDefault, specialLabel, typicalText, valueSource } from '../../lib/schema';
-  import type { ParamChoice, ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
+  import { AUTOMATIC, CUSTOM, automaticNow, choiceOf, hasMenu, tickedIn, valueText, withTick } from '../../lib/schema';
+  import type { ParamSpec, ParamValue, PlanDecision } from '../../lib/types';
   import { settings } from '../../stores/settings.svelte';
-  import Segmented from './Segmented.svelte';
+  import { desktop, desktopHas } from '../../lib/desktop';
   import { t } from '../../lib/text';
 
   let {
@@ -16,6 +20,8 @@
     needsReload = false,
     readOnly = false,
     showLevel = false,
+    why = false,
+    place = '',
   }: {
     spec: ParamSpec;
     value: ParamValue | undefined;
@@ -26,276 +32,175 @@
     needsReload?: boolean;
     /** Shown, not edited: its group is set elsewhere. */
     readOnly?: boolean;
-    /** Say when the row is experimental or a debug aid (Advanced settings, where those rows live). */
+    /** Say when the row is experimental or a debug aid. */
     showLevel?: boolean;
+    /** Say the plan's one-line reason for its value. */
+    why?: boolean;
+    /** Which list of the page this row is in, so a row on it twice has two ids. */
+    place?: string;
   } = $props();
 
-  const id = $derived(`param-${spec.key}`);
+  const id = $derived(`param-${place}${spec.key}`);
   let draft = $state('');
   let localError = $state('');
-  let focused = false;
+  let focused = $state(false);
+  let menuEl = $state() as HTMLSelectElement;
+  // Custom was taken from the menu: the field is open until its value is saved or another is picked.
+  let typing = $state(false);
 
-  // Follow the server's value, except while the user is typing in this field.
+  // Follow the server's value, except while the person is typing in this field.
   $effect(() => {
     const v = displayValue(value);
     untrack(() => {
-      if (!focused) {
-        draft = v;
-        localError = '';
-      }
+      if (focused) return;
+      draft = v;
+      localError = '';
     });
   });
 
-  let modified = $derived(!isDefault(spec, value));
-  let numeric = $derived(spec.type === 'int' || spec.type === 'float');
-  let named = $derived(specialLabel(spec, value));
-  let usually = $derived(typicalText(spec));
-  let help = $derived(helpParts(spec.help ?? ''));
-  // One chip says where the value came from; the plan's own value is offered when the person's
-  // differs from it, and taking it is removing the person's value (the plan layer is beneath).
-  let source = $derived(valueSource(userSet, decision));
-  let planOffer = $derived(userSet && differsFromPlan(value, decision));
-  let planText = $derived(decision?.value_text || decision?.value || '');
-  // A row that offers "Automatic" (the machine's devices): selected until the person sets a value,
-  // and taking it removes theirs, so the plan decides again.
-  let automatic = $derived(spec.type === 'choice' && !!spec.automatic && !!spec.choices);
-  let automaticText = $derived.by(() => {
-    const label = spec.automatic_label || t('param.auto');
-    const now = automaticNow(spec, value, decision);
-    return now && !userSet ? t('param.automatic.now', { label, value: now }) : label;
+  const numeric = $derived(spec.type === 'int' || spec.type === 'float');
+  const menu = $derived(hasMenu(spec));
+  const typed = $derived(!readOnly && spec.type !== 'bool' && (!menu || typing));
+  const changed = $derived(draft !== displayValue(value));
+  const automatic = $derived(spec.automatic_label || t('param.source.default'));
+  const automaticText = $derived.by(() => {
+    const now = userSet ? '' : automaticNow(spec, value, decision);
+    return now ? t('param.automatic.now', { label: automatic, value: now }) : automatic;
   });
+  const chosen = $derived(spec.multiple ? undefined : choiceOf(spec, value));
+  const selected = $derived(typing ? CUSTOM : userSet ? (chosen?.value ?? displayValue(value)) : AUTOMATIC);
 
-  // A device's value goes in as it is: a card's other backend is not one of the listed values.
-  function choose(v: string) {
-    if (v === AUTOMATIC) settings.reset(spec.key);
-    else settings.set(spec.key, v);
-  }
-
-  // The choice in force (a card by whichever backend drives it) and, for a card two backends drive,
-  // which of them: the value's own where it is one of them, else the one the card starts on.
-  let chosen = $derived(automatic && !spec.multiple ? choiceOf(spec, value) : undefined);
-  function backendOf(c: ParamChoice, held: string[]): string {
-    return choiceValues(c).find((v) => held.includes(v)) ?? c.value;
-  }
-  function optionText(c: ParamChoice): string {
-    return c.verdict?.badge ? `${c.label} (${c.verdict.badge})` : c.label;
-  }
-
-  // A row whose choices may hold together (the cards the answer is written on): ticked, not picked.
-  // Automatic ticked leaves them to the plan and shows what it holds; unticked, they are the person's,
-  // starting from what was in force.
-  let ticked = $derived(automatic && spec.multiple ? multiSelected(spec, value) : []);
-
+  // Devices that may work together: Automatic ticked leaves them to the plan and shows what it holds;
+  // cleared, they are the person's, starting from what was in force.
+  const ticked = $derived(spec.multiple ? tickedIn(spec, value) : []);
   function tickAutomatic(on: boolean) {
     if (on) settings.reset(spec.key);
-    else settings.set(spec.key, multiValue(spec, ticked));
+    else settings.set(spec.key, ticked.join(',') || (spec.empty_value ?? ''));
   }
 
-  function tick(c: ParamChoice, on: boolean) {
-    const mine = choiceValues(c);
-    const next = on ? [...ticked, c.value] : ticked.filter((x) => !mine.includes(x) && x !== c.value);
-    settings.set(spec.key, multiValue(spec, next));
-  }
-  let sourceTitle = $derived(
-    source === 'you'
-      ? 'You set this value; defaults and plans do not change it'
-      : source === 'plan'
-        ? decision?.brief || decision?.reason || ''
-        : `The server's default: ${displayValue(spec.default)}`,
-  );
-
-  // A small set of short choices reads as a segmented control; a longer or wordier one is a menu.
-  let fewChoices = $derived(
-    spec.type === 'choice' && !!spec.choices && spec.choices.length <= 3 && spec.choices.every((c) => c.label.length <= 14),
-  );
-  // The row is a sentence with its control at the end; a control that needs the width (a list of
-  // devices to tick, a path) goes under the words instead. A switch or a choice stays at the end
-  // even on a phone.
-  let blockControl = $derived((automatic && !!spec.multiple) || (!readOnly && (spec.type === 'path' || spec.type === 'text')));
-  let inlineControl = $derived(!readOnly && (spec.type === 'bool' || fewChoices));
-
-  function commit(raw: string | boolean) {
-    const r = coerceInput(spec, raw);
-    if (!r.ok) {
-      localError = r.error;
+  async function pick(v: string) {
+    // The desktop app opens the system's file dialog; a browser cannot name a file of the computer that
+    // runs the engine, so there its path is typed.
+    if (v === CUSTOM && spec.file && desktopHas('pickFile')) {
+      const path = await desktop.pickFile();
+      if (path) save(path);
+      menuEl.value = selected; // cancelled, the menu shows what is in force again
       return;
     }
-    localError = '';
-    settings.set(spec.key, r.value);
+    typing = v === CUSTOM;
+    if (typing) {
+      draft = displayValue(value);
+      await tick();
+      const field = document.getElementById(`${id}-typed`) as HTMLInputElement | null;
+      field?.focus();
+      field?.select();
+    } else if (v === AUTOMATIC) settings.reset(spec.key);
+    else save(v);
   }
 
-  function onText(e: Event & { currentTarget: HTMLInputElement }) {
-    draft = e.currentTarget.value;
-    commit(draft);
+  function save(raw: string | boolean): boolean {
+    const r = coerceInput(spec, raw);
+    localError = r.ok ? '' : r.error;
+    if (r.ok) settings.set(spec.key, r.value);
+    return r.ok;
   }
 
+  // The button, Enter and leaving the field all end here; a value already stored is not sent again.
+  function commit() {
+    if (!changed || save(draft)) typing = false;
+  }
   function onBlur() {
     focused = false;
-    settings.flush();
+    commit();
   }
-
 </script>
 
-{#snippet undo()}
-  {#if planOffer}
-    <button type="button" class="link" onclick={() => settings.reset(spec.key)}>{planText ? t('param.usePlan.value', { value: planText }) : t('param.usePlan')}</button>
-  {:else if userSet && decision && source === 'you' && (decision.group ?? 'set') === 'set'}
-    <button type="button" class="link" onclick={() => settings.reset(spec.key)}>{t('param.letPlan')}</button>
-  {:else if userSet}
-    <button type="button" class="link" onclick={() => settings.reset(spec.key)}>{t('param.reset')}</button>
-  {/if}
-{/snippet}
-
-<div class="field" class:modified class:block={blockControl} class:inline={inlineControl}>
+<div class="field" class:inline={!readOnly && spec.type === 'bool'} class:block={!readOnly && (spec.multiple || (!menu && (spec.type === 'path' || spec.type === 'text')))}>
   <div class="what">
     <div class="head">
       {#if readOnly}
         <span class="label">{spec.label}</span>
       {:else}
         <label class="label" for={id}>{spec.label}</label>
+        <span class="badge source" class:you={userSet}>{userSet ? t('param.source.you') : automatic}</span>
       {/if}
-      {#if (showLevel && (spec.level === 'experimental' || spec.level === 'debug')) || spec.lossy || spec.scope === 'request' || needsReload || !readOnly}
-        <span class="badges">
-          {#if showLevel && (spec.level === 'experimental' || spec.level === 'debug')}
-            <span class="badge warn" title={t(`param.level.${spec.level}.title`)}>{t(`param.level.${spec.level}`)}</span>
-          {/if}
-          {#if spec.lossy}<span class="badge warn" title={t('param.lossy.title')}>{t('param.lossy')}</span>{/if}
-          {#if spec.scope === 'request'}<span class="badge info" title={t('param.request.title')}>{t('param.request')}</span>{/if}
-          {#if needsReload}<span class="badge warn" title={t('param.reload.title')}>{t('param.reload')}</span>{/if}
-          {#if !readOnly}
-            <span class="badge source {source}" title={sourceTitle}>{t(`param.source.${source === 'you' || source === 'plan' ? source : 'default'}`)}</span>
-          {/if}
-        </span>
+      {#if showLevel && (spec.level === 'experimental' || spec.level === 'debug')}
+        <span class="badge warn" title={t(`param.level.${spec.level}.title`)}>{t(`param.level.${spec.level}`)}</span>
       {/if}
+      {#if spec.lossy}<span class="badge warn" title={t('param.lossy.title')}>{t('param.lossy')}</span>{/if}
+      {#if needsReload}<span class="badge warn" title={t('param.reload.title')}>{t('param.reload')}</span>{/if}
     </div>
-    {#if help.lead}
-      <p class="lead muted">{help.lead}</p>
+    {#if spec.help}<p class="lead">{spec.help}</p>{/if}
+    {#if spec.effects?.length && !readOnly}
+      <dl class="effects">
+        {#each spec.effects as e (e.label)}<div><dt>{e.label}:</dt> <dd>{e.text}</dd></div>{/each}
+      </dl>
     {/if}
-    {#if !readOnly && (named || usually || userSet)}
-      <p class="meta">
-        {#if named}<span class="named">= {named}</span>{/if}
-        {#if usually}<span class="muted">{usually}</span>{/if}
-        {@render undo()}
-      </p>
-    {/if}
-    {#if localError || rejected}
-      <p class="err" role="alert">{localError || rejected}</p>
-    {/if}
+    {#if why && !userSet && decision?.brief}<p class="lead muted">{t('param.why')} {decision.brief}</p>{/if}
+    {#if chosen?.verdict?.why}<p class="lead warn-text">{chosen.verdict.why}</p>{/if}
+    {#if typing && spec.file}<p class="lead muted">{t('param.file.typed')}</p>{/if}
+    {#if localError || rejected}<p class="err" role="alert">{localError || rejected}</p>{/if}
   </div>
 
   <div class="control">
     {#if readOnly}
-      <output id={id} class="readonly figure" tabindex="-1">{displayValue(value) || t('param.none')}</output>
+      <output {id} class="readonly figure" tabindex="-1">{displayValue(value) || t('param.none')}</output>
     {:else if spec.type === 'bool'}
-      <input
-        id={id}
-        type="checkbox"
-        class="switch"
-        role="switch"
-        checked={value === true}
-        onchange={(e) => commit(e.currentTarget.checked)}
-      />
-    {:else if automatic && spec.multiple && spec.choices}
-      <fieldset class="ticks" id={id}>
+      <input {id} type="checkbox" class="switch" role="switch" checked={value === true} onchange={(e) => save(e.currentTarget.checked)} />
+    {:else if spec.multiple}
+      <fieldset class="ticks" {id}>
         <legend class="visually-hidden">{spec.label}</legend>
-        <label class="tick">
-          <input type="checkbox" checked={!userSet} onchange={(e) => tickAutomatic(e.currentTarget.checked)} />
-          {automaticText}
-        </label>
-        {#each spec.choices as c (c.value)}
-          {@const on = choiceValues(c).some((v) => ticked.includes(v))}
-          <div class="tickrow">
-            <label class="tick" class:off={!userSet}>
-              <input type="checkbox" checked={on} disabled={!userSet} onchange={(e) => tick(c, e.currentTarget.checked)} />
-              {c.label}
-            </label>
-            {#if c.verdict?.badge}<span class="badge warn" title={c.verdict.why}>{c.verdict.badge}</span>{/if}
-            {#if c.backends && c.backends.length > 1 && on && userSet}
-              <Segmented
-                options={c.backends}
-                value={backendOf(c, ticked)}
-                label={c.label}
-                onchange={(v) => settings.set(spec.key, multiValue(spec, withBackend(spec, ticked, c, v)))}
-              />
-            {/if}
-          </div>
-          {#if c.verdict?.why}<p class="muted verdict">{c.verdict.why}</p>{/if}
+        <label><input type="checkbox" checked={!userSet} onchange={(e) => tickAutomatic(e.currentTarget.checked)} /> {automaticText}</label>
+        {#each spec.choices ?? [] as c (c.value)}
+          <label class:off={!userSet}>
+            <input type="checkbox" checked={ticked.includes(c.value)} disabled={!userSet} onchange={(e) => settings.set(spec.key, withTick(spec, ticked, c, e.currentTarget.checked))} />
+            {c.label}
+            {#if c.verdict?.badge}<span class="badge warn">{c.verdict.badge}</span>{/if}
+          </label>
+          {#if c.verdict?.why}<p class="lead warn-text">{c.verdict.why}</p>{/if}
         {/each}
-        {#if userSet && ticked.length === 0 && spec.empty_label}<span class="muted">{spec.empty_label}</span>{/if}
+        {#if userSet && !ticked.length}<p class="lead muted">{spec.empty_label}</p>{/if}
       </fieldset>
-    {:else if automatic && spec.choices}
-      <select id={id} value={userSet ? (chosen?.value ?? String(value)) : automaticSelection(false, value)} onchange={(e) => choose(e.currentTarget.value)}>
+    {:else if menu}
+      <select {id} bind:this={menuEl} value={selected} onchange={(e) => pick(e.currentTarget.value)}>
         <option value={AUTOMATIC}>{automaticText}</option>
-        {#if userSet && value !== undefined && !chosen}
-          <option value={String(value)}>{displayValue(value)}</option>
-        {/if}
-        {#each spec.choices as c (c.value)}
-          <option value={c.value}>{optionText(c)}</option>
+        {#each spec.choices ?? [] as c (c.value)}
+          <option value={c.value}>{c.verdict?.badge ? `${c.label} (${c.verdict.badge})` : c.label}</option>
         {/each}
+        {#if userSet && !chosen}<option value={displayValue(value)}>{valueText(spec, value)}</option>{/if}
+        {#if spec.custom || spec.file}<option value={CUSTOM}>{t(spec.file ? 'param.file' : 'param.custom')}</option>{/if}
       </select>
-      {#if userSet && chosen?.backends && chosen.backends.length > 1}
-        <Segmented
-          options={chosen.backends}
-          value={backendOf(chosen, [String(value)])}
-          label={chosen.label}
-          onchange={(v) => settings.set(spec.key, v)}
-        />
-      {/if}
-      {#if userSet && chosen?.verdict?.why}<p class="muted verdict">{chosen.verdict.why}</p>{/if}
-    {:else if spec.type === 'choice' && spec.choices && fewChoices}
-      <Segmented
-        {id}
-        options={spec.choices.map((c) => ({ value: c.value, label: c.label }))}
-        value={displayValue(value)}
-        label={spec.label}
-        onchange={(v) => commit(v)}
-      />
-    {:else if spec.type === 'choice' && spec.choices}
-      <select id={id} value={displayValue(value)} onchange={(e) => commit(e.currentTarget.value)}>
-        {#each spec.choices as c (c.value)}
-          <option value={c.value}>{c.label}</option>
-        {/each}
-      </select>
-    {:else if numeric && !spec.accepts_auto}
-      <input
-        id={id}
-        type="number"
-        class="figure"
-        min={spec.min}
-        max={spec.max}
-        step={spec.type === 'int' ? 1 : 'any'}
-        value={draft}
-        oninput={onText}
-        onfocus={() => (focused = true)}
-        onblur={onBlur}
-      />
-    {:else}
-      <input
-        id={id}
-        type="text"
-        inputmode={numeric ? 'decimal' : undefined}
-        placeholder={numeric ? t('param.numberOrAuto') : ''}
-        value={draft}
-        oninput={onText}
-        onfocus={() => (focused = true)}
-        onblur={onBlur}
-        class:figure={numeric}
-        class:wide={spec.type === 'path' || spec.type === 'text'}
-      />
-      {#if numeric && spec.accepts_auto && draft.trim().toLowerCase() !== 'auto'}
-        <button type="button" onclick={() => { draft = 'auto'; commit('auto'); settings.flush(); }}>{t('param.auto')}</button>
-      {/if}
     {/if}
-    {#if !readOnly && spec.unit && numeric}<span class="muted unit">{spec.unit}</span>{/if}
+    {#if typed}
+      <span class="typed">
+        <input
+          id={menu ? `${id}-typed` : id}
+          type="text"
+          inputmode={numeric ? 'decimal' : undefined}
+          aria-label={spec.label}
+          value={draft}
+          oninput={(e) => {
+            draft = e.currentTarget.value;
+            localError = '';
+          }}
+          onfocus={() => (focused = true)}
+          onblur={onBlur}
+          onkeydown={(e) => e.key === 'Enter' && commit()}
+          class:figure={numeric}
+          class:wide={!numeric}
+        />
+        {#if spec.unit && numeric}<span class="muted unit">{spec.unit}</span>{/if}
+        <button type="button" disabled={!changed} onmousedown={(e) => e.preventDefault()} onclick={commit}>{t('param.save')}</button>
+      </span>
+    {/if}
+    {#if userSet && !readOnly && !spec.multiple}
+      <button type="button" class="link" onclick={() => pick(AUTOMATIC)}>{t('param.backTo', { label: automatic.toLowerCase() })}</button>
+    {/if}
   </div>
 
   <details class="help">
     <summary>{t('param.more')} <span class="visually-hidden">{t('param.more.about', { label: spec.label })}</span></summary>
-    {#if help.rest}<p>{help.rest}</p>{/if}
     {#if spec.details}<p>{spec.details}</p>{/if}
-    {#if spec.special?.length}
-      <p>{spec.special.map((s) => `${displayValue(s.value)} = ${s.label}`).join('; ')}</p>
-    {/if}
     <p class="muted flag"><code>{spec.flag || (spec.switches ?? []).map((s) => s.flag).join(' ')}</code> {t('param.default')} <code>{displayValue(spec.default)}</code>{#if spec.min !== undefined && numeric}{spec.max !== undefined ? t('param.range', { min: spec.min, max: spec.max }) : t('param.rangeFrom', { min: spec.min })}{/if}</p>
   </details>
 </div>
@@ -330,25 +235,26 @@
   label.label {
     cursor: pointer;
   }
-  .badges {
-    display: inline-flex;
-    gap: var(--s1);
-    flex-wrap: wrap;
-  }
   .lead {
     margin: 2px 0 0;
     font-size: var(--fs-sm);
   }
-  .meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--s1) var(--s3);
+  .effects {
     margin: var(--s1) 0 0;
     font-size: var(--fs-sm);
+    color: var(--muted);
   }
-  .named {
+  .effects dt,
+  .effects dd {
+    display: inline;
+    margin: 0;
+  }
+  .effects dt {
     font-weight: 600;
+    color: var(--text);
+  }
+  .warn-text {
+    color: var(--warn);
   }
   .err {
     color: var(--err);
@@ -384,13 +290,50 @@
   .control select {
     max-width: 20rem;
   }
-  .control input[type='number'],
-  .control input[type='text'] {
-    width: 9rem;
-  }
   .control input.wide {
     width: 100%;
     max-width: 40rem;
+  }
+  .ticks {
+    display: grid;
+    gap: var(--s1);
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .ticks label {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: 2rem;
+    cursor: pointer;
+  }
+  .ticks label.off {
+    color: var(--muted);
+    cursor: default;
+  }
+  .typed {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+    flex-wrap: wrap;
+  }
+  .typed input {
+    width: 8rem;
+  }
+  .link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--accent-ink);
+    font-size: var(--fs-sm);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .badge.source.you {
+    background: var(--accent-tint);
+    border-color: transparent;
+    color: var(--accent-ink);
   }
   .unit {
     font-size: var(--fs-sm);
@@ -400,40 +343,6 @@
     grid-column: 1 / -1;
     justify-content: flex-start;
     max-width: none;
-  }
-  .ticks {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s1);
-    border: 0;
-    margin: 0;
-    padding: 0;
-  }
-  .tick {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s2);
-    cursor: pointer;
-  }
-  .tickrow {
-    display: flex;
-    align-items: center;
-    gap: var(--s2);
-    flex-wrap: wrap;
-  }
-  .verdict {
-    margin: 0 0 var(--s1) 1.6rem;
-    font-size: var(--fs-sm);
-  }
-  .tick.off {
-    opacity: 0.6;
-    cursor: default;
-  }
-  .badge.source.you,
-  .badge.source.plan {
-    background: var(--accent-tint);
-    border-color: transparent;
-    color: var(--accent-ink);
   }
   .readonly {
     overflow-wrap: anywhere;

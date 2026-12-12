@@ -596,6 +596,22 @@ int main() {
           "the first answers come from that load: no model is opened to try a side, none reopened");
     check(knobs().find("unviable") == std::string::npos, "a side that opened has no failure kept");
 
+    // ── settings that do not belong to this run never refuse it ──
+    {
+        const auto set = [&](const json & update) {
+            const auto r = cli.Put("/api/config", update.dump(), "application/json");
+            return r && r->status == 200 ? json::parse(r->body, nullptr, false) : json::object();
+        };
+        check(get_json(cli, "/api/config").value("valid", false), "the plan's settings are valid");
+        json c = set({{"values", {{"drafter-file", "/gone/drafter.gguf"}}}});
+        check(c.value("valid", false) && config_value(cli, "drafter-file") == "/gone/drafter.gguf",
+              "a draft file is kept, and not used, by a run that drafts with nothing");
+        c = set({{"values", {{"trial-width", 0}, {"trial-width-narrow", 64}}}});
+        check(c.value("valid", false), "a person's measurement stands where the plan's own rules it out");
+        c = set({{"reset", {"drafter-file", "trial-width", "trial-width-narrow"}}});
+        check(c.value("valid", false) && config_value(cli, "trial-device-cache") == "1", "back on the plan as made");
+    }
+
     // A load of the model whose first `fail` opens fail.
     const auto load_failing = [&](int fail) {
         std::lock_guard<std::mutex> lk(sc.m);

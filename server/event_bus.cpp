@@ -22,7 +22,16 @@ std::string EventBus::frame(const std::string & event, const json & data) {
     return "event: " + event + "\ndata: " + data.dump(-1, ' ', false, json::error_handler_t::replace) + "\n\n";
 }
 
+void EventBus::set_listener(Listener l) {
+    std::lock_guard<std::mutex> lk(listener_m_);
+    listener_ = std::move(l);
+}
+
 void EventBus::publish(const std::string & event, const json & data, Audience audience) {
+    {
+        std::lock_guard<std::mutex> lk(listener_m_);
+        if (listener_) listener_(event, data);
+    }
     const std::string f = frame(event, data);
     std::vector<std::shared_ptr<Queue>> subs;
     {

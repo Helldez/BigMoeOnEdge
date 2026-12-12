@@ -13,6 +13,7 @@
 #include "event_bus.h"
 #include "http_fetch.h"
 #include "mcp.h"
+#include "metrics_records.h"
 #include "model_discover.h"
 #include "model_inspect.h"
 #include "model_library.h"
@@ -64,6 +65,9 @@ struct App {
     // made, for a person to set a plan beside (GET /api/runs).
     DevicePictures pictures;
     RunLog runs;
+    // The per-token metrics records (GET /api/metrics/records). Declared after the bus it listens to,
+    // so it stops listening before the bus goes.
+    std::unique_ptr<MetricsRecords> records;
 
     // The plan a change is tried against (POST /api/plan/try): the one the loaded model runs, else the
     // last one measured, as long as it is for the model the settings name. Not ok when there is none.
@@ -215,6 +219,15 @@ struct App {
 
     // The config a load opens for the settings `requested`.
     RunConfig effective_config(const RunConfig & requested);
+    // The draft files this run uses, settled for its model: the one named where it fits the model,
+    // else the one found beside it (model_files.h: companion_for), and none for a source the run does
+    // not draft with. So a file named for one model never stops another from loading. `weigh`: a plan
+    // is being made and no source is named, so each file goes in as a side it prices and times
+    // (choose_spec), in the run only where the plan arms it.
+    void pair_draft(RunConfig & cfg, bool weigh);
+    // A plan's own measurement that the person's settings no longer allow (it times a draft they have
+    // since changed) is given up rather than refusing the load. One they asked for themselves stays.
+    void drop_moot_trial(RunConfig & cfg);
 };
 
 } // namespace bmoe::server

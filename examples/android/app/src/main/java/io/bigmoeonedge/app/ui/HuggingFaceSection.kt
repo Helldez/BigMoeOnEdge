@@ -25,7 +25,7 @@ import io.bigmoeonedge.app.data.hfStep
 import io.bigmoeonedge.app.data.HfModel
 import io.bigmoeonedge.app.data.HfRepoHit
 import io.bigmoeonedge.app.engine.ApiException
-import io.bigmoeonedge.app.data.gbLabel
+import io.bigmoeonedge.app.data.formatBytes
 import io.bigmoeonedge.app.engine.Engine
 import kotlinx.coroutines.launch
 
@@ -218,7 +218,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                             Text(
                                 listOfNotNull(
                                     m.quant.takeIf { it.isNotEmpty() },
-                                    "~${gbLabel(m.bytes)}",
+                                    "~${formatBytes(m.bytes)}",
                                     if (m.count > 1) "${m.count} shards" else null,
                                     if (!m.complete) "incomplete" else null,
                                 ).joinToString(", "),
@@ -264,10 +264,10 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                     add(if (f.isMoe) "Experts: ${f.nExpert}, ${f.nExpertUsed} per token" else "Experts: none (dense)")
                     if (f.streamable) {
                         add("Layers: ${f.nLayer} (${f.nMoeLayer} with experts)")
-                        add("Resident: ~${gbLabel(f.denseBytes)}")
-                        add("Experts on flash: ~${gbLabel(f.expertBytes)}, ~${f.tokenCycleBytes shr 20} MiB a token")
+                        add("Resident: ~${formatBytes(f.denseBytes)}")
+                        add("Experts on flash: ~${formatBytes(f.expertBytes)}, ~${f.tokenCycleBytes shr 20} MiB a token")
                     }
-                    add("On disk: ~${gbLabel(f.bytes)}" + if (f.files > 1) " in ${f.files} files" else "")
+                    add("On disk: ~${formatBytes(f.bytes)}" + if (f.files > 1) " in ${f.files} files" else "")
                 }
                 lines.forEach { Text(it, fontSize = 12.sp) }
             }

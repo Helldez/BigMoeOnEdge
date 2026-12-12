@@ -26,6 +26,7 @@
 
 #include "bmoe/config.h"
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -38,15 +39,17 @@ enum class ParamType { Bool, Int, Float, Choice, Path, Text };
 
 // Groups in the order a settings form shows them: the enum order IS the form order, sent as
 // `group_order` so a form does not depend on where a group's first row sits in the table.
+// In the order a form shows them. The machine's groups follow the order --auto settles them in: the
+// devices, what memory holds, the prompt and the cache sharing what is left, the reads, the drafts.
 enum class ParamGroup {
     Model,
     Generation,
     Devices,
     Sampling,
-    Streaming,
+    Memory,
     Prefill,
     Cache,
-    Memory,
+    Streaming,
     Prefetch,
     Speculation,
     Lossy,
@@ -76,6 +79,15 @@ enum class DeviceChoices {
     Prompt,   // the one device a prompt is read on, or the CPU
     Backends, // devices by their backend's own name, several ticked: the list llama.cpp may use
     One,      // one device by its backend's own name, the processor included, or none
+};
+
+// Which file that goes with the model a row names, where it names one. The table cannot list them:
+// they are whatever the front-end finds beside the model in use, so params_json() is handed them
+// (ParamMachine::files) and offers the ones of the row's kind.
+enum class CompanionKind {
+    None,
+    Drafter,   // a draft model trained for it
+    DraftHead, // its prediction head, in a file of its own
 };
 
 // A compute device as a settings form names it: what the backend calls it and what it says it is.
@@ -109,18 +121,15 @@ struct ParamDevice {
     std::string verdict, verdict_why;
 };
 
-// A value and its words; the rest is what a few rows add (a card's backends, a plan's verdict), so it
-// is built by its constructor rather than as an aggregate whose later fields every row would spell.
+// A value and its words, with a plan's verdict where it is a device.
 struct ParamChoice {
     ParamChoice() = default;
-    ParamChoice(std::string value_, std::string label_, std::vector<std::pair<std::string, std::string>> backends_ = {})
-        : value(std::move(value_)), label(std::move(label_)), backends(std::move(backends_)) {}
+    ParamChoice(std::string value_, std::string label_) : value(std::move(value_)), label(std::move(label_)) {}
 
     std::string value; // as typed on the command line and stored by a front-end
     std::string label; // as shown in a form
-    // A card two backends drive: each of them, `value` the device's name and `label` its backend's,
-    // for a form to pick between beside the card. Empty where one backend drives it.
-    std::vector<std::pair<std::string, std::string>> backends;
+    // Entries of one physical card (one per backend that drives it) share this: of them, one is ticked.
+    std::string card;
     // The plan's finding against the device (ParamDevice::verdict), shown beside the choice.
     std::string verdict, verdict_why;
 };
@@ -156,6 +165,12 @@ struct ParamDesc {
     // What a form folds under the help, in a sentence or two of plain words: when to change the
     // setting and what it costs. Every row a form shows has one (#468).
     std::string details;
+    // What raising the value does and what lowering it does; for a switch, what on and off do. One
+    // short sentence or two each, under every number and switch of every form.
+    std::string more, less;
+    // Values a form lists for a number or a text, so a person picks one before typing one of their
+    // own. params_json() drops those outside the bounds or beyond the machine (ParamMachine).
+    std::vector<std::string> picks;
 
     std::string flag;       // "--cache-mb": takes a value. Empty when the parameter has only switches
     std::string short_flag; // "-m", or empty
@@ -186,6 +201,10 @@ struct ParamDesc {
     // Its choices are the machine's devices (params_json with a device list). Such a row also offers
     // "Automatic", which is no value at all: the person's value removed, so the plan decides.
     DeviceChoices device_choices = DeviceChoices::None;
+    // The row names a file of this kind: a form lists the ones found and opens a file picker for another.
+    CompanionKind companion = CompanionKind::None;
+    // Its help on a form that lists the machine's devices, where `help` names the flag's values.
+    std::string device_help;
     // What no device means on a Backends or One row, in a form's words ("" is its value).
     std::string device_none_label;
 
@@ -266,13 +285,28 @@ std::string name_params(const std::string & message, ParamNames how);
 // The table as a JSON array, one object per parameter, with `default` read from `defaults` — so a
 // front-end that resolves its own defaults (the CLI turns the cache on with streaming) can say so.
 std::string params_json(const RunConfig & defaults);
-// The same, with the machine's devices: a row with device_choices is reported as a choice among
-// them, plus "Automatic" (`automatic`, `automatic_label`), which a form offers first and takes as
-// removing the person's value. A card two backends drive is offered once, and cards described alike
-// are numbered. Where several may be chosen at once (the answer's cards, two or more of them) the row
-// says `multiple`: a form ticks them and stores their names joined by ',', or `empty_value` with none.
-// Without devices it is params_json(defaults).
-std::string params_json(const RunConfig & defaults, const std::vector<ParamDevice> & devices);
+// A file found to go with the model in use.
+struct ParamFile {
+    CompanionKind kind = CompanionKind::None;
+    std::string path;
+};
+
+// What a form needs to know of the machine to offer values that fit it: its devices, its processor's
+// threads and its memory (0: unknown, nothing is dropped), and the files that go with its model.
+struct ParamMachine {
+    std::vector<ParamDevice> devices;
+    std::vector<ParamFile> files;
+    int threads = 0;
+    uint64_t memory_bytes = 0;
+};
+
+// The same, for the machine a form runs on. Every row a person sets from a menu carries `choices`,
+// the values to offer with their words, and `custom` where another value may be typed. A row with
+// device_choices offers the machine's devices: each one, by each backend that drives it. Where several
+// may hold together the row says `multiple`: a form ticks them and stores their names joined by ',', or
+// `empty_value` with none. Cards described alike are numbered. A form puts Automatic first (`automatic_label`), which
+// removes the person's value. Without a machine it is params_json(defaults).
+std::string params_json(const RunConfig & defaults, const ParamMachine & machine);
 // Every device by the words a form uses for it, keyed by its name: a card as its entry reads
 // ("NVIDIA GeForce RTX 3060 (1) · CUDA"), the CPU by what it declares itself ("Apple M5
 // (processor)", or "Processor" where it declares nothing more than its name). What a plan's lanes

@@ -144,6 +144,12 @@ ParamDesc & bounds(ParamDesc & d, double lo, double hi, const char * unit) {
     return d;
 }
 
+void guide(ParamDesc & d, const char * more, const char * less, std::vector<std::string> picks) {
+    d.more = more;
+    d.less = less;
+    d.picks = std::move(picks);
+}
+
 ParamDesc & at_least(ParamDesc & d, double lo, const char * unit) {
     d.bounded_below = true;
     d.min = lo;

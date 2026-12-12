@@ -40,6 +40,8 @@ void model_rows(std::vector<ParamDesc> & t) {
         bind_int(d, [](RunConfig & c) -> int & { return c.image_max_tokens; });
         d.details = "Each image token costs as much as a prompt token, and a photo at the projector's limit can take "
                     "minutes on a phone. A few hundred tokens read a scene or a page.";
+        guide(d, "Reads small text and detail better, but each image takes longer.",
+              "Images are read faster, with less detail.", {"0", "256", "512", "1024", "2048", "4096"});
         t.push_back(d);
     }
 }
@@ -59,6 +61,8 @@ void generation_rows(std::vector<ParamDesc> & t) {
         bind_int(d, [](RunConfig & c) -> int & { return c.n_predict; });
         d.details =
             "0 lets an answer run until the context is full. A limit cuts long answers short, long reasoning included.";
+        guide(d, "Long answers and long reasoning fit.", "Answers stop sooner, sometimes mid-sentence.",
+              {"0", "256", "512", "1024", "2048", "4096", "8192"});
         t.push_back(d);
     }
     {
@@ -70,6 +74,7 @@ void generation_rows(std::vector<ParamDesc> & t) {
         d.scope = ParamScope::Request;
         bind_bool(d, [](RunConfig & c) -> bool & { return c.think; });
         d.details = "On is better on hard questions but slower. Models that do not reason ignore it.";
+        guide(d, "Better on hard questions, slower to answer.", "Answers at once.");
         t.push_back(d);
     }
     {
@@ -82,6 +87,7 @@ void generation_rows(std::vector<ParamDesc> & t) {
         bind_string(d, [](RunConfig & c) -> std::string & { return c.reasoning_effort; });
         d.details = "Any level other than none or off turns thinking on. A model whose template has no levels ignores "
                     "it, so use the reasoning budget there.";
+        guide(d, "Thinks longer, better on hard questions.", "Answers sooner.", {"none", "low", "medium", "high"});
         t.push_back(d);
     }
     {
@@ -96,6 +102,8 @@ void generation_rows(std::vector<ParamDesc> & t) {
         bind_int(d, [](RunConfig & c) -> int & { return c.reasoning_budget; });
         d.details = "A budget makes a thinking model answer sooner, sometimes less carefully. Models without a "
                     "reasoning section ignore it.";
+        guide(d, "More room to reason, longer wait.", "Answers sooner, sometimes less carefully.",
+              {"-1", "0", "512", "1024", "2048", "4096", "8192"});
         t.push_back(d);
     }
     {
@@ -108,6 +116,9 @@ void generation_rows(std::vector<ParamDesc> & t) {
         typical(d, usual::ctx_lo, usual::ctx_hi);
         bind_int(d, [](RunConfig & c) -> int & { return c.n_ctx; });
         d.details = "16384 suits chat. Long agent sessions want 32768 or more.";
+        guide(d, "Remembers longer chats and files, but uses more memory.",
+              "Leaves memory for speed, but long chats lose their start.",
+              {"2048", "4096", "8192", "16384", "32768", "65536", "131072"});
         t.push_back(d);
     }
     {
@@ -118,6 +129,9 @@ void generation_rows(std::vector<ParamDesc> & t) {
         typical(d, usual::threads_lo, usual::threads_hi);
         bind_int(d, [](RunConfig & c) -> int & { return c.n_threads; });
         d.details = "The plan measures this machine and picks the count. Lower it to leave cores free for other apps.";
+        guide(d, "Can be faster, until memory is the limit. Uses more power.",
+              "Runs cooler and leaves cores for other apps.",
+              {"1", "2", "4", "6", "8", "10", "12", "16", "24", "32", "48", "64"});
         t.push_back(d);
     }
     {
@@ -130,6 +144,8 @@ void generation_rows(std::vector<ParamDesc> & t) {
         bind_int(d, [](RunConfig & c) -> int & { return c.n_threads_batch; });
         d.details = "Reading a prompt is limited by compute, so more threads help here even when they do not speed up "
                     "the answer.";
+        guide(d, "Reads long prompts faster and uses more power.", "Runs cooler while a prompt is read.",
+              {"0", "2", "4", "6", "8", "10", "12", "16", "24", "32", "48", "64"});
         t.push_back(d);
     }
     {
@@ -170,6 +186,8 @@ void generation_rows(std::vector<ParamDesc> & t) {
         d.value_hint = "N";
         bounds(d, 1, KnobTrialConfig::window_tokens_max, "tokens");
         bind_int(d, [](RunConfig & c) -> int & { return c.trial.window_tokens; });
+        guide(d, "Steadier timings, longer measurement.", "Quicker measurement, noisier timings.",
+              {"4", "8", "16", "32", "64"});
         t.push_back(d);
     }
     {
@@ -180,6 +198,7 @@ void generation_rows(std::vector<ParamDesc> & t) {
         d.flag.clear();
         d.switches = {{"--chatml", "true"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.chatml; });
+        guide(d, "Right for chat models.", "Sends your text as it is, for models that only continue text.");
         t.push_back(d);
     }
 }
@@ -200,6 +219,8 @@ void sampling_rows(std::vector<ParamDesc> & t) {
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.temp; });
         d.details = "0 gives the same answer every time, and speculative drafts gain most there. 0.6 to 1.0 reads more "
                     "naturally and helps a model stuck repeating itself.";
+        guide(d, "More varied answers, with more mistakes.", "More predictable answers. 0 repeats the same answer.",
+              {"0", "0.2", "0.4", "0.6", "0.7", "0.8", "1", "1.2"});
         t.push_back(d);
     }
     {
@@ -211,6 +232,7 @@ void sampling_rows(std::vector<ParamDesc> & t) {
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.sampling.top_k; });
         d.details = "Applies only with Temperature above 0. 40 is common.";
+        guide(d, "Rarer words can appear.", "Keeps to the likeliest words.", {"0", "10", "20", "40", "64", "100"});
         t.push_back(d);
     }
     {
@@ -224,6 +246,7 @@ void sampling_rows(std::vector<ParamDesc> & t) {
         special(d, "1", "off");
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.top_p; });
         d.details = "Applies only with Temperature above 0. 0.95 is common.";
+        guide(d, "Rarer words can appear.", "Keeps to the likeliest words.", {"0.5", "0.8", "0.9", "0.95", "1"});
         t.push_back(d);
     }
     {
@@ -244,6 +267,8 @@ void sampling_rows(std::vector<ParamDesc> & t) {
             return true;
         };
         d.details = "With Temperature above 0, the same seed gives the same answer again.";
+        guide(d, "Any fixed number repeats the same answer to the same prompt.",
+              "The random setting gives a new answer each time.", {"4294967295", "0", "1", "42"});
         t.push_back(d);
     }
     // The penalties a request may set (RequestSampling), as the defaults for one that sets none. No
@@ -259,6 +284,8 @@ void sampling_rows(std::vector<ParamDesc> & t) {
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.presence_penalty; });
         d.details = "Some model cards recommend it against repetition. It works at any Temperature, for requests that "
                     "send no penalty of their own.";
+        guide(d, "Moves to new words and topics sooner.", "Lets the model repeat itself. Below 0 favours repeats.",
+              {"0", "0.5", "1", "1.5", "2"});
         t.push_back(d);
     }
     {
@@ -271,6 +298,8 @@ void sampling_rows(std::vector<ParamDesc> & t) {
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.frequency_penalty; });
         d.details = "Like the presence penalty, but it grows with each repeat. It works at any Temperature, for "
                     "requests that send no penalty of their own.";
+        guide(d, "Fewer repeated words. Too high makes odd sentences.",
+              "Lets the model repeat itself. Below 0 favours repeats.", {"0", "0.2", "0.5", "1", "1.5"});
         t.push_back(d);
     }
     {
@@ -283,6 +312,8 @@ void sampling_rows(std::vector<ParamDesc> & t) {
         bind_float(d, [](RunConfig & c) -> float & { return c.sampling.repeat_penalty; });
         d.details = "llama.cpp's older penalty, which some model cards give instead of the presence penalty. It works "
                     "at any Temperature, for requests that send no penalty of their own.";
+        guide(d, "Fewer loops. Too high makes odd sentences.", "Closer to 1 changes less. Below 1 favours repeats.",
+              {"1", "1.05", "1.1", "1.2", "1.3"});
         t.push_back(d);
     }
     {
@@ -296,6 +327,8 @@ void sampling_rows(std::vector<ParamDesc> & t) {
         d.details = std::to_string(SamplingConfig::penalty_last_n_default) +
                     " is llama.cpp's default. A loop of whole paragraphs needs the whole context, and requests that "
                     "send no window use this one.";
+        guide(d, "Catches loops of whole paragraphs.", "Only recent repeats count.",
+              {"-1", "0", "64", "128", "256", "512"});
         t.push_back(d);
     }
 }

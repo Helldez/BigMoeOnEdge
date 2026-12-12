@@ -134,11 +134,13 @@ std::unique_ptr<HostedSession> open_real_session(const SessionConfig & cfg, std:
     return std::make_unique<RealSession>(std::move(s));
 }
 
-// The bytes the default sink writes, so the server's stderr reads as it always has, and the same
-// line on the bus for a UI. Runs under the log port's lock, on whichever engine thread logged.
+// The bytes the default sink writes, so the server's stderr reads as it always has, the same line
+// kept for GET /api/log, and on the bus for a UI. Runs under the log port's lock, on whichever engine thread logged.
 void EngineHost::log_to_bus(LogLevel level, const char * message, void * self) {
     std::fprintf(stderr, "bmoe: %s\n", message);
-    static_cast<EngineHost *>(self)->bus_.publish("log", json{{"level", level_name(level)}, {"message", message}});
+    auto * host = static_cast<EngineHost *>(self);
+    host->log_.push(std::string("bmoe: ") + message);
+    host->bus_.publish("log", json{{"level", level_name(level)}, {"message", message}});
 }
 
 EngineHost::EngineHost(EventBus & bus, SessionOpener open) : bus_(bus), open_(std::move(open)) {

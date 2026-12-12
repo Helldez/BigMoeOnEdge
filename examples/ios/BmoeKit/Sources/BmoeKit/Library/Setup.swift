@@ -37,12 +37,12 @@ public enum ETA {
 
     /// "about 12 min", "about 1 h 20 min", "less than a minute": a person's rounding.
     public static func human(_ s: Double) -> String {
-        if s < 60 { return "less than a minute" }
+        if s < 60 { return Words.t("eta.underMinute") }
         // Half up, as the web's Math.round.
         let min = Int((s / 60).rounded(.toNearestOrAwayFromZero))
-        if min < 60 { return "about \(min) min" }
+        if min < 60 { return Words.t("eta.min", ["min": min]) }
         let h = min / 60, m = min % 60
-        return m > 0 ? "about \(h) h \(m) min" : "about \(h) h"
+        return m > 0 ? Words.t("eta.hMin", ["h": h, "min": m]) : Words.t("eta.h", ["h": h])
     }
 }
 
@@ -78,18 +78,12 @@ public enum Setup {
         return 1
     }
 
-    /// The facts the app knows about this device, in one line; what it does not know is left out.
-    public static func facts(ramMiB: Int64, threads: Int, gpus: [String]) -> String {
-        var parts: [String] = []
-        if ramMiB > 0 { parts.append("\(Int((Double(ramMiB) / 1024).rounded())) GiB of memory") }
-        if threads > 0 { parts.append("\(threads) processor threads") }
-        return (parts + gpus.filter { !$0.isEmpty }).joined(separator: ", ")
+    /// The step along the top (the web's three): this machine until the person moves on from it,
+    /// unless a download already runs; then a model; then its download, which ends in the load.
+    public static func shown(modelStep: Int, machineSeen: Bool) -> Int {
+        modelStep == 1 ? (machineSeen ? 2 : 1) : 3
     }
 
     /// The questions an empty conversation offers once a model can answer: each sent as it is.
-    public static let tries = [
-        "Plan three days in Lisbon in March, cheap and walkable.",
-        "Explain compound interest with a simple example.",
-        "Write a short, friendly email declining a meeting.",
-    ]
+    public static var tries: [String] { [Words.t("conversation.try.1"), Words.t("conversation.try.2"), Words.t("conversation.try.3")] }
 }

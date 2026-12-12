@@ -14,6 +14,7 @@
 #include "event_bus.h"
 #include "json_util.h"
 #include "llama_compat.h"
+#include "log_ring.h"
 
 #include "bmoe/config.h"
 #include "bmoe/log.h"
@@ -149,6 +150,8 @@ public:
     void cancel();
 
     json info() const;
+    // The engine's last `n` log lines, as its stderr has them, oldest first (GET /api/log).
+    std::vector<std::string> recent_log(size_t n) const { return log_.tail(n); }
     bool ready() const;
     bool loaded_or_loading() const;
     // A load under way: the engine's thread is taken until it ends.
@@ -251,6 +254,7 @@ private:
     // Declared before the loader and the sessions, so it outlives everything that hands it work.
     EngineThread engine_;
     EventBus & bus_;
+    LogRing log_;
     const SessionOpener open_;
     std::function<json()> host_info_;
     std::function<double()> cpu_temp_;

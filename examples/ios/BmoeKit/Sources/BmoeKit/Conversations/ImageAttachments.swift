@@ -15,9 +15,9 @@ public enum ImageAttachments {
     /// Why a picked file of `mime` and `bytes` does not go in beside `count` already attached, or
     /// nil when it does. The wording is the web composer's.
     public static func accept(mime: String?, bytes: Int, count: Int) -> String? {
-        guard let mime, mime.lowercased().hasPrefix("image/") else { return "Only images can be attached" }
-        if bytes > maxBytes { return "An image can be at most \(maxBytes / (1024 * 1024)) MB" }
-        if count >= maxImages { return "At most \(maxImages) images go in one message" }
+        guard let mime, mime.lowercased().hasPrefix("image/") else { return Words.t("composer.image.notImage") }
+        if bytes > maxBytes { return Words.t("composer.image.tooLarge", ["mb": maxBytes / (1024 * 1024)]) }
+        if count >= maxImages { return Words.t("composer.image.max", ["n": maxImages]) }
         return nil
     }
 

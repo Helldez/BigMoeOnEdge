@@ -34,10 +34,7 @@ PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
     // here first: a plan made without it would size the cache into the projector's bytes.
     // dt:srv.load.projector
     if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);
-    // The draft model of its folder, where the person named no draft: a side the plan weighs and
-    // times (choose_spec), named in the run only where the plan arms it.
-    // dt:srv.load.drafter
-    if (!cfg.spec.enabled() && cfg.spec.drafter_file.empty()) cfg.spec.drafter_file = lib.drafter_for(cfg.model_path);
+    pair_draft(cfg, /*weigh*/ true);
     RoutingTrace kept;
     const bool have = routing.load(cfg.model_path, kept);
     // The knob verdicts kept for this model; a plan here always lets the first answer measure
@@ -208,6 +205,29 @@ EngineHost::OpenFallback App::fallback_for(const PlanOutcome & named, const Plan
     return fb;
 }
 
+void App::pair_draft(RunConfig & cfg, bool weigh) {
+    SpecConfig & s = cfg.spec;
+    const bool open = weigh && !s.enabled();
+    const auto file = [&](CompanionKind kind, const std::string & named, bool drafts) -> std::string {
+        // dt:srv.load.draft-file
+        if (!drafts && !open) return "";
+        if (!named.empty() && lib.fits(kind, cfg.model_path, named)) return named;
+        const std::string found = lib.companion_for(kind, cfg.model_path);
+        // dt:srv.load.draft-file-kept
+        return found.empty() && drafts ? named : found;
+    };
+    s.drafter_file = file(CompanionKind::Drafter, s.drafter_file, s.is_drafter());
+    s.mtp_head = file(CompanionKind::DraftHead, s.mtp_head, s.is_mtp());
+}
+
+void App::drop_moot_trial(RunConfig & cfg) {
+    // dt:srv.load.moot-trial
+    if (validate(cfg).ok) return;
+    RunConfig untimed = cfg;
+    untimed.trial = store.planning_config().trial;
+    if (validate(untimed).ok) cfg = std::move(untimed);
+}
+
 RunConfig App::effective_config(const RunConfig & requested) {
     RunConfig effective = requested;
     const std::vector<std::string> ops = store.operator_keys();
@@ -221,6 +241,8 @@ RunConfig App::effective_config(const RunConfig & requested) {
     // The projector beside the model, unless one was named: a model whose folder holds its
     // mmproj file reads images with nothing set.
     if (effective.mmproj.empty()) effective.mmproj = lib.projector_for(requested.model_path);
+    pair_draft(effective, /*weigh*/ false);
+    drop_moot_trial(effective);
     return effective;
 }
 

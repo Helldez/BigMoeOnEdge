@@ -234,9 +234,10 @@ object Chat {
     /**
      * Send [text], with [images] (data URLs) when there are any, to the open conversation, making it
      * first when this is a new chat. [onDone] hears whether the server took it, so the composer can
-     * put back what it was asked to send when it did not (the error card says why).
+     * put back what it was asked to send when it did not (the error card says why). [think] is the
+     * composer's Thinking for this message, null to leave it to the settings.
      */
-    fun send(text: String, images: List<String> = emptyList(), onDone: (Boolean) -> Unit = {}) {
+    fun send(text: String, images: List<String> = emptyList(), think: Boolean? = null, onDone: (Boolean) -> Unit = {}) {
         val prompt = text.trim()
         val s = _state.value
         if ((prompt.isEmpty() && images.isEmpty()) || s.sending || s.running || !canSend()) {
@@ -255,7 +256,7 @@ object Chat {
                     val made = open
                     _state.update { it.copy(open = made, items = emptyList(), draftSystem = "", conversations = listOf(made) + it.conversations.filter { c -> c.id != made.id }) }
                 }
-                val r = api.sendMessage(open.id, prompt, images)
+                val r = api.sendMessage(open.id, prompt, images, think)
                 r.optJSONObject("item")?.let { o -> _state.update { it.copy(items = ItemReducer.upsert(it.items, ChatItem.of(o))) } }
                 _state.update { it.copy(sending = false) }
                 onDone(true)

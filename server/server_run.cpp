@@ -345,6 +345,9 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     app.host.set_host_info(platform::host_info);
     auto thermal = std::make_shared<CpuThermal>(platform::thermal_zone_root());
     app.host.set_cpu_temperature([thermal] { return thermal->sample(); });
+    app.records = std::make_unique<MetricsRecords>(app.bus, (fs::u8path(data_dir) / "metrics").u8string(),
+                                                   (fs::u8path(data_dir) / "metrics.json").u8string(),
+                                                   [&app] { return config_values(app.store.config()); });
     app.host.set_planner_available(planner_available());
     app.host.set_serves_network(!is_loopback_host(o.host));
     {
@@ -587,6 +590,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     register_chat_routes(svr, app);
     register_model_routes(svr, app);
     register_plan_routes(svr, app);
+    register_metrics_routes(svr, app);
     register_llama_routes(svr, app);
     register_agent_routes(svr, app.agent_routes);
     mount_ui(svr, paths.ui_dir);

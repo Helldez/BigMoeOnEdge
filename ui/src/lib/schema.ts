@@ -19,17 +19,17 @@ export interface SettingsCard {
 
 /**
  * The settings form: one card per group, in the table's group order (`group_order`, else the order
- * groups first appear), rows in table order: the rows the table puts in forms, less the ones the
- * person set, which `setByYou` lists instead (each row appears once). Nothing here names a group or
- * a parameter.
+ * groups first appear), rows in table order: the rows the table puts in forms. A row keeps its place
+ * whoever set it, so it never moves from under the person changing it. Nothing here names a group
+ * or a parameter.
  */
 /** A row about how this machine runs the model: the Machine screen holds it, beside the plan. */
 export function onMachine(p: ParamSpec): boolean {
   return p.group_place === 'machine';
 }
 
-export function settingsCards(params: readonly ParamSpec[], userKeys?: ReadonlySet<string>): SettingsCard[] {
-  return groupCards(params, (p) => !onMachine(p) && inForm(p) && (p.group_read_only === true || !(userKeys?.has(p.key) ?? false)));
+export function settingsCards(params: readonly ParamSpec[]): SettingsCard[] {
+  return groupCards(params, (p) => !onMachine(p) && inForm(p));
 }
 
 /**
@@ -41,16 +41,24 @@ export function settable(p: ParamSpec): boolean {
 }
 
 /**
- * Advanced settings: every other row a client may set, the ones the form leaves to the plan (which
- * devices run the prompt and the answer, the cache, the reads, the experimental and debug knobs),
- * cut into the same group cards in the same order. Less the rows the person set, which "Set by you"
- * lists, so each row still appears once on the page.
+ * Advanced settings: every row a client may set that is not in the cards above them, cut into the
+ * same group cards in the same order. The rows about how this machine runs the model are here too,
+ * beside the Wizard that walks through them with the plan's reasons: one page holds every setting.
  */
-export function advancedCards(params: readonly ParamSpec[], userKeys?: ReadonlySet<string>): SettingsCard[] {
-  return groupCards(
-    params,
-    (p) => !onMachine(p) && !inForm(p) && settable(p) && p.group_read_only !== true && !(userKeys?.has(p.key) ?? false),
-  );
+export function advancedCards(params: readonly ParamSpec[]): SettingsCard[] {
+  return groupCards(params, (p) => (onMachine(p) || !inForm(p)) && settable(p) && p.group_read_only !== true);
+}
+
+/** The rows of `params` the person set, wherever each belongs: the "Set by you" card, and the count a
+ * closed card shows, so nothing they set is out of sight. */
+export function yoursIn(params: readonly ParamSpec[], userKeys: ReadonlySet<string>): ParamSpec[] {
+  return params.filter((p) => settable(p) && p.group_read_only !== true && userKeys.has(p.key));
+}
+
+/** The file a load opens now: the value of the read-only group's path row. The files that go with a
+ * model are its own, so the table is read again when this changes. */
+export function loadTarget(params: readonly ParamSpec[], values: Readonly<Record<string, ParamValue>>): string {
+  return params.filter((p) => p.group_read_only && p.type === 'path').map((p) => String(values[p.key] ?? '')).find(Boolean) ?? '';
 }
 
 /** One card per group of the rows `keep` takes, groups in the table's order, rows in table order. */
@@ -79,14 +87,6 @@ export function groupCards(params: readonly ParamSpec[], keep: (p: ParamSpec) =>
 }
 
 /**
- * Every row the person set, in or out of the form, in table order: what "Set by you" lists. Not a
- * read-only group's (the model, chosen on Models), which Settings cannot reset and keeps in its card.
- */
-export function setByYou(params: readonly ParamSpec[], userKeys: ReadonlySet<string>): ParamSpec[] {
-  return params.filter((p) => userKeys.has(p.key) && p.group_read_only !== true);
-}
-
-/**
  * What "reset all my values" removes: the person's own values, never a key the server was launched
  * with (the operator's choice for this run) and never a row of a read-only group, which a client
  * sets with a control of its own (the model a load chose) and the form could not set back.
@@ -99,22 +99,6 @@ export function resettableKeys(
   const launch = new Set(launchKeys);
   const readOnly = new Set(params.filter((p) => p.group_read_only).map((p) => p.key));
   return userKeys.filter((k) => !launch.has(k) && !readOnly.has(k));
-}
-
-/** Where a value came from, in the one chip a row carries. */
-export type ValueSource = 'you' | 'plan' | 'default';
-
-/** The person's value wins; else a plan that decided the row; else the server's default. */
-export function valueSource(userSet: boolean, decision: PlanDecision | undefined): ValueSource {
-  if (userSet) return 'you';
-  if (decision && (decision.group ?? 'set') === 'set') return 'plan';
-  return 'default';
-}
-
-/** True when the plan decided this row and the value in force is not the one it decided. */
-export function differsFromPlan(value: ParamValue | undefined, decision: PlanDecision | undefined): boolean {
-  if (!decision || (decision.group ?? 'set') !== 'set' || value === undefined) return false;
-  return !(sameValue(value, decision.value) || String(value) === decision.value);
 }
 
 /** Value equality across the JSON types a parameter can take ("auto" vs 4096, 8 vs "8"). */
@@ -159,71 +143,65 @@ export function helpParts(help: string): { lead: string; rest: string } {
   return { lead: text, rest: '' };
 }
 
-
-/** The option value a form uses for a row's "Automatic": no value of any row, since taking it sets
- * none (the person's value is removed and the plan decides). */
+/** The menu entries that are no value of any row: the person's value removed, and one to type. */
 export const AUTOMATIC = '\u0000automatic';
+export const CUSTOM = '\u0000custom';
 
-/** What a row with `automatic` shows selected: Automatic until the person sets a value. */
-export function automaticSelection(userSet: boolean, value: ParamValue | undefined): string {
-  return userSet && value !== undefined ? String(value) : AUTOMATIC;
-}
-
-/** The values one choice stands for: itself, or each backend of a card two drive. */
-export function choiceValues(c: ParamChoice): string[] {
-  return c.backends?.length ? c.backends.map((b) => b.value) : [c.value];
-}
-
-/** The choice a value is one of (a card by any of its backends), or undefined. */
+/** The listed choice a value is, or undefined. */
 export function choiceOf(spec: ParamSpec, value: ParamValue | undefined): ParamChoice | undefined {
   if (value === undefined || value === null) return undefined;
-  const v = String(value);
-  return spec.choices?.find((c) => c.value === v || choiceValues(c).includes(v));
+  return spec.choices?.find((c) => c.value === String(value) || sameValue(value, c.value));
 }
 
-/** The values a `multiple` row's value holds, each one of its choices': its names split at ',', every
- * choice for `all`, none for its `empty_value` or anything that names no choice ("auto"). */
-export function multiSelected(spec: ParamSpec, value: ParamValue | undefined): string[] {
-  if (value === undefined || value === null) return [];
-  const text = String(value);
-  if (text === 'all') return (spec.choices ?? []).map((c) => c.value);
-  return text.split(',').filter((v) => choiceOf(spec, v) !== undefined);
+/** The values a `multiple` row's value holds: its names split at ',', every card once for `all`, none
+ * for its `empty_value` or anything that names no choice ("auto"). */
+export function tickedIn(spec: ParamSpec, value: ParamValue | undefined): string[] {
+  const choices = spec.choices ?? [];
+  if (value === 'all') return choices.filter((c, i) => !c.card || choices.findIndex((o) => o.card === c.card) === i).map((c) => c.value);
+  const names = String(value ?? '').split(',');
+  return choices.filter((c) => names.includes(c.value)).map((c) => c.value);
 }
 
-/** What a `multiple` row stores for the ticked values: one per choice, in the row's order, joined by
- * ',', or its `empty_value` with none. */
-export function multiValue(spec: ParamSpec, ticked: string[]): string {
-  const chosen: string[] = [];
-  for (const c of spec.choices ?? []) {
-    const v = choiceValues(c).find((x) => ticked.includes(x)) ?? (ticked.includes(c.value) ? c.value : undefined);
-    if (v !== undefined) chosen.push(v);
-  }
-  return chosen.length ? chosen.join(',') : (spec.empty_value ?? '');
+/** What a `multiple` row stores once `choice` is ticked or cleared: the values in the row's order, one
+ * per card, or its `empty_value` with none. */
+export function withTick(spec: ParamSpec, ticked: readonly string[], choice: ParamChoice, on: boolean): string {
+  const kept = (spec.choices ?? []).filter((c) =>
+    c.value === choice.value ? on : ticked.includes(c.value) && !(on && c.card && c.card === choice.card),
+  );
+  return kept.map((c) => c.value).join(',') || (spec.empty_value ?? '');
 }
 
-/** The ticked values with one choice moved to another of its values (a card to another backend). */
-export function withBackend(spec: ParamSpec, ticked: string[], choice: ParamChoice, to: string): string[] {
-  const mine = choiceValues(choice);
-  return [...ticked.filter((v) => !mine.includes(v) && v !== choice.value), to];
+/** The words of the choice a value is, of each of them on a `multiple` row, or ''. */
+function choiceText(spec: ParamSpec, value: ParamValue | undefined): string {
+  if (!spec.multiple) return choiceOf(spec, value)?.label ?? '';
+  if (value === spec.empty_value) return spec.empty_label ?? '';
+  return tickedIn(spec, value).map((v) => choiceOf(spec, v)?.label ?? v).join(' + ');
 }
 
-/** What Automatic currently comes to: who the plan says computes it (`now_text`), else the row's own
- * choice labels for the value in force or the plan's, else the plan's words; '' when nothing says. */
-export function automaticNow(
-  spec: ParamSpec,
-  value: ParamValue | undefined,
-  decision: PlanDecision | undefined,
-): string {
-  if (decision?.now_text) return decision.now_text;
-  const label = (v: ParamValue | undefined): string | undefined => {
-    if (v === undefined || v === '') return undefined;
-    if (spec.multiple) {
-      if (spec.empty_value !== undefined && String(v) === spec.empty_value) return spec.empty_label || undefined;
-      const names = multiSelected(spec, v);
-      if (!names.length) return undefined;
-      return names.map((n) => choiceOf(spec, n)?.label ?? n).join(', ');
-    }
-    return choiceOf(spec, v)?.label;
-  };
-  return label(value) ?? label(decision?.value) ?? decision?.value_text ?? '';
+/** A path's last part, whichever system wrote it. */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+/** A value as a person reads it: its choice's words, its name ("off"), a file by its name, else itself
+ * with its unit. */
+export function valueText(spec: ParamSpec, value: ParamValue | undefined): string {
+  if (value === undefined || value === null) return '';
+  const named = choiceText(spec, value) || specialLabel(spec, value);
+  if (named) return named;
+  const text = spec.file ? fileName(String(value)) : String(value);
+  return text && spec.unit && typeof value === 'number' ? `${text} ${spec.unit}` : text;
+}
+
+/** What Automatic currently comes to: who the plan says computes it (`now_text`), else the words for
+ * the value in force, else the plan's; '' when nothing says. */
+export function automaticNow(spec: ParamSpec, value: ParamValue | undefined, decision: PlanDecision | undefined): string {
+  const planned = decision && (decision.group ?? 'set') === 'set' ? decision : undefined;
+  const text = decision?.now_text || choiceText(spec, value) || planned?.value_text || valueText(spec, value);
+  return text === 'auto' ? '' : text; // "Automatic (now: auto)" says nothing
+}
+
+/** Whether a row is set from a menu: it lists choices, or a file to pick. A row without them is typed. */
+export function hasMenu(spec: ParamSpec): boolean {
+  return !!spec.file || !!spec.choices?.length;
 }

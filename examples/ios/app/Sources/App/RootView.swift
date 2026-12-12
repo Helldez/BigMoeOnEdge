@@ -6,15 +6,25 @@ import SwiftUI
 @MainActor
 final class Navigator: ObservableObject {
     enum Screen: String, CaseIterable, Identifiable {
-        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Machine").
-        case chat = "Chat", plan = "Machine", models = "Models", settings = "Settings"
+        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Wizard (the plan)").
+        case chat, plan, models, settings
         var id: String { rawValue }
+
+        /// The bar's word for it, the web sidebar's.
+        var title: String {
+            switch self {
+            case .chat: return Words.t("nav.chat")
+            case .plan: return Words.t("nav.plan")
+            case .models: return Words.t("nav.models")
+            case .settings: return Words.t("nav.settings")
+            }
+        }
 
         var icon: String {
             switch self {
             case .chat: return "bubble.left.and.bubble.right"
             case .models: return "shippingbox"
-            case .plan: return "speedometer" // the gauge the web sidebar shows for Machine
+            case .plan: return "speedometer" // the gauge the web sidebar shows for the Wizard
             case .settings: return "slider.horizontal.3"
             }
         }
@@ -80,7 +90,7 @@ struct RootView: View {
                     .tint(Palette.accent)
                     .toolbar {
                         ToolbarItem(placement: .principal) {
-                            Text(s == .models && nav.setupShowing ? "Get started" : s.rawValue)
+                            Text(s == .models && nav.setupShowing ? Words.t("nav.setup") : s.title)
                                 .font(.display(19)).foregroundStyle(Palette.onShell)
                         }
                     }
@@ -88,7 +98,7 @@ struct RootView: View {
                     .shellBar()
                 }
                 .tint(Palette.onShell)
-                .tabItem { Label(s.rawValue, systemImage: s.icon) }
+                .tabItem { Label(s.title, systemImage: s.icon) }
                 .tag(s)
             }
         }
@@ -99,6 +109,12 @@ struct RootView: View {
         .preferredColorScheme(ThemeChoices.colorScheme(preferences.theme))
         .onAppear { applyTheme() }
         .onChange(of: preferences.theme) { _ in applyTheme() }
+        // A measurement or a load that starts, from any screen or client, opens the Wizard, where
+        // its progress and the plan it runs on are shown (as on every UI). The first run keeps its own
+        // steps.
+        .onChange(of: engine.starts) { _ in
+            if !nav.setupShowing { nav.screen = .plan }
+        }
         // A first visit with nothing on the device opens on Models: there is nothing to chat with.
         .onChange(of: engine.modelsListed) { listed in
             guard listed, !nav.startChosen else { return }
@@ -227,7 +243,7 @@ struct StatusLine: View {
     private func words(_ said: (text: String, mood: StatusWords.Mood)) -> String {
         if measuringOnly { return StatusWords.measuringPlan }
         if let stoppedWords { return stoppedWords }
-        return engineFine ? "Writing an answer" : said.text
+        return engineFine ? Words.t("status.generating") : said.text
     }
 
     /// The engine writes an answer this screen does not show.
@@ -269,13 +285,13 @@ struct StatusLine: View {
                 HStack(alignment: .center, spacing: Grid.s) {
                     Text(ctx.warning).font(.ui(12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button("Raise \(ctx.label)") { nav.openSetting(ctx.key) }
+                    Button(Words.t("context.raise", ["label": ctx.label])) { nav.openSetting(ctx.key) }
                         .font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
                     Button { ctxDismissed = ctx.dismissKey } label: {
                         Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
                     }
                     .foregroundStyle(Palette.muted).buttonStyle(.borderless)
-                    .accessibilityLabel("Dismiss the context warning")
+                    .accessibilityLabel(Words.t("context.dismiss"))
                 }
             }
         }
@@ -307,16 +323,16 @@ struct StatusLine: View {
     @ViewBuilder
     private var action: some View {
         if !engine.serverUp {
-            Button("Start") { engine.start() }.buttonStyle(.appSecondary)
+            Button(Words.t("engine.start")) { engine.start() }.buttonStyle(.appSecondary)
         } else if engine.stoppable {
-            Button(engine.stopping ? StatusWords.stopping : StatusWords.stop) { Task { await engine.stopLoad() } }
+            Button(engine.stopping ? Words.t("status.stopping") : Words.t("status.stop")) { Task { await engine.stopLoad() } }
                 .buttonStyle(.appSecondary).disabled(engine.stopping)
         } else if stoppedWords != nil {
-            Button("OK") { engine.dismissStopped() }.buttonStyle(.appSecondary)
+            Button(Words.t("action.dismiss")) { engine.dismissStopped() }.buttonStyle(.appSecondary)
         } else if unseen {
-            Button("Stop") { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
+            Button(Words.t("status.stop")) { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
         } else if let s = engine.info?.state, s == .empty || s == .error, nav.screen != .models {
-            Button("Models") { nav.open(.models) }.buttonStyle(.appSecondary)
+            Button(Words.t("nav.models")) { nav.open(.models) }.buttonStyle(.appSecondary)
         }
     }
 

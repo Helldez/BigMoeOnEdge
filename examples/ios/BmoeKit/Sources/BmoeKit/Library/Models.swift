@@ -193,22 +193,32 @@ public struct ModelsList: Equatable, Sendable {
     }
 }
 
-/// How the app writes a size: decimal units, the ones the model repositories quote. Quoting a model
-/// as 17.0 GB and then refusing it for "15 GiB" reads as a bug though both are true. Below a gigabyte
-/// the unit steps down, so a small file (a draft head, a test model) never reads as 0.0 GB.
+/// How every screen writes a size: binary units, the web UI's `formatBytes` (ui/src/lib/format.ts)
+/// to the character, so one file reads the same on the three UIs and beside the memory figures,
+/// which are binary too. One decimal below 100 of a unit, none from 100 up, none for bytes; the
+/// shared cases are ui/src/lib/parity.json.
 public enum ByteText {
-    public static func gb(_ bytes: Int64) -> String {
-        let b = Double(max(0, bytes))
-        if b >= 1e9 { return String(format: "%.1f GB", b / 1e9) }
-        if b >= 1e6 { return String(format: "%.0f MB", b / 1e6) }
-        return String(format: "%.0f KB", b / 1e3)
+    static let units = ["B", "KiB", "MiB", "GiB", "TiB"]
+
+    public static func format(_ bytes: Int64) -> String { format(Double(bytes)) }
+
+    public static func format(_ bytes: Double) -> String {
+        guard bytes.isFinite, bytes >= 0 else { return "?" }
+        var v = bytes
+        var u = 0
+        while v >= 1024, u < units.count - 1 {
+            v /= 1024
+            u += 1
+        }
+        // The web's toFixed: a half rounds up (1.25 KiB to "1.3"), where printf would round it to even.
+        return "\(TurnFigures.fixed(v, u == 0 || v >= 100 ? 0 : 1)) \(units[u])"
     }
-    /// A catalog row's action when part of it is already on the device, worded as the web UI and
-    /// the Android app word it, so the same stopped download reads the same everywhere.
+
+    /// A catalog row's action when part of it is already on the device: what is there and the
+    /// whole, in the units the progress beside it uses (the web's `resumeLabel`).
     public static func resume(received: Int64, total: Int64) -> String {
-        String(format: "Resume (%.1f of %@)", Double(received) / 1e9, gb(total))
+        Words.t("models.resume", ["got": format(received), "total": format(total)])
     }
-    public static func mib(_ mib: Double) -> String {
-        mib >= 1024 ? String(format: "%.1f GiB", mib / 1024) : String(format: "%.0f MiB", mib)
-    }
+
+    public static func mib(_ mib: Double) -> String { format(mib * 1024 * 1024) }
 }

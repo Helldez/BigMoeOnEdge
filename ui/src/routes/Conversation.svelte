@@ -56,8 +56,9 @@
   });
   let title = $derived(agent.current?.title || (agent.currentId ? t('conversation.untitled') : t('conversation.new')));
 
-  // Keep the newest words in view while they stream, unless the person scrolled up to read.
-  let pinned = true;
+  // Keep the newest words in view while they stream, unless the person scrolled up to read: then
+  // the view stays where they are and Jump to latest pins it again (the same on every UI).
+  let pinned = $state(true);
   function onScroll() {
     if (!log) return;
     pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 96;
@@ -72,6 +73,10 @@
     void agent.currentId;
     pinned = true;
   });
+  function jumpToLatest() {
+    pinned = true;
+    log?.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+  }
 </script>
 
 <SystemPrompt bind:open={showSystem} />
@@ -168,6 +173,9 @@
 
   <div class="foot">
     <div class="column">
+      {#if !pinned && agent.items.length > 0}
+        <button type="button" class="jump small" onclick={jumpToLatest}>↓ {t('conversation.jump')}</button>
+      {/if}
       {#if agent.actionError}
         <div class="banner error" role="alert">
           <span class="grow">{actionText}</span>
@@ -246,6 +254,11 @@
   }
   .foot .banner {
     margin: 0;
+  }
+  .jump {
+    align-self: center;
+    border-radius: var(--pill);
+    box-shadow: var(--shadow-sm, none);
   }
   .grow {
     flex: 1;

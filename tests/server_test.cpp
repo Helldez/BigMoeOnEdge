@@ -1996,9 +1996,10 @@ static void model_files_tests() {
         head.n_block = 1;
         head.n_nextn = 1;
         const CompanionFile real{"/m/qwen-dflash.gguf", drafter("Qwendflash")};
-        check(drafter_for(target, {real}) == real.path,
+        check(companion_for(CompanionKind::Drafter, target, {real}) == real.path,
               "drafter pairing: a name unlike the model's ('Qwendflash') pairs on the facts");
-        check(drafter_for(target, {{"/m/head.gguf", head}, {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}, real}) ==
+        check(companion_for(CompanionKind::Drafter, target,
+                            {{"/m/head.gguf", head}, {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}, real}) ==
                   real.path,
               "drafter pairing: a head file or a projector beside it is no draft model");
         GgufHeaderFacts other_vocab = drafter("Qwen3.6-35B-A3B-DFlash");
@@ -2009,22 +2010,39 @@ static void model_files_tests() {
         other_width.n_embd = 4096;
         GgufHeaderFacts too_deep = drafter("Qwen3.6-35B-A3B-DFlash");
         too_deep.target_layer_max = target.n_block;
-        check(drafter_for(target, {{"/m/a.gguf", other_vocab}}).empty(),
+        check(companion_for(CompanionKind::Drafter, target, {{"/m/a.gguf", other_vocab}}).empty(),
               "drafter pairing: another vocabulary, the name matching, is no pairing");
-        check(drafter_for(target, {{"/m/a.gguf", other_count}}).empty(),
+        check(companion_for(CompanionKind::Drafter, target, {{"/m/a.gguf", other_count}}).empty(),
               "drafter pairing: another token count is none");
-        check(drafter_for(target, {{"/m/a.gguf", other_width}}).empty(),
+        check(companion_for(CompanionKind::Drafter, target, {{"/m/a.gguf", other_width}}).empty(),
               "drafter pairing: another hidden width is none");
-        check(drafter_for(target, {{"/m/a.gguf", too_deep}}).empty(),
+        check(companion_for(CompanionKind::Drafter, target, {{"/m/a.gguf", too_deep}}).empty(),
               "drafter pairing: a layer read past the model's blocks is none");
-        check(drafter_for(target, {{"/m/a.gguf", other_width}, real}) == real.path,
+        check(companion_for(CompanionKind::Drafter, target, {{"/m/a.gguf", other_width}, real}) == real.path,
               "drafter pairing: the one file that fits among others that do not");
-        check(drafter_for(target, {real, {"/m/b.gguf", drafter("DSpark")}}).empty(),
+        check(companion_for(CompanionKind::Drafter, target, {real, {"/m/b.gguf", drafter("DSpark")}}).empty(),
               "drafter pairing: two draft models that fit is the person's choice");
         GgufHeaderFacts no_vocab = target;
         no_vocab.n_vocab = 0;
-        check(drafter_for(no_vocab, {real}).empty(),
+        check(companion_for(CompanionKind::Drafter, no_vocab, {real}).empty(),
               "drafter pairing: a model without a vocabulary to check pairs none");
+        // A prediction head in a file of its own: the same vocabulary and width, the same architecture.
+        const CompanionFile head_file{"/m/head.gguf", head};
+        check(companion_for(CompanionKind::DraftHead, target, {head_file, real}) == head_file.path,
+              "head pairing: the file that is nothing but this model's prediction blocks");
+        GgufHeaderFacts whole = target;
+        whole.n_nextn = 1;
+        check(companion_for(CompanionKind::DraftHead, whole, {head_file}).empty() &&
+                  companion_fits(CompanionKind::DraftHead, whole, head),
+              "head pairing: a model with its own head takes no file unasked, and may be given one");
+        GgufHeaderFacts other_arch = head;
+        other_arch.arch = "otherarch";
+        GgufHeaderFacts other_head = head;
+        other_head.vocab_hash = 0xbadull;
+        check(companion_for(CompanionKind::DraftHead, target,
+                            {{"/m/a.gguf", other_arch}, {"/m/b.gguf", other_head}, real})
+                  .empty(),
+              "head pairing: another architecture, another vocabulary or a draft model is none");
         check(projector_for(model, {{"/m/draft.gguf", other}}).empty(), "pairing: a folder without a projector");
         check(name_key("Qwen3.6-35B-A3B") == "qwen3635ba3b" && name_key("Qwen3.6 35B A3B") == "qwen3635ba3b",
               "pairing: the name key keeps letters and digits only");

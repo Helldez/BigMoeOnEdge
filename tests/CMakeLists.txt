@@ -159,6 +159,12 @@ if(TARGET bmoe_server_core)
     add_executable(bmoe_feed_test feed_test.cpp)
     target_link_libraries(bmoe_feed_test PRIVATE bmoe_server_core bmoe_monocypher)
     add_test(NAME feed_and_packs COMMAND bmoe_feed_test)
+
+    # What the server keeps for a person to read: the per-token metrics records written from its
+    # own events, and the engine log's last lines. No HTTP, no session, no model.
+    add_executable(bmoe_metrics_records_test metrics_records_test.cpp)
+    target_link_libraries(bmoe_metrics_records_test PRIVATE bmoe_server_core)
+    add_test(NAME metrics_records COMMAND bmoe_metrics_records_test)
 endif()
 
 # The desktop app's rules (desktop/app_core.h): preferences, server arguments, which pages the

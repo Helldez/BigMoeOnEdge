@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { commandLine, formatBytes, progress, quoteArg, resumeLabel } from './format';
+import { commandLine, formatBytes, largestRemainder, progress, quoteArg, resumeLabel } from './format';
+import parity from './parity.json';
 import { parseHash } from './route';
 import { planDecisions } from './plan';
 
@@ -8,6 +9,15 @@ describe('format', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1536)).toBe('1.5 KiB');
     expect(formatBytes(18556686912)).toBe('17.3 GiB');
+  });
+
+  // The cases every UI's tests read, so the three write a size and split a time the same way.
+  it('writes sizes as the other UIs do', () => {
+    for (const [bytes, text] of parity.bytes as [number, string][]) expect(formatBytes(bytes), String(bytes)).toBe(text);
+  });
+
+  it('splits a whole into percentages that add up to 100, as the other UIs do', () => {
+    for (const c of parity.split) expect(largestRemainder(c.parts), JSON.stringify(c.parts)).toEqual(c.pct);
   });
 
   it('quotes only arguments that need it', () => {
