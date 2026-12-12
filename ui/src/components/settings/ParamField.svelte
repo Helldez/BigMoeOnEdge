@@ -126,8 +126,10 @@
       {#if readOnly}
         <span class="label">{spec.label}</span>
       {:else}
-        <label class="label" for={id}>{spec.label}</label>
-        <ParamHelp {spec} {flag} why={userSet ? '' : (decision?.brief ?? '')} />
+        <span class="name">
+          <label class="label" for={id}>{spec.label}</label>
+          <ParamHelp {spec} {flag} why={userSet ? '' : (decision?.brief ?? '')} />
+        </span>
         {#if userSet && !place}<span class="badge source you">{t('param.source.you')}</span>{/if}
       {/if}
       {#if showLevel && (spec.level === 'experimental' || spec.level === 'debug')}
@@ -136,10 +138,6 @@
       {#if spec.lossy}<span class="badge warn" title={t('param.lossy.title')}>{t('param.lossy')}</span>{/if}
       {#if needsReload}<span class="badge warn" title={t('param.reload.title')}>{t('param.reload')}</span>{/if}
     </div>
-    {#if userSet && flag && !readOnly}<code class="flag">{flag}</code>{/if}
-    {#if chosen?.verdict?.why}<p class="lead warn-text">{chosen.verdict.why}</p>{/if}
-    {#if typing && spec.file}<p class="lead muted">{t('param.file.typed')}</p>{/if}
-    {#if localError || rejected}<p class="err" role="alert">{localError || rejected}</p>{/if}
   </div>
 
   <div class="control">
@@ -198,16 +196,21 @@
     {/if}
   </div>
 
-  {#if unmet}<p class="lead warn-text unmet" role="status">{unmet}</p>{/if}
+  {#if userSet && flag && !readOnly}<div class="note"><code class="flag">{flag}</code></div>{/if}
+  {#if chosen?.verdict?.why}<p class="lead warn-text">{chosen.verdict.why}</p>{/if}
+  {#if unmet}<p class="lead warn-text" role="status">{unmet}</p>{/if}
+  {#if typing && spec.file}<p class="lead muted">{t('param.file.typed')}</p>{/if}
+  {#if localError || rejected}<p class="err" role="alert">{localError || rejected}</p>{/if}
 </div>
 
 <style>
-  /* A setting is one line: its name on the left, its control at the end. */
+  /* A setting is one line: its name on the left, its control at the end. Where the two do not fit, the
+     control goes under the name; every other word has the whole width, never a column beside a control. */
   .field {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    gap: var(--s2) var(--s5);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s1) var(--s5);
     padding: var(--s4) 0;
     border-bottom: var(--edge) solid var(--line);
   }
@@ -215,6 +218,22 @@
     border-bottom: none;
   }
   .what {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .field.inline .what {
+    flex-basis: 0;
+  }
+  .field > :is(.lead, .err, .note) {
+    flex: 0 0 100%;
+    max-width: none;
+    margin: 0;
+  }
+  .name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
     min-width: 0;
   }
   .head {
@@ -235,9 +254,6 @@
     margin: 2px 0 0;
     font-size: var(--fs-sm);
   }
-  .unmet {
-    grid-column: 1 / -1;
-  }
   .warn-text {
     color: var(--warn);
   }
@@ -248,9 +264,6 @@
   }
   /* What the value adds to the command line. */
   .flag {
-    display: block;
-    width: fit-content;
-    margin-top: 2px;
     font-size: var(--fs-sm);
     color: var(--muted);
     overflow-wrap: anywhere;
@@ -317,7 +330,7 @@
   }
   /* A control that needs the width sits under the words, from the left. */
   .field.block .control {
-    grid-column: 1 / -1;
+    flex-basis: 100%;
     justify-content: flex-start;
     max-width: none;
   }
@@ -329,7 +342,7 @@
      end of the row. */
   @media (max-width: 640px) {
     .field:not(.inline) .control {
-      grid-column: 1 / -1;
+      flex-basis: 100%;
       justify-content: flex-start;
       max-width: none;
     }

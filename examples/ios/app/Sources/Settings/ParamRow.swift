@@ -39,10 +39,7 @@ struct ParamRow: View {
                 Text(spec.label).font(.ui(17)).foregroundStyle(Palette.text)
                 if !readOnly { ParamHelp(spec: spec, flag: flag, why: userSet ? "" : decision?.brief ?? "") }
                 Spacer(minLength: Grid.s)
-                if !readOnly {
-                    if userSet { Badge(text: Words.t("param.source.you"), color: Palette.accent) }
-                    if spec.kind == .bool { toggle }
-                }
+                if !readOnly, spec.kind == .bool { toggle }
             }
             if readOnly { Text(readOnlyText).font(.ui(15)).foregroundStyle(Palette.text).lineLimit(2) }
             if !readOnly, spec.kind != .bool { control }
@@ -177,18 +174,37 @@ struct ParamRow: View {
         }
     }
 
-    /// The row's marks, and the way back.
+    /// The row's marks, and the way back: on one line, or on two where they do not fit, never squeezed.
+    /// "Set by you" is among them so a long name keeps its line.
     private var marks: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Grid.s) {
+                badges
+                Spacer(minLength: 0)
+                wayBack
+            }
+            VStack(alignment: .leading, spacing: Grid.s) {
+                badges
+                wayBack
+            }
+        }
+    }
+
+    private var badges: some View {
         HStack(spacing: Grid.s) {
+            if userSet, !readOnly { Badge(text: Words.t("param.source.you"), color: Palette.accent) }
             if showLevel, spec.level == .experimental { Badge(text: Words.t("param.level.experimental"), color: Palette.warn) }
             if showLevel, spec.level == .debug { Badge(text: Words.t("param.level.debug"), color: Palette.warn) }
             if spec.lossy { Badge(text: Words.t("param.lossy"), color: Palette.warn) }
             if needsReload { Badge(text: Words.t("param.reload"), color: Palette.warn) }
-            Spacer(minLength: 0)
-            if userSet, !readOnly, !spec.multiple { // ticks have Automatic among them
-                Button(Words.t("param.backTo", ["label": automatic.lowercased()])) { reset() }
-                    .font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
-            }
+        }
+    }
+
+    @ViewBuilder
+    private var wayBack: some View {
+        if userSet, !readOnly, !spec.multiple { // ticks have Automatic among them
+            Button(Words.t("param.backTo", ["label": automatic.lowercased()])) { reset() }
+                .font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless).lineLimit(1)
         }
     }
 

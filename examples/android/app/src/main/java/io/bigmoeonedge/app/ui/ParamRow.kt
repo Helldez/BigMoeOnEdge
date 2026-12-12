@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
  * menu saves at once, a typed value as
  * [TypedField] says. A row a link is [landing] on scrolls into view and is outlined.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ParamRow(
     spec: ParamSpec,
@@ -76,7 +76,6 @@ internal fun ParamRow(
                 Text(spec.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
                 if (!readOnly) ParamHelp(spec, flag, if (mine) "" else decision?.brief.orEmpty())
             }
-            if (!readOnly && mine) Chip(Words.t("param.source.you"), MaterialTheme.colorScheme.primary)
             if (!readOnly && spec.type == "bool") Spacer(Modifier.width(8.dp))
             if (!readOnly && spec.type == "bool") Switch(checked = value == true, onCheckedChange = { onSet(it) })
         }
@@ -87,7 +86,10 @@ internal fun ParamRow(
         if (!spec.multiple) choiceOf(spec, value)?.let { spec.choiceVerdicts[it.first] }?.second?.takeIf { it.isNotEmpty() }?.let {
             Text(it, fontSize = 13.sp, color = warnColor())
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // What does not fit goes to the next line whole, never squeezed into a narrow column.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            // With the other chips, not beside the name: a long name keeps its line.
+            if (!readOnly && mine) Chip(Words.t("param.source.you"), MaterialTheme.colorScheme.primary)
             if (showLevel && spec.level == "experimental") Chip(Words.t("param.level.experimental"), warnColor())
             if (showLevel && spec.level == "debug") Chip(Words.t("param.level.debug"), warnColor())
             if (spec.lossy) Chip(Words.t("param.lossy"), warnColor())

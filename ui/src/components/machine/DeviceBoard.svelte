@@ -237,6 +237,7 @@
 
 <style>
   .wrap {
+    --pic: 6.5rem;
     container-type: inline-size;
   }
   .stage {
@@ -312,7 +313,7 @@
     line-height: 1.3;
   }
   .flow-note {
-    margin: var(--s3) 0 0 calc(6.5rem + var(--s4));
+    margin: var(--s3) 0 0 calc(var(--pic) + var(--s4));
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--text);
@@ -381,8 +382,9 @@
     margin-right: 0.35rem;
   }
 
-  /* A narrow stage stacks the parts: picture left, words right, the flows down the pictures' edge. */
-  @container (max-width: 46rem) {
+  /* Side by side only where four columns leave each part's words a line worth reading; below it the
+     parts stack: picture left, words right, the flows down the pictures' edge. */
+  @container (max-width: 64rem) {
     .stage,
     .stage.hosted {
       grid-template-columns: minmax(0, 1fr);
@@ -394,13 +396,13 @@
     }
     .part :global(.node) {
       display: grid;
-      grid-template-columns: 6.5rem minmax(0, 1fr);
+      grid-template-columns: var(--pic) minmax(0, 1fr);
       align-items: start;
       gap: var(--s4);
     }
     .result-part {
       display: grid;
-      grid-template-columns: 6.5rem minmax(0, 1fr);
+      grid-template-columns: var(--pic) minmax(0, 1fr);
       gap: var(--s4);
       align-items: start;
     }
@@ -410,6 +412,18 @@
     }
     .said {
       max-width: none;
+    }
+  }
+  /* A phone: the words take the width the picture and the frame can give up. */
+  @container (max-width: 30rem) {
+    .stage,
+    .stage.hosted {
+      --pic: 4rem;
+      padding: var(--s5) var(--s3) var(--s4) var(--s5);
+    }
+    .part :global(.node),
+    .result-part {
+      gap: var(--s3);
     }
   }
 </style>

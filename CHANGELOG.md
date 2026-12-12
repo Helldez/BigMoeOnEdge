@@ -58,7 +58,8 @@ Semantic Versioning.
 - **Settings are a name, a "?" and a control** (#880), the same on the web, desktop, Android and iOS.
   The "?" opens what the setting does, what a higher and a lower value do (On and Off for a switch), why
   the plan chose the value in force, and the setting on the command line; no help is written on the
-  page. A row you set shows what it adds to the command line (`GET /api/config` `flags`). Every number and device is a menu: Automatic with what it comes to now, values that
+  page. Nothing on a row, or on the Wizard's map and steps, is squeezed into a narrow column: what does not fit goes
+  below, at full width. A row you set shows what it adds to the command line (`GET /api/config` `flags`). Every number and device is a menu: Automatic with what it comes to now, values that
   fit this machine, and Custom to type one. Writing the answer and Device backends stay lists to tick
   where the machine has several devices, since they can work together. The Wizard's steps draw the
   same rows, the plan's reason behind each "?", in the order `--auto` settles them: where it runs, memory, prefill, expert cache, expert streaming, prefetch,
