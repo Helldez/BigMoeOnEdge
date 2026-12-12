@@ -836,7 +836,6 @@ struct PlanDecisions: View {
     /// Settings, landed on the row of a knob.
     var openSetting: (String) -> Void
     /// A choice is changed where it is read, with the row Settings draws for it.
-    var editable = false
 
     var body: some View {
         let g = PlanDecision.grouped(decisions)
@@ -858,7 +857,7 @@ struct PlanDecisions: View {
     // Keyed by position: a knob can carry several decisions (a note topic can recur).
     private func rows(_ list: [PlanDecision]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(list.indices, id: \.self) { DecisionRow(decision: list[$0], openSetting: openSetting, editable: editable) }
+            ForEach(list.indices, id: \.self) { DecisionRow(decision: list[$0], openSetting: openSetting) }
         }
     }
 }
@@ -866,8 +865,7 @@ struct PlanDecisions: View {
 /// How this machine runs the model, as a walk through its parts (docs/screens.md, "Choices"): one
 /// step per group the server places on the machine (`group_place`), each with the picture of the
 /// part it is about (`group_part`), in a row of numbered steps that scrolls sideways. The open step
-/// lists the plan's decisions in it first, each changed where it is read as before, then the group's
-/// other settings, the deeper ones folded, with Back and Next naming the steps on either side. The
+/// lists the group's settings in the table's order, the deeper ones folded, with Back and Next naming the steps on either side. The
 /// plan's notes close the walk. Every word is the server's or the dictionary's. The web UI's
 /// `DecisionWizard.svelte`.
 private struct MachineWalkView: View {
@@ -875,7 +873,7 @@ private struct MachineWalkView: View {
     @EnvironmentObject private var nav: Navigator
     let plan: PlanResult
     @State private var at = 0
-    /// The key a link landed on: its decision opens and its field takes the focus.
+    /// The key a link landed on: its row is outlined.
     @State private var landed: String?
     @State private var failure: String?
 
@@ -888,7 +886,7 @@ private struct MachineWalkView: View {
     var body: some View {
         let all = steps
         let notes = plan.decisions.filter { $0.group == "notes" }
-        let others = MachineWalk.outside(plan.decisions, params: engine.params, steps: all)
+        let others = MachineWalk.outside(plan.decisions, params: engine.params)
         VStack(alignment: .leading, spacing: Grid.m) {
             if all.isEmpty && others.isEmpty {
                 Text(Words.t("plan.decisions.none")).font(.ui(15)).foregroundStyle(Palette.muted)
@@ -899,11 +897,8 @@ private struct MachineWalkView: View {
             }
             if !others.isEmpty {
                 heading(Words.t("machine.others"))
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(others, id: \.knob) { d in
-                        DecisionRow(decision: d, openSetting: nav.openSetting, editable: true, startOpen: d.knob == landed)
-                    }
-                }
+                rows(others, showLevel: false)
+                if all.isEmpty, let failure { Text(failure).font(.ui(12)).foregroundStyle(Palette.err) }
             }
             if !notes.isEmpty {
                 Fold(title: Words.t("machine.notes", ["n": notes.count]), hint: Words.t("plan.group.notes.hint")) {
@@ -925,7 +920,7 @@ private struct MachineWalkView: View {
         let all = steps
         if let i = MachineWalk.stepOf(all, key: key) {
             at = i
-        } else if !MachineWalk.outside(plan.decisions, params: engine.params, steps: all).contains(where: { $0.knob == key }) {
+        } else if !MachineWalk.outside(plan.decisions, params: engine.params).contains(where: { $0.key == key }) {
             return
         }
         landed = key
@@ -1006,18 +1001,7 @@ private struct MachineWalkView: View {
                     }
                 }
             }
-            if !s.decisions.isEmpty {
-                heading(Words.t("machine.step.decided"))
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(s.decisions, id: \.knob) { d in
-                        DecisionRow(decision: d, openSetting: nav.openSetting, editable: true, startOpen: d.knob == landed)
-                    }
-                }
-            }
-            if !s.rows.isEmpty {
-                heading(Words.t("machine.step.settings"))
-                rows(s.rows, showLevel: false)
-            }
+            rows(s.rows, showLevel: false)
             if !s.more.isEmpty {
                 Fold(title: Words.t("machine.step.more", ["n": s.more.count]), open: s.more.contains { $0.key == landed }, boxed: false) {
                     rows(s.more, showLevel: true)
@@ -1042,15 +1026,15 @@ private struct MachineWalkView: View {
         Text(text).font(.ui(13, weight: .semibold)).foregroundStyle(Palette.muted).padding(.top, Grid.s)
     }
 
-    /// The step's rows with the field Settings draws for each.
+    /// The rows as Settings draws them, each with the plan's reason for its value.
     private func rows(_ specs: [ParamSpec], showLevel: Bool) -> some View {
-        let decisions = Dictionary((engine.config?.plan ?? []).map { ($0.knob, $0) }, uniquingKeysWith: { _, last in last })
+        let decisions = Dictionary(((engine.config?.plan ?? []) + plan.decisions).map { ($0.knob, $0) }, uniquingKeysWith: { _, last in last })
         let reload = Set(engine.config?.reloadKeys ?? [])
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(specs.enumerated()), id: \.element.key) { n, spec in
                 if n > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
-                ParamRow(spec: spec, showLevel: showLevel, decision: decisions[spec.key],
-                         needsReload: reload.contains(spec.key), focusRequest: landed == spec.key, onError: { failure = $0 })
+                ParamRow(spec: spec, showLevel: showLevel, decision: decisions[spec.key], showWhy: true,
+                         needsReload: reload.contains(spec.key), landing: landed == spec.key, onError: { failure = $0 })
             }
         }
     }
@@ -1059,25 +1043,10 @@ private struct MachineWalkView: View {
 /// One decision: its label, value and source; on a tap the one-line brief, the full reason behind
 /// Why, and the way to the setting.
 private struct DecisionRow: View {
-    @EnvironmentObject private var engine: Engine
     let decision: PlanDecision
     var openSetting: (String) -> Void
-    var editable = false
-    @State private var open: Bool
+    @State private var open = false
     @State private var why = false
-
-    init(decision: PlanDecision, openSetting: @escaping (String) -> Void, editable: Bool = false, startOpen: Bool = false) {
-        self.decision = decision
-        self.openSetting = openSetting
-        self.editable = editable
-        _open = State(initialValue: startOpen)
-    }
-
-    /// The parameter table's editable row for this decision's knob, nil where there is none.
-    private var spec: ParamSpec? {
-        guard editable, decision.group != "notes" else { return nil }
-        return engine.params.first { $0.key == decision.knob && $0.kind != .path && !$0.groupReadOnly }
-    }
 
     var body: some View {
         let d = decision
@@ -1119,11 +1088,7 @@ private struct DecisionRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    // The setting itself, here: a choice changed where it is read. A knob the table has
-                    // no editable row for still opens Settings, its card and fold opened.
-                    if let spec {
-                        DecisionTry(spec: spec, decision: d)
-                    } else if !d.label.isEmpty, d.group != "notes" {
+                    if !d.label.isEmpty, d.group != "notes" {
                         Button(Words.t("plan.inSettings", ["label": d.title])) { openSetting(d.knob) }.buttonStyle(.appSecondary)
                     }
                 }

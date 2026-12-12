@@ -104,8 +104,6 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
     fun applyPlan(load: Boolean = false): JSONObject =
         send("POST", "/api/plan/apply", if (load) JSONObject().put("load", true) else null, if (load) SLOW_MS else QUICK_MS)
 
-    /** The plan again with [values] pinned (a null value: back to the plan) and what that does; nothing is kept. */
-    fun tryPlan(values: JSONObject): JSONObject = send("POST", "/api/plan/try", JSONObject().put("values", values), SLOW_MS)
     /** The runs this server made, newest first. */
     fun runs(): JSONObject = getJson("/api/runs", QUICK_MS)
 

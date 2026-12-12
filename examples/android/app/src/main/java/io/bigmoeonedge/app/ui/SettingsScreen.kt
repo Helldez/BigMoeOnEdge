@@ -44,23 +44,11 @@ import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.UpdateInfo
 import io.bigmoeonedge.app.engine.LanAddress
 import io.bigmoeonedge.app.engine.ListenPort
-import io.bigmoeonedge.app.engine.PlanDecision
-import io.bigmoeonedge.app.engine.automaticNow
-import io.bigmoeonedge.app.engine.choiceOf
-import io.bigmoeonedge.app.engine.choiceValues
-import io.bigmoeonedge.app.engine.withBackend
-import io.bigmoeonedge.app.engine.multiSelected
-import io.bigmoeonedge.app.engine.multiValue
-import io.bigmoeonedge.app.engine.ValueSource
-import io.bigmoeonedge.app.engine.differsFromPlan
-import io.bigmoeonedge.app.engine.paramValueFromText
-import io.bigmoeonedge.app.engine.paramValueText
-import io.bigmoeonedge.app.engine.setByYou
 import io.bigmoeonedge.app.engine.resettableKeys
 import io.bigmoeonedge.app.engine.advancedCards
 import io.bigmoeonedge.app.engine.settingsCards
+import io.bigmoeonedge.app.engine.yoursIn
 import io.bigmoeonedge.app.engine.onMachine
-import io.bigmoeonedge.app.engine.valueSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -68,7 +56,6 @@ import kotlinx.coroutines.launch
 private const val APP_SECTION = " app"
 private const val SHARE_SECTION = " share"
 private const val LOOK_SECTION = " appearance"
-private const val MINE_SECTION = " mine"
 private const val ADVANCED_SECTION = " advanced"
 private fun advancedCard(group: String) = " advanced:$group"
 
@@ -99,8 +86,6 @@ fun SettingsScreen(
     // what can be set and a person opens the one they came for.
     var openCards by remember { mutableStateOf(mapOf<String, Boolean>()) }
     var landedOn by remember { mutableStateOf("") }
-    // Where the link landed: "Set by you" for a value the person set, else the row's group.
-    var landedMine by remember { mutableStateOf(false) }
     // A link from inside this screen (the context line under "Serve on the network") lands the same way.
     var jump by remember { mutableStateOf("") }
     val landing = target.ifEmpty { jump }
@@ -118,18 +103,15 @@ fun SettingsScreen(
     // A path is set at launch, not over the API: only a read-only group's (chosen on Models) is shown.
     val settable = remember(params) { params?.filter { it.type != "path" || it.groupReadOnly } }
 
-    // A link to one setting lands on it: its card opened ("Set by you" for a value the person set;
-    // else its group's card, under Advanced settings for a row the form leaves to the plan); the row
-    // itself scrolls into view. Once per link, so editing another field afterwards does not jump back.
+    // A link to one setting lands on it: its group's card opened (under Advanced settings for
+    // a row the form leaves out); the row itself scrolls into view. Once per link, so editing another field afterwards does not jump back.
     LaunchedEffect(landing, settable, cfg != null) {
         if (landing.isEmpty() || settable == null || cfg == null) return@LaunchedEffect
         val spec = settable.firstOrNull { it.key == landing }
         onLanded()
         jump = ""
         if (spec == null) return@LaunchedEffect
-        landedMine = !spec.groupReadOnly && spec.key in cfg.userKeys
         openCards = openCards + when {
-            landedMine -> mapOf(MINE_SECTION to true)
             spec.form || spec.groupReadOnly -> mapOf(spec.group to true)
             else -> mapOf(ADVANCED_SECTION to true, advancedCard(spec.group) to true)
         }
@@ -181,12 +163,9 @@ fun SettingsScreen(
                 settable == null || cfg == null -> if (engine.serverUp) Text("Waiting for the engine…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {
                     val decisions = remember(cfg.plan) { cfg.plan.orEmpty().associateBy { it.knob } }
-                    val mine = remember(settable, cfg) { setByYou(settable, cfg) }
-                    val cards = remember(settable, mine) { settingsCards(settable, mine = mine.map { it.key }.toSet()) }
-                    // Everything else a client may set, behind one fold and cut into the same groups: the plan
-                    // sets these, and a person who wants to choose (the devices that run the prompt and the
-                    // answer, the cache, the reads) finds them all here.
-                    val advanced = remember(settable, mine) { advancedCards(settable, mine.map { it.key }.toSet()) }
+                    val cards = remember(settable) { settingsCards(settable) }
+                    // Every other row about the answer, behind one fold and cut into the same groups.
+                    val advanced = remember(settable) { advancedCards(settable) }
                     val resettable = remember(settable, cfg) { resettableKeys(cfg.userKeys, cfg.launchKeys, settable) }
 
                     if (resettable.isNotEmpty()) {
@@ -210,25 +189,12 @@ fun SettingsScreen(
                         )
                     }
 
-                    // Every value the person set, on the form or off it, in one card and only there: nothing
-                    // they set is out of sight, each has its way back, and a reset returns it to its group.
-                    if (mine.isNotEmpty()) {
-                        val open = openCards[MINE_SECTION] == true
-                        FoldCard("Set by you, ${mine.size}", "", open, onToggle = { openCards = openCards + (MINE_SECTION to !open) }) {
-                            mine.forEach { spec ->
-                                ParamRow(
-                                    spec, cfg, decisions[spec.key], readOnly = false, landing = landedMine && spec.key == landedOn,
-                                    onSet = { set(spec.key, it) }, onReset = { reset(listOf(spec.key)) },
-                                )
-                            }
-                        }
-                    }
                     cards.forEach { c ->
                         val open = openCards[c.group] == true
-                        FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (c.group to !open) }) {
+                        FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (c.group to !open) }, status = yoursNote(c.params, cfg)) {
                             c.params.forEach { spec ->
                                 ParamRow(
-                                    spec, cfg, decisions[spec.key], readOnly = c.readOnly, landing = !landedMine && spec.key == landedOn,
+                                    spec, cfg, decisions[spec.key], readOnly = c.readOnly, landing = spec.key == landedOn,
                                     onSet = { set(spec.key, it) }, onReset = { reset(listOf(spec.key)) },
                                 )
                             }
@@ -250,14 +216,15 @@ fun SettingsScreen(
                             "Advanced settings, ${advanced.sumOf { it.params.size }}",
                             Words.t("settings.advanced.help"),
                             advOpen, onToggle = { openCards = openCards + (ADVANCED_SECTION to !advOpen) },
+                            status = yoursNote(advanced.flatMap { it.params }, cfg),
                         ) {
                             advanced.forEach { c ->
                                 val key = advancedCard(c.group)
                                 val open = openCards[key] == true
-                                FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (key to !open) }) {
+                                FoldCard(c.label, c.help, open, onToggle = { openCards = openCards + (key to !open) }, status = yoursNote(c.params, cfg)) {
                                     c.params.forEach { spec ->
                                         ParamRow(
-                                            spec, cfg, decisions[spec.key], readOnly = false, landing = !landedMine && spec.key == landedOn,
+                                            spec, cfg, decisions[spec.key], readOnly = false, landing = spec.key == landedOn,
                                             onSet = { set(spec.key, it) }, onReset = { reset(listOf(spec.key)) }, showLevel = true,
                                         )
                                     }
@@ -286,6 +253,12 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+/** "2 set by you" beside a card's title, nothing where the person set none of its [rows]. */
+private fun yoursNote(rows: List<ParamSpec>, cfg: ConfigState): (@Composable () -> Unit)? {
+    val n = yoursIn(rows, cfg.userKeys)
+    return if (n == 0) null else ({ Text(Words.t("machine.step.yours", "n" to n), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary) })
 }
 
 /** A box that folds: its title, a [status] beside it and its help line always, its content once opened. */
@@ -543,217 +516,9 @@ private fun AppSettings(serverUp: Boolean) {
 }
 
 /**
- * One parameter: its label, the control its type asks for, one chip for where its value came from,
- * and the way back (to the plan's value or the default). A row a link [landing] on scrolls into view,
- * is outlined, and its field takes the focus.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun ParamRow(
-    spec: ParamSpec,
-    cfg: ConfigState,
-    decision: PlanDecision?,
-    readOnly: Boolean,
-    landing: Boolean,
-    onSet: (Any?) -> Unit,
-    onReset: () -> Unit,
-    // Say when the row is experimental or a debug aid (Advanced settings, where those rows live).
-    showLevel: Boolean = false,
-) {
-    val value = cfg.value(spec.key)
-    val mine = spec.key in cfg.userKeys
-    val source = valueSource(mine, decision)
-    val planOffer = mine && differsFromPlan(value, decision)
-    val bring = remember { BringIntoViewRequester() }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(landing) {
-        if (!landing) return@LaunchedEffect
-        delay(100) // the card and fold this row sits in were opened in the same frame: let them lay out
-        bring.bringIntoView()
-        if (!readOnly && spec.type != "bool" && spec.type != "choice") runCatching { focus.requestFocus() }
-    }
-    var mod = Modifier.fillMaxWidth().bringIntoViewRequester(bring)
-    if (landing) mod = mod.border(1.dp, tokens.accent, SmallCorner).padding(6.dp)
-    Column(mod, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        when {
-            readOnly -> {
-                Text(spec.label, fontSize = 15.sp)
-                Text(paramValueText(value).substringAfterLast('/').ifEmpty { "none" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            spec.type == "bool" -> SwitchRow(spec.label, null, value == true) { onSet(it) }
-            spec.type == "choice" && spec.automatic -> {
-                // Every row of devices is one list, drawn the same way: Automatic first, then each
-                // option; ticks where several may hold together, one pick otherwise. The processor alone
-                // is an option of its own (emptyLabel), never what unticking every card leaves.
-                val now = automaticNow(spec, value, decision)
-                val auto = spec.automaticLabel.ifEmpty { "Automatic" }
-                val text = paramValueText(value)
-                val multi = spec.multiple
-                val ticked = if (multi) multiSelected(spec, value) else emptyList()
-                val chosen = if (!multi && mine) choiceOf(spec, text) else null
-                Text(spec.label, fontSize = 15.sp)
-                PickRow(if (!mine && now.isNotEmpty()) "$auto (now: $now)" else auto, !mine, multi) { on ->
-                    if (on) onReset() else if (multi) onSet(multiValue(spec, ticked))
-                }
-                if (multi && spec.emptyLabel.isNotEmpty()) {
-                    PickRow(spec.emptyLabel, text == spec.emptyValue, true) { on -> if (on) onSet(spec.emptyValue) }
-                }
-                if (!multi && mine && chosen == null) PickRow(text, true, false) {}
-                spec.choices.forEach { (v, label) ->
-                    val mineValues = choiceValues(spec, v)
-                    val on = if (multi) mineValues.any { it in ticked } else chosen == v
-                    PickRow(label, on, multi) { tick ->
-                        when {
-                            !multi -> if (tick) onSet(v)
-                            else -> onSet(multiValue(spec, if (tick) ticked + v else ticked.filter { it !in mineValues && it != v }))
-                        }
-                    }
-                    val current = when {
-                        !mine || !on -> null
-                        multi -> mineValues.firstOrNull { it in ticked }
-                        else -> text
-                    }
-                    ChoiceExtras(spec, v, current) { to ->
-                        onSet(if (multi) multiValue(spec, withBackend(spec, ticked, v, to)) else to)
-                    }
-                }
-            }
-            spec.type == "choice" -> {
-                val idx = spec.choices.indexOfFirst { it.first == value?.toString() }.coerceAtLeast(0)
-                LabeledDropdown(spec.label, spec.choices.map { it.second }, idx) { i -> onSet(spec.choices[i].first) }
-            }
-            else -> NumberOrTextField(spec, value, focus, onSet)
-        }
-        val (lead, rest) = spec.helpParts()
-        var more by remember(spec.key) { mutableStateOf(false) }
-        if (lead.isNotEmpty()) Hint(lead)
-        val extra = listOfNotNull(
-            rest.ifEmpty { null },
-            spec.details.ifEmpty { null },
-            spec.special.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.first} = ${it.second}" },
-        )
-        if (extra.isNotEmpty()) {
-            if (more) extra.forEach { Hint(it) }
-            Text(
-                if (more) "Less" else "More",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable { more = !more }.padding(vertical = 2.dp),
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (!readOnly) Chip(source.chip, if (source == ValueSource.DEFAULT) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-            if (showLevel && spec.level == "experimental") Chip("experimental", warnColor())
-            if (showLevel && spec.level == "debug") Chip("debug", warnColor())
-            if (spec.lossy) Chip("changes the reply", warnColor())
-            if (spec.scope == "request") Chip("per message", MaterialTheme.colorScheme.onSurfaceVariant)
-            if (spec.key in cfg.reloadKeys) Chip("needs reload", warnColor())
-            Spacer(Modifier.weight(1f))
-            if (!readOnly && mine) {
-                val label = when {
-                    planOffer -> "Use plan value" + (decision?.valueText?.ifEmpty { decision.value }?.let { ": $it" } ?: "")
-                    source == ValueSource.YOU && decision != null && decision.group.ifEmpty { "set" } == "set" -> "Let the plan set it"
-                    else -> "Reset"
-                }
-                TextButton(shape = Corner, onClick = onReset, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(label, fontSize = 12.sp) }
-            }
-        }
-    }
-}
-
-/**
- * A number (or `auto`, where the row accepts it) or free text, saved after a pause in the typing
- * ([AUTOSAVE_MS], the web UI's), by Done, or when the field is left. The text is the person's while
- * the field has the focus: a saved value comes back into it only once they leave, so a save made on
- * the way to "0.5" never takes the text from under their fingers. The bounds are the server's to
- * check: its refusal is what the screen says.
- */
-@Composable
-private fun NumberOrTextField(spec: ParamSpec, value: Any?, focus: FocusRequester, onSet: (Any?) -> Unit) {
-    var text by remember(spec.key) { mutableStateOf(paramValueText(value)) }
-    var focused by remember(spec.key) { mutableStateOf(false) }
-    var error by remember(spec.key) { mutableStateOf<String?>(null) }
-    // The value last sent, so a pause and the Done after it send it once.
-    var sent by remember(spec.key) { mutableStateOf(paramValueText(value)) }
-    LaunchedEffect(value) { if (!focused) { text = paramValueText(value); sent = text } }
-    // [quiet]: a pause in the typing says nothing of a value that is not one yet ("0." or "").
-    fun commit(quiet: Boolean = false) {
-        if (text == sent) return
-        val v = paramValueFromText(spec, text)
-        if (v == null) {
-            if (!quiet) error = if (spec.acceptsAuto) Words.t("settings.notA.auto", "type" to spec.type) else Words.t("settings.notA", "type" to spec.type)
-            return
-        }
-        error = null
-        sent = text
-        onSet(v)
-    }
-    LaunchedEffect(text) {
-        if (!focused || text == sent) return@LaunchedEffect
-        delay(AUTOSAVE_MS)
-        commit(quiet = true)
-    }
-    // Below the field: the problem, else what the value means (= off) and what is usual.
-    val hint = error ?: listOfNotNull(spec.specialLabel(value)?.let { "= $it" }, spec.typicalText()).joinToString(", ").ifEmpty { null }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { text = it; error = null },
-        label = { Text(spec.label) },
-        suffix = spec.unit?.let { { Text(it, fontSize = 12.sp) } },
-        isError = error != null,
-        supportingText = hint?.let { { Text(it) } },
-        singleLine = spec.type != "text",
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { commit() }),
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused; if (!it.isFocused) commit() },
-    )
-}
-
-/** One choice of several that may hold together: a tick and its words, both tappable. */
-/** One option of a list of devices: a tick where several may hold together, a pick otherwise. */
-@Composable
-private fun PickRow(label: String, checked: Boolean, multi: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(if (multi) !checked else true) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (multi) Checkbox(checked = checked, onCheckedChange = onChange) else RadioButton(selected = checked, onClick = { onChange(true) })
-        Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-/**
- * Beside one device choice: the plan's finding against it, in the server's words, and, for a card two
- * backends drive, which of them, once the choice is the person's ([current] is the value in force).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ChoiceExtras(spec: ParamSpec, choice: String, current: String?, onBackend: (String) -> Unit) {
-    spec.choiceVerdicts[choice]?.let { (badge, why) ->
-        if (badge.isNotEmpty()) Chip(badge, warnColor())
-        if (why.isNotEmpty()) Hint(why)
-    }
-    val backends = spec.choiceBackends[choice].orEmpty()
-    if (current != null && backends.size > 1) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            backends.forEachIndexed { i, (v, label) ->
-                SegmentedButton(
-                    selected = v == current,
-                    onClick = { onBackend(v) },
-                    shape = SegmentedButtonDefaults.itemShape(i, backends.size),
-                ) { Text(label) }
-            }
-        }
-    }
-}
-
-/**
  * A palette's name, under the web's key `settings.theme.<id>`; an id the dictionary lacks reads as
  * itself, capitalised, rather than as its key.
  */
 // words-family: settings.theme.
 internal fun paletteName(id: String): String =
     Words.t("settings.theme.$id").takeIf { it != "settings.theme.$id" } ?: id.replaceFirstChar { it.uppercaseChar() }
-
-/** The pause in typing after which a field saves itself: the web UI's. */
-private const val AUTOSAVE_MS = 400L

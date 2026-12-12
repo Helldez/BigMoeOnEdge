@@ -32,8 +32,6 @@ import type {
   ModelsResponse,
   ParamSpec,
   Plan,
-  PlanTry,
-  ParamValue,
   RunEntry,
 } from './types';
 
@@ -215,9 +213,6 @@ export const api = {
   /** Takes the plan's values; `load` asks the server to load (or reload) the plan's model when it
    *  decides that is needed. A load stopped meanwhile answers 400 `stopped`, as `load` does. */
   applyPlan: (opts?: { load?: boolean }) => request<Config>('POST', 'api/plan/apply', opts, isConfig),
-  /** The plan again with `values` tried (null: back to the plan), and what that does; nothing is kept. */
-  tryPlan: (values: Record<string, ParamValue | null>) =>
-    request<PlanTry>('POST', 'api/plan/try', { values }, (v): v is PlanTry => isPlan(v) && Array.isArray((v as PlanTry).effects)),
   /** The runs this server made, newest first. */
   runs: () =>
     request<{ runs: RunEntry[] }>('GET', 'api/runs', undefined, (v): v is { runs: RunEntry[] } =>

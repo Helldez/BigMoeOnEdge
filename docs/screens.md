@@ -474,29 +474,20 @@ server beside a code a UI colours by.
 - **Why this plan**, under the stage, always in view: the planner's reasoning in its order (below).
 - **The plan in detail**, two tabs under it:
   - **Choices.** A walk through the parts of the machine, one step per group the table places on
-    the machine (`group_place: machine`: where it runs and its threads, expert streaming, prefill,
-    the expert cache, memory, prefetch, speculative decoding, diagnostics), in `group_order`. The
+    the machine (`group_place: machine`), in `group_order`, which is the order `--auto` settles them in:
+    where it runs and its threads, memory, prefill, the expert cache, expert streaming, prefetch,
+    speculative decoding, then diagnostics. The
     steps sit in a row of numbered buttons, each with the picture of its part (`group_part`: the
     device that writes the answer, the memory or the storage, as the stage draws them, or an icon for
     diagnostics) and how many of its rows the person set. The open step shows the picture large, its
     `group_help`, and Back and Next naming the step on either side. A link to a machine row
-    (`#/plan/<key>`, or `#/settings/<key>` for such a row) opens its step. In a step, first "What
-    the plan chose": its decisions that are parameters, as table rows in the plan's order, under the columns
-    Decision, Value, Comes from: the setting's label with the decision's brief under it, its value in
-    words, where it came from (Measured here, Worked out, Rule, Your setting, Not measured yet), and
-    Change. Change opens the priced editor under the row: the setting's help, its own control drawn
-    from the parameter table (On and Off for a switch, a menu of its choices, ticks where several
-    hold together, a slider with the number beside it, on a log scale where the range spans orders
-    of magnitude, the unit, and the table's special values as links), and every change is priced as
-    it settles (`POST /api/plan/try`): "The plan would be:" the plan it would make, in a sentence,
-    and its effects, speed against the automatic plan with two bars, memory against what is free,
-    the answers' quality, and the settings the rules moved around it, each from and to. The editor's
-    edge takes the worst tone, and a setting that changes the answers themselves says so. Keep this
-    stores the value as the person's (`PUT /api/config`), Back to automatic gives it back to the
-    plan, Cancel closes; both apply at the next load. Then "You can also set": the group's rows the
-    plan did not decide that a form offers or the person set, as the Engine settings draw them, and
-    folded, its deeper rows with their level. Folded at the end of the walk, what the planner found:
-    the notes that are no setting, each with its value and brief.
+    (`#/plan/<key>`, or `#/settings/<key>` for such a row) opens its step. A step
+    lists the group's settings in the table's order, each drawn as Settings draws it (below) with the
+    plan's one-line reason for its value ("Why:"). The rows a form offers and the ones the plan
+    decided are in view; the deeper ones, the experimental and debug rows among them, are in one
+    closed fold at the foot of the step. Setting a value never moves its row. After the walk: "The
+    plan also chose", its settings about the answer (the context), and folded, what the planner
+    found: the notes that are no setting, each with its value and brief.
   - **Last runs.** The runs this server made (`GET /api/runs`), newest first, as a table: the model
     and when, Automatic or By hand with the settings the person changed, the speed expected and the
     speed measured, with the difference as a share.
@@ -553,14 +544,9 @@ server's, beside a code the app reads for a colour.
   alone.
 - **Choices**: the same walk as the web's, one step per machine group, the steps a row of chips
   that scrolls sideways, each with its part's picture, and the open step on a sheet with Back and
-  Next. A step's decisions are rows, then its other settings as Settings draws them, the deeper ones
-  folded. The decisions outside the machine's groups follow the walk as before: "Set by the plan"
-  open on a sheet with hairlines between the rows, "Left as is" and "Notes" folded with their counts. A row shows the setting's label, where
-  its value came from, and the value; a tap opens the brief, the full reason behind Why, and the way
-  to the setting's own control, the row Settings draws for it from the parameter table, so a value
-  is changed in place and kept as the person's (a choice with no row in the table still leads to
-  Settings). A value is tried before it is kept, as on the web: what it changes, priced against the
-  plan, and the recent runs set beside it.
+  Next. A step holds the same rows as the web's, drawn the same way, the deeper ones folded; the
+  settings about the answer the plan decided and the planner's notes follow the walk. The recent runs
+  come after.
 - **Why this plan**, after the other devices: the free memory of the whole (`host.holdable`,
   `host.text`), the model (its size and `model_facts.size_text`), and what follows (the plan's
   sentence with the regime's brief), as a chain; the speed is the mat's foot, just above.
@@ -626,8 +612,8 @@ fifth Metrics, which every front-end always has (#465): a list of the sections a
 open one beside it (in a narrow window the list becomes a row above it). The phone apps show one
 page of cards instead (below). Every setting is a row that
 reads as a sentence, its label and its help, with its control at the end: a switch for on and off,
-a segmented control for a short choice, a menu for a longer one, a field for a number or a word. A
-control that needs the width (a list of devices to tick, a path) goes under the words instead.
+a menu for a number or a choice, a field for free text (a path, a name). The menu and the field go
+under the words.
 
 - **General.** Appearance: the theme, a segmented control (System, which follows the device, or one
   of the palettes: Mist, Ink; [design.md](design.md)), and the text size (90, 100, 110 or 125%), kept
@@ -652,18 +638,18 @@ control that needs the width (a list of devices to tick, a path) goes under the 
 - **From the table** (`GET /api/params`): one fold per group, in the table's order
   (`group_order`), titled with `group_label`, its row count and its one line of `group_help`; on
   the web the folds lie on the page with a hairline between them, on the phones each is a card.
-  Each row has its label, its help text, its control by type (a switch for `bool`; for `choice`, a
-  segmented control when there are at most three short choices, else a menu; a field with its unit
-  for `int` and `float`, `auto` accepted where the row says so). A group marked
-  `group_read_only` (the model file, chosen on the Models screen) shows its value with no control.
-  Under a number: its unit, the name of a special value when the field holds one ("= off"), and
-  the typical range ("usually 2 to 8"), never the type's limit; the limits appear only when a value
-  is refused. The help's first sentence is always shown, the rest and the special values on demand.
-- **No Save button for the form.** A value is saved as it is set: a switch or a menu at once. A
-  typed one: on the web when typing pauses (400 ms, a value that already parses); in the apps by
-  the check beside the field, shown while the text differs from the saved value, by Done/Return,
-  or on leaving the field. The apps do not save on a pause: the field is rebuilt from the saved
-  value, so a pause that saved "0" on the way to "0.5" took the text from under the person typing.
+  Each row has its label, a chip for whose value it has, its help, and what the value does in two
+  short lines: Higher and Lower for a number, On and Off for a switch (`effects`). A switch is a
+  switch. Every row that lists `choices` is a menu, numbers included: Automatic first with what it
+  comes to now ("Automatic (now: 4 GiB)"; Default on the rows about the answer), then the values that
+  fit this machine, then Custom to type another (`custom`). A row with no `choices` is a field. The
+  longer `details` fold under More. A group marked `group_read_only` (the model file, chosen on the
+  Models screen) shows its value with no control.
+- **No Save button for the form.** A switch or a menu saves at once. A typed value saves by the
+  check (Save on the web) beside the field, shown while the text differs from the saved value, by
+  Enter or Done, or on leaving the field. Never on a pause: a pause saves a value still being typed
+  ("0" on the way to "0.5"). A text that is no number, or is outside the row's bounds, is not sent,
+  and the reason shows under the field. The same on the web, the desktop and the phones.
 - **Only what a person sets.** A form shows the rows the table marks `form`: every basic row,
   every advanced row of a group that decides the answer rather than its speed (Sampling and Quality
   trades: top-k, top-p, the context's precision, the active experts, cold-expert dropping),
@@ -672,19 +658,16 @@ control that needs the width (a list of devices to tick, a path) goes under the 
 - **Advanced settings.** Below the groups, one fold, closed, with its row count: every other
   answer row a client may set (all but a path, given at launch) that the form leaves out, in the
   same groups and the same order. An experimental or debug row says so with a chip. A link to one of these rows opens the fold and its group.
-- **Set by you.** First among the groups, shown while there is any: every value the person set, in
-  or out of the form, in table order, each with its way back (to the plan's value or the default).
-  A row the person set lives there and leaves its group, so each row appears once; a reset sends it
-  back.
+- **A row keeps its place.** Setting a value never moves its row to another card or fold. A closed
+  card says how many of its rows the person set ("2 set by you").
 - **Deep links.** `#/settings/<key>` lands on that row: its group opened, the field scrolled into
   view and focused. The Wizard's decisions and the
   context warning link this way.
-- **Where a value came from.** One chip per row: `default`, `from the plan`, or `set by you`. A
-  value the person set can be reset; where the plan decided a different value, the row offers
-  "Use plan value" instead, which removes the person's value so the plan's applies. "Reset all my
-  values" removes them after a confirmation: `user_keys` less the server's launch flags
+- **Whose value it is.** One chip per row: Set by you, or Automatic (Default on the rows about the
+  answer). A value the person set has one way back, "Back to automatic", which removes it so the
+  plan's or the default applies. "Reset all my values" removes them after a confirmation: `user_keys` less the server's launch flags
   (`launch_keys`) and less a read-only group's rows (the model a load chose), counted as such. A row whose value changes the reply
-  is marked as such, a per-request row says "per message", and "needs reload" marks only a row
+  is marked as such, and "needs reload" marks only a row
   whose value differs from the loaded session's (`reload_keys`); any such change raises a banner
   with Reload.
 - **A configuration that does not validate** is kept (a form mid-edit is often briefly invalid),
