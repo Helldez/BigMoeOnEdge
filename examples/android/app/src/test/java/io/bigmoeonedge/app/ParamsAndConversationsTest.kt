@@ -7,13 +7,12 @@ import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.automaticNow
 import io.bigmoeonedge.app.engine.choiceOf
-import io.bigmoeonedge.app.engine.withBackend
-import io.bigmoeonedge.app.engine.multiSelected
-import io.bigmoeonedge.app.engine.multiValue
+import io.bigmoeonedge.app.engine.valueText
 import io.bigmoeonedge.app.engine.paramValueFromText
 import io.bigmoeonedge.app.engine.paramValueText
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,65 +61,36 @@ class ParamsAndConversationsTest {
     }
 
     @Test
-    fun aDeviceRowOffersAutomaticAndNamesWhatItComesTo() {
-        val row = ParamSpec.of(
+    fun aMenuWordsItsValuesAndWhatAutomaticComesTo() {
+        val device = ParamSpec.of(
             org.json.JSONObject(
                 """{"key":"prefill-device","label":"Reading your message","type":"choice","group":"devices",
-                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--prefill-device",
-                    "choices":[{"value":"cpu","label":"Processor"},{"value":"NPU0","label":"The NPU"}],
-                    "automatic":true,"automatic_label":"Automatic","default":""}""",
+                    "choices":[{"value":"cpu","label":"Processor"},
+                               {"value":"NPU0","label":"The NPU","verdict":{"badge":"Wrong results","why":"It did not match."}}],
+                    "automatic_label":"Automatic","default":""}""",
             ),
         )
-        assertTrue(row.automatic)
-        assertEquals("Automatic", row.automaticLabel)
-        assertEquals("The NPU", automaticNow(row, "NPU0", null))
-        val planned = PlanDecision(knob = "prefill-device", value = "NPU0", source = "measured", reason = "")
-        assertEquals("The NPU", automaticNow(row, "", planned))
-        assertEquals("", automaticNow(row, "", null))
-        // A table without the field offers no Automatic.
-        assertTrue(ParamSpec.parse(table).none { it.automatic })
-    }
-
-    @Test
-    fun cardsTickedTogetherReadAndStoreAsTheirNames() {
-        val row = ParamSpec.of(
+        val cache = ParamSpec.of(
             org.json.JSONObject(
-                """{"key":"devices","label":"Writing the answer","type":"choice","group":"devices",
-                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--devices",
-                    "choices":[{"value":"GPU0","label":"Card (1)"},{"value":"GPU1","label":"Card (2)"}],
-                    "automatic":true,"automatic_label":"Automatic","multiple":true,
-                    "empty_value":"cpu","empty_label":"Processor only","default":"auto"}""",
+                """{"key":"size","label":"Cache","type":"int","group":"cache","unit":"MiB","custom":true,
+                    "choices":[{"value":"0","label":"off"},{"value":"4096","label":"4 GiB"}],
+                    "effects":[{"label":"Higher","text":"Faster."},{"label":"Lower","text":"Less memory."}],"default":0}""",
             ),
         )
-        assertTrue(row.multiple)
-        assertEquals(listOf("GPU0", "GPU1"), multiSelected(row, "all"))
-        assertEquals(listOf("GPU1"), multiSelected(row, "GPU1"))
-        assertEquals(emptyList<String>(), multiSelected(row, "cpu"))
-        assertEquals("GPU0,GPU1", multiValue(row, listOf("GPU1", "GPU0")))
-        assertEquals("cpu", multiValue(row, emptyList()))
-        assertEquals("Card (1), Card (2)", automaticNow(row, "GPU0,GPU1", null))
-        assertEquals("Processor only", automaticNow(row, "cpu", null))
-    }
-
-    @Test
-    fun aCardTwoBackendsDriveIsOneChoiceAndThePlanSaysWhoRunsIt() {
-        val row = ParamSpec.of(
-            org.json.JSONObject(
-                """{"key":"devices","label":"Writing the answer","type":"choice","group":"devices",
-                    "group_label":"Where it runs","level":"advanced","scope":"session","help":"h","flag":"--devices",
-                    "choices":[{"value":"A0","label":"Card (1)","backends":[{"value":"A0","label":"One"},{"value":"B0","label":"Two"}]},
-                               {"value":"A1","label":"Card (2)","verdict":{"badge":"Wrong results","why":"It did not match."}}],
-                    "automatic":true,"multiple":true,"empty_value":"cpu","empty_label":"Processor only","default":"auto"}""",
-            ),
-        )
-        assertEquals(listOf("A0" to "One", "B0" to "Two"), row.choiceBackends["A0"])
-        assertEquals("Wrong results" to "It did not match.", row.choiceVerdicts["A1"])
-        assertEquals("A0", choiceOf(row, "B0"))
-        assertEquals(listOf("B0", "A1"), multiSelected(row, "B0,A1"))
-        assertEquals("B0,A1", multiValue(row, withBackend(row, listOf("A0", "A1"), "A0", "B0")))
-        assertEquals("Card (1)", automaticNow(row, "B0", null))
-        val planned = PlanDecision(knob = "devices", value = "auto", source = "derived", reason = "", nowText = "Card (1), Card (2)")
-        assertEquals("Card (1), Card (2)", automaticNow(row, "cpu", planned))
+        assertEquals("Automatic", device.automaticLabel)
+        assertFalse(device.custom)
+        assertEquals("Wrong results" to "It did not match.", device.choiceVerdicts["NPU0"])
+        assertTrue(cache.custom)
+        assertEquals(listOf("Higher" to "Faster.", "Lower" to "Less memory."), cache.effects)
+        assertEquals("4096" to "4 GiB", choiceOf(cache, 4096))
+        assertNull(choiceOf(cache, 5000))
+        assertEquals("5000 MiB", valueText(cache, 5000))
+        // Who the plan runs it on, else the value's words, else the plan's; "auto" says nothing.
+        val planned = PlanDecision(knob = "prefill-device", value = "NPU0", source = "measured", reason = "", valueText = "cpu only")
+        assertEquals("Card (1)", automaticNow(device, "cpu", planned.copy(nowText = "Card (1)")))
+        assertEquals("The NPU", automaticNow(device, "NPU0", null))
+        assertEquals("cpu only", automaticNow(device, "auto", planned))
+        assertEquals("", automaticNow(device, "auto", null))
     }
 
     @Test
@@ -134,13 +104,9 @@ class ParamsAndConversationsTest {
             ),
         )
         assertEquals(2.0..8.0, row.typical)
-        assertEquals("usually 2 to 8", row.typicalText())
         assertEquals("off", row.specialLabel(0L))
         assertEquals("off", row.specialLabel(0.0))
         assertNull(row.specialLabel(4L))
-        assertEquals("Parallel expert-read lanes, including the calling thread." to "1 is the serial baseline.", row.helpParts())
-        val specs = ParamSpec.parse(table)
-        assertNull(specs[0].typicalText())
     }
 
     @Test

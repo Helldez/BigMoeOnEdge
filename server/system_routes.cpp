@@ -7,6 +7,7 @@
 #include "decide_protocol.h"
 #include "http_reply.h"
 #include "param_keys.h"
+#include "platform.h"
 
 #include "bmoe/params.h"
 #include "bmoe/probe.h"
@@ -52,13 +53,17 @@ void register_system_routes(httplib::Server & svr, App & app) {
     svr.Get("/api/params", [&](const httplib::Request &, httplib::Response & res) {
         // The plan in force, where there is one: which backend it keeps for a card two drive, and what
         // it found against a device, in its own words (its `devices`).
-        std::vector<ParamDevice> devices = machine_devices();
+        ParamMachine machine;
+        machine.devices = machine_devices();
+        const json host = platform::host_info();
+        machine.threads = host.value("cpu_threads", 0);
+        machine.memory_bytes = host.value("ram_total_mib", (uint64_t) 0) << 20;
         {
             std::lock_guard<std::mutex> lk(app.plan_m);
             const PlanOutcome & p = app.last_plan.ok ? app.last_plan : app.load_plan;
             if (p.ok) {
                 const auto kept = p.values.find(param_key::device_list);
-                for (ParamDevice & d : devices) {
+                for (ParamDevice & d : machine.devices) {
                     if (kept != p.values.end())
                         d.preferred = ("," + kept->second + ",").find("," + d.name + ",") != std::string::npos;
                     if (!p.body.contains("devices") || !p.body["devices"].is_array()) continue;
@@ -71,7 +76,7 @@ void register_system_routes(httplib::Server & svr, App & app) {
                 }
             }
         }
-        res.set_content(params_json(app.store.defaults(), devices), "application/json");
+        res.set_content(params_json(app.store.defaults(), machine), "application/json");
     });
 
     svr.Get("/api/config",

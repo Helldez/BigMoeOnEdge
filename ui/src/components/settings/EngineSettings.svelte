@@ -2,7 +2,8 @@
   import { tick } from 'svelte';
   import ConfigField from './ConfigField.svelte';
   import { api, isStopped, errorText } from '../../lib/api';
-  import { advancedCards, onMachine, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
+  import { advancedCards, onMachine, resettableKeys, settingsCards, yoursIn } from '../../lib/schema';
+  import type { ParamSpec } from '../../lib/types';
   import { href } from '../../lib/route';
   import { router } from '../../stores/router.svelte';
   import { server } from '../../stores/server.svelte';
@@ -14,15 +15,9 @@
   let userKeys = $derived(new Set(config?.user_keys ?? []));
   let resettable = $derived(resettableKeys(config?.user_keys ?? [], config?.launch_keys ?? [], params));
 
-  // What the person set is one card of its own, form or not, so it is all in view and resettable;
-  // the group cards hold the rest of the form.
-  let mine = $derived(setByYou(params, userKeys));
-  let cards = $derived(settingsCards(params, userKeys));
-  // Everything else a client may set, behind one fold and cut into the same groups: the plan sets
-  // these, and a person who wants to choose (the devices that run the prompt and the answer, the
-  // cache, the reads) finds them all here.
-  let advanced = $derived(advancedCards(params, userKeys));
-  const MINE = '__set_by_you';
+  let cards = $derived(settingsCards(params));
+  // Every other row about the answer, behind one fold and cut into the same groups.
+  let advanced = $derived(advancedCards(params));
   const ADVANCED = '__advanced';
   const adv = (group: string) => `__advanced:${group}`;
 
@@ -40,9 +35,7 @@
     if (!key || key === landedOn || !config || params.length === 0) return;
     landedOn = key;
     const inAdvanced = advanced.find((c) => c.params.some((p) => p.key === key))?.group;
-    const group = mine.some((p) => p.key === key)
-      ? MINE
-      : (cards.find((c) => c.params.some((p) => p.key === key))?.group ?? (inAdvanced && adv(inAdvanced)));
+    const group = cards.find((c) => c.params.some((p) => p.key === key))?.group ?? (inAdvanced && adv(inAdvanced));
     if (!group) return;
     openCards = { ...openCards, [group]: true, ...(inAdvanced ? { [ADVANCED]: true } : {}) };
     tick().then(() => {
@@ -72,6 +65,11 @@
   }
 
 </script>
+
+{#snippet yours(rows: ParamSpec[])}
+  {@const n = yoursIn(rows, userKeys)}
+  {#if n > 0}<span class="badge info">{t('machine.step.yours', { n })}</span>{/if}
+{/snippet}
 
 <div class="head">
   <p class="muted lead">{t('settings.engine.lead')}</p>
@@ -109,22 +107,6 @@
 {#if !server.params || !config}
   <div class="skel" aria-hidden="true">{#each [0, 1, 2, 3] as i (i)}<span class="skeleton card-skel"></span>{/each}</div>
 {:else}
-  {#if mine.length > 0}
-    <details
-      class="group mine"
-      open={openCards[MINE] === true}
-      ontoggle={(e) => (openCards = { ...openCards, [MINE]: (e.currentTarget as HTMLDetailsElement).open })}
-    >
-      <summary>
-        <span class="title">{t('settings.mine')}</span>
-        <span class="badge">{mine.length}</span>
-        <span class="muted ghelp">{t('settings.mine.help')}</span>
-      </summary>
-      {#each mine as spec (spec.key)}
-        <ConfigField {spec} />
-      {/each}
-    </details>
-  {/if}
   {#each cards as c (c.group)}
     <details
       class="group"
@@ -134,6 +116,7 @@
       <summary>
         <span class="title" id="group-{c.group}">{c.label}</span>
         <span class="badge">{c.params.length}</span>
+        {@render yours(c.params)}
         {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
       </summary>
       {#each c.params as spec (spec.key)}
@@ -157,6 +140,7 @@
       <summary>
         <span class="title">{t('settings.advanced')}</span>
         <span class="badge">{advanced.reduce((n, c) => n + c.params.length, 0)}</span>
+        {@render yours(advanced.flatMap((c) => c.params))}
         <span class="muted ghelp">{t('settings.advanced.help')}</span>
       </summary>
       {#each advanced as c (c.group)}
@@ -168,6 +152,7 @@
           <summary>
             <span class="title">{c.label}</span>
             <span class="badge">{c.params.length}</span>
+            {@render yours(c.params)}
             {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
           </summary>
           {#each c.params as spec (spec.key)}

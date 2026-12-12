@@ -15,7 +15,7 @@ export const phone = {
   'network.allow': 'Allow',
   'plan.applying': 'Applying…',
   'plan.applyFailed': 'The plan could not be applied. Try again.',
-  'machine.choices.hint': 'Tap a choice to change it here. Values you set are kept over the plan\'s.',
+  'machine.choices.hint': 'In the order the plan decides them. A value you set stays yours until you give it back.',
   // Android's metrics records: shared through the system's share sheet, and read against each other.
   'metrics.records.share': 'Share',
   'metrics.records.selected': '{n} selected',
@@ -52,8 +52,10 @@ export const phone = {
   'models.downloads.one': '{n} download',
   'models.downloads.other': '{n} downloads',
   'models.addedNotFetchable': 'The server added the model, but its files are not ones this app can download.',
-  'settings.notA': 'Not a {type}',
-  'settings.notA.auto': 'Not a {type} (or auto)',
+  'settings.notNumber': 'Enter a number',
+  'settings.notNumber.auto': 'Enter a number or auto',
+  'settings.atLeast': 'At least {min}',
+  'settings.atMost': 'At most {max}',
   // Android's first run: a phone where the web says a computer, a file picked where it adds a folder.
   'setup.title': 'A private AI on this phone',
   'setup.lead': 'Big models run here, and nothing you write leaves this phone. Setting up is one download.',
@@ -64,4 +66,10 @@ export const phone = {
   'setup.have': 'Already have a gguf file? Pick it on the phone',
   'setup.machine.title': 'This phone can hold {size} of a model in memory.',
   'setup.machine.unknown': 'How much of a model this phone can hold is not measured yet.',
+  // Where a decision of the plan came from, beside it.
+  'machine.source.measured': 'Measured here',
+  'machine.source.derived': 'Worked out',
+  'machine.source.policy': 'Rule',
+  'machine.source.operator': 'Your setting',
+  'machine.source.unprobed': 'Not measured yet',
 } as const;
