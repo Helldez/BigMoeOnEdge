@@ -345,6 +345,20 @@ if(PYTHON3)
         set_tests_properties(moe_gates_${spec} PROPERTIES FIXTURES_REQUIRED ${_fixture})
     endforeach()
 
+    # The looped fixture with its experts in NVFP4, a format whose scale is a tensor of its own (#888):
+    # layers that run the same experts must find those scales on every path, the device cache's included.
+    set(_nvfp4 "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-inkling2_loop-nvfp4.gguf")
+    add_test(
+        NAME moe_make_tiny_model_inkling2_loop_nvfp4
+        COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/make-tiny-moe.py --arch inkling2_loop --nvfp4-experts
+                --out ${_nvfp4}
+    )
+    set_tests_properties(moe_make_tiny_model_inkling2_loop_nvfp4 PROPERTIES
+                         FIXTURES_SETUP TINY_MOE_MODEL_inkling2_loop_nvfp4)
+    add_test(NAME moe_gates_inkling2_loop_nvfp4 COMMAND bmoe_moe_gates ${_nvfp4} ${_gate_args})
+    set_tests_properties(moe_gates_inkling2_loop_nvfp4 PROPERTIES
+                         FIXTURES_REQUIRED TINY_MOE_MODEL_inkling2_loop_nvfp4)
+
     add_test(NAME output_constraint_session COMMAND bmoe_output_constraint_session_test
              "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf")
     set_tests_properties(output_constraint_session PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_qwen3moe)

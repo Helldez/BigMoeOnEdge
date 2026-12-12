@@ -138,6 +138,23 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### A card's expert cache on an NVFP4 Inkling 2 Mini: the load stops on `ggml_needs_scale` (#888)
+
+- **Seen on** 0.55.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a Q4_K_M build of
+  Inkling 2 Mini whose experts are mostly NVFP4, with `device-cache-mb` set by hand.
+- **How to recognise it.** The log prints the size of the `CUDA0 MoE cache`, then
+  `GGML_ASSERT(!ggml_needs_scale(as->type) || scale_as != NULL) failed`, and the process ends.
+- **Cause.** Confirmed by a tiny model that stops on the same line: this model runs some blocks more than
+  once, and for the later runs the cache gave a wide pass a second tensor over the same experts, under
+  which the weight's scale was not registered. It takes experts shared between layers, a format with its
+  scale apart (NVFP4, FP8) and the device cache together.
+- **Fixed in** 0.56.0 (#888): the second tensor is gone, llama.cpp's scheduler does its job. Not yet run on
+  the reporter's card.
+- **Workaround.** A build of the model without NVFP4 or FP8 experts, or no device cache (`--auto` left it
+  off there).
+- **Not explained yet.** On the same machine `--auto` keeps the cache off and decodes at about 4 tok/s, with
+  7 GB of the card in compute buffers.
+
 ### Hugging Face: every build of a repository is "incomplete", or "runs here without streaming" (#854)
 
 - **Seen on** 0.53.0, the phone app, `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`.

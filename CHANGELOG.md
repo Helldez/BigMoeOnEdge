@@ -102,6 +102,13 @@ Semantic Versioning.
   (#877).
 
 ### Fixed
+- **An NVFP4 or FP8 model whose layers share experts loads with a device expert cache** (#888). With
+  `device-cache-mb` set, Inkling 2 Mini with NVFP4 experts stopped at load on `ggml_needs_scale`. For a
+  layer that runs another layer's experts, passes wider than the cache serves read a second tensor
+  over the same bytes, and the weight's scale was not registered under it. That second tensor is gone:
+  since this release's llama.cpp the scheduler itself gives each layer a copy of its own (#33256), with
+  or without the cache. Models whose layers do not share experts never had one. The looped gate now
+  also runs with NVFP4 experts, each expert with a scale of its own.
 - **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
   session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
   "café" or a dash sent by a script (Python escapes them by default) arrived garbled. It reads them
