@@ -67,6 +67,8 @@ void bind_choice(ParamDesc & d,
 ParamDesc row(const char * key, const char * label, ParamGroup group, ParamLevel level, std::string help);
 // The trial rows time a choice for the plan, which arms them: said once, not on every row.
 std::string trial_help(const std::string & what);
+// What more and less of it do (on and off, for a switch), and the values a form's menu lists.
+void guide(ParamDesc & d, const char * more, const char * less, std::vector<std::string> picks = {});
 ParamDesc & bounds(ParamDesc & d, double lo, double hi, const char * unit = "");
 // A lower limit only: the upper one is the type's, which a form must not present as a range.
 ParamDesc & at_least(ParamDesc & d, double lo, const char * unit = "");

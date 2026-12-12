@@ -11,28 +11,22 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public struct Choice: Equatable, Sendable, Hashable {
         public let value: String
         public let label: String
-        /// A choice several values stand for (a card two backends drive): each, by its own words. A
-        /// form picks between them beside the choice; `value` is the one it starts on.
-        public var backends: [Backend] = []
         /// A plan's finding against it, in the server's words: short, and the sentence.
         public var verdict: String = ""
         public var verdictWhy: String = ""
 
-        public init(value: String, label: String, backends: [Backend] = [], verdict: String = "", verdictWhy: String = "") {
+        public init(value: String, label: String, verdict: String = "", verdictWhy: String = "") {
             self.value = value
             self.label = label
-            self.backends = backends
             self.verdict = verdict
             self.verdictWhy = verdictWhy
         }
-
-        /// The values this choice stands for: itself, or each of its backends.
-        public var values: [String] { backends.isEmpty ? [value] : backends.map(\.value) }
     }
 
-    public struct Backend: Equatable, Sendable, Hashable {
-        public let value: String
+    /// What raising the value does, or lowering it (on and off, for a switch), under its word.
+    public struct Effect: Equatable, Sendable, Hashable {
         public let label: String
+        public let text: String
     }
 
     /// A value that means something other than its number (`0` is off), as the value's text.
@@ -77,15 +71,12 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public let lossy: Bool
     public let choices: [Choice]
     public let defaultValue: JSON
-    /// A choice that also offers "let the plan decide" (`automaticLabel`), first: taking it removes
-    /// the person's value rather than setting one. The machine's devices are such a choice.
-    public let automatic: Bool
+    /// Another value than the listed `choices` may be typed.
+    public let custom: Bool
+    /// What having no value of the person's is called ("Automatic", "Default"): a form offers it
+    /// first, and taking it removes theirs. Empty on a row no form edits.
     public let automaticLabel: String
-    /// Several choices may hold at once: a form ticks them and stores their values joined by ',',
-    /// or `emptyValue` (named `emptyLabel`) with none ticked.
-    public let multiple: Bool
-    public let emptyValue: String
-    public let emptyLabel: String
+    public let effects: [Effect]
 
     public var id: String { key }
 
@@ -130,19 +121,13 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
         choices = (j["choices"].array ?? []).map {
             let v = $0["value"].display
             let l = $0["label"].string(or: "")
-            let backends = ($0["backends"].array ?? []).map { b -> Backend in
-                let bl = b["label"].string(or: "")
-                return Backend(value: b["value"].display, label: bl.isEmpty ? b["value"].display : bl)
-            }
-            return Choice(value: v, label: l.isEmpty ? v : l, backends: backends,
+            return Choice(value: v, label: l.isEmpty ? v : l,
                           verdict: $0["verdict"]["badge"].string(or: ""), verdictWhy: $0["verdict"]["why"].string(or: ""))
         }
         defaultValue = j["default"]
-        automatic = j["automatic"].bool(or: false)
+        custom = j["custom"].bool(or: false)
         automaticLabel = j["automatic_label"].string(or: "")
-        multiple = j["multiple"].bool(or: false)
-        emptyValue = j["empty_value"].string(or: "")
-        emptyLabel = j["empty_label"].string(or: "")
+        effects = (j["effects"].array ?? []).map { Effect(label: $0["label"].string(or: ""), text: $0["text"].string(or: "")) }
     }
 
     public static func parse(_ j: JSON) -> [ParamSpec] { (j.array ?? []).map(ParamSpec.init) }
@@ -203,34 +188,5 @@ public struct ParamSpec: Equatable, Sendable, Identifiable {
     public func specialLabel(_ value: JSON) -> String? {
         let text = value.display
         return special.first { $0.value == text }?.label
-    }
-
-    /// The typical range in words, "usually 2 to 8" (the unit sits by the field), or nil without one.
-    public var typicalText: String? {
-        guard let typical else { return nil }
-        let lo = JSON.double(typical.lowerBound).display, hi = JSON.double(typical.upperBound).display
-        return "usually " + (lo == hi ? lo : "\(lo) to \(hi)")
-    }
-
-    /// The help's first sentence, always shown, and the rest, shown on demand. The web UI's rule: a
-    /// sentence ends at a stop followed by a space and a capital or a digit, outside parentheses
-    /// (where "e.g. HTP0" lives), once the lead is long enough to stand alone.
-    public var helpParts: (lead: String, rest: String) {
-        let text = Array(help.trimmingCharacters(in: .whitespacesAndNewlines))
-        var depth = 0
-        for (i, c) in text.enumerated() {
-            switch c {
-            case "(": depth += 1
-            case ")": depth -= 1
-            case ".", "!", "?":
-                let next = i + 1
-                guard depth <= 0, next >= 24, next < text.count, text[next].isWhitespace else { continue }
-                guard let start = text[next...].firstIndex(where: { !$0.isWhitespace }),
-                      text[start].isUppercase || text[start].isNumber else { continue }
-                return (String(text[..<next]), String(text[start...]))
-            default: break
-            }
-        }
-        return (String(text), "")
     }
 }

@@ -70,7 +70,6 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertNil(cache.value(fromText: "5.5"))
         XCTAssertEqual(cache.rangeText, "at least 0 MiB") // an older server's type limit is no range
         XCTAssertNil(cache.typical)
-        XCTAssertNil(cache.typicalText)
         XCTAssertEqual(specs[1].value(fromText: "1"), .double(1))
         XCTAssertTrue(specs[1].lossy)
         XCTAssertEqual(specs[2].value(fromText: "true"), .bool(true))
@@ -92,84 +91,57 @@ final class ServerFactsTests: XCTestCase {
             """#))
         let lanes = specs[0]
         XCTAssertEqual(lanes.typical, 2...8)
-        XCTAssertEqual(lanes.typicalText, "usually 2 to 8")
         XCTAssertEqual(lanes.rangeText, "1 to 16 lanes")
         XCTAssertEqual(lanes.specialLabel(.int(0)), "off")
         XCTAssertEqual(lanes.specialLabel(.double(0)), "off")
         XCTAssertEqual(lanes.specialLabel(.string("0")), "off")
         XCTAssertNil(lanes.specialLabel(.int(4)))
-        XCTAssertEqual(lanes.helpParts.lead, "Parallel expert-read lanes, including the calling thread.")
-        XCTAssertEqual(lanes.helpParts.rest, "1 is the serial baseline.")
         let seed = specs[1]
         XCTAssertEqual(seed.special, [ParamSpec.Special(value: "4294967295", label: "random per run")]) // a nameless value is dropped
         XCTAssertEqual(seed.specialLabel(.int(4_294_967_295)), "random per run")
-        XCTAssertEqual(seed.typicalText, "usually 3")
         XCTAssertEqual(seed.rangeText, "at least 0")
-        XCTAssertEqual(specs[2].typicalText, "usually 0.6 to 1")
         XCTAssertEqual(specs[2].specialLabel(.double(0)), "greedy")
         XCTAssertNil(specs[3].typical) // a range upside down is no guide
         // Each group's rows sit in its own card, in the table's group order.
-        let cards = SettingsForm.cards(specs, revealed: ["io-threads", "ctx"])
+        let cards = ParamSpec.grouped(specs)
         XCTAssertEqual(cards.map(\.label), ["Streaming", "Sampling"])
         XCTAssertEqual(cards.map { $0.rows.map(\.key) }, [["io-threads", "temp"], ["seed", "ctx"]])
     }
 
-    func testADeviceRowOffersAutomaticAndNamesWhatItComesTo() throws {
-        let row = ParamSpec(try JSON(parsing: #"""
-        {"key": "prefill-device", "type": "choice", "automatic": true, "automatic_label": "Automatic",
-         "choices": [{"value": "cpu", "label": "Processor"}, {"value": "NPU0", "label": "The NPU"}], "default": ""}
+    func testAMenuWordsItsValuesAndWhatAutomaticComesTo() throws {
+        let device = ParamSpec(try JSON(parsing: #"""
+        {"key": "prefill-device", "type": "choice", "automatic_label": "Automatic",
+         "choices": [{"value": "cpu", "label": "Processor"},
+                     {"value": "NPU0", "label": "The NPU", "verdict": {"badge": "Wrong results", "why": "It did not match."}}], "default": ""}
         """#))
-        XCTAssertTrue(row.automatic)
-        XCTAssertEqual(row.automaticLabel, "Automatic")
-        XCTAssertEqual(SettingsForm.automaticNow(row, .string("NPU0"), nil), "The NPU")
-        let planned = PlanDecision(knob: "prefill-device", value: "NPU0", source: "measured", reason: "")
-        XCTAssertEqual(SettingsForm.automaticNow(row, .string(""), planned), "The NPU")
-        XCTAssertEqual(SettingsForm.automaticNow(row, .null, nil), "")
-        XCTAssertFalse(ParamSpec(.object(["key": "k"])).automatic)
+        let cache = ParamSpec(try JSON(parsing: #"""
+        {"key": "size", "type": "int", "unit": "MiB", "custom": true, "min": 0, "max": 8192,
+         "choices": [{"value": "0", "label": "off"}, {"value": "4096", "label": "4 GiB"}],
+         "effects": [{"label": "Higher", "text": "Faster."}, {"label": "Lower", "text": "Less memory."}], "default": 0}
+        """#))
+        XCTAssertEqual(device.automaticLabel, "Automatic")
+        XCTAssertFalse(device.custom)
+        XCTAssertEqual(device.choices[1].verdict, "Wrong results")
+        XCTAssertEqual(device.choices[1].verdictWhy, "It did not match.")
+        XCTAssertTrue(cache.custom)
+        XCTAssertEqual(cache.effects.map(\.label), ["Higher", "Lower"])
+        XCTAssertEqual(SettingsForm.choiceOf(cache, .int(4096))?.label, "4 GiB")
+        XCTAssertNil(SettingsForm.choiceOf(cache, .int(5000)))
+        XCTAssertEqual(SettingsForm.valueText(cache, .int(5000)), "5000 MiB")
+        // Who the plan runs it on, else the value's words, else the plan's; "auto" says nothing.
+        let runs = PlanDecision(knob: "prefill-device", value: "NPU0", source: "measured", reason: "", nowText: "Card (1)")
+        XCTAssertEqual(SettingsForm.automaticNow(device, .string("cpu"), runs), "Card (1)")
+        XCTAssertEqual(SettingsForm.automaticNow(device, .string("NPU0"), nil), "The NPU")
+        XCTAssertEqual(SettingsForm.automaticNow(device, .string("auto"), nil), "")
+        XCTAssertEqual(SettingsForm.automaticNow(device, .null, nil), "")
     }
 
-    func testCardsTickedTogetherReadAndStoreAsTheirNames() throws {
-        let row = ParamSpec(try JSON(parsing: #"""
-        {"key": "devices", "type": "choice", "automatic": true, "automatic_label": "Automatic", "multiple": true,
-         "empty_value": "cpu", "empty_label": "Processor only",
-         "choices": [{"value": "GPU0", "label": "Card (1)"}, {"value": "GPU1", "label": "Card (2)"}], "default": "auto"}
-        """#))
-        XCTAssertTrue(row.multiple)
-        XCTAssertEqual(SettingsForm.multiSelected(row, .string("all")), ["GPU0", "GPU1"])
-        XCTAssertEqual(SettingsForm.multiSelected(row, .string("GPU1")), ["GPU1"])
-        XCTAssertEqual(SettingsForm.multiSelected(row, .string("cpu")), [])
-        XCTAssertEqual(SettingsForm.multiValue(row, ["GPU1", "GPU0"]), "GPU0,GPU1")
-        XCTAssertEqual(SettingsForm.multiValue(row, []), "cpu")
-        XCTAssertEqual(SettingsForm.automaticNow(row, .string("GPU0,GPU1"), nil), "Card (1), Card (2)")
-        XCTAssertEqual(SettingsForm.automaticNow(row, .string("cpu"), nil), "Processor only")
-    }
-
-    func testACardTwoBackendsDriveIsOneChoiceAndThePlanSaysWhoRunsIt() throws {
-        let row = ParamSpec(try JSON(parsing: #"""
-        {"key": "devices", "type": "choice", "automatic": true, "multiple": true, "empty_value": "cpu",
-         "choices": [{"value": "A0", "label": "Card (1)", "backends": [{"value": "A0", "label": "One"}, {"value": "B0", "label": "Two"}]},
-                     {"value": "A1", "label": "Card (2)", "verdict": {"badge": "Wrong results", "why": "It did not match."}}],
-         "default": "auto"}
-        """#))
-        XCTAssertEqual(row.choices[0].backends.map(\.label), ["One", "Two"])
-        XCTAssertEqual(row.choices[1].verdict, "Wrong results")
-        XCTAssertEqual(row.choices[1].verdictWhy, "It did not match.")
-        XCTAssertEqual(SettingsForm.choiceOf(row, "B0")?.value, "A0")
-        XCTAssertEqual(SettingsForm.multiSelected(row, .string("B0,A1")), ["B0", "A1"])
-        XCTAssertEqual(SettingsForm.multiValue(row, SettingsForm.withBackend(["A0", "A1"], row.choices[0], "B0")), "B0,A1")
-        let planned = PlanDecision(knob: "devices", value: "auto", source: "derived", reason: "", nowText: "Card (1), Card (2)")
-        XCTAssertEqual(SettingsForm.automaticNow(row, .string("cpu"), planned), "Card (1), Card (2)")
-    }
-
-    func testHelpSplitsAtTheFirstSentenceThatStandsAlone() throws {
-        func parts(_ help: String) -> (String, String) {
-            let p = ParamSpec(.object(["key": "k", "help": .string(help)])).helpParts
-            return (p.lead, p.rest)
-        }
-        XCTAssertEqual(parts("Run it on this device (e.g. HTP0) while decode stays.").1, "")
-        XCTAssertEqual(parts("Compute threads.").0, "Compute threads.")
-        XCTAssertEqual(parts("Short. Then a second sentence here.").1, "") // a lead under 24 characters stays whole
-        XCTAssertEqual(parts("").0, "")
+    func testATypedValueIsCheckedAgainstItsTypeAndBounds() throws {
+        let row = ParamSpec(try JSON(parsing: #"{"key": "n", "type": "int", "min": 1, "max": 16}"#))
+        XCTAssertNil(SettingsForm.problem(row, "8"))
+        XCTAssertNotNil(SettingsForm.problem(row, "x"))
+        XCTAssertNotNil(SettingsForm.problem(row, "0"))
+        XCTAssertNotNil(SettingsForm.problem(row, "17"))
     }
 
     func testConfigKnowsWhoSetWhat() throws {
