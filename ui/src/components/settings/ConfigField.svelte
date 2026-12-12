@@ -8,7 +8,8 @@
   import { server } from '../../stores/server.svelte';
   import { settings } from '../../stores/settings.svelte';
 
-  let { spec, readOnly = false, showLevel = false }: { spec: ParamSpec; readOnly?: boolean; showLevel?: boolean } = $props();
+  // `why`: say the plan's one-line reason for the value it chose.
+  let { spec, readOnly = false, showLevel = false, why = false }: { spec: ParamSpec; readOnly?: boolean; showLevel?: boolean; why?: boolean } = $props();
 
   const config = $derived(server.config);
   const decision = $derived(decisionsByKnob(planDecisions(config?.plan)).get(spec.key));
@@ -24,5 +25,6 @@
     needsReload={(config.reload_keys ?? []).includes(spec.key)}
     {readOnly}
     {showLevel}
+    {why}
   />
 {/if}

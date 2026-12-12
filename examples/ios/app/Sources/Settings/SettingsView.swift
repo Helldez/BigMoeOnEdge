@@ -2,12 +2,12 @@ import BmoeKit
 import SwiftUI
 
 /// Settings (docs/screens.md): the engine tunables a form offers, rendered from the parameter
-/// table, and the few settings that are the app's own. "Set by you" first, every row holding a
-/// value the person set, then one card per group of the table, in its order, listing the other
-/// rows the table puts on a form; every card starts closed. Below them, a card that opens Machine,
-/// where the rows about how this machine runs the model live (`group_place: machine`), and Advanced
-/// settings: every other answer row a client may set, folded and cut into the same groups. A link (`Navigator.openSetting`)
-/// opens its row's card and lands on it. Each row appears once.
+/// table, and the few settings that are the app's own. One card per group of the table, in its order,
+/// listing the rows the table puts on a form; every card starts closed and says how many of its rows
+/// the person set. Below them, a card that opens Machine, where the rows about how this machine runs
+/// the model live (`group_place: machine`), and Advanced settings: every other answer row a client
+/// may set, folded and cut into the same groups. A link (`Navigator.openSetting`) opens its row's
+/// card and lands on it. Each row appears once, whoever set it.
 struct SettingsView: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var nav: Navigator
@@ -16,7 +16,6 @@ struct SettingsView: View {
     @State private var openCards: Set<String> = []
     @State private var appOpen = false
     @State private var shareOpen = false
-    @State private var mineOpen = false
     @State private var advancedOpen = false
     @State private var focusKey: String?
     @State private var failure: String?
@@ -38,11 +37,9 @@ struct SettingsView: View {
                     Text(Words.t("settings.engine.lead")).font(.ui(13)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     tools
-                    let mine = SettingsForm.setByYou(engine.params, config: engine.config)
-                    if !mine.isEmpty { setByYouCard(mine) }
-                    ForEach(SettingsForm.cards(engine.params, setByYou: Set(mine.map(\.key)))) { c in card(c) }
+                    ForEach(SettingsForm.cards(engine.params)) { c in card(c) }
                     if engine.params.contains(where: \.onMachine) { machineCard }
-                    let advanced = SettingsForm.advancedCards(engine.params, setByYou: Set(mine.map(\.key)))
+                    let advanced = SettingsForm.advancedCards(engine.params)
                     if !advanced.isEmpty { advancedSection(advanced) }
                 }
                 AppSettingsSection(open: $appOpen)
@@ -73,8 +70,6 @@ struct SettingsView: View {
         .confirmationDialog(resetTitle, isPresented: $confirmReset, titleVisibility: .visible) {
             Button(Words.t("settings.reset"), role: .destructive) { resetAll() }
             Button(Words.t("action.keep"), role: .cancel) {}
-        } message: {
-            Text(Words.t("settings.mine.help"))
         }
     }
 
@@ -157,6 +152,10 @@ struct SettingsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
                     Text(c.label).font(.display(18)).foregroundStyle(Palette.accentInk)
                     Spacer()
+                    let yours = SettingsForm.yours(c.rows, userKeys: engine.config?.userKeys ?? [])
+                    if yours > 0 {
+                        Text(Words.t("machine.step.yours", ["n": yours])).font(.ui(12)).foregroundStyle(Palette.accentInk)
+                    }
                     Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(Palette.muted)
                 }
                 .contentShape(Rectangle())
@@ -170,15 +169,6 @@ struct SettingsView: View {
         .card(padding: 12)
     }
 
-    /// Every value the person set, wherever its row sits in the table: one place to see and undo them.
-    private func setByYouCard(_ specs: [ParamSpec]) -> some View {
-        VStack(alignment: .leading, spacing: Grid.s) {
-            CardHeader(title: "\(Words.t("settings.mine")), \(specs.count)", open: $mineOpen)
-            if mineOpen { rows(specs, readOnly: false) }
-        }
-        .card(padding: 12)
-    }
-
     private func rows(_ specs: [ParamSpec], readOnly: Bool, showLevel: Bool = false) -> some View {
         let decisions = Dictionary((engine.config?.plan ?? []).map { ($0.knob, $0) }, uniquingKeysWith: { _, last in last })
         let reload = Set(engine.config?.reloadKeys ?? [])
@@ -186,7 +176,7 @@ struct SettingsView: View {
             ForEach(Array(specs.enumerated()), id: \.element.key) { i, spec in
                 if i > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
                 ParamRow(spec: spec, readOnly: readOnly, showLevel: showLevel, decision: decisions[spec.key],
-                         needsReload: reload.contains(spec.key), focusRequest: focusKey == spec.key, onError: { failure = $0 })
+                         needsReload: reload.contains(spec.key), landing: focusKey == spec.key, onError: { failure = $0 })
                     .id("param-\(spec.key)")
             }
         }
@@ -194,8 +184,7 @@ struct SettingsView: View {
 
     // MARK: actions
 
-    /// A link to one setting lands on it: "Set by you" opened when the person set it, else its group's
-    /// card (under Advanced settings for a row the form leaves to the plan); the row scrolled into
+    /// A link to one setting lands on it: its group's card opened (under Advanced settings for a row the form leaves to the plan); the row scrolled into
     /// view and its field focused. Once per link.
     private func land(_ proxy: ScrollViewProxy) {
         guard let key = nav.settingTarget, engine.config != nil,
@@ -206,9 +195,7 @@ struct SettingsView: View {
             nav.openMachineSetting(key)
             return
         }
-        if SettingsForm.setByYou(engine.params, config: engine.config).contains(where: { $0.key == key }) {
-            mineOpen = true
-        } else if spec.form || spec.groupReadOnly {
+        if spec.form || spec.groupReadOnly {
             openCards.insert(spec.group)
         } else {
             advancedOpen = true
@@ -220,7 +207,7 @@ struct SettingsView: View {
             withAnimation { proxy.scrollTo("param-\(key)", anchor: .center) }
             focusKey = key
             // The focus is taken once: a later visit opens on the page, not on this row.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if focusKey == key { focusKey = nil } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if focusKey == key { focusKey = nil } }
         }
     }
 
@@ -235,299 +222,6 @@ struct SettingsView: View {
         let keys = resettable
         Task {
             do { try await engine.setConfig(reset: keys) } catch { failure = error.localizedDescription }
-        }
-    }
-}
-
-/// One parameter: its label, its help, its control by type, what its value means and what is
-/// usual, where its value came from and whether the loaded model runs with it.
-struct ParamRow: View {
-    @EnvironmentObject private var engine: Engine
-    let spec: ParamSpec
-    /// Shown, not edited: its group is set elsewhere (the model, from Models).
-    var readOnly = false
-    /// Say when the row is experimental or a debug aid (Advanced settings, where those rows live).
-    var showLevel = false
-    /// The applied plan's decision on this row, if it made one.
-    var decision: PlanDecision?
-    /// The value differs from the one the loaded session runs with (the server says which).
-    var needsReload = false
-    /// A link landed here: the field takes the focus.
-    var focusRequest = false
-    var onError: (String) -> Void
-
-    @State private var text = ""
-    @State private var more = false
-    @FocusState private var focused: Bool
-    /// A typed value waits for a pause, then saves (the web's form): the pending save, and whether
-    /// one is under way, which the row says.
-    @State private var pending: Task<Void, Never>?
-    @State private var saving = false
-
-    /// The typing pause a value saves after: the web form's.
-    static let saveDelay: UInt64 = 400_000_000
-
-    private var value: JSON { engine.config?[spec.key] ?? .null }
-    private var userSet: Bool { engine.config?.userKeys.contains(spec.key) == true }
-    private var source: SettingsForm.Source { SettingsForm.source(userSet: userSet, decision: decision) }
-    private var rejected: String? { engine.config?.rejected[spec.key] }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
-                Text(spec.label).font(.ui(17)).foregroundStyle(Palette.text)
-                Spacer(minLength: Grid.s)
-                if spec.kind == .bool, !readOnly { toggle }
-            }
-            if readOnly {
-                Text(readOnlyText).font(.ui(15)).foregroundStyle(Palette.text).lineLimit(2)
-            } else if spec.kind != .bool {
-                control
-            }
-            if let rejected {
-                // The limits appear only here, beside a value the server refused.
-                Text([rejected, spec.rangeText.map { "accepted: \($0)" }].compactMap { $0 }.joined(separator: ", "))
-                    .font(.ui(12)).foregroundStyle(Palette.err)
-            }
-            help
-            marks
-        }
-        .padding(.vertical, 10)
-        .padding(.leading, SettingsForm.isDefault(spec, value) ? 0 : 6)
-        .overlay(alignment: .leading) {
-            // A value off its default is edged in the accent, as the web form does.
-            if !SettingsForm.isDefault(spec, value) { Rectangle().fill(Palette.accent).frame(width: 2).padding(.vertical, 10) }
-        }
-        .onAppear {
-            text = value.display
-            if focusRequest { focused = true }
-        }
-        .onChange(of: value) { v in if !focused { text = v.display } }
-        .onChange(of: focusRequest) { if $0 { focused = true } }
-    }
-
-    /// Beside one device choice: the plan's finding against it, in the server's words, and, for a card
-    /// two backends drive, which of them, once the choice is the person's (`current`, the value in force).
-    @ViewBuilder
-    private func choiceExtras(_ c: ParamSpec.Choice, current: String?, onBackend: @escaping (String) -> Void) -> some View {
-        if !c.verdict.isEmpty {
-            Text(c.verdictWhy.isEmpty ? c.verdict : "\(c.verdict): \(c.verdictWhy)")
-                .font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-        }
-        if let current, c.backends.count > 1 {
-            Picker(c.label, selection: Binding(get: { c.values.contains(current) ? current : c.value }, set: onBackend)) {
-                ForEach(c.backends, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            .pickerStyle(.segmented)
-        }
-    }
-
-    /// The tag of "Automatic": no value of any row, since taking it sets none.
-    private static let automatic = "\u{0}automatic"
-
-    private var automaticText: String {
-        let label = spec.automaticLabel.isEmpty ? "Automatic" : spec.automaticLabel
-        let now = SettingsForm.automaticNow(spec, value, decision)
-        return !userSet && !now.isEmpty ? "\(label) (now: \(now))" : label
-    }
-
-    private var readOnlyText: String {
-        let shown = spec.kind == .path ? (value.display as NSString).lastPathComponent : value.display
-        return shown.isEmpty ? "none" : shown
-    }
-
-    /// The help's first sentence, always; the rest and the named values on demand.
-    @ViewBuilder
-    private var help: some View {
-        let parts = spec.helpParts
-        let extra = [parts.rest.isEmpty ? nil : parts.rest,
-                     spec.details.isEmpty ? nil : spec.details,
-                     spec.special.isEmpty ? nil : spec.special.map { "\($0.value) = \($0.label)" }.joined(separator: "; ")]
-            .compactMap { $0 }
-        if !parts.lead.isEmpty {
-            Text(parts.lead).font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-        }
-        if !extra.isEmpty {
-            if more {
-                ForEach(extra, id: \.self) {
-                    Text($0).font(.ui(12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Button(more ? Words.t("action.hideDetails") : Words.t("param.more")) { more.toggle() }
-                .font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
-        }
-    }
-
-    private var toggle: some View {
-        Toggle("", isOn: Binding(get: { value.bool ?? false }, set: { set(.bool($0)) }))
-            .labelsHidden()
-            .tint(Palette.accent)
-    }
-
-    @ViewBuilder
-    private var control: some View {
-        switch spec.kind {
-        case .choice where spec.automatic && spec.multiple:
-            // The cards the answer is written on, ticked together. Automatic ticked leaves them to the
-            // plan and shows what it holds; unticked, they are the person's, from what was in force.
-            let ticked = SettingsForm.multiSelected(spec, value)
-            VStack(alignment: .leading, spacing: Grid.s) {
-                Toggle(automaticText, isOn: Binding(get: { !userSet }, set: { on in
-                    on ? reset() : set(.string(SettingsForm.multiValue(spec, ticked)))
-                }))
-                ForEach(spec.choices, id: \.value) { c in
-                    let on = c.values.contains { ticked.contains($0) }
-                    Toggle(c.label, isOn: Binding(get: { on }, set: { tick in
-                        let next = tick ? ticked + [c.value] : ticked.filter { !c.values.contains($0) && $0 != c.value }
-                        set(.string(SettingsForm.multiValue(spec, next)))
-                    }))
-                    .disabled(!userSet)
-                    choiceExtras(c, current: on && userSet ? c.values.first { ticked.contains($0) } : nil) { to in
-                        set(.string(SettingsForm.multiValue(spec, SettingsForm.withBackend(ticked, c, to))))
-                    }
-                }
-                if userSet, ticked.isEmpty, !spec.emptyLabel.isEmpty {
-                    Text(spec.emptyLabel).font(.ui(12)).foregroundStyle(Palette.muted)
-                }
-            }
-            .font(.ui(15))
-            .tint(Palette.accent)
-        case .choice where spec.automatic:
-            // "Automatic" first, selected until the person sets a value; taking it removes theirs.
-            let chosen = userSet ? SettingsForm.choiceOf(spec, value.display) : nil
-            VStack(alignment: .leading, spacing: Grid.s) {
-                Picker(spec.label, selection: Binding(get: { userSet ? (chosen?.value ?? value.display) : Self.automatic },
-                                                      set: { $0 == Self.automatic ? reset() : set(.string($0)) })) {
-                    Text(automaticText).tag(Self.automatic)
-                    ForEach(spec.choices, id: \.value) { c in
-                        Text(c.verdict.isEmpty ? c.label : "\(c.label) (\(c.verdict))").tag(c.value)
-                    }
-                    if userSet, chosen == nil {
-                        Text(value.display).tag(value.display)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(Palette.accent)
-                if let chosen {
-                    choiceExtras(chosen, current: value.display) { set(.string($0)) }
-                }
-            }
-        case .choice:
-            Picker(spec.label, selection: Binding(get: { value.display }, set: { set(.string($0)) })) {
-                ForEach(spec.choices, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            .pickerStyle(.menu)
-            .tint(Palette.accent)
-        case .path:
-            // A path a client may set: one of the files the server lists.
-            Picker(spec.label, selection: Binding(get: { value.display }, set: { set(.string($0)) })) {
-                Text(Words.t("param.none")).tag("")
-                ForEach(engine.models.local) { Text($0.name).tag($0.path) }
-            }
-            .pickerStyle(.menu)
-            .tint(Palette.accent)
-        default:
-            HStack(spacing: Grid.s) {
-                TextField(spec.acceptsAuto ? "auto" : spec.label, text: $text)
-                    .font(.ui(15))
-                    .keyboardType(spec.kind == .text ? .default : spec.acceptsAuto ? .asciiCapable : .numbersAndPunctuation)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($focused)
-                    .onSubmit { commit() }
-                    .onChange(of: focused) { f in if !f { commit() } }
-                    .onChange(of: text) { _ in schedule() }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .overlay(RoundedRectangle(cornerRadius: Grid.control, style: .continuous).strokeBorder(focused ? Palette.focus : Palette.lineStrong, lineWidth: Grid.line))
-                if let unit = spec.unit { Text(unit).font(.ui(14)).foregroundStyle(Palette.muted) }
-                if saving || pending != nil {
-                    Text(Words.t("settings.saving")).font(.ui(12)).foregroundStyle(Palette.muted)
-                }
-                if spec.acceptsAuto && value.string != "auto" {
-                    Button("auto") { set(.string("auto")) }.buttonStyle(.appSecondary)
-                }
-            }
-            // Under the number: what the value means (0 = off), and what is usual. Never the type's limit.
-            if spec.kind == .int || spec.kind == .float {
-                HStack(spacing: Grid.s) {
-                    if let named = spec.specialLabel(value) {
-                        Text("= \(named)").font(.ui(12, weight: .semibold)).foregroundStyle(Palette.text)
-                    }
-                    if let usually = spec.typicalText { Text(usually).font(.ui(12)).foregroundStyle(Palette.muted) }
-                }
-            }
-        }
-    }
-
-    /// One chip for where the value came from, the row's other marks, and the way back.
-    private var marks: some View {
-        let planText = decision.map { $0.valueText.isEmpty ? $0.value : $0.valueText } ?? ""
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: Grid.s) {
-                if !readOnly {
-                    Badge(text: source.text, color: source == .you ? Palette.accent : source == .plan ? Palette.ok : Palette.muted)
-                }
-                if showLevel, spec.level == .experimental || spec.level == .debug {
-                    Badge(text: spec.level.rawValue, color: Palette.warn)
-                }
-                if spec.lossy { Badge(text: Words.t("param.lossy"), color: Palette.warn) }
-                if spec.scope == .request { Badge(text: Words.t("param.request"), color: Palette.accentInk) }
-                if needsReload { Badge(text: Words.t("param.reload"), color: Palette.warn) }
-            }
-            if userSet, !readOnly {
-                // Taking the plan's value is removing the person's: the plan's layer is beneath it.
-                if SettingsForm.differsFromPlan(value, decision) {
-                    link(planText.isEmpty ? Words.t("param.usePlan") : Words.t("param.usePlan.value", ["value": planText]))
-                } else if decision?.isSet == true {
-                    link(Words.t("param.letPlan"))
-                } else {
-                    link(Words.t("param.reset"))
-                }
-            }
-        }
-    }
-
-    private func link(_ title: String) -> some View {
-        Button(title) { reset() }.font(.ui(13)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
-    }
-
-    /// A save once typing pauses, replacing the one a key before asked for.
-    private func schedule() {
-        pending?.cancel()
-        guard focused, text != value.display else {
-            pending = nil
-            return
-        }
-        pending = Task {
-            try? await Task.sleep(nanoseconds: Self.saveDelay)
-            guard !Task.isCancelled else { return }
-            pending = nil
-            commit()
-        }
-    }
-
-    /// Saves the typed value: a pause in typing, Return, or leaving the field. The server is the one
-    /// to refuse it, and its reason shows under the row (the config's `rejected`): a text that is not
-    /// a number goes as it is, so the refusal is the server's, in the server's words.
-    private func commit() {
-        pending?.cancel()
-        pending = nil
-        guard text != value.display else { return }
-        set(spec.value(fromText: text) ?? .string(text))
-    }
-
-    private func set(_ v: JSON) {
-        saving = true
-        Task {
-            defer { saving = false }
-            do { try await engine.setConfig([spec.key: v]) } catch { onError("\(Words.t("settings.saveFailed")) \(error.localizedDescription)") }
-        }
-    }
-
-    private func reset() {
-        Task {
-            do { try await engine.setConfig(reset: [spec.key]) } catch { onError(error.localizedDescription) }
         }
     }
 }

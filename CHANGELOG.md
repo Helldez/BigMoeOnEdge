@@ -42,14 +42,27 @@ Semantic Versioning.
   desktop, Android and iOS, a load or measurement that starts, from any screen or any client, takes
   the person to the screen that shows its progress and the plan it runs on. The first run keeps its
   own steps.
+- **Settings say what a value does, and set it from a menu** (#880), the same on the web, desktop,
+  Android and iOS. Every setting has a line for a higher and a lower value (On and Off for a
+  switch), and every number and device is a menu: Automatic with what it comes to now, values that
+  fit this machine, and Custom to type one. Writing the answer and Device backends were lists to
+  tick. The Wizard's steps draw the same rows with the plan's reason beside each, in the order
+  `--auto` settles them: where it runs, memory, prefill, expert cache, expert streaming, prefetch,
+  speculative decoding; the experimental and debug rows are folded at the foot of each step. Keep
+  this, the speed and memory priced against the plan, and the Set by you card are gone: a row stays
+  where it is when it is set, and has one way back, Back to automatic.
+- **A typed setting saves the same way everywhere** (#880): with the check beside the field, Enter or
+  Done, or on leaving it. The web saved on a typing pause, which could store half a number.
+- **`GET /api/params` carries what those menus need** (#880): `choices` on numbers too, `custom` and
+  `effects`. `automatic`, `multiple`, `empty_value`, `empty_label` and a choice's `backends` are gone:
+  a card two backends drive is one choice per backend, and several cards are offered as combinations.
 - **The phone apps and the web/desktop UI behave the same where the platform allows** (#880). Sizes
   are written in binary units everywhere (one file no longer reads 16.1 GiB on the desktop and
   17.3 GB on a phone), and a token's time split adds to exactly 100 on every UI, both checked against
   one set of cases (`ui/src/lib/parity.json`). An answer keeps the reader where they scrolled, with
   Jump to latest, on all three (iOS always scrolled to the bottom). The phones get the conversation
-  search, Thinking per message, Settings that save on a typing pause with a "Saving…" note and the
-  server's own refusal, the web's setup steps, the CPU temperature where iOS dropped it, and on
-  Machine a value tried before it is kept, with what it changes and the recent runs. The command a
+  search, Thinking per message, the web's setup steps, the CPU temperature where iOS dropped it, and
+  on the Wizard the recent runs. The command a
   person copies sits in one place on every UI, folded on Machine.
 - **The code is split by concern, and what was written several times is written once** (#883).
   The largest files are now groups of files named for what they hold: the planner (one file per
