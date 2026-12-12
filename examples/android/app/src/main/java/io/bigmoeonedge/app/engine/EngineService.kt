@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.system.Os
 import android.util.Log
+import io.bigmoeonedge.app.R
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.data.EngineLog
 import io.bigmoeonedge.app.data.ModelManager
@@ -333,7 +334,9 @@ class EngineService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("BigMoeOnEdge")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            // Still, never a system transfer icon: that one is an endless animation, and this notification
+            // stays for as long as the engine runs (#869).
+            .setSmallIcon(R.drawable.ic_logo)
             .setOngoing(true)
             .build()
     }
