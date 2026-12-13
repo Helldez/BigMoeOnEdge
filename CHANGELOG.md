@@ -6,7 +6,7 @@ Semantic Versioning.
 
 ## [Unreleased]
 
-## [0.56.0] - 2026-12-11
+## [0.56.0] - 2026-12-13
 
 ### Added
 - **The server keeps the per-token metrics records, and every UI reads them** (#880). One CSV per
