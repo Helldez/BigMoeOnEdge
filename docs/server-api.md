@@ -162,10 +162,11 @@ other software, or other people, on that machine or on a network it was told to 
   models are kept in, and the backend-pack and update routes ([Backend packs and updates](#backend-packs-and-updates)).
 - A server started by an app with `--parent-pid PID` stops when that process ends, so an app that
   crashes leaves no server holding the port and a model's memory.
-- Over the API a client may name one file to open, the model, and it is only read (what it may delete is a model as the listing names it, above). Parameters that make
+- Over the API a client may name the files an engine opens, the model and those made for it (its projector, a
+  LoRA adapter, a draft model, a head file), and they are only read (what it may delete is a model as the listing names it, above). Parameters that make
   the engine write a file are set at launch and are refused over `PUT /api/config`.
-- A client on the network (a connection whose peer address is not loopback) may name a model only
-  in a folder the server lists models from: the models directory and each `--scan-dir`. The path is
+- A client on the network (a connection whose peer address is not loopback) may name a model, or a file
+  made for one, only in a folder the server lists models from: the models directory and each `--scan-dir`. The path is
   made canonical first, with every `..` and symbolic link resolved, a relative one taken inside the
   models directory, and anything that resolves elsewhere
   is refused: `403` with `code: "outside_models_dir"` on `POST /api/session/load`, a `rejected`
@@ -318,6 +319,7 @@ key, under the same security statement.
   "model": {"path": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf", "name": "Qwen3-30B-A3B-Q4_K_M.gguf",
             "arch": "qwen3moe", "n_ctx": 16384, "n_expert_used": 8, "think_ctl": "template",
             "load_s": 12.4, "streaming": true, "vision": true, "projector": "mmproj-Qwen3-30B-A3B-Q8_0.gguf",
+            "lora": "",
             "compute_threads": 8, "busy_threads": 12,
             "ctx_advice": {"recommended": 16384, "short": true, "param": "ctx-size", "refused": false,
                            "warn": false}},
@@ -458,7 +460,7 @@ row's place in the array is not its group's: a group's rows need not be contiguo
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
 sets with a control of its own (the model file, from the model list), which a settings form shows
 without editing; the field is absent otherwise. `group_place` says where a front-end shows the
-group: `answer` (what the reply is: its length, thinking, sampling, quality trades) in Settings,
+group: `answer` (what the reply is: the files used beside the model, its length, thinking, sampling, quality trades) in Settings,
 `machine` (how this machine runs it: devices and threads, streaming, cache, memory, speculation,
 diagnostics) on the Wizard beside the plan. `group_part` (`compute`, `memory` or `storage`;
 absent otherwise) names the part of the machine a `machine` group is about, whose picture a front-end
@@ -585,11 +587,24 @@ part is refused with `400` rather than dropped.
 
 **Images.** A model loaded with its projector reads them (`GET /api/info` says so: `model.vision`,
 and `model.projector` names the file). The projector is the `mmproj` GGUF the model's own conversion
-writes; put it in the model's folder and the server pairs the two by their headers: both name the
-same base model in `general.name`, letters and digits compared. A projector that names another
-model is never paired, however alone it is in the folder; the folder's only projector goes with a
-model only when one of the two headers has no name to check. Or name it with the `mmproj`
-parameter.
+writes. A model added from a Hugging Face repository downloads its own ([below](#post-apihfmodels)); one
+put in the model's folder by hand is paired by the headers: both name the same base model in
+`general.name`, letters and digits compared, and of several precisions that do, the smallest is used. A
+projector that names another model is never paired, however alone it is in the folder; the folder's only
+projector goes with a model only when one of the two headers has no name to check. Or name it with the
+`mmproj` parameter: there a projector whose output is as wide as the model's hidden state is used too,
+whatever it is called, since a fine-tune keeps its base's, and so is the one downloaded with the model.
+
+**LoRA adapters.** The `lora` parameter names one adapter (a gguf whose `general.type` is `adapter`) and
+`lora-scale` how strongly it is applied, `1` as it was trained. It is made for one model: the same
+`general.architecture`, and every weight it changes is one the model has, at its size. It changes the
+answers, so none is ever applied unasked, however alone it is in the folder. Its weights stay in memory
+beside the model and a streamed expert's delta is added after the expert is read, so the model still
+streams. An adapter that switches on at a phrase in the prompt (an activated LoRA) is refused at load.
+
+**A file named for another model** does not stop a load. The settings are shared by every model, so a
+projector, an adapter or a draft file that does not fit the model being loaded is left out, and
+`GET /api/config` says so in `unmet`; it is used again with the model it fits.
 
 **Draft models and head files.** A file drafts for a model by the facts llama.cpp's speculative driver
 checks the pair by, read from both headers: the model's vocabulary (the same token count and the same
@@ -957,7 +972,7 @@ under the same key and origin rules as `/api/*` and `/v1/*`, except that `/healt
 `/chat/completions`, `/responses` and `/models` answer as their `/v1` routes; `/completion` is
 [the text completion](#text-completion-completion-and-v1completions). Not implemented, from
 llama-server: `/infill`, embeddings and
-reranking, LoRA adapters, slot save and restore, serving several models (`/models/load`), and
+reranking, changing LoRA adapters per request (`/lora-adapters`; one is applied at load, `lora`), slot save and restore, serving several models (`/models/load`), and
 parallel slots: this server answers one turn at a time.
 
 ## Decide
@@ -1175,12 +1190,16 @@ says how a model runs only once `complete` and `arch` are set. `role` is what th
 architecture `clip`; a model entry's own `projector` is the name of the one in its folder that goes
 with it, by `general.name`, "" when none does); `draft` (a draft head for speculative decoding: it names another model's
 `<arch>.target_layers`, or every one of its `<arch>.block_count` blocks is a prediction head,
-`<arch>.nextn_predict_layers`); `other` (another `general.type`, or no `<arch>.block_count` at
+`<arch>.nextn_predict_layers`); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
 all); `""` when the header could not be read. A UI lists anything but `model` and `""` apart from
-the models, as files that are not loaded on their own. Catalog `status`: `on_disk`, `downloading`, `available`. `files` is every file of the
+the models, as files that are not loaded on their own. A `projector`, `draft` or `adapter` carries `goes_with`, the
+names of the models listed that it fits, and one that is used only where the person chooses it (an
+adapter) `setting`: `{"key", "chosen"}`, the parameter that names it and whether it names this file, so a
+UI offers Use and Stop using without knowing the parameter. Catalog `status`: `on_disk`, `downloading`, `available`. `files` is every file of the
 entry with its URL, in order, for a client that downloads for itself (a phone, where the server
-has no `curl`), and its `sha256` when the catalog names one (64 lowercase hex digits; absent
-otherwise), which the Android app checks its download against as the server does, and the iOS
+has no `curl`), its `sha256` when the catalog names one (64 lowercase hex digits; absent
+otherwise), and `beside: true` on a file that is not the model's own but downloaded with it (its projector,
+last in the list). The digest is what the Android app checks its download against as the server does, and the iOS
 app too; `file` and `bytes` are the first file's name and the whole entry's size. A catalog row is held to what its fields
 become: `name` a bare file name (no separator, no `.` or `..`, no drive colon), `url` an https
 URL (plain http only under an http mirror named with `--hf-endpoint`), `sha256` a digest when present. An entry with a file that fails this is not listed, and the
@@ -1453,8 +1472,17 @@ preselect it.
 ```json
 {"repo": "ggml-org/gemma-4-26B-A4B-it-GGUF", "revision": "main", "file": "",
  "models": [{"name": "gemma-4-26B-A4B-it-Q4_0.gguf", "quant": "Q4_0", "bytes": 14618145824, "role": "model",
-             "count": 1, "complete": true, "files": [{"path": "gemma-4-26B-A4B-it-Q4_0.gguf", "bytes": 14618145824}]}]}
+             "count": 1, "complete": true, "files": [{"path": "gemma-4-26B-A4B-it-Q4_0.gguf", "bytes": 14618145824}],
+             "projector": {"path": "mmproj-gemma-4-26B-A4B-it-F16.gguf", "bytes": 1194000000}}]}
 ```
+
+`projector` is the one downloaded with the model, absent where the repository has none. It is chosen from
+the listing: among the projectors in the model's folder or one above it, the one whose name holds the
+model's, then the nearest folder, then the smallest, since they differ in precision. `POST /api/hf/inspect`
+counts it in the disk and the speed it gives, and `POST /api/hf/add` downloads it after the model;
+`"projector": false` in either leaves it out. It is saved as `<owner>_<repository>-<its name>`, because
+repositories give their projectors the same few names and one folder holds every model; two
+quantizations of one repository share the file, fetched once.
 
 A set missing shards is completed from the same repository where it can be: one shard may be kept
 once under another name and shared by several sets (a table every quantization of a model reads),
@@ -1468,7 +1496,8 @@ stand-in under the missing shard's name, so the set loads as gguf-split wrote it
 is no longer listed as a model of its own. A listing with no incomplete set reads no header.
 
 `role` here comes from the file NAME, because the listing reads no header: `projector` for a name
-with `mmproj` in it, `draft` for one starting `mtp-`, `dflash-` or `draft-`, `model` otherwise. Names
+with `mmproj` in it, `adapter` for one with the word `lora`, `draft` for one starting `mtp-`, `dflash-` or
+`draft-`, `model` otherwise. Names
 are a convention and not the format, so this only orders the listing (what the names suggest are
 models first, then the companion files) and lets a UI group them; `POST /api/hf/inspect` reads the
 header and decides.
@@ -1480,7 +1509,7 @@ exist or needs a token answers through it as `401`); `404` when the site answers
 
 ### `POST /api/hf/inspect`
 
-Body `{"repo", "name": "<a model's name from the listing>", "token"}`. What the model is before
+Body `{"repo", "name": "<a model's name from the listing>", "token", "projector"}`. What the model is before
 a byte of it is downloaded: its header, read through a range request (the first tens of
 megabytes of each shard) and parsed by the planner's own model probe, set against this machine.
 
@@ -1506,9 +1535,9 @@ the verdict weighs it, not `dense_bytes`. `model.readable` false means the heade
 whose experts this engine does not stream carries the reason in `refusal` and `streamable` false.
 `model.role` is what the file is for, by its header, as `GET /api/models` has it; `type` and
 `block_count` are the header's `general.type` and `<arch>.block_count` it was read from. A file
-that is not a model (a projector, a draft head, or no language model at all) is `verdict.mode`
-`not a model`, with a sentence saying what it is, and `downloadable` false: it cannot be chatted
-with. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
+that is not a model (a projector, a LoRA adapter, a draft head, or no language model at all) is
+`verdict.mode` `not a model`, with a sentence saying what it is. A projector and an adapter may still be
+downloaded, for the models they were made for; for the rest `downloadable` is false. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
 false only when the disk cannot take what is still to download (`present_bytes` is what is
 already there, complete).
 
@@ -1516,7 +1545,8 @@ already there, complete).
 it, shown as the verdict's headline: `fits` (it streams and its resident floor fits what this process
 may hold), `no_streaming` (a dense model,
 or a MoE this build does not stream: it runs whole from the file), `will_not_fit` (its resident
-floor is more than this process may hold), `no_disk` (the disk cannot take it), `not_a_model`,
+floor is more than this process may hold), `no_disk` (the disk cannot take it), `companion` (a projector or a LoRA
+adapter: no model, but a file one uses), `not_a_model`,
 `unknown` (the header did not parse, or it streams and the memory free here could not be read,
 which the headline says). A UI keeps no threshold of its own; it shows the line and
 colours by the code, and a code it does not know gets no colour.

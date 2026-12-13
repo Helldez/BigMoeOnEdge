@@ -98,6 +98,9 @@ add_test(NAME device_answer COMMAND bmoe_device_answer_test)
 add_executable(bmoe_drafter_session_test drafter_session_test.cpp)
 target_link_libraries(bmoe_drafter_session_test PRIVATE bmoe_core)
 
+add_executable(bmoe_lora_session_test lora_session_test.cpp)
+target_link_libraries(bmoe_lora_session_test PRIVATE bmoe_core)
+
 add_executable(bmoe_output_constraint_session_test output_constraint_session_test.cpp)
 target_link_libraries(bmoe_output_constraint_session_test PRIVATE bmoe_core)
 target_include_directories(bmoe_output_constraint_session_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/engine)
@@ -343,6 +346,23 @@ if(PYTHON3)
 
         add_test(NAME moe_gates_${spec} COMMAND bmoe_moe_gates ${_model} ${_gate_args})
         set_tests_properties(moe_gates_${spec} PROPERTIES FIXTURES_REQUIRED ${_fixture})
+
+        # A LoRA adapter for the same model, and the session that applies it. The first layout's adapter
+        # stands in for "another model's" on the ones after it.
+        set(_lora "${CMAKE_CURRENT_BINARY_DIR}/tiny-lora-${spec}.gguf")
+        add_test(
+            NAME moe_make_tiny_lora_${spec}
+            COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/make-tiny-lora.py --model ${_model} --out ${_lora}
+        )
+        set_tests_properties(moe_make_tiny_lora_${spec} PROPERTIES
+                             FIXTURES_REQUIRED ${_fixture} FIXTURES_SETUP TINY_MOE_LORA_${spec})
+        add_test(NAME lora_session_${spec} COMMAND bmoe_lora_session_test ${_model} ${_lora} ${_other_lora})
+        set_tests_properties(lora_session_${spec} PROPERTIES
+                             FIXTURES_REQUIRED "${_fixture};TINY_MOE_LORA_${spec};${_other_lora_fixture}")
+        if(NOT _other_lora)
+            set(_other_lora ${_lora})
+            set(_other_lora_fixture "TINY_MOE_LORA_${spec}")
+        endif()
     endforeach()
 
     add_test(NAME output_constraint_session COMMAND bmoe_output_constraint_session_test

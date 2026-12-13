@@ -74,8 +74,8 @@ You can load any MoE GGUF that llama.cpp loads, in any quantization; the engine 
 Its answers match the model held whole in memory, and the tests compare the two byte for byte.
 
 You run it as a desktop or phone app, or as `bmoe-server`, which speaks the OpenAI and Anthropic APIs
-so coding agents can connect to it. The app also has an agent of its own, and it reads images when you
-add the model's projector file.
+so coding agents can connect to it. The app also has an agent of its own. It reads images with a model
+that has a projector, downloaded with it, and applies a LoRA adapter you choose.
 
 ## Platforms
 

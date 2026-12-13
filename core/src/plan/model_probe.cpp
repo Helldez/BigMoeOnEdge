@@ -51,6 +51,13 @@ GgufHeaderFacts probe_gguf_header(const char * model_path) {
     return h;
 }
 
+bool probe_lora_fits(const char * model_path, const char * adapter_path) {
+    const GgufOffsets adapter = read_gguf_offsets(adapter_path);
+    if (!adapter.ok) return false;
+    const GgufOffsets model = read_gguf_offsets(model_path);
+    return model.ok && lora_matches(model, adapter);
+}
+
 ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     ModelProfile m;
     if (!model_path || !*model_path) {

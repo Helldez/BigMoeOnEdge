@@ -61,6 +61,7 @@ json header_facts_json(const RemoteHeader & r) {
           {"mtp_block_bytes", m.mtp_block_bytes},
           {"n_mtp_layer", m.n_mtp_layer},
           {"projector_bytes", m.projector_bytes},
+          {"adapter_bytes", m.adapter_bytes},
           {"embedding_tensors", m.embedding_tensors},
           {"expert_file", m.expert_file},
           {"largest_expert_layer_bytes", m.largest_expert_layer_bytes},
@@ -124,6 +125,7 @@ bool header_facts_from(const json & j, RemoteHeader & out) {
         p.mtp_block_bytes = m.at("mtp_block_bytes").get<uint64_t>();
         p.n_mtp_layer = m.at("n_mtp_layer").get<uint32_t>();
         p.projector_bytes = m.at("projector_bytes").get<uint64_t>();
+        p.adapter_bytes = m.at("adapter_bytes").get<uint64_t>();
         p.embedding_tensors = m.at("embedding_tensors").get<std::vector<std::string>>();
         p.expert_file = m.at("expert_file").get<std::string>();
         p.largest_expert_layer_bytes = m.at("largest_expert_layer_bytes").get<uint64_t>();

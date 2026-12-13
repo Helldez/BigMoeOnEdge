@@ -16,9 +16,14 @@ public struct LocalModel: Equatable, Sendable, Identifiable {
     public let arch: String
     public let streamable: Bool
     public let complete: Bool
-    /// What its header says it is for: `model`, `projector`, `draft`, `other`; "" when the header
+    /// What its header says it is for: `model`, `projector`, `draft`, `adapter`, `other`; "" when the header
     /// could not be read (`FileRole`).
     public let role: String
+    /// A companion file: the models listed that it goes with; nil from a server that does not say.
+    public let goesWith: [String]?
+    /// A companion used only where it is chosen: the setting that names it, "" for the others.
+    public let settingKey: String
+    public let chosen: Bool
     public var id: String { path }
 
     public init(_ j: JSON) {
@@ -33,6 +38,9 @@ public struct LocalModel: Equatable, Sendable, Identifiable {
         streamable = j["streamable"].bool(or: false)
         complete = j["complete"].bool(or: true)
         role = j["role"].string(or: "")
+        goesWith = j["goes_with"].array?.map { $0.string(or: "") }
+        settingKey = j["setting"]["key"].string(or: "")
+        chosen = j["setting"]["chosen"].bool(or: false)
     }
 }
 
@@ -47,11 +55,22 @@ public enum FileRole {
 
     public static func label(_ role: String) -> String {
         switch role {
-        case "projector": return "projector"
-        case "draft": return "draft head"
-        case "model": return "model"
-        default: return "not a model"
+        case "projector": return Words.t("role.projector")
+        case "draft": return Words.t("role.draft")
+        case "adapter": return Words.t("role.adapter")
+        case "model": return Words.t("role.model")
+        default: return Words.t("role.other")
         }
+    }
+
+    /// Which of the models listed a companion file goes with, in words; "" where the server does not say.
+    /// Two are named and the rest counted.
+    public static func goesWith(_ models: [String]?) -> String {
+        let named = 2
+        guard let models else { return "" }
+        if models.isEmpty { return Words.t("models.companion.forNone") }
+        let names = models.prefix(named).joined(separator: ", "), n = models.count - named
+        return n > 0 ? Words.t("models.companion.forMore", ["names": names, "n": n]) : Words.t("models.companion.for", ["names": names])
     }
 
     /// The models first, the companion files after them, each in the order given.

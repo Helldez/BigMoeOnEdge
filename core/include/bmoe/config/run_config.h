@@ -2,6 +2,7 @@
 // umbrella).
 #pragma once
 
+#include "bmoe/config/lora.h"
 #include "bmoe/config/moe_stream.h"
 #include "bmoe/config/prefill_device.h"
 #include "bmoe/config/sampling.h"
@@ -81,6 +82,7 @@ struct RunConfig {
     // size (0 = the projector's own cap, thousands for a photo). Each is prefilled as a prompt token,
     // so the cap is what an image costs: a host that prefills image tokens slowly wants few.
     int image_max_tokens = 0;
+    LoraConfig lora; // an adapter applied to the model; none by default
     std::string prompt = "The capital of Japan is";
     // Image files the prompt places with image_marker() (bmoe/chat.h), in order: the one-shot run's
     // input beside `prompt`, read by the front-end and handed to the session as bytes.

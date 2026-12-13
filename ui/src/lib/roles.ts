@@ -1,25 +1,40 @@
 // What a gguf file is for, as the server reports it (`role`, docs/server-api.md, "Models"): a
 // model to chat with, or a companion file that only goes with one. The server decides; this only
 // names the answer and keeps the companions apart so they do not read as models.
+import { t } from './text';
 
-/** True for a file the server says is not a model to load: a projector, a draft head, anything else. */
+/** True for a file the server says is not a model to load: a projector, an adapter, a draft head, anything else. */
 export function isCompanion(role: string | undefined): boolean {
   // "" is a header that could not be read: nothing is known, so it is not set aside.
   return !!role && role !== 'model';
 }
 
-/** A person's word for a companion role. */
+/** A person's word for a role. */
 export function roleLabel(role: string): string {
   switch (role) {
     case 'projector':
-      return 'projector';
+      return t('role.projector');
     case 'draft':
-      return 'draft head';
+      return t('role.draft');
+    case 'adapter':
+      return t('role.adapter');
     case 'model':
-      return 'model';
+      return t('role.model');
     default:
-      return 'not a model';
+      return t('role.other');
   }
+}
+
+/** How many of the models a companion goes with are named; the rest are counted. */
+const NAMED = 2;
+
+/** Which of the models listed a companion file goes with, in words; "" where the server does not say. */
+export function goesWith(models: readonly string[] | undefined): string {
+  if (!models) return '';
+  if (!models.length) return t('models.companion.forNone');
+  const names = models.slice(0, NAMED).join(', ');
+  const n = models.length - NAMED;
+  return n > 0 ? t('models.companion.forMore', { names, n }) : t('models.companion.for', { names });
 }
 
 /** The models first, the companion files after them, each in the order given. */

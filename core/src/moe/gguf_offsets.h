@@ -57,6 +57,11 @@ struct GgufOffsets {
 // split set. Returns ok=false if any file cannot be opened as gguf or a shard is missing.
 GgufOffsets read_gguf_offsets(const char * path);
 
+// Whether `adapter` holds low-rank deltas of `model`'s own weights: at least one `<weight>.lora_a` /
+// `.lora_b` pair, and every pair of a weight the model has, at that weight's width on both sides.
+// The check llama.cpp makes when it loads an adapter, on the two files' tensor lists alone.
+bool lora_matches(const GgufOffsets & model, const GgufOffsets & adapter);
+
 // The handful of model metadata needed BEFORE the model is loaded: the architecture (to
 // build arch-prefixed metadata keys) and the MoE expert counts. Read via the public gguf
 // API, so no per-architecture constants leak into the engine — the arch string drives the

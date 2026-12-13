@@ -72,14 +72,15 @@ std::vector<FileStamp> model_set_stamp(const std::string & path);
 
 // What a gguf file is for, from its header: a model to chat with, or a file that only goes with
 // one. Names (`mmproj-`, `mtp-`) are a convention and not the format, so they never decide this.
-enum class FileRole { Unknown, Model, Projector, Draft, Other };
+enum class FileRole { Unknown, Model, Projector, Draft, Adapter, Other };
 
-// "model", "projector", "draft", "other"; "" for Unknown (the header could not be read).
+// "model", "projector", "draft", "adapter", "other"; "" for Unknown (the header could not be read).
 const char * file_role_name(FileRole r);
 
 // The role the header facts give. A projector says so (`general.type` "mmproj", or llama.cpp's
 // projector architecture); a draft reads another model's layers (`<arch>.target_layers`) or is
-// nothing but prediction heads (every block counted in `<arch>.nextn_predict_layers`); a file
+// nothing but prediction heads (every block counted in `<arch>.nextn_predict_layers`); an adapter
+// says so (`general.type` "adapter"); a file
 // that declares another type, or no transformer blocks at all, is no causal language model. A
 // model that carries its own prediction head beside its blocks is a model.
 FileRole file_role(const GgufHeaderFacts & h);
@@ -92,27 +93,40 @@ FileRole file_role_hint(const std::string & name);
 struct CompanionFile {
     std::string path;
     GgufHeaderFacts header;
+    uint64_t bytes = 0;
 };
 
-// The projector that goes with a model, among the files of its folder: the one whose header names
-// the same base model (`general.name`, compared by its letters and digits, since one conversion
-// writes "Qwen3.6 35B A3B" and another "Qwen3.6-35B-A3B"); failing that, the folder's only
-// projector. "" when there is none or more than one fits: a choice the person makes with {mmproj}.
-// Names of files never decide; headers do.
-std::string projector_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder);
-
-// Whether a file can draft for a model, read from both headers; no name decides, since a drafter's
-// `general.name` is whatever its conversion wrote ("Qwendflash" beside "Qwen3.6 35B A3B"). Either kind
-// has the model's vocabulary (the same token count and the same hash of every token's text) and its
-// hidden width. A Drafter is a model of its own that reads this one's layers (`<arch>.target_layers`),
-// all of them layers the model has: the facts llama.cpp's speculative driver checks the pair by. A
-// DraftHead is nothing but the prediction blocks of a model of the same architecture.
+// Whether a file goes with a model, read from both headers; no file name decides.
+//
+// A Projector names the same base model (`general.name`, compared by its letters and digits, since one
+// conversion writes "Qwen3.6 35B A3B" and another "Qwen3.6-35B-A3B"), or one of the two names none.
+//
+// An Adapter is of the model's architecture. Which weights it changes is in its tensor list, not its
+// header: the library asks that too (probe.h: probe_lora_fits).
+//
+// For a draft the name says nothing, since a drafter's `general.name` is whatever its conversion wrote ("Qwendflash"
+// beside "Qwen3.6 35B A3B"). Either kind has the model's vocabulary (the same token count and the same hash of every
+// token's text) and its hidden width. A Drafter is a model of its own that reads this one's layers
+// (`<arch>.target_layers`), all of them layers the model has: the facts llama.cpp's speculative driver checks the pair
+// by. A DraftHead is nothing but the prediction blocks of a model of the same architecture.
 bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const GgufHeaderFacts & file);
 
-// The one file of `folder` that fits, or "" when none does or several do (then it is the person's
-// choice), or for a DraftHead when the model carries its own. The plan weighs what is found beside the model's own head
-// and no draft (docs/hardware-planning.md).
+// The file of `folder` a load uses with nothing named, or "" when none does. A draft: the one that
+// fits; several are the person's choice, and a model that carries its own head needs no head file. The
+// plan weighs what is found beside the model's own head and no draft (docs/hardware-planning.md). A
+// projector: the one that names the model, the smallest where several do, as they differ only in
+// precision; else the folder's only projector, where a name is missing. An adapter: never, since it
+// changes the answers.
 std::string companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder);
+
+// The file of `kind` a load uses where the person named `named` (its path empty: none): that one where
+// it fits the model, else what companion_for finds. So a file named for one model never stops another
+// from loading. A projector the person named is used by its width alone too (what it writes is as wide as
+// the model reads) where none names the model: a fine-tune keeps its base's under a name of its own.
+std::string companion_used(CompanionKind kind,
+                           const GgufHeaderFacts & model,
+                           const CompanionFile & named,
+                           const std::vector<CompanionFile> & folder);
 
 // `general.name` as compared above: lowercase letters and digits, nothing else.
 std::string name_key(const std::string & name);

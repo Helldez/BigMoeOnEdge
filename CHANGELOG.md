@@ -7,6 +7,18 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **A model brings its projector** (#897). Adding a vision model from a Hugging Face repository downloads
+  the repository's projector with it (a tick on the check leaves it out; `"projector": false` over the
+  API), so it reads images with nothing to place by hand. Repositories all name theirs `mmproj-F16.gguf`
+  or so, and one folder keeps one of them: it is now saved under its repository's name, shared by the
+  quantizations of one repository and fetched once. **Projector file** and **Image tokens** are in Settings
+  on every UI, where they were hidden, and the first lists the ones found.
+- **LoRA adapters** (#897). `--lora FILE` and `--lora-scale` apply one adapter over a streamed or a held
+  model, gated byte for byte on every expert layout, and priced by `--auto`. On every UI an adapter is
+  listed on Models with the models it was made for, with **Use** and **Stop using**, and is in Settings;
+  none is ever applied unasked. The Hugging Face check names an adapter as one and lets it be downloaded.
+- **Models says what each companion file goes with** (#897): a projector, an adapter or a draft file names
+  the models on this machine it fits (`goes_with` in `GET /api/models`).
 - **The server keeps the per-token metrics records, and every UI reads them** (#880). One CSV per
   model loaded, written by the server from its own events while Record is on (off by default), in
   the shape the phone apps wrote themselves until now: `GET /api/metrics/records`, `POST
@@ -24,6 +36,11 @@ Semantic Versioning.
   against "Thinking", three wordings of the reload notice.
 
 ### Fixed
+- **A projector named for one model no longer follows every other** (#897). Settings are shared by the
+  models, so a projector chosen for one was opened with the next, and the load failed. One that does not
+  fit is left out, and the setting says so.
+- **A service keeps a draft file given by a relative path** (#897): `bmoe-server service install` made only
+  the other path flags absolute.
 - **A device picked for "Writing the answer" is used, or the setting says why not** (#880). Naming one
   only allowed it: the plan still left the model on the processor where it priced it faster, or where it
   could not weigh the device, and said nothing. With `--auto` a named device now gets the layers if it can

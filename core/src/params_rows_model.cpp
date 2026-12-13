@@ -23,25 +23,55 @@ void model_rows(std::vector<ParamDesc> & t) {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("mmproj", "Projector file", G::Model, L::Advanced,
+        ParamDesc d = row("mmproj", "Projector file", G::Companions, L::Advanced,
                           "The projector file (an mmproj GGUF) that lets the model read images. Empty: text only.");
-        d.type = ParamType::Path;
+        d.type = ParamType::Text;
+        d.companion = CompanionKind::Projector;
+        d.automatic_label = "Automatic";
         d.value_hint = "PATH";
         bind_string(d, [](RunConfig & c) -> std::string & { return c.mmproj; });
-        d.details = "A vision model ships it beside its weights, usually with mmproj in its name. The server pairs the "
-                    "two when they share a folder, so set it only to choose another.";
+        d.details = "Automatic uses the projector beside the model that was made for it, and a model without one reads "
+                    "text only. A model downloaded from the Models screen brings its own.";
         t.push_back(d);
     }
     {
-        ParamDesc d = row("image-max-tokens", "Image tokens", G::Model, L::Advanced,
+        ParamDesc d = row("image-max-tokens", "Image tokens", G::Companions, L::Advanced,
                           "Most tokens one image may take. 0 uses the projector's own limit.");
         d.value_hint = "N";
         bounds(d, 0, RunConfig::tokens_max, "tokens");
+        special(d, "0", "the projector's own limit");
         bind_int(d, [](RunConfig & c) -> int & { return c.image_max_tokens; });
         d.details = "Each image token costs as much as a prompt token, and a photo at the projector's limit can take "
                     "minutes on a phone. A few hundred tokens read a scene or a page.";
         guide(d, "Reads small text and detail better, but each image takes longer.",
               "Images are read faster, with less detail.", {"0", "256", "512", "1024", "2048", "4096"});
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("lora", "LoRA adapter", G::Companions, L::Advanced,
+                          "A LoRA adapter (a GGUF) applied to the model, which then answers the way it was tuned to.");
+        d.type = ParamType::Text;
+        d.companion = CompanionKind::Adapter;
+        d.automatic_label = "None";
+        d.value_hint = "PATH";
+        bind_string(d, [](RunConfig & c) -> std::string & { return c.lora.file; });
+        d.details = "An adapter works only with the model it was made for. It is never applied unless you choose it, "
+                    "because it changes the answers.";
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("lora-scale", "LoRA strength", G::Companions, L::Advanced,
+                          "How strongly the LoRA adapter is applied. 1 is the strength it was trained at.");
+        d.type = ParamType::Float;
+        d.value_hint = "F";
+        bounds(d, 0.0, LoraConfig::scale_max);
+        typical(d, usual::lora_scale_lo, usual::lora_scale_hi);
+        special(d, "0", "off");
+        bind_float(d, [](RunConfig & c) -> float & { return c.lora.scale; });
+        d.details = "Lower it when the adapter takes over too much of the model's own way of answering. It does "
+                    "nothing without an adapter.";
+        guide(d, "Follows the adapter more. Well above 1, answers can fall apart.", "Stays closer to the model itself.",
+              {"0.25", "0.5", "0.75", "1", "1.25", "1.5"});
         t.push_back(d);
     }
 }

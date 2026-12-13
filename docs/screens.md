@@ -368,7 +368,10 @@ reads as all there is), the models for this computer, and where models live.
   each (a split set in a folder of its own); the server deletes nothing there, and the phone's app
   deletes what it may write. Catalog entries with nothing on the device are rows of the list
   for this computer (or phone), not a second list of suggestions. Files the server says are not models (`role`: a
-  projector, a draft head) are folded apart, after the models, with what they are and no Load.
+  projector, a LoRA adapter, a draft head) are folded apart, after the models, with what they are, the
+  models they go with (`goes_with`, two by name and the rest counted) and no Load. One used only where it
+  is chosen (`setting`: an adapter) has Use, or Stop using and an "In use" badge, and says it changes
+  the answers from the next load.
 - **Nothing here yet.** With no model on the device and none coming, "Get your first model" takes
   the place of the list: "Already have gguf files? Add the folder that holds them", which opens the
   folders on adding one (the system's folder dialog in the desktop app, a focused path field
@@ -383,13 +386,15 @@ reads as all there is), the models for this computer, and where models live.
   a repository is listed. Opening a result keeps the search: "Back to the results" returns to the
   same list, with the field still holding what was searched, so another repository is one tap away.
   Pick: every gguf it holds, split sets as one model, with quantisation, size and whether every
-  shard is there, and the files whose names suggest a projector or a draft head folded apart after
+  shard is there, and the files whose names suggest a projector, an adapter or a draft head folded apart after
   the models. Check: the model's header read through a range request before any download, and the
   verdict as a headline, the server's own line coloured by its code (`verdict.headline`,
   `verdict.fit`: fits here, runs without streaming, will not fit, not a model), then the facts:
   architecture, experts and top-k, layers, what stays resident and what streams, the disk needed
   against what is free, the resident floor against what this process may hold with the loaded model
-  given back. Download: one button, the model becomes a catalog entry and its download starts; its
+  given back. Where the repository has a projector for
+  the model, a tick (a switch on iOS), on by default, downloads it too, with its size; changing it checks
+  again, so the disk needed is right. Download: one button, the model becomes a catalog entry and its download starts; its
   row in Your models is scrolled into view, carries the progress, and turns to Load when it lands.
   A token field for a gated or private repository, used for the requests and kept nowhere.
 - **Any other model.** Folded under the search: a direct https link to a gguf (or to any shard of a
@@ -647,7 +652,7 @@ under the words.
   choice and what runs instead (`unmet`). A switch is a switch. Every row that lists `choices` is a menu, numbers included: Automatic first with what it
   comes to now ("Automatic (now: 4 GiB)"; Default on the rows about the answer), then the values that
   fit this machine, then Custom to type another (`custom`). A row that names a file made for the model
-  (`file`: a draft model, an MTP head) lists the ones found, by their names, then "Choose a file…", which
+  (`file`: a projector, a LoRA adapter, a draft model, an MTP head) lists the ones found, by their names, then "Choose a file…", which
   opens the system's file picker; the phones copy the picked file where the engine can open it. Only a
   browser, which cannot name a file of the machine that runs the engine, takes a path there. A row whose
   choices may hold together (`multiple`: the cards the answer is written on, the devices the engine may

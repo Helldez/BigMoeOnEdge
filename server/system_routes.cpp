@@ -99,20 +99,22 @@ void register_system_routes(httplib::Server & svr, App & app) {
             if (k.is_string()) reset_keys.push_back(k.get<std::string>());
         // A path the engine WRITES to is not a setting a client may choose: whoever can reach this
         // port could otherwise have the server create or append to any file its user can. The model
-        // path is the one path a client names, and it is only ever read.
+        // and the files made for it are the paths a client names: only ever read, and from another machine
+        // only where models are listed from.
         json accepted = json::object();
         json refused = json::object();
         for (auto it = values.begin(); it != values.end(); ++it) {
             const ParamDesc * d = find_param(it.key());
             std::string why;
-            json model;
+            json read;
+            const bool reads = d && (it.key() == param_key::model || d->companion != CompanionKind::None);
             // dt:srv.config.paths
-            if (d && d->type == ParamType::Path && it.key() != param_key::model)
-                refused[it.key()] = "a file path other than the model is set at launch, not over the API";
-            else if (it.key() == param_key::model && !app.model_path_for(req, it.value(), model, why))
+            if (d && !reads && d->type == ParamType::Path)
+                refused[it.key()] = "a file the engine writes is set at launch, not over the API";
+            else if (reads && !app.model_path_for(req, it.value(), read, why))
                 refused[it.key()] = why;
             else
-                accepted[it.key()] = it.key() == param_key::model ? model : it.value();
+                accepted[it.key()] = reads ? read : it.value();
         }
         json rejected = app.store.apply(accepted, reset_keys);
         rejected.update(refused);

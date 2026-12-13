@@ -164,6 +164,8 @@ const char * file_role_name(FileRole r) {
         return "projector";
     case FileRole::Draft:
         return "draft";
+    case FileRole::Adapter:
+        return "adapter";
     case FileRole::Other:
         return "other";
     case FileRole::Unknown:
@@ -178,10 +180,12 @@ namespace {
 // the "clip" architecture, which is the projector format itself (older files carry no type).
 constexpr const char * k_projector_type = "mmproj";
 constexpr const char * k_projector_arch = "clip";
+constexpr const char * k_adapter_type = "adapter";
 constexpr const char * k_model_type = "model";
 
 // Name conventions for companion files, for ordering only (file_role_hint).
 constexpr const char * k_projector_name_mark = "mmproj";
+constexpr const char * k_adapter_name_word = "lora";
 constexpr const char * k_draft_name_prefixes[] = {"mtp-", "dflash-", "draft-"};
 
 } // namespace
@@ -189,6 +193,7 @@ constexpr const char * k_draft_name_prefixes[] = {"mtp-", "dflash-", "draft-"};
 FileRole file_role(const GgufHeaderFacts & h) {
     if (!h.ok) return FileRole::Unknown;
     if (h.type == k_projector_type || h.arch == k_projector_arch) return FileRole::Projector;
+    if (h.type == k_adapter_type) return FileRole::Adapter;
     if (!h.type.empty() && h.type != k_model_type) return FileRole::Other;
     if (h.n_block <= 0) return FileRole::Other;
     if (h.reads_target || h.n_nextn >= h.n_block) return FileRole::Draft;
@@ -202,39 +207,52 @@ std::string name_key(const std::string & name) {
     return k;
 }
 
-std::string projector_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
-    std::vector<const CompanionFile *> projectors;
-    for (const CompanionFile & f : folder)
-        if (file_role(f.header) == FileRole::Projector) projectors.push_back(&f);
-    if (projectors.empty()) return "";
-    const std::string want = name_key(model.name);
-    // A projector whose header names a base model is that model's: when both sides carry a name
-    // and the names differ, the two are never paired, however alone the projector is in the folder.
-    // The folder's only projector goes with a model only where one of the two has no name to check.
-    std::vector<const CompanionFile *> same, unnamed_side;
-    for (const CompanionFile * p : projectors) {
-        const std::string have = name_key(p->header.name);
-        if (!want.empty() && !have.empty()) {
-            if (have == want) same.push_back(p);
-        } else {
-            unnamed_side.push_back(p);
-        }
-    }
-    if (same.size() == 1) return same.front()->path;
-    if (same.size() > 1) return "";
-    return unnamed_side.size() == 1 && projectors.size() == 1 ? unnamed_side.front()->path : "";
+namespace {
+
+// Whether the two headers name one base model, and whether either leaves it unsaid.
+bool same_base(const GgufHeaderFacts & a, const GgufHeaderFacts & b) {
+    const std::string key = name_key(a.name);
+    return !key.empty() && key == name_key(b.name);
+}
+bool base_unsaid(const GgufHeaderFacts & a, const GgufHeaderFacts & b) {
+    return name_key(a.name).empty() || name_key(b.name).empty();
 }
 
+// The weights a draft reads with the model's own: the same vocabulary at the same hidden width.
+bool shares_vocabulary(const GgufHeaderFacts & model, const GgufHeaderFacts & draft) {
+    return model.n_vocab > 0 && model.n_embd > 0 && draft.n_vocab == model.n_vocab &&
+           draft.vocab_hash == model.vocab_hash && draft.n_embd == model.n_embd;
+}
+
+std::string projector_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
+    const CompanionFile *named = nullptr, *unsaid = nullptr;
+    int projectors = 0;
+    for (const CompanionFile & f : folder) {
+        if (file_role(f.header) != FileRole::Projector) continue;
+        ++projectors;
+        if (base_unsaid(model, f.header)) unsaid = &f;
+        if (same_base(model, f.header) && (!named || f.bytes < named->bytes)) named = &f;
+    }
+    if (named) return named->path;
+    return unsaid && projectors == 1 ? unsaid->path : "";
+}
+
+} // namespace
+
 bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const GgufHeaderFacts & file) {
-    if (model.n_vocab <= 0 || model.n_embd <= 0 || model.n_block <= 0) return false;
-    if (!file.ok || file_role(file) != FileRole::Draft) return false;
-    if (file.n_vocab != model.n_vocab || file.vocab_hash != model.vocab_hash || file.n_embd != model.n_embd)
-        return false;
+    if (!file.ok || model.n_block <= 0) return false;
+    const FileRole role = file_role(file);
     switch (kind) {
     case CompanionKind::Drafter:
-        return file.reads_target && file.target_layer_max >= 0 && file.target_layer_max < model.n_block;
+        return role == FileRole::Draft && shares_vocabulary(model, file) && file.reads_target &&
+               file.target_layer_max >= 0 && file.target_layer_max < model.n_block;
     case CompanionKind::DraftHead:
-        return !file.reads_target && file.arch == model.arch;
+        return role == FileRole::Draft && shares_vocabulary(model, file) && !file.reads_target &&
+               file.arch == model.arch;
+    case CompanionKind::Projector:
+        return role == FileRole::Projector && (same_base(model, file) || base_unsaid(model, file));
+    case CompanionKind::Adapter:
+        return role == FileRole::Adapter && file.arch == model.arch;
     case CompanionKind::None:
         break;
     }
@@ -243,6 +261,9 @@ bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const Ggu
 
 std::string
 companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
+    // dt:srv.load.companion
+    if (kind == CompanionKind::Adapter) return "";
+    if (kind == CompanionKind::Projector) return projector_for(model, folder);
     // A model that carries its own head needs no file for it.
     if (kind == CompanionKind::DraftHead && model.n_nextn > 0) return "";
     const CompanionFile * pick = nullptr;
@@ -254,10 +275,29 @@ companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vect
     return pick ? pick->path : "";
 }
 
+std::string companion_used(CompanionKind kind,
+                           const GgufHeaderFacts & model,
+                           const CompanionFile & named,
+                           const std::vector<CompanionFile> & folder) {
+    // dt:srv.load.companion-named
+    if (!named.path.empty() && companion_fits(kind, model, named.header)) return named.path;
+    const std::string found = companion_for(kind, model, folder);
+    const bool by_width = kind == CompanionKind::Projector && file_role(named.header) == FileRole::Projector &&
+                          named.header.n_embd > 0 && named.header.n_embd == model.n_embd;
+    return found.empty() && by_width ? named.path : found;
+}
+
 FileRole file_role_hint(const std::string & name) {
     const size_t slash = name.find_last_of('/');
     const std::string base = lower(slash == std::string::npos ? name : name.substr(slash + 1));
     if (base.find(k_projector_name_mark) != std::string::npos) return FileRole::Projector;
+    // A word of the name, not letters inside one ("Explorator").
+    for (size_t at = base.find(k_adapter_name_word); at != std::string::npos;
+         at = base.find(k_adapter_name_word, at + 1)) {
+        const size_t end = at + std::char_traits<char>::length(k_adapter_name_word);
+        const bool starts = at == 0 || !std::isalnum((unsigned char) base[at - 1]);
+        if (starts && (end == base.size() || !std::isalnum((unsigned char) base[end]))) return FileRole::Adapter;
+    }
     for (const char * p : k_draft_name_prefixes)
         if (base.compare(0, std::char_traits<char>::length(p), p) == 0) return FileRole::Draft;
     return FileRole::Model;

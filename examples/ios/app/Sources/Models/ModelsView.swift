@@ -261,8 +261,9 @@ struct ModelsView: View {
     /// before the check answers), then downloaded like any other entry.
     private func getFound(_ f: Advisor.Found, check: ModelCheck?) {
         let add = f.addRequest(check)
+        // Without a projector: the size and the speed its row shows are the model's alone.
         run("dl:\(f.id)") {
-            let id = try await engine.hfAdd(add.repo, name: add.name, token: "")
+            let id = try await engine.hfAdd(add.repo, name: add.name, token: "", projector: false)
             follow(id)
         }
     }
@@ -455,23 +456,34 @@ struct ModelsView: View {
     // MARK: companions, other models, where they live
 
     private func companionFold(_ companions: [LocalModel]) -> some View {
-        Fold(title: "\(companions.count) companion \(companions.count == 1 ? "file" : "files")",
-             hint: "Not models to load, by their headers: projectors and draft heads go with a model.")
-        {
+        Fold(title: Words.tp("models.companions", companions.count)) {
             ForEach(companions) { m in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(m.name).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
                         Spacer()
+                        if m.chosen { Badge(text: Words.t("models.adapter.used"), color: Palette.ok) }
                         Badge(text: FileRole.label(m.role))
                     }
-                    Text([ByteText.format(m.bytes), m.arch, m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
+                    Text([ByteText.format(m.bytes), FileRole.goesWith(m.goesWith), m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
                         .joined(separator: ", "))
                         .font(.ui(13)).foregroundStyle(Palette.muted)
-                    if let name = Library.deleteName(m, modelsDir: engine.models.modelsDir) {
-                        Button(Words.t("models.deleteAsk")) { confirmDelete = PendingDelete(name: name, title: m.name, files: m.files.count, bytes: m.bytes) }
-                            .buttonStyle(.appDestructive).disabled(!busy.isEmpty)
+                    if !m.settingKey.isEmpty {
+                        Text(Words.t("models.adapter.help")).font(.ui(13)).foregroundStyle(Palette.muted)
                     }
+                    HStack(spacing: Grid.s) {
+                        if !m.settingKey.isEmpty, m.chosen || m.goesWith?.isEmpty == false {
+                            Button(m.chosen ? Words.t("models.adapter.stop") : Words.t("models.adapter.use")) {
+                                run("use:\(m.path)") { try await engine.toggleCompanion(m) }
+                            }
+                            .buttonStyle(.appSecondary)
+                        }
+                        if let name = Library.deleteName(m, modelsDir: engine.models.modelsDir) {
+                            Button(Words.t("models.deleteAsk")) { confirmDelete = PendingDelete(name: name, title: m.name, files: m.files.count, bytes: m.bytes) }
+                                .buttonStyle(.appDestructive)
+                        }
+                    }
+                    .disabled(!busy.isEmpty)
                 }
                 .padding(.vertical, 6)
             }
@@ -573,6 +585,8 @@ struct HuggingFaceSection: View {
     @State private var listing: HFModels?
     @State private var selected = ""
     @State private var facts: HFFacts?
+    /// The model's projector, where the repository has one: downloaded with it unless the person says not.
+    @State private var projector = true
     @State private var added = ""
     @State private var working: String?
     @State private var failure: String?
@@ -659,8 +673,7 @@ struct HuggingFaceSection: View {
                     withAnimation { companionsOpen.toggle() }
                 } label: {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("\(companions.count) companion \(companions.count == 1 ? "file" : "files") (projectors, draft heads, "
-                            + "going by their names; Check reads the header)")
+                        Text(Words.tp("hf.companions", companions.count))
                             .font(.ui(12)).foregroundStyle(Palette.muted).multilineTextAlignment(.leading)
                         Spacer()
                         Image(systemName: companionsOpen ? "chevron.up" : "chevron.down").foregroundStyle(Palette.muted)
@@ -684,6 +697,7 @@ struct HuggingFaceSection: View {
         let picked = m.name == selected
         return Button {
             selected = m.name
+            projector = true
             facts = nil
             added = ""
         } label: {
@@ -732,6 +746,13 @@ struct HuggingFaceSection: View {
             if !f.refusal.isEmpty { Text(f.refusal).font(.ui(12)).foregroundStyle(Palette.warn) }
             if !f.memory.isEmpty { Text(f.memory).font(.ui(12)).foregroundStyle(Palette.muted) }
             if !f.disk.isEmpty { Text(f.disk).font(.ui(12)).foregroundStyle(f.downloadable ? Palette.muted : Palette.err) }
+            if m.projectorBytes > 0, added.isEmpty {
+                // Checked again on a change: what the disk must hold is the server's to say.
+                Toggle(Words.t("hf.projector", ["size": ByteText.format(m.projectorBytes)]),
+                       isOn: Binding(get: { projector }, set: { projector = $0; check(listing?.repo ?? "") }))
+                    .font(.ui(13)).foregroundStyle(Palette.text).tint(Palette.accent)
+                    .disabled(working != nil)
+            }
             if !added.isEmpty {
                 HStack(spacing: Grid.s) {
                     Badge(text: Words.t("hf.downloading"), color: Palette.ok)
@@ -785,13 +806,13 @@ struct HuggingFaceSection: View {
 
     private func check(_ repo: String) {
         let name = selected
-        work("check") { facts = try await engine.hfInspect(repo, name: name, token: token) }
+        work("check") { facts = try await engine.hfInspect(repo, name: name, token: token, projector: projector) }
     }
 
     private func add(_ repo: String, _ name: String) {
         // "Downloading" only once the download has started: a refusal shows here instead.
         work("add") {
-            let id = try await engine.hfAdd(repo, name: name, token: token)
+            let id = try await engine.hfAdd(repo, name: name, token: token, projector: projector)
             added = id
             onAdded(id)
         }

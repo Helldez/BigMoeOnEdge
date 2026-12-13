@@ -177,6 +177,16 @@ json App::models_object() {
         {"models_dir_at_launch", !opt.models_dir.empty()},
         {"launch_scan_dirs", launch_scans},
         {"chosen_scan_dirs", chosen_scans}};
+    // An adapter is used only where the person chooses it: the setting that names one, and whether it
+    // names this file, so a list offers the choice without knowing the parameter.
+    const std::string chosen_lora = store.config().lora.file;
+    for (json & m : o["local"]) {
+        if (m.value("role", "") != file_role_name(FileRole::Adapter)) continue;
+        std::error_code ec;
+        const bool used =
+            !chosen_lora.empty() && fs::equivalent(fs::u8path(chosen_lora), fs::u8path(m.value("path", "")), ec);
+        m["setting"] = {{"key", param_key::lora}, {"chosen", used && !ec}};
+    }
     // The models loaded here, newest first (paths as the listing spells them).
     json recent = json::array();
     for (const std::string & p : store.recent_models())
@@ -206,6 +216,14 @@ json App::config_object(const json * rejected) {
     for (const json & d : decisions.is_array() ? decisions : json::array()) {
         const ParamDesc * p = d.value("unmet", false) ? find_param(d.value("knob", "")) : nullptr;
         if (p && p->get(cfg) == d.value("value", "")) unmet[p->key] = d.value("brief", "");
+    }
+    // Nor does a file named for another model: the load leaves it out rather than fail (pair_files).
+    // dt:srv.config.unmet-file
+    for (const char * key : {param_key::mmproj, param_key::lora}) {
+        const ParamDesc * p = find_param(key);
+        const std::string named = p->get(cfg);
+        if (!named.empty() && p->get(opened) != named)
+            unmet[key] = fs::u8path(named).filename().u8string() + " is not made for this model, so it is not used.";
     }
     json o = {{"values", config_values(cfg)},
               {"user_keys", store.operator_keys()},

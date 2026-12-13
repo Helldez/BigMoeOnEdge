@@ -272,6 +272,12 @@ see an image's graphs as they see a text batch's. The library is built through u
 `LLAMA_BUILD_MTMD` hook, as a library of its own (`libmtmd`), and nothing in it is patched. Like
 `common`, it is not a stable API: a submodule bump re-reads these calls.
 
+**A LoRA adapter: `llama_adapter_lora_init` and `llama_set_adapters_lora`.** `lora_adapter.cpp` is the one
+file that calls them, before the contexts are created as upstream asks. llama.cpp then adds each delta
+beside the multiplication it changes: `mul_mat_id(W, x, ids)` stays a node of its own over the base
+experts, which is what the streamer serves, and the adapter's tensors are never among those it rebinds.
+The gate is `lora_session` (`tests/lora_session_test.cpp`), on every expert layout the fixtures have.
+
 Cancellation uses the existing public `llama_set_abort_callback` for decode and `mtmd`'s `cb_eval`
 for image encoding. Each reads the session latch or the current `GenerateRequest::stop` atomic;
 the caller owns that flag and the engine borrows it only until generation returns. The encoder

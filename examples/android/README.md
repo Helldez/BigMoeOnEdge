@@ -111,8 +111,8 @@ Chat), Shards missing (Download, where an entry has the rest). Delete removes a 
 split set as a unit, after asking (the server deletes in its models directory, the app elsewhere
 where it may write); Forget takes an entry added from a repository or a link off the list and
 leaves its files. Catalog entries with nothing on the phone are offered in For this phone, and
-files that are not models (a projector, a draft head, by their headers) are listed apart with no
-Load. With nothing on the phone the screen is three steps (find, check it fits, download then
+files that are not models (a projector, a LoRA adapter, a draft head, by their headers) are listed apart with
+the models they go with and no Load; an adapter has Use and Stop using. With nothing on the phone the screen is three steps (find, check it fits, download then
 load).
 
 **First run.** When the first listing of a launch finds no model on the phone and none coming, the

@@ -382,6 +382,15 @@ int main() {
                   "desktop, projector: the cache gives up exactly the projector's bytes",
                   std::to_string(v.config.moe.cache_mb) + " vs " + std::to_string(p.config.moe.cache_mb));
             check(!ledger_row(p, LedgerKind::Projector), "desktop, no projector: no row");
+            // A LoRA adapter is priced the same way, on its own row.
+            ModelProfile tuned = seeing;
+            tuned.adapter_bytes = 200 * MiB;
+            const Plan both = plan_run(base_cfg(), desktop(), tuned, PlanRequest{});
+            const LedgerRow * ar = ledger_row(both, LedgerKind::Adapter);
+            check(ar && ar->bytes == 200 * MiB && ledger_row(both, LedgerKind::Projector) &&
+                      both.config.moe.cache_mb == v.config.moe.cache_mb - 200,
+                  "desktop, LoRA adapter: a ledger row of its size, and the cache gives up its bytes",
+                  std::to_string(both.config.moe.cache_mb));
         }
 
         // #697: the person's cache ceiling bounds the cache the plan sizes, which the runtime's own
@@ -4803,7 +4812,7 @@ int main() {
             // The fitter reserved its room before placing layers: the spare already excludes it and
             // the device's bytes include it, so the tier charges it no second time.
             Placement reserved = half;
-            reserved.device_projector_bytes = 1 * GiB;
+            reserved.device_beside_bytes = 1 * GiB;
             reserved.device_bytes += 1 * GiB;
             const Plan r = plan_run(base_cfg(), card, seeing, reserved, PlanRequest{}, PlannerPolicy::defaults());
             const Decision * pn = find(r, "placement");

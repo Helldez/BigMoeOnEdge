@@ -5,12 +5,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -27,6 +29,7 @@ import io.bigmoeonedge.app.data.HfRepoHit
 import io.bigmoeonedge.app.engine.ApiException
 import io.bigmoeonedge.app.data.formatBytes
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.launch
 
 /**
@@ -48,6 +51,8 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
     var hits by remember { mutableStateOf<List<HfRepoHit>?>(null) } // a search's repositories, when the text was not one
     var selected by remember { mutableStateOf("") }
     var facts by remember { mutableStateOf<HfFacts?>(null) }
+    // The model's projector, where the repository has one: downloaded with it unless the person says not.
+    var projector by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var added by remember { mutableStateOf("") }
@@ -101,10 +106,10 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
         added = ""
     }
 
-    fun inspect() = run("inspect") { facts = Engine.hfInspect(listed, selected, token).getOrThrow() }
+    fun inspect() = run("inspect") { facts = Engine.hfInspect(listed, selected, token, projector).getOrThrow() }
 
     fun add() = run("add") {
-        val id = Engine.hfAdd(listed, selected, token).getOrThrow()
+        val id = Engine.hfAdd(listed, selected, token, projector).getOrThrow()
         // "Downloading" only once the download has started: a refusal (a full disk) throws out of
         // onAdded and shows here instead.
         onAdded(id)
@@ -210,7 +215,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .selectable(selected = m.name == selected, onClick = { selected = m.name; facts = null; added = "" }),
+                            .selectable(selected = m.name == selected, onClick = { selected = m.name; projector = true; facts = null; added = "" }),
                     ) {
                         RadioButton(selected = m.name == selected, onClick = null)
                         Column(Modifier.weight(1f)) {
@@ -231,7 +236,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                 if (companions.isNotEmpty()) {
                     TextButton(shape = Corner, onClick = { companionsOpen = !companionsOpen }, contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Text(
-                            "${companions.size} companion ${if (companions.size == 1) "file" else "files"} (projectors, draft heads, going by their names; Check reads the header)" +
+                            Words.tp("hf.companions", companions.size) +
                                 if (companionsOpen) "" else ", show",
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -273,6 +278,17 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
             }
             Text(f.memory, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(f.disk, fontSize = 12.sp, color = if (f.downloadable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            if (chosen.projectorBytes > 0 && added.isEmpty()) {
+                // Checked again on a change: what the disk must hold is the server's to say.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().toggleable(value = projector, enabled = busy.isEmpty(), role = Role.Checkbox) { projector = it; inspect() },
+                ) {
+                    Checkbox(checked = projector, onCheckedChange = null, enabled = busy.isEmpty())
+                    Text(Words.t("hf.projector", "size" to formatBytes(chosen.projectorBytes)), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                }
+            }
             if (added.isNotEmpty()) {
                 Text("Downloading: follow it in Your models; Load appears on its row when it is done.", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             } else {

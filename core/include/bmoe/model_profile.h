@@ -184,6 +184,11 @@ struct ModelProfile {
     // library holds beside the model to read images, whole, on a device the run uses or on the host.
     // Dense, so never streamed. 0 where there is no file or it cannot be read.
     uint64_t projector_bytes = 0;
+    // The LoRA adapter's size, where the run names one (RunConfig::lora): held whole beside the weights
+    // it changes, never streamed. 0 where there is no file or it cannot be read.
+    uint64_t adapter_bytes = 0;
+    // What the run holds whole beside the model and the fitter never sees.
+    uint64_t beside_bytes() const { return projector_bytes + adapter_bytes; }
     // The tensors of the Embedding group, by name: what a plan that prices the group as left
     // mapped hands the run (MoeStreamConfig::dense_mapped), so the run leaves exactly those.
     std::vector<std::string> embedding_tensors;

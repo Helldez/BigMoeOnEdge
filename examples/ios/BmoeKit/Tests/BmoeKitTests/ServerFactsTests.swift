@@ -291,6 +291,21 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(facts.mode, "streams")
         XCTAssertEqual(HF.body(repo: " o/r ", token: " ")["token"], .null)
         XCTAssertEqual(HF.body(repo: "o/r", name: "a", token: "t")["name"].string, "a")
+        // The projector comes with the model unless the person leaves it out.
+        XCTAssertEqual(HF.body(repo: "o/r", name: "a", token: "")["projector"], .null)
+        XCTAssertEqual(HF.body(repo: "o/r", name: "a", token: "", projector: false)["projector"], .bool(false))
+    }
+
+    func testACompanionSaysWhichModelsItGoesWith() throws {
+        let adapter = LocalModel(try JSON(parsing: #"""
+            {"name":"l.gguf","role":"adapter","goes_with":["a","b","c"],"setting":{"key":"k","chosen":true}}
+            """#))
+        XCTAssertEqual(FileRole.label(adapter.role), "LoRA adapter")
+        XCTAssertEqual(FileRole.goesWith(adapter.goesWith), "for a, b and 1 more")
+        XCTAssertEqual(adapter.settingKey, "k")
+        XCTAssertTrue(adapter.chosen)
+        XCTAssertEqual(FileRole.goesWith([]), "for no model you have")
+        XCTAssertEqual(FileRole.goesWith(nil), "") // an older server does not say
     }
 
     /// The feed has no installer for a phone, yet the phone is told it is behind.

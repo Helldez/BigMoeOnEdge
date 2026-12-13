@@ -1954,21 +1954,65 @@ static void model_files_tests() {
         std::vector<CompanionFile> folder = {{"/m/other.gguf", other},
                                              {"/m/mmproj-other.gguf", proj("Other 7B")},
                                              {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}};
-        check(projector_for(model, folder) == "/m/mmproj-qwen.gguf",
+        check(companion_for(CompanionKind::Projector, model, folder) == "/m/mmproj-qwen.gguf",
               "pairing: the projector naming the same base model, hyphens and spaces aside");
-        check(projector_for(other, folder) == "/m/mmproj-other.gguf", "pairing: each model finds its own");
+        check(companion_for(CompanionKind::Projector, other, folder) == "/m/mmproj-other.gguf",
+              "pairing: each model finds its own");
         GgufHeaderFacts unnamed = model;
         unnamed.name = "Something else";
-        check(projector_for(unnamed, folder).empty(), "pairing: two projectors and no name match is no choice");
-        check(projector_for(unnamed, {{"/m/mmproj-only.gguf", proj("Whatever")}}).empty(),
+        check(companion_for(CompanionKind::Projector, unnamed, folder).empty(),
+              "pairing: two projectors and no name match is no choice");
+        check(companion_for(CompanionKind::Projector, unnamed, {{"/m/mmproj-only.gguf", proj("Whatever")}}).empty(),
               "pairing: the folder's only projector names another model, so it is nobody else's");
-        check(projector_for(unnamed, {{"/m/mmproj-only.gguf", proj("")}}) == "/m/mmproj-only.gguf",
+        check(companion_for(CompanionKind::Projector, unnamed, {{"/m/mmproj-only.gguf", proj("")}}) ==
+                  "/m/mmproj-only.gguf",
               "pairing: the folder's only projector with no name of its own goes with the model");
         GgufHeaderFacts nameless = model;
         nameless.name = "";
-        check(projector_for(nameless, {{"/m/mmproj-only.gguf", proj("Whatever")}}) == "/m/mmproj-only.gguf",
+        check(companion_for(CompanionKind::Projector, nameless, {{"/m/mmproj-only.gguf", proj("Whatever")}}) ==
+                  "/m/mmproj-only.gguf",
               "pairing: a model with no name takes the folder's only projector");
-        check(projector_for(nameless, folder).empty(), "pairing: ...but never one of two");
+        check(companion_for(CompanionKind::Projector, nameless, folder).empty(), "pairing: ...but never one of two");
+
+        // Two precisions of the model's projector: the smallest. One that fits by its width alone gives
+        // way to one that names the model, and one of another width does not fit.
+        check(companion_for(CompanionKind::Projector, model,
+                            {{"/m/f32.gguf", proj("Qwen3.6-35B-A3B"), 900},
+                             {"/m/f16.gguf", proj("Qwen3.6-35B-A3B"), 450},
+                             {"/m/bf16.gguf", proj("Other 7B"), 10}}) == "/m/f16.gguf",
+              "pairing: of two that name the model, the smallest");
+        {
+            GgufHeaderFacts wide = model, tuned = proj("A Fine-tune");
+            wide.n_embd = tuned.n_embd = 2048;
+            const CompanionFile named{"/m/tuned.gguf", tuned};
+            check(companion_used(CompanionKind::Projector, wide, named, {}) == "/m/tuned.gguf",
+                  "pairing: a projector named by the person fits by the width it writes");
+            check(companion_used(CompanionKind::Projector, wide, named,
+                                 {{"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}}) == "/m/mmproj-qwen.gguf",
+                  "pairing: ...and gives way to the one that names the model");
+            wide.n_embd = 4096;
+            check(companion_used(CompanionKind::Projector, wide, named, {}).empty(),
+                  "pairing: a projector named for another model is left out, not failed on");
+        }
+        // A LoRA adapter: of the model's architecture, and never one nobody chose.
+        {
+            GgufHeaderFacts lora;
+            lora.ok = true;
+            lora.arch = model.arch;
+            lora.type = "adapter";
+            const CompanionFile named{"/m/lora.gguf", lora};
+            check(companion_fits(CompanionKind::Adapter, model, lora) &&
+                      !companion_fits(CompanionKind::Projector, model, lora),
+                  "pairing: an adapter of the model's architecture fits it, as an adapter");
+            check(companion_for(CompanionKind::Adapter, model, {named}).empty(),
+                  "pairing: an adapter beside the model is not applied unasked");
+            check(companion_used(CompanionKind::Adapter, model, named, {}) == named.path,
+                  "pairing: the adapter the person chose is");
+            GgufHeaderFacts other_arch = model;
+            other_arch.arch = "otherarch";
+            check(companion_used(CompanionKind::Adapter, other_arch, named, {named}).empty(),
+                  "pairing: ...and is left out for a model of another architecture");
+        }
 
         // The draft model that goes with a model: by the facts the speculative driver checks, never by a
         // name. The vocabulary (its count and its tokens' hash), the hidden width, and target layers the
@@ -2043,7 +2087,8 @@ static void model_files_tests() {
                             {{"/m/a.gguf", other_arch}, {"/m/b.gguf", other_head}, real})
                   .empty(),
               "head pairing: another architecture, another vocabulary or a draft model is none");
-        check(projector_for(model, {{"/m/draft.gguf", other}}).empty(), "pairing: a folder without a projector");
+        check(companion_for(CompanionKind::Projector, model, {{"/m/draft.gguf", other}}).empty(),
+              "pairing: a folder without a projector");
         check(name_key("Qwen3.6-35B-A3B") == "qwen3635ba3b" && name_key("Qwen3.6 35B A3B") == "qwen3635ba3b",
               "pairing: the name key keeps letters and digits only");
     }
@@ -2086,12 +2131,17 @@ static void model_files_tests() {
     check(file_role(h) == FileRole::Other, "role: no transformer blocks is no language model");
     h.n_block = 10;
     h.type = "adapter";
+    check(file_role(h) == FileRole::Adapter && std::string(file_role_name(FileRole::Adapter)) == "adapter",
+          "role: a LoRA adapter says so in general.type");
+    h.type = "imatrix";
     check(file_role(h) == FileRole::Other && std::string(file_role_name(FileRole::Other)) == "other",
           "role: another file type is not a model");
     check(file_role_hint("mmproj-gemma-4-26B-A4B-it-Q8_0.gguf") == FileRole::Projector &&
               file_role_hint("sub/Model-MMPROJ-f16.gguf") == FileRole::Projector &&
               file_role_hint("mtp-gemma-4-26B-A4B-it-Q8_0.gguf") == FileRole::Draft &&
               file_role_hint("dflash-x-BF16.gguf") == FileRole::Draft &&
+              file_role_hint("my-LoRA-F16.gguf") == FileRole::Adapter &&
+              file_role_hint("Explorator-7B-Q4_0.gguf") == FileRole::Model &&
               file_role_hint("gemma-4-26B-A4B-it-Q4_0.gguf") == FileRole::Model,
           "role: a name only hints, for ordering a listing whose headers are unread");
 }
@@ -2186,6 +2236,48 @@ static void hf_tests() {
         parse_hf_tree(shared, other, err);
         complete_split_sets(other, {{cands[0], 2, 3}}, 8);
         check(other.size() == 5 && !other[0].complete(), "hf: a part of another split shape completes nothing");
+    }
+    // The projector downloaded with a model: the repository's, by the names in its listing.
+    {
+        const json vision = json::parse(R"([
+          {"type":"file","path":"M-Q4_K_M.gguf","size":1000},
+          {"type":"file","path":"big/M-Q8_0.gguf","size":2000},
+          {"type":"file","path":"mmproj-F32.gguf","size":90},
+          {"type":"file","path":"mmproj-F16.gguf","size":45},
+          {"type":"file","path":"big/mmproj-BF16.gguf","size":46},
+          {"type":"file","path":"other/mmproj-F16.gguf","size":5}
+        ])");
+        HfRef repo;
+        parse_hf_ref("owner/M-GGUF", repo, err);
+        std::vector<HfModel> ms;
+        check(parse_hf_tree(vision, ms, err) && ms.size() == 6, "hf: a vision repository's listing");
+        pair_projectors(repo, ms);
+        const auto named = [](const std::vector<HfModel> & all, const std::string & name) {
+            return *std::find_if(all.begin(), all.end(), [&](const HfModel & m) { return m.name == name; });
+        };
+        check(named(ms, "M-Q4_K_M.gguf").projector.path == "mmproj-F16.gguf",
+              "hf: a model's projector is the smallest beside it, never one of a folder it is not in");
+        check(named(ms, "big/M-Q8_0.gguf").projector.path == "big/mmproj-BF16.gguf",
+              "hf: ...and the one in its own folder before one above");
+        const CatalogEntry with = hf_catalog_entry("https://huggingface.co", repo, named(ms, "M-Q4_K_M.gguf"));
+        check(with.files.size() == 2 && with.shards() == 1 && with.files[1].beside &&
+                  with.files[1].name == "owner_M-GGUF-mmproj-F16.gguf" && with.files[1].bytes == 45,
+              "hf: it is downloaded after the model, under its repository's name");
+        const CatalogEntry alone = hf_catalog_entry("https://huggingface.co", repo, named(ms, "mmproj-F16.gguf"));
+        check(alone.files.size() == 1 && alone.files[0].name == with.files[1].name,
+              "hf: the projector downloaded on its own is the same file");
+        // A repository of two models: each gets the projector that names it, whatever the sizes.
+        const json two = json::parse(R"([
+          {"type":"file","path":"Foo-9B-Q4_K_M.gguf","size":1000},
+          {"type":"file","path":"Bar-2B-Q4_K_M.gguf","size":500},
+          {"type":"file","path":"mmproj-Foo-9B-F16.gguf","size":80},
+          {"type":"file","path":"Bar-2B-mmproj-F16.gguf","size":20}
+        ])");
+        parse_hf_tree(two, ms, err);
+        pair_projectors(repo, ms);
+        check(named(ms, "Foo-9B-Q4_K_M.gguf").projector.path == "mmproj-Foo-9B-F16.gguf" &&
+                  named(ms, "Bar-2B-Q4_K_M.gguf").projector.path == "Bar-2B-mmproj-F16.gguf",
+              "hf: of two models in one repository, each its own");
     }
     std::vector<HfModel> none;
     check(!parse_hf_tree(json{{"error", "Repository not found"}}, none, err) && err == "Repository not found" &&
@@ -2289,6 +2381,9 @@ static void hf_tests() {
           "hf: nor is a draft head");
     in.role = "other";
     check(fit_verdict(in).mode == "not a model", "hf: nor a file with no transformer blocks");
+    in.role = "adapter";
+    check(fit_verdict(in).fit == "companion" && fit_verdict(in).headline.find("LoRA") != std::string::npos,
+          "hf: a LoRA adapter is said to be one, and may be downloaded");
 
     // The model loaded now is given back: loading this one unloads it first (#285). The figures are
     // the measured case: 450 MiB free with a session holding ~8.6 GB, 9323 MiB once it was unloaded.
@@ -2340,7 +2435,7 @@ static void hf_tests() {
     check(fit_verdict(f).fit == "no_streaming", "hf: so does a dense model");
     f.disk_free = 1ull << 30;
     check(fit_verdict(f).fit == "no_disk" && !fit_verdict(f).downloadable, "hf: a disk too small comes first");
-    f.role = "projector";
+    f.role = "draft";
     check(fit_verdict(f).fit == "not_a_model", "hf: but a file that is no model says that first");
 
     // The same answer for a person: a sentence with no engine term, and the tone a UI colours it by.

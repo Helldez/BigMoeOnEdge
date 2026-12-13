@@ -77,11 +77,14 @@ draft file is computed) are in the same group, under Advanced settings: the plan
 | Temporal prefetch | `--prefetch` &nbsp;`0` (off) to `8` layers | Bets a layer reuses the previous token's experts and fetches them on idle lanes. Needs the cache. |
 | Predictive prefetch *(experimental)* | `--predict-prefetch`, with `--predict-spec-max` &nbsp;`0` (retention only) to `8` | Runs the next layer's own router early and fetches what it names. More accurate than the bet above; reading ahead on it still lost its on-device A/B ([why](expert-prediction.md)). |
 
-## Context and images
+## Context, images and adapters
 
 | Setting | Flag and values | What it does |
 |---|---|---|
 | Image tokens | `--image-max-tokens` &nbsp;`0` (the projector's own cap) or a number of tokens | Caps the tokens one image takes, for a projector whose count follows the image's size; the projector sizes the image down to fit. A projector with a fixed token count ignores it. |
+| Projector file | `--mmproj PATH` &nbsp;(none) | What lets a vision model read images. The server pairs a model with its own ([how](server-api.md#chat)); the CLI takes the one named. |
+| LoRA adapter | `--lora PATH` &nbsp;(none) | Applies one adapter made for this model, which then answers the way it was tuned to. It stays in memory and the experts still stream. Never applied unless named. |
+| LoRA strength | `--lora-scale` &nbsp;`0` (off) to `10` &nbsp;(default `1`) | How strongly the adapter is applied; `1` is the strength it was trained at. |
 | Context checkpoints | `--ctx-checkpoints` &nbsp;`0` (off) or a count | Copies of the context state that cannot be cut anywhere (a recurrent state, a sliding window), kept as llama.cpp's server keeps them. A follow-up that differs from the cached prompt inside that state restarts from the newest copy before the difference. A model whose context cuts anywhere keeps none ([how](session.md)). |
 | Checkpoint spacing | `--checkpoint-min-step` &nbsp;`0` (no minimum) or tokens | The least distance between two checkpoints at the start of user messages, or inside a prompt whose template names no messages. The last user message and the end of every prompt get one regardless. |
 

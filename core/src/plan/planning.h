@@ -130,10 +130,10 @@ struct Planning {
     bool devices_share_host_memory = false;
     uint64_t device_on_host = 0;
     uint64_t host_fixed = 0;
-    // The projector, where the run has one: on a device where the run uses one (the session's own
-    // rule, below), on the host otherwise; `projector_host` is the part this pool holds.
-    bool projector_on_device = false;
-    uint64_t projector_host = 0;
+    // The projector and the LoRA adapter, where the run has them: on a device where the run uses one (the session's own
+    // rule, below), on the host otherwise; `beside_host` is the part this pool holds.
+    bool beside_on_device = false;
+    uint64_t beside_host = 0;
     uint64_t checkpoint_bytes = 0; // the context checkpoints a chat run will keep (checkpoint_reserve)
     uint64_t host_all = 0;         // the host's share of the model, every byte of it
     uint64_t host_dense = 0;       // of that, all but the experts

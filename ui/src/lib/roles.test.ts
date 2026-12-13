@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCompanion, isoDate, roleLabel, splitByRole } from './roles';
+import { goesWith, isCompanion, isoDate, roleLabel, splitByRole } from './roles';
 
 describe('roles', () => {
   it('sets aside only what the server says is not a model', () => {
@@ -14,7 +14,15 @@ describe('roles', () => {
   it('names each role', () => {
     expect(roleLabel('projector')).toBe('projector');
     expect(roleLabel('draft')).toBe('draft head');
+    expect(roleLabel('adapter')).toBe('LoRA adapter');
     expect(roleLabel('other')).toBe('not a model');
+  });
+
+  it('says which models a companion goes with, two by name', () => {
+    expect(goesWith(undefined)).toBe(''); // an older server does not say
+    expect(goesWith([])).toBe('for no model you have');
+    expect(goesWith(['a.gguf', 'b.gguf'])).toBe('for a.gguf, b.gguf');
+    expect(goesWith(['a.gguf', 'b.gguf', 'c.gguf', 'd.gguf'])).toBe('for a.gguf, b.gguf and 2 more');
   });
 
   it('puts the models first and keeps the order within each group', () => {

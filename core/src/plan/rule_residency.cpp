@@ -130,27 +130,28 @@ Regime residency_regime(Planning & s) {
     // goes: charged up front, at the count the run may keep, so the cache is not sized into it.
     s.checkpoint_bytes = checkpoint_reserve(s.p.config, placement);
     s.host_fixed = host_fixed;
-    // The projector goes where llama.cpp's library puts it, by the session's rule for the devices: a
+    // The projector goes where llama.cpp's library puts it, and a LoRA adapter beside the weights it
+    // changes, by the session's rule for the devices: a
     // layer placed on one means they are wanted, none means they are not. On a device with memory
     // of its own it is that device's cost: the fitter reserved its room there before placing layers
-    // (Placement::device_projector_bytes), and choose_device_tier charges what it did not. Here it
+    // (Placement::device_beside_bytes), and choose_device_tier charges what it did not. Here it
     // is the host's, which on a machine whose devices share the host's memory is both.
     {
         const RunConfig & c = s.p.config;
         const bool devices_wanted =
             c.device_use == DeviceUse::All || (c.device_use == DeviceUse::Auto && placement.n_gpu_layers != 0);
-        s.projector_on_device = s.model.projector_bytes > 0 && devices_wanted;
-        s.projector_host = s.projector_on_device && !s.devices_share_host_memory ? 0 : s.model.projector_bytes;
+        s.beside_on_device = s.model.beside_bytes() > 0 && devices_wanted;
+        s.beside_host = s.beside_on_device && !s.devices_share_host_memory ? 0 : s.model.beside_bytes();
     }
     const uint64_t unfitted_fixed = placement.fitted ? 0 : host_fixed + s.checkpoint_bytes;
 
     s.host_all = placement.fitted
                      ? placement.host_resident_bytes + s.host_expert_bytes + s.device_on_host + s.checkpoint_bytes
                      : s.model.file_bytes + unfitted_fixed;
-    s.host_all += s.projector_host;
+    s.host_all += s.beside_host;
     s.host_dense = placement.fitted ? placement.host_resident_bytes + s.device_on_host + s.checkpoint_bytes
                                     : s.model.dense_bytes + unfitted_fixed;
-    s.host_dense += s.projector_host;
+    s.host_dense += s.beside_host;
     // Both questions are asked of what the run has to hold, so neither counts a table it may leave
     // mapped. Weighing the dense set with one called a model whose per-layer table alone is larger
     // than the machine "not even the dense weights fit" while its dense set held in a quarter of the
