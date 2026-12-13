@@ -193,6 +193,10 @@ struct ModelProfile {
     // its first shard, which can be metadata alone - a few MiB that the drive answers from its
     // own cache at a rate no read of the weights will see.
     std::string expert_file;
+    // Where in `expert_file` its routed experts lie: each expert tensor's byte offset and size there.
+    // What a probe of the path a cache miss takes reads from, so it reads expert bytes and not the
+    // header or a dense table the drive may hold in its own cache.
+    std::vector<std::pair<uint64_t, uint64_t>> expert_file_spans;
 
     // Every expert tensor of the MoE layer that has the most of them, in bytes. It is the unit a
     // device prefill reserves in: the layer being computed and the one being loaded behind it each
@@ -258,7 +262,7 @@ struct ModelProfile {
     // A draft model the front-end paired with this one (a drafter file trained for it: the server from
     // the headers of the model's folder, the CLI from a --drafter-file typed without --drafter). The
     // engine never looks for one. The plan's draft rule weighs it beside the model's own head
-    // (planner.cpp, draft_sources) and, where it arms it, names this file as SpecConfig::drafter_file.
+    // (the planner's draft_options) and, where it arms it, names this file as SpecConfig::drafter_file.
     // Empty `path`: no drafter paired.
     struct PairedDrafter {
         std::string path;
@@ -311,6 +315,8 @@ struct ModelProfile {
 
     // Bytes a token must obtain if NOTHING is resident: the ceiling the plan works down from.
     uint64_t bytes_per_token() const;
+    // Of those, the bytes outside the routed experts: what every token reads whatever the router picks.
+    uint64_t dense_bytes_per_token() const;
 
     // How many expert-carrying layers one token passes through: `n_moe_layer` where each block runs
     // once, more where the graph runs blocks again. What a per-token cost paid once per routed layer

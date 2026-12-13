@@ -1,6 +1,6 @@
 // A turn read back the way the session reads it, for every template family llama.cpp vendors with
 // its vocabulary: the template rendered over the vocabulary (as a loaded model gives it), the
-// model's output carried with the id of each token (`gen_in` in session.cpp), the parse that splits
+// model's output carried with the id of each token (`gen_in` in session_turn.h), the parse that splits
 // reasoning from answer. A template's parser built over a vocabulary may match its markers by token
 // id: v0.51.0 handed it text alone, and Gemma 4's turn header and empty reasoning span showed in
 // every answer. Text-only checks (chat_messages_test) could not see it; this one runs on every

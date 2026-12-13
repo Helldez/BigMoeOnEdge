@@ -1,5 +1,6 @@
 #include "hf_repo.h"
 
+#include "text_util.h"
 #include "download_policy.h"
 #include "model_files.h"
 
@@ -44,15 +45,6 @@ bool valid_path(const std::string & path) {
     return true;
 }
 
-std::string trim(std::string s) {
-    while (!s.empty() && std::isspace((unsigned char) s.back()))
-        s.pop_back();
-    size_t i = 0;
-    while (i < s.size() && std::isspace((unsigned char) s[i]))
-        ++i;
-    return s.substr(i);
-}
-
 bool strip_prefix(std::string & s, const char * prefix) {
     const size_t n = std::char_traits<char>::length(prefix);
     if (s.compare(0, n, prefix) != 0) return false;
@@ -70,12 +62,6 @@ std::vector<std::string> split(const std::string & s, char sep) {
         i = j + 1;
     }
     return out;
-}
-
-std::string lower(std::string s) {
-    for (char & c : s)
-        c = (char) std::tolower((unsigned char) c);
-    return s;
 }
 
 std::string base_name(const std::string & path) {

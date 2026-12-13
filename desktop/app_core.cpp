@@ -214,7 +214,7 @@ std::string bridge_script() {
     return R"JS((function () {
   if (window.bmoeDesktop) return;
   var api = {};
-  ['info', 'pickFolder', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate'].forEach(function (n) {
+  ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate'].forEach(function (n) {
     api[n] = function () { return window['__bmoe_' + n].apply(null, arguments); };
   });
   Object.defineProperty(window, 'bmoeDesktop', { value: Object.freeze(api) });

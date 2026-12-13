@@ -39,7 +39,7 @@ public struct MetricsFile: Equatable, Sendable {
         return out
     }
 
-    /// How the recorder writes a parameter's key in the preamble.
+    /// How the server writes a parameter's key in the preamble.
     public static func preambleKey(_ paramKey: String) -> String { paramKey.replacingOccurrences(of: "-", with: "_") }
 
     /// This column's values; nil where the cell is not a number or is a "not sampled" sentinel, so

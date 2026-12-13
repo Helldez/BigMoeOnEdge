@@ -13,9 +13,29 @@ RowStream::~RowStream() {
     shutdown();
 }
 
-static uint64_t round_up(uint64_t v, uint64_t a) {
+namespace {
+
+uint64_t round_up(uint64_t v, uint64_t a) {
     return (v + a - 1) / a * a;
 }
+
+// Bytes a slab holds: the last one is short by whatever the table's size is not a multiple of.
+uint64_t slab_len(const uint64_t size, const uint64_t s, const uint64_t slab) {
+    const uint64_t off = s * slab;
+    return std::min<uint64_t>(slab, size - off);
+}
+
+// Bytes a slab is committed over: whole pages, since the slab is a multiple of the page and the
+// reservation is page-aligned. The last slab also owns the slack after the table, which no other
+// slab shares, so it is committed and released with it.
+uint64_t
+slab_commit(const uint64_t size, const uint64_t span, const uint64_t s, const uint64_t slab, const uint64_t page) {
+    const uint64_t off = s * slab;
+    if (off + slab >= size) return span - off;
+    return std::min<uint64_t>(round_up(slab_len(size, s, slab), page), span - off);
+}
+
+} // namespace
 
 bool RowStream::init(std::vector<DenseTensorRef> tensors,
                      const std::vector<std::string> & paths,
@@ -102,22 +122,6 @@ void RowStream::touch(Table & t, uint64_t s) {
     if (t.spot[(size_t) s] != lru_.end()) lru_.erase(t.spot[(size_t) s]);
     lru_.push_back({ti, s});
     t.spot[(size_t) s] = std::prev(lru_.end());
-}
-
-// Bytes a slab holds: the last one is short by whatever the table's size is not a multiple of.
-static uint64_t slab_len(const uint64_t size, const uint64_t s, const uint64_t slab) {
-    const uint64_t off = s * slab;
-    return std::min<uint64_t>(slab, size - off);
-}
-
-// Bytes a slab is committed over: whole pages, since the slab is a multiple of the page and the
-// reservation is page-aligned. The last slab also owns the slack after the table, which no other
-// slab shares, so it is committed and released with it.
-static uint64_t
-slab_commit(const uint64_t size, const uint64_t span, const uint64_t s, const uint64_t slab, const uint64_t page) {
-    const uint64_t off = s * slab;
-    if (off + slab >= size) return span - off;
-    return std::min<uint64_t>(round_up(slab_len(size, s, slab), page), span - off);
 }
 
 bool RowStream::fetch_slab(Table & t, uint64_t s) {

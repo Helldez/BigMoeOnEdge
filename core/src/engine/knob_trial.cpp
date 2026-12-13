@@ -1,4 +1,5 @@
 #include "knob_trial.h"
+#include "../util/stats.h"
 
 #include <algorithm>
 #include <cmath>
@@ -188,15 +189,8 @@ std::vector<double> KnobTrial::ratios(int cand) const {
     return r;
 }
 
-static double median(std::vector<double> v) {
-    if (v.empty()) return 0.0;
-    std::sort(v.begin(), v.end());
-    const size_t n = v.size();
-    return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
-}
-
 double KnobTrial::gain(int cand) const {
-    const double m = median(ratios(cand));
+    const double m = stats::median(ratios(cand));
     return m > 0.0 ? 1.0 / m : 0.0;
 }
 
@@ -228,9 +222,7 @@ RateProbe::RateProbe(bool settle, bool hits_visible, KnobTrialPolicy pol) : pol_
 
 double RateProbe::tokens_per_second() const {
     if (phase_ != Phase::Done || spt_.empty()) return 0.0;
-    std::vector<double> v = spt_;
-    std::nth_element(v.begin(), v.begin() + (long) (v.size() / 2), v.end());
-    const double spt = v[v.size() / 2];
+    const double spt = stats::upper_median(spt_);
     return spt > 0.0 ? 1.0 / spt : 0.0;
 }
 
@@ -276,6 +268,23 @@ void RateProbe::close_window() {
     timed_lookups_ += lookups;
     timed_hits_ += hits;
     if ((int) spt_.size() >= windows_wanted()) phase_ = Phase::Done;
+}
+
+void FaultCost::add(uint64_t faults, double seconds) {
+    if (!(seconds >= 0.0)) return;
+    const double x = (double) faults;
+    ++n_;
+    sx_ += x;
+    sy_ += seconds;
+    sxx_ += x * x;
+    sxy_ += x * seconds;
+}
+
+double FaultCost::seconds_per_fault() const {
+    const double var = (double) n_ * sxx_ - sx_ * sx_;
+    if (n_ < 2 || !(var > 0.0)) return 0.0;
+    const double slope = ((double) n_ * sxy_ - sx_ * sy_) / var;
+    return slope > 0.0 ? slope : 0.0;
 }
 
 } // namespace bmoe

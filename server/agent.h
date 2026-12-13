@@ -209,6 +209,23 @@ private:
                   json & item_out);
     // One conversation's rounds, on the run's thread; the final answer's text.
     std::string run_rounds(Run & run, const std::string & conv_id);
+    // ---- one round (agent.cpp) ----
+    struct Round;      // the answer item a round shows, and the cards of the calls it writes
+    struct CallGuards; // what a run's rounds remember to stop a model going round in a loop
+    // Asks the model for one round, showing its answer and the calls it writes as they come.
+    ChatOutcome
+    stream_round(Run & run, const std::string & conv_id, const json & conv, const ChatRequest & req, Round & round);
+    // Cards from `from` on, whose calls will not run, end with why.
+    void drop_cards(
+        const std::string & conv_id, Round & round, size_t from, const std::string & state, const std::string & why);
+    // A round the model did not answer: what it showed is closed and the person told why. True when
+    // the round is asked again (the context was made to fit by shortening an old tool result).
+    bool retry_failed_round(
+        Run & run, const std::string & conv_id, Round & round, const ChatOutcome & out, bool & told_shortened);
+    // The finished answer, with the calls it holds, kept in the conversation.
+    void append_round(const std::string & conv_id, Round & round, RunResult & r);
+    // Runs the round's calls in order; false when the run stops before or during them.
+    bool settle_calls(Run & run, const std::string & conv_id, Round & round, const RunResult & r, CallGuards & guards);
     // `item_id`: the card the call already has from while it was written; empty for a new one.
     json run_tool(Run & run, const json & conv, const ChatToolCall & call, const std::string & item_id = "");
     bool wait_approval(Run & run, const std::string & conv_id, json & item);

@@ -7,8 +7,7 @@
 // CLI's own, not a second implementation to keep in step.
 //
 // It is a measuring instrument, not the app: one text field, one button, the output. `--session`
-// reads requests from a stdin an app does not have, and a command line the CLI rejects by calling
-// exit() ends the app with it.
+// reads requests from a stdin an app does not have.
 #import <UIKit/UIKit.h>
 
 #include <cstdio>

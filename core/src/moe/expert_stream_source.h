@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -244,6 +245,19 @@ private:
     bool load_layer_async(int il, const int32_t * ids, int n_ids); // overlap path
     void build_ready_map();                                        // overlap's readiness cells and tensor map
 
+    // The read of projection p of expert e of layer il into its canonical offset e*nb2 of `base` (the
+    // shared slot or the layer's cache buffer). `flag` and `spec` as IoJob names them.
+    IoJob slice_job(void * base, int il, int e, int p, int32_t flag, uint8_t spec) const;
+    // The expert the i-th routed id names: under load_all every expert in turn, whatever was routed;
+    // -1 for an index past the experts.
+    int routed_expert(const int32_t * ids, int i) const { return load_all_ ? (i < n_expert_ ? i : -1) : ids[i]; }
+    // The layer's distinct routed experts (every expert under load_all) into staged_, ascending.
+    void collect_unique(const int32_t * ids, int n_ids);
+    // Hand the first `njobs` of jobs_ to the lanes as a new batch and wake them; the new batch
+    // generation is returned. `flag_gen` is the readiness generation an overlap batch's completed
+    // reads publish; a serial batch has no flags and passes none.
+    uint64_t publish_batch(size_t njobs, std::optional<uint32_t> flag_gen = std::nullopt);
+
     static void c_expert_ready(const ggml_tensor * src0, int expert, void * user_data);
     void on_expert_ready(const ggml_tensor * src0, int expert);
 
@@ -432,6 +446,19 @@ private:
         uint64_t file_off = 0;
     };
     void hand_back_mapped(const std::vector<MappedExperts> & spans, const std::vector<std::string> & shard_paths);
+
+    // init, in order. Each returns false where init must (and has logged why).
+    std::vector<MappedExperts> mapped_experts() const;
+    void apply_config(const MoeStreamConfig & cfg);
+    size_t measure_expert_set(size_t (&max_full)[ExpertLayout::max_slots]);
+    bool open_readers(const std::vector<std::string> & shard_paths, bool o_direct, size_t max_slice);
+    void size_auto_budget(const MoeStreamConfig & cfg);
+    bool allocate_cache(const size_t (&max_full)[ExpertLayout::max_slots]);
+    bool check_readers();
+    bool start_workers(const std::vector<std::string> & shard_paths,
+                       const MoeStreamConfig & cfg,
+                       const std::vector<MappedExperts> & mapped);
+
     int32_t chead_ = -1, ctail_ = -1;
     uint32_t cgen_ = 0;
     size_t cresident_ = 0;

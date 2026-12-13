@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SseParser, isDoneSentinel } from './sse';
+import { SseParser } from './sse';
 
 describe('SseParser', () => {
   it('parses a single event', () => {
@@ -43,14 +43,6 @@ describe('SseParser', () => {
   it('strips only one leading space from the value', () => {
     const p = new SseParser();
     expect(p.push('data:  two\n\ndata:none\n\n').map((e) => e.data)).toEqual([' two', 'none']);
-  });
-
-  it('delivers [DONE] as a data event and recognises it', () => {
-    const p = new SseParser();
-    const out = p.push('data: {"x":1}\n\ndata: [DONE]\n\n');
-    expect(out).toHaveLength(2);
-    expect(isDoneSentinel(out[0].data)).toBe(false);
-    expect(isDoneSentinel(out[1].data)).toBe(true);
   });
 
   it('flushes a trailing event without its blank line on end()', () => {

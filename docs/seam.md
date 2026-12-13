@@ -164,7 +164,8 @@ eval callback asks to see a node, and the arena's pacing asks at every layer's r
 after the routing read the ffn norm that the part before it had fused into the router's matmul and never
 written, so the device prefill matched the host on 0 of 31 positions (0.52.0 to 0.52.2) and was refused at
 every load. A second fork commit makes the passes check the whole graph's use counts, which a view shares, and
-keep an output read in a later part. A graph computed whole fuses as before. Sunset: when upstream's passes
+keep an output read in a later part. The 0.56 base adds one more such pass, an `rms_norm`+`mul` folded into a
+GLU, and the commit holds it to the same check. A graph computed whole fuses as before. Sunset: when upstream's passes
 weigh a view's outside readers, which is a fix for any eval-callback user and is to be proposed there.
 
 Nothing changes off Hexagon: the commits touch only `ggml/src/ggml-hexagon`. Sunset: when upstream
@@ -202,7 +203,9 @@ a candidate to upstream or to shrink, so the pin can return to the hook branch a
   would not do: it covers only memory llama.cpp allocates itself, not the scheduler's compute buffers a
   lent cache, a wide pass's expert copies and the lookup's results live in, and among the device
   backends only Metal reports it.)
-- **MoE cache**: `llama_set_moe_cache_fill` (misses written in place by a caller), `llama_moe_cache_warm`
+- **MoE cache**: `llama_set_moe_cache_fill` (misses written by a caller: in place where the host writes the
+  cache's memory, elsewhere staged, read into a host staging buffer per device and uploaded from it with the
+  same coalesced upload the mapping takes; `llama_moe_cache_fill_staged` says which, #877), `llama_moe_cache_warm`
   (free slots filled at load with given experts, hottest first, on the path the misses take; nothing
   evicted, stops where the cache is full: 58 lines), and
   `llama_context_params::moe_cache_read_ahead`
@@ -221,6 +224,27 @@ a candidate to upstream or to shrink, so the pin can return to the hook branch a
   `ggml_gallocr_get_buffer` / `ggml_backend_sched_get_buffer`, and `ggml_backend_buffer_alias` (a
   weights-usage view of the compute buffer the banks are bound through, which keeps the viewed buffer's
   interface, since backends compare it to recognise their own buffers, and frees none of its memory).
+
+At the 0.56 base (`e43fe3b`) upstream's cache gained three things of its own, and the commit meets each:
+
+- **Misses read from the file with direct I/O** (#33698, #34038, #34226): where the mapped, unpinned host
+  experts are more than 1.2 times the free memory, its uploads read them with `O_DIRECT`, unbuffered
+  overlapped reads or, on Apple platforms, `F_NOCACHE`, on 8 threads into a ring of staging slots. A
+  device whose slots the host writes in place never uploads (its misses are filled), so the commit builds
+  no reader for it: the `shared_device_cache` plan of a Mac leaves the experts in the mapping, and
+  with a model larger than memory would otherwise have armed it beside the fill lanes. Elsewhere a large batch's uploads go
+  through the reader first, and fall back to a plain
+  upload. Where the streamer serves the experts they are outside the mapping and the reader stays off, as
+  its log line (`direct I/O off`) says. Upstream switches it with `LLAMA_MOE_CACHE_DIRECT_IO`, which the
+  engine never sets.
+- **The lookup inside the graph** (#33963): on CUDA, for ubatches of up to 8 tokens, the device keeps the
+  cache's lists itself and copies its misses from pinned host memory, with no stop at the host per layer.
+  It needs no eval callback and a CPU share of 0. The commit keeps it off where the host's lists serve
+  the misses: slots the host writes in place, a read-ahead, a lent cache, and layers that run another
+  layer's experts. A warm first takes the device's lists back, then hands the warm ones over. The plan
+  arms none of it yet.
+- **Pinned host experts** (#33612, #33966) apply to llama.cpp's `-lm auto` load only; the engine loads
+  memory-mapped (hard rule 2), so nothing is pinned behind its back.
 
 bmoe drives them through `RunConfig::moe.device_cache_fill_lanes`, `device_cache_read_ahead`,
 `device_cache_lend` and `device_cache_warm`, and fills misses from the file with
@@ -247,7 +271,7 @@ the mapping itself (`ExpertStreamSource::hand_back_mapped`, #837).
 
 ## The chat glue: llama.cpp `common` (not the streaming seam)
 
-Separate from the two streaming hooks above, `session.cpp` links llama.cpp's `common`
+Separate from the two streaming hooks above, the session (`core/src/engine/session*.cpp`, `turn_*.cpp`) links llama.cpp's `common`
 library for rendering the model's own chat template and parsing reasoning output, driving
 speculative decoding (with `--mtp`), and applying request-level JSON schemas through the
 chat template.
@@ -305,7 +329,7 @@ sampling step beside the tool grammar, since the session does not use `common_sa
 ### Request-local output constraints
 
 The server maps `response_format` and the top-level `json_schema` field to a serialized schema
-on the generation request. `session.cpp` passes it to
+on the generation request. The turn's prompt step (`turn_prompt.cpp`) passes it to
 `common_chat_templates_inputs::json_schema`. `common_chat_templates_apply` builds the grammar
 and parser rule together, including the template's reasoning structure. The returned
 `common_chat_params::grammar` is applied by the existing `detail::ToolGrammar` in
@@ -354,7 +378,7 @@ head, moving hidden states from the target to it, seeding the next draft from th
 — is entirely upstream's; the engine supplies the loop around it and the two contexts it works on.
 The driver reads its own mirror of a batch's entries (`common_batch`), not the `llama_batch` the
 engine decodes, so the engine copies each batch it hands to `common_speculative_process` into one
-(`to_common_batch` in `session.cpp`): the decode itself stays on the public API.
+(`to_common_batch` in `session_impl.h`): the decode itself stays on the public API.
 Worth stating explicitly because the internals it needs (`llama_set_embeddings_nextn` and the
 `nextn` hidden-state getters) live in `src/llama-ext.h`, a *staging* header: they are used **inside**
 `speculative.cpp`, which is already compiled into the `llama-common` the engine links, so nothing in
@@ -370,7 +394,7 @@ its context parameters from a full `common_params` with no way to inject one. Se
 
 Unlike the public-C-API streaming seam, `common` is **not a stable API** — it can change
 between upstream versions. So a submodule bump may require updating this chat glue in
-`session.cpp` / `chat_parse.cpp` / `thinking_control.cpp`; the build and gates catch a break at
+`session.cpp` / `turn_prompt.cpp` / `chat_parse.cpp` / `thinking_control.cpp`; the build and gates catch a break at
 compile time rather than at runtime (`tests/chat_parse_test.cpp` and
 `tests/think_control_test.cpp` cover these seams directly). A break that compiles is caught by
 `tests/chat_turn_parse_test.cpp`: for every family llama.cpp vendors both a template and a
@@ -522,19 +546,28 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/hexagon-split-fusion`, commit `283b96c`:
-the Hexagon fused-output commit (section 3b) on `bmoe/rc-0.52.0-qwen4` (`3b7be05`): the prefetch skipped for a model larger than memory (section 3d) on the RPC commit and the device expert cache
-(section 3c) on the Hexagon weight-writes commit (section 3b) on the expert-ready-hook commit (section 3), in
-the variant that also answers the CPU registry's `get_proc_address` so a build that loads the CPU backend as a
-module reaches it, on top of upstream `ggml-org/llama.cpp` commit `dd6b0fa` of 2026-12-04 (219 commits past
-the previous base, `2d5b3dd` of 2026-11-25). The hook and the prefetch commit moved over unchanged. The
-Hexagon commit met upstream's Hexagon 2.0 and the cache commit met upstream's quant scales, both resolved as
-sections 3b and 3c say. Upstream now keys the RPC client's alloc-size cache on the srcs' layout too (#33611);
-the fork's RPC commit, which sends the srcs' shape without their memory, is still needed beside it. `llama.h`
-did not change, and ggml's public headers only gained functions and renamed the scale arguments of
-`ggml_mul_mat_ext` / `ggml_mul_mat_id_ext`.
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.56.0`, commit `a2924f4`: the
+device expert cache without its twins (below, #888), on the staged cache fill (section 3c's cache, #877: a device whose buffers the host cannot write in place, such as one whose
+backend lays the weights out as they arrive, has its misses read into host staging and uploaded; the staging is
+written only once the device's backend is synchronized, it holds one token's misses in a layer (`n_expert_used`
+experts) and a batch that misses more is staged in parts of that many, its start aligned to what the fill's reader
+reads into without a bounce (`llama_set_moe_cache_fill`'s `dst_align`, the reader's `buffer_align()`), and the
+read-ahead and a wide pass's expert fill stay in place only; `7584468`) on `bmoe/rc-0.56.0-bump` (`8248629`). Where no fill
+function is set, a miss uploaded from the host experts still goes through upstream's direct I/O reader when the
+expert is not pinned, as on the bump alone. Below it, the six fork commits (the expert-ready hook of section 3, the Hexagon weight writes and fused-output fix of
+section 3b, the device expert cache of section 3c, the RPC shape query, the prefetch of section 3d) on top of
+upstream `ggml-org/llama.cpp` commit `e43fe3b` of 2026-12-11 (214 commits past the previous base, `dd6b0fa` of
+2026-12-04). The hook, the Hexagon weight writes, the RPC commit and the prefetch moved over unchanged. The
+cache commit met upstream's direct I/O reads, its lookup inside the graph and a bias flag on the layer it is
+handed, resolved as section 3c says; the fused-output fix met a rewrite of the SSM concat pass and one new
+pass, resolved as section 3b says. `llama.h` only gained `llama_model_n_layer_swa`, and `llama_decode` returns
+-1 instead of aborting on a batch past `n_batch`. The scheduler now gives a host weight read by several splits
+a copy in each (#33256). The cache commit used to do that for looped layers itself, with a second tensor over the
+same bytes (a twin) for each layer that runs another's experts. The twins are gone: upstream's copies also cover a
+run without the cache, and a weight's scale (NVFP4, FP8) is registered under the weight, so a twin had none and the
+graph asserted (#888). The looped gates hold it, one of them with NVFP4 experts.
 
-The base brings **Qwen 4** (#33626). Its files are the `qwen4exp` architecture Qwen3.8-Flash-Next already
+The previous base (`dd6b0fa`, 0.52 to 0.55) brought **Qwen 4** (#33626). Its files are the `qwen4exp` architecture Qwen3.8-Flash-Next already
 streams on, with three additions the engine takes as they come: a tokenizer pre-type `qwen4` (Qwen 3.5's
 split, tiktoken-encoded), the 40-layer 35B-A3B, and blocks with a dense feed-forward where a file declares no
 experts. The template's compact `<think></think>` layout and its `tool` role are parsed by `common`'s

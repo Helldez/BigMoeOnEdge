@@ -20,7 +20,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.2rem;
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   progress {
     width: 100%;

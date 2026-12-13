@@ -146,7 +146,8 @@ and writes a directory the converter reads like the checkpoint:
 With `--auto` and without `--mtp`, the file is the head paired with the model: the plan weighs drafting
 with it beside no draft, across loads, the way it weighs a head inside the model, and arms it only where
 it decodes faster ([hardware-planning.md](hardware-planning.md)). Before 0.52.1 `--auto --mtp-head FILE`
-without `--mtp` was refused.
+without `--mtp` was refused. The server, the apps' engine, finds the file itself where it is beside the
+model ([server-api.md](server-api.md), "Draft models and head files"); the CLI is told.
 
     bmoe-cli -m model.gguf --auto --mtp-head head.gguf
 

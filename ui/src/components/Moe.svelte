@@ -34,9 +34,4 @@
       opacity: 0.75;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .busy {
-      animation: none;
-    }
-  }
 </style>

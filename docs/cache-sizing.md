@@ -163,9 +163,9 @@ see the ordering warning below.
 > expert set dwarfs the budget, read [android-memory.md](android-memory.md).
 
 > **`auto` sizes before the dense weights are allocated.** The budget is chosen in
-> `ExpertStreamSource::init` as soon as the expert-set size is known
-> (`core/src/moe/expert_stream_source.cpp:68`); the dense policy runs later in the same init
-> (`:200`), and under the default `anon` mode it then allocates the entire dense set into anon
+> `ExpertStreamSource::init` as soon as the expert-set size is known (`size_auto_budget` in
+> `core/src/moe/expert_stream_source.cpp`); the dense policy runs later in the same init
+> (`start_workers`), and under the default `anon` mode it then allocates the entire dense set into anon
 > buffers. So the `MemAvailable` reading `auto` sizes from still counts that RAM as free. On a model
 > with a large dense set the over-ask is roughly the dense size — `--cache-ceil-mb` is the lever that
 > bounds it, which is why the Android example ships a 3000 MiB ceiling by default.

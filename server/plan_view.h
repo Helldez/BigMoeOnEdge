@@ -42,6 +42,13 @@ HeldPlan held_plan(const PlanRead & r);
 // memory, devices, devices_none and devices_none_text, as one object to merge into /api/plan.
 json plan_view(const HardwareProfile & hw, const Plan & plan);
 
+// The settings this plan settled, by key and in the table's order: every one it changed (`values`),
+// every one it decided on (`decisions`), and every one the person pinned, which it kept. A UI shows
+// these in the open, whatever their level, so nothing automatic chose is out of sight; a pinned row
+// is among them so that setting one by hand does not send it back into the fold. The debug rows are
+// left out: they spell a placement other rows already show (a tensor pattern, say).
+json settled_keys(const json & values, const json & decisions, const std::vector<std::string> & pinned);
+
 // The model as a person compares it: its size, and its parameters (all of them, and those one token
 // computes with) with the bits each takes in this file, in `size_text`.
 json model_view(const ModelProfile & m);
@@ -56,6 +63,7 @@ std::string params_text(uint64_t n_params, uint64_t n_active, uint64_t file_byte
 // decisions the rules took again around the change, each with `before` and `after`). `tone` is
 // `ok`, `warn`, `err` or "", a code for a colour. Both plans are /api/plan bodies.
 constexpr double k_same_speed = 0.03;   // closer than this reads "about the same"
+constexpr double k_same_price = 1e-9;   // the very same figure: the price does not read the change
 constexpr double k_memory_tight = 0.92; // a plan holding more of what may be held leaves little room
 json plan_effects(const json & base, const json & tried, const std::vector<std::string> & changed_keys);
 
@@ -67,6 +75,11 @@ std::vector<ParamDevice> param_devices(const HardwareProfile & hw);
 // the tokens' lane. A row's "no device" is not "the processor" where cards hold layers: they read the
 // prompt then, and this is where a form learns it.
 void name_lanes(json & decisions, const HardwareProfile & hw, const Plan & plan);
+
+// Says how the device expert cache is spread where several cards hold layers: the row's value is one
+// total, which llama.cpp shares among the cards by the layers each holds. `now_text` names the total
+// and how many cards, the brief each card's share. One card: nothing to add.
+void name_cache_cards(json & decisions, const HardwareProfile & hw, const Plan & plan);
 
 // Decode as a finished turn measured it against decode as the plan priced it (seconds per token
 // each), worded once for every UI: `badge` ("+26%", or "84x" once the two are more than

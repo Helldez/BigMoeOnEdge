@@ -95,15 +95,15 @@ public enum Advisor {
 
         /// The second line: quantization, bits a weight (once the header said the parameters), size.
         public var detail: String {
-            [quant, params > 0 ? String(format: "%.1f bits", bitsPerWeight) : "", ByteText.gb(bytes)]
+            [quant, params > 0 ? Words.t("advisor.bits", ["n": String(format: "%.1f", bitsPerWeight)]) : "", ByteText.format(bytes)]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
         }
 
         /// The speed as the list says it: "12.3 tok/s", or, checked but not priced, when it will be;
         /// nil while the check is on its way.
         public var speedText: String? {
-            if let t = tokS { return "\(Advisor.rate(t)) tok/s" }
-            return check != nil ? "After a first load" : nil
+            if let t = tokS { return Words.t("figure.rate", ["rate": Advisor.rate(t)]) }
+            return check != nil ? Words.t("advisor.speed.unmeasured") : nil
         }
     }
 
@@ -131,13 +131,13 @@ public enum Advisor {
 
         public var word: String {
             switch self {
-            case .whole: return "Fits in memory"
-            case .streams: return "Part from storage"
-            case .reads: return "Reads from storage"
-            case .tooLarge: return "Too large"
-            case .noDisk: return "No room on disk"
-            case .notModel: return "Not a model"
-            case .unknown: return "Memory unknown"
+            case .whole: return Words.t("advisor.fit.whole")
+            case .streams: return Words.t("advisor.fit.streams")
+            case .reads: return Words.t("advisor.fit.reads")
+            case .tooLarge: return Words.t("advisor.fit.tooLarge")
+            case .noDisk: return Words.t("advisor.fit.noDisk")
+            case .notModel: return Words.t("advisor.fit.notModel")
+            case .unknown: return Words.t("advisor.fit.unknown")
             }
         }
     }
@@ -147,10 +147,9 @@ public enum Advisor {
     public static func notes(_ c: ModelCheck) -> [String] {
         var out = [c.sizeText, c.scopeText].filter { !$0.isEmpty }
         if let k = c.calibration, let planned = c.plannedTokS {
-            out.append("Set by this phone's own answers: they ran at \(Int((100 * k).rounded()))% of the speed this "
-                + "list priced them at, so the plan's \(rate(planned)) tok/s is scaled to match.")
+            out.append(Words.t("advisor.calibrated", ["share": Int((100 * k).rounded()), "planned": rate(planned)]))
         }
-        if c.kept { out.append("From the last time this phone was measured: loading a model measures it again.") }
+        if c.kept { out.append(Words.t("advisor.kept")) }
         return out
     }
 

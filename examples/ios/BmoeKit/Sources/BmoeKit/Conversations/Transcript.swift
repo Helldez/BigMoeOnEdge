@@ -84,10 +84,12 @@ public struct Transcript: Equatable, Sendable {
     }
 
     /// The body of `POST /api/conversations/<id>/messages`: `text`, with `images` (data URLs) only
-    /// when there are any, so a server without image input reads the message as before.
-    public static func messageBody(text: String, images: [String] = []) -> JSON {
+    /// when there are any, so a server without image input reads the message as before; `think`
+    /// only when this message departs from the setting (the composer's Thinking switch).
+    public static func messageBody(text: String, images: [String] = [], think: Bool? = nil) -> JSON {
         var body: [String: JSON] = ["text": .string(text)]
         if !images.isEmpty { body["images"] = .array(images.map(JSON.string)) }
+        if let think { body["think"] = .bool(think) }
         return .object(body)
     }
 

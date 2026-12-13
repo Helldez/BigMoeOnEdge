@@ -407,7 +407,14 @@ json plan_effects(const json & base, const json & tried, const std::vector<std::
     json out = json::array();
     // Speed: the cost model's own figure for each plan, never a figure of this file's.
     const double a = s_per_token(base), b = s_per_token(tried);
-    if (a > 0 && b > 0) {
+    if (a > 0 && b > 0 && std::fabs(a - b) <= k_same_price * a) {
+        // Not "the same speed": the price did not move because nothing in it reads the change (a thread
+        // count, the context), or because it is a rate an earlier load measured with the old value.
+        out.push_back({{"code", "speed"},
+                       {"tone", ""},
+                       {"before", 1.0 / a},
+                       {"text", "The plan has no estimate of what this does to the speed."}});
+    } else if (a > 0 && b > 0) {
         const double gain = a / b - 1.0; // the tried plan's rate over the base's, less one
         json e = {{"code", "speed"}, {"before", 1.0 / a}, {"after", 1.0 / b}};
         char pct[32];
@@ -515,6 +522,48 @@ void name_lanes(json & decisions, const HardwareProfile & hw, const Plan & plan)
     }
 }
 
+void name_cache_cards(json & decisions, const HardwareProfile & hw, const Plan & plan) {
+    const uint64_t cache = (uint64_t) std::max(0, plan.config.moe.device_cache_mb) << 20;
+    uint64_t layers = 0;
+    size_t cards = 0;
+    for (const auto & e : plan.config.device_split) {
+        layers += (uint64_t) std::max(0, e.second);
+        cards += e.second > 0;
+    }
+    if (cache == 0 || cards < 2) return;
+    const std::vector<ParamChoice> labels = device_labels(param_devices(hw));
+    std::string shares;
+    for (const auto & e : plan.config.device_split) {
+        if (e.second <= 0) continue;
+        std::string name = e.first;
+        for (const ParamChoice & l : labels)
+            if (l.value == e.first) name = l.label;
+        shares += (shares.empty() ? "" : ", ") + name + " " +
+                  size_brief((uint64_t) ((double) cache * (double) e.second / (double) layers));
+    }
+    for (json & d : decisions) {
+        if (d.value("knob", "") != "device-cache-mb") continue;
+        d["now_text"] = size_brief(cache) + " over " + std::to_string(cards) + " devices";
+        d["brief"] = d.value("brief", "") + " Shared by the layers each holds, about: " + shares + ".";
+    }
+}
+
+json settled_keys(const json & values, const json & decisions, const std::vector<std::string> & pinned) {
+    const auto decided = [&](const std::string & key) {
+        return std::any_of(decisions.begin(), decisions.end(), [&](const json & d) {
+            const std::string group = d.value("group", "");
+            return d.value("knob", "") == key && (group == "set" || group == "kept");
+        });
+    };
+    json out = json::array();
+    for (const ParamDesc & d : params()) {
+        if (d.level == ParamLevel::Debug) continue;
+        if (values.contains(d.key) || decided(d.key) || std::find(pinned.begin(), pinned.end(), d.key) != pinned.end())
+            out.push_back(d.key);
+    }
+    return out;
+}
+
 json plan_view(const HardwareProfile & hw, const Plan & plan) {
     // Decode as the plan priced it, the figures bmoe-cli --auto prints after a run, so a client can
     // set a load's measured figures beside them.
@@ -619,6 +668,7 @@ json decision_json(const Decision & d) {
             {"group", decision_group(d, p != nullptr)},
             {"value", d.value},
             {"value_text", value_text(d)},
+            {"unmet", d.unmet},
             {"source", source_name(d.source)},
             // A setting the planner's words name is the label a form shows.
             {"brief", name_params(d.brief.empty() ? d.reason : d.brief, ParamNames::Labels)},

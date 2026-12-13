@@ -2,7 +2,7 @@ import XCTest
 @testable import BmoeKit
 
 /// The first run's pure parts: the time left (the web's `eta.test.ts`), the models offered,
-/// the step from the state, the facts line.
+/// the step from the state, the step shown.
 final class SetupTests: XCTestCase {
     func testTheRateOverTheWindowAndTheTimeLeft() {
         var s = ETA.add([], .init(at: 0, received: 0))
@@ -61,10 +61,12 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(Setup.step(.available, loading: true), 3)
     }
 
-    func testTheFactsLineSaysOnlyWhatIsKnown() {
-        XCTAssertEqual(Setup.facts(ramMiB: 12 * 1024, threads: 8, gpus: ["Apple GPU"]),
-                       "12 GiB of memory, 8 processor threads, Apple GPU")
-        XCTAssertEqual(Setup.facts(ramMiB: 0, threads: 6, gpus: []), "6 processor threads")
+    func testTheMachineComesFirstUntilThePersonMovesOn() {
+        XCTAssertEqual(Setup.shown(modelStep: 1, machineSeen: false), 1)
+        XCTAssertEqual(Setup.shown(modelStep: 1, machineSeen: true), 2)
+        // A download under way reopens on it, the machine seen or not.
+        XCTAssertEqual(Setup.shown(modelStep: 2, machineSeen: false), 3)
+        XCTAssertEqual(Setup.shown(modelStep: 3, machineSeen: true), 3)
     }
 
     func testTheWelcomeLineIsTheStateUntilAModelIsReady() {

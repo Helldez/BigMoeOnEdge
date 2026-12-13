@@ -48,7 +48,7 @@
   }
   .text {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
   }
   .alert .text {
     color: var(--warn);

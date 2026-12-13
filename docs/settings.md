@@ -1,10 +1,10 @@
 # Settings reference
 
 Every streaming setting: the name every UI shows, the flag it maps to, and what it does. The names,
-bounds and help come from one parameter table (`core/src/params.cpp`), which the CLI parses its
-flags from and every UI renders its Settings from: one card per group holding the rows a person
-usually sets, then **Advanced settings**, one fold holding every other row in the same groups.
-Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
+bounds and help come from one parameter table (`core/src/params.cpp`, its rows in
+`params_rows_*.cpp`), which the CLI parses its flags from and every UI renders its Settings from:
+one card per group holding the rows a person usually sets, each with a menu of values that fit the
+machine and a "?" that explains it, then the deeper rows folded. Experimental settings are marked here. `bmoe-cli --help` prints the same parameters with their bounds, and
 `--describe-params` prints them as JSON.
 
 A default is the CLI's unless the row says otherwise. `bmoe-server`, which both the desktop and the
@@ -16,25 +16,24 @@ setting passed by hand is left alone.
 
 ## Where it runs
 
-The first card a form shows: which parts of the machine read your message and write the answer.
-Each row lists the machine's own devices by the names they declare - the processor by its own
-("Processor only: Apple M5"; "Processor" where it declares nothing more), each card by its
-description and its backend ("NVIDIA GeForce RTX 3060 (1), CUDA") - and **Automatic** above them:
-no value at all, so the plan decides (a form takes it as removing yours, and says who runs that phase
-now, by the plan's own lanes). A card that two backends drive (one physical id) is one entry with a
-small picker for its backend, starting on the one the plan keeps (else the first registered); a
-backend that declares no physical id ([#421](https://github.com/Helldez/BigMoeOnEdge/issues/421))
-stays an entry of its own, which its backend's name tells apart. Cards of one model are numbered,
-"(1)", "(2)". Where the plan found a device unusable or giving wrong results, its words go beside
-that choice. The rows that name devices by their backends' own names are lists too: **Device
-backends** ticks any of them (none ticked is every device llama.cpp finds), **Draft device** and
-**Check the device's answers** pick one, the processor included, or none. The server builds the lists from the devices it found (`GET /api/params`,
-[server-api.md](server-api.md#get-apiparams)); the CLI takes the same values as flags.
+The first machine card a form shows: which parts of the machine read your message and write the
+answer. Each row is a menu of the machine's own devices by the names they declare: the processor by
+its own ("Processor only: Apple M5"; "Processor" where it declares nothing more), each card by its
+description and its backend ("NVIDIA GeForce RTX 3060 (1), CUDA"). **Automatic** comes first: no
+value at all, so the plan decides (choosing it removes yours), and it says who runs that phase now.
+A card that two backends drive is listed once per backend. With two or more cards, **Writing the
+answer** is a list to tick, since they can work together: clear Automatic, then tick the cards, or
+none for the processor alone. Of one card's backends, one is ticked at a time. Cards of one model
+are numbered, "(1)", "(2)". Where the plan found a device unusable or giving wrong results, its
+words go beside that choice. **Device backends** is a list to tick too; **Draft device** and **Check
+the device's answers** are menus over the same devices. The server builds the lists from the devices
+it found (`GET /api/params`, [server-api.md](server-api.md#get-apiparams)); the CLI takes the same
+values as flags.
 
 | Setting | Flag and values | What it does |
 |---|---|---|
 | Reading your message | `--prefill-device` &nbsp;a device's name, or `cpu` (or empty) for none &nbsp;(default `cpu`; set by `--auto`) | Computes a prompt's wide passes on an NPU or GPU while the answer is written on the processor. It holds two layers of experts and its own buffers while it works, which the plan weighs against the expert cache; `--auto` arms the fastest device that gives the processor's answers, where it wins ([how](hardware-planning.md#the-prefill-plan), [npu-prefill.md](npu-prefill.md)). `cpu` (Same as writing the answer) gives the prompt no device of its own and keeps the plan from arming one: on a machine whose cards hold layers they read the prompt, otherwise the processor does. It does not combine with row-stream tables, and with speculative drafts a verify (`--draft` + 1 tokens) must be narrower than `--prefill-min-tokens`. |
-| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device; with two or more cards a form ticks them) are every device, on those only, which is `--device-list` too. Reading the prompt is the row above. |
+| Writing the answer | `--devices` &nbsp;`auto`, `cpu`, `all`, or device names separated by `,` &nbsp;(default `auto`) | Which devices llama.cpp may place the model's layers on beside the processor. `auto` uses them only where the plan places layers there; `cpu` (Processor only) leaves every other device idle; names (Processor and a device) are every device, on those only, which is `--device-list` too. With `--auto`, a named device that can hold the layers gets them even where the plan prices it slower, and reads the prompt with them (naming it in the row above as well asks for the same thing); one that cannot is left out, and the setting says why and what runs instead ([how](hardware-planning.md#a-device-named-by-hand)). Reading the prompt is the row above. |
 
 `--device-list` (which backend drives a card that two backends see) and `--draft-device` (where a
 draft file is computed) are in the same group, under Advanced settings: the plan sets both. An empty
@@ -51,7 +50,7 @@ draft file is computed) are in the same group, under Advanced settings: the plan
 | Brake under pressure | `--no-cache-brake` turns it off &nbsp;(on by default) | Halves the expert cache when the system starts taking it back mid-run, which shows as a stalled token with cache pages no longer in RAM. It only shrinks, never below one token's working set, and does nothing where memory is not under pressure ([how](pressure.md)). |
 | Routing recorded for planning | `--routing-record` &nbsp;`0` (off) to `4096` tokens &nbsp;(default `256`) | Keeps which experts the model asked for during its first tokens, so the next `--auto` plan of the same file sizes the cache on the hit rate this model really gets ([how](measured-planning.md#step-1-the-cache-sized-from-the-models-own-routing)). Asks the graph for nothing; changes no output. |
 | Routing recorded without streaming | `--record-unstreamed` &nbsp;(off; `--auto` sets it) | Records the routing of a run that does not stream too, at one barrier per MoE layer per token until the record is full. The plan asks for it where a choice waits on that record (the device cache below). Changes no output. |
-| Device expert cache | `--device-cache-mb` &nbsp;`0` (off) or a size in MiB | Keeps the experts used most in a device's own memory and computes them there, uploading a miss from the host. Needs the layers on the device and their experts on the host; `--auto` sets all three where the device computes the experts faster than the host ([how](backends.md#experts-computed-on-a-device-from-a-cache-in-its-memory)). Not with `--overlap` or a prefill device. |
+| Device expert cache | `--device-cache-mb` &nbsp;`0` (off) or a size in MiB | Keeps the experts used most in a device's own memory and computes them there, uploading a miss from the host. Needs the layers on the device and their experts on the host; `--auto` sets all three where the device computes the experts faster than the host ([how](backends.md#experts-computed-on-a-device-from-a-cache-in-its-memory)). With several cards the size is the total, shared among them by the layers each holds; the Wizard gives each card's share behind the "?". Not with `--overlap` or a prefill device. |
 | Device cache headroom | `--device-cache-headroom-mb` &nbsp;`0` or MiB | What a device expert cache leaves free on its device beyond the buffers a context accounts for: the memory the backend keeps after a context is freed. `--auto` sets it from what an earlier load measured ([how](hardware-planning.md#the-drafts-bytes-on-a-card)). |
 | Device cache misses on the CPU | `--device-cache-cpu-share` &nbsp;`0` (off) to `1` | With a device expert cache over resident experts, the share of its misses the CPU computes from the host's copy instead of uploading them, once the cache is full. Below 1 the cache keeps learning which experts are hot. `--auto` arms no share: it is set by hand ([why](hardware-planning.md#who-computes-the-device-caches-misses)). |
 | Device cache fill lanes | `--device-cache-fill-lanes` &nbsp;`0` (off) to `8` | EXPERIMENTAL. With a device expert cache in memory the host writes in place (unified memory), reads its misses from the model file straight into the cache on this many lanes instead of copying them from the mapping. `--auto` sets it where it computes a streamed model on such a device ([why](hardware-planning.md#a-streamed-model-on-a-device-that-shares-memory)). |
@@ -68,7 +67,7 @@ draft file is computed) are in the same group, under Advanced settings: the plan
 | Measure the graph width | `--trial-width N` &nbsp;`-1` (off), `0` or `1`, with `--trial-width-narrow N` | Times this load's graph width (`1` the plan's own, `0` the narrower one) for a decision across loads: its decode, the prefill of prompts longer than the narrow width, and the requests it served. Changes no output. The plan serves the width it prices faster and sets both on a load whose width has no measurement on this machine yet. `--trial-width-narrow` alone records the requests and times nothing: the plan sets it where it chose the width before any request was seen. |
 | Measure the experts' copy | `--trial-expert-host-buffer N` &nbsp;`-1` (off), `0` or `1` | With a device expert cache, times this load's decode with the experts copied into the device's own host memory (`1`, with `--expert-host-buffer`) or uploaded from the file's mapping (`0`), for the next plan to read. Changes no output. The plan sets it on a load whose side has no measurement on this machine yet. |
 | Measure the shared-memory device | `--trial-shared-device N` &nbsp;`-1` (off), `0` or `1` | On a machine whose device reads the host's own memory, times this load's decode of a model held in memory with every layer on the device (`1`) or on the cores (`0`), for the next plan to read. Changes no output. The plan serves the side it prices faster and sets this on a load whose side has no measurement on this machine yet ([how](hardware-planning.md#a-model-held-in-memory-on-a-device-that-shares-it)). |
-| Measure the draft | `--trial-spec N` &nbsp;`-1` (off), `0`, `1` or `2` | Times this load's decode, where a verify's reads stay in memory (the model held whole, or a device expert cache that holds a verify), with the model's own MTP head drafting (`1`, with `--mtp`), with a draft model drafting (`2`, with `--drafter`), or without a draft (`0`), for the next plan to read. Changes no output beyond what the draft does. The plan sets it on a load whose side has no measurement on this machine yet, and keeps the fastest draft only where it decodes 10% faster than none ([how](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)). |
+| Measure the draft | `--trial-spec N` &nbsp;`-1` (off), `0`, `1` or `2` | Times this load's decode, where a verify's reads stay in memory (the model held whole, or a device expert cache that holds a verify), with the model's own MTP head drafting (`1`, with `--mtp`), with a draft model drafting (`2`, with `--drafter`), or without a draft (`0`), for the next plan to read. With `1` or `2` the load also times the decode without a draft, in windows of the same answers that skip the draft, so no load of its own is needed for it. Changes no output beyond what the draft does. The plan sets it on a load whose side has no measurement on this machine yet, and keeps the fastest draft only where it decodes 10% faster than none ([how](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)). |
 | Check the device's answers | `--trial-device-answer NAME` &nbsp;(empty: off) | Before serving, decodes a short fixed sequence on the device this model's layers are on and on the cores, and reopens the model on the cores where the device does not pick the cores' next tokens. `NAME` is the device, the name the verdict is kept under. Needs `--gpu-layers` above 0 and a model held in memory. The plan sets it on a load that moves a whole model onto a device whose answers for it were never compared on this machine ([how](hardware-planning.md#a-model-held-in-memory-on-a-device-that-shares-it)). |
 | Keep the faster side of the check | `--trial-answer-mix F` &nbsp;`-1` (off) or more | With `--trial-device-answer`: also times the two sides the check decodes (a token alone, and a graph as wide as a prompt) and serves from the one a request is shorter on, reopening on the cores where they are faster by the trial's margin. `F` is the prompt tokens a request brings per decoded token. The plan sets it where no load has measured both sides on this machine. |
 | Tokens per measured window | `--trial-window` &nbsp;`1` to `256` &nbsp;(default `8`) | The length of one timed window of that measurement. For tests. |

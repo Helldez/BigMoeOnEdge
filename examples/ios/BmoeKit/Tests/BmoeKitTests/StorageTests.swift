@@ -1,7 +1,7 @@
 import XCTest
 @testable import BmoeKit
 
-/// What the app keeps for itself: conversations, metrics files, and what a download still owes.
+/// What the app keeps for itself: conversations from before the server held them, and what a download still owes.
 final class StorageTests: XCTestCase {
     private var dir: URL!
 
@@ -28,34 +28,6 @@ final class StorageTests: XCTestCase {
         store.delete(newer.id)
         XCTAssertEqual(store.list().count, 1)
         XCTAssertEqual(Conversation().title, "New chat")
-    }
-
-    func testRecorderWritesWhatTheReaderReads() throws {
-        let rec = MetricsRecorder(directory: dir)
-        let info = ServerInfo(try JSON(parsing: #"""
-            {"version":"0.31.0","state":"ready","model":{"name":"q.gguf","arch":"qwen3moe","n_ctx":4096,"streaming":true,
-             "compute_threads":4,"busy_threads":6}}
-            """#))
-        let config = ConfigState(try JSON(parsing: #"{"values":{"cache-mb":"auto","overlap":true,"model":"/q.gguf"}}"#))
-        rec.sessionOpened(info: info, config: config, now: Date(timeIntervalSince1970: 0))
-        rec.token(try JSON(parsing: #"{"step":1,"steps":8,"wall_ms":250.5,"cache_hit_pct":-1}"#))
-        rec.token(try JSON(parsing: #"{"step":2,"steps":8,"wall_ms":200,"cache_hit_pct":40}"#))
-        rec.done(try JSON(parsing: #"{"tokens":2,"tok_s":4.5}"#))
-        rec.close()
-        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-        XCTAssertEqual(files.count, 1)
-        let f = try MetricsFile(contentsOf: files[0])
-        XCTAssertEqual(f.info["model"], "q.gguf")
-        XCTAssertEqual(f.info["cache_mb"], "auto")
-        XCTAssertEqual(f.info["overlap"], "1")
-        XCTAssertNil(f.info["model_path"])
-        XCTAssertEqual(f.column("wall_ms"), [250.5, 200])
-        XCTAssertEqual(f.column("cache_hit_pct"), [nil, 40])
-        XCTAssertEqual(f.column("turn"), [1, 1])
-        XCTAssertTrue(f.plottable.contains("wall_ms"))
-        XCTAssertFalse(f.plottable.contains("step"))
-        XCTAssertEqual(f.title, "q.gguf, 4.50 tok/s")
-        XCTAssertEqual(ColumnStats(f.column("wall_ms")!)?.mean ?? 0, 225.25, accuracy: 1e-9)
     }
 
     func testADownloadOwesOnlyTheFilesWithoutTheirExactSize() throws {

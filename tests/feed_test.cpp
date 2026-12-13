@@ -171,7 +171,7 @@ static void feed_tests() {
         check(!parse_feed(t, f, err), "feed: refused, an uppercase digest");
     }
     check(!parse_feed("[1,2]", feed, err), "feed: an array is not a feed");
-    check(!parse_feed(std::string(kFeedMaxBytes + 1, ' '), feed, err), "feed: one larger than a feed can be");
+    check(!parse_feed(std::string(k_feed_max_bytes + 1, ' '), feed, err), "feed: one larger than a feed can be");
 
     std::array<uint64_t, 3> a{}, b{};
     check(parse_version("0.39.0", a) && parse_version("v0.38.12", b) && compare_versions(a, b) > 0,
@@ -225,7 +225,7 @@ static void pack_tests() {
           "pack dirs: each folder, sorted; no file, nothing in flight");
     check(write_pack_marker((root / "gpu").u8string(), InstalledPack{"gpu", "0.39.0", kSha}, err),
           "pack marker: written");
-    write(root / "other" / kPackMarker, R"({"id": "gpu"})");
+    write(root / "other" / k_pack_marker, R"({"id": "gpu"})");
     const std::vector<InstalledPack> inst = installed_packs(root.u8string());
     check(inst.size() == 1 && inst[0].id == "gpu" && inst[0].version == "0.39.0",
           "installed: a marker that names another pack than its folder is not believed");
@@ -444,7 +444,7 @@ static void install_tests() {
         if (!tampered) {
             check(state == "done" && last.value("restart_required", false), "install: done, restart required");
             check(fs::exists(installed / "libggml-gpu.so") && fs::exists(installed / "LICENSE-GPU.txt") &&
-                      fs::exists(installed / kPackMarker),
+                      fs::exists(installed / k_pack_marker),
                   "install: the files and the marker are in <data>/backends/gpu");
             r = svc.backends(false);
             check(r.body["packs"][0]["installed"].get<bool>() && r.body["packs"][0]["current"].get<bool>(),

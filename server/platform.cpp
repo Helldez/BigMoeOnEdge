@@ -2,7 +2,7 @@
 #include "user_dirs.h"
 
 #if !defined(_WIN32)
-// See model_library.cpp for why the subprocess header's chdir support is off. Windows opens a URL
+// See run_captured.cpp for why the subprocess header's chdir support is off. Windows opens a URL
 // through the shell's own call instead, so the header is left out there.
 #define SUBPROCESS_HAVE_CWD 0
 #include "sheredom/subprocess.h"
@@ -64,14 +64,6 @@ namespace bmoe::server::platform {
 namespace {
 
 #if defined(_WIN32)
-std::string narrow(const std::wstring & w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int) w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int) w.size(), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
 std::wstring widen(const std::string & s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int) s.size(), nullptr, 0);
@@ -174,23 +166,7 @@ bool redirect_output(const std::string & path, std::string & err) {
 }
 
 std::string user_config_dir() {
-#if defined(_WIN32)
-    PWSTR w = nullptr;
-    std::string base;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &w))) base = narrow(w);
-    CoTaskMemFree(w);
-    return base;
-#elif defined(__APPLE__)
-    const char * home = std::getenv("HOME");
-    if (!home || !*home) return "";
-    return (fs::path(home) / "Library").u8string();
-#else
-    const char * xdg = std::getenv("XDG_CONFIG_HOME");
-    if (xdg && *xdg) return xdg;
-    const char * home = std::getenv("HOME");
-    if (!home || !*home) return "";
-    return (fs::path(home) / ".config").u8string();
-#endif
+    return frontend::user_config_dir();
 }
 
 std::string default_data_dir() {
@@ -321,18 +297,7 @@ void open_url(const std::string & url) {
 }
 
 std::string home_dir() {
-#if defined(_WIN32)
-    PWSTR w = nullptr;
-    std::string home;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &w))) home = narrow(w);
-    CoTaskMemFree(w);
-    return home;
-#elif defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-    return "";
-#else
-    const char * home = std::getenv("HOME");
-    return home ? home : "";
-#endif
+    return frontend::home_dir();
 }
 
 namespace {
@@ -409,7 +374,7 @@ bool can_run_commands() {
 
 namespace {
 // How often a running command is looked at for its deadline and a stop while it writes nothing.
-constexpr int kCommandPollMs = 50;
+constexpr int k_command_poll_ms = 50;
 
 void keep_output(CommandResult & r, const char * data, size_t n, size_t max_output) {
     const size_t room = r.output.size() < max_output ? max_output - r.output.size() : 0;
@@ -485,7 +450,7 @@ CommandResult run_command(const std::string & command,
             continue;
         }
         if (overdue()) break;
-        if (WaitForSingleObject(pi.hProcess, kCommandPollMs) == WAIT_OBJECT_0) {
+        if (WaitForSingleObject(pi.hProcess, k_command_poll_ms) == WAIT_OBJECT_0) {
             // Ended: read what is left, without waiting on a child it left holding the pipe.
             while (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
                 DWORD n = 0;
@@ -556,7 +521,7 @@ CommandResult run_command(const std::string & command,
         if (overdue()) break;
         if (!eof) {
             pollfd p{fds[0], POLLIN, 0};
-            const int pr = poll(&p, 1, kCommandPollMs);
+            const int pr = poll(&p, 1, k_command_poll_ms);
             if (pr > 0) {
                 const ssize_t n = read(fds[0], buf, sizeof(buf));
                 if (n > 0)
@@ -570,7 +535,7 @@ CommandResult run_command(const std::string & command,
             if (w == pid)
                 reaped = true;
             else if (eof)
-                std::this_thread::sleep_for(std::chrono::milliseconds(kCommandPollMs));
+                std::this_thread::sleep_for(std::chrono::milliseconds(k_command_poll_ms));
         }
         // The shell is gone and the pipe is still open: a background child holds it. The command
         // has answered; what it left running is ended below with its group.
@@ -617,7 +582,8 @@ std::string find_program(const std::string & program) {
     }
     return "";
 #else
-    // The one environment read beyond the data folder: where the person's programs are.
+    // The one environment read of this file: where the person's programs are. The person's folders
+    // are read in frontend/user_dirs.cpp.
     const char * path = std::getenv("PATH");
     std::string dirs = path ? path : "/usr/local/bin:/usr/bin:/bin";
     size_t start = 0;

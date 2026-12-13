@@ -15,19 +15,19 @@ namespace bmoe::server {
 
 // The init system's name for the service, in launchd's reverse-DNS convention, which the other two
 // accept as a plain name.
-inline constexpr const char * kServiceLabel = "io.bigmoeonedge.server";
-inline constexpr const char * kServiceDescription = "BigMoeOnEdge server";
+inline constexpr const char * k_service_label = "io.bigmoeonedge.server";
+inline constexpr const char * k_service_description = "BigMoeOnEdge server";
 // How long the init system waits before starting the server again after it fails, and how many
 // times a scheduled task retries (systemd and launchd keep retrying).
-inline constexpr int kServiceRestartDelayS = 5;
-inline constexpr int kServiceRestartCount = 3;
+inline constexpr int k_service_restart_delay_s = 5;
+inline constexpr int k_service_restart_count = 3;
 // A scheduled task's priority: 4 is the first of the normal class (0 is highest, 7, the default,
 // is below normal). A server that decodes a model is not a background chore.
-inline constexpr int kTaskPriority = 4;
+inline constexpr int k_task_priority = 4;
 
 // The service's facts, the same whichever init system runs it.
 struct ServiceSpec {
-    std::string label = kServiceLabel;
+    std::string label = k_service_label;
     std::string executable;        // bmoe-server, absolute
     std::vector<std::string> args; // the server's arguments, one argv entry each
     std::string working_dir;       // the executable's folder: backends, the UI and the catalog sit beside it
@@ -74,6 +74,6 @@ ServiceArguments
 service_arguments(const std::vector<std::string> & given, const std::string & data_dir, const std::string & log_file);
 
 // The name of the key file an install writes in the data folder.
-inline constexpr const char * kServiceKeyFileName = "api-key";
+inline constexpr const char * k_service_key_file_name = "api-key";
 
 } // namespace bmoe::server

@@ -1,10 +1,19 @@
 # Standalone diagnostics. These link the I/O layer and the log port directly rather than bmoe_core,
 # because neither has a llama.cpp dependency (only stdlib + OS headers) — so a tool builds in seconds
 # and can be cross-compiled for a device without building the engine at all.
+# The platform I/O layer is split across the pio_*.cpp files (pio_internal.h holds their shared header
+# block); the tool compiles every one of them, as core does.
+set(_bmoe_tools_pio_sources
+    ${CMAKE_SOURCE_DIR}/core/src/io/pio_cgroup.cpp
+    ${CMAKE_SOURCE_DIR}/core/src/io/pio_file.cpp
+    ${CMAKE_SOURCE_DIR}/core/src/io/pio_lock.cpp
+    ${CMAKE_SOURCE_DIR}/core/src/io/pio_memory.cpp
+    ${CMAKE_SOURCE_DIR}/core/src/io/pio_process.cpp
+    ${CMAKE_SOURCE_DIR}/core/src/io/pio_vm.cpp)
 add_executable(bmoe-iobench
     iobench.cpp
     ${CMAKE_SOURCE_DIR}/core/src/io/file_reader.cpp
-    ${CMAKE_SOURCE_DIR}/core/src/io/platform_io.cpp
+    ${_bmoe_tools_pio_sources}
     ${CMAKE_SOURCE_DIR}/core/src/log.cpp
 )
 target_include_directories(bmoe-iobench PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io ${CMAKE_SOURCE_DIR}/core/include)
@@ -24,9 +33,9 @@ if(ANDROID)
     target_link_libraries(bmoe-membench PRIVATE android)
     # Bound weakly and used behind a check of the device's API level, as in core/CMakeLists.txt. A
     # source property holds only in the directory that sets it, so this one sets it for its own
-    # compile of platform_io.cpp too.
-    set_property(SOURCE membench.cpp ${CMAKE_SOURCE_DIR}/core/src/io/platform_io.cpp APPEND
+    # compile of the platform I/O files too.
+    set_property(SOURCE membench.cpp ${_bmoe_tools_pio_sources} APPEND
                  PROPERTY COMPILE_DEFINITIONS __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__)
-    set_property(SOURCE membench.cpp ${CMAKE_SOURCE_DIR}/core/src/io/platform_io.cpp APPEND
+    set_property(SOURCE membench.cpp ${_bmoe_tools_pio_sources} APPEND
                  PROPERTY COMPILE_OPTIONS -Werror=unguarded-availability)
 endif()

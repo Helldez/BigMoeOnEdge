@@ -7,6 +7,7 @@
   import { agentApi, type SystemPrompt } from '../../lib/agentApi';
   import { agent } from '../../stores/agent.svelte';
   import { t, tp } from '../../lib/text';
+  import { errorText } from '../../lib/api';
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
@@ -25,7 +26,7 @@
       prompt = await agentApi.systemPrompt(agent.currentId);
       own = prompt.own;
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorText(err);
     }
   }
   $effect(() => {

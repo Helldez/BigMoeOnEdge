@@ -35,7 +35,7 @@
     padding: 0 var(--s3);
     border: var(--edge) solid transparent;
     background: transparent;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     font-weight: 500;
     border-radius: var(--pill);
     color: var(--muted);

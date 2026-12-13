@@ -197,11 +197,11 @@ fun rateText(tokS: Double): String = when {
 /** A speed as the list writes it: "12.3 tok/s". */
 fun tokSText(tokS: Double): String = "${rateText(tokS)} tok/s"
 
-/** The row's second line: "Q4_K_M · 4.9 bits · 17.3 GB", each part only where it is known. */
+/** The row's second line: "Q4_K_M · 4.9 bits · 16.1 GiB", each part only where it is known. */
 fun advisorSubline(r: AdvisorRow): String = listOfNotNull(
     r.quant.ifEmpty { null },
     r.bitsPerWeight.takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f bits", it) },
-    gbLabel(r.bytes),
+    formatBytes(r.bytes),
 ).joinToString(" · ")
 
 /** The calibration line, when this phone's answers set the list's price right. */

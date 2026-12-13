@@ -1,5 +1,6 @@
 package io.bigmoeonedge.app.chat
 
+import io.bigmoeonedge.app.text.Words
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -73,7 +74,8 @@ object TurnFigures {
 
     /**
      * [values] as whole percentages of their sum that add up to exactly 100: each rounded down, the
-     * points left over handed to the largest remainders. All zeros when the sum is not positive.
+     * points left over handed to the largest remainders, a tie to the earlier part (the sort is
+     * stable). All zeros when the sum is not positive. ui/src/lib/parity.json holds the shared cases.
      */
     fun largestRemainder(values: List<Double>): List<Int> {
         val total = values.sum()
@@ -89,12 +91,10 @@ object TurnFigures {
         return pct
     }
 
-    private fun shareText(p: TimeShare) = when (p.key) {
-        "compute" -> "computing ${p.pct}%"
-        "disk" -> "waiting for the disk ${p.pct}%"
-        "mgmt" -> "managing the cache ${p.pct}%"
-        else -> "other ${p.pct}%"
-    }
+    // words-family: figure.time.
+    private fun shareText(p: TimeShare) = Words.t("figure.time.${if (p.key in TIME_KEYS) p.key else "other"}", "pct" to p.pct)
+
+    private val TIME_KEYS = setOf("compute", "disk", "mgmt")
 
     /**
      * Every figure of the answer, [expectedTokS] being the rate the plan predicts (null when none).
@@ -104,28 +104,28 @@ object TurnFigures {
     fun of(s: JSONObject, nCtx: Int, expectedTokS: Double?): List<TurnFigure> {
         val out = mutableListOf<TurnFigure>()
         val tokS = s.optDouble("tok_s", 0.0)
-        val expected = if (expectedTokS != null && expectedTokS > 0) ", plan expected ${f1(expectedTokS)}" else ""
-        out += TurnFigure("speed", Words.SPEED, "${f1(tokS)} tok/s$expected", Words.SPEED_HINT)
+        val expected = if (expectedTokS != null && expectedTokS > 0) Words.t("figure.speed.expected", "rate" to f1(expectedTokS)) else ""
+        out += TurnFigure("speed", Words.t("figure.speed"), Words.t("figure.rate", "rate" to f1(tokS)) + expected, Words.t("figure.speed.hint"))
         val shares = timeShares(s)
-        if (shares.isNotEmpty()) out += TurnFigure("time", Words.TIME, shares.joinToString(", ", transform = ::shareText), Words.TIME_HINT)
+        if (shares.isNotEmpty()) out += TurnFigure("time", Words.t("figure.time"), shares.joinToString(", ", transform = ::shareText), Words.t("figure.time.hint"))
         val hit = s.optDouble("cache_hit_pct", -1.0)
-        if (hit >= 0) out += TurnFigure("cache", Words.CACHE, "${hit.roundToLong()} of every 100 parts", Words.CACHE_HINT)
+        if (hit >= 0) out += TurnFigure("cache", Words.t("figure.cache"), Words.t("figure.cache.value", "n" to hit.roundToLong()), Words.t("figure.cache.hint"))
         val prefillS = s.optDouble("prefill_s", 0.0)
         if (prefillS > 0) {
             // The tokens this turn read: with the conversation's leading tokens reused from the KV
             // cache, that is the new message, not the whole history.
             val n = maxOf(0, s.optInt("n_prompt", 0))
-            out += TurnFigure("prompt", Words.PROMPT, "${f1(prefillRate(s))} tok/s, $n tokens in ${f1(prefillS)} s", Words.PROMPT_HINT)
+            out += TurnFigure("prompt", Words.t("figure.prompt"), Words.t("figure.prompt.value", "rate" to f1(prefillRate(s)), "n" to n, "s" to f1(prefillS)), Words.t("figure.prompt.hint"))
         }
         val nPast = s.optInt("n_past", -1)
         if (nPast >= 0 && nCtx > 0) {
-            out += TurnFigure("context", Words.CONTEXT, String.format(US, "%,d of %,d tokens", nPast, nCtx), Words.CONTEXT_HINT)
+            out += TurnFigure("context", Words.t("figure.context"), Words.t("figure.context.value", "used" to String.format(US, "%,d", nPast), "total" to String.format(US, "%,d", nCtx)), Words.t("figure.context.hint"))
         }
         val drafted = s.optLong("mtp_drafted", 0)
         if (s.optLong("mtp_decodes", 0) > 0 && drafted > 0) {
-            out += TurnFigure("drafts", Words.DRAFTS, "${s.optLong("mtp_accepted", 0)} of $drafted guesses", Words.DRAFTS_HINT)
+            out += TurnFigure("drafts", Words.t("figure.drafts"), Words.t("figure.drafts.value", "kept" to s.optLong("mtp_accepted", 0), "drafted" to drafted), Words.t("figure.drafts.hint"))
         }
-        if (s.optBoolean("cancelled", false)) out += TurnFigure("stopped", Words.STOPPED, "", Words.STOPPED_HINT)
+        if (s.optBoolean("cancelled", false)) out += TurnFigure("stopped", Words.t("figure.stopped"), "", Words.t("figure.stopped.hint"))
         return out
     }
 }

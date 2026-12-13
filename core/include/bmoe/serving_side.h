@@ -41,6 +41,13 @@ constexpr double prompt_length_span = 2.0;
 // the span of each other. A side whose length is unknown beside one whose length is known is not.
 bool prompt_lengths_alike(const SideRates & a, const SideRates & b);
 
+// Whether a side's prompt rate answers for the prompts a request brings, `request_prompt` tokens on average:
+// measured at a length within prompt_length_span of it, or on the weighing's own prompt (prompt_at 0), or
+// where the request's length is unknown (0). A rate timed on the 44-token prompts of a rented card's first
+// answers said nothing of a 2857-token one, which the default mix put in every request: weighed there, a head
+// that decoded 306 tok/s against 168 without was turned off as a request 0.96x as long with it (#887).
+bool prompt_rate_answers(const SideRates & side, double request_prompt);
+
 // The seconds a side takes per decoded token of a request: that token, plus the `prompt_per_token` prompt
 // tokens a request brings with each decoded one where `with_prompt` and the side has a prompt rate. 0
 // without a decode rate.
@@ -48,13 +55,17 @@ double request_seconds(const SideRates & side, double prompt_per_token, bool wit
 
 // Two sides' costs on one request, per decoded token, as challenger_wins weighs them. The prompt is part
 // of both only where the request brings a prompt and both sides have a prompt rate measured on prompts
-// alike in length (prompt_lengths_alike); otherwise the decode alone is, as no plan opens a load only to
+// alike in length (prompt_lengths_alike) and alike to the request's own (`request_prompt` tokens,
+// prompt_rate_answers; 0 where unknown); otherwise the decode alone is, as no plan opens a load only to
 // time a side's prompt.
 struct RequestCosts {
     bool prompts = false;
     double in_force_s = 0.0, challenger_s = 0.0; // 0 for a side without a decode rate
 };
-RequestCosts request_costs(const SideRates & in_force, const SideRates & challenger, double prompt_per_token);
+RequestCosts request_costs(const SideRates & in_force,
+                           const SideRates & challenger,
+                           double prompt_per_token,
+                           double request_prompt = 0.0);
 
 // A request's cost on each side, per decoded token, weighed by request_costs and challenger_wins.
 struct SideWeighing {

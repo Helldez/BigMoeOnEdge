@@ -1,17 +1,12 @@
 #include "model_library.h"
 
+#include "fs_util.h"
 #include "download_policy.h"
 #include "model_delete.h"
 #include "model_files.h"
 #include "sha256.h"
 
 #include "bmoe/probe.h"
-
-// The server never starts a child in a directory of its own, and the header's detection of the
-// chdir file action trusts any libc that is not glibc or Apple's to have it, which bionic does not
-// (its _np spelling arrives with API 34). Off everywhere, so the one header compiles on every libc.
-#define SUBPROCESS_HAVE_CWD 0
-#include "sheredom/subprocess.h"
 
 #include <chrono>
 #include <cstdio>
@@ -24,12 +19,6 @@ namespace fs = std::filesystem;
 namespace bmoe::server {
 
 namespace {
-
-uint64_t file_size_or_zero(const fs::path & p) {
-    std::error_code ec;
-    const auto n = fs::file_size(p, ec);
-    return ec ? 0 : (uint64_t) n;
-}
 
 bool has_exact_size(const fs::path & p, uint64_t bytes) {
     std::error_code ec;
@@ -208,10 +197,7 @@ ModelLibrary::~ModelLibrary() {
     }
     for (auto & kv : jobs) {
         kv.second->cancel = true;
-        {
-            std::lock_guard<std::mutex> lk(kv.second->proc_m);
-            if (kv.second->proc) subprocess_terminate(static_cast<subprocess_s *>(kv.second->proc));
-        }
+        kv.second->stop.stop();
         if (kv.second->thread.joinable()) kv.second->thread.join();
     }
 }
@@ -230,47 +216,74 @@ ModelLibrary::ModelFacts ModelLibrary::probe(const std::string & path) {
     ModelFacts facts;
     facts.arch = m.arch;
     facts.streamable = m.ok && m.is_moe;
-    const GgufHeaderFacts header = probe_gguf_header(path.c_str());
-    facts.role = file_role_name(file_role(header));
-    facts.name = header.name;
+    const GgufHeaderFacts head = header(path);
+    facts.role = file_role_name(file_role(head));
+    facts.name = head.name;
     std::lock_guard<std::mutex> lk(m_);
     facts_cache_[path] = {stamp, facts};
     return facts;
 }
 
-std::string ModelLibrary::projector_for(const std::string & path) {
-    const GgufHeaderFacts model = probe_gguf_header(path.c_str());
-    if (!model.ok || file_role(model) != FileRole::Model) return "";
-    std::error_code ec;
-    const fs::path folder = fs::u8path(path).parent_path();
-    std::vector<CompanionFile> files;
-    for (const fs::directory_entry & e : fs::directory_iterator(folder, ec)) {
-        if (ec) break;
-        if (!e.is_regular_file(ec) || e.path().extension() != ".gguf") continue;
-        const std::string p = e.path().u8string();
-        if (p == path) continue;
-        // Headers only (no tensor bytes), of files that are not this model: cheap, and the shards
-        // of a split model are not projectors and fall out at the role check.
-        files.push_back({p, probe_gguf_header(p.c_str())});
+GgufHeaderFacts ModelLibrary::header(const std::string & path) {
+    const FileStamp stamp = file_stamp(path);
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        auto it = headers_.find(path);
+        if (it != headers_.end() && it->second.first == stamp) return it->second.second;
     }
-    return bmoe::server::projector_for(model, files);
+    const GgufHeaderFacts h = probe_gguf_header(path.c_str());
+    std::lock_guard<std::mutex> lk(m_);
+    headers_[path] = {stamp, h};
+    return h;
 }
 
-std::string ModelLibrary::drafter_for(const std::string & path) {
-    const GgufHeaderFacts model = probe_gguf_header(path.c_str());
-    if (!model.ok || file_role(model) != FileRole::Model) return "";
-    std::error_code ec;
-    const fs::path folder = fs::u8path(path).parent_path();
+// Headers only (no tensor bytes), of files that are not this model; the shards of a split model fall
+// out at the role check.
+std::vector<CompanionFile> ModelLibrary::beside(const std::string & path) {
     std::vector<CompanionFile> files;
-    for (const fs::directory_entry & e : fs::directory_iterator(folder, ec)) {
-        if (ec) break;
-        if (!e.is_regular_file(ec) || e.path().extension() != ".gguf") continue;
+    std::error_code ec;
+    for (const fs::directory_entry & e : fs::directory_iterator(fs::u8path(path).parent_path(), ec)) {
+        if (!e.is_regular_file(ec) || !is_gguf_name(e.path().filename().u8string())) continue;
         const std::string p = e.path().u8string();
-        if (p == path) continue;
-        // Headers only, as above.
-        files.push_back({p, probe_gguf_header(p.c_str())});
+        if (p != path) files.push_back({p, header(p)});
     }
-    return bmoe::server::drafter_for(model, files);
+    return files;
+}
+
+std::string ModelLibrary::projector_for(const std::string & path) {
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return "";
+    return bmoe::server::projector_for(model, beside(path));
+}
+
+std::string ModelLibrary::companion_for(CompanionKind kind, const std::string & path) {
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return "";
+    return bmoe::server::companion_for(kind, model, beside(path));
+}
+
+bool ModelLibrary::fits(CompanionKind kind, const std::string & path, const std::string & file) {
+    return companion_fits(kind, header(path), header(file));
+}
+
+std::vector<ParamFile> ModelLibrary::companions_of(const std::string & path) {
+    std::vector<ParamFile> out;
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return out;
+    std::set<std::string> seen;
+    const auto add = [&](const std::string & file, const GgufHeaderFacts & h) {
+        if (!seen.insert(fs::u8path(file).lexically_normal().generic_u8string()).second) return;
+        for (const CompanionKind kind : {CompanionKind::Drafter, CompanionKind::DraftHead})
+            if (companion_fits(kind, model, h)) out.push_back({kind, file});
+    };
+    for (const CompanionFile & f : beside(path))
+        add(f.path, f.header);
+    for (const std::string & root : model_roots())
+        for (const ModelFiles & m : scan_model_files(root)) {
+            const std::string file = (fs::u8path(root) / fs::u8path(m.folder) / fs::u8path(m.first)).u8string();
+            add(file, header(file));
+        }
+    return out;
 }
 
 const CatalogEntry * ModelLibrary::find(const std::string & id) const {
@@ -317,11 +330,11 @@ bool ModelLibrary::running_locked(const std::string & id) const {
 
 bool ModelLibrary::wait_unless_cancelled(Job & job, std::chrono::seconds d) {
     // Short naps, so a cancel during the wait between attempts is answered at once, not a minute on.
-    constexpr auto kCancelPoll = std::chrono::milliseconds(200);
+    constexpr auto k_cancel_poll = std::chrono::milliseconds(200);
     const auto until = std::chrono::steady_clock::now() + d;
     while (std::chrono::steady_clock::now() < until) {
         if (job.cancel) return false;
-        std::this_thread::sleep_for(kCancelPoll);
+        std::this_thread::sleep_for(k_cancel_poll);
     }
     return !job.cancel;
 }
@@ -533,8 +546,7 @@ bool ModelLibrary::cancel_download(const std::string & id) {
     auto it = jobs_.find(id);
     if (it == jobs_.end() || it->second->finished) return false;
     it->second->cancel = true;
-    std::lock_guard<std::mutex> plk(it->second->proc_m);
-    if (it->second->proc) subprocess_terminate(static_cast<subprocess_s *>(it->second->proc));
+    it->second->stop.stop();
     return true;
 }
 
@@ -573,48 +585,26 @@ void ModelLibrary::run_download(const CatalogEntry & e, Job & job) {
         // download over flaky Wi-Fi finishes on its own instead of waiting for the user to press
         // Download again (download_policy.h says which failures and how long between them).
         for (int attempt = 1;; ++attempt) {
-            const char * cmd[] = {"curl",        "-L",      "--fail",       "--retry",       "3",
-                                  "-sS",         "--proto", protos.c_str(), "--proto-redir", protos.c_str(),
-                                  "-C",          "-",       "-o",           part_s.c_str(),  "--",
-                                  f.url.c_str(), nullptr};
-            subprocess_s proc;
-            const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                             subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
-            if (subprocess_create(cmd, opts, &proc) != 0) {
+            const CurlDownload d = curl_download(
+                f.url, protos, part_s, /*resume*/ true, /*give_up_stalled*/ false,
+                [&](uint64_t on_disk) {
+                    publish(e.id, f.name, done + on_disk, total, "running", "");
+                    return true;
+                },
+                &job.stop);
+            if (!d.started) {
                 publish(e.id, f.name, done, total, "error", "could not start curl: is it installed and on PATH?");
                 return;
             }
-            {
-                std::lock_guard<std::mutex> lk(job.proc_m);
-                job.proc = &proc;
-            }
-            while (subprocess_alive(&proc)) {
-                publish(e.id, f.name, done + file_size_or_zero(part), total, "running", "");
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            }
-            int rc = 0;
-            subprocess_join(&proc, &rc);
-            std::string output;
-            if (FILE * out = subprocess_stdout(&proc)) {
-                char buf[256];
-                while (std::fgets(buf, sizeof(buf), out))
-                    output += buf;
-            }
-            {
-                std::lock_guard<std::mutex> lk(job.proc_m);
-                job.proc = nullptr;
-            }
-            subprocess_destroy(&proc);
+            const int rc = d.code;
 
             if (job.cancel) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "cancelled", "");
                 return;
             }
             if (rc == 0) break;
-            while (!output.empty() && (output.back() == '\n' || output.back() == '\r'))
-                output.pop_back();
-            const std::string why = "curl exited with " + std::to_string(rc) + (output.empty() ? "" : ": " + output);
-            if (!is_transient_curl_exit(rc) || attempt >= kDownloadMaxAttempts) {
+            const std::string why = curl_failure(rc, d.output);
+            if (!is_transient_curl_exit(rc) || attempt >= k_download_max_attempts) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "error",
                         why + (attempt > 1 ? " (after " + std::to_string(attempt) + " attempts)" : "") +
                             "; the partial file is kept");
@@ -624,7 +614,7 @@ void ModelLibrary::run_download(const CatalogEntry & e, Job & job) {
             const std::chrono::seconds wait = download_retry_delay(attempt);
             publish(e.id, f.name, done + file_size_or_zero(part), total, "running",
                     why + "; resuming in " + std::to_string(wait.count()) + " s (attempt " +
-                        std::to_string(attempt + 1) + " of " + std::to_string(kDownloadMaxAttempts) + ")");
+                        std::to_string(attempt + 1) + " of " + std::to_string(k_download_max_attempts) + ")");
             if (!wait_unless_cancelled(job, wait)) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "cancelled", "");
                 return;

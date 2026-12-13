@@ -24,13 +24,13 @@ namespace bmoe::server {
 
 // How old an answer may be before a request for it starts a fresh one in the background: what a
 // publisher releases shows up within a day without asking the site on every visit.
-constexpr std::time_t kDiscoverTtlSeconds = 6 * 60 * 60;
+constexpr std::time_t k_discover_ttl_seconds = 6 * 60 * 60;
 // After a refresh that failed (no network), how long before another is tried.
-constexpr std::time_t kDiscoverRetrySeconds = 10 * 60;
+constexpr std::time_t k_discover_retry_seconds = 10 * 60;
 // Bounds on the numbers a sources file may ask for: the site's own page size, and a list a screen shows.
-constexpr int kDiscoverMaxReposPerPublisher = 50;
-constexpr int kDiscoverMaxEntries = 200;
-constexpr int kDiscoverMaxAgeDays = 3650;
+constexpr int k_discover_max_repos_per_publisher = 50;
+constexpr int k_discover_max_entries = 200;
+constexpr int k_discover_max_age_days = 3650;
 
 struct DiscoverPublisher {
     std::string author; // the publisher's account on the site
@@ -119,7 +119,7 @@ std::vector<DiscoveredModel> discover_models(HttpFetch & net,
 std::time_t parse_site_time(const std::string & iso);
 
 // The list kept between requests: answered from memory at once, refreshed in the background when
-// older than kDiscoverTtlSeconds (or asked to), written to `cache_path` after each refresh that
+// older than k_discover_ttl_seconds (or asked to), written to `cache_path` after each refresh that
 // found anything and read back from it at start, so it works offline with the last answer.
 class Discovery {
 public:

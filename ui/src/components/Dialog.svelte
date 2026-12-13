@@ -78,7 +78,7 @@
   header h2 {
     flex: 1;
     margin: 0;
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
   }
   .content {
     padding: 0 var(--s5) var(--s4);

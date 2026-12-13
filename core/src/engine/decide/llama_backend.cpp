@@ -2,7 +2,10 @@
 
 #include "../prefill_path.h"
 #include "../thinking_control.h"
+#include "../../util/units.h"
 #include "../../moe/router_hook.h"
+
+#include "common.h"
 
 #include <algorithm>
 #include <exception>
@@ -17,14 +20,7 @@ LlamaDecideBackend::~LlamaDecideBackend() {
 }
 
 std::vector<Token> LlamaDecideBackend::tokenize(const std::string & text, bool special) const {
-    std::vector<Token> t(text.size() + 8);
-    int n = llama_tokenize(d_.vocab, text.c_str(), (int) text.size(), t.data(), (int) t.size(), special, special);
-    if (n < 0) {
-        t.resize(-n);
-        n = llama_tokenize(d_.vocab, text.c_str(), (int) text.size(), t.data(), (int) t.size(), special, special);
-    }
-    t.resize(std::max(0, n));
-    return t;
+    return common_tokenize(d_.vocab, text, special, special);
 }
 
 bool LlamaDecideBackend::render(const std::string & content, std::vector<Token> & out, std::string & error) {
@@ -126,9 +122,9 @@ void LlamaDecideBackend::end_prefill_measure(PrefillStats & out) {
     out.mgmt_seconds = tally_.mgmt_seconds;
     out.device_tokens = device_tokens_;
     if (d_.prefill) {
-        out.device_read_mib = (double) (d_.prefill->arena_read_bytes() - arena_read0_) / (1024.0 * 1024.0);
+        out.device_read_mib = units::to_mib((double) (d_.prefill->arena_read_bytes() - arena_read0_));
         out.device_stall_seconds = d_.prefill->arena_stall_seconds() - arena_stall0_;
-        out.device_cache_mib = (double) (d_.prefill->arena_cache_bytes() - arena_cache0_) / (1024.0 * 1024.0);
+        out.device_cache_mib = units::to_mib((double) (d_.prefill->arena_cache_bytes() - arena_cache0_));
         out.device_routed = (long long) (d_.prefill->arena_routed_used() - arena_used0_);
         out.device_demand = (long long) (d_.prefill->arena_routed_demand() - arena_demand0_);
     }

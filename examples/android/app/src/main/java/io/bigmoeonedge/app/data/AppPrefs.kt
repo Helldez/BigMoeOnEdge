@@ -47,13 +47,6 @@ object AppPrefs {
         return key
     }
 
-    /**
-     * Write one per-token CSV per loaded session and offer the Metrics screen (from Settings). Off
-     * until asked for: a chat app records nothing by default, and the screen is a measuring tool.
-     */
-    fun metricsCsv(ctx: Context): Boolean = prefs(ctx).getBoolean("metrics_csv", false)
-    fun setMetricsCsv(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("metrics_csv", on).apply()
-
     /** The theme that follows the system: [SystemLightPalette] by day, [SystemDarkPalette] by night. */
     const val SYSTEM_THEME = "system"
 

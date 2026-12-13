@@ -16,45 +16,51 @@
   const rate = $derived(check.measuredTokS ?? check.predictedTokS);
 </script>
 
-<ol class="story">
-  {#if host && host.memory_total > 0}
-    <li>
-      <span class="k">{t('machine.story.memory')}</span>
-      <span class="fig figure">{formatBytes(host.holdable)} <span class="of">/ {formatBytes(host.memory_total)}</span></span>
-      <span class="txt">{host.text}</span>
+<div class="wrap">
+  <ol class="story">
+    {#if host && host.memory_total > 0}
+      <li>
+        <span class="k">{t('machine.story.memory')}</span>
+        <span class="fig figure">{formatBytes(host.holdable)} <span class="of">/ {formatBytes(host.memory_total)}</span></span>
+        <span class="txt">{host.text}</span>
+      </li>
+    {/if}
+    {#if facts && facts.file_bytes > 0}
+      <li>
+        <span class="k">{t('machine.story.model')}</span>
+        <span class="fig figure">{formatBytes(facts.file_bytes)}</span>
+        <span class="txt">{facts.size_text}</span>
+      </li>
+    {/if}
+    <li class="so">
+      <span class="k">{t('machine.story.so')}</span>
+      <span class="fig sentence">{plan.summary?.sentence ?? plan.regime}</span>
+      {#if regime?.brief}<span class="txt">{regime.brief}</span>{/if}
     </li>
-  {/if}
-  {#if facts && facts.file_bytes > 0}
-    <li>
-      <span class="k">{t('machine.story.model')}</span>
-      <span class="fig figure">{formatBytes(facts.file_bytes)}</span>
-      <span class="txt">{facts.size_text}</span>
-    </li>
-  {/if}
-  <li class="so">
-    <span class="k">{t('machine.story.so')}</span>
-    <span class="fig sentence">{plan.summary?.sentence ?? plan.regime}</span>
-    {#if regime?.brief}<span class="txt">{regime.brief}</span>{/if}
-  </li>
-  {#if rate !== null}
-    <li>
-      <span class="k">{check.measuredTokS !== null ? t('machine.story.measured') : t('machine.story.expected')}</span>
-      <span class="fig figure">{rateText(rate)} <span class="of">{t('machine.tokensPerSecond')}</span></span>
-      <span class="txt">
-        {#if plan.speed_check}<span class="badge {plan.speed_check.tone === 'ok' ? 'ok' : 'warn'}">{plan.speed_check.badge}</span> {plan.speed_check.against}
-        {:else if check.measuredTokS === null}{t('machine.story.afterLoad')}{/if}
-      </span>
-    </li>
-  {/if}
-</ol>
+    {#if rate !== null}
+      <li>
+        <span class="k">{check.measuredTokS !== null ? t('machine.story.measured') : t('machine.story.expected')}</span>
+        <span class="fig figure">{rateText(rate)} <span class="of">{t('unit.tokPerSec')}</span></span>
+        <span class="txt">
+          {#if plan.speed_check}<span class="badge {plan.speed_check.tone === 'ok' ? 'ok' : 'warn'}">{plan.speed_check.badge}</span> {plan.speed_check.against}
+          {:else if check.measuredTokS === null}{t('machine.story.afterLoad')}{/if}
+        </span>
+      </li>
+    {/if}
+  </ol>
+</div>
 
 <style>
+  .wrap {
+    container-type: inline-size;
+  }
   .story {
     list-style: none;
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: var(--s3);
   }
   li {
@@ -75,7 +81,7 @@
     right: calc(-0.5 * var(--s3) - 0.45rem);
     top: 50%;
     transform: translateY(-50%);
-    font-size: 0.9rem;
+    font-size: var(--fs-md);
     color: var(--muted);
     background: var(--bg);
     width: 0.9rem;
@@ -83,18 +89,18 @@
     z-index: 1;
   }
   .k {
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--muted);
   }
   .fig {
-    font-size: 1.75rem;
+    font-size: var(--fs-3xl);
     line-height: 1.15;
     font-weight: 700;
     letter-spacing: -0.02em;
   }
   .fig.sentence {
-    font-size: 1.05rem;
+    font-size: var(--fs-lg);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -102,13 +108,28 @@
     border-color: var(--line-strong);
   }
   .of {
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
     font-weight: 400;
     color: var(--muted);
   }
   .txt {
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
     color: var(--muted);
     line-height: 1.4;
+  }
+  /* Side by side only where each step's words have a line worth reading; else one under the other. */
+  @container (max-width: 56rem) {
+    .story {
+      grid-auto-flow: row;
+    }
+    li:not(:last-child)::after {
+      content: '↓';
+      right: auto;
+      left: 50%;
+      top: auto;
+      bottom: calc(-0.5 * var(--s3) - 0.45rem);
+      transform: translateX(-50%);
+      line-height: 0.9rem;
+    }
   }
 </style>

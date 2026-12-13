@@ -3,6 +3,7 @@
 // all come from the server (`model.ctx_advice`, docs/server-api.md): nothing here names a number
 // or a parameter key.
 import { settingHref } from './route';
+import { browserStorage, readKey, writeKey } from './storage';
 import type { ModelInfo, ParamSpec } from './types';
 
 export interface ContextAdvice {
@@ -52,19 +53,12 @@ export function warningText(a: ContextAdvice): string {
 const DISMISSED_KEY = 'bmoe.ctxWarningDismissed';
 
 /** The load whose warning this browser dismissed, or "" (storage can be missing or refuse). */
-export function dismissedContextWarning(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): string {
-  try {
-    return storage?.getItem(DISMISSED_KEY) ?? '';
-  } catch {
-    return '';
-  }
+export function dismissedContextWarning(storage: Pick<Storage, 'getItem'> | undefined = browserStorage()): string {
+  return readKey(DISMISSED_KEY, storage) ?? '';
 }
 
-/** Remember that the warning for `key` was dismissed; one load at a time is enough. */
-export function dismissContextWarning(key: string, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
-  try {
-    storage?.setItem(DISMISSED_KEY, key);
-  } catch {
-    // Not remembered: the warning comes back on the next visit, which is all that is lost.
-  }
+/** Remember that the warning for `key` was dismissed; one load at a time is enough. Not remembered
+ *  when storage refuses: the warning comes back on the next visit, which is all that is lost. */
+export function dismissContextWarning(key: string, storage: Pick<Storage, 'setItem'> | undefined = browserStorage()): void {
+  writeKey(DISMISSED_KEY, key, storage);
 }

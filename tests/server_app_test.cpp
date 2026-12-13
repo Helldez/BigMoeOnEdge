@@ -478,6 +478,8 @@ int main() {
         p.hardware = "0123456789abcdef";
         p.body = json{{"available", true}, {"model", cfg.model_path}, {"script_plan", serial}};
         p.values = {{"trial-device-cache", "1"}};
+        p.decisions =
+            json::array({{{"knob", "devices"}, {"value", "NPU0"}, {"unmet", true}, {"brief", "NPU0 cannot hold it."}}});
         if (held) {
             p.values["ctx-size"] = "16384";
             // An accepted auto plan would arm an unconfirmed verdict before the opener runs.
@@ -522,7 +524,7 @@ int main() {
                [](const httplib::Request &, httplib::Response & res) { res.set_content("not bmoe", "text/plain"); });
     // A port with room for the fallback after it: the system may hand out one at the top of the range.
     int held = holder.bind_to_any_port("127.0.0.1");
-    for (int i = 0; i < 16 && held > kPortMax - kPortFallbackTries; ++i) {
+    for (int i = 0; i < 16 && held > k_port_max - k_port_fallback_tries; ++i) {
         holder.stop();
         held = holder.bind_to_any_port("127.0.0.1");
     }
@@ -555,7 +557,7 @@ int main() {
         return 1;
     }
     const int port = port_future.get();
-    check(port != held && port > held && port < held + kPortFallbackTries,
+    check(port != held && port > held && port < held + k_port_fallback_tries,
           "a port in use is moved past, to a free one after it");
     check(read_port_file(port_file) == port, "the port taken is in the port file once bound");
     holder.stop();
@@ -595,6 +597,31 @@ int main() {
               get_json(cli, "/api/info").value("state", "") == "ready",
           "the first answers come from that load: no model is opened to try a side, none reopened");
     check(knobs().find("unviable") == std::string::npos, "a side that opened has no failure kept");
+
+    // ── settings that do not belong to this run never refuse it ──
+    {
+        const auto set = [&](const json & update) {
+            const auto r = cli.Put("/api/config", update.dump(), "application/json");
+            return r && r->status == 200 ? json::parse(r->body, nullptr, false) : json::object();
+        };
+        check(get_json(cli, "/api/config").value("valid", false), "the plan's settings are valid");
+        json c = set({{"values", {{"drafter-file", "/gone/drafter.gguf"}}}});
+        check(c.value("valid", false) && config_value(cli, "drafter-file") == "/gone/drafter.gguf",
+              "a draft file is kept, and not used, by a run that drafts with nothing");
+        c = set({{"values", {{"trial-width", 0}, {"trial-width-narrow", 64}}}});
+        check(c.value("valid", false), "a person's measurement stands where the plan's own rules it out");
+        c = set({{"reset", {"drafter-file", "trial-width", "trial-width-narrow"}}});
+        check(c.value("valid", false) && config_value(cli, "trial-device-cache") == "1", "back on the plan as made");
+        // What the plan could not follow is said while the setting holds the value it answered.
+        check(c.value("unmet", json()) == json::object(), "a setting nobody set has nothing unmet");
+        c = set({{"values", {{"devices", "NPU0"}}}});
+        check(c.value("unmet", json()) == json{{"devices", "NPU0 cannot hold it."}},
+              "a device the plan could not use says why");
+        check(c["flags"].value("devices", "") == "--devices NPU0", "a setting says what it adds to the command line");
+        c = set({{"values", {{"devices", "cpu"}}}});
+        check(c.value("unmet", json()) == json::object(), "changed, the setting is no longer answered by that plan");
+        set({{"reset", {"devices"}}});
+    }
 
     // A load of the model whose first `fail` opens fail.
     const auto load_failing = [&](int fail) {
@@ -718,7 +745,7 @@ int main() {
         check(c.send(chat_request(true)) && turns.wait([&] { return turns.started == started + 1; }),
               "a streamed turn is held in its prefill");
         c.half_close();
-        check(c.read_until([](const std::string & g) { return occurrences(g, ": ping") >= StreamKeepalive::kProbes; }),
+        check(c.read_until([](const std::string & g) { return occurrences(g, ": ping") >= StreamKeepalive::k_probes; }),
               "a client that half-closes reads the keep-alives the closed-reading connection gets");
         turns.release_one();
         check(c.read_until("data: [DONE]") && turns.count(turns.stopped) == stopped,

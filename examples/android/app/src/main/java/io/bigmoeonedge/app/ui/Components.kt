@@ -23,7 +23,7 @@ fun LabeledDropdown(label: String, options: List<String>, selected: Int, enabled
             onValueChange = {},
             readOnly = true,
             enabled = enabled,
-            label = { Text(label) },
+            label = label.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled).fillMaxWidth(),
         )

@@ -23,8 +23,9 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   `tensor_names` (the one place llama.cpp's tensor and node names are parsed: no ad-hoc sscanf or regex);
   `discardable_entries` (which cached experts are offered to the kernel to drop instead of swap: pure
   policy over a port, `platform_io` implements it).
-- `core/src/engine/` — `session.cpp`, the composition root: one `Session` loads the model, binds
-  the streamer and runs every generation; `runtime.cpp` is the one-shot wrapper over it. Beside it:
+- `core/src/engine/` — `Session`, the composition root: one `Session` loads the model, binds the
+  streamer and runs every generation (`session.cpp` the facade, `session_impl.h` its state, its
+  load and bind steps in `session_*.cpp`, a turn in `session_turn.h` / `turn_*.cpp`); `runtime.cpp` is the one-shot wrapper over it. Beside it:
   the prefill device and path, the whole-model check of a device's answers (`device_answer`), the chat
   template and parsers, and `decide/` (`docs/decide.md`).
 - `core/src/plan/` — the hardware planner behind `--auto` (`docs/hardware-planning.md`). The rules
@@ -42,19 +43,23 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
 - `core/src/metrics/` — the metrics sinks (per-token CSV, routing and decode traces) and
   `memory_snapshot` (the process's memory per token; `docs/telemetry.md`).
 - `core/include/bmoe/params.h` + `core/src/params.cpp` — the parameter table: every tunable of a
-  `RunConfig`, described once. The CLI parses and documents its flags from it; front-ends render
-  their settings from its JSON (`bmoe-cli --describe-params`).
-- `frontend/`: what every front-end does the same way: `user_dirs` (the per-user data folder) and
-  `backend_env` (the one table of what the compute backends read from their environment, set before
-  any loads; `docs/backends.md`). A backend default is an entry there, measured, never an ad-hoc `setenv`.
-- `cli/main.cpp`: `bmoe-cli`; the ONLY place engine environment overrides are read.
+  `RunConfig`, described once (its rows in `params_rows_*.cpp`, its JSON in `params_json.cpp`).
+  The CLI parses and documents its flags from it; front-ends render their settings from its JSON
+  (`bmoe-cli --describe-params`).
+- `frontend/`: what every front-end does the same way: `user_dirs` (the per-user data, config and
+  home folders) and `backend_env` (the one table of what the compute backends read from their
+  environment, set before any loads; `docs/backends.md`). A backend default is an entry there, measured, never an ad-hoc `setenv`.
+- `cli/`: `bmoe-cli`; `cli_env.cpp` is the ONLY place engine environment overrides are read.
 - `server/`: `bmoe-server`, the engine behind the desktop web UI (`docs/server-api.md`). A
-  front-end like the CLI: HTTP, files and the platform live here, never in `core/`. Its only env
-  reads are the per-user data, config and home folders and `PATH` (to find the coding agents it may
-  start, and the init system's tool) on POSIX, and its only env writes are the backend defaults of
-  `frontend/backend_env`, which the CLI applies too. The programs it starts (coding agents, MCP
-  servers) inherit its environment as a whole, with the entries their configuration adds; that is
-  passed through, never read.
+  front-end like the CLI: HTTP, files and the platform live here, never in `core/`. `server_run.cpp`
+  is its composition root: one `App` (`app.h`, loads in `app_load.cpp`) behind one route file per
+  group (`routes.h`), its flags one table (`server_options.cpp`). The environment it reads: `PATH`
+  (`platform.cpp`, to find the coding agents it may start and the init system's tool), and on POSIX
+  the entries that name a person's data, config and home folders (`HOME`, `XDG_DATA_HOME`,
+  `XDG_CONFIG_HOME`), read in `frontend/user_dirs.cpp` alone. Its only env writes are the backend
+  defaults of `frontend/backend_env.cpp`, which the CLI applies too. The programs it starts (coding
+  agents, MCP servers) inherit its environment as a whole, with the entries their configuration
+  adds; that is passed through, never read.
   The init systems are the one other adapter (`service_manager.cpp`): which one answers is asked of
   the machine, and what it is handed is rendered by a pure function (`service_spec.cpp`). The agent (`docs/agent.md`) is the server's too: `agent*.{h,cpp}`,
   `provider_protocol`, `connect` (with `config_edit`, the in-place settings editor Connect writes
@@ -75,7 +80,7 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   (shipped in the APK, run as a child process; no engine logic in Kotlin). `examples/ios/` — the iOS
   app (`app/`: `bmoe_server` run on a thread, since an app there may not start a process, and
   SwiftUI screens over its API; `BmoeKit/`: its client side, `swift test` on a Mac) and the
-  harness (`harness/`: `cli/main.cpp` compiled into an app). No engine logic in Swift.
+  harness (`harness/`: the CLI's `bmoe_cli_lib` compiled into an app). No engine logic in Swift.
 
 ## Build and test
 
@@ -103,8 +108,9 @@ Android CLI: `pwsh scripts/build-android.ps1` (needs the NDK), then build the AP
    repacking breaks it. This is load-bearing, not a tunable.
 3. **No env vars in the library.** `core/` never calls `getenv`. Config flows through
    `RunConfig`; the CLI resolves any env overrides before building it.
-4. **No hardcoding.** A new tunable is a `RunConfig` field plus one row in `params.cpp` (its flag,
-   bounds from named constants, help); never a hand-written flag, usage line or UI control.
+4. **No hardcoding.** A new tunable is a `RunConfig` field plus one row of the parameter table
+   (`params_rows_*.cpp`: its flag, bounds from named constants, help); never a hand-written flag,
+   usage line or UI control.
    There is no table of architectures: which tensors are the routed experts is read from the file
    (`expert_layout`: a block's 3-D weights indexed by the declared expert count), as are expert
    counts, strides and offsets. A new expert layout gets a byte-identity gate, never a row. No

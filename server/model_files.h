@@ -5,6 +5,7 @@
 // the functions that read a disk (scan_model_files, model_set_stamp) only list names and sizes.
 #pragma once
 
+#include "bmoe/params.h"
 #include "bmoe/probe.h"
 
 #include <cstdint>
@@ -60,6 +61,7 @@ struct FileStamp {
     bool operator==(const FileStamp & o) const { return name == o.name && size == o.size && mtime == o.mtime; }
     bool operator!=(const FileStamp & o) const { return !(*this == o); }
 };
+FileStamp file_stamp(const std::string & path);
 
 // The files a reading of the model at `path` depends on, as they are now: the file itself, or, for
 // the first shard of a split set, every shard of that set present beside it, grouped as the
@@ -99,15 +101,18 @@ struct CompanionFile {
 // Names of files never decide; headers do.
 std::string projector_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder);
 
-// The draft model that goes with a model, among the files of its folder: by the facts llama.cpp's
-// speculative driver checks the pair by, read from both headers. A file that reads another model's
-// layers (`<arch>.target_layers`: a drafter, not a model's own head), whose vocabulary is the model's
-// (the same token count and the same hash of every token's text), whose hidden width is the model's
-// (a draft reads the model's hidden states at its own width) and whose layers read are all layers the
-// model has. Exactly one such file is the pairing; none, or several, is no choice. No name decides: a
-// drafter's `general.name` is whatever its conversion wrote ("Qwendflash" beside "Qwen3.6 35B A3B").
-// The plan then weighs it beside the model's own head and no draft (docs/hardware-planning.md).
-std::string drafter_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder);
+// Whether a file can draft for a model, read from both headers; no name decides, since a drafter's
+// `general.name` is whatever its conversion wrote ("Qwendflash" beside "Qwen3.6 35B A3B"). Either kind
+// has the model's vocabulary (the same token count and the same hash of every token's text) and its
+// hidden width. A Drafter is a model of its own that reads this one's layers (`<arch>.target_layers`),
+// all of them layers the model has: the facts llama.cpp's speculative driver checks the pair by. A
+// DraftHead is nothing but the prediction blocks of a model of the same architecture.
+bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const GgufHeaderFacts & file);
+
+// The one file of `folder` that fits, or "" when none does or several do (then it is the person's
+// choice), or for a DraftHead when the model carries its own. The plan weighs what is found beside the model's own head
+// and no draft (docs/hardware-planning.md).
+std::string companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder);
 
 // `general.name` as compared above: lowercase letters and digits, nothing else.
 std::string name_key(const std::string & name);

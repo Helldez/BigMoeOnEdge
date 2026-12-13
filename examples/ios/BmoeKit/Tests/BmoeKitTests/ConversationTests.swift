@@ -24,7 +24,7 @@ final class ConversationTests: XCTestCase {
         // Missing fields read as their defaults.
         XCTAssertEqual(list[1].state, "idle")
         XCTAssertFalse(list[1].busy)
-        XCTAssertEqual(list[1].displayTitle, "New chat")
+        XCTAssertEqual(list[1].displayTitle, "Untitled conversation")
     }
 
     func testDecodesEveryItemKind() throws {
@@ -57,6 +57,7 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(Transcript.messageBody(text: "hi"), ["text": "hi"])
         XCTAssertEqual(Transcript.messageBody(text: "look", images: ["data:image/png;base64,AAAA"]),
                        ["text": "look", "images": ["data:image/png;base64,AAAA"]])
+        XCTAssertEqual(Transcript.messageBody(text: "hi", think: false), ["text": "hi", "think": false])
     }
 
     func testEditBodyResendsTheImagesUnchanged() {

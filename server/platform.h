@@ -36,9 +36,8 @@ std::string executable_dir();
 // order written, as a console shows them. False with `err` when the file cannot be opened.
 bool redirect_output(const std::string & path, std::string & err);
 
-// Where this person's configuration files go on this platform ($XDG_CONFIG_HOME or ~/.config on
-// Linux, ~/Library on macOS, the local application data folder on Windows), or "" when there is
-// none: where an init system reads a per-user service from.
+// Where this person's configuration files go: where an init system reads a per-user service from
+// (frontend/user_dirs.h, the one place it is read).
 std::string user_config_dir();
 
 // Per-user data directory: the one every front-end uses (frontend/user_dirs.h).
@@ -77,8 +76,8 @@ void open_url(const std::string & url);
 // Windows): nobody is there to read a URL, so the server opens the browser itself.
 bool started_by_double_click();
 
-// The signed-in user's home folder, or "" when there is none (a phone app's sandbox has no such
-// thing a person edits): where the settings files of other programs live (connect.h).
+// The signed-in user's home folder, or "" when there is none: where the settings files of other
+// programs live (connect.h; frontend/user_dirs.h, the one place it is read).
 std::string home_dir();
 
 // This machine's IPv4 addresses on its local networks (neither loopback nor link-local), each
@@ -118,6 +117,18 @@ CommandResult run_command(const std::string & command,
                           int timeout_s,
                           size_t max_output,
                           const std::atomic<bool> & stop);
+
+// What a program run to its end did: whether it started, its exit code, and everything it printed.
+struct Captured {
+    bool started = false;
+    int code = -1;
+    std::string output; // stdout and stderr together, as written
+};
+
+// Runs `argv` to its end, `argv[0]` found on PATH, with this process's environment and no window,
+// and captures what it prints. No shell reads it: each element is one argument. Its output is read
+// while it runs, so a long one never fills the pipe. (run_captured.cpp)
+Captured run_captured(const std::vector<std::string> & argv);
 
 // The full path of `program` as the system would find it on PATH (with PATHEXT's extensions on
 // Windows), or "" when it is not there. A name with a separator is a path and comes back as is when

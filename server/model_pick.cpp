@@ -15,9 +15,9 @@ double weight_bits(const ModelProfile & m) {
 Offer offer_here(double bits, bool floor, bool dense, uint64_t bytes, uint64_t budget) {
     Offer o;
     char buf[160];
-    if (floor && bits > 0 && bits < kMinBitsPerWeight) {
+    if (floor && bits > 0 && bits < k_min_bits_per_weight) {
         std::snprintf(buf, sizeof buf, "%.1f bits a weight: fewer than the %.0f a list offers", bits,
-                      kMinBitsPerWeight);
+                      k_min_bits_per_weight);
         o = {false, buf};
     } else if (dense && budget > 0 && bytes > budget) {
         o = {false, "a dense model larger than the memory it may hold here: every token would read it whole from "
@@ -27,7 +27,7 @@ Offer offer_here(double bits, bool floor, bool dense, uint64_t bytes, uint64_t b
 }
 
 bool good_here(const VariantCheck & v) {
-    return v.runs && v.priced && v.tok_s >= kReadingTokS;
+    return v.runs && v.priced && v.tok_s >= k_reading_tok_s;
 }
 
 int pick_variant(const std::vector<VariantCheck> & v) {

@@ -1,6 +1,6 @@
 package io.bigmoeonedge.app
 
-import io.bigmoeonedge.app.chat.Words
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.ui.DefaultTheme
 import io.bigmoeonedge.app.ui.Palettes
@@ -44,7 +44,7 @@ class AppPrefsTest {
 
     @Test
     fun everyPaletteHasAName() {
-        val missing = Palettes.map { it.id }.filter { it !in Words.PALETTE_NAMES }
-        assertTrue("palettes with no name in Words.PALETTE_NAMES: $missing", missing.isEmpty())
+        val missing = Palettes.map { it.id }.filter { Words.t("settings.theme.${it}") == "settings.theme.${it}" }
+        assertTrue("palettes with no settings.theme.<id> in en.ts: $missing", missing.isEmpty())
     }
 }

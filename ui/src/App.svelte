@@ -65,6 +65,16 @@
     });
   });
 
+  // A measurement or a load that starts, from any screen or client, opens the Wizard, where its
+  // progress and the plan it runs on are shown. The first-run setup keeps its own steps: it opens
+  // the conversation once the model can answer.
+  $effect(() => {
+    if (server.starts === 0) return;
+    untrack(() => {
+      if (router.route !== 'plan' && router.route !== 'setup') location.hash = href('plan');
+    });
+  });
+
   // Another screen opens at its top: the scroll of the one left behind is not carried over.
   let screenEl = $state<HTMLElement | null>(null);
   $effect(() => {
@@ -134,7 +144,7 @@
       <button type="button" class="ghost icon" aria-label={t('nav.open')} aria-expanded={drawerOpen} onclick={() => (drawerOpen = true)}><Icon name="menu" /></button>
       <span class="top-title">{screenTitle}</span>
       <ModelCard inline />
-      <a class="button ghost icon" href="#/chat" aria-label={t('conversation.new')} title={t('conversation.new')} onclick={() => agent.newConversation()}><Icon name="plus" /></a>
+      <a class="button ghost icon" href={href('chat')} aria-label={t('conversation.new')} title={t('conversation.new')} onclick={() => agent.newConversation()}><Icon name="plus" /></a>
     </header>
     {#if drawerOpen}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -265,7 +275,7 @@
     flex: 1;
     min-width: 0;
     font-weight: 600;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

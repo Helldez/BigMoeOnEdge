@@ -116,7 +116,7 @@ struct AutoPlan {
     // The capacity fitter's placements at a narrower graph than `placement`'s: the re-fits the rules
     // ask for (replan), each asked of the fitter once and then read from here. A re-fit answers from
     // the same file, devices, context and cache types whatever the record of measurements, so asking
-    // again only costs time: on a 24 GB card with GLM-4.7 every re-fit loaded the model's metadata for a
+    // again only costs time: on a 24 GB card with a 355B MoE model every re-fit loaded the model's metadata for a
     // dozen dry runs. It is also the right answer: the fitter reads the devices' free memory, which is
     // the machine's as it was planned on only before the served model holds any of it. Kept with the facts, so a copy
     // of them (a server's plan basis) carries what was fitted; keyed by everything else a fit depends on, so a plan for

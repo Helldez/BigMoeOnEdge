@@ -87,15 +87,11 @@ final class ChatModel: ObservableObject {
         guard let client = try? api else { return }
         let out = await ConversationMigration.run(store: store, client: client)
         if out.moved > 0 {
-            migrationNote = "Moved \(out.moved) saved \(out.moved == 1 ? "conversation" : "conversations") from this "
-                + "device to the engine, where every conversation is now kept."
+            migrationNote = Words.tp("conversation.imported", out.moved)
             await refreshConversations()
         }
         if out.kept > 0 {
-            let n = out.kept
-            migrationNote = (migrationNote.map { $0 + " " } ?? "")
-                + "\(n) saved \(n == 1 ? "conversation stays" : "conversations stay") on this device for now: the engine did not take "
-                + "\(n == 1 ? "it" : "them") whole, and the next start tries again."
+            migrationNote = (migrationNote.map { $0 + " " } ?? "") + Words.tp("conversation.importKept", out.kept)
         }
     }
 
@@ -180,16 +176,16 @@ final class ChatModel: ObservableObject {
     /// shows the entries disabled with this, never hidden.
     var imageReason: String? {
         guard engine.ready, let model = engine.info?.model else {
-            return "No model is loaded: one loaded with its projector file reads images"
+            return Words.t("composer.image.noModel")
         }
-        return model.vision ? nil : "The loaded model does not read images: load one with its projector file"
+        return model.vision ? nil : Words.t("composer.image.noVision")
     }
 
     /// Sends `text` with `images` (data URLs): into the open conversation, or into a new one. The
     /// server's answer is the person's item; the model's answer streams on the event stream.
     /// Answers whether the server took the message, so the composer keeps what it refused.
     @discardableResult
-    func send(_ text: String, images: [String] = []) async -> Bool {
+    func send(_ text: String, images: [String] = [], think: Bool? = nil) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty || !images.isEmpty, !running, canSend() else { return false }
         sending = true
@@ -209,7 +205,7 @@ final class ChatModel: ObservableObject {
                     conversations.removeAll { $0.id == id }
                     conversations.insert(made.summary, at: 0)
                 }
-            let item = try await api.sendMessage(conversation: id, text: message, images: images)
+            let item = try await api.sendMessage(conversation: id, text: message, images: images, think: think)
             if !item.id.isEmpty, transcript?.conversation == id { transcript?.upsert(item) }
             // The answer is under way even if its first `conversation` event is still on its way.
             if current?.id == id, current?.state == "idle" { current?.state = "running" }
@@ -257,11 +253,11 @@ final class ChatModel: ObservableObject {
     /// would answer, so one rule reads both.
     private func canSend() -> Bool {
         guard engine.serverUp else {
-            error = TurnError(message: "The engine is not running.", code: "")
+            error = TurnError(message: Words.t("buddy.unreachable"), code: "")
             return false
         }
         if !engine.ready {
-            error = TurnError(message: "Load a model first, from Models.", code: APIError.noModel)
+            error = TurnError(message: Words.t("error.noModel"), code: APIError.noModel)
             return false
         }
         return true
@@ -275,7 +271,7 @@ final class ChatModel: ObservableObject {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, options.count >= 2, !deciding else { return }
         guard engine.ready else {
-            error = TurnError(message: "Load a model first, from Models.", code: APIError.noModel)
+            error = TurnError(message: Words.t("error.noModel"), code: APIError.noModel)
             return
         }
         deciding = true

@@ -1,4 +1,5 @@
 #include "agent_skills.h"
+#include "text_util.h"
 
 #include <algorithm>
 #include <cctype>
@@ -21,15 +22,6 @@ bool valid_skill_name(const std::string & name) {
 }
 
 namespace {
-
-std::string trim(const std::string & s) {
-    size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b]))
-        ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1]))
-        --e;
-    return s.substr(b, e - b);
-}
 
 std::string unquote(const std::string & v) {
     if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) {

@@ -8,11 +8,10 @@ export type ParamValue = boolean | number | string;
 export interface ParamChoice {
   value: string;
   label: string;
-  /** One choice several values may stand for (a card two backends drive): each, by its own words. A
-   * form picks between them beside the choice; `value` is the one it starts on. */
-  backends?: { value: string; label: string }[];
   /** A plan's finding against it, in the server's words: short, and the sentence. */
   verdict?: { badge: string; why: string };
+  /** Entries of one physical card (one per backend that drives it) share this: of them, one is ticked. */
+  card?: string;
 }
 
 export interface ParamSwitch {
@@ -60,15 +59,21 @@ export interface ParamSpec {
   special?: ParamSpecial[];
   lossy?: boolean;
   accepts_auto?: boolean;
-  /** A choice that also offers "let the plan decide" (`automatic_label`), first: taking it removes the
-   * person's value rather than setting one. The machine's devices are such a choice. */
-  automatic?: boolean;
-  automatic_label?: string;
+  /** Another value than the listed `choices` may be typed. */
+  custom?: boolean;
+  /** The value is a file that goes with the model: `choices` are the ones found, and another is picked
+   * with the system's file dialog. */
+  file?: boolean;
   /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
    * `empty_value` (named `empty_label`) with none ticked. */
   multiple?: boolean;
   empty_value?: string;
   empty_label?: string;
+  /** What having no value of the person's is called ("Automatic", "Default"): a form offers it first,
+   * and taking it removes theirs. Absent on a row no form edits. */
+  automatic_label?: string;
+  /** What raising the value does and what lowering it does; on and off, for a switch. */
+  effects?: { label: string; text: string }[];
 }
 
 export interface ParamSpecial {
@@ -112,6 +117,8 @@ export interface Info {
   generating: boolean;
   /** While `planning` or `loading`: seconds since that load began (absent from an older server). */
   load_elapsed_s?: number;
+  /** The model a load would open now (the settings' model), "" for none. */
+  load_model: string;
 }
 
 export type PlanSource = 'measured' | 'derived' | 'policy' | 'operator' | 'unprobed';
@@ -230,16 +237,6 @@ export interface ModelFacts {
   size_text: string;
 }
 
-/** One thing a tried change does (`POST /api/plan/try`, `effects`). */
-export interface PlanEffect {
-  code: 'speed' | 'memory' | 'quality' | 'moved' | (string & {});
-  tone: 'ok' | 'warn' | 'err' | '' | (string & {});
-  text: string;
-  before?: number;
-  after?: number;
-  moved?: { knob: string; label: string; before: string; after: string }[];
-}
-
 /** One run this server made (`GET /api/runs`). */
 export interface RunEntry {
   model: string;
@@ -250,6 +247,22 @@ export interface RunEntry {
   measured_tok_s: number;
   tokens: number;
   changed: { key: string; label: string; value_text: string }[];
+}
+
+/** One per-token metrics record the server keeps (`GET /api/metrics/records`). */
+export interface MetricsRecordEntry {
+  name: string;
+  bytes: number;
+  /** Unix seconds. */
+  modified: number;
+  /** The record being written now, for the model loaded. */
+  current: boolean;
+}
+
+/** Whether the server records, and what it kept, newest first. */
+export interface MetricsRecords {
+  recording: boolean;
+  records: MetricsRecordEntry[];
 }
 
 /** What the rules would make of a model here, before it is downloaded. */
@@ -304,6 +317,10 @@ export interface Config {
   reload_required: boolean;
   /** The session-scoped keys whose value differs from the loaded session's. */
   reload_keys?: string[];
+  /** Each setting as a person types it on the command line, where it has a flag. */
+  flags?: Record<string, string>;
+  /** The settings the plan could not follow, each with why and what runs instead. */
+  unmet?: Record<string, string>;
   /** The last applied plan's decisions, or null. */
   plan: PlanDecision[] | { decisions: PlanDecision[] } | null;
   /** Every load plans first (only true where the planner is built in). */
@@ -330,6 +347,8 @@ export interface PlanAvailable {
   decline_reason: string;
   decisions: PlanDecision[];
   values: Record<string, ParamValue>;
+  /** The settings the plan changed, decided on or kept for the person: shown in the open. */
+  settled?: string[];
   args: string[];
   explain: string;
   /** The model file the plan was measured for. */
@@ -370,7 +389,6 @@ export interface PlanAvailable {
 export type Plan = PlanUnavailable | PlanAvailable;
 
 /** A plan with a change tried on it, and what the change does. */
-export type PlanTry = PlanAvailable & { effects: PlanEffect[]; tried: Record<string, ParamValue | null> };
 
 export interface LocalModel {
   name: string;
@@ -670,13 +688,6 @@ export interface DownloadEvent {
   error: string;
 }
 
-export type ChatRole = 'system' | 'user' | 'assistant';
-
-export interface ChatMessage {
-  role: ChatRole;
-  content: string;
-}
-
 /** `POST /api/decide`: which of the choices the model would answer next, from one prefill. */
 export interface DecideResult {
   cancelled: boolean;
@@ -694,17 +705,4 @@ export interface ChoiceScore {
   label: string;
   text: string;
   prob: number;
-}
-
-/** One `chat.completion.chunk` with the `bmoe` extension. */
-export interface ChatChunk {
-  choices?: {
-    index?: number;
-    delta?: { role?: string; content?: string | null; reasoning_content?: string | null };
-    finish_reason?: string | null;
-  }[];
-  bmoe?: { reset?: boolean; history_dropped?: boolean; summary?: DoneSummary };
-  /** Sent in place of chunks when the generation fails after the stream opened. */
-  /** `code` is what a client decides on (docs/server-api.md); `message` is for a person. */
-  error?: { message?: string; code?: string };
 }

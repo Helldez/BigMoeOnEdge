@@ -16,6 +16,23 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Android, Snapdragon NPU: the plan says about 22 tok/s, the answer comes at 5-8 (#876)
+
+- **Seen on** 0.53.0 to 0.55.1, a 12 GB phone with a Snapdragon NPU, a model larger than the memory
+  available (Ling-3.0-tiny Q8_0, MiniCPM5-15B-A2.5B Q4_K_M) with `--auto`.
+- **How to recognise it.** The plan puts every layer on `HTP0` with a device expert cache and prices it
+  at about 22 tok/s; the log says `device expert cache: in-place fill refused (4 lanes asked), misses
+  copied`. Decode runs at 5.5-8.4 tok/s (1.9 on MiniCPM5), the prompt at 4-7 tok/s, and the metrics CSV
+  shows `io_ms` at 0 with hundreds of major faults per token.
+- **Cause.** Confirmed in the log, the CSV and the code: the plan priced each miss as a read from the
+  file straight into the cache's slot on several lanes, which the NPU's backend does not allow, so the
+  cache copies each miss out of the model's mapping one page fault at a time (about 270 us each).
+- **Fixed in** the next release (#876, #877): the plan knows which devices refuse the in-place fill, and
+  llama.cpp's cache now fills such a device staged, the misses read from the file on the fill's lanes into
+  host memory and uploaded, priced as such; the misses no longer fault one page at a time. The run on the
+  phone that confirms the speed is owed.
+- **Workaround.** In Settings, Writing the answer: untick Automatic and every device (Processor only).
+
 ### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
 
 **Seen on** 0.50.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a 10 GB model
@@ -120,6 +137,23 @@ limit case is not addressed yet: the plan's margin is what covers what a backend
 lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
+
+### A card's expert cache on an NVFP4 Inkling 2 Mini: the load stops on `ggml_needs_scale` (#888)
+
+- **Seen on** 0.55.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a Q4_K_M build of
+  Inkling 2 Mini whose experts are mostly NVFP4, with `device-cache-mb` set by hand.
+- **How to recognise it.** The log prints the size of the `CUDA0 MoE cache`, then
+  `GGML_ASSERT(!ggml_needs_scale(as->type) || scale_as != NULL) failed`, and the process ends.
+- **Cause.** Confirmed by a tiny model that stops on the same line: this model runs some blocks more than
+  once, and for the later runs the cache gave a wide pass a second tensor over the same experts, under
+  which the weight's scale was not registered. It takes experts shared between layers, a format with its
+  scale apart (NVFP4, FP8) and the device cache together.
+- **Fixed in** 0.56.0 (#888): the second tensor is gone, llama.cpp's scheduler does its job. Not yet run on
+  the reporter's card.
+- **Workaround.** A build of the model without NVFP4 or FP8 experts, or no device cache (`--auto` left it
+  off there).
+- **Not explained yet.** On the same machine `--auto` keeps the cache off and decodes at about 4 tok/s, with
+  7 GB of the card in compute buffers.
 
 ### Hugging Face: every build of a repository is "incomplete", or "runs here without streaming" (#854)
 

@@ -1,5 +1,6 @@
 #include "connect.h"
 
+#include "fs_util.h"
 #include "api_paths.h"
 #include "atomic_file.h"
 
@@ -21,16 +22,16 @@ namespace {
 
 // The lines that framed what an earlier version of this server wrote into a TOML file, as one block.
 // Connect now owns keys, not a block: a block found is taken out, being this server's own.
-constexpr const char * kLegacyBlockBegin = "# >>> bmoe-server";
-constexpr const char * kLegacyBlockEnd = "# <<< bmoe-server";
+constexpr const char * k_legacy_block_begin = "# >>> bmoe-server";
+constexpr const char * k_legacy_block_end = "# <<< bmoe-server";
 
 // The model an agent is told to ask for while none is loaded: the server answers every request
 // with the model it has, whatever the request names, and Connect writes the real name again when a
 // model is loaded (Connections::refresh).
-constexpr const char * kNoModel = "bmoe";
+constexpr const char * k_no_model = "bmoe";
 // What a client sends as its key where the server asks for none: any value is accepted, and some
 // clients refuse an empty one.
-constexpr const char * kNoKey = "local";
+constexpr const char * k_no_key = "local";
 
 std::string escape(const std::string & v) {
     std::string out;
@@ -68,18 +69,13 @@ bool read_file(const std::string & path, std::string & out, bool & exists) {
     exists = fs::exists(fs::u8path(path), ec);
     out.clear();
     if (!exists) return true;
-    std::ifstream in(fs::u8path(path), std::ios::binary);
-    if (!in) return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out = ss.str();
-    return true;
+    return read_file_bytes(fs::u8path(path), out);
 }
 
 void strip_legacy_block(std::string & text) {
-    const size_t b = text.find(kLegacyBlockBegin);
+    const size_t b = text.find(k_legacy_block_begin);
     if (b == std::string::npos) return;
-    const size_t e = text.find(kLegacyBlockEnd, b);
+    const size_t e = text.find(k_legacy_block_end, b);
     if (e == std::string::npos) return;
     size_t after = text.find('\n', e);
     after = after == std::string::npos ? text.size() : after + 1;
@@ -141,7 +137,7 @@ json render(const json & v, const ConnectFacts & f, const std::string & key_ref)
     if (s == "{{api_key_ref}}") return f.has_key ? json(key_ref) : json(nullptr);
     if (s == "{{auth_none}}") return f.has_key ? json(nullptr) : json("none");
     if (s == "{{connected_at}}") return f.connected_at;
-    replace_all(s, "{{api_key}}", f.has_key ? key_ref : kNoKey);
+    replace_all(s, "{{api_key}}", f.has_key ? key_ref : k_no_key);
     return fill_template(s, f, false);
 }
 
@@ -367,31 +363,31 @@ std::string fill_template(const std::string & text, const ConnectFacts & f, bool
     const auto v = [&](const std::string & s) { return quoted ? escape(s) : s; };
     std::string s = text;
     replace_all(s, "{{origin}}", v(f.origin));
-    replace_all(s, "{{base_url}}", v(f.origin + kOpenAiBasePath));
-    replace_all(s, "{{model}}", v(f.model.empty() ? kNoModel : f.model));
+    replace_all(s, "{{base_url}}", v(f.origin + k_openai_base_path));
+    replace_all(s, "{{model}}", v(f.model.empty() ? k_no_model : f.model));
     replace_all(s, "{{context}}", std::to_string(f.context));
     replace_all(s, "{{max_output}}", std::to_string(max_output(f)));
     // The key itself is never written into a snippet or a file: a client is told where it is.
-    replace_all(s, "{{api_key}}", v(f.has_key ? "<this server's API key>" : kNoKey));
+    replace_all(s, "{{api_key}}", v(f.has_key ? "<this server's API key>" : k_no_key));
     return s;
 }
 
 json serving_facts(const ConnectFacts & facts) {
-    // The protocols the routes of http_server.cpp answer (docs/server-api.md): OpenAI's chat and
+    // The protocols the routes of chat_routes.cpp and llama_routes.cpp answer (docs/server-api.md): OpenAI's chat and
     // responses, Anthropic's messages, and llama-server's own endpoints, each at its path.
     struct Served {
         const char *id, *label, *path;
     };
     static constexpr Served k_served[] = {
-        {"openai", "OpenAI-compatible", kOpenAiBasePath},
-        {"anthropic", "Anthropic Messages", kAnthropicMessagesPath},
-        {"llama-server", "llama-server", kLlamaCompletionPath},
+        {"openai", "OpenAI-compatible", k_openai_base_path},
+        {"anthropic", "Anthropic Messages", k_anthropic_messages_path},
+        {"llama-server", "llama-server", k_llama_completion_path},
     };
     json apis = json::array();
     for (const Served & s : k_served)
         apis.push_back({{"id", s.id}, {"label", s.label}, {"path", s.path}});
     return json{{"origin", facts.origin},
-                {"base_url", facts.origin + kOpenAiBasePath},
+                {"base_url", facts.origin + k_openai_base_path},
                 {"key_required", facts.has_key},
                 {"model", facts.model},
                 {"apis", apis}};

@@ -1,11 +1,3 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: brand · redesign: full
- * paper: oklch(0.972 0.004 240) · accent: oklch(0.21 0.012 255) · display: Onest · body: Onest
- * nav: the sidebar (rail on desktop, drawer and tabs on phones) · signature: the machine as a flow, storage to memory to compute to the speed · states: hover, focus, pressed, disabled, loading, empty, error
- * axes: cool neutral/Onest/ink · posture: tool · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: E, the role colours carry meaning only, so the identity rests on the mark and the flow */
-/* Hallmark · waive 80 · div.stage is the Machine screen's labelled diagram: each shape is a device row's photograph or a flow between two named parts · the flows join storage, memory and each device to the speed, every one drawn from the plan's own figures, not decoration */
-/* Hallmark · waive 72 · a.card-link and button.chip cut a long model name with an ellipsis inside 12 px and 8 px of padding; the check measures the whole uncut text · the engine card and the composer's model chip hold a file name too long for their width, its full text in the title */
-/* Hallmark · dropped {href('tasks')} · not dropped: the Tasks entry joined the sidebar's NAV list, rendered as href(n.route) with the other screens */
 /* The visual language (docs/design.md): a cool neutral ground, ink for every action and the
    selection, and colour only where it carries meaning: the machine's three roles (storage,
    memory, compute: series-1..3) and the verdicts (ok, warn, err). One face, Onest. Every colour
@@ -30,6 +22,18 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
   --slow: 200ms;
+  /* The type scale (docs/design.md, "Type"), in rem so every size follows the text size the person
+     picked. A size between two steps is a third value on purpose, never a near miss of one. */
+  --fs-2xs: 0.6875rem;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.875rem;
+  --fs-body: 0.9375rem;
+  --fs-base: 1rem;
+  --fs-lg: 1.0625rem;
+  --fs-xl: 1.125rem;
+  --fs-2xl: 1.5rem;
+  --fs-3xl: 1.75rem;
   /* The text size the person picked (Settings, Appearance); every size below is in rem. */
   --text-scale: 1;
   font-family: var(--ui);
@@ -40,6 +44,13 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* Breakpoints (a media query cannot read a custom property, so they are listed here): 560px a
+   narrow list, 640px a phone (lib/media.ts holds it for the scripts), 720px and 760px a column
+   too narrow for two panes side by side, 899px a window too narrow for the preview beside the
+   conversation. */
+
+/* The one place motion is turned down: every animation and transition in the app stops here, so
+   no component repeats it. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --fast: 0ms;
@@ -92,15 +103,15 @@ h3 {
   line-height: 1.25;
 }
 h1 {
-  font-size: 1.5rem;
+  font-size: var(--fs-2xl);
   margin: 0 0 var(--s4);
 }
 h2 {
-  font-size: 1.125rem;
+  font-size: var(--fs-xl);
   margin: var(--s5) 0 var(--s2);
 }
 h3 {
-  font-size: 1rem;
+  font-size: var(--fs-base);
   margin: var(--s4) 0 var(--s2);
 }
 p {
@@ -129,7 +140,7 @@ a.button {
   border-radius: var(--pill);
   background: var(--surface);
   color: var(--text);
-  font-size: 0.9375rem;
+  font-size: var(--fs-body);
   font-weight: 550;
   line-height: 1.2;
   text-decoration: none;
@@ -192,7 +203,7 @@ button.small,
 a.button.small {
   min-height: 2rem;
   padding: 0 var(--s2);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
 }
 /* A link that acts (a dismiss, a toggle): looks like a link, keeps a button's semantics. */
 button.link {
@@ -339,7 +350,7 @@ kbd {
   color: var(--muted);
 }
 .small {
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
 }
 
 /* A banner: what went wrong, or what to know, with the next step beside it. */
@@ -386,7 +397,7 @@ kbd {
   align-items: center;
   gap: var(--s1);
   font-family: var(--caps);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.5;
   padding: 0 var(--s2);
@@ -550,7 +561,7 @@ td {
 th {
   font-weight: 600;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
 }
 
 /* A figure the engine reports: digits of one width, so a live value does not jitter. */
@@ -573,6 +584,34 @@ th {
   }
   to {
     opacity: 0.45;
+  }
+}
+
+/* Words being written: a mark that blinks on and off. */
+@keyframes tick {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.25;
+  }
+}
+
+/* Something that waits on the server, beside the words that say what. */
+.spinner {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 0.5em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.1em;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -693,7 +732,7 @@ h3 {
 }
 .section > h2 {
   margin: 0 0 var(--s2);
-  font-size: 1.0625rem;
+  font-size: var(--fs-lg);
 }
 .setting {
   display: flex;
@@ -724,7 +763,7 @@ h3 {
 .field-row > label,
 .field-row > .label {
   font-weight: 550;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
 }
 .field-row input,
 .field-row textarea,
@@ -732,7 +771,7 @@ h3 {
   width: 100%;
 }
 .field-row .hint {
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin: 0;
 }

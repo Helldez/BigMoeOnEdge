@@ -145,6 +145,23 @@ private:
 // is what a placement decided across loads is judged by (MeasuredKnobs::device_cache_tps and
 // no_device_cache_tps): a load times the side it serves, and a plan made after it reads that side at
 // its measurement. Pure policy, fed one decode step at a time like KnobTrial.
+// What a major fault cost a decode step, in seconds, fitted over the steps a probe timed: the least-squares
+// slope of a step's seconds on the faults it took. A fault's cost is never seen alone: the thread that takes
+// it blocks inside the step's compute, and the counter the platform publishes says how many, not how long. A
+// slope over steps whose fault counts differ is what separates it from the compute the steps share. 0 until
+// the faults have varied over at least two steps, or where the slope is not positive (faults that cost
+// nothing measurable here).
+class FaultCost {
+public:
+    void add(uint64_t faults, double seconds);
+    double seconds_per_fault() const;
+    int steps() const { return n_; }
+
+private:
+    int n_ = 0;
+    double sx_ = 0.0, sy_ = 0.0, sxx_ = 0.0, sxy_ = 0.0;
+};
+
 class RateProbe {
 public:
     // `settle`: wait for the cache to settle first. `hits_visible`: false where the cache that warms

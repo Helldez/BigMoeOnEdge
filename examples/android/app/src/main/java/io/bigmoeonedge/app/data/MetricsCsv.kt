@@ -160,7 +160,7 @@ internal class ConfigGlossary(val params: List<ParamSpec>) {
     }
 
     companion object {
-        /** How the recorder writes a parameter's key in the preamble. */
+        /** How a record writes a parameter's key in the preamble. */
         fun preambleKey(paramKey: String): String = paramKey.replace('-', '_')
     }
 }

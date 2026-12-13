@@ -16,12 +16,12 @@ namespace bmoe::server {
 
 // Where the feed of the latest release is. The repository's own release assets: a fork that signs
 // its own feed changes this with its key (feed_key.h), and --feed-url points a test elsewhere.
-inline constexpr const char * kFeedUrl = "https://github.com/Helldez/BigMoeOnEdge/releases/latest/download/feed.json";
+inline constexpr const char * k_feed_url = "https://github.com/Helldez/BigMoeOnEdge/releases/latest/download/feed.json";
 
 // The largest feed the server reads, and the largest signature: a feed is a few kilobytes, and a
 // host that answers with more is not serving one.
-inline constexpr size_t kFeedMaxBytes = 1u << 20;
-inline constexpr size_t kFeedSignatureMaxBytes = 1024;
+inline constexpr size_t k_feed_max_bytes = 1u << 20;
+inline constexpr size_t k_feed_signature_max_bytes = 1024;
 
 using Ed25519PublicKey = std::array<uint8_t, 32>;
 

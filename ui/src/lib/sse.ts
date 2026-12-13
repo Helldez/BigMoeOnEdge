@@ -1,6 +1,6 @@
-// Incremental Server-Sent Events parser (WHATWG event-stream rules), used for the chat
-// completion stream where EventSource cannot be used (it cannot POST). Network chunks can
-// split a line anywhere, so the parser buffers until a line terminator arrives.
+// Incremental Server-Sent Events parser (WHATWG event-stream rules), used for the server's event
+// streams where EventSource cannot be used (it cannot send the key). Network chunks can split a
+// line anywhere, so the parser buffers until a line terminator arrives.
 
 export interface SseEvent {
   /** `event:` field, or 'message' when absent. */
@@ -87,9 +87,4 @@ export class SseParser {
         break; // 'retry' and unknown fields are irrelevant here
     }
   }
-}
-
-/** The OpenAI end-of-stream sentinel. */
-export function isDoneSentinel(data: string): boolean {
-  return data.trim() === '[DONE]';
 }

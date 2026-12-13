@@ -1,11 +1,10 @@
 import Foundation
 
-/// The settings form (docs/screens.md, "Settings"): "Set by you", every row holding a value the
-/// person set, then one card per group of the parameter table holding the other rows the table
-/// offers on a form (`form`), and where each value came from. Only the rows about the answer: the
-/// ones about how this machine runs it (`group_place: machine`) live on Machine, in `MachineWalk`.
-/// Each row appears once. All of it from `GET /api/params` and `GET /api/config`; no group or
-/// parameter is named here. The web UI's `lib/schema.ts`.
+/// The settings form (docs/screens.md, "Settings"): one card per group of the parameter table
+/// holding the rows the table offers on a form (`form`), whoever set them. Only the rows about the
+/// answer: the ones about how this machine runs it (`group_place: machine`) are in the Wizard's steps
+/// (`MachineWalk`) and in Advanced settings, which hold every row the cards leave out. All of it from `GET /api/params` and `GET /api/config`; no group or parameter is
+/// named here. The web UI's `lib/schema.ts`.
 public enum SettingsForm {
     /// One settings card: a group and its shown rows, in table order.
     public struct Card: Equatable, Sendable, Identifiable {
@@ -19,13 +18,8 @@ public enum SettingsForm {
     }
 
     /// The cards for the table, in its group order (`group_order`, else where a group first
-    /// appears), rows in table order. A row is shown when the table offers it on a form or its key
-    /// is in `revealed` (a row a link points at, which has to be somewhere to land on), and its key
-    /// is not in `setByYou` (those live in "Set by you"; a reset sends one back to its group). A
-    /// card left with no row is dropped.
-    public static func cards(_ params: [ParamSpec], revealed: Set<String> = [], setByYou: Set<String> = []) -> [Card] {
-        grouped(params) { !$0.onMachine && ($0.form || revealed.contains($0.key)) && !setByYou.contains($0.key) }
-    }
+    /// appears), rows in table order. A card left with no row is dropped.
+    public static func cards(_ params: [ParamSpec]) -> [Card] { grouped(params) { !$0.onMachine && $0.form } }
 
     /// One card per group of the rows `keep` takes, groups in the table's order, rows in table order.
     static func grouped(_ params: [ParamSpec], keep: (ParamSpec) -> Bool) -> [Card] {
@@ -54,11 +48,17 @@ public enum SettingsForm {
     /// except where its group is read-only (the model a load chose, shown with no control).
     public static func settable(_ p: ParamSpec) -> Bool { p.kind != .path || p.groupReadOnly }
 
-    /// Advanced settings: every other answer row a client may set that the form leaves out (the
-    /// experimental and debug ones among them), cut into the same group cards in the same order, less the rows in `setByYou`, so each
-    /// row still appears once on the page. The web UI's `advancedCards`.
-    public static func advancedCards(_ params: [ParamSpec], setByYou: Set<String> = []) -> [Card] {
-        grouped(params) { !$0.onMachine && !$0.form && settable($0) && !$0.groupReadOnly && !setByYou.contains($0.key) }
+    /// Advanced settings: every row a client may set that is not in the cards above them, cut into the
+    /// same group cards in the same order: one page holds every setting, the Wizard's among them. The
+    /// web UI's `advancedCards`.
+    public static func advancedCards(_ params: [ParamSpec]) -> [Card] {
+        grouped(params) { ($0.onMachine || !$0.form) && settable($0) && !$0.groupReadOnly }
+    }
+
+    /// The rows the person set, wherever each belongs: the "Set by you" card, and the count a closed
+    /// card shows, so nothing they set is out of sight.
+    public static func yours(_ rows: [ParamSpec], userKeys: Set<String>) -> [ParamSpec] {
+        rows.filter { settable($0) && !$0.groupReadOnly && userKeys.contains($0.key) }
     }
 
     /// What "Reset all my values" removes: the person's own values, never a key the server was
@@ -72,13 +72,17 @@ public enum SettingsForm {
         return (known + rest).filter { !config.launchKeys.contains($0) && !readOnly.contains($0) }
     }
 
-    /// Whether there is something to plan or load for, without naming the parameter that holds it:
-    /// a row of a read-only group (one a client sets with a control of its own, the model from
-    /// Models) holds a value, or a model is loaded. The Android app's `loadTargetChosen`.
+    /// What a load opens now, or empty: the path of a read-only group's row (one a client sets with a
+    /// control of its own, the model from Models), so no key is named. The files that go with a model
+    /// are its own, so the table is read again when this changes.
+    public static func loadTarget(_ params: [ParamSpec], config: ConfigState?) -> String {
+        guard let config else { return "" }
+        return params.lazy.filter { $0.groupReadOnly && $0.kind == .path }.map { config[$0.key].display }.first { !$0.isEmpty } ?? ""
+    }
+
+    /// Whether there is something to plan or load for: a load target is chosen, or a model is loaded.
     public static func loadTargetChosen(_ params: [ParamSpec], config: ConfigState?, info: ServerInfo?) -> Bool {
-        if info?.model != nil { return true }
-        guard let config else { return false }
-        return params.contains { $0.groupReadOnly && !config[$0.key].display.isEmpty }
+        info?.model != nil || !loadTarget(params, config: config).isEmpty
     }
 
     /// The file name of the model a plan is for, without its folder, or nil with none: the plan's
@@ -87,99 +91,87 @@ public enum SettingsForm {
     public static func planTarget(_ plan: PlanResult?, params: [ParamSpec], config: ConfigState?,
                                   info: ServerInfo?) -> String?
     {
-        let chosen = config.flatMap { c in
-            params.lazy.filter { $0.groupReadOnly && $0.kind == .path }.map { c[$0.key].display }.first { !$0.isEmpty }
-        }
+        let chosen = loadTarget(params, config: config)
         let loaded = info?.model.map { $0.path.isEmpty ? $0.name : $0.path }
         let shown = plan.flatMap { $0.available && !$0.model.isEmpty ? $0.model : nil }
         guard let path = [shown, chosen, loaded].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return nil }
-        // A plan made on another system may carry its separators: either ends the folder.
-        return path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
+        return fileName(path)
     }
 
-    /// "Set by you": every row holding a value the person set, on the form or not, in table order,
-    /// so each can be seen and reset in one place. Not a row of a read-only group: the model is
-    /// chosen in Models and a reset does not remove it.
-    public static func setByYou(_ params: [ParamSpec], config: ConfigState?) -> [ParamSpec] {
-        guard let config else { return [] }
-        return params.filter { config.userKeys.contains($0.key) && !$0.groupReadOnly }
+    /// A path's last part. One written on another system may carry its separators: either ends the folder.
+    static func fileName(_ path: String) -> String {
+        path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
     }
 
-    /// Where a value came from, in the one chip a row carries.
-    public enum Source: Equatable, Sendable {
-        case you, plan, standard
-
-        /// The chip's words.
-        public var text: String {
-            switch self {
-            case .you: return "set by you"
-            case .plan: return "from the plan"
-            case .standard: return "default"
-            }
-        }
+    /// The listed choice a value is, or nil.
+    public static func choiceOf(_ spec: ParamSpec, _ value: JSON) -> ParamSpec.Choice? {
+        if value.isNull { return nil }
+        return spec.choices.first { $0.value == value.display || value.sameValue(as: .string($0.value)) }
     }
 
-    /// The person's value wins; else a plan that decided the row; else the server's default.
-    public static func source(userSet: Bool, decision: PlanDecision?) -> Source {
-        if userSet { return .you }
-        if let decision, decision.isSet { return .plan }
-        return .standard
-    }
-
-    /// The plan decided this row and the value in force is not the one it decided: the row offers
-    /// "Use plan value", which removes the person's value so the plan's applies.
-    public static func differsFromPlan(_ value: JSON, _ decision: PlanDecision?) -> Bool {
-        guard let decision, decision.isSet, !value.isNull else { return false }
-        return !(value.sameValue(as: .string(decision.value)) || value.display == decision.value)
-    }
-
-    /// The choice a value is one of (a card by any of its backends), or nil.
-    public static func choiceOf(_ spec: ParamSpec, _ value: String) -> ParamSpec.Choice? {
-        spec.choices.first { $0.value == value || $0.values.contains(value) }
-    }
-
-    /// The values a `multiple` row's value holds, each one of its choices': its names split at ',',
-    /// every choice for `all`, none for its empty value or anything that names no choice ("auto").
-    /// Same rule as the web UI.
-    public static func multiSelected(_ spec: ParamSpec, _ value: JSON) -> [String] {
+    /// The values a `multiple` row's value holds: its names split at ',', every card once for `all`, none
+    /// for its empty value or anything that names no choice ("auto"). Same rule as the web UI.
+    public static func tickedIn(_ spec: ParamSpec, _ value: JSON) -> [String] {
         if value.isNull { return [] }
-        let text = value.display
-        if text == "all" { return spec.choices.map(\.value) }
-        return text.split(separator: ",").map(String.init).filter { choiceOf(spec, $0) != nil }
-    }
-
-    /// What a `multiple` row stores for the ticked values: one per choice, in the row's order, joined
-    /// by ',', or its empty value with none.
-    public static func multiValue(_ spec: ParamSpec, _ ticked: [String]) -> String {
-        let chosen = spec.choices.compactMap { c in c.values.first { ticked.contains($0) } }
-        return chosen.isEmpty ? spec.emptyValue : chosen.joined(separator: ",")
-    }
-
-    /// The ticked values with one choice moved to another of its values (a card to another backend).
-    public static func withBackend(_ ticked: [String], _ choice: ParamSpec.Choice, _ to: String) -> [String] {
-        ticked.filter { !choice.values.contains($0) && $0 != choice.value } + [to]
-    }
-
-    /// What a row's "Automatic" currently comes to: who the plan says computes it, else the row's own
-    /// choice labels for the value in force or the plan's, else the plan's words; empty when nothing
-    /// says. Same rule as the web UI.
-    public static func automaticNow(_ spec: ParamSpec, _ value: JSON, _ decision: PlanDecision?) -> String {
-        if let now = decision?.nowText, !now.isEmpty { return now }
-        func label(_ v: String?) -> String? {
-            guard let v, !v.isEmpty else { return nil }
-            if spec.multiple {
-                if v == spec.emptyValue { return spec.emptyLabel.isEmpty ? nil : spec.emptyLabel }
-                let names = multiSelected(spec, .string(v))
-                if names.isEmpty { return nil }
-                return names.map { n in choiceOf(spec, n)?.label ?? n }.joined(separator: ", ")
-            }
-            return choiceOf(spec, v)?.label
+        if value.display == "all" {
+            var seen = Set<String>()
+            return spec.choices.filter { $0.card.isEmpty || seen.insert($0.card).inserted }.map(\.value)
         }
-        return label(value.isNull ? nil : value.display) ?? label(decision?.value) ?? decision?.valueText ?? ""
+        let names = value.display.split(separator: ",").map(String.init)
+        return spec.choices.map(\.value).filter(names.contains)
     }
 
-    public static func isDefault(_ spec: ParamSpec, _ value: JSON) -> Bool {
-        value.isNull || spec.defaultValue.sameValue(as: value)
+    /// What a `multiple` row stores once `choice` is ticked or cleared: the values in the row's order,
+    /// one per card, or its empty value with none.
+    public static func withTick(_ spec: ParamSpec, _ ticked: [String], _ choice: ParamSpec.Choice, _ on: Bool) -> String {
+        let kept = spec.choices.filter { c in
+            if c.value == choice.value { return on }
+            return ticked.contains(c.value) && !(on && !c.card.isEmpty && c.card == choice.card)
+        }
+        return kept.isEmpty ? spec.emptyValue : kept.map(\.value).joined(separator: ",")
+    }
+
+    /// The words of the choice a value is, of each of them on a `multiple` row, or empty.
+    private static func choiceText(_ spec: ParamSpec, _ value: JSON) -> String {
+        if value.isNull { return "" }
+        guard spec.multiple else { return choiceOf(spec, value)?.label ?? "" }
+        if value.display == spec.emptyValue { return spec.emptyLabel }
+        let ticked = tickedIn(spec, value)
+        return spec.choices.filter { ticked.contains($0.value) }.map(\.label).joined(separator: " + ")
+    }
+
+    /// A value as a person reads it: its choice's words, its name ("off"), a file by its name, else
+    /// itself with its unit.
+    public static func valueText(_ spec: ParamSpec, _ value: JSON) -> String {
+        if value.isNull { return "" }
+        let named = choiceText(spec, value)
+        if !named.isEmpty { return named }
+        if let words = spec.specialLabel(value) { return words }
+        if spec.file { return fileName(value.display) }
+        guard let unit = spec.unit, value.double != nil else { return value.display }
+        return "\(value.display) \(unit)"
+    }
+
+    /// What a row's "Automatic" currently comes to: who the plan says computes it, else the words for
+    /// the value in force, else the plan's; empty when nothing says ("auto" says nothing). Same rule
+    /// as the web UI.
+    public static func automaticNow(_ spec: ParamSpec, _ value: JSON, _ decision: PlanDecision?) -> String {
+        let planned = decision.flatMap { $0.isSet ? $0.valueText : nil } ?? ""
+        let said = [decision?.nowText ?? "", choiceText(spec, value), planned, valueText(spec, value)]
+        let text = said.first { !$0.isEmpty } ?? ""
+        return text == "auto" ? "" : text
+    }
+
+    /// Why a typed text is not a value of this row, in a sentence for under its field; nil when it is
+    /// one. The bounds are the table's.
+    public static func problem(_ spec: ParamSpec, _ text: String) -> String? {
+        guard let v = spec.value(fromText: text) else {
+            return spec.acceptsAuto ? Words.t("settings.notNumber.auto") : Words.t("settings.notNumber")
+        }
+        guard let n = v.double, spec.kind == .int || spec.kind == .float else { return nil }
+        if let min = spec.min, n < min { return Words.t("settings.atLeast", ["min": JSON.double(min).display]) }
+        if let max = spec.max, n > max { return Words.t("settings.atMost", ["max": JSON.double(max).display]) }
+        return nil
     }
 }
 

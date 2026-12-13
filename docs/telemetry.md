@@ -463,6 +463,18 @@ Read it next to `wall_ms`: the two together are what a caller actually waits thr
 `loop_overhead_s/tok` is the same figure averaged, and includes the tail after the last token that
 no row can carry.
 
+### Server records
+
+`bmoe-server` writes a smaller CSV of its own, one per model loaded, while a person has recording on
+([server-api.md](server-api.md#metrics-records-and-the-engine-log)): the per-token metrics every UI
+lists, charts, compares and exports. It is written from the server's `token` and `done` events, so
+its columns are those events' fields (`step` … `mtp_batch`, then `cpu_temp_c` and `turn`), not the
+whole sink above. Its preamble is two lines: `# bmoe_metrics v=server engine=<ver> model=<file>
+arch=… n_ctx=… n_expert_used=… streaming=0|1 compute_threads=… busy_threads=…`, then every
+configuration value as `key=value` (the parameter key, `_` for `-`). Each answer ends with a
+`# summary turn=… tokens=… tok/s=…` line. The phone apps wrote the same shape themselves (with
+`v=app`) before the server did; their readers take both.
+
 ## Route trace
 
 `--route-trace PATH` writes the per-step, per-layer MoE routing trace. Everything above answers
@@ -618,7 +630,18 @@ decision weighs a prompt, its prompt rate: `device_cache_tps`, `no_device_cache_
 `spec_tps`, `no_spec_tps`, `drafter_tps` and their `*_prompt_tps`. The device tier's and the draft's
 prompt rates keep the prompt length they were measured at beside them (`*_prompt_at`, the
 token-weighted mean of that load's prompts), written with the rate. Until 0.51.1 the device tier's and the width's decode rates
-were written as `0.000` when unmeasured, which reads the same. `prefill=` is what came of
+were written as `0.000` when unmeasured, which reads the same. The decode's own flash is written with
+its cost, once measured: `decode_read_mibs` and `decode_io_lanes` (the lanes' rate over the timed
+steps, and their count) and `decode_fault_s` (the seconds a step spent per major fault, fitted on the
+CSV's own `majflt`), with these lines:
+
+```
+bmoe: decode cost: flash read at <f> MiB/s on <n> lane(s), <f> MiB over the same steps
+bmoe: decode cost: <f> us per major fault, fitted over <n> steps
+bmoe: decode cost: a fault's cost unmeasured, this platform counts no major faults
+```
+
+`prefill=` is what came of
 each prefill device a load armed for this model, one word per device ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)). The two rates are the device
 tier's sides, each timed by a load that serves it (`--trial-device-cache`), with these lines:
 
@@ -688,7 +711,9 @@ Requests (stdin):
 {"cmd":"close"}           # end the session (EOF on stdin does the same)
 ```
 
-`prompt` is JSON-escaped (newlines as `\n`); `n_predict`/`think`/`clear_kv`/`reasoning_effort`/
+Each line is one JSON object, read as JSON: `prompt` is JSON-escaped (newlines as `\n`), and a
+`\uXXXX` escape, a surrogate pair included, is the character it names; a line that is not a JSON
+object is skipped. `n_predict`/`think`/`clear_kv`/`reasoning_effort`/
 `reasoning_budget` are optional and default to the process's flags / `true`. `reasoning_effort` is
 passed to the chat template as `reasoning_effort` and, unless the line also carries `think`, decides
 it (`none`/`off` off, any other level on); `reasoning_budget` is `--reasoning-budget` for this turn. `clear_kv:true` starts a **new chat** (drops the KV and

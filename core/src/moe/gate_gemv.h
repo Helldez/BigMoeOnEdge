@@ -4,7 +4,7 @@
 // per call - and where that trade turns over is a property of the machine, not of its instruction
 // set: measured, the float path won on an x86 host with bandwidth to spare and lost on a phone whose
 // decode already saturates the bus. So the kernels live here, where the router hook runs them and
-// measure_gate_gemv() times them, and the choice is read off that timing (MoeStreamConfig::
+// measure() times them, and the choice is read off that timing (MoeStreamConfig::
 // gate_mirror) rather than off the compiler's target.
 //
 // Both kernels are portable C shaped for the vectorizer (independent partial sums, integer

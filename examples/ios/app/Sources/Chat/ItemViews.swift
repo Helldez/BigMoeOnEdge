@@ -33,7 +33,7 @@ struct UserMessageView: View {
                     WrapRow {
                         ForEach(Array(item.images.enumerated()), id: \.offset) { _, url in DataURLThumbnail(dataURL: url, side: 96) }
                     }
-                    .accessibilityLabel(item.images.count == 1 ? "1 image" : "\(item.images.count) images")
+                    .accessibilityLabel(Words.tp("message.images", item.images.count))
                 }
                 if !item.text.isEmpty {
                     Text(item.text)
@@ -47,9 +47,9 @@ struct UserMessageView: View {
             }
             .contextMenu {
                 if !item.text.isEmpty {
-                    Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    Button { UIPasteboard.general.string = item.text } label: { Label(Words.t("action.copy"), systemImage: "doc.on.doc") }
                 }
-                Button { edit(item) } label: { Label("Edit and send again", systemImage: "pencil") }
+                Button { edit(item) } label: { Label(Words.t("message.edit"), systemImage: "pencil") }
                     .disabled(chat.running)
             }
         }
@@ -73,14 +73,14 @@ struct AssistantMessageView: View {
             if !item.text.isEmpty {
                 AnswerMarkdown(source: item.text).foregroundStyle(Palette.text)
             } else if item.streaming && item.reasoning.isEmpty {
-                Text("Reading your message…").font(.ui(15)).foregroundStyle(Palette.muted)
+                Text(Words.t("message.reading")).font(.ui(15)).foregroundStyle(Palette.muted)
             }
             if item.streaming {
                 // This turn's rate only: the last answer's average stays until the next token.
                 if chat.running, engine.live.step > 0, !engine.live.finished {
                     Text(TurnFigures.liveLine(rate: engine.live.rate))
                         .font(.figure(13, weight: .medium)).foregroundStyle(Palette.muted)
-                        .accessibilityLabel("Writing at \(TurnFigures.liveLine(rate: engine.live.rate))")
+                        .accessibilityLabel("\(Words.t("status.generating")), \(TurnFigures.liveLine(rate: engine.live.rate))")
                 }
             } else {
                 HStack(spacing: Grid.m) {
@@ -90,12 +90,12 @@ struct AssistantMessageView: View {
                             copied = true
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                         } label: {
-                            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            Label(copied ? Words.t("action.copied") : Words.t("action.copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         }
-                        .accessibilityLabel("Copy")
+                        .accessibilityLabel(Words.t("action.copy"))
                     }
                     if answerAgain {
-                        Button { chat.answerAgain() } label: { Label("Answer again", systemImage: "arrow.clockwise") }
+                        Button { chat.answerAgain() } label: { Label(Words.t("message.regenerate"), systemImage: "arrow.clockwise") }
                             .disabled(chat.running)
                     }
                 }
@@ -135,7 +135,7 @@ struct TurnFiguresView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("How it ran: \(TurnFigures.line(summary))")
+            .accessibilityLabel("\(Words.t("figure.open")): \(TurnFigures.line(summary))")
             .accessibilityAddTraits(open ? .isSelected : [])
             if open {
                 VStack(alignment: .leading, spacing: 12) {
@@ -162,8 +162,8 @@ struct TurnFiguresView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .box(radius: Grid.radius)
                 HStack(spacing: Grid.m) {
-                    Button("See the plan") { nav.open(.plan) }
-                    Button("All figures") { showMetrics = true }
+                    Button(Words.t("figure.toPlan")) { nav.open(.plan) }
+                    Button(Words.t("figure.toMetrics")) { showMetrics = true }
                 }
                 .font(.ui(13, weight: .medium)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
             }
@@ -173,10 +173,10 @@ struct TurnFiguresView: View {
                 MetricsView()
                     .background(Palette.bg.ignoresSafeArea())
                     .tint(Palette.accent)
-                    .navigationTitle("Metrics")
+                    .navigationTitle(Words.t("settings.section.metrics"))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showMetrics = false } }
+                        ToolbarItem(placement: .confirmationAction) { Button(Words.t("action.done")) { showMetrics = false } }
                     }
                     .shellBar()
             }
@@ -191,7 +191,7 @@ struct TurnFiguresView: View {
     }
 }
 
-/// A reasoning model's thinking span: open while it streams, folded once the answer starts.
+/// A thinking model's thinking span: open while it streams, folded once the answer starts.
 struct ThinkingView: View {
     let text: String
     let streaming: Bool
@@ -203,7 +203,7 @@ struct ThinkingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
         } label: {
-            Label(streaming ? "Reasoning…" : "Reasoning", systemImage: "brain").font(.ui(13, weight: .medium)).foregroundStyle(Palette.muted)
+            Label(streaming ? Words.t("message.thinking.live") : Words.t("message.thinking"), systemImage: "brain").font(.ui(13, weight: .medium)).foregroundStyle(Palette.muted)
         }
         .tint(Palette.muted)
     }

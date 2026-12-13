@@ -1,8 +1,10 @@
 <script lang="ts">
-  // Metrics (docs/screens.md, "Metrics"), a section of Settings: what the engine
-  // measured about its own work, live and for the last answer. A calm monitor: four figures with their recent history, where the time of a
-  // token goes, and the last answer's account. The per-token CSV the server writes when launched
-  // with one stays on disk, where the launch option put it.
+  // Metrics (docs/screens.md, "Metrics"), a section of Settings: what the engine measured about its
+  // own work. A calm monitor first (four figures with their recent history, where the time of a
+  // token goes, the last answer's account), then the per-token records the server keeps when asked
+  // to, and the engine's log for a bug report.
+  import EngineLog from '../metrics/EngineLog.svelte';
+  import Records from '../metrics/Records.svelte';
   import MetricsPanel from '../MetricsPanel.svelte';
   import { href } from '../../lib/route';
   import { server } from '../../stores/server.svelte';
@@ -23,6 +25,8 @@
     {/if}
     <MetricsPanel />
   {/if}
+  <Records />
+  <EngineLog />
 </div>
 
 <style>

@@ -206,7 +206,7 @@ private:
         }
         // The server moved past a port in use: said once, so a client set up for the old one is
         // pointed at the new one.
-        const int preferred = prefs().port ? prefs().port : server::kDefaultPort;
+        const int preferred = prefs().port ? prefs().port : server::k_default_port;
         std::string notice;
         if (port != preferred)
             notice = "Port " + std::to_string(preferred) + " is in use, so the server is on port " +
@@ -304,10 +304,11 @@ private:
 
     void bind_all() {
         bind("info", [this](const json &) { return info(); });
-        bind("pickFolder", [this](const json &) {
-            const std::string p = os::pick_folder(w_);
-            return p.empty() ? json() : json(p);
-        });
+        for (const auto & [name, what] : {std::pair{"pickFolder", os::Pick::Folder}, {"pickFile", os::Pick::ModelFile}})
+            bind(name, [this, what = what](const json &) {
+                const std::string p = os::pick_path(w_, what);
+                return p.empty() ? json() : json(p);
+            });
         bind("notify", [this](const json & a) {
             notify_now(arg_string(a, 0), a.size() > 1 && a[1].is_string() ? a[1].get<std::string>() : "");
             return json();

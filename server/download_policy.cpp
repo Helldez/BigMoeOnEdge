@@ -28,10 +28,10 @@ bool is_transient_curl_exit(int rc) {
 }
 
 std::chrono::seconds download_retry_delay(int failed) {
-    std::chrono::seconds d = kDownloadRetryFirstDelay;
-    for (int i = 1; i < failed && d < kDownloadRetryMaxDelay; ++i)
+    std::chrono::seconds d = k_download_retry_first_delay;
+    for (int i = 1; i < failed && d < k_download_retry_max_delay; ++i)
         d *= 2;
-    return d < kDownloadRetryMaxDelay ? d : kDownloadRetryMaxDelay;
+    return d < k_download_retry_max_delay ? d : k_download_retry_max_delay;
 }
 
 uint64_t bytes_still_needed(uint64_t expected, uint64_t on_disk) {

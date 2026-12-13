@@ -71,7 +71,7 @@
     gap: var(--s3);
   }
   .name {
-    font-size: 0.8rem;
+    font-size: var(--fs-sm);
     color: var(--muted);
   }
   .track {
@@ -123,7 +123,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--s2) var(--s4);
-    font-size: 0.82rem;
+    font-size: var(--fs-sm);
   }
   .legend li {
     display: inline-flex;

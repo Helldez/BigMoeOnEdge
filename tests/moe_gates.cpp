@@ -247,9 +247,14 @@ static std::string loopback_rpc_device() {
         ggml_backend_dev_t devs[1] = {cpu};
         start(endpoint.c_str(), nullptr, 2, 1, devs);
     }).detach();
-    for (int i = 0; i < 200 && !port_accepts(port); ++i)
+    // One probe that connects, then time for the server to take it: it queues a single connection, and
+    // on macOS one more on top of a probe still queued is reset, which killed the gates with SIGPIPE.
+    bool up = false;
+    for (int i = 0; i < 200 && !up; ++i) {
+        up = port_accepts(port);
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    if (!port_accepts(port)) return "";
+    }
+    if (!up) return "";
     ggml_backend_reg_t srv = add(endpoint.c_str());
     if (!srv || ggml_backend_reg_dev_count(srv) == 0) return "";
     ggml_backend_register(srv);
@@ -2305,6 +2310,31 @@ int main(int argc, char ** argv) {
                             fails += check("G25w device cache warmed at load == resident experts", s_placed, s_warm);
                             if (!warmed) {
                                 std::printf("[FAIL] G25w the warm filled no slot\n");
+                                ++fails;
+                            }
+                        }
+                    }
+                    // s) staged: the loopback device's buffers are not the host's to write in place, so with fill
+                    // lanes each miss is read from the file into host staging and uploaded from there (#877),
+                    // warmed at load the same way. The slot must hold the bytes the mapping's upload gave it.
+                    {
+                        RunConfig staged = cached_s;
+                        staged.moe.device_cache_fill_lanes = 2;
+                        RunConfig staged_warm = staged;
+                        staged_warm.moe.device_cache_warm = true;
+                        staged_warm.moe.device_cache_warm_experts = every_expert(model);
+                        std::string s_staged, s_staged_warm;
+                        bool warmed = false;
+                        if (!gen(staged, s_staged, err) || !gen_warm(staged_warm, s_staged_warm, warmed, err)) {
+                            std::printf("[FAIL] G25s a staged device cache run failed: %s\n", err.c_str());
+                            ++fails;
+                        } else {
+                            fails += check("G25s device cache filled through staging == resident experts", s_placed,
+                                           s_staged);
+                            fails += check("G25s device cache warmed through staging == resident experts", s_placed,
+                                           s_staged_warm);
+                            if (!warmed) {
+                                std::printf("[FAIL] G25s the staged warm filled no slot\n");
                                 ++fails;
                             }
                         }

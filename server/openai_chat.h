@@ -81,4 +81,48 @@ json logprob_entry(const TokenMetrics & m, int top);
 // The chunk stream_options.include_usage asks for: no choices, only the counts.
 json usage_chunk_json(const ChatResponseMeta & meta, const RunSummary & s);
 
+// One turn's chunk stream, frame by frame, as AnthropicStream is for the Messages API: start()
+// opens it (nothing: the first chunk is the first token's), on_token() follows the per-token answer
+// and the calls being written, on_progress() reports the prompt going in when the request asked
+// (return_progress), finish() closes it with what the final answer adds, the finish reason, the
+// summary and the usage; error() ends it on a failed turn instead. Every call returns the frames to
+// write, and both ends finish with [DONE].
+//
+// Unlike the agent protocols, a chat client can take back what it was sent: when the chat parser
+// reclassifies text already streamed (a closing reasoning tag), the full state goes out again marked
+// `bmoe.reset`, so the client replaces instead of appending (delta_or_reset). Calls travel as the
+// model writes them, argument by argument (ToolCallStream).
+class OpenAiChatStream {
+public:
+    OpenAiChatStream(ChatResponseMeta meta, const OpenAiChatRequest & req);
+    std::string start() const { return ""; }
+    std::string on_token(const TokenMetrics & m);
+    // llama-server's progress chunk: an empty assistant delta carrying where the prompt is.
+    std::string on_progress(const PrefillProgress & p) const;
+    // `r`'s tool calls must carry their ids (ensure_tool_call_ids); the streamed ones are given the
+    // ids their stream announced.
+    std::string finish(RunResult & r, const std::string & finish);
+    static std::string error(int status, const std::string & message, const std::string & code);
+    // What a turn waiting its place in line writes (k_sse_waiting).
+    static std::string waiting() { return k_sse_waiting; }
+
+private:
+    std::string chunk(const json & delta, const json & finish, const json & extra) const;
+    // A stream that writes structured output holds a code point split across byte-fallback tokens
+    // back until it is whole: serialized with replacement, it would corrupt the final object.
+    std::string streamed(const std::string & text) const;
+    // Fills `delta` (and `extra`, on a reset) with what takes a client from what it was sent to
+    // `text` and `reasoning`, and records them as sent. False when nothing moved.
+    bool delta_or_reset(const std::string & text, const std::string & reasoning, json & delta, json & extra);
+
+    ChatResponseMeta meta_;
+    bool hold_partial_utf8_ = false; // structured output (json_schema)
+    int top_logprobs_ = 0;
+    bool include_usage_ = false;
+    bool return_progress_ = false;
+    bool first_ = true;
+    std::string sent_text_, sent_reasoning_;
+    ToolCallStream calls_;
+};
+
 } // namespace bmoe::server

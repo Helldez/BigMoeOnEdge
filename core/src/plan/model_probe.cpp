@@ -89,6 +89,8 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     std::map<int, uint64_t> per_layer_one_expert;
     std::map<int, uint64_t> per_layer_expert_bytes;
     std::map<int, uint64_t> per_file_expert_bytes; // by index into the file's shard list
+    std::map<int, std::vector<std::pair<uint64_t, uint64_t>>> per_file_expert_spans; // offset, size of each
+
     std::map<int, uint32_t> projections_per_layer;
     std::map<int, uint64_t> per_layer_dense_bytes;       // a block's non-expert tensors
     std::map<int, uint64_t> expert_bytes_by_type;        // by ggml type id
@@ -177,7 +179,12 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
 
         if (is_expert) {
             const auto f = meta.offsets.file_by_name.find(name);
-            if (f != meta.offsets.file_by_name.end()) per_file_expert_bytes[f->second] += size;
+            if (f != meta.offsets.file_by_name.end()) {
+                per_file_expert_bytes[f->second] += size;
+                const auto o = meta.offsets.off_by_name.find(name);
+                if (o != meta.offsets.off_by_name.end() && size > 0)
+                    per_file_expert_spans[f->second].emplace_back(o->second, size);
+            }
             const uint64_t one = size / m.n_expert;
             per_layer_expert_bytes[elayer] += size;
             expert_params += elems;
@@ -212,6 +219,12 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
         most_expert_bytes = kv.second;
         m.expert_file = meta.offsets.shard_paths[(size_t) kv.first];
     }
+    // The expert tensors' spans in that file, for the storage probe's copied-miss timing.
+    for (const auto & kv : per_file_expert_spans)
+        if (kv.first >= 0 && (size_t) kv.first < meta.offsets.shard_paths.size() &&
+            meta.offsets.shard_paths[(size_t) kv.first] == m.expert_file)
+            m.expert_file_spans = kv.second;
+    std::sort(m.expert_file_spans.begin(), m.expert_file_spans.end());
 
     for (const auto & kv : per_layer_expert_bytes) {
         m.expert_bytes += kv.second;

@@ -55,7 +55,7 @@ serial path, and only a single ~25-line hook (with an explicit sunset) for the o
   blocks), so on it they have nothing to target: they stay byte-identical and harmless, and do
   nothing. Where the router adds a per-expert selection bias after its gating function (the
   `exp_probs_b` of DeepSeek V3 and its kin: `lfm2moe`, `deepseek4`, `bailingmoe3`, `nemotron_h_moe`,
-  `hy_v4_flash`), or one on the logits before it (`gpt-oss`'s router bias, `kolibri1`'s selection
+  `hy_v4_flash`), or one on the logits before it (`gpt-oss`'s router bias, `bienenelfe1`'s (formerly `kolibri1`) selection
   bias), the predictors rank as the router does: they read each bias and the gating function off the
   graph's own nodes that add them. An architecture that masks whole groups of experts before
   the top-k is still ranked without the mask, so there the numbers approximate the routing rather

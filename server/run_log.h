@@ -46,13 +46,13 @@ public:
     // where there are any, else every run. 0 when nothing was measured. A turn too short to time
     // well is not counted, and the factor is bounded: one odd turn does not reprice every model.
     double calibration(const std::string & regime) const {
-        constexpr int kMinTokens = 32;
-        constexpr double kLow = 0.25, kHigh = 4.0;
+        constexpr int k_min_tokens = 32;
+        constexpr double k_low = 0.25, k_high = 4.0;
         std::lock_guard<std::mutex> lk(m_);
         std::vector<double> same, all;
         for (const json & r : runs_) {
             const double p = r.value("priced_tok_s", 0.0), m = r.value("measured_tok_s", 0.0);
-            if (p <= 0 || m <= 0 || r.value("tokens", 0) < kMinTokens) continue;
+            if (p <= 0 || m <= 0 || r.value("tokens", 0) < k_min_tokens) continue;
             all.push_back(m / p);
             if (!regime.empty() && r.value("regime", "") == regime) same.push_back(m / p);
         }
@@ -61,7 +61,7 @@ public:
         std::sort(v.begin(), v.end());
         const size_t n = v.size();
         const double mid = n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
-        return std::clamp(mid, kLow, kHigh);
+        return std::clamp(mid, k_low, k_high);
     }
 
     // Every run, newest first, without the path (a client on the network reads names only).

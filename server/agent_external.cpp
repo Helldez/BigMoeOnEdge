@@ -5,6 +5,7 @@
 // approval cards (the conversation's mode answering for them where it can), and serves its file
 // reads and writes inside the workspace only.
 #include "agent.h"
+#include "image_part.h"
 #include "agent_run.h"
 #include "agent_tools.h"
 
@@ -115,7 +116,9 @@ json Agent::capabilities(bool with_mcp) const {
     return {{"tools", d_.tools},
             {"commands", commands},
             {"agents", agents},
-            {"mcp", d_.mcp && d_.tools && with_mcp ? d_.mcp->describe() : json::array()}};
+            {"mcp", d_.mcp && d_.tools && with_mcp ? d_.mcp->describe() : json::array()},
+            // What a message may carry, so a UI refuses before sending rather than after (image_part.h).
+            {"image_limits", {{"max_images", k_max_images_per_message}, {"max_bytes", k_max_image_bytes}}}};
 }
 
 void Agent::close_external(const std::string & conv_id) {

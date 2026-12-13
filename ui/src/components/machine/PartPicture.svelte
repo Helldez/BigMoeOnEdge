@@ -2,18 +2,22 @@
   // A part of the machine as the server pictures it (catalog/devices.json): a photograph as it is,
   // or a drawing, which is an outline drawn as a mask so it takes the ink of the page, never its own.
   // It fills the box its parent gives it; a photo that fails to load leaves the box empty.
+  // `decorative` hides it from a screen reader, where the parent already names the part.
   import type { DevicePicture } from '../../lib/types';
   import { fileUrl } from '../../lib/route';
 
-  let { picture, alt }: { picture: DevicePicture; alt: string } = $props();
+  let { picture, alt, decorative = false }: { picture: DevicePicture; alt: string; decorative?: boolean } = $props();
   let broken = $state(false);
+  let label = $derived(decorative ? '' : (picture.alt ?? alt));
 </script>
 
 {#if !broken}
   {#if picture.credit}
-    <img src={picture.src} alt={picture.alt ?? alt} loading="lazy" onerror={() => (broken = true)} />
+    <img src={picture.src} alt={label} loading="lazy" onerror={() => (broken = true)} />
+  {:else if !decorative}
+    <span class="drawn" role="img" aria-label={label} style:--pic="url('{fileUrl(picture.src)}')"></span>
   {:else}
-    <span class="drawn" role="img" aria-label={picture.alt ?? alt} style:--pic="url('{fileUrl(picture.src)}')"></span>
+    <span class="drawn" aria-hidden="true" style:--pic="url('{fileUrl(picture.src)}')"></span>
   {/if}
 {/if}
 

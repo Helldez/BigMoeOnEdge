@@ -18,12 +18,12 @@ namespace bmoe::server {
 // A reader's pace, in tokens a second: the line between a model that answers as fast as a person reads
 // and one that keeps them waiting. It is a property of the reader, the same on every machine, never of a
 // device or a model; a model priced at it or faster is good here, wherever here is.
-constexpr double kReadingTokS = 8.0;
+constexpr double k_reading_tok_s = 8.0;
 
 // The fewest bits a weight a list offers: below two, a quantization keeps too little of a model for its
 // answers to be worth the speed, so a larger model squeezed there is not offered over a smaller one
 // kept whole. A property of quantization, the same on every machine and for every model.
-constexpr double kMinBitsPerWeight = 2.0;
+constexpr double k_min_bits_per_weight = 2.0;
 
 // The bits a weight of the weights that make a model's size: a MoE's routed experts (the bytes of their
 // tensors over their parameters), else the whole file over every parameter. A quantization that
@@ -31,7 +31,7 @@ constexpr double kMinBitsPerWeight = 2.0;
 double weight_bits(const ModelProfile & m);
 
 // Whether a list offers this model here at all, and why not, in a sentence. Two rules: no fewer bits a
-// weight than kMinBitsPerWeight (`bits` 0 when unknown passes), where `floor` says the same model is
+// weight than k_min_bits_per_weight (`bits` 0 when unknown passes), where `floor` says the same model is
 // offered at that or more (a model that exists only at fewer bits was made that way, not squeezed); and
 // a dense model (`dense`, no routed experts to stream) only where its whole file fits in what this
 // process may hold (`budget`, 0 when unknown passes): past that, every token reads it whole from storage.

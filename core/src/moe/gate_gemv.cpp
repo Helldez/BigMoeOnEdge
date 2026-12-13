@@ -9,6 +9,16 @@
 
 namespace bmoe::gate_gemv {
 
+// The four-accumulator shape is not a micro-optimisation, it is what makes this loop vectorize at
+// all: floating-point addition is not associative, so a compiler may not re-order a single-
+// accumulator reduction, and the obvious `acc += p[d] * h[d]` compiles to one scalar multiply-add
+// per cycle however high the optimisation level. Splitting the reduction into independent partial
+// sums gives the vectorizer permission it cannot take on its own. Measured on the host: 0.77 ->
+// 0.20 ms per gate pass on a 256-expert model — and this is the route-ahead's per-layer tax, so on a
+// 4-thread phone (where it competes with the decode for cores AND for DRAM bandwidth) it was the
+// difference between a win and a rout. The partial sums change the summation order, so the last
+// bits of a score may differ from the graph's own gate; the ranking is unaffected in every case
+// that is not already a numerical tie, and the route-ahead watchdog is what would catch it if it were.
 void scores_f32(const float * w, size_t row_bytes, int64_t nd, int64_t ne, const float * h, float * out) {
     const int64_t nd4 = nd & ~(int64_t) 3;
     for (int64_t e = 0; e < ne; ++e) {
@@ -29,7 +39,10 @@ void scores_f32(const float * w, size_t row_bytes, int64_t nd, int64_t ne, const
 namespace {
 
 // One half to float. On AArch64 the native half type widens in one instruction; elsewhere ggml's
-// conversion, which is exact too, so the choice changes the speed and never the value.
+// conversion, which is exact too, so the choice changes the speed and never the value. The F16 path
+// matters more than it looks: ggml_fp16_to_fp32 is an exported function, not an inlinable
+// conversion, so a loop over it pays a function call per weight element — 21M calls per token on a
+// 40-layer, 256-expert model, measured at ~35-45 ms per GEMV pass.
 #if defined(__aarch64__)
 inline float half_at(const void * row, int64_t d) {
     return (float) ((const __fp16 *) row)[d];

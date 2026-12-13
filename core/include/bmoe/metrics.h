@@ -156,6 +156,9 @@ struct RunSummary {
     int n_past = 0;
     double load_seconds = 0.0;
     double prefill_seconds = 0.0;
+    // Of prefill_seconds, what the draft context's walk of the prompt took (moving the weights home for it
+    // included): the prompt without a draft costs the rest. 0 without a draft.
+    double prefill_draft_seconds = 0.0;
 
     // Prefill-phase attribution (#173): the same wall-additive quantities the decode phase
     // reports, as deltas of the streamer's cumulative counters across THIS turn's prefill
