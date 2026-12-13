@@ -32,7 +32,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         at_least(d, 0, "MiB");
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_mb; });
-        d.details = "Experimental. Needs the layers on that device and their experts kept on the host.";
+        d.details = "Needs the layers on that device and their experts kept on the host. With several cards "
+                    "this is the total, shared among them by the layers each holds.";
         guide(d, "Fewer uploads and faster answers, until the card is full.",
               "Leaves the card's memory for other uses.",
               {"0", "1024", "2048", "4096", "8192", "12288", "16384", "24576"});

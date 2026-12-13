@@ -196,6 +196,7 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
     for (const Decision & d : plan.decisions)
         o.decisions.push_back(decision_json(d));
     name_lanes(o.decisions, hw, plan);
+    name_cache_cards(o.decisions, hw, plan);
 
     o.ok = true;
     o.held_bytes = plan.allocation.ledger.held;
@@ -208,6 +209,7 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
                   {"decline_reason", plan.decline_reason},
                   {"decisions", o.decisions},
                   {"values", values},
+                  {"settled", settled_keys(values, o.decisions, b.req.pinned)},
                   {"args", args},
                   {"not_applicable", not_applicable},
                   {"explain", plan.explain()}};

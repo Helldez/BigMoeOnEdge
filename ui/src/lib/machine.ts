@@ -117,7 +117,7 @@ function decidedKeys(decisions: readonly PlanDecision[]): Set<string> {
 /**
  * One step of the Machine screen's walk through the settings: a group of the table about how this
  * machine runs the model (`group_place: machine`), with the part of the machine it is about. Its rows
- * are in the table's order: the ones a form offers and the ones the plan decided in `rows`, the rest
+ * are in the table's order: the ones a form offers and the ones the plan settled in `rows`, the rest
  * in `more`. Who set a row never moves it.
  */
 export interface MachineGroup {
@@ -132,13 +132,14 @@ export interface MachineGroup {
 }
 
 export function machineGroups(
-  decisions: readonly PlanDecision[],
+  plan: Pick<PlanAvailable, 'decisions' | 'settled'>,
   params: readonly ParamSpec[],
   userKeys: ReadonlySet<string>,
 ): MachineGroup[] {
-  const decided = decidedKeys(decisions);
-  // A row for testing stays with the deeper ones even where the plan arms it.
-  const everyday = (p: ParamSpec) => inForm(p) || (decided.has(p.key) && (p.level === 'basic' || p.level === 'advanced'));
+  // The server says which rows the plan settled, whatever their level; one that does not say it
+  // leaves the decisions alone.
+  const settled = plan.settled ? new Set(plan.settled) : decidedKeys(plan.decisions);
+  const everyday = (p: ParamSpec) => inForm(p) || settled.has(p.key);
   const cards = groupCards(params, (p) => onMachine(p) && settable(p) && p.group_read_only !== true);
   return cards.map((c) => ({
     group: c.group,

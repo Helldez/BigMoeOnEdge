@@ -451,15 +451,8 @@ void arm_device_tier(Planning & s, const ComputeDevice & dev, const TierBudget &
     // A front-end's own default overlap (the server arms it wherever the hook is available) waits for
     // the experts inside the CPU's matmul, which no longer computes them: the session refuses the pair,
     // and a server left with both failed every load. A caller who asked for it never reaches here.
-    MoeStreamConfig & moe = s.p.config.moe;
-    if (moe.overlap || moe.io_two_wave || s.p.config.trial.overlap) {
-        moe.overlap = moe.io_two_wave = false;
-        s.p.config.trial.overlap = false;
-        s.note("overlap", "off", Source::Derived, "Off: the experts are computed on the device, beside its cache.",
-               "overlap hides the CPU's expert compute behind the streamer's reads, and with the device expert "
-               "cache armed the experts are computed on " +
-                   dev.name + ", so there is nothing on the CPU for it to hide");
-    }
+    const MoeStreamConfig & moe = s.p.config.moe;
+    if (moe.overlap || moe.io_two_wave || s.p.config.trial.overlap) overlap_yields_to_device_cache(s.p, dev.name);
     s.note("device-cache-mb", u64s(mib(cache_bytes)), Source::Measured,
            "A " + size_brief(cache_bytes) + " cache of the most used experts on " + dev.name +
                ", in place of whole layers' experts.",

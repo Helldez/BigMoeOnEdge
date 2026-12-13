@@ -332,12 +332,7 @@ void pick_and_arm(Plan & p,
         // Made again with the draft model armed: that plan's placement and its account are the run's.
         if (a.replanned) p = *a.replanned;
         c = armed;
-        if (a.lent > 0)
-            for (Decision & x : p.decisions)
-                if (x.knob == "device-cache-mb" && x.value != "0") {
-                    x.value = u64s((uint64_t) c.moe.device_cache_mb);
-                    x.reason += "; " + mib_text(a.lent) + " of it go to the draft, which opens beside the target";
-                }
+        if (a.lent > 0) note_cache_lent(p, a.lent, "the draft, which opens beside the target");
         return true;
     };
     const auto note = [&](std::string value, Source src, std::string brief, const std::string & reason) {

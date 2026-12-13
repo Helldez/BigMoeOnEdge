@@ -43,6 +43,13 @@ bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> kno
 const char * first_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs);
 // Takes a knob's decisions back, for a rule that says it again with what it now knows.
 void drop_decisions(Plan & p, const char * knob);
+// Says a knob's decision again, in its place on the list: for a rule that changes a value another rule
+// already accounted for. A changed value whose line is left as it was tells a person what does not run.
+void restate(Plan & p, const char * knob, std::string value, Source src, std::string brief, std::string reason);
+// Overlap gives way to a cache of experts on `device`: the setting, its trial and its line, together.
+void overlap_yields_to_device_cache(Plan & p, const std::string & device);
+// What a device expert cache already sized (its new size is in the config) gave up to `to`, added to its line.
+void note_cache_lent(Plan & p, uint64_t lent, const std::string & to);
 // The compute buffer `dev` reserves when the session arms it (null: the whole projected sum); the
 // prefill charge and both shared-device rules read it.
 uint64_t compute_buffer_on(const Placement & pl, const ComputeDevice * dev);
@@ -446,6 +453,9 @@ void note_expert_compute(Planning & s, const DeviceSurvey & v);
 bool leave_out_failed_devices(Planning & s);
 void choose_devices(Planning & s);
 void note_unused_named_devices(Plan & p, const HardwareProfile & hw, const PlanRequest & req);
+// Where the plan put layers on devices: which of them write the answer, and how many layers each holds,
+// said on the two settings that choose it, for whichever rule placed them.
+void note_layers_home(Plan & p, const PlanRequest & req);
 void note_shared_pool(Planning & s);
 
 // rule_ledger.cpp

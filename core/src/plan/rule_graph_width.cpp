@@ -432,15 +432,13 @@ void bound_prefill_width(Planning & s) {
     s.placement = s.placement.at_width(bound);
     p.placement = s.placement;
     p.config.n_ubatch = (int) bound;
-    for (auto it = p.decisions.begin(); it != p.decisions.end();)
-        it = it->knob == "ubatch" ? p.decisions.erase(it) : it + 1;
-    s.note("ubatch", u64s(bound), Source::Policy,
-           u64s(bound) + " tokens per pass: the widest a device's expert matmul is known to run.",
-           "the plan chose " + u64s(was) + " tokens wide, and then armed " + p.config.prefill.device +
-               " for the prefill, which computes every pass; past " + u64s(bound) +
-               " tokens a pass can abort in the backend's expert matmul (#533), so a longer prompt takes more "
-               "passes." +
-               image_past_bound(p.config, bound) + " " + flag_spelling("ubatch") + " sets it by hand");
+    restate(p, "ubatch", u64s(bound), Source::Policy,
+            u64s(bound) + " tokens per pass: the widest a device's expert matmul is known to run.",
+            "the plan chose " + u64s(was) + " tokens wide, and then armed " + p.config.prefill.device +
+                " for the prefill, which computes every pass; past " + u64s(bound) +
+                " tokens a pass can abort in the backend's expert matmul (#533), so a longer prompt takes more "
+                "passes." +
+                image_past_bound(p.config, bound) + " " + flag_spelling("ubatch") + " sets it by hand");
 }
 
 // A device that failed under this model's graph on an earlier load (MeasuredKnobs::device_failed_width)
@@ -464,20 +462,14 @@ void cap_failed_width(Plan & p, const ModelProfile & model, const PlanRequest & 
     // load timed at the cap and filed under either would make its record say what it did not measure.
     p.config.trial.width_side = -1;
     p.config.trial.width_narrow = 0;
-    for (auto it = p.decisions.begin(); it != p.decisions.end();)
-        it = it->knob == "ubatch" ? p.decisions.erase(it) : it + 1;
-    Decision d;
-    d.knob = "ubatch";
-    d.value = std::to_string(cap);
-    d.source = Source::Measured;
-    d.brief = std::to_string(cap) + " tokens per pass: a device failed under " + std::to_string(failed) +
-              "-token passes on an earlier load.";
-    d.reason = "the rules chose " + std::to_string(was) + " tokens wide; a compute backend failed while a device ran " +
-               "this model's graph at " + std::to_string(failed) + " tokens on an earlier load (a device lost, most " +
-               "often a driver ending a submission it found too long), so a pass is half that, and a failure at " +
-               "this width halves it again. A long prompt takes more passes. " + flag_spelling("ubatch") +
-               " sets it by hand";
-    p.decisions.push_back(std::move(d));
+    restate(p, "ubatch", std::to_string(cap), Source::Measured,
+            std::to_string(cap) + " tokens per pass: a device failed under " + std::to_string(failed) +
+                "-token passes on an earlier load.",
+            "the rules chose " + std::to_string(was) + " tokens wide; a compute backend failed while a device ran " +
+                "this model's graph at " + std::to_string(failed) + " tokens on an earlier load (a device lost, most " +
+                "often a driver ending a submission it found too long), so a pass is half that, and a failure at " +
+                "this width halves it again. A long prompt takes more passes. " + flag_spelling("ubatch") +
+                " sets it by hand");
 }
 } // namespace plan_rules
 

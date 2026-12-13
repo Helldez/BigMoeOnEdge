@@ -6156,6 +6156,28 @@ int main() {
             check(on.config.moe.device_cache_lend && on.config.graph_width() > on.config.fallback->graph_width(),
                   "shared cache: the cache is lent to a prompt, its passes widened into that memory",
                   std::to_string(on.config.graph_width()) + " vs " + std::to_string(on.config.fallback->graph_width()));
+            // Every line about a setting says the value that runs, not the one the stream had.
+            for (const Decision & x : on.decisions) {
+                const ParamDesc * row = find_param(x.knob);
+                if (!row || row->type == ParamType::Text) continue; // a list is summed up in words
+                std::string runs = row->get(on.config);
+                if (row->type == ParamType::Bool) runs = runs == "true" ? "on" : "off";
+                if (x.knob == "prefill-device") runs = on.config.prefill.enabled() ? runs : "off";
+                check(x.value == runs, "shared cache: the line for " + x.knob + " says the value in force",
+                      x.value + " said, " + runs + " runs");
+            }
+            for (const char * knob : {"moe-stream", "cache-mb", "ubatch", "overlap", "prefill-device"})
+                check(std::count_if(on.decisions.begin(), on.decisions.end(),
+                                    [&](const Decision & x) { return x.knob == knob; }) == 1,
+                      std::string("shared cache: ") + knob + " is said once");
+            // And every setting the move took says why: none shows a value with no reason behind it.
+            for (const char * knob :
+                 {"devices", "gpu-layers", "device-cache-fill-lanes", "device-cache-read-ahead", "device-cache-lend"}) {
+                const Decision * x = find(on, knob);
+                check(x && !x->brief.empty() && !x->reason.empty(), std::string("shared cache: ") + knob + " says why");
+            }
+            check(!find(on, "force-cache") && !on.config.moe.force_cache && find(on, "experts")->value == acc.name,
+                  "shared cache: what only acted on the stream's cache is gone, and the experts are the device's");
             check(on.config.moe.device_cache_fill_lanes > 0 &&
                       on.config.moe.device_cache_read_ahead == (int) model.n_expert_used,
                   "shared cache: fill lanes from the storage probe, read-ahead the router's top-k");

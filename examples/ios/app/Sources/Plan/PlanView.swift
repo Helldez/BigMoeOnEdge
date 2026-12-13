@@ -880,7 +880,7 @@ private struct MachineWalkView: View {
     static let stepAnchor = "machine-step"
 
     private var steps: [MachineWalk.Step] {
-        MachineWalk.steps(plan.decisions, params: engine.params, userKeys: engine.config?.userKeys ?? [])
+        MachineWalk.steps(plan.decisions, settled: plan.settled, params: engine.params, userKeys: engine.config?.userKeys ?? [])
     }
 
     var body: some View {

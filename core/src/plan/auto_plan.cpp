@@ -15,6 +15,7 @@
 #include "../metrics/memory_snapshot.h"
 #include "../io/memory_settle.h"
 #include "../io/platform_io.h"
+#include "planning.h"
 
 #include "../engine/llama_log.h"
 
@@ -155,17 +156,13 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
             narrow.n_ubatch = (int) width;
             plan = plan_run(narrow, hw, model, *whole, req);
             const std::string w = std::to_string(width);
-            for (Decision & d : plan.decisions)
-                if (d.knob == "ubatch") {
-                    d.value = w;
-                    d.source = Source::Measured;
-                    d.brief = w + " tokens per pass: at this width the whole model fits on the device.";
-                    d.reason = "a wider graph left the experts on the host behind a device cache; at " + w +
-                               " tokens the capacity fitter places every layer and every expert on the devices, "
-                               "which serves every expert from device memory and computes a prompt without "
-                               "gathering experts into a cache. " +
-                               flag_spelling("ubatch") + " sets it by hand";
-                }
+            plan_rules::restate(plan, "ubatch", w, Source::Measured,
+                                w + " tokens per pass: at this width the whole model fits on the device.",
+                                "a wider graph left the experts on the host behind a device cache; at " + w +
+                                    " tokens the capacity fitter places every layer and every expert on the devices, "
+                                    "which serves every expert from device memory and computes a prompt without "
+                                    "gathering experts into a cache. " +
+                                    flag_spelling("ubatch") + " sets it by hand");
         }
     }
     // A draft the rules armed (choose_spec) opens beside a target the fitter placed without it: its
@@ -216,20 +213,6 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
     return plan;
 }
 
-// Restate a decision the give-way pass below made, in the plan it made it in.
-void restate(
-    Plan & q, const char * knob, const std::string & value, const std::string & brief, const std::string & why) {
-    for (Decision & d : q.decisions)
-        if (d.knob == knob) {
-            d.value = value;
-            d.source = Source::Derived;
-            d.brief = brief;
-            d.reason = why;
-            return;
-        }
-    q.decisions.push_back(Decision{knob, value, Source::Derived, why, brief});
-}
-
 // What gives way to the expert cache. The context checkpoints and the context's KV are held for the
 // whole run beside the cache, and where the person set neither, an amount that leaves the cache under
 // one token cycle (an eviction per read, no hits) has bought insurance and history with every decoded
@@ -261,15 +244,16 @@ Plan give_way(
             base.ctx_checkpoints = n;
             Plan q = plan_layout(facts, base, req, model);
             if (!clears(q)) continue;
-            restate(q, "ctx-checkpoints", std::to_string(n),
-                    std::to_string(n) + " context checkpoints, not " + std::to_string(kept) +
-                        ": the cache needed the room.",
-                    "no count was set, and " + std::to_string(kept) +
-                        " checkpoints left the expert cache under one token cycle (" + mib(cycle) +
-                        " MiB), which returns no hits; with " + std::to_string(n) + " the cache is " +
-                        mib(q.cache_budget_bytes) +
-                        " MiB. A follow-up that diverges before the oldest one kept is prefilled from there. " +
-                        flag_spelling("ctx-checkpoints") + " sets it by hand");
+            plan_rules::restate(
+                q, "ctx-checkpoints", std::to_string(n), Source::Derived,
+                std::to_string(n) + " context checkpoints, not " + std::to_string(kept) +
+                    ": the cache needed the room.",
+                "no count was set, and " + std::to_string(kept) +
+                    " checkpoints left the expert cache under one token cycle (" + mib(cycle) +
+                    " MiB), which returns no hits; with " + std::to_string(n) + " the cache is " +
+                    mib(q.cache_budget_bytes) +
+                    " MiB. A follow-up that diverges before the oldest one kept is prefilled from there. " +
+                    flag_spelling("ctx-checkpoints") + " sets it by hand");
             return q;
         }
         base.ctx_checkpoints = 1;
@@ -291,18 +275,20 @@ Plan give_way(
         Plan q = plan_layout(at, shorter, req, model);
         if (!clears(q)) continue;
         const std::string n = std::to_string(n_ctx);
-        restate(q, "ctx-size", n, n + " tokens of context: at " + std::to_string(given) + " no expert cache fit.",
-                "no context was set, and at " + std::to_string(given) +
-                    " tokens its memory left the expert cache under one token cycle (" + mib(cycle) +
-                    " MiB), which returns no hits; at " + n + " tokens the cache is " + mib(q.cache_budget_bytes) +
-                    " MiB. A longer conversation does not fit. " + flag_spelling("ctx-size") +
-                    " sets it by hand, and a context set is never shortened");
+        plan_rules::restate(q, "ctx-size", n, Source::Derived,
+                            n + " tokens of context: at " + std::to_string(given) + " no expert cache fit.",
+                            "no context was set, and at " + std::to_string(given) +
+                                " tokens its memory left the expert cache under one token cycle (" + mib(cycle) +
+                                " MiB), which returns no hits; at " + n + " tokens the cache is " +
+                                mib(q.cache_budget_bytes) + " MiB. A longer conversation does not fit. " +
+                                flag_spelling("ctx-size") + " sets it by hand, and a context set is never shortened");
         if (shorter.ctx_checkpoints != kept)
-            restate(q, "ctx-checkpoints", std::to_string(shorter.ctx_checkpoints),
-                    "1 context checkpoint, not " + std::to_string(kept) + ": the cache needed the room.",
-                    "no count was set, and fewer checkpoints alone did not leave the expert cache a token cycle, so "
-                    "they went down to one before the context was shortened. " +
-                        flag_spelling("ctx-checkpoints") + " sets it by hand");
+            plan_rules::restate(
+                q, "ctx-checkpoints", std::to_string(shorter.ctx_checkpoints), Source::Derived,
+                "1 context checkpoint, not " + std::to_string(kept) + ": the cache needed the room.",
+                "no count was set, and fewer checkpoints alone did not leave the expert cache a token cycle, so "
+                "they went down to one before the context was shortened. " +
+                    flag_spelling("ctx-checkpoints") + " sets it by hand");
         return q;
     }
     return plan;

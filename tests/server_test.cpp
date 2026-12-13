@@ -2569,6 +2569,44 @@ static void plan_view_tests() {
               (*device_named(kept, "Vulkan0"))["badge"] == "Not used",
           "plan view: on the cores, the shared-memory GPU is not used");
 
+    // A device expert cache is one total: on several cards the row says so and the brief gives each
+    // card's share, by its layers; on one card the value already says it all.
+    HardwareProfile trio = desk;
+    for (const char * name : {"CUDA1", "CUDA2"}) {
+        ComputeDevice more = card;
+        more.name = name;
+        trio.devices.push_back(more);
+    }
+    Plan cp;
+    cp.config.moe.device_cache_mb = 20480;
+    cp.config.device_split = {{"CUDA0", 24}, {"CUDA1", 12}, {"CUDA2", 12}};
+    const auto cache_row = [&](const Plan & p) {
+        json ds = json::array({{{"knob", "cache-mb"}, {"brief", "a"}}, {{"knob", "device-cache-mb"}, {"brief", "b."}}});
+        name_cache_cards(ds, trio, p);
+        check(!ds[0].contains("now_text"), "plan view: the RAM cache's row is left alone");
+        return ds[1];
+    };
+    const json shared_cache = cache_row(cp);
+    const std::string shares = shared_cache.value("brief", "");
+    check(shared_cache.value("now_text", "") == "20.0 GiB over 3 devices" &&
+              shares.find("10.0 GiB") != std::string::npos && shares.find("5.0 GiB") != std::string::npos,
+          "plan view: a cache over three cards says its total and each card's share");
+    cp.config.device_split = {{"CUDA0", 48}, {"CUDA1", 0}};
+    check(!cache_row(cp).contains("now_text"), "plan view: one card's cache needs no share");
+    cp.config.device_split = {{"CUDA0", 24}, {"CUDA1", 24}};
+    cp.config.moe.device_cache_mb = 0;
+    check(!cache_row(cp).contains("now_text"), "plan view: no cache, no shares");
+
+    // What a UI shows in the open: all the plan changed, decided on or kept for the person, at any
+    // level but debug, in the table's order; a note is no setting.
+    const json settled =
+        settled_keys(json{{"device-cache-read-ahead", 10}, {"device-cache-mb", 736}, {"tensor-overrides", "x"}},
+                     json::array({{{"knob", "cache-mb"}, {"group", "kept"}}, {{"knob", "regime"}, {"group", "notes"}}}),
+                     {"io-two-wave"});
+    const std::set<std::string> open(settled.begin(), settled.end());
+    check(open == std::set<std::string>{"device-cache-read-ahead", "device-cache-mb", "cache-mb", "io-two-wave"},
+          "plan view: what the plan settled is shown, the debug rows and the notes are not");
+
     // The cores alone: three answers to "no device", kept apart.
     HardwareProfile cpu;
     cpu.devices.push_back(device("CPU", true));

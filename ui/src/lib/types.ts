@@ -347,6 +347,8 @@ export interface PlanAvailable {
   decline_reason: string;
   decisions: PlanDecision[];
   values: Record<string, ParamValue>;
+  /** The settings the plan changed, decided on or kept for the person: shown in the open. */
+  settled?: string[];
   args: string[];
   explain: string;
   /** The model file the plan was measured for. */

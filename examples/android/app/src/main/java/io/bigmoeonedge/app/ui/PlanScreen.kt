@@ -336,8 +336,8 @@ private fun PlanBody(
 
     Text(Words.t("machine.tab.choices"), style = MaterialTheme.typography.titleMedium)
     Hint(Words.t("machine.choices.hint"))
-    val groups = remember(p.decisions, editor) {
-        editor?.let { e -> machineGroups(p.decisions, e.params, e.cfg.userKeys) }.orEmpty()
+    val groups = remember(p.decisions, p.settled, editor) {
+        editor?.let { e -> machineGroups(p.decisions, p.settled, e.params, e.cfg.userKeys) }.orEmpty()
     }
     if (editor != null) MachineWalk(p, groups, editor, target, onLanded)
     // What the walk does not hold: the settings about the answer the plan decided, and its notes.

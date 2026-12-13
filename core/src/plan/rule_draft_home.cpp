@@ -226,11 +226,7 @@ void place_draft_file(Planning & s) {
             return on_host("on " + d.name + " its " + mib_text(lent) + " would come out of the device expert cache: " +
                            price + ", past the " + ms(host_s - pass_of(d)) + " the faster pass saves");
         c.moe.device_cache_mb = (int) mib(cache - lent);
-        for (Decision & x : s.p.decisions)
-            if (x.knob == "device-cache-mb" && x.value != "0") {
-                x.value = u64s((uint64_t) c.moe.device_cache_mb);
-                x.reason += "; " + mib_text(lent) + " of it go to the " + what + ", computed on " + d.name;
-            }
+        note_cache_lent(s.p, lent, "the " + std::string(what) + ", computed on " + d.name);
         return place(d, weights,
                      "its " + mib_text(lent) + " come out of the cache's " + mib_text(cache) + "; " + price + unknown);
     }

@@ -483,9 +483,9 @@ server beside a code a UI colours by.
     `group_help`, and Back and Next naming the step on either side. A link to a machine row
     (`#/plan/<key>`, or `#/settings/<key>` for such a row) opens its step. A step
     lists the group's settings in the table's order, each drawn as Settings draws it (below) with the
-    plan's one-line reason for its value ("Why:"). The rows a form offers and the ones the plan
-    decided are in view; the deeper ones, the experimental and debug rows among them, are in one
-    closed fold at the foot of the step. Setting a value never moves its row. After the walk: "The
+    plan's one-line reason for its value ("Why:"). The rows a form offers and every row the plan
+    settled (`settled`: changed, decided on, or kept for the person, experimental ones too) are in
+    view; the rest, the debug rows among them, are in one closed fold at the foot of the step. Setting a value never moves its row. After the walk: "The
     plan also chose", its settings about the answer (the context), and folded, what the planner
     found: the notes that are no setting, each with its value and brief.
   - **Last runs.** The runs this server made (`GET /api/runs`), newest first, as a table: the model

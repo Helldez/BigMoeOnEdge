@@ -30,6 +30,42 @@ void drop_decisions(Plan & p, const char * knob) {
     ds.erase(std::remove_if(ds.begin(), ds.end(), [&](const Decision & d) { return d.knob == knob; }), ds.end());
 }
 
+void restate(Plan & p, const char * knob, std::string value, Source src, std::string brief, std::string reason) {
+    Decision said;
+    said.knob = knob;
+    said.value = std::move(value);
+    said.source = src;
+    said.brief = std::move(brief);
+    said.reason = std::move(reason);
+    std::vector<Decision> & ds = p.decisions;
+    const auto is_knob = [&](const Decision & d) { return d.knob == knob; };
+    const auto first = std::find_if(ds.begin(), ds.end(), is_knob);
+    if (first == ds.end()) {
+        ds.push_back(std::move(said));
+        return;
+    }
+    *first = std::move(said);
+    ds.erase(std::remove_if(first + 1, ds.end(), is_knob), ds.end());
+}
+
+void overlap_yields_to_device_cache(Plan & p, const std::string & device) {
+    p.config.moe.overlap = p.config.moe.io_two_wave = false;
+    p.config.trial.overlap = false;
+    restate(p, "overlap", "off", Source::Derived, "Off: the experts are computed on the device, beside its cache.",
+            "overlap hides the CPU's expert compute behind the streamer's reads, and with the device expert "
+            "cache armed the experts are computed on " +
+                device + ", so there is nothing on the CPU for it to hide");
+}
+
+void note_cache_lent(Plan & p, uint64_t lent, const std::string & to) {
+    for (Decision & d : p.decisions) {
+        if (d.knob != "device-cache-mb" || d.value == "0") continue;
+        d.value = u64s((uint64_t) p.config.moe.device_cache_mb);
+        d.brief += " " + size_brief(lent) + " of it goes to " + to + ".";
+        d.reason += "; " + mib_text(lent) + " of it goes to " + to;
+    }
+}
+
 bool in_device_list(const RunConfig & c, const std::string & device) {
     return std::find(c.device_list.begin(), c.device_list.end(), device) != c.device_list.end();
 }

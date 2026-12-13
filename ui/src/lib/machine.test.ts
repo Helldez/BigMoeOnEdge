@@ -100,7 +100,7 @@ describe('machineGroups', () => {
       row('lanes', 'devices', { group_order: 2, level: 'experimental' }),
       row('model', 'model', { group_read_only: true }),
     ];
-    const g = machineGroups([dec('devices'), dec('think')], params, new Set(['lanes']));
+    const g = machineGroups({ decisions: [dec('devices'), dec('think')] }, params, new Set(['lanes']));
     expect(g.map((x) => x.group)).toEqual(['devices', 'cache']);
     expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'devices']);
     expect(g[0].more.map((p) => p.key)).toEqual(['lanes']);
@@ -109,6 +109,12 @@ describe('machineGroups', () => {
     expect(groupOfKey(g, 'cache')).toBe(1);
     expect(groupOfKey(g, 'think')).toBe(-1);
     expect(outsideWalk([dec('devices'), dec('think')], params).map((p) => p.key)).toEqual(['think']);
+  });
+  it('shows every row the server says the plan settled, whatever its level', () => {
+    const params = [row('threads', 'devices', { form: true }), row('lanes', 'devices', { level: 'experimental' }), row('deep', 'devices', { level: 'debug' })];
+    const g = machineGroups({ decisions: [], settled: ['lanes'] }, params, new Set());
+    expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'lanes']);
+    expect(g[0].more.map((p) => p.key)).toEqual(['deep']);
   });
 });
 

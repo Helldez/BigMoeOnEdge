@@ -1579,7 +1579,8 @@ unusable instead of ending the server; `--no-isolated-probes` runs them in-proce
  "decisions": [{"knob": "cache-mb", "label": "Expert cache", "group": "set", "value": "703",
                 "source": "derived", "brief": "703 MiB: what the cache earns most with, after the dense weights.",
                 "reason": "..."}],
- "values": {"cache-mb": 703, "threads": 8}, "args": ["--moe-stream", "--cache-mb", "703"],
+ "values": {"cache-mb": 703, "threads": 8}, "settled": ["threads", "cache-mb"],
+ "args": ["--moe-stream", "--cache-mb", "703"],
  "not_applicable": [],
  "summary": {"sentence": "Experts stream from flash, with a 0.7 GiB cache.",
              "lanes": [{"phase": "prompt", "label": "Prompt", "on": ["CPU"]},
@@ -1688,7 +1689,8 @@ so a stage or a role the server adds reaches every UI with no UI change:
   device's layers), so a UI can set what the run keeps in memory against the model's file.
 
 `values` are the parameters the plan changes, read
-through the parameter table; `args` are the arguments that reproduce the plan, one per element
+through the parameter table; `settled` lists the keys a UI shows in the open: those in `values`, those
+a decision sets or keeps, and those the person pinned, debug rows left out; `args` are the arguments that reproduce the plan, one per element
 and unquoted, and empty when the plan declines streaming; `not_applicable` names anything the plan
 decided that the table cannot hold (a tensor-placement pattern, say), so it is shown rather than
 silently dropped.

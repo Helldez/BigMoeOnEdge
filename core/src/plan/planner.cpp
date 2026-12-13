@@ -415,6 +415,7 @@ Plan plan_run(const RunConfig & base,
     one_trial_a_load(p.config);
     settle_prompt_device(p.config);
     plan_rules::note_unused_named_devices(p, hw, req);
+    plan_rules::note_layers_home(p, req);
     return p;
 }
 

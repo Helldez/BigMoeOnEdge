@@ -61,6 +61,16 @@ Semantic Versioning.
   speculative decoding; the experimental and debug rows are folded at the foot of each step. Keep
   this, and the speed and memory priced against the plan, are gone: a row stays where it is when it is
   set, and has one way back, Back to automatic.
+- **The Wizard shows everything automatic chose**, on the web, desktop, Android and iOS. A setting the
+  plan changed was folded at the foot of its step when it was experimental: with the cache moved to a
+  device, "Expert cache" read off and the row with its size was out of sight, and so were what the
+  first answer measures and how the device's cache is filled. `GET /api/plan` now lists what the plan
+  `settled`, and those rows are in the open; the debug ones stay folded. With several cards the device
+  expert cache is one total: its row says over how many devices, and its "?" each card's share.
+- **The plan's reasons follow the value in force.** Where the stream's cache moved to a device that shares
+  the memory, the plan still gave the stream's reasons: 736 MiB for an expert cache that was off, 1024
+  tokens a pass where 2048 ran, overlap waiting to be measured, prompts and experts on the CPU. Each is
+  now said again by the rule that changes it, through one helper every such rule uses.
 - **Settings hold everything in one place** (#880). **Set by you**, first on the page, lists every value
   you set, the Wizard's among them, to change or give back there; each row also stays in its own card.
   **Advanced settings** list every other row, those about how the machine runs the model included.

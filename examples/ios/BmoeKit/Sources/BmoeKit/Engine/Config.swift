@@ -226,6 +226,8 @@ public struct PlanResult: Equatable, Sendable {
     public let decisions: [PlanDecision]
     public let args: [String]
     public let notApplicable: [String]
+    /// The settings the plan changed, decided on or kept for the person; nil where the server does not say.
+    public let settled: [String]?
     public let warning: String
     public let fromLastLoad: Bool
     public let explain: String
@@ -267,6 +269,7 @@ public struct PlanResult: Equatable, Sendable {
         decisions = PlanDecision.list(j["decisions"])
         args = j["args"].strings
         notApplicable = j["not_applicable"].strings
+        settled = j["settled"].array == nil ? nil : j["settled"].strings
         warning = j["warning"].string(or: "")
         fromLastLoad = j["from_last_load"].bool(or: false)
         explain = j["explain"].string(or: "")
