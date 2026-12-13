@@ -57,8 +57,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -383,38 +381,11 @@ private val PlateHeight = 64.dp
 private val MatCorner = RoundedCornerShape(6.dp)
 private val PlateCorner = RoundedCornerShape(3.dp)
 
-/**
- * The cutting mat the machine's parts lie on, as the web UI draws it (ui/src/app.css, `.mat`): a
- * hairline every 16 dp, a firmer one every 80 dp, ruler ticks along the top and the left, all in
- * the line colour, so the mat holds in every palette.
- */
-private fun Modifier.matGrid(line: Color): Modifier = drawBehind {
-    val minor = 16.dp.toPx()
-    val major = 80.dp.toPx()
-    val fine = line.copy(alpha = line.alpha * 0.55f)
-    val hair = 0.5.dp.toPx()
-    val firm = 1.dp.toPx()
-    var x = 0f
-    while (x <= size.width) {
-        val onMajor = (x / major).let { kotlin.math.abs(it - kotlin.math.round(it)) < 0.01f }
-        drawLine(if (onMajor) line else fine, Offset(x, 0f), Offset(x, size.height), if (onMajor) firm else hair)
-        drawLine(line, Offset(x, 0f), Offset(x, (if (onMajor) 10.dp else 5.dp).toPx()), firm)
-        x += minor
-    }
-    var y = 0f
-    while (y <= size.height) {
-        val onMajor = (y / major).let { kotlin.math.abs(it - kotlin.math.round(it)) < 0.01f }
-        drawLine(if (onMajor) line else fine, Offset(0f, y), Offset(size.width, y), if (onMajor) firm else hair)
-        drawLine(line, Offset(0f, y), Offset((if (onMajor) 10.dp else 5.dp).toPx(), y), firm)
-        y += minor
-    }
-}
-
 /** Storage, then memory, then every device the run uses, then the speed, joined by connectors in the colour of the part they leave. */
 @Composable
 private fun MachineMat(p: PlanResult, f: PlanFigures) {
     Column(
-        Modifier.fillMaxWidth().clip(MatCorner).background(tokens.bg).matGrid(tokens.line)
+        Modifier.fillMaxWidth().clip(MatCorner).mat()
             .border(1.dp, tokens.lineStrong, MatCorner).padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 12.dp),
     ) {
         MatPart(
@@ -488,10 +459,10 @@ private fun MachineMat(p: PlanResult, f: PlanFigures) {
     }
 }
 
-/** Words on the mat: on a wash of the ground, so the grid does not run through them. */
+/** Words on the mat, on their wash of the ground. */
 @Composable
 private fun MatText(text: String, colour: Color = MaterialTheme.colorScheme.onSurfaceVariant, size: Int = 12, modifier: Modifier = Modifier) {
-    Text(text, fontSize = size.sp, lineHeight = (size + 4).sp, color = colour, modifier = modifier.background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp))
+    Text(text, fontSize = size.sp, lineHeight = (size + 4).sp, color = colour, modifier = modifier.onMat())
 }
 
 /** A part's picture on its plate: the drawing in the text's ink, or an empty plate for a picture this app does not carry. */

@@ -6,6 +6,21 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **Moe says what the model is at, on every UI**: nine moods in place of four, each its own pair of
+  eyes (ready, measuring, loading, reading, writing, waiting for you, glad, error, asleep). It stands
+  at the end of a conversation for the whole round, where the plain logo showed only before the first
+  word, and is glad for a moment once the answer is done. A mood stays at least a second and Moe
+  blinks between two, so a quick change is seen; with reduced motion only the eyes change. The moods
+  and their times are in `design/logo.json` ([docs/design.md](docs/design.md), "The mascot").
+
+### Changed
+- **The conversation lies on the Wizard's cutting mat, on every UI**: the web and desktop showed only
+  its fine lines, faded, and the phone apps a plain ground. Words with no sheet of their own sit on a
+  wash of the ground, so no line runs through them. The mat's measures, until now written by hand in the CSS,
+  the Kotlin and the Swift, are in `design/mat.json`, from which `scripts/design.py` writes each UI's
+  ([docs/design.md](docs/design.md)).
+
 ## [0.56.0] - 2026-12-13
 
 ### Added

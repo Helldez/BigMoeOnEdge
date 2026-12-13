@@ -318,6 +318,7 @@ object Words {
         "system.show" to "System prompt",
         "system.title" to "System prompt",
         "unit.gbPerSec" to "GB/s",
+        "waiting.done" to "Done.",
         "waiting.reading" to "Reading your message…",
         "waiting.readingLong" to "Still reading: a long message takes a while…",
         "waiting.sending" to "Sending…",

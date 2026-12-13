@@ -147,7 +147,7 @@ describe('runs of tool calls', () => {
       { id: 's', kind: 'assistant', text: '', reasoning: '', streaming: true },
     ];
     const b = blocks(items);
-    expect(b.map((x) => x.kind)).toEqual(['item', 'run', 'item']);
+    expect(b.map((x) => x.kind)).toEqual(['item', 'run']); // an answer not begun yet is Moe's to say
     expect(b[1].kind === 'run' && b[1].items).toHaveLength(2);
   });
 

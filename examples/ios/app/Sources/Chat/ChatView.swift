@@ -16,13 +16,22 @@ struct ChatView: View {
     /// Following the answer (the rule of every UI): pinned to the bottom while the reader is there;
     /// once they scroll up it stays where they are, and Jump to latest pins it again.
     @State private var following = true
+    /// The open conversation's round has just ended (`now`, for a moment) or ended in this view (`past`).
+    private enum Ended { case now, past }
+    @State private var ended: Ended?
+    private struct Round: Equatable {
+        let conversation: String?
+        let running: Bool
+    }
+    private var round: Round { Round(conversation: chat.current?.id, running: chat.running) }
 
     var body: some View {
         VStack(spacing: 0) {
             transcript
             Composer(sent: { following = true })
         }
-        .background(Palette.bg)
+        // The mat stays where it is while the messages scroll over it.
+        .mat(past: .bottom)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button { showConversations = true } label: { Image(systemName: "sidebar.left") }
@@ -63,9 +72,30 @@ struct ChatView: View {
         }
         // Another conversation opens at its end.
         .onChange(of: chat.current?.id) { _ in following = true }
+        // Opening another conversation is not the end of a round.
+        .onChange(of: round) { [was = round] now in
+            ended = was.running && !now.running && was.conversation == now.conversation ? .now : nil
+        }
+        .task(id: ended) {
+            guard ended == .now, (try? await Task.sleep(nanoseconds: UInt64(LogoMark.gladSeconds * 1e9))) != nil else { return }
+            ended = .past
+        }
     }
 
     // MARK: the transcript
+
+    /// An answer not begun yet is not drawn: Moe speaks for it.
+    private var shown: [ConversationItem] {
+        chat.items.filter { !($0.kind == .assistant && $0.streaming && $0.text.isEmpty && $0.reasoning.isEmpty) }
+    }
+
+    private var writing: Bool { chat.items.last.map { $0.streaming && !$0.text.isEmpty } ?? false }
+
+    /// A stop or a failure ends on a notice or an error, not on an answer.
+    private var answered: Bool {
+        guard ended != nil, chat.error == nil, let last = chat.items.last else { return false }
+        return last.kind == .assistant && !last.text.isEmpty
+    }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
@@ -79,17 +109,21 @@ struct ChatView: View {
                     if chat.items.isEmpty && !chat.running && chat.decisions.isEmpty {
                         if chat.loadingConversation { ProgressView().frame(maxWidth: .infinity).padding(.top, Grid.xl) } else { empty }
                     }
-                    ForEach(chat.items) { item in
+                    ForEach(shown) { item in
                         ItemView(item: item, answerAgain: item.id == chat.answerAgainOn, edit: { editing = $0 })
                     }
-                    if chat.running && !(chat.items.last?.streaming ?? false) {
-                        WaitingRow(prefill: chat.prefill)
+                    // Moe stays at the end for the whole round; once it is answered, glad for a
+                    // moment, then gone with its place kept, so the answer being read does not jump.
+                    if chat.running || answered {
+                        WaitingRow(prefill: chat.prefill, writing: writing, done: !chat.running)
+                            .opacity(chat.running || ended == .now ? 1 : 0)
+                            .accessibilityHidden(!chat.running && ended != .now)
                     }
                     ForEach(chat.decisions) { DecisionView(card: $0) }
                     if chat.deciding {
                         HStack(spacing: Grid.s) {
                             ProgressView().controlSize(.small)
-                            Text(Words.t("choose.pending")).font(.ui(14)).foregroundStyle(Palette.muted)
+                            Text(Words.t("choose.pending")).font(.ui(14)).foregroundStyle(Palette.muted).onMat()
                         }
                     }
                     if let e = chat.error { errorBanner(e) }
@@ -136,12 +170,12 @@ struct ChatView: View {
             let said = StatusWords.say(.of(engine: engine))
             SealedLogo(mood: said.mood).padding(.bottom, 4)
             Text(said.text)
-                .font(.ui(15, weight: .medium)).foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted)
+                .font(.ui(15, weight: .medium)).foregroundStyle(said.mood == .alert ? Palette.warn : Palette.muted).onMat()
             Text(Words.t("conversation.welcome"))
-                .font(.display(24)).foregroundStyle(Palette.text)
+                .font(.display(24)).foregroundStyle(Palette.text).onMat()
                 .padding(.top, Grid.s)
                 .accessibilityAddTraits(.isHeader)
-            Text(Words.t("conversation.welcome.plain")).font(.ui(15)).foregroundStyle(Palette.muted)
+            Text(Words.t("conversation.welcome.plain")).font(.ui(15)).foregroundStyle(Palette.muted).onMat()
             if engine.ready && !chat.running && !chat.sending {
                 // The first success is one tap away: a question that shows what the model does,
                 // sent as it is, editable afterwards like any message.
@@ -227,31 +261,27 @@ struct ChoiceRow: View {
     }
 }
 
-/// Where the answer will be, before its first word: the logo breathing, a few words on the stage,
-/// and while the prompt is read a thin bar that fills with the engine's own count ([Prefill]). No
-/// figure: what a person needs on a long read is to see it move (the web UI's `Waiting`).
+/// Moe at the conversation's end while a round goes on: its mood and a few words say the stage
+/// ([RoundStage]), and while the prompt is read a thin bar fills with the engine's own count
+/// ([Prefill]). No figure: what a person needs on a long read is to see it move (the web UI's
+/// `Waiting`).
 private struct WaitingRow: View {
     let prefill: Prefill?
+    let writing: Bool
+    let done: Bool
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var chat: ChatModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var readingSince: Date?
 
     var body: some View {
         let reading = prefill?.reading ?? false
         HStack(spacing: Grid.m) {
-            // Opacity 1 to 0.45 and back, 1.4 s each way: the web's breathing mark.
-            TimelineView(.animation(paused: reduceMotion)) { tl in
-                let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.8) / 2.8
-                Logo(size: 28).opacity(reduceMotion ? 1 : 1 - 0.55 * (0.5 - 0.5 * cos(2 * .pi * phase)))
-            }
-            .frame(width: 28, height: 28)
-            .accessibilityHidden(true)
+            Mascot(mood: stage(reading: reading, now: Date()).mood).frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 6) {
                 TimelineView(.periodic(from: .now, by: 1)) { tl in
-                    Text(words(reading: reading, now: tl.date)).font(.ui(14)).foregroundStyle(Palette.muted)
+                    Text(stage(reading: reading, now: tl.date).text).font(.ui(14)).foregroundStyle(Palette.muted).onMat()
                 }
-                if let p = prefill, p.worthABar {
+                if let p = prefill, p.worthABar, !done {
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Palette.line)
@@ -269,15 +299,8 @@ private struct WaitingRow: View {
         .onChange(of: reading) { now in readingSince = now ? Date() : nil }
     }
 
-    /// One order on every UI: a model still loading, the message on its way, the prompt read, then
-    /// the wait for the first word.
-    private func words(reading: Bool, now: Date) -> String {
-        if engine.loading { return Words.t("buddy.loading") }
-        if chat.sending { return Words.t("waiting.sending") }
-        guard reading else { return Words.t("buddy.thinking") }
-        if let since = readingSince, now.timeIntervalSince(since) > Prefill.longReadSeconds {
-            return Words.t("waiting.readingLong")
-        }
-        return Words.t("waiting.reading")
+    private func stage(reading: Bool, now: Date) -> RoundStage {
+        let long = readingSince.map { now.timeIntervalSince($0) > Prefill.longReadSeconds } ?? false
+        return RoundStage(loading: engine.loading, sending: chat.sending, reading: reading, longRead: long, writing: writing, done: done)
     }
 }

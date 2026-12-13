@@ -240,7 +240,7 @@ struct StatusLine: View {
     }
 
     /// The words of the first row: a measurement or a Stop's outcome before the engine's own state.
-    private func words(_ said: (text: String, mood: StatusWords.Mood)) -> String {
+    private func words(_ said: (text: String, mood: Mood)) -> String {
         if measuringOnly { return StatusWords.measuringPlan }
         if let stoppedWords { return stoppedWords }
         return engineFine ? Words.t("status.generating") : said.text

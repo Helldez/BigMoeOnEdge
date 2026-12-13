@@ -182,7 +182,7 @@ public enum TurnFigures {
     }
 }
 
-/// The few plain words beside the logo (docs/design.md, "The seal"): what the engine is doing,
+/// The few plain words beside the logo (docs/design.md, "The mascot"): what the engine is doing,
 /// taken from its state, never a figure. Said by an empty conversation's welcome, and by the status
 /// line while the engine is not ready; the web UI's welcome chip and Android's are the same rules.
 public enum StatusWords {
@@ -196,9 +196,6 @@ public enum StatusWords {
             self.engine = engine
         }
     }
-
-    /// Working: the logo breathes. Alert: the words take the warning's colour.
-    public enum Mood: Sendable { case idle, busy, alert, sleep }
 
     /// A model ready to answer: the promise that nothing leaves the phone.
     public static var greeting: String { Words.t("buddy.hello") }
@@ -219,10 +216,10 @@ public enum StatusWords {
 
     public static func say(_ i: Input) -> (text: String, mood: Mood) {
         guard i.reachable else { return (Words.t("buddy.unreachable"), .sleep) }
-        guard let state = i.engine else { return (Words.t("buddy.waking"), .busy) }
+        guard let state = i.engine else { return (Words.t("buddy.waking"), .measure) }
         switch state {
-        case .planning: return (Words.t("buddy.measuring"), .busy)
-        case .loading: return (Words.t("buddy.loading"), .busy)
+        case .planning: return (Words.t("buddy.measuring"), .measure)
+        case .loading: return (Words.t("buddy.loading"), .load)
         case .error: return (Words.t("buddy.error"), .alert)
         case .empty: return (Words.t("buddy.noModel"), .sleep)
         case .ready: return (greeting, .idle)

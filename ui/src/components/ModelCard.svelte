@@ -8,12 +8,17 @@
   // Under the name, the machine as an instrument: one meter per role, in the role's colour, the
   // storage's read rate and the compute's share of each token live while the model writes, and
   // the memory the run holds; at rest the two live meters read empty, never a made-up figure.
-  import Moe, { type Mood } from './Moe.svelte';
+  import Moe from './Moe.svelte';
+  import { prefillShare } from '../lib/agent';
+  import { justEnded } from '../lib/ended.svelte';
   import { formatBytes, formatRate } from '../lib/format';
   import { downloadSummary } from '../lib/library';
+  import { LOGO, type LogoMood } from '../lib/logo';
   import { heldBytes } from '../lib/machine';
   import { modelTitle } from '../lib/modelName';
+  import { engineMood } from '../lib/mood';
   import { href } from '../lib/route';
+  import { agent } from '../stores/agent.svelte';
   import { server } from '../stores/server.svelte';
   import { t } from '../lib/text';
 
@@ -21,6 +26,8 @@
 
   let info = $derived(server.info);
   let downloads = $derived(downloadSummary(server.downloads));
+  // A tool of some conversation waits for the person's yes or no.
+  let asking = $derived(agent.conversations.some((c) => c.state === 'waiting'));
   let stateText = $derived(
     !server.connected
       ? t('status.unreachable')
@@ -29,12 +36,21 @@
         : info.state === 'ready'
           ? info.generating
             ? t('status.generating')
-            : t('status.ready')
+            : asking
+              ? t('state.waiting')
+              : t('status.ready')
           : t(`status.${info.state}`),
   );
-  let mood: Mood = $derived(
-    !server.connected || !info || info.state === 'empty' ? 'sleep' : info.state === 'error' ? 'alert' : info.state === 'ready' && !info.generating ? 'idle' : 'busy',
-  );
+  // Ready, Moe says what the model is at: the open conversation's message being read, an answer
+  // being written, an approval waited for, an answer just done.
+  const answered = justEnded(() => !!info?.generating, () => '', LOGO.motion.gladMs);
+  let mood = $derived.by((): LogoMood => {
+    const m = engineMood(server.connected, info?.state);
+    if (m !== 'idle') return m;
+    if (info?.generating) return agent.prefill && prefillShare(agent.prefill) < 1 ? 'read' : 'write';
+    if (asking) return 'ask';
+    return answered.now ? 'glad' : 'idle';
+  });
   let title = $derived((info?.model?.name ? modelTitle(info.model.name) : null) ?? (info?.state === 'empty' ? t('status.noModel') : ''));
   // Ready and idle: how the model runs and how fast it last wrote, in place of a bare "Ready".
   let detail = $derived.by(() => {

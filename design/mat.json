@@ -1,0 +1,7 @@
+{
+  "about": "The cutting mat every UI draws under the machine's parts (the Wizard's stage) and under a conversation (docs/design.md, \"Geometry\"). Lengths are px on the web, dp on Android, points on iOS. step is the distance between two lines; every firm.every-th line is a firm one; fine lines are drawn at fine.opacity of the palette's line colour, firm lines and the ruler ticks along the top and the left at full strength. wash is how much of the ground covers the mat behind words laid on it.",
+  "step": 16,
+  "fine": { "width": 0.5, "opacity": 0.55, "tick": 5 },
+  "firm": { "width": 1, "every": 5, "tick": 10 },
+  "wash": 0.8
+}

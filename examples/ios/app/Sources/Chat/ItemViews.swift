@@ -72,8 +72,6 @@ struct AssistantMessageView: View {
             if !item.reasoning.isEmpty { ThinkingView(text: item.reasoning, streaming: item.streaming && item.text.isEmpty) }
             if !item.text.isEmpty {
                 AnswerMarkdown(source: item.text).foregroundStyle(Palette.text)
-            } else if item.streaming && item.reasoning.isEmpty {
-                Text(Words.t("message.reading")).font(.ui(15)).foregroundStyle(Palette.muted)
             }
             if item.streaming {
                 // This turn's rate only: the last answer's average stays until the next token.

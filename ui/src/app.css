@@ -2,9 +2,11 @@
    selection, and colour only where it carries meaning: the machine's three roles (storage,
    memory, compute: series-1..3) and the verdicts (ok, warn, err). One face, Onest. Every colour
    comes from design/palettes.json through scripts/design.py (palettes.css), every face from
-   design/fonts.json (fonts.css): this file names tokens and roles, never a colour or a family. */
+   design/fonts.json (fonts.css), the cutting mat from design/mat.json (mat.css): this
+   file names tokens and roles, never a colour or a family. */
 @import './palettes.css';
 @import './fonts.css';
+@import './mat.css';
 
 :root {
   /* Geometry: a 4/8 px grid, hairlines, and one corner for everything, a key's 4 px: a button, a
@@ -777,47 +779,6 @@ h3 {
 }
 .err-text {
   color: var(--err);
-}
-
-/* The cutting mat: a hairline grid (a fine line every 16 px, a firmer one every 80 px, with ruler
-   ticks along the top and the left) drawn in the line colour through masks, so the colour stays a
-   token and nothing is a gradient. Under the machine's parts it is the bench they lie on (`.mat`);
-   behind a conversation only the fine lines show, quieter (`.mat.quiet`). The element is the
-   positioned box the mat fills; what it holds sits above it. */
-.mat {
-  position: relative;
-  isolation: isolate;
-}
-.mat::before,
-.mat::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: inherit;
-  background: var(--line);
-}
-.mat::before {
-  opacity: 0.55;
-  -webkit-mask: url('/mat/minor.svg') 0 0 / 16px 16px repeat;
-  mask: url('/mat/minor.svg') 0 0 / 16px 16px repeat;
-}
-.mat::after {
-  -webkit-mask:
-    url('/mat/major.svg') 0 0 / 80px 80px repeat,
-    url('/mat/ticks-x.svg') 0 0 / 80px 10px repeat-x,
-    url('/mat/ticks-y.svg') 0 0 / 10px 80px repeat-y;
-  mask:
-    url('/mat/major.svg') 0 0 / 80px 80px repeat,
-    url('/mat/ticks-x.svg') 0 0 / 80px 10px repeat-x,
-    url('/mat/ticks-y.svg') 0 0 / 10px 80px repeat-y;
-}
-.mat.quiet::before {
-  opacity: 0.45;
-}
-.mat.quiet::after {
-  display: none;
 }
 
 /* The readout: the one measured figure a view shows large (the speed), in the dot-matrix face, at
