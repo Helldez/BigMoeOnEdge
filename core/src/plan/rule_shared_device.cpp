@@ -61,6 +61,7 @@ constexpr const char * k_out_failed = "it failed its check on this machine";
 constexpr const char * k_out_differs = "its results for this model did not match the CPU's";
 constexpr const char * k_out_unchecked = "it has not been shown to give the CPU's results for this model";
 constexpr const char * k_out_format = "it cannot compute this model in the format of this file";
+constexpr const char * k_out_cached = "it cannot compute this model's experts from a cache in its memory";
 constexpr const char * k_out_layout =
     "it needs the model's weights in a layout of its own, which this file does not have";
 constexpr const char * k_out_untimed = "its speed at writing this model's answer could not be measured";
@@ -496,20 +497,41 @@ Plan shared_device_cache(Plan p,
     }
     const KnobTrialConfig & pending = p.config.trial;
     if (pending.device_tier >= 0 || pending.shared_device_side >= 0 || pending.width_side >= 0) return p;
+    // The stream stays on the cores for a reason the plan shows on the cache's own setting.
+    const auto keep_stream = [&p](std::string brief, std::string reason) {
+        Decision d;
+        d.knob = "device-cache-mb";
+        d.value = "0";
+        d.source = Source::Derived;
+        d.brief = "Streamed on the cores: " + std::move(brief);
+        d.reason = std::move(reason);
+        p.decisions.push_back(std::move(d));
+    };
     const ComputeDevice * dev = nullptr;
+    const ComputeDevice * no_cached_op = nullptr; // refuses only the cache's form of the matmul
     for (const ComputeDevice & d : hw.devices) {
         if (d.is_cpu || !d.reads_host_memory() || !may_answer(req, p.config, d)) continue;
         // a device whose answers for this model differed from the cores' here is no candidate
         const char * out = d.usable == Tri::No                                                     ? k_out_failed
                            : d.identity_ok == Tri::No || m.knobs.device_answer(d.name) < 0         ? k_out_differs
                            : d.runs_expert_op != Tri::Yes                                          ? k_out_format
+                           : !d.computes_cached_experts()                                          ? k_out_cached
                            : expert_rates(hw, d).device <= 0.0 || dense_rates(hw, d).device <= 0.0 ? k_out_untimed
                                                                                                    : nullptr;
         if (out) {
             p.kept_out.emplace_back(d.name, out);
+            if (out == k_out_cached) no_cached_op = &d;
             continue;
         }
         if (!dev || expert_rates(hw, d).device > expert_rates(hw, *dev).device) dev = &d;
+    }
+    if (!dev && no_cached_op) {
+        keep_stream(no_cached_op->name + " cannot compute the experts from a cache in its memory.",
+                    no_cached_op->name +
+                        "'s backend runs this model's expert matmul on a weight of its own and refuses it on a view of "
+                        "a larger tensor, which is how the cache binds its slots: the cache would be allocated and "
+                        "never read, the experts computed on the cores from the model's mapping");
+        return p;
     }
     // The stream's cache becomes the device's, and the device's own memory, which the host never
     // counted, is room beside it: the cache is a buffer of the device's own, so it can grow by all of
@@ -531,16 +553,11 @@ Plan shared_device_cache(Plan p,
                                                  : wanted;
     const bool held_to_bound = !sized_by_caller && cache_bytes < wanted;
     if (dev && held_to_bound && cache_bytes < m.token_cycle_bytes) {
-        Decision d;
-        d.knob = "device-cache-mb";
-        d.value = "0";
-        d.source = Source::Derived;
-        d.brief = "Streamed on the cores: " + dev->name + " cannot hold a cache beside the rest of the model.";
-        d.reason = dev->name + "'s backend says it can take " + mib_text(*bound) +
-                   " less the fitter's margin, and every layer there holds " + mib_text(beside) +
-                   " beside a cache (the weights the experts leave, the context and the compute buffer): " +
-                   "what is left is short of the " + mib_text(m.token_cycle_bytes) + " one token's experts take";
-        p.decisions.push_back(d);
+        keep_stream(dev->name + " cannot hold a cache beside the rest of the model.",
+                    dev->name + "'s backend says it can take " + mib_text(*bound) +
+                        " less the fitter's margin, and every layer there holds " + mib_text(beside) +
+                        " beside a cache (the weights the experts leave, the context and the compute buffer): " +
+                        "what is left is short of the " + mib_text(m.token_cycle_bytes) + " one token's experts take");
         p.kept_out.emplace_back(dev->name, k_out_room);
         return p;
     }

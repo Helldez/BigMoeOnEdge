@@ -201,6 +201,10 @@ const ComputeDevice * device_tier_device(const Planning & s, std::string & why) 
                                 : " was not asked whether it executes this model's expert matmul");
             return nullptr;
         }
+        if (!d.computes_cached_experts()) {
+            why = d.name + " does not execute this model's expert matmul over the slots of a cache";
+            return nullptr;
+        }
         if (d.identity_ok == Tri::No) {
             why = d.name + " computes this model's expert matmul too far from the exact result";
             return nullptr;

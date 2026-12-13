@@ -188,6 +188,16 @@ struct ComputeDevice {
     // Unknown until asked; a rule that needs it declines.
     Tri runs_expert_op = Tri::Unknown;
 
+    // The same matmul with its weight a view of a larger tensor, which is how a device expert cache
+    // poses it: the cache holds the slots of many layers in one tensor and gives each layer a view of
+    // it. A backend may run the plain weight and refuse the view, and the cache then stands unused
+    // while the experts are computed on the host, so it is a question of its own. Unknown until asked.
+    Tri runs_expert_view = Tri::Unknown;
+
+    // Whether a device expert cache can compute here. Only a refusal of the view counts against it: a
+    // profile recorded before that question was asked keeps the answer it was planned on.
+    bool computes_cached_experts() const { return runs_expert_op == Tri::Yes && runs_expert_view != Tri::No; }
+
     // Whether placing a weight here requires the loader to repack it into a device-specific layout.
     // A repacked expert tensor cannot be served by the streamer at all: the whole mechanism is
     // rebinding `data` onto the file's native layout, and a repack replaces exactly that.

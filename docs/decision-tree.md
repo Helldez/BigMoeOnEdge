@@ -1125,9 +1125,12 @@ flowchart TD
 - condition: `if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;`
 - It runs on a plan that streams experts, on a machine whose devices read the host's memory, when no
   whole-model placement was taken (`plan.held-whole`).
-- The device must execute the model's expert matmul with the cores' result, not have differed from
+- The device must execute the model's expert matmul, also over a view of a larger tensor as the cache
+  binds its slots (`computes_cached_experts`), with the cores' result, not have differed from
   the cores on this model before (`device_answer`), and have measured dense and expert rates; nothing is pinned among `moe-stream`, `gpu-layers`, `tensor-overrides`,
   `device-cache-mb`, `device-split`, `cache-mb`; no other cross-load decision is pending.
+- Where the only device left out refuses just the view, the plan says so on `device-cache-mb` and the
+  stream stays on the cores.
 - Devices named to write the answer are the only candidates, and the one taken is not weighed: the
   device side wins unless its loads failed here. A prompt device pinned elsewhere leaves none.
 - Each device left out is recorded with why (`Plan::kept_out`), which `plan.devices.unused` reads.
