@@ -859,6 +859,45 @@ int main() {
                       std::to_string((int) std::get<1>(c)) + ": " + (kept ? "kept" : "off"),
                   d ? d->reason : "no decision");
         }
+        // One graph per width for the head: the host's rebuild against the round it is in, whatever the
+        // machine. The figures are a card holding the model whole, a laptop and a phone streaming it.
+        {
+            const auto planned = [&](double graph_s, double round_s, const PlanRequest & r) {
+                ModelProfile m = headed;
+                m.knobs.spec_tps = 36.0;
+                m.knobs.no_spec_tps = 30.0;
+                m.knobs.head_graph_s = graph_s;
+                m.knobs.head_round_s = round_s;
+                return plan_run(base_cfg(), big, m, r);
+            };
+            for (const auto & c : {std::make_tuple(0.0005, 0.0106, true), std::make_tuple(0.0005, 0.105, false),
+                                   std::make_tuple(0.0010, 0.500, false), std::make_tuple(0.0030, 0.1000, true),
+                                   std::make_tuple(0.0029, 0.1000, false)}) {
+                const Plan p = planned(std::get<0>(c), std::get<1>(c), keep);
+                const Decision * d = find(p, "draft-graphs");
+                check(p.config.spec.is_mtp() && p.config.spec.draft_graphs == std::get<2>(c) && d &&
+                          d->source == Source::Measured && d->value == (std::get<2>(c) ? "true" : "false") &&
+                          validate(p.config).ok,
+                      std::string("draft graphs: ") + std::to_string(1e3 * std::get<0>(c)) + " of " +
+                          std::to_string(1e3 * std::get<1>(c)) + " ms " + (std::get<2>(c) ? "kept" : "rebuilt"),
+                      d ? d->reason : "no decision");
+            }
+            const Plan unmeasured = planned(0.0, 0.0, keep);
+            check(unmeasured.config.spec.is_mtp() && !unmeasured.config.spec.draft_graphs &&
+                      !find(unmeasured, "draft-graphs"),
+                  "draft graphs: unmeasured, the load rebuilds and nothing is said");
+            PlanRequest typed = keep;
+            typed.pinned.push_back("draft-graphs");
+            check(!planned(0.0005, 0.0106, typed).config.spec.draft_graphs, "draft graphs: a typed value stands");
+            ModelProfile none = headed;
+            none.knobs.spec_tps = 25.0;
+            none.knobs.no_spec_tps = 30.0;
+            none.knobs.head_graph_s = 0.0005;
+            none.knobs.head_round_s = 0.0106;
+            const Plan p = plan_run(base_cfg(), big, none, keep);
+            check(!p.config.spec.enabled() && !p.config.spec.draft_graphs && !find(p, "draft-graphs"),
+                  "draft graphs: no draft, nothing kept");
+        }
         // A side that failed to open as often as a plan allows loses.
         {
             ModelProfile m = headed;

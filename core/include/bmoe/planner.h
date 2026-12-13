@@ -169,6 +169,12 @@ struct PlannerPolicy {
     // rates are two loads' own, so the same tenth the speed margin above gives a probe's repeatability;
     // and a draft is not free when it does not win: its context holds memory beside the model.
     float min_draft_win = 0.10f;
+    // The least share of a drafting round the host must spend rebuilding the head context's graph before
+    // the plan keeps one graph per width (SpecConfig::draft_graphs). The saving is a fixed time a round, so
+    // it counts only where rounds are short: ~0.5 ms of a 10 ms round on a rented 32 GB card holding a 35B
+    // model whole, where it decoded 4-6% faster with the same text. Under this it is inside what two runs
+    // of one configuration differ by, and the graphs' memory is better left free.
+    float min_draft_graphs_win = 0.03f;
     // Tokens a plan-armed draft proposes per verify (SpecConfig::draft_max), where the caller typed no
     // width. A verify computes 1 + this many positions and reads the union of their experts, so a wider
     // draft is paid in reads as well as compute. Measured on a 16 GB unified-memory laptop serving

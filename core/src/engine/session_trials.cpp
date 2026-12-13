@@ -301,6 +301,16 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
         record_drafter_pass(cfg.spec.drafter_on_devices, cfg.spec.draft_max,
                             trials.draft_pass_seconds / trials.draft_pass_steps, r);
     }
+    // What the head's context spends rebuilding its graph in a round, and the round: what a later plan weighs
+    // one graph per width by. Only from a load that rebuilds it, since with the graphs kept there is nothing
+    // left to measure and the record must not say the rebuild is free.
+    if (cfg.spec.is_mtp() && !cfg.spec.draft_graphs && sum.mtp_decodes > 0 && sum.mtp_graph_s_per_token > 0.0) {
+        trials.head_graph_seconds += sum.mtp_graph_s_per_token * (double) sum.n_generated;
+        trials.head_round_seconds += sum.gen_seconds + sum.mtp_draft_s_per_token * (double) sum.n_generated;
+        trials.head_rounds += (double) sum.mtp_decodes;
+        record_head_round(trials.head_graph_seconds / trials.head_rounds,
+                          trials.head_round_seconds / trials.head_rounds, r);
+    }
     // The side this load serves is kept at what the load decoded at, over every turn so far, in place
     // of the probe's windows. The probe times a few dozen tokens early in the first answer, which is
     // where a load happens to be then: after a knob trial on one load and from the first token on the

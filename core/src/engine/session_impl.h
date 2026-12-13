@@ -222,6 +222,9 @@ struct Session::Impl {
             0.0; // the sum of each such prompt's length times itself (its length, weighted by its tokens)
         // The draft model's drafting over this load's turns: seconds, and the verify steps they drafted for.
         double draft_pass_seconds = 0.0, draft_pass_steps = 0.0;
+        // The MTP head's rounds over this load's turns: the host's graph rebuilds in them, what the rounds
+        // took, and how many.
+        double head_graph_seconds = 0.0, head_round_seconds = 0.0, head_rounds = 0.0;
         // The device's free memory before the session's first context, and what a freed context left
         // missing from it (MeasuredKnobs::device_pool_residue_mb); negative where not read.
         int64_t pool_base_free = -1, pool_residue = -1;

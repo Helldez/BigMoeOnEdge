@@ -247,6 +247,9 @@ bool head_context_measured(const MK & r) {
 bool drafter_context_measured(const MK & r) {
     return r.drafter_context_mb > 0.0;
 }
+bool head_round_measured(const MK & r) {
+    return r.head_graph_s > 0.0 && r.head_round_s > 0.0;
+}
 bool residue_measured(const MK & r) {
     return r.device_pool_residue_mb >= 0.0;
 }
@@ -472,6 +475,16 @@ constexpr FieldSpec k_fields[] = {
         .written_if(drafter_pass_measured)
         .range(0, k_draft_limit)
         .taken_if(host_pass_measured),
+    // The head's round and the graph rebuilt in it: later keys, written once measured.
+    real_field("head_graph_s", &MK::head_graph_s, 6)
+        .written_if(head_round_measured)
+        .range(0, k_unbounded)
+        .taken_if(head_round_measured)
+        .counts(Verdict::Positive),
+    real_field("head_round_s", &MK::head_round_s, 6)
+        .written_if(head_round_measured)
+        .range(0, k_unbounded)
+        .taken_if(head_round_measured),
     // The decode's own cost: later keys of the same format, which an older engine reads past. It is
     // one measurement of one configuration: the latest replaces it whole, so a figure is never paired
     // with the thread count or the cache of another load.
@@ -864,6 +877,12 @@ void record_drafter_pass(bool on_devices, int draft, double seconds, MeasuredKno
     if (draft <= 0 || !(seconds > 0.0)) return;
     (on_devices ? rec.drafter_pass_device_s : rec.drafter_pass_host_s) = seconds;
     (on_devices ? rec.drafter_pass_device_draft : rec.drafter_pass_host_draft) = draft;
+}
+
+void record_head_round(double graph_s, double round_s, MeasuredKnobs & rec) {
+    if (!(graph_s > 0.0) || !(round_s >= graph_s)) return;
+    rec.head_graph_s = graph_s;
+    rec.head_round_s = round_s;
 }
 
 double drafter_pass(const MeasuredKnobs & rec, bool on_devices, int draft) {

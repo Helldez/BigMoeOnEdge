@@ -212,6 +212,12 @@ a candidate to upstream or to shrink, so the pin can return to the hook branch a
   (for every batch the cache serves, predicted and filled ahead only where the host writes the cache in
   place: elsewhere no prediction is built) and `moe_cache_lend` (the cache in the compute buffer, lent to a large batch; where the
   host does not write that memory in place the misses are uploaded into it on the backend's queue).
+- **One graph per width in the MTP context** (experimental, `bmoe/draft-graphs`): with
+  `llama_context_params::graph_per_width` the context keeps a scheduler and a graph per catch-up width up to
+  16 tokens, made at first use, and goes back to its one scheduler where a graph does not fit. Not with the MoE
+  cache in that context or with pipeline parallelism. `llama_perf_context_data::t_graph_ms` is the host time
+  of the graphs that were built rather than reused, which the plan's rule reads
+  ([mtp.md](mtp.md#keeping-the-heads-graphs---draft-graphs)).
 - **What a large batch's expert copies cost** (`bmoe/wide-read-2811`, diagnostics only): a pass wider than
   the cache serves builds with the host's expert tensors, and the copy callback reads the pass's ids once per
   layer, copies the experts the cache holds from its banks and uploads the others. When the context is freed,

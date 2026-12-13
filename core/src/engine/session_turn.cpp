@@ -86,6 +86,8 @@ void Session::Impl::Turn::summarize(IMetricsSink * sink) {
     s.mtp_decodes = im.mtp_decodes - mtp0_decodes;
     s.drafted_steps = im.drafted_steps - mtp0_drafted_steps;
     s.mtp_draft_s_per_token = n_gen > 0 ? (im.mtp_draft_seconds - mtp0_draft_s) / n_gen : 0.0;
+    if (im.ctx_dft && n_gen > 0)
+        s.mtp_graph_s_per_token = (llama_perf_context(im.ctx_dft.get()).t_graph_ms - mtp0_graph_ms) / 1000.0 / n_gen;
     s.mtp_draft_read_mib = units::to_mib((double) (im.mtp_draft_read_bytes - mtp0_draft_bytes));
     if (moe.predict_log) {
         // Session totals, not a per-generation delta: these are an accuracy estimate, and every

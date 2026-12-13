@@ -225,6 +225,22 @@ and at draft 3 above roughly half of them were rejected.
 It is a knob rather than a default because the useful value is a property of the device's balance
 between drafting cost and acceptance, and 0 is what the host numbers were measured at.
 
+## Keeping the head's graphs (`--draft-graphs`)
+
+EXPERIMENTAL. Every round the head's context runs two small graphs: a catch-up over the tokens the last
+verify accepted, whose width changes with them, and the draft steps. llama.cpp holds one reusable graph per
+context, so the host rebuilds it at each change while the device waits. `--draft-graphs` keeps one graph per
+catch-up width. The tokens are the same. It holds a small graph more per width, and where one does not fit
+the context goes back to the single graph.
+
+What it saves is a fixed time a round, so it matters only where rounds are short. On a rented 32 GB card
+holding a 35B model whole it saved about 0.5 ms of a 10-11 ms round, 4-6% more tok/s. Where the experts
+stream from flash a round lasts 100 ms or more and the same saving is under 1%.
+
+`--auto` decides from that ratio, with no machine named. A load that drafts with the head measures the
+rebuild and the round (`head_graph_s`, `head_round_s` in the measured knobs), and the next plan keeps the
+graphs where the rebuild is at least 3% of the round (`PlannerPolicy::min_draft_graphs_win`).
+
 ## Under a sampling chain
 
 Speculation runs at any `--temp`, with any penalty (`--presence-penalty`, `--frequency-penalty`,

@@ -143,6 +143,7 @@ bool Session::Impl::Turn::begin_decode() {
     mtp0_decodes = im.mtp_decodes;
     mtp0_drafted_steps = im.drafted_steps;
     mtp0_draft_s = im.mtp_draft_seconds;
+    mtp0_graph_ms = im.ctx_dft ? llama_perf_context(im.ctx_dft.get()).t_graph_ms : 0.0;
     mtp0_draft_bytes = im.mtp_draft_read_bytes;
 
     // The token the last decode settled on, not yet in the KV. Greedy stays argmax (byte-identical
