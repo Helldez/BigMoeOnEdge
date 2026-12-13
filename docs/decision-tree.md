@@ -858,6 +858,7 @@ flowchart TD
     plan_spec["<b>plan.spec</b><br/>A model drafts where its verify is priced faster than no draft"]
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
+    plan_spec_graphs["<b>plan.spec.graphs</b><br/>Whether the head's context keeps one graph per width"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
@@ -880,6 +881,7 @@ flowchart TD
     plan_threads -->|"unmeasured"| plan_threads_trial
     plan_spec -->|"asked"| plan_spec_sides
     plan_spec_sides -->|"every draft timed, not the decode without one"| plan_spec_off_windows
+    plan_spec -->|"the plan drafts with the head, the round measured"| plan_spec_graphs
     plan_facts_settle -.-> plan_facts_isolated
     plan_facts_isolated -.-> plan_facts_routing
     plan_facts_routing -.-> plan_facts_knobs
@@ -1722,6 +1724,15 @@ flowchart TD
   load whose answers ended before its windows did, lands here. No load is armed without a draft
   (`trial.spec_side = 0`): it would serve every answer on the side the drafts' own numbers expect to
   lose, as on a rented 32 GB card where the head decoded 341 and 279 tok/s and that load 204.
+
+#### `plan.spec.graphs` — Whether the head's context keeps one graph per width
+- parent: `plan.spec`
+- when: the plan drafts with the head, the round measured
+- code: `core/src/plan/rule_spec.cpp` · `choose_draft_graphs`
+- condition: `const bool keep = graph_s >= (double) pol.min_draft_graphs_win * round_s;`
+- The host's rebuild of the head's graph against the round it is in, both measured by a load that
+  rebuilds (`head_graph_s`, `head_round_s`). Past `min_draft_graphs_win` (3%) the graphs are kept.
+- Unmeasured → nothing is decided, and the load rebuilds, which measures it. A typed `draft-graphs` stands.
 
 ## open — loading a model
 

@@ -1379,6 +1379,8 @@ int main() {
         f.drafter_pass_host_s = 0.02;
         f.drafter_pass_device_draft = 5;
         f.drafter_pass_host_draft = 4;
+        f.head_graph_s = 0.0005;
+        f.head_round_s = 0.0106;
         f.head_context_mb = 36.5;
         f.drafter_context_mb = 17.25;
         f.device_pool_residue_mb = 300.125;
@@ -1425,6 +1427,7 @@ int main() {
             "drafter_accept=0.5000 drafter_draft=5 head_context_mb=36.50 drafter_context_mb=17.25 "
             "device_pool_residue_mb=300.12 device_failed_width=4096 drafter_pass_device_s=0.001500 "
             "drafter_pass_device_draft=5 drafter_pass_host_s=0.020000 drafter_pass_host_draft=4 "
+            "head_graph_s=0.000500 head_round_s=0.010600 "
             "decode_compute_s=0.037123 decode_threads=6 decode_hit=0.8512 decode_cache_mib=5983.2 "
             "decode_gpu_layers=-1 decode_device_cache_mb=955 mix_requests=9 mix_gen_tokens=250.500 "
             "mix_wide_prompt_tokens=1500.750 host_prefill_tps=470.125 "
@@ -1444,7 +1447,7 @@ int main() {
         std::string err;
         check(parse_measured_knobs(got, back, err) && back.size() == 2 && format_measured_knobs(back) == got,
               "record text: read back, it writes the same bytes");
-        check(f.verdicts() == 58 && bare.verdicts() == 0, "record text: every measurement counted");
+        check(f.verdicts() == 59 && bare.verdicts() == 0, "record text: every measurement counted");
         // A merge: what the later record carries replaces, what it does not is kept.
         MeasuredKnobs later;
         later.hardware = "hw";
@@ -1483,6 +1486,7 @@ int main() {
             "drafter_accept=0.2500 drafter_draft=2 head_context_mb=40.00 drafter_context_mb=17.25 "
             "device_pool_residue_mb=300.12 device_failed_width=4096 drafter_pass_device_s=0.001500 "
             "drafter_pass_device_draft=5 drafter_pass_host_s=0.020000 drafter_pass_host_draft=4 "
+            "head_graph_s=0.000500 head_round_s=0.010600 "
             "decode_compute_s=0.050000 decode_threads=0 decode_hit=0.5000 decode_cache_mib=0.0 "
             "decode_gpu_layers=0 decode_device_cache_mb=0 mix_requests=2 mix_gen_tokens=10.000 "
             "mix_wide_prompt_tokens=0.000 host_prefill_tps=99.000 "

@@ -193,6 +193,7 @@ struct Session::Impl::Turn {
     std::vector<llama_token> mtp_ctx;
     std::vector<llama_token> verify_toks; // [confirmed token, drafts...] for the verify batch
     std::vector<llama_token> confirmed;   // what one decode confirmed, in order
+    double mtp0_graph_ms = 0.0;           // the draft context's graph time before this turn's decode
     long long mtp0_drafted = 0, mtp0_accepted = 0, mtp0_decodes = 0, mtp0_drafted_steps = 0;
     double mtp0_draft_s = 0.0;
     uint64_t mtp0_draft_bytes = 0;

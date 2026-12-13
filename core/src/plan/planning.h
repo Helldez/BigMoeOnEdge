@@ -501,6 +501,7 @@ void choose_spec(Plan & p,
                  const Placement & projected,
                  const PlanRequest & req,
                  const PlannerPolicy & pol);
+void choose_draft_graphs(Plan & p, const ModelProfile & m, const PlanRequest & req, const PlannerPolicy & pol);
 
 // rule_cache_warm.cpp
 void choose_record_unstreamed(Plan & p, const ModelProfile & m, const PlanRequest & req);

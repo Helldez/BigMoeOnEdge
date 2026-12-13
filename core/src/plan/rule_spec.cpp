@@ -445,6 +445,32 @@ void pick_and_arm(Plan & p,
 
 } // namespace
 
+// Whether the head's context keeps one graph per width, for a plan that drafts with the head, armed here or
+// typed. What it saves is the host's rebuild of that graph, a time of its own that does not grow with the
+// model, so its worth is its share of a round: a load that rebuilds measures both (MeasuredKnobs::head_graph_s,
+// head_round_s), and the plan after decides. The ratio says it for any machine: a short round on a card holding
+// the model whole is past the margin, one that waits on flash is not.
+void choose_draft_graphs(Plan & p, const ModelProfile & m, const PlanRequest & req, const PlannerPolicy & pol) {
+    if (!p.config.spec.is_mtp() || !req.measure_knobs || req.is_pinned("draft-graphs")) return;
+    const double graph_s = m.knobs.head_graph_s, round_s = m.knobs.head_round_s;
+    // Not measured yet: this load rebuilds the graph, which is what measures it.
+    if (!(graph_s > 0.0) || !(round_s > 0.0)) return;
+    // dt:plan.spec.graphs
+    const bool keep = graph_s >= (double) pol.min_draft_graphs_win * round_s;
+    p.config.spec.draft_graphs = keep;
+    char r[200];
+    std::snprintf(r, sizeof(r), "the host rebuilds the head's graph for %.3f ms of a %.2f ms round (%.1f%%), %s the ",
+                  1e3 * graph_s, 1e3 * round_s, 100.0 * graph_s / round_s, keep ? "past" : "under");
+    Decision d;
+    d.knob = "draft-graphs";
+    d.value = keep ? "true" : "false";
+    d.source = Source::Measured;
+    d.brief = keep ? "The draft keeps its graphs, which saves rebuilding them every round."
+                   : "The draft rebuilds its graph: that is a small part of a round here.";
+    d.reason = r + pct_text((double) pol.min_draft_graphs_win) + " margin";
+    p.decisions.push_back(std::move(d));
+}
+
 } // namespace plan_rules
 
 } // namespace bmoe

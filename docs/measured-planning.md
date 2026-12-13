@@ -591,7 +591,9 @@ model, `no_spec_tps` without, and the prompt rate each served, `spec_prompt_tps`
 `drafter_accept`/`drafter_draft`, which the plan prices its other widths from; the draft model's pass
 per verify step on each home with the width it was measured at, `drafter_pass_device_s`/`_draft` and
 `drafter_pass_host_s`/`_draft`, kept by any load that drafted with it and read by where the plan puts it,
-[hardware-planning.md](hardware-planning.md#where-a-draft-file-is-computed); the draft context
+[hardware-planning.md](hardware-planning.md#where-a-draft-file-is-computed); a round with the head and the
+host's graph rebuild in it, `head_round_s` and `head_graph_s`, kept by any load that rebuilds it
+([mtp.md](mtp.md#keeping-the-heads-graphs---draft-graphs)); the draft context
 being created with the target's,
 [hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
 On a rented card shared with other tenants, the probe that compares the two upload paths named one on

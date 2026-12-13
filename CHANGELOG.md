@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **`--draft-graphs`, decided by `--auto`** (experimental). The MTP head's context keeps one compute graph
+  per width instead of rebuilding one every round. A load measures the rebuild and the round, and the next
+  plan keeps the graphs only where the rebuild is at least 3% of the round. Needs the fork branch
+  `bmoe/draft-graphs` ([docs/mtp.md](docs/mtp.md), [docs/seam.md](docs/seam.md)).
+
+### Changed
+- **The greedy pick scans the vocabulary in vector lanes**: the same token, 3.8 times faster on a laptop
+  CPU and 4.8 times on a server's.
+
 ## [0.56.0] - 2026-12-13
 
 ### Added

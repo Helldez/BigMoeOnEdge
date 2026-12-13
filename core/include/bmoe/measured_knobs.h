@@ -143,6 +143,11 @@ struct MeasuredKnobs {
     // drafter took 16-24 ms a token on the CPU, against 1-2 ms on a 24 GB card's device.
     double drafter_pass_device_s = 0.0, drafter_pass_host_s = 0.0;
     int drafter_pass_device_draft = 0, drafter_pass_host_draft = 0;
+    // One round with the model's head drafting, in seconds: what the host spent rebuilding the head
+    // context's graph in it, and the whole round (verify and draft); 0 where unmeasured. Their ratio is the
+    // most that keeping one graph per width can save (SpecConfig::draft_graphs). Measured only on loads
+    // that rebuild the graph.
+    double head_graph_s = 0.0, head_round_s = 0.0;
     // What a draft's own context took on the device as a load opened it there, in MiB (its KV, its
     // compute and output buffers, read as the device's free memory before and after): the head's in the
     // model, and a draft model's on the device; 0 where unmeasured. The plan charges it in place of its
@@ -391,6 +396,9 @@ void record_side_accept(const KnobTrialConfig & trial, double accepted_share, in
 // (MeasuredKnobs::drafter_pass_*): kept by any load that drafted with a draft model, since the pass is
 // the draft's own whatever side the load times. Nothing for a pass that is not positive.
 void record_drafter_pass(bool on_devices, int draft, double seconds, MeasuredKnobs & rec);
+// The head's round as a load that rebuilds its graph measured it (MeasuredKnobs::head_graph_s, head_round_s).
+// Nothing unless both are positive and the rebuild fits in the round.
+void record_head_round(double graph_s, double round_s, MeasuredKnobs & rec);
 // What `rec` measured the draft model's pass at on that home and width, 0 where it did not.
 double drafter_pass(const MeasuredKnobs & rec, bool on_devices, int draft);
 // The same side, one more failed open on its count (MeasuredKnobs::*_unviable).
