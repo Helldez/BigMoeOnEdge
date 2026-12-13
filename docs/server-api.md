@@ -1663,8 +1663,10 @@ so a stage or a role the server adds reaches every UI with no UI change:
   the plan's reasoning in a sentence ("This computer has 16.0 GiB of memory; 8.6 GiB of it is free
   for a model now."). `memory_picture` and `storage_picture` are the pictures of the machine's
   own parts (below).
-- `model_facts` is the model the plan is for, read from its header: `file_bytes`, `dense_bytes`,
-  `expert_bytes`, `token_cycle_bytes`, `is_moe`, `n_expert`, `n_expert_used`, `n_params` (tensor
+- `model_facts` is the model the plan is for, read from its header, with the facts its check gave
+  before the download (`/api/hf/inspect`'s `model`): `file_bytes`, `arch`, `n_layer`, `n_moe_layer`,
+  `dense_bytes`, `resident_bytes` (the dense bytes less the tables read a row at a time: what stays in
+  memory while the experts stream), `expert_bytes`, `token_cycle_bytes`, `is_moe`, `n_expert`, `n_expert_used`, `n_params` (tensor
   elements, an MTP block left out) and `n_params_active` (those one token computes with: everything
   outside the routed experts and the embedding tables, plus the routed share of the experts).
 - Each device also carries `backend` (the backend that drives it, as the engine names it) and `kind`,

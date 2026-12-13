@@ -444,6 +444,10 @@ server beside a code a UI colours by.
   are never changed), then loads the plan's model on them: with nothing open or another model open
   it loads, and the same model reloads only when a value it takes at load moved. Apply then lists
   what it changed, each row linked to its setting, from and to.
+- **The model.** Under the head, a card with the model's characteristics: its parameters in words
+  (`model_facts.size_text`), then the list its Hugging Face check showed before the download, one
+  component for both: architecture, experts and how many a token uses, layers, what stays in memory,
+  what streams and how much of it a token reads, the size on disk.
 - **Under the head**: the Auto switch ("Plan before every load", on a quiet machine: the previous
   model is unloaded first; off, a load uses the settings as they are); one banner for what went
   wrong (a failed read, a failed Apply, a plan the server could not make), with Measure again beside

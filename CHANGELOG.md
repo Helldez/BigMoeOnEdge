@@ -6,6 +6,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **The Wizard shows the model's characteristics**, the ones its check shows before the download:
+  architecture, experts and how many a token uses, layers, what stays in memory, what streams from
+  flash and how much of it a token reads, size on disk. On the web, desktop, Android and iOS, from one
+  list; `GET /api/plan`'s `model_facts` carries `arch`, `n_layer`, `n_moe_layer` and `resident_bytes`.
+
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
   Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
