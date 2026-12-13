@@ -407,7 +407,14 @@ json plan_effects(const json & base, const json & tried, const std::vector<std::
     json out = json::array();
     // Speed: the cost model's own figure for each plan, never a figure of this file's.
     const double a = s_per_token(base), b = s_per_token(tried);
-    if (a > 0 && b > 0) {
+    if (a > 0 && b > 0 && std::fabs(a - b) <= k_same_price * a) {
+        // Not "the same speed": the price did not move because nothing in it reads the change (a thread
+        // count, the context), or because it is a rate an earlier load measured with the old value.
+        out.push_back({{"code", "speed"},
+                       {"tone", ""},
+                       {"before", 1.0 / a},
+                       {"text", "The plan has no estimate of what this does to the speed."}});
+    } else if (a > 0 && b > 0) {
         const double gain = a / b - 1.0; // the tried plan's rate over the base's, less one
         json e = {{"code", "speed"}, {"before", 1.0 / a}, {"after", 1.0 / b}};
         char pct[32];

@@ -1734,7 +1734,8 @@ with those keys pinned, and the answer is the plan they make: the body of `GET /
 `tried` (the values asked) and `effects`, what changes against the plan they were tried on, in
 words. Nothing is measured, nothing is stored and the settings are not touched: a UI keeps a value
 with `PUT /api/config`. Every effect is `{"code", "tone", "text"}`; `code` is `speed` (with
-`before` and `after`, tokens a second as each plan prices them), `memory` (what the tried plan holds
+`before` and `after`, tokens a second as each plan prices them; no `after`, and a text that says so,
+where the price does not read the change), `memory` (what the tried plan holds
 against what is free, and any device it overfills), `quality` (a setting that changes the answers,
 the parameter table's `lossy`) or `moved` (with `moved`: `[{"knob", "label", "before", "after"}]`,
 the settings the rules took again to fit the change). `tone` (`ok`, `warn`, `err`) only picks a

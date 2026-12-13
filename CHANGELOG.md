@@ -71,6 +71,9 @@ Semantic Versioning.
   the memory, the plan still gave the stream's reasons: 736 MiB for an expert cache that was off, 1024
   tokens a pass where 2048 ran, overlap waiting to be measured, prompts and experts on the CPU. Each is
   now said again by the rule that changes it, through one helper every such rule uses.
+- **`POST /api/plan/try` no longer calls an unknown speed the same.** Where the plan's price does not
+  read the change (a thread count, the context, a draft), it answered "About the same speed"; it now
+  says the plan has no estimate.
 - **Settings hold everything in one place** (#880). **Set by you**, first on the page, lists every value
   you set, the Wizard's among them, to change or give back there; each row also stays in its own card.
   **Advanced settings** list every other row, those about how the machine runs the model included.

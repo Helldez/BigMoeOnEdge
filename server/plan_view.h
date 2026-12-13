@@ -63,6 +63,7 @@ std::string params_text(uint64_t n_params, uint64_t n_active, uint64_t file_byte
 // decisions the rules took again around the change, each with `before` and `after`). `tone` is
 // `ok`, `warn`, `err` or "", a code for a colour. Both plans are /api/plan bodies.
 constexpr double k_same_speed = 0.03;   // closer than this reads "about the same"
+constexpr double k_same_price = 1e-9;   // the very same figure: the price does not read the change
 constexpr double k_memory_tight = 0.92; // a plan holding more of what may be held leaves little room
 json plan_effects(const json & base, const json & tried, const std::vector<std::string> & changed_keys);
 

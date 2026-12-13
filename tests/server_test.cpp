@@ -4017,7 +4017,12 @@ static void plan_effect_tests() {
           "half the rate is 50% slower");
     check(e[1]["code"] == "memory" && e[1]["tone"] == "ok", "fits");
     e = plan_effects(base, body(0.05, 9ull << 30, "12000"), {"cache-mb"});
-    check(e[0]["tone"] == "ok" && e[1]["tone"] == "err", "same speed, over the memory");
+    check(e[0]["tone"] == "" && !e[0].contains("after") &&
+              e[0]["text"].get<std::string>().find("no estimate") != std::string::npos && e[1]["tone"] == "err",
+          "a price the change does not move is no estimate, not the same speed; over the memory");
+    e = plan_effects(base, body(0.0505, 6ull << 30, "4900"), {"cache-mb"});
+    check(e[0]["tone"] == "ok" && e[0]["text"].get<std::string>().find("same speed") != std::string::npos,
+          "a price that moved by 1% is about the same speed");
     json moved = body(0.05, 6ull << 30, "5000");
     moved["decisions"][1]["value"] = "256";
     e = plan_effects(base, moved, {"threads"});
