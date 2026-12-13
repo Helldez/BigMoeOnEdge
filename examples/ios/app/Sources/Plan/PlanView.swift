@@ -152,6 +152,16 @@ struct PlanView: View {
         if !p.warning.isEmpty { Banner(text: p.warning) }
         summary(p)
         actions(p)
+        if let m = p.modelFacts {
+            // What the model's check showed before its download, kept in view beside what runs.
+            VStack(alignment: .leading, spacing: Grid.s) {
+                SectionTitle(Words.t("machine.story.model"))
+                if !p.modelSizeText.isEmpty {
+                    Text(p.modelSizeText).font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                ModelFactRows(facts: m)
+            }
+        }
         // The machine as the model moves through it, top to bottom, on the mat: storage, memory, the
         // devices that compute, the speed. The devices the run leaves out fold below it.
         MachineMat(plan: p)

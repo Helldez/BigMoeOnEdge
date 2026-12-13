@@ -514,7 +514,11 @@
  "devices_none_text": "",
  "model_facts": {
   "file_bytes": 21376133632,
+  "arch": "qwen35moe",
+  "n_layer": 40,
+  "n_moe_layer": 40,
   "dense_bytes": 1872620032,
+  "resident_bytes": 1508900864,
   "expert_bytes": 19503513600,
   "token_cycle_bytes": 609484800,
   "is_moe": true,

@@ -15,6 +15,7 @@ import io.bigmoeonedge.app.data.HfSearch
 import io.bigmoeonedge.app.data.hfSearchBody
 import io.bigmoeonedge.app.data.hfRequestBody
 import io.bigmoeonedge.app.data.ModelCheck
+import io.bigmoeonedge.app.data.ModelFacts
 import io.bigmoeonedge.app.data.Telemetry
 import io.bigmoeonedge.app.data.applyDone
 import io.bigmoeonedge.app.data.applyToken
@@ -309,6 +310,8 @@ data class PlanResult(
     val modelFileBytes: Long = 0,
     /** The model in words (`model_facts.size_text`): parameters, how many a token uses, bits each. */
     val modelSizeText: String = "",
+    /** The model's characteristics, the ones its check showed before the download; null when the plan does not say. */
+    val modelFacts: ModelFacts? = null,
 ) {
     companion object {
         private fun strings(a: JSONArray?): List<String> = a?.let { (0 until it.length()).map { i -> it.getString(i) } }.orEmpty()
@@ -370,6 +373,7 @@ data class PlanResult(
             },
             modelFileBytes = o.optJSONObject("model_facts")?.optLong("file_bytes") ?: 0,
             modelSizeText = o.optJSONObject("model_facts")?.optString("size_text").orEmpty(),
+            modelFacts = o.optJSONObject("model_facts")?.let(ModelFacts::ofPlan),
         )
 
         private fun base(o: JSONObject): PlanResult = PlanResult(

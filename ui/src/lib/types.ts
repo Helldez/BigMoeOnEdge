@@ -225,6 +225,12 @@ export interface PlanHost {
 /** The model a plan was made for, as a person compares models. */
 export interface ModelFacts {
   file_bytes: number;
+  /** The facts its check showed before the download; absent from an older server. */
+  arch?: string;
+  n_layer?: number;
+  n_moe_layer?: number;
+  /** What stays in memory while the experts stream. */
+  resident_bytes?: number;
   dense_bytes: number;
   expert_bytes: number;
   token_cycle_bytes: number;

@@ -49,9 +49,13 @@ json plan_view(const HardwareProfile & hw, const Plan & plan);
 // left out: they spell a placement other rows already show (a tensor pattern, say).
 json settled_keys(const json & values, const json & decisions, const std::vector<std::string> & pinned);
 
-// The model as a person compares it: its size, and its parameters (all of them, and those one token
+// The model as a person compares it: the facts its check showed before the download (architecture,
+// experts, layers, what stays in memory, what streams), its size, and its parameters (all of them, and those one token
 // computes with) with the bits each takes in this file, in `size_text`.
 json model_view(const ModelProfile & m);
+// What stays in memory while the experts stream: the dense weights less the tables a run may leave
+// mapped because the graph reads them a row at a time. The same figure before a download and after.
+uint64_t resident_bytes(const ModelProfile & m);
 std::string params_count_text(uint64_t n); // "35B", "4.5B", "600M"; "" for 0
 double bits_per_weight(uint64_t n_params, uint64_t file_bytes);
 std::string params_text(uint64_t n_params, uint64_t n_active, uint64_t file_bytes);
