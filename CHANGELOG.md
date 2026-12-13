@@ -6,6 +6,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Documentation
+- **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
+  Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
+
 ## [0.56.0] - 2026-12-13
 
 ### Added
