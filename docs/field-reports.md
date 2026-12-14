@@ -138,6 +138,20 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Models already in the Hugging Face cache are not found (#908)
+
+- **Seen on** 0.56.0, every desktop platform, with models another program downloaded to
+  `~/.cache/huggingface/hub`.
+- **How to recognise it.** The models are not listed, and adding `hub`, or a `models--...` folder in
+  it, as a folder of models finds none.
+- **Cause.** Confirmed in the code and on a cache laid out the same way: a folder was read one level
+  deep, and the cache keeps its files three levels down (`models--<owner>--<name>/snapshots/<commit>/`).
+  From another device, or with `--models-only`, a model in an added `snapshots` folder was listed but
+  refused at load, since its file is a link to a blob outside that folder.
+- **Fixed in** the next release: the cache is read by its own layout, and the Models page offers it.
+- **Workaround.** Add the model's `snapshots` folder, or the commit's folder inside it when the files
+  are in a subfolder such as `Q4_K_M`, and load the model on the same computer.
+
 ### A card's expert cache on an NVFP4 Inkling 2 Mini: the load stops on `ggml_needs_scale` (#888)
 
 - **Seen on** 0.55.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a Q4_K_M build of

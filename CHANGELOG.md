@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **Models already in the Hugging Face cache are used where they are** (#908). Adding
+  `~/.cache/huggingface/hub`, or any folder of a model in it, lists the models by name with their
+  repository, split sets too, and nothing is downloaded or copied. Where the cache holds models, Add a
+  folder of models offers it. They load from another device as well, by name and not by the hash the
+  cache keeps them under, and are never deleted from here: other programs share them.
+
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
   Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
