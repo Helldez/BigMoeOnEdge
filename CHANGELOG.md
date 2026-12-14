@@ -17,8 +17,9 @@ Semantic Versioning.
   view the cache gives each layer and reads it in the layout its bank was written in; a device that still
   refuses is named in the log.
 - **Experts in six formats are written to their own slot on the NPU** (#904). Q5_0, Q5_1, IQ2_XXS, IQ4_XS,
-  NVFP4 and F8_E4M3 weights written one expert at a time, as the cache and the device prefill write them, all
-  landed on the first slot. A host test now covers every format the backend tiles.
+  NVFP4 and F8_E4M3 weights written one expert at a time, as the cache writes them, all landed on the first
+  slot. The device prefill writes each expert at its own address and was not affected. A host test now covers
+  every format the backend tiles.
 
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
