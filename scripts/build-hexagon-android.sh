@@ -5,7 +5,7 @@
 # Qualcomm account needed). This is the release recipe: .github/workflows/release-apk.yml runs it.
 # From the host:
 #
-#   docker run --rm -v <repo>:/workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.7 \
+#   docker run --rm -v <repo>:/workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.8 \
 #       bash /workspace/scripts/build-hexagon-android.sh
 #
 # From a git worktree whose third_party/llama.cpp is a Windows junction, the junction does not
@@ -29,11 +29,19 @@
 # and this NDK's libc++_shared.so (the one the libs were built against).
 # scripts/stage-hexagon-jnilibs.ps1 puts them in the app.
 #
-#   HTP_ARCHS  skels to build (default: every generation the backend supports, v73..v81)
+#   HTP_ARCHS  skels to build (default: every generation the backend supports, v73..v85)
+#              The DSP sources branch no higher than __HVX_ARCH__ >= 81, so a v85 skel
+#              compiles the v81 code path; the kernels are the same, and a v81 build
+#              renamed to v85 runs (verified: same next token in 97% of 31 positions).
+#              A session that asks for libggml-htp-v85.so and finds none falls back to
+#              no NPU at all. Compiling it needs Hexagon SDK 6.7, which is in toolchain
+#              image v0.8 (the pin in the header and in
+#              .github/workflows/release-apk.yml); the v0.7 image carries SDK 6.6 and
+#              has no v85 arch to build for.
 #   GPU_DEPS   where android-gpu-deps.sh puts the Vulkan and OpenCL dependencies ($OUT/gpu-deps)
 set -euo pipefail
 
-HTP_ARCHS="${HTP_ARCHS:-v73 v75 v79 v81}"
+HTP_ARCHS="${HTP_ARCHS:-v73 v75 v79 v81 v85}"
 OUT="${OUT:-/workspace/build-hexagon}"
 GPU_DEPS="${GPU_DEPS:-$OUT/gpu-deps}"
 

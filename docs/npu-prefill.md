@@ -287,7 +287,7 @@ Per-decision numbers: `bench-data/2026-09-29-prefill-routed/`.
   A dense weight in any other type is converted for the device (see above); Q3_K and below are not
   taken for experts. gpt-oss is natively MXFP4.
 - The Hexagon backend in the build: `scripts/build-hexagon-android.sh` builds the CLI, the backend and
-  one DSP-side skel per NPU generation (v73 to v81) inside upstream's Snapdragon toolchain container,
+  one DSP-side skel per NPU generation (v73 to v85) inside upstream's Snapdragon toolchain container,
   and `scripts/stage-hexagon-jnilibs.ps1` stages them into the app. The release APK is built the same
   way by CI, so it carries all of them.
 - The GPU backends ride in the same APK, as modules ([backends.md](backends.md)). Vulkan needs

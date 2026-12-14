@@ -138,6 +138,27 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### A phone's NPU is never named: the build has no skel for the arch the DSP reports (#767)
+
+- **Seen on** 0.50.1, Android, a 16 GB phone whose Hexagon reports arch v85, Qwen3.6-35B-A3B Q4_K_M:
+  the plan's device list has no `HTP0`, prompt processing runs at the CPU's rate, and nothing in the
+  log says the NPU was there and unused.
+- **How to recognise it.** The Hexagon backend's entry is missing from the plan and from
+  `GGML_HEXAGON_VERBOSE=1` output, while the same APK names an NPU on an older phone. The installed
+  APK holds `libggml-htp-v73`, `-v75`, `-v79` and `-v81` and no `libggml-htp-v85`.
+- **Cause.** Confirmed in the code: the backend asks FastRPC to open the skel named after the arch the
+  device reports (`libggml-htp-v<arch>.so`, capped at 85), and the build's arch list ended at v81, so
+  no file existed under the v85 name and the session ran without a DSP. A module that fails to open
+  prints nothing unless the backend is verbose, so the phone looks like one with no NPU at all.
+- **Fixed in** the next release (#767): `scripts/build-hexagon-android.sh` and both APK staging
+  lists carry v85. The DSP sources branch no higher than `__HVX_ARCH__ >= 81`, so a v85 skel compiles
+  the v81 code path; a v81 and a v85 build differ in toolchain and `-mcpu`, not in kernels.
+- **Workaround.** On an older version, copy the installed APK's `lib/arm64/libggml-htp-v81.so` to
+  `libggml-htp-v85.so` and install it again. Checked on a v85 phone: a v81 build renamed this way
+  opens the session (`/libggml-htp-v85.so?htp_iface_skel_handle_invoke ... _dom=nsp1000`), lists
+  `HTP0`, and on a Qwen3-8B Q4_K_M prefill agrees with the CPU on the next token in 97% of 31
+  positions.
+
 ### A card's expert cache on an NVFP4 Inkling 2 Mini: the load stops on `ggml_needs_scale` (#888)
 
 - **Seen on** 0.55.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a Q4_K_M build of
