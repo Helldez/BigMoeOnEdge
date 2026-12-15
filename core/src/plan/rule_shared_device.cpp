@@ -160,7 +160,8 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         // without a name this stays the old "never projected" refusal.
         const uint64_t projected = s.placement.device_compute_of(d.name);
         const uint64_t compute =
-            projected > 0 ? projected : (answer_devices_named(s.req, s.p.config) ? compute_buffer_on(s.placement, &d) : 0);
+            projected > 0 ? projected
+                          : (answer_devices_named(s.req, s.p.config) ? compute_buffer_on(s.placement, &d) : 0);
         // `resident` is s.held_all(): the weights held whole plus the host's own context and compute
         // buffer. Moving the model to this device replaces that host compute buffer with the
         // device's (compute_buffer_on gives the same figure where none was projected), so charge

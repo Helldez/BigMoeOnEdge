@@ -14,9 +14,11 @@ source — so read
 [mtp.md's "It is exact, but it is not bit-reproducible"](mtp.md#it-is-exact-but-it-is-not-bit-reproducible)
 as written for both, and never put either in a byte-identity gate.
 
-**Verdict up front: it does not win, on either platform, and it ships off.** It holds its floor on
-free prose and lands below baseline on a copy-heavy prompt — on the host by 4%, where `--mtp` gains
-15%; on device by 29%, where `--mtp` loses 18%. Acceptance, not drafting cost, is what pays for a
+**Verdict up front: it does not win on a streamed model, on either platform, and there the plan
+keeps it off.** It holds its floor on free prose and lands below baseline on a copy-heavy prompt —
+on the host by 4%, where `--mtp` gains 15%; on device by 29%, where `--mtp` loses 18%. Where the
+model is held whole on a device that reads the host's memory its verify batch costs no weight reads
+and the plan arms it by default (see "With the model resident" below); `--spec off` turns it off. Acceptance, not drafting cost, is what pays for a
 widened verify batch, and on device the speculative loop's rollback snapshots cost memory that no
 choice of draft source avoids. The [host](#measured-it-holds-the-floor-and-it-does-not-win) and
 [device](#on-device-it-loses-too-and-one-new-cost-shows-up) measurements are the point of the page;
@@ -259,6 +261,30 @@ MiB/token, same 80.9% hit — yet differ by 12.7% in tok/s, the difference track
 counts (299 against 480). At this thermal state the band is wide. **The mechanism counters are the
 trustworthy part here, not the third decimal of a delta**: coverage, acceptance, bytes per token and
 the fault counts all say the same thing, and they say it on both platforms.
+
+### With the model resident, the verify batch costs nothing
+
+The device cells above stream experts, so a wider verify batch is more flash reads, and that was
+96.3 % of what speculation cost in bytes. On a model that fits, there is nothing to read: an 8B dense
+model resident in the NPU's memory (4894 MiB, `--device-list HTP0 --gpu-layers 99` on a Hexagon v85
+part) spends the verify batch as a wider graph on a DSP that decodes at 11-13 tok/s. Qwen3-8B Q4_K_M,
+greedy, 24 tokens, the copy prompt shape, one run per cell
+([2026-11-30](../bench-data/2026-11-30-ngram-resident/findings.md)):
+
+| cell | tok/s | vs off | acceptance | tokens per verify | drafted steps |
+|---|---:|---:|---:|---:|---:|
+| off | 12.9 | 1.0x | — | — | — |
+| `--ngram --draft 3` | 28.8 | 2.2x | 16/16 | 3.00 | 6 of 8 |
+| `--ngram --draft 6` | 35.6 | 2.8x | 18/18 | 4.00 | 3 of 6 |
+| `--ngram --draft 8` | 43.0 | 3.3x | 19/19 | 4.80 | 3 of 5 |
+
+The off and draft-8 cells generate the same tokens, and the engine's own counter agrees that the
+drafting itself is free (`ngram: drafting costs 0.0000 s/token on top of decode`). Prose stays where
+this page left it, neutral: 13.5 against 14.3 tok/s, 3 of 42 steps drafted. The verdict above is
+about streamed models; the cost it measures is the flash the verify batch re-reads, and a resident
+model does not pay it. The plan therefore arms n-gram by default when the model is held whole on a
+device that reads the host's own memory and fits the memory ledger (no trial pending, `spec` not
+pinned); draft width 8 unless `--draft` is pinned. Models on the cores or streamed keep it off.
 
 ## What this does not fix
 
