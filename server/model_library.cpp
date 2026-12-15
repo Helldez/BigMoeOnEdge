@@ -259,7 +259,7 @@ std::string ModelLibrary::companion_used(CompanionKind kind, const std::string &
     CompanionFile own;
     if (!named.empty() && (kind != CompanionKind::Adapter || fits(kind, path, named))) own = {named, header(named), 0};
     // Nothing named: the file downloaded with the model is the publisher's word that the two go together,
-    // where their headers name the base differently.
+    // where several in the folder fit it.
     if (own.path.empty() && kind == CompanionKind::Projector) {
         const std::string with = downloaded_with(path);
         if (!with.empty()) own = {with, header(with), 0};

@@ -66,7 +66,8 @@ struct GgufHeaderFacts {
     bool reads_target = false;
     int n_target_layers = 0;   // how many of the target's layers it reads (`<arch>.target_layers`)
     int target_layer_max = -1; // the deepest of them, -1 where it names none
-    int n_embd = 0;            // `<arch>.embedding_length`; a projector's `<arch>.vision.projection_dim`
+    int n_embd = 0;            // `<arch>.embedding_length`; a projector's `<arch>.<modality>.projection_dim`
+    bool reads_media = false;  // a projector with an encoder for an input this engine reads (images)
     int n_vocab = 0;           // the tokenizer's token count, 0 without one
     uint64_t vocab_hash = 0;   // its model and every token's text, hashed (gguf_offsets.h)
     std::string name;          // `general.name`: the base model, shared by the files of one conversion

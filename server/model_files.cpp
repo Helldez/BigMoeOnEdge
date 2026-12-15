@@ -209,13 +209,10 @@ std::string name_key(const std::string & name) {
 
 namespace {
 
-// Whether the two headers name one base model, and whether either leaves it unsaid.
+// Whether the two headers name one base model.
 bool same_base(const GgufHeaderFacts & a, const GgufHeaderFacts & b) {
     const std::string key = name_key(a.name);
     return !key.empty() && key == name_key(b.name);
-}
-bool base_unsaid(const GgufHeaderFacts & a, const GgufHeaderFacts & b) {
-    return name_key(a.name).empty() || name_key(b.name).empty();
 }
 
 // The weights a draft reads with the model's own: the same vocabulary at the same hidden width.
@@ -224,17 +221,31 @@ bool shares_vocabulary(const GgufHeaderFacts & model, const GgufHeaderFacts & dr
            draft.vocab_hash == model.vocab_hash && draft.n_embd == model.n_embd;
 }
 
+// What a projector writes is as wide as what the model reads: the pair's only contract, and what the
+// library checks when it loads them. A name is a label a conversion may rewrite on one file and not the
+// other (a quantized fine-tune keeps its base's projector), so it only breaks a tie. And it encodes an
+// input the engine reads: one that does not would only cost its memory.
+bool projector_fits(const GgufHeaderFacts & model, const GgufHeaderFacts & file) {
+    return file_role(file) == FileRole::Projector && file.reads_media && file.n_embd > 0 && file.n_embd == model.n_embd;
+}
+
 std::string projector_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
-    const CompanionFile *named = nullptr, *unsaid = nullptr;
-    int projectors = 0;
+    std::vector<const CompanionFile *> fit, named;
     for (const CompanionFile & f : folder) {
-        if (file_role(f.header) != FileRole::Projector) continue;
-        ++projectors;
-        if (base_unsaid(model, f.header)) unsaid = &f;
-        if (same_base(model, f.header) && (!named || f.bytes < named->bytes)) named = &f;
+        if (!projector_fits(model, f.header)) continue;
+        fit.push_back(&f);
+        if (same_base(model, f.header)) named.push_back(&f);
     }
-    if (named) return named->path;
-    return unsaid && projectors == 1 ? unsaid->path : "";
+    const std::vector<const CompanionFile *> & pool = named.empty() ? fit : named;
+    if (pool.empty()) return "";
+    // One projector in several precisions (one name among them): the smallest. Different ones that all
+    // fit: the person's choice.
+    const CompanionFile * pick = pool.front();
+    for (const CompanionFile * f : pool) {
+        if (name_key(f->header.name) != name_key(pick->header.name)) return "";
+        if (f->bytes < pick->bytes) pick = f;
+    }
+    return pick->path;
 }
 
 } // namespace
@@ -250,7 +261,7 @@ bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const Ggu
         return role == FileRole::Draft && shares_vocabulary(model, file) && !file.reads_target &&
                file.arch == model.arch;
     case CompanionKind::Projector:
-        return role == FileRole::Projector && (same_base(model, file) || base_unsaid(model, file));
+        return projector_fits(model, file);
     case CompanionKind::Adapter:
         return role == FileRole::Adapter && file.arch == model.arch;
     case CompanionKind::None:
@@ -281,10 +292,7 @@ std::string companion_used(CompanionKind kind,
                            const std::vector<CompanionFile> & folder) {
     // dt:srv.load.companion-named
     if (!named.path.empty() && companion_fits(kind, model, named.header)) return named.path;
-    const std::string found = companion_for(kind, model, folder);
-    const bool by_width = kind == CompanionKind::Projector && file_role(named.header) == FileRole::Projector &&
-                          named.header.n_embd > 0 && named.header.n_embd == model.n_embd;
-    return found.empty() && by_width ? named.path : found;
+    return companion_for(kind, model, folder);
 }
 
 FileRole file_role_hint(const std::string & name) {

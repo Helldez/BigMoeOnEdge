@@ -11,6 +11,11 @@ namespace bmoe {
 
 namespace {
 
+// The encoders a projector file may carry, each with the width it hands the model under
+// `<arch>.<modality>.projection_dim` (llama.cpp's KEY_PROJ_DIM). Its converter writes the text model's
+// hidden width there for every one, which is what pairs a projector with its model.
+constexpr const char * k_projector_modalities[] = {"vision", "audio"};
+
 // Read a gguf metadata value as an int, accepting any of the integer scalar types the
 // writer might have used for a count (llama.cpp writes expert counts as UINT32, but be
 // permissive). Returns `dflt` if the key is absent or not an integer scalar.
@@ -89,8 +94,13 @@ void fill_model_info(const gguf_context * gctx, GgufModelInfo & out) {
         // The hidden state's width. It is what a tensor crossing a host/device boundary actually
         // carries, so the split probe needs it to measure a crossing at the size this model pays.
         out.n_embd = meta_int(gctx, out.arch + ".embedding_length", 0);
-        // A projector's is the width it hands the model, which its encoder's own width is not.
-        if (out.n_embd == 0) out.n_embd = meta_int(gctx, out.arch + ".vision.projection_dim", 0);
+        // A projector's is the width it hands the model, which its encoder's own width is not: the
+        // first its encoders declare (one carrying both writes the same in each).
+        for (const char * modality : k_projector_modalities) {
+            if (out.n_embd != 0) break;
+            out.n_embd = meta_int(gctx, out.arch + "." + modality + ".projection_dim", 0);
+            out.projects = out.n_embd > 0;
+        }
         out.n_swa = meta_int(gctx, out.arch + ".attention.sliding_window", 0);
         out.n_block = meta_int(gctx, out.arch + ".block_count", 0);
         out.n_nextn = meta_int(gctx, out.arch + ".nextn_predict_layers", 0);

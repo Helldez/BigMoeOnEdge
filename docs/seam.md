@@ -270,7 +270,10 @@ when there is one), tokenizes a prompt with its images into text and image chunk
 session decodes through its own placed decode, so the arena, the prefill device and the route trace
 see an image's graphs as they see a text batch's. The library is built through upstream's own
 `LLAMA_BUILD_MTMD` hook, as a library of its own (`libmtmd`), and nothing in it is patched. Like
-`common`, it is not a stable API: a submodule bump re-reads these calls.
+`common`, it is not a stable API: a submodule bump re-reads these calls. One of them is read before any
+load: `mtmd_get_cap_from_file` (marked experimental upstream, the call llama-server makes for the same
+question) says which encoders a projector carries, from its header alone, so a projector with none the
+engine reads is never paired with a model.
 
 **A LoRA adapter: `llama_adapter_lora_init` and `llama_set_adapters_lora`.** `lora_adapter.cpp` is the one
 file that calls them, before the contexts are created as upstream asks. llama.cpp then adds each delta

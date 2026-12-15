@@ -588,12 +588,15 @@ part is refused with `400` rather than dropped.
 **Images.** A model loaded with its projector reads them (`GET /api/info` says so: `model.vision`,
 and `model.projector` names the file). The projector is the `mmproj` GGUF the model's own conversion
 writes. A model added from a Hugging Face repository downloads its own ([below](#post-apihfmodels)); one
-put in the model's folder by hand is paired by the headers: both name the same base model in
-`general.name`, letters and digits compared, and of several precisions that do, the smallest is used. A
-projector that names another model is never paired, however alone it is in the folder; the folder's only
-projector goes with a model only when one of the two headers has no name to check. Or name it with the
-`mmproj` parameter: there a projector whose output is as wide as the model's hidden state is used too,
-whatever it is called, since a fine-tune keeps its base's, and so is the one downloaded with the model.
+put in the model's folder by hand is paired by the headers: the projector's output
+(`clip.vision.projection_dim`) is as wide as the model's hidden state (`<arch>.embedding_length`), the
+check llama.cpp makes when it opens the pair, and it has an encoder for images, the input the engine
+reads (an audio-only projector is never paired: it would only cost its memory). The name is no part of it, since a conversion may rewrite
+the model's `general.name` and not the projector's (a quantized fine-tune keeps its base's projector);
+it only breaks a tie. Of several that fit, those naming the same base model in `general.name` (letters and
+digits compared) are preferred where any do; among them the smallest where they are one projector's
+precisions, and none where they are different projectors, which is the person's choice. Or name it with
+the `mmproj` parameter, or keep the one downloaded with the model.
 
 **LoRA adapters.** The `lora` parameter names one adapter (a gguf whose `general.type` is `adapter`) and
 `lora-scale` how strongly it is applied, `1` as it was trained. It is made for one model: the same

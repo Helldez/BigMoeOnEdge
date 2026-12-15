@@ -487,8 +487,7 @@ flowchart TD
 - when: a file was named
 - code: `server/model_files.cpp` · `companion_used`
 - condition: `if (!named.path.empty() && companion_fits(kind, model, named.header)) return named.path;`
-- A projector that names another model is still used where nothing else is found and it writes rows as
-  wide as the model reads: a fine-tune keeps its base's projector.
+- A projector fits where it writes rows as wide as the model reads, whatever its name.
 
 #### `srv.load.companion` — Which file of the folder is used unasked
 - parent: `srv.load.projector`
@@ -496,7 +495,8 @@ flowchart TD
 - code: `server/model_files.cpp` · `companion_for`
 - condition: `if (kind == CompanionKind::Adapter) return "";`
 - adapter → never: it changes the answers.
-- projector → the smallest that names the model; else the folder's only one, where a name is missing.
+- projector → of those as wide as the model reads, the ones naming the model where any do; the smallest
+  where they are one projector's precisions, none where they are different ones.
 - a draft file → the one that fits; none or several is no choice.
 
 #### `srv.load.draft-file` — A draft file is used only by the source that reads it

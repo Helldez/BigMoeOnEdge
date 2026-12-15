@@ -36,6 +36,11 @@ Semantic Versioning.
   against "Thinking", three wordings of the reload notice.
 
 ### Fixed
+- **A projector beside its model is paired by what it fits, not by its name** (#912). A model whose
+  conversion renamed it (unsloth's Gemma 4 26B-A4B QAT, "smart Q4_0, QAT-lossless") was never paired
+  with the projector it ships, which keeps the base's name, so it loaded without vision. A projector now
+  goes with a model when its output is as wide as the model reads and it encodes images; the name only
+  picks among several that fit.
 - **A projector named for one model no longer follows every other** (#897). Settings are shared by the
   models, so a projector chosen for one was opened with the next, and the load failed. One that does not
   fit is left out, and the setting says so.

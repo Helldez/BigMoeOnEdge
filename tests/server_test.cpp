@@ -61,6 +61,8 @@
 #include "url_entry.h"
 
 #include "bmoe/planner.h"
+#include "bmoe/probe.h"
+#include "gguf.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1934,62 +1936,95 @@ static void model_files_tests() {
     h.type.clear();
     check(file_role(h) == FileRole::Projector, "role: and an older one by its projector architecture");
     {
-        // The projector that goes with a model: by the base model both headers name, else the only one.
+        // The projector that goes with a model: one as wide as the model reads; the name breaks a tie.
         GgufHeaderFacts model;
         model.ok = true;
         model.arch = "qwen35moe";
         model.type = "model";
         model.n_block = 40;
+        model.n_embd = 2048;
         model.name = "Qwen3.6 35B A3B";
-        auto proj = [](const std::string & name) {
+        auto proj = [](const std::string & name, int width) {
             GgufHeaderFacts p;
             p.ok = true;
             p.arch = "clip";
             p.type = "mmproj";
             p.name = name;
+            p.n_embd = width;
+            p.reads_media = true;
             return p;
         };
         GgufHeaderFacts other = model;
         other.name = "Other 7B";
-        std::vector<CompanionFile> folder = {{"/m/other.gguf", other},
-                                             {"/m/mmproj-other.gguf", proj("Other 7B")},
-                                             {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}};
+        other.n_embd = 4096;
+        const std::vector<CompanionFile> folder = {{"/m/other.gguf", other},
+                                                   {"/m/mmproj-other.gguf", proj("Other 7B", 4096)},
+                                                   {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}};
         check(companion_for(CompanionKind::Projector, model, folder) == "/m/mmproj-qwen.gguf",
-              "pairing: the projector naming the same base model, hyphens and spaces aside");
+              "pairing: the projector as wide as the model reads");
         check(companion_for(CompanionKind::Projector, other, folder) == "/m/mmproj-other.gguf",
               "pairing: each model finds its own");
-        GgufHeaderFacts unnamed = model;
-        unnamed.name = "Something else";
-        check(companion_for(CompanionKind::Projector, unnamed, folder).empty(),
-              "pairing: two projectors and no name match is no choice");
-        check(companion_for(CompanionKind::Projector, unnamed, {{"/m/mmproj-only.gguf", proj("Whatever")}}).empty(),
-              "pairing: the folder's only projector names another model, so it is nobody else's");
-        check(companion_for(CompanionKind::Projector, unnamed, {{"/m/mmproj-only.gguf", proj("")}}) ==
-                  "/m/mmproj-only.gguf",
-              "pairing: the folder's only projector with no name of its own goes with the model");
-        GgufHeaderFacts nameless = model;
-        nameless.name = "";
-        check(companion_for(CompanionKind::Projector, nameless, {{"/m/mmproj-only.gguf", proj("Whatever")}}) ==
-                  "/m/mmproj-only.gguf",
-              "pairing: a model with no name takes the folder's only projector");
-        check(companion_for(CompanionKind::Projector, nameless, folder).empty(), "pairing: ...but never one of two");
-
-        // Two precisions of the model's projector: the smallest. One that fits by its width alone gives
-        // way to one that names the model, and one of another width does not fit.
+        GgufHeaderFacts renamed = model;
+        renamed.name = "Qwen3.6 35B A3B (smart Q4_0, QAT-lossless)";
+        check(companion_for(CompanionKind::Projector, renamed,
+                            {{"/m/mmproj-F16.gguf", proj("Qwen3.6-35B-A3B", 2048)}}) == "/m/mmproj-F16.gguf",
+              "pairing: a model its conversion renamed keeps its base's projector (#912)");
+        check(
+            companion_for(CompanionKind::Projector, model, {{"/m/mmproj.gguf", proj("Qwen3.6-35B-A3B", 4096)}}).empty(),
+            "pairing: a projector of another width is never the model's, whatever it is called");
+        check(companion_for(CompanionKind::Projector, model, {{"/m/mmproj.gguf", proj("Qwen3.6-35B-A3B", 0)}}).empty(),
+              "pairing: nor one that says no width");
+        check(companion_for(CompanionKind::Projector, renamed,
+                            {{"/m/a.gguf", proj("Family A", 2048)}, {"/m/b.gguf", proj("Family B", 2048)}})
+                  .empty(),
+              "pairing: two different projectors that fit and none naming the model are the person's choice");
         check(companion_for(CompanionKind::Projector, model,
-                            {{"/m/f32.gguf", proj("Qwen3.6-35B-A3B"), 900},
-                             {"/m/f16.gguf", proj("Qwen3.6-35B-A3B"), 450},
-                             {"/m/bf16.gguf", proj("Other 7B"), 10}}) == "/m/f16.gguf",
+                            {{"/m/a.gguf", proj("Family A", 2048)}, {"/m/qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}}) ==
+                  "/m/qwen.gguf",
+              "pairing: of two that fit, the one naming the model");
+
+        // One projector in several precisions: the smallest, of those that name the model where any do.
+        check(companion_for(CompanionKind::Projector, model,
+                            {{"/m/f32.gguf", proj("Qwen3.6-35B-A3B", 2048), 900},
+                             {"/m/f16.gguf", proj("Qwen3.6-35B-A3B", 2048), 450},
+                             {"/m/bf16.gguf", proj("Other 7B", 2048), 10}}) == "/m/f16.gguf",
               "pairing: of two that name the model, the smallest");
+        check(companion_for(CompanionKind::Projector, renamed,
+                            {{"/m/f32.gguf", proj("Qwen3.6-35B-A3B", 2048), 900},
+                             {"/m/f16.gguf", proj("Qwen3.6-35B-A3B", 2048), 450}}) == "/m/f16.gguf",
+              "pairing: ...and of one projector's precisions where none names the model");
         {
-            GgufHeaderFacts wide = model, tuned = proj("A Fine-tune");
-            wide.n_embd = tuned.n_embd = 2048;
-            const CompanionFile named{"/m/tuned.gguf", tuned};
-            check(companion_used(CompanionKind::Projector, wide, named, {}) == "/m/tuned.gguf",
-                  "pairing: a projector named by the person fits by the width it writes");
-            check(companion_used(CompanionKind::Projector, wide, named,
-                                 {{"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}}) == "/m/mmproj-qwen.gguf",
-                  "pairing: ...and gives way to the one that names the model");
+            // The width as a projector file writes it: under the encoder it carries, vision or audio alone.
+            namespace fs = std::filesystem;
+            const fs::path dir = fs::temp_directory_path() / ("bmoe-proj-test-" + std::to_string(std::rand()));
+            fs::create_directories(dir);
+            auto write_projector = [&](const std::string & file, const std::string & modality) {
+                gguf_context * g = gguf_init_empty();
+                gguf_set_val_str(g, "general.architecture", "clip");
+                gguf_set_val_str(g, "general.type", "mmproj");
+                gguf_set_val_bool(g, ("clip.has_" + modality + "_encoder").c_str(), true);
+                gguf_set_val_u32(g, ("clip." + modality + ".projection_dim").c_str(), 2048);
+                gguf_set_val_u32(g, ("clip." + modality + ".embedding_length").c_str(), 1152);
+                const std::string path = (dir / file).string();
+                gguf_write_to_file(g, path.c_str(), false);
+                gguf_free(g);
+                return probe_gguf_header(path.c_str());
+            };
+            const GgufHeaderFacts vision = write_projector("vision.gguf", "vision");
+            const GgufHeaderFacts audio = write_projector("audio.gguf", "audio");
+            check(vision.ok && vision.n_embd == 2048, "header: a vision projector's width is what it hands the model");
+            check(audio.ok && audio.n_embd == 2048, "header: ...and an audio-only one's");
+            check(vision.reads_media && companion_fits(CompanionKind::Projector, model, vision),
+                  "pairing: a vision projector of the model's width fits it");
+            check(!audio.reads_media && !companion_fits(CompanionKind::Projector, model, audio),
+                  "pairing: an audio-only one does not, since the engine reads no audio");
+            fs::remove_all(dir);
+        }
+        {
+            const CompanionFile named{"/m/tuned.gguf", proj("A Fine-tune", 2048)};
+            check(companion_used(CompanionKind::Projector, model, named, folder) == "/m/tuned.gguf",
+                  "pairing: a projector the person named that fits is the one used");
+            GgufHeaderFacts wide = model;
             wide.n_embd = 4096;
             check(companion_used(CompanionKind::Projector, wide, named, {}).empty(),
                   "pairing: a projector named for another model is left out, not failed on");
@@ -2043,7 +2078,7 @@ static void model_files_tests() {
         check(companion_for(CompanionKind::Drafter, target, {real}) == real.path,
               "drafter pairing: a name unlike the model's ('Qwendflash') pairs on the facts");
         check(companion_for(CompanionKind::Drafter, target,
-                            {{"/m/head.gguf", head}, {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}, real}) ==
+                            {{"/m/head.gguf", head}, {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}, real}) ==
                   real.path,
               "drafter pairing: a head file or a projector beside it is no draft model");
         GgufHeaderFacts other_vocab = drafter("Qwen3.6-35B-A3B-DFlash");
@@ -3548,6 +3583,7 @@ void header_facts_tests() {
     h.n_target_layers = 6;
     h.target_layer_max = 7;
     h.n_embd = 8;
+    h.reads_media = true;
     h.n_vocab = 9;
     h.vocab_hash = 0xfedcba9876543210ull;
     h.name = "n";

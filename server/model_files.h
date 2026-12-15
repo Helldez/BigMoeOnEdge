@@ -98,8 +98,11 @@ struct CompanionFile {
 
 // Whether a file goes with a model, read from both headers; no file name decides.
 //
-// A Projector names the same base model (`general.name`, compared by its letters and digits, since one
-// conversion writes "Qwen3.6 35B A3B" and another "Qwen3.6-35B-A3B"), or one of the two names none.
+// A Projector writes what is as wide as the model reads (its `clip.vision.projection_dim` against the
+// model's `<arch>.embedding_length`), the check the library makes when it loads the pair, and has an
+// encoder for an input the engine reads (`reads_media`: images; an audio-only one would only cost its
+// memory). Its name is no part of the fit: a conversion may rewrite it on the model and not on the
+// projector.
 //
 // An Adapter is of the model's architecture. Which weights it changes is in its tensor list, not its
 // header: the library asks that too (probe.h: probe_lora_fits).
@@ -114,21 +117,22 @@ bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const Ggu
 // The file of `folder` a load uses with nothing named, or "" when none does. A draft: the one that
 // fits; several are the person's choice, and a model that carries its own head needs no head file. The
 // plan weighs what is found beside the model's own head and no draft (docs/hardware-planning.md). A
-// projector: the one that names the model, the smallest where several do, as they differ only in
-// precision; else the folder's only projector, where a name is missing. An adapter: never, since it
+// projector: of those that fit, the ones that name the same base model (`general.name`, compared by its
+// letters and digits) where any do; among them the smallest where they are one projector in several
+// precisions (one name), the person's choice where they are different ones. An adapter: never, since it
 // changes the answers.
 std::string companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder);
 
 // The file of `kind` a load uses where the person named `named` (its path empty: none): that one where
 // it fits the model, else what companion_for finds. So a file named for one model never stops another
-// from loading. A projector the person named is used by its width alone too (what it writes is as wide as
-// the model reads) where none names the model: a fine-tune keeps its base's under a name of its own.
+// from loading.
 std::string companion_used(CompanionKind kind,
                            const GgufHeaderFacts & model,
                            const CompanionFile & named,
                            const std::vector<CompanionFile> & folder);
 
-// `general.name` as compared above: lowercase letters and digits, nothing else.
+// `general.name` as compared above: lowercase letters and digits, nothing else ("Qwen3.6 35B A3B" and
+// "Qwen3.6-35B-A3B" are one name).
 std::string name_key(const std::string & name);
 
 } // namespace bmoe::server

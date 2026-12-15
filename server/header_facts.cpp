@@ -33,6 +33,7 @@ json header_facts_json(const RemoteHeader & r) {
           {"n_target_layers", h.n_target_layers},
           {"target_layer_max", h.target_layer_max},
           {"n_embd", h.n_embd},
+          {"reads_media", h.reads_media},
           {"n_vocab", h.n_vocab},
           {"vocab_hash", h.vocab_hash},
           {"name", h.name},
@@ -96,6 +97,7 @@ bool header_facts_from(const json & j, RemoteHeader & out) {
         f.n_target_layers = h.at("n_target_layers").get<int>();
         f.target_layer_max = h.at("target_layer_max").get<int>();
         f.n_embd = h.at("n_embd").get<int>();
+        f.reads_media = h.at("reads_media").get<bool>();
         f.n_vocab = h.at("n_vocab").get<int>();
         f.vocab_hash = h.at("vocab_hash").get<uint64_t>();
         f.name = h.at("name").get<std::string>();
