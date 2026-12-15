@@ -135,10 +135,13 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
     // the 2670 MiB it holds, which the cores held all the same.
     const bool could_stream = s.model.is_moe;
     // Both are what lands in this pool: the share the device's private memory takes is not here.
+    const uint64_t base_host_compute = std::min(resident, s.placement.raw_host_compute_bytes);
+    const uint64_t base_host_context = std::min(resident - base_host_compute, s.placement.raw_host_context_bytes);
+    const uint64_t base_weights = resident - base_host_compute - base_host_context;
     const auto air_needed = [&](const ComputeDevice & d, uint64_t compute) {
         const bool in_place = is_yes(d.host_ptr_verified) && is_yes(d.host_ptr_buffers);
-        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
-        const uint64_t added = compute + (in_place ? 0 : resident);
+        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, base_weights));
+        const uint64_t added = compute + (in_place ? 0 : base_weights);
         const uint64_t base = could_stream ? resident : added;
         return (uint64_t) ((double) (base > own ? base - own : 0) * (double) s.pol.fits_air_ratio);
     };
@@ -149,13 +152,26 @@ SharedDeviceCandidate shared_device_candidate(const Planning & s, uint64_t resid
         if (d.is_cpu || !may_answer(s.req, s.p.config, d)) continue;
         std::string why;
         const char * plain = k_out_room; // the rest of the list is about room
-        const uint64_t compute = s.placement.device_compute_of(d.name);
+        // A shared-memory device the capacity fitter never placed a layer on has no projection of
+        // its own (llama.cpp takes a device with no stated memory out of the fit), but the session
+        // still reserves a compute buffer on it when the model is held whole there, sized like the
+        // host's graph at this width (compute_buffer_on). A caller who names the device for the
+        // answer (Writing the answer = HTP0) asks for it, so let it be weighed on that projection;
+        // without a name this stays the old "never projected" refusal.
+        const uint64_t projected = s.placement.device_compute_of(d.name);
+        const uint64_t compute =
+            projected > 0 ? projected : (answer_devices_named(s.req, s.p.config) ? compute_buffer_on(s.placement, &d) : 0);
+        // `resident` is s.held_all(): the weights held whole plus the host's own context and compute
+        // buffer. Moving the model to this device replaces that host compute buffer with the
+        // device's (compute_buffer_on gives the same figure where none was projected), so charge
+        // the difference instead of counting both; and count the weights alone when the bar asks
+        // what a copy of them adds.
         // What the move takes from this pool: the model and its compute buffer, less what lands in
         // memory of the device's own that the host never counted.
-        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, resident));
-        const uint64_t pooled = resident + compute - own;
+        const uint64_t own = device_private_share(d, compute + weights_in_own_buffers(d, base_weights));
+        const uint64_t pooled = resident - base_host_compute + compute - own;
         // What the device holds of it, against what its backend says it can take.
-        const uint64_t held = held_with_every_layer(s.placement, d, resident);
+        const uint64_t held = held_with_every_layer(s.placement, d, base_weights);
         const std::optional<uint64_t> bound = device_bound(d, s.placement);
         const std::string besides = own > 0 ? " (less the " + mib_text(own) + " of it held in " + d.name +
                                                   "'s own memory, which the host does not count)"
