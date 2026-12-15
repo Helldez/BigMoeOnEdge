@@ -406,6 +406,7 @@ Plan plan_run(const RunConfig & base,
     one_trial_a_load(p.config);
     plan_rules::choose_cache_warm(p, one_per_card, model, req, pol);
     plan_rules::choose_spec(p, base, one_per_card, model, projected, req, pol);
+    plan_rules::choose_ngram_resident(p, hw, model, req);
     // dt:plan.staging.drafting
     // A draft armed after the copy's rule (choose_spec decides last): a load that drafts keeps no rate
     // for the copy's side (record_side_rate), so the copy's trial would be armed again on every load and
