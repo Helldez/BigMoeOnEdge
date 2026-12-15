@@ -92,7 +92,7 @@ jobs:
       - name: Toolchain image from llama.cpp
         id: image
         run: |
-          sudo apt-get install -y -q python3-yaml > /dev/null
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
           echo "image=$(python3 scripts/llama-targets.py snapdragon-image)" >> "$GITHUB_OUTPUT"
 
       - name: Build the engine with the Hexagon, Vulkan and OpenCL backends (arm64)

@@ -44,10 +44,16 @@ endif()
 # nothing in ggml's list runs on a P100 as machine code, and it misses sm_60's FP16 intrinsics on
 # Maxwell's PTX. A source build for sm_60 ran Qwen3.6-35B-A3B at 42-47 tok/s on a rented P100.
 #
-# Only ggml's default list is changed: an explicit -DCMAKE_CUDA_ARCHITECTURES, or GGML_NATIVE's
-# build for the GPUs present, is left as given. The list is read from the ggml-cuda target, after
-# ggml has settled it.
-if(TARGET ggml-cuda AND NOT BMOE_CUDA_ARCHS_GIVEN AND NOT GGML_NATIVE)
+# Only for the shipped pack (BMOE_CUDA_PACK, which gpu-modules.yml sets): the machine code for every
+# architecture multiplies the compile time, which a build for one's own card does not need. And only
+# ggml's default list is changed: an explicit -DCMAKE_CUDA_ARCHITECTURES, or GGML_NATIVE's build for
+# the GPUs present, is left as given. The list is read from the ggml-cuda target, after ggml has
+# settled it.
+option(BMOE_CUDA_PACK "Build the CUDA module as the shipped pack: every architecture also as machine code" OFF)
+if(BMOE_CUDA_PACK AND TARGET ggml-cuda AND (BMOE_CUDA_ARCHS_GIVEN OR GGML_NATIVE))
+    message(FATAL_ERROR "BMOE_CUDA_PACK reshapes ggml's default CUDA list: leave CMAKE_CUDA_ARCHITECTURES unset and GGML_NATIVE off")
+endif()
+if(BMOE_CUDA_PACK AND TARGET ggml-cuda)
     get_target_property(_bmoe_cuda_ggml ggml-cuda CUDA_ARCHITECTURES)
     set(_bmoe_cuda "")
     set(_bmoe_cuda_majors "")

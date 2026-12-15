@@ -33,6 +33,8 @@
 # and this NDK's libc++_shared.so (the one the libs were built against).
 # scripts/stage-hexagon-jnilibs.ps1 puts them in the app.
 #
+#   HTP_ARCHS  only these skels, for a quicker local build (e.g. "v79"; default: every one
+#              ggml-hexagon declares, which is what a release ships). htp-skels.txt still lists all.
 #   GPU_DEPS   where android-gpu-deps.sh puts the Vulkan and OpenCL dependencies ($OUT/gpu-deps)
 set -euo pipefail
 
@@ -57,7 +59,9 @@ cmake -S /workspace -B "$OUT" \
 
 # The DSP skels are ExternalProjects and the llama.cpp subdirectory is EXCLUDE_FROM_ALL here:
 # bmoe-htp-skels builds every one ggml-hexagon declares (cmake/llama_targets.cmake).
-cmake --build "$OUT" --target bmoe-cli bmoe-server bmoe-htp-skels -j "$(nproc)"
+SKELS=(bmoe-htp-skels)
+if [ -n "${HTP_ARCHS:-}" ]; then SKELS=(); for v in $HTP_ARCHS; do SKELS+=("htp-$v"); done; fi
+cmake --build "$OUT" --target bmoe-cli bmoe-server "${SKELS[@]}" -j "$(nproc)"
 
 cp -f "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$OUT/"
 echo "built:"

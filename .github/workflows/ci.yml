@@ -106,7 +106,7 @@ jobs:
       # a release.
       - name: Targets from llama.cpp's release workflow
         run: |
-          sudo apt-get install -y -q python3-yaml > /dev/null
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
           python3 scripts/llama-targets.py hip
           python3 scripts/llama-targets.py snapdragon-image
       # WebKitGTK and the indicator library: bmoe-desktop builds where they are found, so this is

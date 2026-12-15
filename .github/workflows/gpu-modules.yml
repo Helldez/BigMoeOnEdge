@@ -149,7 +149,7 @@ jobs:
           case "${{ runner.os }}" in Windows) PY=python ;; *) PY=python3 ;; esac
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBMOE_BUILD_TESTS=OFF -DBMOE_BUILD_CLI=OFF -DBMOE_BUILD_SERVER=OFF -DBMOE_BUILD_DESKTOP=OFF \
-            -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DGGML_CUDA=ON | tee configure.log
+            -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DGGML_CUDA=ON -DBMOE_CUDA_PACK=ON | tee configure.log
           grep -F "bmoe: CUDA architectures " configure.log \
             || { echo "cmake/llama_targets.cmake did not set the CUDA architectures"; exit 1; }
           cmake --build build -j --target ggml-cuda

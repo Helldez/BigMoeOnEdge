@@ -12,8 +12,8 @@ Semantic Versioning.
   phone for a v85 one, so the phone ran its prompts on the CPU with nothing in the log. No build
   names a target any more, and each comes from where llama.cpp keeps it: the Hexagon skels and the
   CUDA architectures from its own CMake (`cmake/llama_targets.cmake`: a `bmoe-htp-skels` target for
-  every skel ggml-hexagon declares, and ggml's CUDA list with each PTX-only architecture also as
-  machine code), the HIP targets and the Snapdragon toolchain image from its release workflow, read
+  every skel ggml-hexagon declares, and for the shipped CUDA pack ggml's list with each PTX-only
+  architecture also as machine code), the HIP targets and the Snapdragon toolchain image from its release workflow, read
   as YAML (`scripts/llama-targets.py`, replacing `check-gpu-targets.py`). A llama.cpp bump now
   brings its new targets along. The APK's Hexagon build moves with it to the toolchain image llama.cpp's own
   release uses (v0.8, Hexagon SDK 6.7). Found and checked on a v85 phone by @ChristianKurz (#913).
