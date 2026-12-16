@@ -423,7 +423,7 @@ anyone looked at all, so the plan keeps three answers apart: *this machine has n
 
 None of this writes a backend or forks one. Every backend comes from ggml; the planning rules ask
 about **properties** — `shares_host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
-`runs_expert_op`, `identity_ok` — and never infer hardware from a name. An adapter may match a
+`runs_expert_op`, `runs_expert_view`, `identity_ok` — and never infer hardware from a name. An adapter may match a
 backend's public device description to a native API's device identity before recording a property,
 as the Metal memory-topology probe does above. That is how an NPU with two native quant formats
 excludes itself without a line in the rules written for it.

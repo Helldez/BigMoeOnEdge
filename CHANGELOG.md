@@ -30,6 +30,12 @@ Semantic Versioning.
   repository, split sets too, and nothing is downloaded or copied. Where the cache holds models, Add a
   folder of models offers it. They load from another device as well, by name and not by the hash the
   cache keeps them under, and are never deleted from here: other programs share them.
+- **A device expert cache is planned only where the device computes from it** (#904). llama.cpp's MoE
+  cache gives each layer a view of one large tensor, and the Snapdragon NPU's backend refuses a matmul on
+  a quantized weight that is a view: the cache was allocated and never read, and a model planned at 47
+  tok/s ran at 4-5 with its experts computed on the processor from the mapping. The plan now asks each
+  device that question too (`runs_expert_view`), and where it is refused the experts stream on the
+  processor, with the reason on the cache's setting. Holds for any device and any expert format.
 
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the

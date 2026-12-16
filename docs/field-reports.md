@@ -24,13 +24,15 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
   at about 22 tok/s; the log says `device expert cache: in-place fill refused (4 lanes asked), misses
   copied`. Decode runs at 5.5-8.4 tok/s (1.9 on MiniCPM5), the prompt at 4-7 tok/s, and the metrics CSV
   shows `io_ms` at 0 with hundreds of major faults per token.
-- **Cause.** Confirmed in the log, the CSV and the code: the plan priced each miss as a read from the
-  file straight into the cache's slot on several lanes, which the NPU's backend does not allow, so the
-  cache copies each miss out of the model's mapping one page fault at a time (about 270 us each).
-- **Fixed in** the next release (#876, #877): the plan knows which devices refuse the in-place fill, and
-  llama.cpp's cache now fills such a device staged, the misses read from the file on the fill's lanes into
-  host memory and uploaded, priced as such; the misses no longer fault one page at a time. The run on the
-  phone that confirms the speed is owed.
+- **Also seen on** 0.56.0 (#904), the same class of phone, a 12B MoE model of 384 experts at Q4_K_M: 47 tok/s
+  planned, 4-5 measured, about 700 major faults per token.
+- **Cause.** Read in the code, and what the metrics show: the cache gives each layer a view of one large
+  tensor, and the NPU's backend refuses a matmul on a quantized weight that is a view. The cache is then
+  allocated and never read, and the experts are computed on the processor from the model's mapping, one
+  page fault at a time (230-270 us each). The staged fill of 0.56.0 (#877) did not change it, since
+  nothing read the slots it would fill. The run on the phone that confirms it is owed.
+- **Fixed in** the next release (#904): the plan asks the device about the matmul over a view, and where it
+  is refused the experts stream on the processor, with the reason on the cache's setting.
 - **Workaround.** In Settings, Writing the answer: untick Automatic and every device (Processor only).
 
 ### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)

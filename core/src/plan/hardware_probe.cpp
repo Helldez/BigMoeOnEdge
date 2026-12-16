@@ -660,7 +660,9 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
     // One op per expert layout the file carries: a mixed quant is executed in every one of its
     // formats, so a device that lacks a kernel for any of them cannot run the experts as a whole.
     // Asked for each rather than for the commonest, which is what this used to do.
-    std::vector<ggml_tensor *> ops;
+    // Each is asked twice: over the weight as the file holds it, and over a view of a larger one, as a
+    // device expert cache binds its slots (ComputeDevice::runs_expert_view).
+    std::vector<ggml_tensor *> ops, view_ops;
     const std::vector<int> types =
         model.expert_type_ids.empty() ? std::vector<int>{model.expert_type_id} : model.expert_type_ids;
     for (int id : types) {
@@ -679,17 +681,27 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
         ggml_tensor * w = ggml_new_tensor_3d(ctx, type, n_embd, n_ff, (int64_t) model.n_expert);
         ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, 1, 1);
         ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, 1);
-        if (w && x && ids) ops.push_back(weight_mul_mat_id(ctx, w, x, ids));
+        // One slot more than the layer reads, as the cache allocates its own.
+        ggml_tensor * bank = ggml_new_tensor_3d(ctx, type, n_embd, n_ff, (int64_t) model.n_expert + 1);
+        if (!w || !x || !ids || !bank) continue;
+        ggml_tensor * slots =
+            ggml_view_3d(ctx, bank, n_embd, n_ff, (int64_t) model.n_expert, bank->nb[1], bank->nb[2], 0);
+        ops.push_back(weight_mul_mat_id(ctx, w, x, ids));
+        view_ops.push_back(weight_mul_mat_id(ctx, slots, x, ids));
     }
     if (!ops.empty() && ops.size() == types.size()) {
         for (ComputeDevice & d : hw.devices) {
             if (!d.is_cpu && !d.probe_here()) continue; // asked in another process, or unusable
             ggml_backend_dev_t dev = ggml_backend_dev_by_name(d.name.c_str());
             if (!dev) continue;
-            bool all = true;
-            for (ggml_tensor * op : ops)
-                all = all && ggml_backend_dev_supports_op(dev, op);
-            d.runs_expert_op = all ? Tri::Yes : Tri::No;
+            const auto runs_all = [dev](const std::vector<ggml_tensor *> & asked) {
+                return std::all_of(asked.begin(), asked.end(),
+                                   [dev](ggml_tensor * op) { return ggml_backend_dev_supports_op(dev, op); })
+                           ? Tri::Yes
+                           : Tri::No;
+            };
+            d.runs_expert_op = runs_all(ops);
+            d.runs_expert_view = runs_all(view_ops);
 
             // A device that executes this layout only out of a buffer type of its own needs the
             // weight converted at load. For a streamed expert that is fatal rather than merely
