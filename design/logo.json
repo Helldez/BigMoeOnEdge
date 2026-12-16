@@ -1,5 +1,5 @@
 {
-  "about": "The mark (docs/design.md, 'The logo'): the chip as a key, one filled square with its corners rounded by the UI's own 4 and two uneven eyes cut out of it, the left one larger, their centres level; two square pins above it and two below. Two pins carry the flow the engine is: the top left one in storage's colour, where the model comes in, the bottom right one in compute's, where it comes out worked; the others, and the body, are the ground's ink. 'inks' names where each ink comes from in design/palettes.json, the system light and dark palettes, so the mark never writes a colour of its own; drawn in one colour (a themed icon) every part takes that colour. On a 64 grid; scripts/design.py draws it for every UI from this file. 'moods' are the mascot's faces (docs/design.md, 'The mascot'): the eyes cut out of the body in each state of the engine, nothing else changes; a hole is a circle (cx, cy, r) or a rounded slit (x, y, w, h, r). 'icon' is the app icon: the mark on the ink ground, its share of the side, the body in white (the two gradient stops are the same ink: the icon is flat). The wordmark is the name in the UI's own face at its heaviest cut.",
+  "about": "The mark (docs/design.md, 'The logo'): the chip as a key, one filled square with its corners rounded by the UI's own 4 and two uneven eyes cut out of it, the left one larger, their centres level; two square pins above it and two below. Two pins carry the flow the engine is: the top left one in storage's colour, where the model comes in, the bottom right one in compute's, where it comes out worked; the others, and the body, are the ground's ink. 'inks' names where each ink comes from in design/palettes.json, the system light and dark palettes, so the mark never writes a colour of its own; drawn in one colour (a themed icon) every part takes that colour. On a 64 grid; scripts/design.py draws it for every UI from this file. 'moods' are the mascot's faces (docs/design.md, 'The mascot'): the eyes cut out of the body in each state of the engine, nothing else changes, and 'works' on those where the engine is at work (the face breathes). An eye is a circle (cx, cy, r), a rounded slit (x, y, w, h, r) or a closed lid: an arc w wide whose ends are at (x, y), bowed up or down. 'blink' is the face shut between two moods; 'motion' says how long a mood stays at least, how long the blink lasts and how long glad stays once an answer is done. 'icon' is the app icon: the mark on the ink ground, its share of the side, the body in white (the two gradient stops are the same ink: the icon is flat). The wordmark is the name in the UI's own face at its heaviest cut.",
   "box": [
     0,
     0,
@@ -73,59 +73,18 @@
     }
   ],
   "moods": {
-    "idle": [
-      [
-        26.5,
-        32,
-        4.6
-      ],
-      [
-        37.5,
-        32,
-        3.3
-      ]
-    ],
-    "busy": [
-      [
-        30.5,
-        32,
-        4.6
-      ],
-      [
-        41.5,
-        32,
-        3.3
-      ]
-    ],
-    "alert": [
-      [
-        26,
-        32,
-        5.2
-      ],
-      [
-        38.5,
-        32,
-        5.2
-      ]
-    ],
-    "sleep": [
-      [
-        21.9,
-        30.7,
-        9.2,
-        2.6,
-        1.3
-      ],
-      [
-        34.2,
-        30.7,
-        6.6,
-        2.6,
-        1.3
-      ]
-    ]
+    "idle": { "eyes": [[26.5, 32, 4.6], [37.5, 32, 3.3]] },
+    "measure": { "eyes": [[35, 32, 4.6], [46, 32, 3.3]], "works": true },
+    "load": { "eyes": [[30.5, 32, 4.6], [41.5, 32, 3.3]], "works": true },
+    "read": { "eyes": [[26.5, 43.5, 4.6], [37.5, 43.5, 3.3]], "works": true },
+    "write": { "eyes": [[34.5, 43, 4.6], [45.5, 43, 3.3]], "works": true },
+    "ask": { "eyes": [[24, 31, 6.4], [35, 30.5, 9, 3, 1.5]] },
+    "glad": { "eyes": [{ "lid": [23.5, 34.6, 13], "bow": "up" }, { "lid": [40.5, 33.8, 10], "bow": "up" }] },
+    "alert": { "eyes": [[23, 31, 7.2], [41, 31, 7.2]] },
+    "sleep": { "eyes": [{ "lid": [23.5, 31.4, 13], "bow": "down" }, { "lid": [40.5, 32.2, 10], "bow": "down" }] }
   },
+  "blink": [[21.9, 30.7, 9.2, 2.6, 1.3], [34.2, 30.7, 6.6, 2.6, 1.3]],
+  "motion": { "hold_ms": 1000, "blink_ms": 120, "glad_ms": 2000 },
   "icon": {
     "ground": "#111111",
     "scale": 0.62,

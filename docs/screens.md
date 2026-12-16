@@ -200,12 +200,19 @@ conversation with no folder.
   the drawer is closed there; on the Android and iPhone apps, while the open conversation is being
   answered, the loaded model's name (its file's, without `.gguf` or a shard suffix) sits under the
   title in small muted words.
-- **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
-  the logo breathing (still when the person asked for less motion) beside a few words on the stage,
-  "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then
-  "Thinking…", and while the prompt is read a thin bar in the `seal` colour that fills with the
-  engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
-  under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
+- **On the cutting mat.** The messages and the composer lie on the same mat as the Wizard's machine,
+  on every UI ([design.md](design.md#geometry)): it stays still while the messages scroll over it, and
+  words with no sheet of their own sit on a wash of the ground.
+- **Moe at the end of the conversation.** While a round runs, under the last message: Moe in the
+  mood of the stage ([design.md](design.md), "The mascot") beside a few words for it, "Sending…",
+  "Reading your message…" ("Still reading: a long message takes a while…" after 10 s), "Thinking…",
+  "Writing an answer" once its words show, "Waiting for you" when a tool needs a yes, and "Loading
+  the model…" before any of them while it loads. While the prompt is read a thin bar in the `seal`
+  colour fills with the engine's own count (the `prefill` event, docs/server-api.md); no figure, and
+  no bar for a prompt under 256 tokens, read in a blink. An answer not begun yet has no sheet of its
+  own. Once the answer is done Moe is glad for 2 s ("Done."), then goes, its place kept so the answer
+  being read does not jump; a stop or a failure ends on its notice instead. The same on the web UI,
+  Android and iOS.
 - **An empty conversation** on the web UI, once a local model is ready and the plan has seen the
   machine, opens on the machine itself: a strip of its parts on the cutting mat, drawn and wired as
   in the Wizard (storage, memory, every device that computes, the speed of the last answer
@@ -525,7 +532,7 @@ server's, beside a code the app reads for a colour.
   yourself are never changed." and, after Apply, the settings it changed, each a link to its row
   in Settings.
 - **The machine on the mat**, top to bottom as the bytes travel: storage, memory, the devices in
-  use, the speed, on the same cutting mat as the web UI (a hairline grid with ruler ticks, in the
+  use, the speed, on the same cutting mat as the web UI (a hairline grid centred on the screen, in the
   line colour). Each part is its picture on a plate (the server's `picture`, `host.storage_picture`
   and `host.memory_picture`, drawn in the text's ink from the app's own copy of the drawing; a
   picture the app does not carry leaves the plate empty) and beside it its role's key, its name and

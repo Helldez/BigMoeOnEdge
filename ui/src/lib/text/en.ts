@@ -59,6 +59,7 @@ export const en = {
   'buddy.noModel': 'No model loaded',
   'buddy.hello': 'Private: everything stays on this computer.',
   'waiting.sending': 'Sending…',
+  'waiting.done': 'Done.',
   'waiting.reading': 'Reading your message…',
   'waiting.readingLong': 'Still reading: a long message takes a while…',
   'status.empty': 'No model loaded',
@@ -133,7 +134,6 @@ export const en = {
   'message.edit.send': 'Send again',
   'message.thinking': 'Thinking',
   'message.thinking.live': 'Thinking…',
-  'message.reading': 'Reading your message…',
   'message.regenerate': 'Answer again',
 
   'composer.label': 'Message',

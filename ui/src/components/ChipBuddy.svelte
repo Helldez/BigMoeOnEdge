@@ -6,26 +6,28 @@
   import { modelTitle } from '../lib/modelName';
   import { server } from '../stores/server.svelte';
   import { t } from '../lib/text';
-  import Moe, { type Mood } from './Moe.svelte';
+  import { engineMood } from '../lib/mood';
+  import Moe from './Moe.svelte';
 
-  let said = $derived.by((): { text: string; mood: Mood } => {
+  let mood = $derived(engineMood(server.connected, server.info?.state));
+  let text = $derived.by(() => {
     const info = server.info;
-    if (!server.connected) return { text: t('buddy.unreachable'), mood: 'sleep' };
-    if (!info) return { text: t('buddy.waking'), mood: 'busy' };
-    if (info.state === 'planning') return { text: t('buddy.measuring'), mood: 'busy' };
-    if (info.state === 'loading') return { text: t('buddy.loading'), mood: 'busy' };
-    if (info.state === 'error') return { text: t('buddy.error'), mood: 'alert' };
-    if (info.state === 'empty') return { text: t('buddy.noModel'), mood: 'sleep' };
-    return { text: t('buddy.hello'), mood: 'idle' };
+    if (!server.connected) return t('buddy.unreachable');
+    if (!info) return t('buddy.waking');
+    if (info.state === 'planning') return t('buddy.measuring');
+    if (info.state === 'loading') return t('buddy.loading');
+    if (info.state === 'error') return t('buddy.error');
+    if (info.state === 'empty') return t('buddy.noModel');
+    return t('buddy.hello');
   });
   let name = $derived(server.info?.state === 'ready' ? (server.info.model?.name ? modelTitle(server.info.model.name) : '') : '');
 </script>
 
-<div class="buddy {said.mood}" role="status" aria-live="polite">
-  <Moe mood={said.mood} size={40} />
+<div class="buddy {mood}" role="status" aria-live="polite">
+  <Moe {mood} size={40} />
   <p class="said">
     {#if name}<strong class="name">{name}</strong>{/if}
-    <span class="text">{said.text}</span>
+    <span class="text">{text}</span>
   </p>
 </div>
 

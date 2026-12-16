@@ -66,7 +66,7 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   `provider_protocol`, `connect` (with `config_edit`, the in-place settings editor Connect writes
   through); its bundled skills are `skills/`.
 - `ui/`: the web UI (Svelte + TypeScript). Settings are rendered from `GET /api/params`: never
-  name an engine parameter in the UI. `design/`: the look (palettes, the mark, the faces) once;
+  name an engine parameter in the UI. `design/`: the look (palettes, the mark, the faces, the mat) once;
   `scripts/design.py` writes every UI's files from it (`docs/design.md`): never hand-edit those. `catalog/models.json`: the model catalog, as data;
   `catalog/sources.json`: the publishers and rules the server discovers more models by, as data;
   `catalog/clients.json`: the apps the server can connect, as data.

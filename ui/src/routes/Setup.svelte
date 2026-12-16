@@ -22,6 +22,7 @@
   import { graphicsState } from '../lib/graphics';
   import { readProgress, type Progress } from '../lib/progressEvent';
   import { libraryRows, recommendedEntry, setupChoices } from '../lib/library';
+  import type { LogoMood } from '../lib/logo';
   import { href, keyHref } from '../lib/route';
   import type { CatalogEntry } from '../lib/types';
   import { agent } from '../stores/agent.svelte';
@@ -193,11 +194,11 @@
   });
 
   // Moe says the engine's state beside the title: working, in trouble, or asleep with no model yet.
-  let mood = $derived<'idle' | 'busy' | 'alert' | 'sleep'>(
+  let mood = $derived<LogoMood>(
     error || packError || actionError || dl?.state === 'error'
       ? 'alert'
       : installing || loadingNow || dl?.state === 'running'
-        ? 'busy'
+        ? 'load'
         : server.ready
           ? 'idle'
           : 'sleep',
