@@ -504,6 +504,12 @@ except where noted:
 
 ## Upgrading llama.cpp
 
+Compare the bundled-backend pass in `core/src/plan/hardware_probe.cpp` with
+`ggml_backend_load_all_from_path` and `ggml_backend_load_best` in
+`ggml/src/ggml-backend-reg.cpp` at every pin change. Keep the module families, registration order
+and variant scoring in step, since an omitted family will not load and a different registry
+order changes the planner's hardware fingerprint.
+
 Because the submodule pins the `bmoe/expert-ready-hook` fork branch (section 3), a bump
 rebases that branch's commits (the hook, and the Hexagon weight writes of section 3b) onto the new
 upstream tag, pushes it as a new branch, and re-pins:

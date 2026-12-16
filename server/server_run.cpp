@@ -243,7 +243,7 @@ void load_backends_and_packs(const std::string & data_dir, bool load) {
                      p.c_str(), version());
     if (load) {
         platform::prepare_backend_modules(extra_backend_modules(platform::executable_dir(), pack_dirs));
-        register_backends(pack_dirs);
+        register_backends(pack_dirs, frontend::explicit_backend_module());
     }
 }
 

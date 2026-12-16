@@ -3,8 +3,10 @@
 #include "access.h"
 #include "atomic_file.h"
 #include "json_util.h"
+#include "model_files.h"
 #include "param_keys.h"
 #include "plan_view.h"
+#include "platform.h"
 #include "server_seams.h"
 
 #include "bmoe/measured_knobs.h"
@@ -162,6 +164,15 @@ ModelLibrary::FolderRefusal App::apply_model_folders(const SettingsStore::ModelF
     return lib.set_folders(dir, scans);
 }
 
+std::string App::unlisted_hf_cache() const {
+    const std::string hub = platform::hf_hub_dir();
+    std::error_code ec;
+    if (hub.empty() || !fs::is_directory(fs::u8path(hub), ec)) return "";
+    for (const std::string & root : lib.model_roots())
+        if (fs::equivalent(fs::u8path(root), fs::u8path(hub), ec)) return "";
+    return scan_model_files(hub).empty() ? "" : fs::u8path(hub).generic_u8string();
+}
+
 json App::models_object() {
     json o = lib.list();
     const SettingsStore::ModelFolders chosen = store.model_folders();
@@ -176,7 +187,8 @@ json App::models_object() {
         {"chosen_models_dir", chosen.models_dir.empty() ? "" : fs::u8path(chosen.models_dir).generic_u8string()},
         {"models_dir_at_launch", !opt.models_dir.empty()},
         {"launch_scan_dirs", launch_scans},
-        {"chosen_scan_dirs", chosen_scans}};
+        {"chosen_scan_dirs", chosen_scans},
+        {"hf_cache", unlisted_hf_cache()}};
     // The models loaded here, newest first (paths as the listing spells them).
     json recent = json::array();
     for (const std::string & p : store.recent_models())

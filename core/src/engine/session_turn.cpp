@@ -9,6 +9,7 @@ void Session::Impl::Turn::summarize(IMetricsSink * sink) {
     RunSummary & s = res.summary;
     s.arch = im.arch;
     s.n_expert = im.info.n_expert;
+    s.device_cache_mb = im.cfg.moe.device_cache_mb;
     s.n_generated = n_gen;
     s.n_predict = n_predict;
     s.gen_seconds = gen_seconds;

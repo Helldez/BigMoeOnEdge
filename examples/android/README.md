@@ -46,13 +46,16 @@ and opens its page.
    fetches what Vulkan and OpenCL need), then stages the same way:
 
    ```bash
-   docker run --rm -v <repo>:/workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.7 \
+   docker run --rm -v <repo>:/workspace "$(python3 <repo>/scripts/llama-targets.py snapdragon-image)" \
        bash /workspace/scripts/build-hexagon-android.sh
    powershell -File ../../scripts/stage-hexagon-jnilibs.ps1
    ```
 
-   The release APK is built this way by CI, with a skel for every NPU generation the backend
-   supports (v73 to v81) and with both GPU backends, so one APK fits every phone and the planner
+   The image is the one llama.cpp's own Android Snapdragon release builds in, and the skels are one
+   per NPU generation ggml-hexagon declares: the build takes the skels from llama.cpp's own CMake
+   (`cmake/llama_targets.cmake`) and the image from its release workflow (`scripts/llama-targets.py`,
+   which needs PyYAML), so neither is written down here. The release APK is built this way by CI, with every
+   one of those skels and with both GPU backends, so one APK fits every phone and the planner
    measures whichever devices the phone has. A local APK built with `build-android.ps1` has the
    CPU alone.
 

@@ -110,7 +110,8 @@ inline constexpr const char * k_local_only_code = "local_only";
 // `..` resolved, and inside one of `roots` - the folders whose models the server lists. A relative
 // path is taken relative to the first root, the models folder. False, with the reason, for a path
 // that resolves anywhere else, so a confined client cannot have the server open another file
-// through `../` or a link. An empty path (no model) is returned as it is.
+// through `../` or a link. One link is followed out of a root and kept by its name: a Hugging Face
+// cache's, from a snapshot to that cache's blobs (hf_cache.h). An empty path (no model) is returned as it is.
 bool confine_model_path(const std::string & requested,
                         const std::vector<std::string> & roots,
                         std::string & out,

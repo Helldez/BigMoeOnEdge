@@ -21,7 +21,7 @@ cmake_minimum_required(VERSION 3.21)
 # --version, and the run-parameter preamble of every metrics CSV), so a committed benchmark file
 # says which engine produced it. Keep it in step with CHANGELOG.md and the app's versionName:
 # scripts/check-version.sh compares the three, in CI and against the tag before a release builds.
-project(bigmoeonedge VERSION 0.56.0 LANGUAGES CXX)
+project(bigmoeonedge VERSION 0.56.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -179,7 +179,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt")
     if(APPLE AND GGML_METAL)
         enable_language(OBJCXX)
     endif()
+    # Whether the CUDA architectures were chosen by whoever configured this build, read before ggml
+    # sets its default: cmake/llama_targets.cmake reshapes only ggml's own default list.
+    if(DEFINED CMAKE_CUDA_ARCHITECTURES)
+        set(BMOE_CUDA_ARCHS_GIVEN ON)
+    endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
+    include(cmake/llama_targets.cmake)
     # Upstream's headers are upstream's code: included as system headers, so a warning inside one
     # (common/'s jinja headers have unused static functions) is not reported against our sources.
     foreach(_t llama llama-common ggml ggml-base mtmd)

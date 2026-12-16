@@ -26,4 +26,11 @@ inline bool read_file_bytes(const std::filesystem::path & p, std::string & out) 
     return true;
 }
 
+// Whether `p` is somewhere under `dir`, not `dir` itself. Read from the two paths alone, so what a
+// link or a `..` in them leads to is the caller's to resolve first.
+inline bool is_under_folder(const std::filesystem::path & p, const std::filesystem::path & dir) {
+    const std::filesystem::path rel = p.lexically_relative(dir);
+    return !rel.empty() && rel != "." && *rel.begin() != "..";
+}
+
 } // namespace bmoe::server
