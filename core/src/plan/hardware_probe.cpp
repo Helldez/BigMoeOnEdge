@@ -380,13 +380,16 @@ namespace {
 // One module load, with the lines a start's log needs: what is being loaded, printed before the
 // load — a driver can stop a module's init for as long as the process lives (#862), and this is
 // the line such a start leaves as its last — then what came of it and how long it took.
-void load_module_logged(const std::string & path) {
+void load_module_logged(const std::string & path, BackendLoadGuard * guard, BackendStep step = BackendStep::Load) {
+    // dt:plan.facts.backend-probe
+    if (guard && !guard->begin(path, step)) return;
     const size_t slash = path.find_last_of("/\\");
     const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
     log_printf(LogLevel::Info, "loading backend module %s ...", file.c_str());
     const auto t0 = std::chrono::steady_clock::now();
     const ggml_backend_reg_t reg = ggml_backend_load(path.c_str());
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+    if (guard) guard->finish();
     if (reg)
         log_printf(LogLevel::Info, "backend module %s registered %s in %lld ms", file.c_str(),
                    ggml_backend_reg_name(reg), (long long) ms.count());
@@ -397,7 +400,8 @@ void load_module_logged(const std::string & path) {
 
 void load_backend_modules_of(const std::filesystem::path & dir,
                              const std::vector<std::string> & files,
-                             const std::string & backend) {
+                             const std::string & backend,
+                             BackendLoadGuard * guard) {
     const std::string base_name = kModulePrefix + backend + kModuleExtension;
     std::string base;
     std::vector<BackendVariant> variants;
@@ -407,8 +411,11 @@ void load_backend_modules_of(const std::filesystem::path & dir,
             base = file;
             continue;
         }
+        const std::string path = (dir / std::filesystem::u8path(file)).u8string();
+        if (guard && !guard->begin(path, BackendStep::Inspect)) continue;
         log_printf(LogLevel::Info, "reading backend module %s exports ...", file.c_str());
-        const pio::ModuleFacts facts = pio::probe_module((dir / std::filesystem::u8path(file)).u8string());
+        const pio::ModuleFacts facts = pio::probe_module(path);
+        if (guard) guard->finish();
         if (!facts.loaded) {
             const char * reason = facts.load_error.empty() ? "the system loader refused it" : facts.load_error.c_str();
             log_printf(LogLevel::Warn, "skipping backend module %s: %s", file.c_str(), reason);
@@ -425,7 +432,7 @@ void load_backend_modules_of(const std::filesystem::path & dir,
     if (winner.score > 0)
         log_printf(LogLevel::Info, "backend module choice for %s: %s (score %d) of %zu variants", backend.c_str(),
                    winner.file.c_str(), winner.score, variants.size());
-    load_module_logged((dir / std::filesystem::u8path(winner.file)).u8string());
+    load_module_logged((dir / std::filesystem::u8path(winner.file)).u8string(), guard);
 }
 
 } // namespace
@@ -459,7 +466,9 @@ std::vector<std::string> extra_backend_modules(const std::string & exe_dir,
     return out;
 }
 
-void register_backends(const std::vector<std::string> & extra_dirs, const std::string & explicit_module) {
+void register_backends(const std::vector<std::string> & extra_dirs,
+                       const std::string & explicit_module,
+                       BackendLoadGuard * guard) {
     // Once: llama_backend_init() loads nothing when the registry is already filled, and a second
     // pass here would count the modules the first one loaded as linked in.
     if (g_backends_looked) return;
@@ -493,13 +502,15 @@ void register_backends(const std::vector<std::string> & extra_dirs, const std::s
         const std::filesystem::path module_dir = std::filesystem::u8path(dir);
         for (const char * backend : pass_order) {
             const auto modules = by_backend.find(backend);
-            if (modules != by_backend.end()) load_backend_modules_of(module_dir, modules->second, backend);
+            if (modules != by_backend.end())
+                load_backend_modules_of(module_dir, modules->second, backend,
+                                        modules->first == "cpu" ? nullptr : guard);
         }
-        if (!explicit_module.empty()) load_module_logged(explicit_module);
+        if (!explicit_module.empty()) load_module_logged(explicit_module, guard);
         // Then the folders the front-end installed backends into, one module per backend the
         // executable's folder did not already supply, so no device is registered twice.
         for (const std::string & m : extra_backend_modules(dir, extra_dirs))
-            load_module_logged(m);
+            load_module_logged(m, guard, BackendStep::Pack);
     } else {
         ggml_backend_load_all();
     }

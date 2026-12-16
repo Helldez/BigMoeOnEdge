@@ -327,15 +327,30 @@ Q4_K_M at 42-47 tok/s on a rented P100, where the 0.43.1 pack's probe aborted.
 
 ## When a backend module never finishes loading
 
-A start that binds its port and then never answers can indicate a compute backend module whose load
-did not return. The port is bound before the modules load (`server/server_run.cpp`). The startup log
-names each pack module before its preload, each bundled variant before its exports are read, and
-each selected module before registration. Registration logs its result and elapsed time. If the
-start stops during one of these steps, the last line identifies the module and what it was doing.
-A connect succeeds, the port is the server's; every request then waits with no answer for as long as
-the process lives. A port genuinely in use is a different failure: another process holds it, and the
-start moves to the next free port under `--port-fallback` and says so, or else says it cannot listen
-and ends.
+On a host with loadable backends, the server and CLI check a new non-CPU module in a child
+process before loading it themselves. The child opens one file, reports that the call returned
+and exits. A variant's exports and its registration are checked separately. An installed pack's
+check includes its preload. A normal refusal to register still goes through the usual loader
+diagnostics. The bundled CPU keeps its score-based selection and its place in the load order.
+Linked backends need no check.
+
+If the child hangs for 120 seconds or crashes, that module is skipped. Other modules can still
+register. The server answers `503` with `code: "starting"` while checking modules. The desktop
+shows the module name. After startup the log and the app show the reason for each skip.
+
+**To retry after fixing a driver**, remove the single `backend-probes/<number>.state` file named
+in the warning from the data folder, then restart. The key includes the module's absolute path,
+size, modification time and the operation. Replacing the module normally changes the key.
+An unchanged module with a recorded result needs no child on the next start.
+
+A driver can change while the module stays the same. The parent records `loading` before entering
+the loader and replaces it with `ready` when the call returns. If the parent hangs during that
+call, stop it and start it again. The unfinished marker sends that module back through the child.
+The 120-second bound applies to the child. The parent's own driver call cannot be interrupted.
+
+The startup log names the module before each step and gives the registration result and time.
+A port genuinely in use still triggers the next free port under `--port-fallback` or an error
+at bind time.
 
 The known case is the AMD driver's `VK_LAYER_AMD_switchable_graphics` implicit Vulkan layer, on a
 laptop with an AMD integrated GPU beside an NVIDIA discrete card. On that combination the layer
@@ -358,7 +373,6 @@ route to the same card that does not go through Vulkan at all. Renaming a module
 to `ggml-vulkan.dll.off`) is the heavier escape: it disables the backend rather than the driver's
 fault, on every machine the folder is copied to, and the next install puts it back.
 
-On releases before the per-module log lines, a log silent past early warnings was itself the
-signature. The start-time probe in #862 is the next step: skip a module that does not finish and
-say why. An explicit `GGML_BACKEND_PATH` still registers after the bundled modules and before
-installed packs.
+On older releases a module could leave the port bound and every request waiting. From 0.57.0
+the last startup line identifies the module. An explicit `GGML_BACKEND_PATH` still registers after
+the bundled modules and before installed packs.

@@ -22,6 +22,8 @@ struct ServerSeams {
     // Load the compute backends at start. A test with a scripted engine computes nothing, and leaves
     // them out so its start does not wait on the machine's driver (a GPU library compiled at load).
     bool load_backends = true;
+    // A deliberately stuck test module should not keep a gate waiting the full driver bound.
+    int backend_probe_seconds = 0;
     // The home folder whose agents Connect sets up ("" is the user's own): a test keeps its hands off
     // the real ones.
     std::string home;

@@ -13,7 +13,8 @@ a single ~25-line hook on a fork branch with an explicit sunset (see below and
 frontend/       what every front-end does the same way: user_dirs (the per-user data, config and
                 home folders, and the folder each model's measurements are kept in), so what one measured is
                 the others', and backend_env (what the compute backends read from their environment,
-                one table set before any loads); linked by bmoe-cli, bmoe-server and the desktop app
+                one table set before any loads). The CLI and server also share backend_start,
+                which checks modules in a child and remembers each result in the data folder
 cli/            bmoe-cli: main.cpp runs a command line and reports the run, over the bmoe_cli_lib
                 library (cli.h): cli_args (the flags, the parameter table's and its own, and the
                 usage), cli_env (the engine's env overrides, the only place they are read),

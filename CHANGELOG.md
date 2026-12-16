@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.57.2] - 2026-12-17
+
+### Fixed
+- **A compute module that hangs on first load no longer holds up every start** (#862). The server
+  and CLI try the module in a child first. After 120 seconds they stop the child and continue with
+  the other backends. The log and app name the skipped module and say how to retry. The desktop
+  shows which module it is waiting for. [How it works](docs/backends.md#when-a-backend-module-never-finishes-loading).
+
 ## [0.57.1] - 2026-12-16
 
 ### Fixed
