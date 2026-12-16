@@ -325,18 +325,6 @@ architecture at the same or a later minor, and ggml ships Pascal as sm_61), so a
 PTX, needed R575 and missed sm_60's FP16 instructions. A source build for sm_60 ran Qwen3.6-35B-A3B
 Q4_K_M at 42-47 tok/s on a rented P100, where the 0.43.1 pack's probe aborted.
 
-### Before the pack is on a release, or without it
-
-Nothing waits for the pack. The installers and archives carry Vulkan on Linux and Windows, so an
-NVIDIA or AMD card runs on it from the first start; the pack adds a backend the planner measures
-against Vulkan (on #694's Turing card, CUDA ran about a third faster). A release attaches its pack
-when its module is built, which can be hours after the installers where llama.cpp moved, and the app
-offers it from the feed then (Settings, Backends). Machine code for every architecture of the list is
-what makes the shipped module slow to build: one built for one's own card is quicker, with the CUDA
-toolkit and a compiler (the README's "Build from source", adding `-DGGML_CUDA=ON
--DCMAKE_CUDA_ARCHITECTURES=native`; without the second, ggml's whole default list is built, since a
-modules build turns `GGML_NATIVE` off), and beside `bmoe-cli` it loads like the shipped one.
-
 ## When a backend module never finishes loading
 
 A start that binds its port and then never answers can indicate a compute backend module whose load
