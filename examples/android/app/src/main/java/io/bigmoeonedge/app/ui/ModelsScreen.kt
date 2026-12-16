@@ -523,7 +523,7 @@ private fun CompanionRow(m: LocalModel, onUse: () -> Unit, onDelete: (() -> Unit
     Column {
         Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Hint(
-            listOf(FileRole.label(m.role), formatBytes(m.bytes), FileRole.goesWith(m.goesWith), if (m.folder.isEmpty()) "" else "in ${m.folder}")
+            listOf(FileRole.label(m.role), formatBytes(m.bytes), FileRole.goesWith(m.goesWith, m.fits), if (m.folder.isEmpty()) "" else "in ${m.folder}")
                 .filter { it.isNotEmpty() }.joinToString(", "),
         )
         val choosable = m.settingKey.isNotEmpty()

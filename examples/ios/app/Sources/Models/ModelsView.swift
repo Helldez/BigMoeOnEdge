@@ -465,7 +465,7 @@ struct ModelsView: View {
                         if m.chosen { Badge(text: Words.t("models.adapter.used"), color: Palette.ok) }
                         Badge(text: FileRole.label(m.role))
                     }
-                    Text([ByteText.format(m.bytes), FileRole.goesWith(m.goesWith), m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
+                    Text([ByteText.format(m.bytes), FileRole.goesWith(m.goesWith, fits: m.fits), m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
                         .joined(separator: ", "))
                         .font(.ui(13)).foregroundStyle(Palette.muted)
                     if !m.settingKey.isEmpty {

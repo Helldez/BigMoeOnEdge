@@ -933,6 +933,8 @@ export const en = {
   'models.companion.for': 'for {names}',
   'models.companion.forMore': 'for {names} and {n} more',
   'models.companion.forNone': 'for no model you have',
+  'models.companion.fits': 'fits {names}: choose it in Settings',
+  'models.companion.fitsMore': 'fits {names} and {n} more: choose it in Settings',
   'models.adapter.use': 'Use',
   'models.adapter.stop': 'Stop using',
   'models.adapter.used': 'In use',

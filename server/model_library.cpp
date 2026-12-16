@@ -456,16 +456,23 @@ json ModelLibrary::list() {
         const std::string role = c.value("role", "");
         if (role.empty() || role == file_role_name(FileRole::Model) || role == file_role_name(FileRole::Other))
             continue;
-        json models = json::array();
+        json models = json::array(), fit_only = json::array();
         for (const json & m : local) {
             if (m.value("role", "") != file_role_name(FileRole::Model)) continue;
-            // The projector a load of the model uses, or a file that fits it.
+            // The projector a load of the model uses, or a file of another kind that fits it. A projector
+            // that only fits is no load's by itself (model_files.h: companion_for): said apart, as one
+            // a person may choose.
             bool goes = !m.value("projector", "").empty() && m["projector"] == c["name"];
             for (const CompanionKind kind : k_companion_kinds)
-                goes = goes || fits(kind, m.value("path", ""), c.value("path", ""));
-            if (goes) models.push_back(m.value("name", ""));
+                if (kind != CompanionKind::Projector)
+                    goes = goes || fits(kind, m.value("path", ""), c.value("path", ""));
+            if (goes)
+                models.push_back(m.value("name", ""));
+            else if (fits(CompanionKind::Projector, m.value("path", ""), c.value("path", "")))
+                fit_only.push_back(m.value("name", ""));
         }
         c["goes_with"] = std::move(models);
+        if (!fit_only.empty()) c["fits"] = std::move(fit_only);
     }
 
     json catalog = json::array();

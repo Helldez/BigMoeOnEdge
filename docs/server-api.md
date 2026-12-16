@@ -589,15 +589,18 @@ part is refused with `400` rather than dropped.
 **Images.** A model loaded with its projector reads them (`GET /api/info` says so: `model.vision`,
 and `model.projector` names the file). The projector is the `mmproj` GGUF the model's own conversion
 writes. A model added from a Hugging Face repository downloads its own ([below](#post-apihfmodels)); one
-put in the model's folder by hand is paired by the headers: the projector's output
-(`clip.vision.projection_dim`) is as wide as the model's hidden state (`<arch>.embedding_length`), the
-check llama.cpp makes when it opens the pair, and it has an encoder for images, the input the engine
-reads (an audio-only projector is never paired: it would only cost its memory). The name is no part of it, since a conversion may rewrite
-the model's `general.name` and not the projector's (a quantized fine-tune keeps its base's projector);
-it only breaks a tie. Of several that fit, those naming the same base model in `general.name` (letters and
-digits compared) are preferred where any do; among them the smallest where they are one projector's
-precisions, and none where they are different projectors, which is the person's choice. Or name it with
-the `mmproj` parameter, or keep the one downloaded with the model.
+put in the model's folder by hand is paired by its headers and its folder, both at once. It fits: its
+output (`clip.vision.projection_dim`) is as wide as the model's hidden state (`<arch>.embedding_length`),
+the check llama.cpp makes when it opens the pair, and it has an encoder for images, the input the engine
+reads (an audio-only projector is never paired: it would only cost its memory). And it belongs, since
+many models share one width: its `general.name` names the model (the same letters and digits, or the
+words of one starting the other, where what the longer adds is not a number carrying the version on:
+`gemma-4-26B-A4B-it` belongs to `gemma-4-26B-A4B-it-qat`, `Qwen3` not to `Qwen3.6`), or the model is
+alone in its folder (other quantizations of it aside), where whatever sits beside it was put there for
+it. Those naming the model come first; among them the smallest where they are one projector's
+precisions, and none where they are different projectors, which is the person's choice. One that only
+fits is never paired by itself: name it with the `mmproj` parameter (Settings lists every one that fits
+the model), or keep the one downloaded with the model.
 
 **LoRA adapters.** The `lora` parameter names one adapter (a gguf whose `general.type` is `adapter`) and
 `lora-scale` how strongly it is applied, `1` as it was trained. It is made for one model: the same
@@ -1201,7 +1204,8 @@ with it, by `general.name`, "" when none does); `draft` (a draft head for specul
 `<arch>.nextn_predict_layers`); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
 all); `""` when the header could not be read. A UI lists anything but `model` and `""` apart from
 the models, as files that are not loaded on their own. A `projector`, `draft` or `adapter` carries `goes_with`, the
-names of the models listed that it fits, and one that is used only where the person chooses it (an
+names of the models listed that it fits (a projector: that a load of them uses, [Images](#chat)), a
+projector `fits` where it fits others no load pairs it with by itself (chosen in Settings), and one that is used only where the person chooses it (an
 adapter) `setting`: `{"key", "chosen"}`, the parameter that names it and whether it names this file, so a
 UI offers Use and Stop using without knowing the parameter. Catalog `status`: `on_disk`, `downloading`, `available`. `files` is every file of the
 entry with its URL, in order, for a client that downloads for itself (a phone, where the server

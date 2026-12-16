@@ -216,13 +216,32 @@ std::string name_key(const std::string & name) {
     return k;
 }
 
-namespace {
-
-// Whether the two headers name one base model.
-bool same_base(const GgufHeaderFacts & a, const GgufHeaderFacts & b) {
-    const std::string key = name_key(a.name);
-    return !key.empty() && key == name_key(b.name);
+std::vector<std::string> name_words(const std::string & name) {
+    std::vector<std::string> words(1);
+    for (char c : name) {
+        if (std::isalnum((unsigned char) c))
+            words.back() += (char) std::tolower((unsigned char) c);
+        else if (!words.back().empty())
+            words.emplace_back();
+    }
+    if (words.back().empty()) words.pop_back();
+    return words;
 }
+
+bool one_model_name(const std::string & a, const std::string & b) {
+    const std::vector<std::string> x = name_words(a), y = name_words(b);
+    if (x.empty() || y.empty()) return false;
+    if (name_key(a) == name_key(b)) return true;
+    const std::vector<std::string> & shorter = x.size() < y.size() ? x : y;
+    const std::vector<std::string> & longer = x.size() < y.size() ? y : x;
+    if (!std::equal(shorter.begin(), shorter.end(), longer.begin())) return false;
+    // What the longer name adds is a variant of the model (a tuning, a quantization recipe), never a
+    // number going on from the shorter one's last word: "Qwen3" names another model than "Qwen3.6".
+    const std::string & added = longer[shorter.size()];
+    return !std::all_of(added.begin(), added.end(), [](unsigned char c) { return std::isdigit(c); });
+}
+
+namespace {
 
 // The weights a draft reads with the model's own: the same vocabulary at the same hidden width.
 bool shares_vocabulary(const GgufHeaderFacts & model, const GgufHeaderFacts & draft) {
@@ -231,24 +250,36 @@ bool shares_vocabulary(const GgufHeaderFacts & model, const GgufHeaderFacts & dr
 }
 
 // What a projector writes is as wide as what the model reads: the pair's only contract, and what the
-// library checks when it loads them. A name is a label a conversion may rewrite on one file and not the
-// other (a quantized fine-tune keeps its base's projector), so it only breaks a tie. And it encodes an
-// input the engine reads: one that does not would only cost its memory.
+// library checks when it loads them. And it encodes an input the engine reads: one that does not would
+// only cost its memory. Fitting is not belonging: models of one width are many (three families at 2048
+// on one phone), so a fit lets a person choose the pair, and a load takes it alone only where the files
+// also say the two are one model (projector_for).
 bool projector_fits(const GgufHeaderFacts & model, const GgufHeaderFacts & file) {
     return file_role(file) == FileRole::Projector && file.reads_media && file.n_embd > 0 && file.n_embd == model.n_embd;
 }
 
+// Every other model in the folder is this one (other quantizations, other conversions of it): a folder
+// of one model, where whatever projector sits beside it was put there for it.
+bool alone_in_folder(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
+    for (const CompanionFile & f : folder)
+        if (file_role(f.header) == FileRole::Model && !one_model_name(model.name, f.header.name)) return false;
+    return true;
+}
+
 std::string projector_for(const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
+    // The ones that name the model where any do; else, in a folder of this model alone, every one that fits.
     std::vector<const CompanionFile *> fit, named;
     for (const CompanionFile & f : folder) {
         if (!projector_fits(model, f.header)) continue;
         fit.push_back(&f);
-        if (same_base(model, f.header)) named.push_back(&f);
+        if (one_model_name(model.name, f.header.name)) named.push_back(&f);
     }
-    const std::vector<const CompanionFile *> & pool = named.empty() ? fit : named;
+    const std::vector<const CompanionFile *> & pool = !named.empty()                   ? named
+                                                      : alone_in_folder(model, folder) ? fit
+                                                                                       : named;
     if (pool.empty()) return "";
     // One projector in several precisions (one name among them): the smallest. Different ones that all
-    // fit: the person's choice.
+    // belong: the person's choice.
     const CompanionFile * pick = pool.front();
     for (const CompanionFile * f : pool) {
         if (name_key(f->header.name) != name_key(pick->header.name)) return "";
