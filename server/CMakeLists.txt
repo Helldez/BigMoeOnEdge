@@ -94,6 +94,7 @@ add_library(bmoe_server_core STATIC
     metrics_records.cpp
     json_util.cpp
     model_files.cpp
+    hf_cache.cpp
     download_policy.cpp
     sha256.cpp
     hf_repo.cpp

@@ -33,9 +33,9 @@ bool parse_shard_name(const std::string & name, ShardName & out);
 std::string shard_file_name(const std::string & stem, int index, int count);
 
 struct ModelFiles {
-    std::string folder;             // the subfolder of the scanned directory it is in, "" for the directory itself
-    std::string first;              // the file a load opens: the name itself, or shard 1 of the set
-    int count = 1;                  // files the model is made of
+    std::string folder; // where in the scanned directory it is ('/' between folders), "" for the directory itself
+    std::string first;  // the file a load opens: the name itself, or shard 1 of the set
+    int count = 1;      // files the model is made of
     std::vector<std::string> files; // the ones present, in shard order
     bool complete() const { return (int) files.size() == count; }
 };
@@ -47,7 +47,8 @@ std::vector<ModelFiles> group_model_files(const std::vector<std::string> & names
 // The models in `dir` and in each folder directly inside it, which is where a split set downloaded
 // as a repository's folder lands ("<dir>/<model>/<model>-00001-of-00003.gguf"). Exactly one level:
 // a folder inside a subfolder is not entered, and neither is a link to a folder, so a link cannot
-// make the scan loop or reach outside `dir` through a name inside it. A model found in a subfolder
+// make the scan loop or reach outside `dir` through a name inside it. The one layout read deeper is
+// the Hugging Face cache's (hf_cache.h), whose snapshots are where its files have names. A model found in a subfolder
 // carries its name in `folder`; every name is grouped within its own folder. Opening one is still
 // confine_model_path's decision (access.h), which resolves links and refuses anything outside the
 // roots whatever the listing showed.
