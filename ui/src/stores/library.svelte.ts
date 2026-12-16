@@ -3,7 +3,7 @@
 // list and the statuses.
 import { api, errorText, isStopped } from '../lib/api';
 import type { LibraryRow } from '../lib/library';
-import type { CatalogEntry, DiscoveredModel, ModelsResponse } from '../lib/types';
+import type { CatalogEntry, DiscoveredModel, LocalModel, ModelsResponse } from '../lib/types';
 import { advisor } from './advisor.svelte';
 import { server } from './server.svelte';
 
@@ -103,6 +103,19 @@ export class LibraryActions {
     void this.run(`dl:${m.id}`, async () => {
       const a = await api.discoverAdd({ ...m, name });
       await this.added(a.id);
+    });
+  }
+
+  /** Uses a companion file that is used only where it is chosen, or stops using it: the setting the
+   *  server names for it, which the next load reads. */
+  toggleCompanion(m: LocalModel): void {
+    const setting = m.setting;
+    if (!setting) return;
+    void this.run(`use:${m.path}`, async () => {
+      server.setConfig(
+        await api.updateConfig(setting.chosen ? { reset: [setting.key] } : { values: { [setting.key]: m.path } }),
+      );
+      await library.refresh();
     });
   }
 

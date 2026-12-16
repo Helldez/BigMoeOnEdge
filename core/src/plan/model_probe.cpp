@@ -13,6 +13,7 @@
 
 #include "bmoe/probe.h"
 
+#include "../engine/media_input.h"
 #include "../io/platform_io.h"
 #include "../moe/gguf_offsets.h"
 #include "../moe/tensor_names.h"
@@ -42,6 +43,8 @@ GgufHeaderFacts probe_gguf_header(const char * model_path) {
     h.n_target_layers = info.n_target_layers;
     h.target_layer_max = info.target_layer_max;
     h.n_embd = info.n_embd;
+    // Only a projector is asked: the library reads the file as one and logs a failure for any other.
+    h.reads_media = info.projects && detail::MediaInput::reads_inputs_of(model_path);
     h.n_vocab = info.n_vocab;
     h.vocab_hash = info.vocab_hash;
     h.name = info.name;
@@ -49,6 +52,13 @@ GgufHeaderFacts probe_gguf_header(const char * model_path) {
     h.split_count = info.split_count;
     h.split_tensors = info.split_tensors;
     return h;
+}
+
+bool probe_lora_fits(const char * model_path, const char * adapter_path) {
+    const GgufOffsets adapter = read_gguf_offsets(adapter_path);
+    if (!adapter.ok) return false;
+    const GgufOffsets model = read_gguf_offsets(model_path);
+    return model.ok && lora_matches(model, adapter);
 }
 
 ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {

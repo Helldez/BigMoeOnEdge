@@ -288,11 +288,15 @@ flowchart TD
     srv_layers["<b>srv.layers</b><br/>Settings layers: defaults #lt; plan #lt; person #lt; launch"]
     srv_api_think["<b>srv.api-think</b><br/>An API client thinks unless the operator said otherwise"]
     srv_config_unmet["<b>srv.config.unmet</b><br/>Which settings the plan could not follow"]
+    srv_config_unmet_file["<b>srv.config.unmet-file</b><br/>A file named for another model is said to be unused"]
     srv_forget_missing["<b>srv.forget-missing</b><br/>A saved model that is gone is forgotten"]
     srv_autoload["<b>srv.autoload</b><br/>Load at start"]
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
     srv_load_projector["<b>srv.load.projector</b><br/>A vision model plans with its projector"]
+    srv_load_lora["<b>srv.load.lora</b><br/>A LoRA adapter is used with the model it was made for"]
+    srv_load_companion_named["<b>srv.load.companion-named</b><br/>The file named where it fits, else the one found"]
+    srv_load_companion["<b>srv.load.companion</b><br/>Which file of the folder is used unasked"]
     srv_load_draft_file["<b>srv.load.draft-file</b><br/>A draft file is used only by the source that reads it"]
     srv_load_draft_file_kept["<b>srv.load.draft-file-kept</b><br/>The file named, else the one beside the model"]
     srv_load_moot_trial["<b>srv.load.moot-trial</b><br/>A measurement the person's settings rule out is given up"]
@@ -335,7 +339,11 @@ flowchart TD
     srv_loader_stopped["<b>srv.loader.stopped</b><br/>A stopped load ends empty, not in error"]
     srv_cancel_job["<b>srv.cancel.job</b><br/>Cancellation reaches work that has no session yet"]
     srv_layers -->|"API requests"| srv_api_think
-    srv_load_auto -->|"planning"| srv_load_projector
+    srv_config_unmet --> srv_config_unmet_file
+    srv_load_auto -->|"planning, and again as the load opens"| srv_load_projector
+    srv_load_auto -->|"planning, and again as the load opens"| srv_load_lora
+    srv_load_projector -->|"a file was named"| srv_load_companion_named
+    srv_load_projector -->|"none named, or it does not fit"| srv_load_companion
     srv_load_auto -->|"planning, and again as the load opens"| srv_load_draft_file
     srv_load_draft_file -->|"a draft file is used"| srv_load_draft_file_kept
     srv_load_auto -->|"the load opens, or the settings are checked"| srv_load_moot_trial
@@ -421,6 +429,13 @@ flowchart TD
 - A decision marked `unmet` (`plan.devices.unused`) is listed while the setting still holds the value
   that plan answered. Changed → gone, until the next plan.
 
+#### `srv.config.unmet-file` — A file named for another model is said to be unused
+- parent: `srv.config.unmet`
+- code: `server/app.cpp` · `App::config_object`
+- condition: `if (!named.empty() && p->get(opened) != named)`
+- The projector and the adapter a load of the current model leaves out (`srv.load.projector`,
+  `srv.load.lora`) are listed beside the settings the plan could not follow.
+
 #### `srv.forget-missing` — A saved model that is gone is forgotten
 - parent: —
 - code: `server/settings_store.cpp` · `SettingsStore::forget_missing_model`
@@ -438,9 +453,10 @@ flowchart TD
 #### `srv.config.paths` — Paths that write are launch-only
 - parent: —
 - code: `server/system_routes.cpp` · `register_system_routes` (`PUT /api/config`)
-- condition: `if (d && d->type == ParamType::Path && it.key() != param_key::model)`
-- `PUT /api/config` refuses a path parameter other than the model (a trace file, a records folder).
-  The model must lie under the model roots, unless the request comes from loopback.
+- condition: `if (d && !reads && d->type == ParamType::Path)`
+- `PUT /api/config` refuses a path parameter the engine writes (a trace file, a records folder). The
+  model and the files made for it (a row with a `companion` kind) are only read, and must lie under the
+  model roots unless the request comes from loopback.
 - Accepted values go to the person's layer. They neither load nor re-plan.
 
 #### `srv.load.auto` — Plan before loading
@@ -456,15 +472,41 @@ flowchart TD
 
 #### `srv.load.projector` — A vision model plans with its projector
 - parent: `srv.load.auto`
-- when: planning
-- code: `server/app_load.cpp` · `measure_plan`
-- condition: `if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);`
-- The projector is the companion `.gguf` in the same folder.
+- when: planning, and again as the load opens
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `cfg.mmproj = lib.companion_used(CompanionKind::Projector, cfg.model_path, cfg.mmproj);`
+- The one named, or with none named the one downloaded with the model, where it fits; else the one in the
+  model's folder (`srv.load.companion-named`).
+
+#### `srv.load.lora` — A LoRA adapter is used with the model it was made for
+- parent: `srv.load.auto`
+- when: planning, and again as the load opens
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `cfg.lora.file = lib.companion_used(CompanionKind::Adapter, cfg.model_path, cfg.lora.file);`
+- The one named where its architecture and every weight it changes are the model's (`probe_lora_fits`);
+  otherwise none, and the settings say so (`srv.config.unmet-file`).
+
+#### `srv.load.companion-named` — The file named where it fits, else the one found
+- parent: `srv.load.projector`
+- when: a file was named
+- code: `server/model_files.cpp` · `companion_used`
+- condition: `if (!named.path.empty() && companion_fits(kind, model, named.header)) return named.path;`
+- A projector fits where it writes rows as wide as the model reads, whatever its name.
+
+#### `srv.load.companion` — Which file of the folder is used unasked
+- parent: `srv.load.projector`
+- when: none named, or it does not fit
+- code: `server/model_files.cpp` · `companion_for`
+- condition: `if (kind == CompanionKind::Adapter) return "";`
+- adapter → never: it changes the answers.
+- projector → of those as wide as the model reads, the ones naming the model where any do; the smallest
+  where they are one projector's precisions, none where they are different ones.
+- a draft file → the one that fits; none or several is no choice.
 
 #### `srv.load.draft-file` — A draft file is used only by the source that reads it
 - parent: `srv.load.auto`
 - when: planning, and again as the load opens
-- code: `server/app_load.cpp` · `pair_draft`
+- code: `server/app_load.cpp` · `pair_files`
 - condition: `if (!drafts && !open) return "";`
 - A run that drafts with a draft model or with the model's head gets its file, and so does a plan
   being made with no source named: it weighs each (`plan.facts.drafter`, `plan.facts.head-file`,
@@ -473,8 +515,8 @@ flowchart TD
 #### `srv.load.draft-file-kept` — The file named, else the one beside the model
 - parent: `srv.load.draft-file`
 - when: a draft file is used
-- code: `server/app_load.cpp` · `pair_draft`
-- condition: `return found.empty() && drafts ? named : found;`
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `return used.empty() && drafts ? named : used;`
 - The file the person named is used where it fits the model (`companion_fits`): the same vocabulary
   (token count and hash) and hidden width, target layers within the model's blocks for a draft model,
   the same architecture for a head. Otherwise the one file of the model's folder that fits is
@@ -1807,6 +1849,7 @@ flowchart TD
     open_read_layout["<b>open.read.layout</b><br/>Which tensors are the routed experts"]
     open_read_layout_rule["<b>open.read.layout.rule</b><br/>An expert tensor: a block's 3-D weight indexed by the expert count"]
     open_read_chat["<b>open.read.chat</b><br/>Chat template"]
+    open_load_lora["<b>open.load.lora</b><br/>Load the LoRA adapter beside the model"]
     open_read_vision["<b>open.read.vision</b><br/>Vision projector"]
     open_hook_gate_mirror["<b>open.hook.gate-mirror</b><br/>Route-ahead's gate: int8 or float"]
     open_hook_gate_mirror_auto["<b>open.hook.gate-mirror.auto</b><br/>Auto: time both kernels, int8 when no slower"]
@@ -1939,7 +1982,8 @@ flowchart TD
     open_load_top_k -.-> open_load_mtp_head
     open_load_mtp_head -.-> open_read_layout
     open_read_layout -.-> open_read_chat
-    open_read_chat -.-> open_read_vision
+    open_read_chat -.-> open_load_lora
+    open_load_lora -.-> open_read_vision
     open_read_vision -.-> open_hook_gate_mirror
     open_hook_gate_mirror -.-> open_hook_decide_probe
     open_hook_decide_probe -.-> open_ctx_callback
@@ -2088,6 +2132,13 @@ flowchart TD
 - yes → the GGUF's template. Its thinking control is probed once here, and whether it takes several
   tool calls in one turn is read (`req.render.parallel`).
 - A template that does not load → a warning, and raw prompts.
+
+#### `open.load.lora` — Load the LoRA adapter beside the model
+- parent: —
+- code: `core/src/engine/lora_adapter.cpp` · `load_lora_adapter`
+- condition: `if (!cfg.enabled()) return true;`
+- An adapter llama.cpp refuses for this model fails the open, and so does one that switches on at a
+  phrase in the prompt. Applied to the model's contexts and to the answer check's reference.
 
 #### `open.read.vision` — Vision projector
 - parent: —

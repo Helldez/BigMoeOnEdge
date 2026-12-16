@@ -11,6 +11,11 @@ namespace bmoe {
 
 namespace {
 
+// The encoders a projector file may carry, each with the width it hands the model under
+// `<arch>.<modality>.projection_dim` (llama.cpp's KEY_PROJ_DIM). Its converter writes the text model's
+// hidden width there for every one, which is what pairs a projector with its model.
+constexpr const char * k_projector_modalities[] = {"vision", "audio"};
+
 // Read a gguf metadata value as an int, accepting any of the integer scalar types the
 // writer might have used for a count (llama.cpp writes expert counts as UINT32, but be
 // permissive). Returns `dflt` if the key is absent or not an integer scalar.
@@ -89,6 +94,13 @@ void fill_model_info(const gguf_context * gctx, GgufModelInfo & out) {
         // The hidden state's width. It is what a tensor crossing a host/device boundary actually
         // carries, so the split probe needs it to measure a crossing at the size this model pays.
         out.n_embd = meta_int(gctx, out.arch + ".embedding_length", 0);
+        // A projector's is the width it hands the model, which its encoder's own width is not: the
+        // first its encoders declare (one carrying both writes the same in each).
+        for (const char * modality : k_projector_modalities) {
+            if (out.n_embd != 0) break;
+            out.n_embd = meta_int(gctx, out.arch + "." + modality + ".projection_dim", 0);
+            out.projects = out.n_embd > 0;
+        }
         out.n_swa = meta_int(gctx, out.arch + ".attention.sliding_window", 0);
         out.n_block = meta_int(gctx, out.arch + ".block_count", 0);
         out.n_nextn = meta_int(gctx, out.arch + ".nextn_predict_layers", 0);
@@ -208,6 +220,41 @@ GgufOffsets read_gguf_offsets(const char * path) {
         gguf_free(gctx);
     }
     return out;
+}
+
+bool lora_matches(const GgufOffsets & model, const GgufOffsets & adapter) {
+    static const std::string a_tail = ".lora_a", b_tail = ".lora_b", embd_tail = "token_embd.weight";
+    const auto ends = [](const std::string & s, const std::string & tail) {
+        return s.size() > tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+    };
+    // A weight's two extents, its experts counted once: an expert tensor's pair is as deep as it is.
+    struct Extent {
+        uint64_t in = 0, out = 0;
+    };
+    const auto extents_of = [](const GgufOffsets & file) {
+        std::unordered_map<std::string, Extent> all;
+        for (const TensorExtent & t : file.extents) {
+            const uint64_t rows = std::max<uint64_t>(1, file.rows_by_name.at(t.name));
+            all[t.name] = {file.elems_by_name.at(t.name) / (rows * std::max<uint64_t>(1, t.third)), rows};
+        }
+        return all;
+    };
+    const std::unordered_map<std::string, Extent> weights = extents_of(model), deltas = extents_of(adapter);
+    int pairs = 0;
+    for (const auto & [name, a] : deltas) {
+        if (!ends(name, a_tail)) continue;
+        const std::string weight = name.substr(0, name.size() - a_tail.size());
+        const auto w = weights.find(weight);
+        const auto b = deltas.find(weight + b_tail);
+        if (w == weights.end() || b == deltas.end()) return false;
+        // The token table is read a row at a time, so its pair is stored the other way round.
+        const bool table = weight == embd_tail || ends(weight, embd_tail);
+        const bool fits = table ? w->second.in == b->second.out && w->second.out == a.out
+                                : w->second.in == a.in && w->second.out == b->second.out;
+        if (!fits) return false;
+        ++pairs;
+    }
+    return pairs > 0;
 }
 
 GgufModelInfo read_gguf_model_info(const char * path) {

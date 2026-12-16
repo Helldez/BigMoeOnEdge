@@ -239,6 +239,8 @@ const char * param_group_name(ParamGroup g) {
     switch (g) {
     case ParamGroup::Model:
         return "model";
+    case ParamGroup::Companions:
+        return "companions";
     case ParamGroup::Generation:
         return "generation";
     case ParamGroup::Devices:
@@ -269,6 +271,8 @@ const char * param_group_label(ParamGroup g) {
     switch (g) {
     case ParamGroup::Model:
         return "Model";
+    case ParamGroup::Companions:
+        return "Images and adapters";
     case ParamGroup::Generation:
         return "Generation";
     case ParamGroup::Devices:
@@ -299,6 +303,8 @@ const char * param_group_help(ParamGroup g) {
     switch (g) {
     case ParamGroup::Model:
         return "The model file to run. Apps with a model list choose it there.";
+    case ParamGroup::Companions:
+        return "Files used beside the model: one lets it read images, one changes how it answers.";
     case ParamGroup::Generation:
         return "The answer's length, thinking and the context it reads.";
     case ParamGroup::Devices:
@@ -326,7 +332,7 @@ const char * param_group_help(ParamGroup g) {
 }
 
 bool param_group_shapes_answer(ParamGroup g) {
-    return g == ParamGroup::Sampling || g == ParamGroup::Lossy;
+    return g == ParamGroup::Companions || g == ParamGroup::Sampling || g == ParamGroup::Lossy;
 }
 
 bool param_group_read_only(ParamGroup g) {
@@ -346,6 +352,7 @@ const char * param_group_part(ParamGroup g) {
     case ParamGroup::Prefetch:
         return "storage";
     case ParamGroup::Model:
+    case ParamGroup::Companions:
     case ParamGroup::Generation:
     case ParamGroup::Sampling:
     case ParamGroup::Lossy:
@@ -358,6 +365,7 @@ const char * param_group_part(ParamGroup g) {
 const char * param_group_place(ParamGroup g) {
     switch (g) {
     case ParamGroup::Model:
+    case ParamGroup::Companions:
     case ParamGroup::Generation:
     case ParamGroup::Sampling:
     case ParamGroup::Lossy:

@@ -31,6 +31,7 @@ constexpr size_t k_hf_stand_in_ways = 8;
 struct HfRequest {
     HfRef ref;
     std::string name, token;
+    bool projector = true; // download the model's projector with it, where the repository has one
 };
 
 // The request's repository, model name and token; false with the response already sent.
@@ -53,6 +54,13 @@ bool read_hf_request(const httplib::Request & req, httplib::Response & res, HfRe
             return false;
         }
         out.token = body["token"].get<std::string>();
+    }
+    if (body.contains("projector")) {
+        if (!body["projector"].is_boolean()) {
+            send_error(res, 400, "projector must be a boolean", "invalid_request");
+            return false;
+        }
+        out.projector = body["projector"].get<bool>();
     }
     if (body.contains("name") && body["name"].is_string()) out.name = body["name"].get<std::string>();
     if (out.name.empty()) out.name = out.ref.file;
@@ -86,6 +94,7 @@ bool list_hf_models(App & app, httplib::Response & res, const HfRequest & r, std
         complete_split_sets(
             models, read_split_parts(*app.net, app.opt.hf_endpoint, r.ref, candidates, r.token, app.scratch_dir),
             k_hf_stand_in_ways);
+    pair_projectors(r.ref, models);
     return true;
 }
 
@@ -93,6 +102,7 @@ bool find_hf_model(httplib::Response & res, const HfRequest & r, const std::vect
     for (const HfModel & m : models)
         if (m.name == r.name) {
             out = m;
+            if (!r.projector) out.projector = {};
             return true;
         }
     send_error(res, 404, r.ref.repo + " has no model named " + r.name, "not_found");
@@ -103,8 +113,10 @@ json hf_model_json(const HfModel & m) {
     json files = json::array();
     for (const HfFile & f : m.files)
         files.push_back({{"path", f.path}, {"bytes", f.bytes}});
-    return json{{"name", m.name},   {"quant", m.quant},         {"bytes", m.bytes}, {"role", m.role},
-                {"count", m.count}, {"complete", m.complete()}, {"files", files}};
+    json j{{"name", m.name},   {"quant", m.quant},         {"bytes", m.bytes}, {"role", m.role},
+           {"count", m.count}, {"complete", m.complete()}, {"files", files}};
+    if (!m.projector.path.empty()) j["projector"] = {{"path", m.projector.path}, {"bytes", m.projector.bytes}};
+    return j;
 }
 
 } // namespace

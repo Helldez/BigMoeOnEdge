@@ -14,10 +14,11 @@ public enum HF {
     }
 
     /// The body of the three requests: the repository as typed, the model where one is meant, a
-    /// token where given.
-    public static func body(repo: String, name: String = "", token: String) -> JSON {
+    /// token where given, and `projector` false to leave the repository's projector out.
+    public static func body(repo: String, name: String = "", token: String, projector: Bool = true) -> JSON {
         var o: [String: JSON] = ["repo": .string(repo.trimmingCharacters(in: .whitespacesAndNewlines))]
         if !name.isEmpty { o["name"] = .string(name) }
+        if !projector { o["projector"] = .bool(false) }
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { o["token"] = .string(t) }
         return .object(o)
@@ -56,6 +57,8 @@ public struct HFModel: Equatable, Sendable, Identifiable {
     public let complete: Bool
     /// What the file name suggests it is for: a hint that only orders the listing; inspect reads the header.
     public let role: String
+    /// The size of the projector the repository has for it, downloaded with it unless left out; 0 without one.
+    public let projectorBytes: Int64
     public var id: String { name }
 }
 
@@ -73,7 +76,8 @@ public struct HFModels: Equatable, Sendable {
         file = j["file"].string(or: "")
         models = (j["models"].array ?? []).map {
             HFModel(name: $0["name"].string(or: ""), quant: $0["quant"].string(or: ""), bytes: $0["bytes"].int64(or: 0),
-                    count: $0["count"].int(or: 1), complete: $0["complete"].bool(or: true), role: $0["role"].string(or: "model"))
+                    count: $0["count"].int(or: 1), complete: $0["complete"].bool(or: true), role: $0["role"].string(or: "model"),
+                    projectorBytes: $0["projector"]["bytes"].int64(or: 0))
         }
     }
 }
@@ -87,7 +91,7 @@ public struct HFFacts: Equatable, Sendable {
     public let complete: Bool
     public let readable: Bool
     public let arch: String
-    /// What the header says the file is for: `model`, `projector`, `draft`, `other`.
+    /// What the header says the file is for: `model`, `projector`, `draft`, `adapter`, `other`.
     public let role: String
     public let isMoE: Bool
     public let nExpert: Int
@@ -104,7 +108,7 @@ public struct HFFacts: Equatable, Sendable {
     public let disk: String
     public let memory: String
     /// The verdict as a code a screen colours by (`fits`, `no_streaming`, `will_not_fit`, `no_disk`,
-    /// `not_a_model`, `unknown`), and the server's line for it, shown as the headline.
+    /// `companion`, `not_a_model`, `unknown`), and the server's line for it, shown as the headline.
     public let fit: String
     public let headline: String
     public let nMoeLayer: Int

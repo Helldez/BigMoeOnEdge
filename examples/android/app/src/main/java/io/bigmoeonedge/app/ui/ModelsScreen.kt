@@ -43,6 +43,7 @@ import io.bigmoeonedge.app.data.resumeLabel
 import io.bigmoeonedge.app.engine.Advisor
 import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.LocalModel
+import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -281,9 +282,9 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                     yours.forEach { rowView(it) }
                     strays.forEach { (name, p) -> DownloadProgress(p, onCancel = { ModelDownloader.cancel(context, name) }) }
                     if (companions.isNotEmpty()) {
-                        Hint("${companions.size} companion ${if (companions.size == 1) "file" else "files"}: not models to load, by their headers.")
+                        Hint(Words.tp("models.companions", companions.size))
                         companions.forEach { m ->
-                            CompanionRow(m, onDelete = m.takeIf { serverDeleteName(it, models.modelsDir) != null || ModelManager.canDelete(it.files.map(::File)) }
+                            CompanionRow(m, onUse = { scope.launch { Engine.toggleCompanion(m).onFailure { say(it.message ?: "the setting was refused") } } }, onDelete = m.takeIf { serverDeleteName(it, models.modelsDir) != null || ModelManager.canDelete(it.files.map(::File)) }
                                 ?.let { { askDelete(m.name, m, serverDeleteName(m, models.modelsDir)) } })
                         }
                     }
@@ -513,15 +514,28 @@ private fun AdvisorAction(
     }
 }
 
-/** A file that goes with a model and is not one (a projector, a draft head): what it is, and Delete. */
+/**
+ * A file that goes with a model and is not one (a projector, a LoRA adapter, a draft head): what it is,
+ * which models it goes with, Delete, and [onUse] where it is used only once chosen.
+ */
 @Composable
-private fun CompanionRow(m: LocalModel, onDelete: (() -> Unit)?) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Hint(listOfNotNull(FileRole.label(m.role), formatBytes(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(", "))
+private fun CompanionRow(m: LocalModel, onUse: () -> Unit, onDelete: (() -> Unit)?) {
+    Column {
+        Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Hint(
+            listOf(FileRole.label(m.role), formatBytes(m.bytes), FileRole.goesWith(m.goesWith), if (m.folder.isEmpty()) "" else "in ${m.folder}")
+                .filter { it.isNotEmpty() }.joinToString(", "),
+        )
+        val choosable = m.settingKey.isNotEmpty()
+        if (choosable) Hint(Words.t("models.adapter.help"))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (m.chosen) Chip(Words.t("models.adapter.used"), MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.weight(1f))
+            if (choosable && (m.chosen || !m.goesWith.isNullOrEmpty())) {
+                TextButton(shape = Corner, onClick = onUse) { Text(if (m.chosen) Words.t("models.adapter.stop") else Words.t("models.adapter.use")) }
+            }
+            if (onDelete != null) TextButton(shape = Corner, onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
-        if (onDelete != null) TextButton(shape = Corner, onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
     }
 }
 

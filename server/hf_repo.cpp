@@ -243,6 +243,38 @@ std::string hf_file_name(const HfFile & f) {
     return f.save_as.empty() ? base_name(f.path) : f.save_as;
 }
 
+void pair_projectors(const HfRef & ref, std::vector<HfModel> & models) {
+    const std::string projector = file_role_name(FileRole::Projector), model = file_role_name(FileRole::Model);
+    std::string repo = ref.repo;
+    std::replace(repo.begin(), repo.end(), '/', '_');
+    std::vector<HfFile> projectors;
+    for (HfModel & m : models)
+        if (m.role == projector && m.count == 1 && m.complete()) {
+            m.files.front().save_as = repo + "-" + base_name(m.files.front().path);
+            projectors.push_back(m.files.front());
+        }
+    // What a projector's name says of its model: the name without the role and the precision.
+    const auto names_model = [](const HfFile & p, const std::string & key) {
+        std::string own = name_key(base_name(p.path));
+        for (const std::string & part : {std::string("mmproj"), std::string("gguf"), name_key(quant_from_name(p.path))})
+            if (const size_t at = part.empty() ? std::string::npos : own.find(part); at != std::string::npos)
+                own.erase(at, part.size());
+        return !own.empty() && key.find(own) != std::string::npos;
+    };
+    for (HfModel & m : models) {
+        if (m.role != model) continue;
+        const std::string dir = dir_name(m.name), key = name_key(base_name(m.name));
+        const auto rank = [&](const HfFile & p) {
+            return std::make_tuple(names_model(p, key), dir_name(p.path).size(), UINT64_MAX - p.bytes);
+        };
+        for (const HfFile & p : projectors) {
+            const std::string above = dir_name(p.path); // with its slash, "" for the repository itself
+            if (dir.compare(0, above.size(), above) != 0) continue;
+            if (m.projector.path.empty() || rank(p) > rank(m.projector)) m.projector = p;
+        }
+    }
+}
+
 std::vector<HfFile> hf_stand_in_candidates(const std::vector<HfModel> & models, size_t max) {
     std::vector<HfFile> out;
     const bool wanted = std::any_of(models.begin(), models.end(), [](const HfModel & m) { return !m.complete(); });
@@ -459,6 +491,8 @@ CatalogEntry hf_catalog_entry(const std::string & endpoint, const HfRef & ref, c
     e.blurb = "From Hugging Face: " + ref.repo + (ref.revision == "main" ? "" : " at " + ref.revision);
     for (const HfFile & f : model.files)
         e.files.push_back({hf_file_name(f), hf_resolve_url(endpoint, ref, f.path), f.bytes, f.sha256});
+    if (const HfFile & p = model.projector; !p.path.empty())
+        e.files.push_back({hf_file_name(p), hf_resolve_url(endpoint, ref, p.path), p.bytes, p.sha256, true});
     return e;
 }
 
@@ -466,7 +500,7 @@ namespace {
 
 FitVerdict verdict_parts(const FitInputs & in) {
     FitVerdict v;
-    const uint64_t needed = in.file_bytes > in.present_bytes ? in.file_bytes - in.present_bytes : 0;
+    const uint64_t needed = (in.file_bytes > in.present_bytes ? in.file_bytes - in.present_bytes : 0) + in.beside_bytes;
     if (in.disk_free == 0) {
         v.disk = "free space in the models folder could not be read";
     } else if (needed > in.disk_free) {
@@ -487,24 +521,37 @@ FitVerdict verdict_parts(const FitInputs & in) {
         return v;
     }
     if (in.role != "model") {
+        // What each companion is, for the file alone: the ones a model here uses may be downloaded.
+        struct Companion {
+            const char * role;
+            bool useful;
+            const char *headline, *summary, *memory;
+        };
+        static const Companion companions[] = {
+            {"projector", true, "Not a model on its own: a projector",
+             "Not a model on its own: it gives image input to the model it is downloaded beside.",
+             "a multimodal projector, by its header: downloaded beside the model of the same conversion, "
+             "it gives that model image input (the server pairs the two by their headers)"},
+            {"adapter", true, "Not a model on its own: a LoRA adapter",
+             "Not a model on its own: it changes how the model it was made for answers, once you choose it.",
+             "a LoRA adapter, by its header: downloaded, it is offered on the models it was made for"},
+            {"draft", false, "Not a model to chat with", "Not a model to chat with.",
+             "a draft head, by its header: it proposes tokens for the model it was trained beside and "
+             "cannot run on its own"},
+            {"", false, "Not a model to chat with", "Not a model to chat with.",
+             "by its header this is no language model: it declares no transformer blocks to run, or a "
+             "file type other than a model"},
+        };
+        const Companion * c = companions;
+        while (*c->role && in.role != c->role)
+            ++c;
         v.mode = "not a model";
-        v.fit = "not_a_model";
-        v.headline = in.role == "projector" ? "Not a model on its own: a projector" : "Not a model to chat with";
-        // A projector is downloaded beside its model, which then reads images; the other companions
-        // have no use here yet.
-        v.downloadable = in.role == "projector";
-        v.summary = in.role == "projector"
-                        ? "Not a model on its own: it gives image input to the model it is downloaded beside."
-                        : "Not a model to chat with.";
-        v.tone = in.role == "projector" ? "" : "err";
-        v.memory = in.role == "projector"
-                       ? "a multimodal projector, by its header: downloaded beside the model of the same conversion, "
-                         "it gives that model image input (the server pairs the two by their headers)"
-                   : in.role == "draft"
-                       ? "a draft head, by its header: it proposes tokens for the model it was trained beside and "
-                         "cannot run on its own"
-                       : "by its header this is no language model: it declares no transformer blocks to run, or a "
-                         "file type other than a model";
+        v.fit = c->useful ? "companion" : "not_a_model";
+        v.headline = c->headline;
+        v.summary = c->summary;
+        v.memory = c->memory;
+        v.downloadable = v.downloadable && c->useful;
+        v.tone = c->useful ? "" : "err";
         return v;
     }
 

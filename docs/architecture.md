@@ -32,7 +32,7 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 adapter_util (what the protocol adapters read the same way: a string field, a
                 tool_choice), param_keys (the parameter keys the server names, written once),
                 model_files (which gguf names make one model, the one-level folder scan, and what a
-                file is for by its header: model, projector, draft), hf_cache (the Hugging Face
+                file is for by its header: model, projector, LoRA adapter, draft; and which go together), hf_cache (the Hugging Face
                 cache's layout: where its models are and where its links may lead), plan_view (the plan as the Wizard draws it, every word included, and a tried change's effects in words),
                 device_pictures (which picture shows a device: rules read from catalog/devices.json),
                 run_log (the last runs, expected against measured), download_policy (which download failures
@@ -218,6 +218,7 @@ core/
                 chat_messages — bmoe/chat.h to and from llama.cpp's chat types, in one place
                 prompt_stream — the prompt as the KV sees it: tokens, with an image as a span of
                   placeholders over fewer positions than tokens (prefix reuse, cuts, positions)
+                lora_adapter — a LoRA adapter loaded beside the model and applied to its contexts
                 media_input — the one adapter over llama.cpp's projector library (mtmd): the
                   projector beside the model, images into chunks, an image's embeddings as batches
                 chat_parse — reasoning-parser wiring (llama.cpp `common`, see seam.md)

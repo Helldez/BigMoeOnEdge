@@ -66,7 +66,8 @@ struct GgufHeaderFacts {
     bool reads_target = false;
     int n_target_layers = 0;   // how many of the target's layers it reads (`<arch>.target_layers`)
     int target_layer_max = -1; // the deepest of them, -1 where it names none
-    int n_embd = 0;            // `<arch>.embedding_length`
+    int n_embd = 0;            // `<arch>.embedding_length`; a projector's `<arch>.<modality>.projection_dim`
+    bool reads_media = false;  // a projector with an encoder for an input this engine reads (images)
     int n_vocab = 0;           // the tokenizer's token count, 0 without one
     uint64_t vocab_hash = 0;   // its model and every token's text, hashed (gguf_offsets.h)
     std::string name;          // `general.name`: the base model, shared by the files of one conversion
@@ -78,6 +79,11 @@ struct GgufHeaderFacts {
     bool ok = false;
 };
 GgufHeaderFacts probe_gguf_header(const char * model_path);
+
+// Whether the LoRA adapter at `adapter_path` was made for a model of this shape: every weight it
+// changes is one the model has, at the same width. Headers only, every shard of a split model read.
+// The two files' architectures are the caller's to compare (GgufHeaderFacts::arch).
+bool probe_lora_fits(const char * model_path, const char * adapter_path);
 
 // What a front-end keys the model's own measurements by (its routing trace, bmoe/routing.h): a
 // 64-bit hash of the file's size and of bytes sampled from its content - the header and metadata at

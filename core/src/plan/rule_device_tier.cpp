@@ -254,13 +254,20 @@ bool device_tier_eligible(Planning & s) {
 }
 
 // What a device cache may take: the fitter's experts on the devices and what it left free under one
-// more whole layer (device_tier_split), less the projector, a typed draft and what the device kept
+// more whole layer (device_tier_split), less what is held beside the model, a typed draft and what the device kept
 // after a context on an earlier load; and the account of it the rationale quotes.
 struct TierBudget {
     TierSplit tier;
-    uint64_t on_devices = 0, projector = 0, draft = 0, budget = 0;
+    uint64_t on_devices = 0, beside = 0, draft = 0, budget = 0;
     std::string held;
 };
+
+// What the run holds beside the model, in the words of a rationale.
+std::string beside_name(const ModelProfile & m) {
+    return m.adapter_bytes == 0     ? "the projector"
+           : m.projector_bytes == 0 ? "the LoRA adapter"
+                                    : "the projector and the LoRA adapter";
+}
 
 TierBudget device_tier_budget(Planning & s) {
     const Placement & pl = s.placement;
@@ -270,35 +277,35 @@ TierBudget device_tier_budget(Planning & s) {
     // fitter left free under one more whole layer, which on a small card is everything past the dense
     // part. The same budget as the RAM cache's: what the memory can hold, floored at one token cycle.
     const TierSplit tier = device_tier_split(pl, m, on_devices);
-    // The projector is on this device too (every layer is). The fitter reserved its room before
-    // placing layers (Placement::device_projector_bytes, already off the spare and in the device's
+    // What is held beside the model is on this device too (every layer is). The fitter reserved its room before
+    // placing layers (Placement::device_beside_bytes, already off the spare and in the device's
     // bytes); whatever it did not reserve - a placement made without the fitter - comes off what the
     // card has before the cache does. Where the card's memory is the host's it is charged there.
-    const uint64_t unreserved = m.projector_bytes - std::min(m.projector_bytes, pl.device_projector_bytes);
-    const uint64_t projector = s.p.config.device_use != DeviceUse::CpuOnly && !devices_share_host_memory(s.hw)
-                                   ? std::min(tier.budget, unreserved)
-                                   : 0;
+    const uint64_t unreserved = m.beside_bytes() - std::min(m.beside_bytes(), pl.device_beside_bytes);
+    const uint64_t beside = s.p.config.device_use != DeviceUse::CpuOnly && !devices_share_host_memory(s.hw)
+                                ? std::min(tier.budget, unreserved)
+                                : 0;
     // A draft typed for this run opens beside the target on this device: charged before the cache is
     // sized, where the device's memory is its own (where it is the host's, the host's ledger holds it).
     const uint64_t draft =
         !devices_share_host_memory(s.hw)
-            ? std::min(tier.budget - projector, draft_device_bytes(s.p.config, m, pl, s.p.config.spec.draft_max, 0))
+            ? std::min(tier.budget - beside, draft_device_bytes(s.p.config, m, pl, s.p.config.spec.draft_max, 0))
             : 0;
     // What the device kept after a context was freed on an earlier load (its allocation pool), left free
     // too: a later allocation of the run finds it missing otherwise (MeasuredKnobs::device_pool_residue_mb).
     const uint64_t residue =
         !devices_share_host_memory(s.hw) && m.knobs.device_pool_residue_mb > 0.0
-            ? std::min(tier.budget - projector - draft, (uint64_t) (m.knobs.device_pool_residue_mb * units::kMiBf))
+            ? std::min(tier.budget - beside - draft, (uint64_t) (m.knobs.device_pool_residue_mb * units::kMiBf))
             : 0;
     if (residue > 0) s.p.config.moe.device_cache_headroom_mb = (int) mib(residue);
-    const uint64_t budget = tier.budget - projector - draft - residue;
+    const uint64_t budget = tier.budget - beside - draft - residue;
     // What the budget holds beyond the fitter's experts, for the rationale.
     const uint64_t spare = tier.budget > on_devices ? tier.budget - on_devices : 0;
     const std::string held =
         tier.budget >= on_devices
             ? mib_text(budget) + " (" + u64s(mib(on_devices)) + " the capacity fitter gave " +
                   u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) + " layers' experts, " +
-                  (projector > 0 ? "less the projector's " + mib_text(projector) + ", " : "") +
+                  (beside > 0 ? "less " + beside_name(m) + "'s " + mib_text(beside) + ", " : "") +
                   (draft > 0 ? "less the draft's " + mib_text(draft) + ", " : "") +
                   (residue > 0
                        ? "less the " + mib_text(residue) + " the device kept after a context on an earlier load, "
@@ -307,13 +314,13 @@ TierBudget device_tier_budget(Planning & s) {
             : mib_text(budget) + " (what every card can take its share of, by its layers, of the " +
                   u64s(mib(on_devices)) + " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " +
                   u64s(s.n_moe_layer) + " layers' experts and what it left free" +
-                  (projector > 0 ? ", less the projector's " + mib_text(projector) : "") +
+                  (beside > 0 ? ", less " + beside_name(m) + "'s " + mib_text(beside) : "") +
                   (draft > 0 ? ", less the draft's " + mib_text(draft) : "") +
                   (residue > 0
                        ? ", less the " + mib_text(residue) + " the device kept after a context on an earlier load"
                        : "") +
                   ")";
-    return {tier, on_devices, projector, draft, budget, held};
+    return {tier, on_devices, beside, draft, budget, held};
 }
 
 // Decided by calculation, and corrected by what the loads served here measured
@@ -414,7 +421,7 @@ void arm_device_tier(Planning & s, const ComputeDevice & dev, const TierBudget &
     Placement & pl = s.placement;
     const ModelProfile & m = s.model;
     const TierSplit & tier = b.tier;
-    const uint64_t on_devices = b.on_devices, projector = b.projector, draft = b.draft, budget = b.budget;
+    const uint64_t on_devices = b.on_devices, beside = b.beside, draft = b.draft, budget = b.budget;
     // Every layer's experts back to the host, where the streamer or the resident set serves them, and
     // the bytes the fitter gave them, with what it left free, become the cache. The regime and the
     // ledger below see the host holding the whole expert set, which is now what it holds.
@@ -443,8 +450,8 @@ void arm_device_tier(Planning & s, const ComputeDevice & dev, const TierBudget &
         pl.device_split = tier.split;
     }
     pl.device_bytes = pl.device_bytes > on_devices ? pl.device_bytes - on_devices : 0;
-    pl.device_bytes += projector; // the part the fitter had not reserved is the device's all the same
-    pl.device_bytes += draft;     // and the draft's, which opens beside the target
+    pl.device_bytes += beside; // the part the fitter had not reserved is the device's all the same
+    pl.device_bytes += draft;  // and the draft's, which opens beside the target
     s.host_layers = s.n_moe_layer;
     s.host_expert_bytes = m.expert_bytes;
     // A draft file the run names (the MTP head's, or a drafter) is placed after the graph's width is

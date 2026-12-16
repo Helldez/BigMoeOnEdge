@@ -344,6 +344,10 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                               {"projector", effective.mmproj.empty()
                                                 ? ""
                                                 : std::filesystem::u8path(effective.mmproj).filename().u8string()},
+                              // The LoRA adapter its answers are changed by ("" without one).
+                              {"lora", effective.lora.enabled()
+                                           ? std::filesystem::u8path(effective.lora.file).filename().u8string()
+                                           : ""},
                               // What a CPU figure is read against: the compute threads, and every
                               // thread busy in a decode, the read lanes included when they run
                               // beside compute. A UI reads these instead of the parameters.

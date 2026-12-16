@@ -257,11 +257,13 @@ int report(const Exec & e, const char * what) {
 }
 
 // Whether `arg` is a flag whose value is a path: one of the server's own, or an engine parameter
-// the table types as a path (by its long or short flag).
+// the table types as a path or that names a file made for the model (by its long or short flag).
 bool takes_path(const std::string & arg) {
     if (server_flag_takes_path(arg)) return true;
     for (const ParamDesc & d : params())
-        if (d.type == ParamType::Path && (arg == d.flag || (!d.short_flag.empty() && arg == d.short_flag))) return true;
+        if ((d.type == ParamType::Path || d.companion != CompanionKind::None) &&
+            (arg == d.flag || (!d.short_flag.empty() && arg == d.short_flag)))
+            return true;
     return false;
 }
 

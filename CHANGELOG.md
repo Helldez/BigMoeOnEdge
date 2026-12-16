@@ -18,13 +18,25 @@ Semantic Versioning.
   word, and is glad for a moment once the answer is done. A mood stays at least a second and Moe
   blinks between two, so a quick change is seen; with reduced motion only the eyes change. The moods
   and their times are in `design/logo.json` ([docs/design.md](docs/design.md), "The mascot").
+- **A model brings its projector** (#897). Adding a vision model from a Hugging Face repository downloads
+  the repository's projector with it (a tick on the check leaves it out; `"projector": false` over the
+  API), so it reads images with nothing to place by hand. Repositories all name theirs `mmproj-F16.gguf`
+  or so, and one folder keeps one of them: it is now saved under its repository's name, shared by the
+  quantizations of one repository and fetched once. **Projector file** and **Image tokens** are in Settings
+  on every UI, where they were hidden, and the first lists the ones found.
+- **LoRA adapters** (#897). `--lora FILE` and `--lora-scale` apply one adapter over a streamed or a held
+  model, gated byte for byte on every expert layout, and priced by `--auto`. On every UI an adapter is
+  listed on Models with the models it was made for, with **Use** and **Stop using**, and is in Settings;
+  none is ever applied unasked. The Hugging Face check names an adapter as one and lets it be downloaded.
+- **Models says what each companion file goes with** (#897): a projector, an adapter or a draft file names
+  the models on this machine it fits (`goes_with` in `GET /api/models`).
 
 ### Changed
 - **The conversation lies on the Wizard's cutting mat, on every UI**: the web and desktop showed only
   its fine lines, faded, and the phone apps a plain ground. Words with no sheet of their own sit on a
   wash of the ground, so no line runs through them. The grid is centred on its box, a firm line through
-  the middle both ways, and has no ruler ticks: it no longer starts hard at the left edge. The mat's measures, until now written by hand in the CSS,
-  the Kotlin and the Swift, are in `design/mat.json`, from which `scripts/design.py` writes each UI's
+  the middle both ways, and has no ruler ticks: it no longer starts hard at the left edge. The mat's
+  measures, until now written by hand in the CSS, the Kotlin and the Swift, are in `design/mat.json`, from which `scripts/design.py` writes each UI's
   ([docs/design.md](docs/design.md)).
 
 ### Fixed
@@ -75,6 +87,16 @@ Semantic Versioning.
   NVFP4 and F8_E4M3 weights written one expert at a time, as the cache writes them, all landed on the first
   slot. The device prefill writes each expert at its own address and was not affected. A host test now covers
   every format the backend tiles.
+- **A projector beside its model is paired by what it fits, not by its name** (#912). A model whose
+  conversion renamed it (unsloth's Gemma 4 26B-A4B QAT, "smart Q4_0, QAT-lossless") was never paired
+  with the projector it ships, which keeps the base's name, so it loaded without vision. A projector now
+  goes with a model when its output is as wide as the model reads and it encodes images; the name only
+  picks among several that fit.
+- **A projector named for one model no longer follows every other** (#897). Settings are shared by the
+  models, so a projector chosen for one was opened with the next, and the load failed. One that does not
+  fit is left out, and the setting says so.
+- **A service keeps a draft file given by a relative path** (#897): `bmoe-server service install` made only
+  the other path flags absolute.
 
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the

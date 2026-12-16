@@ -12,6 +12,8 @@ import androidx.work.workDataOf
 import io.bigmoeonedge.app.engine.DOWNLOAD_NETWORK_DENIED
 import io.bigmoeonedge.app.engine.isNetworkDenied
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -19,6 +21,7 @@ import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Downloads a gguf over HTTP straight into the app-internal models dir (real f2fs/ext4, where
@@ -34,29 +37,37 @@ import java.security.MessageDigest
  */
 class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
+    /**
+     * One worker at a time writes a file: two quantizations of one repository share its projector, and
+     * the second waits for the first to finish with it, then finds it here.
+     */
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val url = inputData.getString(KEY_URL) ?: return@withContext fail("missing URL")
         val name = inputData.getString(KEY_NAME) ?: return@withContext fail("missing filename")
+        writing.getOrPut(name) { Mutex() }.withLock { fetch(name) }
+    }
+
+    private suspend fun fetch(name: String): Result {
+        val url = inputData.getString(KEY_URL) ?: return fail("missing URL")
         val expected = inputData.getLong(KEY_EXPECTED, -1L)
         val sha256 = inputData.getString(KEY_SHA256).orEmpty()
-        if (!isPlainFileName(name)) return@withContext fail("'$name' is not a plain file name")
+        if (!isPlainFileName(name)) return fail("'$name' is not a plain file name")
 
         val dir = ModelManager.internalModelsDir(applicationContext)
         val finalFile = File(dir, name)
-        if (finalFile.isFile) return@withContext Result.success() // already downloaded
+        if (finalFile.isFile) return Result.success() // already downloaded
 
         val part = File(dir, name + PART_SUFFIX)
         // usableSpace already accounts for the bytes on disk in .part, so check the remainder. The
         // .part stays: freeing space and pressing Resume continues it.
         if (expected > 0) {
             freeSpaceRefusal(bytesStillNeeded(expected, part.length()), dir.usableSpace)?.let {
-                return@withContext fail(it)
+                return fail(it)
             }
         }
 
         setForeground(foregroundInfo(name, part.length(), expected))
 
-        try {
+        return try {
             val total = transfer(url, part) { downloaded, size ->
                 setProgressAsync(workDataOf(KEY_DONE to downloaded, KEY_TOTAL to size))
                 // The notification follows the same throttled ticks as the in-app row: it is what the
@@ -65,7 +76,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             if (total >= 0 && part.length() != total) {
                 // Server closed early: keep the .part so the next run's Range request resumes it.
-                return@withContext retryOrFail("download interrupted at ${part.length() shr 20} MiB")
+                return retryOrFail("download interrupted at ${part.length() shr 20} MiB")
             }
             if (sha256.isNotEmpty()) {
                 setForegroundAsync(foregroundInfo(name, part.length(), expected, "Checking model"))
@@ -73,21 +84,21 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 if (actual != sha256) {
                     // Resuming would only reproduce the same bytes: the part goes, and a retry starts over.
                     part.delete()
-                    return@withContext fail(
+                    return fail(
                         "the file's SHA-256 is ${actual.take(12)}..., the catalog names ${sha256.take(12)}...: " +
                             "it is not the file the catalog lists; the download is deleted"
                     )
                 }
             }
-            if (!part.renameTo(finalFile)) return@withContext fail("could not finalize the download")
+            if (!part.renameTo(finalFile)) return fail("could not finalize the download")
             Result.success()
         } catch (c: CancellationException) {
             throw c // cancellation — the .part stays, and the row offers Resume and Delete partial download
         } catch (t: Throwable) {
             // Denied, not failing: no back-off brings the network back, so say where the switch is.
-            if (isNetworkDenied(t)) return@withContext fail(DOWNLOAD_NETWORK_DENIED)
+            if (isNetworkDenied(t)) return fail(DOWNLOAD_NETWORK_DENIED)
             // The host said no (a link to nothing, a token it wants): asking again cannot change it.
-            if (t is HttpRefused) return@withContext fail(t.message ?: "refused")
+            if (t is HttpRefused) return fail(t.message ?: "refused")
             // Transient network error: keep the .part and let WorkManager back off and resume.
             retryOrFail(t.message ?: "network error")
         }
@@ -213,6 +224,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     companion object {
+        /** The files being written, by name. */
+        private val writing = ConcurrentHashMap<String, Mutex>()
+
         const val PART_SUFFIX = ".part"
         const val TAG = "model-download"
 

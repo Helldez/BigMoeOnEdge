@@ -64,7 +64,7 @@ bool choose_dense_policy(Planning & s) {
 uint64_t dense_pending_bytes(const Planning & s) {
     const DenseWeightsMode mode = s.p.config.moe.dense_weights;
     const bool converts_dense = mode == DenseWeightsMode::Anonymous || mode == DenseWeightsMode::Pinned;
-    uint64_t dense_pending = converts_dense ? s.host_dense - s.host_fixed - s.projector_host - s.checkpoint_bytes : 0;
+    uint64_t dense_pending = converts_dense ? s.host_dense - s.host_fixed - s.beside_host - s.checkpoint_bytes : 0;
     if (converts_dense && s.model.largest_dense_tensor > s.hw.residency_budget)
         dense_pending = dense_pending > s.model.largest_dense_tensor ? dense_pending - s.model.largest_dense_tensor : 0;
     return dense_pending;
@@ -234,7 +234,11 @@ AllocationInputs ledger_inputs(const Planning & s, uint64_t dense_pending) {
     // other groups around a cache the run never has and report a bound that did not hold.
     if (!s.req.is_pinned("cache-mb")) ai.cache_ceiling_bytes = (uint64_t) std::max(0, c.moe.cache_ceil_mb) << 20;
     ai.fixed_bytes = s.host_fixed;
-    ai.projector_bytes = s.projector_host;
+    // Held on one side together (residency_regime), and a row each.
+    if (s.beside_host > 0) {
+        ai.projector_bytes = s.model.projector_bytes;
+        ai.adapter_bytes = s.model.adapter_bytes;
+    }
     ai.checkpoint_bytes = s.checkpoint_bytes;
     // A discardable cache is never locked (the engine drops the pin where it can offer instead).
     ai.cache_lock = c.moe.cache_pin && !(c.moe.cache_discard && s.hw.discardable_memory);

@@ -236,17 +236,17 @@ struct App {
     // record (ModelProfile::hottest), never from a setting, so the settings cannot carry them: they go with
     // the plan that chose them, to a load of that plan's model whose switch is still on, never to another model.
     static void carry_plan_lists(RunConfig & to, const PlanOutcome & made, LoadPart part);
-    // The draft files this run uses, settled for its model: the one named where it fits the model,
-    // else the one found beside it (model_files.h: companion_for), and none for a source the run does
-    // not draft with. So a file named for one model never stops another from loading. `weigh`: a plan
+    // The files this run uses beside its model - projector, LoRA adapter, draft - each settled for that
+    // model (model_files.h: companion_used), and no draft file for a source the run does not draft with.
+    // A setting this leaves out is said in the config's `unmet`. `weigh`: a plan
     // is being made and no source is named, so each file goes in as a side it prices and times
     // (choose_spec), in the run only where the plan arms it.
-    void pair_draft(RunConfig & cfg, bool weigh);
+    void pair_files(RunConfig & cfg, bool weigh);
     // A plan's own measurement that the person's settings no longer allow (it times a draft they have
     // since changed) is given up rather than refusing the load. One they asked for themselves stays.
     void drop_moot_trial(RunConfig & cfg);
     // The three things settled on any settings before they are opened or judged: a device named twice is
-    // one, the draft files fit the model, and a measurement they rule out is given up.
+    // one, the files beside the model fit it, and a measurement they rule out is given up.
     void settle(RunConfig & cfg);
 };
 

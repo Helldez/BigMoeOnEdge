@@ -1,5 +1,7 @@
 package io.bigmoeonedge.app.data
 
+import io.bigmoeonedge.app.text.Words
+
 /**
  * What a gguf file is for, as the server reports it (`role`, docs/server-api.md, "Models"): a model
  * to chat with, or a companion file that only goes with one. The server decides, from the header on
@@ -11,10 +13,23 @@ object FileRole {
     fun isCompanion(role: String): Boolean = role.isNotEmpty() && role != "model"
 
     fun label(role: String): String = when (role) {
-        "projector" -> "projector"
-        "draft" -> "draft head"
-        "model" -> "model"
-        else -> "not a model"
+        "projector" -> Words.t("role.projector")
+        "draft" -> Words.t("role.draft")
+        "adapter" -> Words.t("role.adapter")
+        "model" -> Words.t("role.model")
+        else -> Words.t("role.other")
+    }
+
+    /** How many of the models a companion goes with are named; the rest are counted. */
+    private const val NAMED = 2
+
+    /** Which of the models listed a companion file goes with, in words; "" where the server does not say. */
+    fun goesWith(models: List<String>?): String {
+        if (models == null) return ""
+        if (models.isEmpty()) return Words.t("models.companion.forNone")
+        val names = models.take(NAMED).joinToString(", ")
+        val n = models.size - NAMED
+        return if (n > 0) Words.t("models.companion.forMore", "names" to names, "n" to n) else Words.t("models.companion.for", "names" to names)
     }
 
     /** The models first, the companion files after them, each in the order given. */

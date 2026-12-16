@@ -233,6 +233,8 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         return true;
     }
     model.reset(m);
+    std::string lora_error;
+    if (!detail::load_lora_adapter(m, cfg.lora, lora, lora_error)) return o.fail(lora_error);
     // dt:open.load.mtp-head
     draft_kind = detail::draft_kind(cfg.spec);
     if (cfg.spec.has_draft_file()) {

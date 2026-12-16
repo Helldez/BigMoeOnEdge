@@ -117,6 +117,7 @@ if(BMOE_HAVE_LLAMA)
         src/engine/draft_driver.cpp
         src/engine/prompt_stream.cpp
         src/engine/media_input.cpp
+        src/engine/lora_adapter.cpp
         src/engine/image_probe.cpp
         src/engine/llama_log.cpp
         src/engine/device_answer.cpp

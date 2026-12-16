@@ -30,11 +30,9 @@ App::Planning::~Planning() {
 
 PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
     RunConfig cfg = store.planning_config();
-    // The projector the load pairs (load_current, below) is priced by the plan, so it is paired
-    // here first: a plan made without it would size the cache into the projector's bytes.
-    // dt:srv.load.projector
-    if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);
-    pair_draft(cfg, /*weigh*/ true);
+    // The files the load pairs (settle, below) are priced by the plan, so they are paired here first: a
+    // plan made without the projector would size the cache into its bytes.
+    pair_files(cfg, /*weigh*/ true);
     RoutingTrace kept;
     const bool have = routing.load(cfg.model_path, kept);
     // The knob verdicts kept for this model; a plan here always lets the first answer measure
@@ -230,16 +228,19 @@ void App::carry_plan_lists(RunConfig & to, const PlanOutcome & made, LoadPart pa
                                    "warm with: the device cache starts cold");
 }
 
-void App::pair_draft(RunConfig & cfg, bool weigh) {
+void App::pair_files(RunConfig & cfg, bool weigh) {
+    // dt:srv.load.projector
+    cfg.mmproj = lib.companion_used(CompanionKind::Projector, cfg.model_path, cfg.mmproj);
+    // dt:srv.load.lora
+    cfg.lora.file = lib.companion_used(CompanionKind::Adapter, cfg.model_path, cfg.lora.file);
     SpecConfig & s = cfg.spec;
     const bool open = weigh && !s.enabled();
     const auto file = [&](CompanionKind kind, const std::string & named, bool drafts) -> std::string {
         // dt:srv.load.draft-file
         if (!drafts && !open) return "";
-        if (!named.empty() && lib.fits(kind, cfg.model_path, named)) return named;
-        const std::string found = lib.companion_for(kind, cfg.model_path);
+        const std::string used = lib.companion_used(kind, cfg.model_path, named);
         // dt:srv.load.draft-file-kept
-        return found.empty() && drafts ? named : found;
+        return used.empty() && drafts ? named : used;
     };
     s.drafter_file = file(CompanionKind::Drafter, s.drafter_file, s.is_drafter());
     s.mtp_head = file(CompanionKind::DraftHead, s.mtp_head, s.is_mtp());
@@ -255,7 +256,7 @@ void App::drop_moot_trial(RunConfig & cfg) {
 
 void App::settle(RunConfig & cfg) {
     settle_prompt_device(cfg);
-    pair_draft(cfg, /*weigh*/ false);
+    pair_files(cfg, /*weigh*/ false);
     drop_moot_trial(cfg);
 }
 
@@ -269,9 +270,6 @@ RunConfig App::effective_config(const RunConfig & requested) {
     // dt:srv.load.streamable
     if (effective.moe.enabled && !pinned && !facts.arch.empty() && !facts.streamable) effective.moe.enabled = false;
     if (!effective.moe.enabled) disable_streaming_only(effective);
-    // The projector beside the model, unless one was named: a model whose folder holds its
-    // mmproj file reads images with nothing set.
-    if (effective.mmproj.empty()) effective.mmproj = lib.projector_for(requested.model_path);
     settle(effective);
     return effective;
 }
