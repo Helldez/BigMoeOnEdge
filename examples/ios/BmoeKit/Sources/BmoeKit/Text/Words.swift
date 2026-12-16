@@ -328,6 +328,8 @@ public enum Words {
         "models.adapter.used": "In use",
         "models.addedNotFetchable": "The server added the model, but its files are not ones this app can download.",
         "models.another": "Search any model on Hugging Face",
+        "models.companion.fits": "fits {names}: choose it in Settings",
+        "models.companion.fitsMore": "fits {names} and {n} more: choose it in Settings",
         "models.companion.for": "for {names}",
         "models.companion.forMore": "for {names} and {n} more",
         "models.companion.forNone": "for no model you have",

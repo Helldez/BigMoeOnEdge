@@ -305,6 +305,9 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(adapter.settingKey, "k")
         XCTAssertTrue(adapter.chosen)
         XCTAssertEqual(FileRole.goesWith([]), "for no model you have")
+        // A projector that only fits says where it is chosen.
+        XCTAssertEqual(FileRole.goesWith([], fits: ["a", "b", "c"]), "fits a, b and 1 more: choose it in Settings")
+        XCTAssertEqual(FileRole.goesWith(["a"], fits: ["b"]), "for a")
         XCTAssertEqual(FileRole.goesWith(nil), "") // an older server does not say
     }
 

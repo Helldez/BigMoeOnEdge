@@ -122,5 +122,8 @@ class HfRepoTest {
         assertEquals("for no model you have", FileRole.goesWith(emptyList()))
         assertEquals("for a, b", FileRole.goesWith(listOf("a", "b")))
         assertEquals("for a, b and 2 more", FileRole.goesWith(listOf("a", "b", "c", "d")))
+        // A projector that only fits says where it is chosen.
+        assertEquals("fits a: choose it in Settings", FileRole.goesWith(emptyList(), listOf("a")))
+        assertEquals("for a", FileRole.goesWith(listOf("a"), listOf("b")))
     }
 }

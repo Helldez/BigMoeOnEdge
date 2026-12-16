@@ -23,13 +23,23 @@ object FileRole {
     /** How many of the models a companion goes with are named; the rest are counted. */
     private const val NAMED = 2
 
-    /** Which of the models listed a companion file goes with, in words; "" where the server does not say. */
-    fun goesWith(models: List<String>?): String {
-        if (models == null) return ""
-        if (models.isEmpty()) return Words.t("models.companion.forNone")
+    /** The first models named in [one], the rest counted in [more]. words-family: models.companion. */
+    private fun naming(models: List<String>, one: String, more: String): String {
         val names = models.take(NAMED).joinToString(", ")
         val n = models.size - NAMED
-        return if (n > 0) Words.t("models.companion.forMore", "names" to names, "n" to n) else Words.t("models.companion.for", "names" to names)
+        return if (n > 0) Words.t(more, "names" to names, "n" to n) else Words.t(one, "names" to names)
+    }
+
+    /**
+     * Which of the models listed a companion file goes with, in words; "" where the server does not say.
+     * One it goes with by none of them but [fits] (a projector no load takes by itself) says so, and
+     * where a person chooses it.
+     */
+    fun goesWith(models: List<String>?, fits: List<String>? = null): String {
+        if (models == null) return ""
+        if (models.isNotEmpty()) return naming(models, "models.companion.for", "models.companion.forMore")
+        if (!fits.isNullOrEmpty()) return naming(fits, "models.companion.fits", "models.companion.fitsMore")
+        return Words.t("models.companion.forNone")
     }
 
     /** The models first, the companion files after them, each in the order given. */

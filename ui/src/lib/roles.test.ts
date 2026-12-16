@@ -23,6 +23,9 @@ describe('roles', () => {
     expect(goesWith([])).toBe('for no model you have');
     expect(goesWith(['a.gguf', 'b.gguf'])).toBe('for a.gguf, b.gguf');
     expect(goesWith(['a.gguf', 'b.gguf', 'c.gguf', 'd.gguf'])).toBe('for a.gguf, b.gguf and 2 more');
+    // A projector that fits models no load pairs it with by itself says where it is chosen.
+    expect(goesWith([], ['a.gguf'])).toBe('fits a.gguf: choose it in Settings');
+    expect(goesWith(['a.gguf'], ['b.gguf'])).toBe('for a.gguf');
   });
 
   it('puts the models first and keeps the order within each group', () => {

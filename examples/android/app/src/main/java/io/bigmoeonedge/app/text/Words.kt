@@ -206,6 +206,8 @@ object Words {
         "models.adapter.stop" to "Stop using",
         "models.adapter.use" to "Use",
         "models.adapter.used" to "In use",
+        "models.companion.fits" to "fits {names}: choose it in Settings",
+        "models.companion.fitsMore" to "fits {names} and {n} more: choose it in Settings",
         "models.companion.for" to "for {names}",
         "models.companion.forMore" to "for {names} and {n} more",
         "models.companion.forNone" to "for no model you have",

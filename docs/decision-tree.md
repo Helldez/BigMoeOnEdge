@@ -499,7 +499,8 @@ flowchart TD
 - code: `server/model_files.cpp` · `companion_for`
 - condition: `if (kind == CompanionKind::Adapter) return "";`
 - adapter → never: it changes the answers.
-- projector → of those as wide as the model reads, the ones naming the model where any do; the smallest
+- projector → of those as wide as the model reads, the ones naming the model where any do, else every one
+  where the model is alone in its folder, else none: a width alone is shared by many models. The smallest
   where they are one projector's precisions, none where they are different ones.
 - a draft file → the one that fits; none or several is no choice.
 

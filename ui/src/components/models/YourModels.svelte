@@ -166,7 +166,7 @@
                 <span class="badge">{roleLabel(m.role ?? '')}</span>
                 {#if m.setting?.chosen}<span class="badge ok">{t('models.adapter.used')}</span>{/if}
               </div>
-              <p class="muted meta">{[formatBytes(m.bytes), goesWith(m.goes_with), m.repo ? `${t('models.inHfCache')} ${m.repo}` : m.folder ? `${t('models.in')} ${m.folder}` : ''].filter(Boolean).join(', ')}</p>
+              <p class="muted meta">{[formatBytes(m.bytes), goesWith(m.goes_with, m.fits), m.repo ? `${t('models.inHfCache')} ${m.repo}` : m.folder ? `${t('models.in')} ${m.folder}` : ''].filter(Boolean).join(', ')}</p>
               {#if m.setting && (m.setting.chosen || m.goes_with?.length)}<p class="muted note">{t('models.adapter.help')}</p>{/if}
             </div>
             <div class="actions">

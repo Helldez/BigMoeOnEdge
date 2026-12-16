@@ -413,6 +413,8 @@ export interface LocalModel {
   projector?: string;
   /** A companion file: the names of the models listed that it goes with. */
   goes_with?: string[];
+  /** The models a projector fits that no load pairs it with by itself: chosen in Settings. */
+  fits?: string[];
   /** A companion used only where the person chooses it: the setting that names it, and whether it does. */
   setting?: { key: string; chosen: boolean };
   complete: boolean;

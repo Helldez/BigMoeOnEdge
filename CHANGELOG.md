@@ -6,6 +6,17 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.57.1] - 2026-12-16
+
+### Fixed
+- **A projector is no longer paired with every model of its width.** Since 0.57.0 a projector found
+  beside a model was used for any model as wide as it, and models of one width are many: on a phone with
+  one folder of models, Qwen3.6's projector went with MiniCPM5 and Qwen4 as well, costing its memory and
+  giving them images encoded for another model. A load now takes one by itself only where it fits and
+  belongs: its `general.name` names the model (a tuning such as `-qat` still does), or the model is alone
+  in its folder (#912's case). One that only fits is still offered in Settings, Projector file, and the
+  Models list says "fits …: choose it in Settings" on every UI.
+
 ## [0.57.0] - 2026-12-16
 
 ### Added

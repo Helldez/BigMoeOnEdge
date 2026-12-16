@@ -28,13 +28,22 @@ export function roleLabel(role: string): string {
 /** How many of the models a companion goes with are named; the rest are counted. */
 const NAMED = 2;
 
-/** Which of the models listed a companion file goes with, in words; "" where the server does not say. */
-export function goesWith(models: readonly string[] | undefined): string {
-  if (!models) return '';
-  if (!models.length) return t('models.companion.forNone');
+/** The first models named in `one`, the rest counted in `more`. */
+function naming(models: readonly string[], one: string, more: string): string {
   const names = models.slice(0, NAMED).join(', ');
   const n = models.length - NAMED;
-  return n > 0 ? t('models.companion.forMore', { names, n }) : t('models.companion.for', { names });
+  return n > 0 ? t(more, { names, n }) : t(one, { names });
+}
+
+/**
+ * Which of the models listed a companion file goes with, in words; "" where the server does not say.
+ * One it goes with by none of them but fits (`fits`: a projector no load takes by itself) says so, and
+ * where a person chooses it.
+ */
+export function goesWith(models: readonly string[] | undefined, fits?: readonly string[]): string {
+  if (!models) return '';
+  if (models.length) return naming(models, 'models.companion.for', 'models.companion.forMore');
+  return fits?.length ? naming(fits, 'models.companion.fits', 'models.companion.fitsMore') : t('models.companion.forNone');
 }
 
 /** The models first, the companion files after them, each in the order given. */

@@ -102,8 +102,8 @@ struct CompanionFile {
 // A Projector writes what is as wide as the model reads (its `clip.vision.projection_dim` against the
 // model's `<arch>.embedding_length`), the check the library makes when it loads the pair, and has an
 // encoder for an input the engine reads (`reads_media`: images; an audio-only one would only cost its
-// memory). Its name is no part of the fit: a conversion may rewrite it on the model and not on the
-// projector.
+// memory). A fit is what a person may choose; a load takes a projector by itself only where it also
+// belongs to the model (companion_for).
 //
 // An Adapter is of the model's architecture. Which weights it changes is in its tensor list, not its
 // header: the library asks that too (probe.h: probe_lora_fits).
@@ -118,10 +118,12 @@ bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const Ggu
 // The file of `folder` a load uses with nothing named, or "" when none does. A draft: the one that
 // fits; several are the person's choice, and a model that carries its own head needs no head file. The
 // plan weighs what is found beside the model's own head and no draft (docs/hardware-planning.md). A
-// projector: of those that fit, the ones that name the same base model (`general.name`, compared by its
-// letters and digits) where any do; among them the smallest where they are one projector in several
-// precisions (one name), the person's choice where they are different ones. An adapter: never, since it
-// changes the answers.
+// projector: one that fits and belongs to the model, which takes both facts at once, since many models
+// share one width: its `general.name` is the model's (one_model_name), or the model is alone in its folder
+// (every other model there is the same one, as several quantizations of it are). Among those, the
+// smallest where they are one projector in several precisions (one name), the person's choice where they
+// are different ones. One that only fits is never taken by itself. An adapter: never, since it changes
+// the answers.
 std::string companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder);
 
 // The file of `kind` a load uses where the person named `named` (its path empty: none): that one where
@@ -135,5 +137,11 @@ std::string companion_used(CompanionKind kind,
 // `general.name` as compared above: lowercase letters and digits, nothing else ("Qwen3.6 35B A3B" and
 // "Qwen3.6-35B-A3B" are one name).
 std::string name_key(const std::string & name);
+
+// Whether two `general.name` values name one model: the same letters and digits, or the words of one
+// (runs of letters and digits, lowercase) starting the other where what the longer adds does not begin
+// with a bare number. "gemma-4-26B-A4B-it" and "gemma-4-26B-A4B-it-qat" are one model, a tuning of it;
+// "Qwen3" and "Qwen3.6 35B A3B" are not, the second's added "6" carrying the version on.
+bool one_model_name(const std::string & a, const std::string & b);
 
 } // namespace bmoe::server

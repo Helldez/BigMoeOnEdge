@@ -1985,6 +1985,39 @@ static void model_files_tests() {
                   "/m/qwen.gguf",
               "pairing: of two that fit, the one naming the model");
 
+        // Fitting is not belonging: three families of one width in one folder (a phone's), one projector.
+        {
+            GgufHeaderFacts minicpm = model;
+            minicpm.arch = "minicpm";
+            minicpm.name = "MiniCPM5 15B A2.5B";
+            const std::vector<CompanionFile> flat = {{"/m/minicpm.gguf", minicpm},
+                                                     {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}};
+            check(companion_for(CompanionKind::Projector, minicpm, {{"/m/qwen.gguf", model}, flat[1]}).empty(),
+                  "pairing: a projector of another model is never taken by itself, however well it fits");
+            check(companion_for(CompanionKind::Projector, model, flat) == "/m/mmproj-qwen.gguf",
+                  "pairing: ...and is still its own model's beside the others");
+            check(companion_fits(CompanionKind::Projector, minicpm, flat[1].header),
+                  "pairing: it still fits the other, so a person may choose it");
+            check(companion_used(CompanionKind::Projector, minicpm, flat[1], {}) == "/m/mmproj-qwen.gguf",
+                  "pairing: ...and once chosen it is used");
+            // A model alone in its folder: what sits beside it was put there for it, whatever it is called.
+            const CompanionFile tower{"/g/mmproj-F16.gguf", proj("Vision Tower", 2048)};
+            GgufHeaderFacts q8 = model;
+            q8.name = "Qwen3.6-35B-A3B";
+            check(companion_for(CompanionKind::Projector, minicpm, {tower}) == tower.path,
+                  "pairing: the projector beside a model alone in its folder (#912)");
+            check(companion_for(CompanionKind::Projector, model, {tower, {"/g/q8.gguf", q8}}) == tower.path,
+                  "pairing: ...where the other models there are the same one");
+            check(companion_for(CompanionKind::Projector, model, {tower, {"/g/minicpm.gguf", minicpm}}).empty(),
+                  "pairing: ...and not where another model shares the folder");
+            check(one_model_name("gemma-4-26B-A4B-it", "gemma-4-26B-A4B-it-qat") &&
+                      one_model_name("Qwen3.6 35B A3B", "Qwen3.6-35B-A3B"),
+                  "names: a tuning of a model, and one name spelled two ways, are one model");
+            check(!one_model_name("Qwen3", "Qwen3.6 35B A3B") && !one_model_name("Qwen4 35B A3B", "Qwen3.6 35B A3B") &&
+                      !one_model_name("", "Qwen3.6"),
+                  "names: a version going on, another family, or no name, are not");
+        }
+
         // One projector in several precisions: the smallest, of those that name the model where any do.
         check(companion_for(CompanionKind::Projector, model,
                             {{"/m/f32.gguf", proj("Qwen3.6-35B-A3B", 2048), 900},
