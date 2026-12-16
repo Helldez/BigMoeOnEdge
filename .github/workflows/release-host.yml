@@ -885,7 +885,7 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
           UPLOAD: 'true'
           FEED_SIGNING_KEY: ${{ secrets.FEED_SIGNING_KEY }}
-        run: bash scripts/release-publish.sh watch
+        run: scripts/release-publish.sh watch
 
   # Once every build job is done: everything the run has, attached again with its feed. It catches
   # what a re-run job made after `publish-as-ready` ended (a re-run runs the jobs that need it again,
@@ -930,7 +930,7 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
           UPLOAD: ${{ github.event_name == 'release' || inputs.upload }}
           FEED_SIGNING_KEY: ${{ secrets.FEED_SIGNING_KEY }}
-        run: bash scripts/release-publish.sh final
+        run: scripts/release-publish.sh final
       - name: Keep the feed as workflow artifact
         uses: actions/upload-artifact@v7
         with:

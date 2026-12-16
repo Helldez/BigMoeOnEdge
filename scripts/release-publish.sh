@@ -48,7 +48,7 @@ fetch_new() {
 attach() {
     local files=() f
     for f in "$@"; do files+=("$ASSETS/$f"); done
-    bash scripts/release-feed.sh "$TAG" "$REPO" "$ASSETS" "$OUT"
+    scripts/release-feed.sh "$TAG" "$REPO" "$ASSETS" "$OUT"
     [ "$PUBLISHING" = true ] || return 0
     files+=("$OUT/feed.json" "$OUT/feed.json.sig" "$OUT/install.sh" "$OUT/install.ps1")
     ls -l "${files[@]}"
