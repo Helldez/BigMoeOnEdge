@@ -32,7 +32,8 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
   page fault at a time (230-270 us each). The staged fill of 0.56.0 (#877) did not change it, since
   nothing read the slots it would fill. The run on the phone that confirms it is owed.
 - **Fixed in** the next release (#904): the plan asks the device about the matmul over a view, and where it
-  is refused the experts stream on the processor, with the reason on the cache's setting.
+  is refused the experts stream on the processor, with the reason on the cache's setting. The NPU's
+  backend now accepts the cache's view, so the plan may choose the cache there again.
 - **Workaround.** In Settings, Writing the answer: untick Automatic and every device (Processor only).
 
 ### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
