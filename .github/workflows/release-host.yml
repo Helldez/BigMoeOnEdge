@@ -8,8 +8,11 @@
 #   - the backend packs: a backend that needs a vendor's runtime, as an archive of its own the app
 #     installs where it applies (packaging/packs.json);
 #   - feed.json, which names all of these with their SHA-256 and size, and its Ed25519 signature,
-#     made by the `feed` job with the repository's FEED_SIGNING_KEY. No release goes out with an
-#     unsigned feed: without the key the job fails.
+#     made with the repository's FEED_SIGNING_KEY (scripts/release-feed.sh). No release goes out with
+#     an unsigned feed: without the key the publishing jobs fail.
+# Each file is attached as soon as its job has built it, the feed signed anew over what the release
+# then carries (`publish-as-ready`): the installers and archives are out in minutes, each GPU pack
+# when its module is, which can take hours where llama.cpp moved and the module is built afresh.
 # Same clean-checkout rule as release-apk.yml: nothing from a developer machine rides into a
 # published artifact.
 #
@@ -52,7 +55,7 @@ on:
         default: true
 
 # Read everywhere: the build jobs run on pull requests too, and code built from a PR never holds a
-# token that can write. Only `publish`, which builds nothing and runs on no PR, may write.
+# token that can write. Only the two publishing jobs, which build nothing and run on no PR, may write.
 permissions:
   contents: read
 
@@ -648,7 +651,12 @@ jobs:
   # pack into <data>/backends/<id> where its driver library loads (packaging/packs.json); bmoe-cli
   # loads it from its own folder.
   packs:
-    needs: gpu
+    # Not `needs: gpu`, which waits for every module: each pack waits for its own (the step below),
+    # so a pack whose module is cached is out while another's is still building.
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -677,6 +685,27 @@ jobs:
             ''|*[!A-Za-z0-9._-]*) echo "not a plain tag name: '$T'"; exit 1 ;;
           esac
           echo "tag=$T" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the module
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PACK_ID: ${{ matrix.pack }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          # gpu-modules.yml's job for this pack: "gpu / hip", or "gpu / cuda (<os>, <target>, <redist>)".
+          while :; do
+            state="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" --paginate \
+              --jq '.jobs[] | select(.name | startswith("gpu / " + env.PACK_ID)) | select(env.PACK_ID == "hip" or (.name | contains(", " + env.TARGET + ","))) | "\(.status) \(.conclusion)"' | head -n 1)"
+            case "$state" in
+              "completed success") break ;;
+              completed*) echo "the $PACK_ID module for $TARGET was not built: $state"; exit 1 ;;
+            esac
+            sleep 60
+          done
 
       - uses: actions/download-artifact@v8
         with:
@@ -810,16 +839,21 @@ jobs:
           path: bmoe-ios-harness-sim-*.zip
           if-no-files-found: error
 
-  # The feed (docs/desktop-app.md, "The feed"): every installer, archive and pack the build jobs
-  # made, with its SHA-256 and size (scripts/make-feed.py), signed with FEED_SIGNING_KEY, and the
-  # install scripts carrying the public half. A read-only token: it uploads nothing itself, and
-  # `publish` attaches what it hands over. The private key is in this job only, in a file the job
-  # deletes. A feed that will be published is never left unsigned: without the key, or with a key
-  # whose public half is not the one the builds check with (server/feed_key.h), the job fails.
-  feed:
-    needs: [cli, packs]
-    if: always() && github.event_name != 'pull_request'
+  # Attaches each build job's files to the release as soon as they are kept, with the feed
+  # (docs/desktop-app.md, "The feed") signed anew over what the release then carries: every
+  # installer, archive and pack with its SHA-256 and size, and the install scripts carrying the public
+  # half. Runs from the start, beside the builds, until each of them is done; never on a pull request,
+  # whose code never holds a token that can write or the signing key. The private key is in a file
+  # scripts/release-feed.sh deletes. A feed that will be published is never left unsigned: without
+  # the key, or with a key whose public half is not the one the builds check with
+  # (server/feed_key.h), the job fails.
+  publish-as-ready:
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.upload)
     runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+      actions: read
     steps:
       - name: Resolve tag
         id: tag
@@ -837,133 +871,69 @@ jobs:
             ''|*[!A-Za-z0-9._-]*) echo "not a plain tag name: '$T'"; exit 1 ;;
           esac
           echo "tag=$T" >> "$GITHUB_OUTPUT"
-
+      # The workflow's own commit, not the tag's: the scripts that publish are this workflow's, so a
+      # release made before them is attached again by dispatching this one. A published release's
+      # tag is that commit.
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ steps.tag.outputs.tag }}
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: host-*
-          path: assets
-          merge-multiple: true
-
-      - name: Write the feed
+      - name: Attach each job's files as it hands them over
         shell: bash
         env:
-          TAG: ${{ steps.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: |
-          mkdir -p out
-          python3 scripts/make-feed.py --tag "$TAG" --repo "$REPO" --assets assets \
-            --packs packaging/packs.json --out out/feed.json
-          cat out/feed.json
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          UPLOAD: 'true'
+          FEED_SIGNING_KEY: ${{ secrets.FEED_SIGNING_KEY }}
+        run: scripts/release-publish.sh watch
 
-      - name: Sign the feed
+  # Once every build job is done: everything the run has, attached again with its feed. It catches
+  # what a re-run job made after `publish-as-ready` ended (a re-run runs the jobs that need it again,
+  # and this one needs them all), and fails a release left without its signed feed. always(): a target
+  # that failed to build does not hold back the ones that built (the failed job still fails the run).
+  # A dry run (workflow_dispatch with upload off) attaches nothing and keeps the feed as an artifact.
+  publish:
+    needs: [cli, packs, ios-harness]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Resolve tag
+        id: tag
         shell: bash
         env:
-          FEED_SIGNING_KEY: ${{ secrets.FEED_SIGNING_KEY }}
-          PUBLISHING: ${{ github.event_name == 'release' || inputs.upload }}
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          set -euo pipefail
-          if [ -z "$FEED_SIGNING_KEY" ]; then
-            if [ "$PUBLISHING" != "true" ]; then
-              echo "no FEED_SIGNING_KEY: this dry run's feed stays unsigned"
-              exit 0
-            fi
-            echo "::error::FEED_SIGNING_KEY is not set: no release goes out with an unsigned feed (docs/desktop-app.md, Signing the feed)"
-            exit 1
-          fi
-          umask 077
-          KEY="$RUNNER_TEMP/feed-key.pem"
-          trap 'rm -f "$KEY"' EXIT
-          printf '%s\n' "$FEED_SIGNING_KEY" > "$KEY"
-          # The public half, as the builds carry it: base64 of the raw 32 bytes, the last 32 of DER.
-          PUB="$(openssl pkey -in "$KEY" -pubout -outform DER | tail -c 32 | base64 -w0)"
-          WANT="$(sed -n 's/^inline constexpr const char \* kFeedPublicKey = "\([A-Za-z0-9+/=]*\)";$/\1/p' server/feed_key.h)"
-          if [ "$PUB" != "$WANT" ]; then
-            echo "::error::the signing key's public half ($PUB) is not the one in server/feed_key.h ('$WANT'): no build could read this feed"
-            exit 1
-          fi
-          openssl pkeyutl -sign -inkey "$KEY" -rawin -in out/feed.json -out "$RUNNER_TEMP/feed.sig"
-          openssl pkey -in "$KEY" -pubout -out "$RUNNER_TEMP/feed-pub.pem"
-          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/feed-pub.pem" -rawin -in out/feed.json \
-            -sigfile "$RUNNER_TEMP/feed.sig"
-          base64 -w0 "$RUNNER_TEMP/feed.sig" > out/feed.json.sig
-          # The install scripts, install.sh carrying the key it checks the feed with.
-          sed "s|@FEED_PUBLIC_KEY@|$PUB|" scripts/install.sh > out/install.sh
-          cp scripts/install.ps1 out/install.ps1
-          ls -l out
-
-      - name: Keep as workflow artifact
+          case "$EVENT" in
+            release) T="$RELEASE_TAG" ;;
+            *)       T="$INPUT_TAG" ;;
+          esac
+          case "$T" in
+            ''|*[!A-Za-z0-9._-]*) echo "not a plain tag name: '$T'"; exit 1 ;;
+          esac
+          echo "tag=$T" >> "$GITHUB_OUTPUT"
+      # The workflow's own commit, not the tag's: the scripts that publish are this workflow's, so a
+      # release made before them is attached again by dispatching this one. A published release's
+      # tag is that commit.
+      - uses: actions/checkout@v7
+      - name: Attach everything, with its feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          UPLOAD: ${{ github.event_name == 'release' || inputs.upload }}
+          FEED_SIGNING_KEY: ${{ secrets.FEED_SIGNING_KEY }}
+        run: scripts/release-publish.sh final
+      - name: Keep the feed as workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: feed
           path: out
           if-no-files-found: error
-
-  # Attaches what the build jobs made to the release: the one job with write access, and it runs
-  # nothing from the checkout. always(): a target that failed to build does not hold back the ones
-  # that built, as when each job attached its own (the failed job still fails the run), but a
-  # release is never left without its signed feed unnoticed: the job fails at the end without it.
-  publish:
-    needs: [cli, packs, ios-harness, feed]
-    if: always() && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.upload))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Resolve tag
-        id: tag
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          case "$EVENT" in
-            release) T="$RELEASE_TAG" ;;
-            *)       T="$INPUT_TAG" ;;
-          esac
-          case "$T" in
-            ''|*[!A-Za-z0-9._-]*) echo "not a plain tag name: '$T'"; exit 1 ;;
-          esac
-          echo "tag=$T" >> "$GITHUB_OUTPUT"
-
-      # The archives and packages the build jobs made for this tag, and the signed feed. Not every
-      # artifact of the run: the GPU modules' own (gpu-*) are what the packs were made from,
-      # gigabytes that are not release assets.
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: host-*
-          path: assets
-          merge-multiple: true
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: ios-harness-*
-          path: assets
-          merge-multiple: true
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: feed
-          path: assets
-          merge-multiple: true
-
-      - name: Upload assets to the release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          shopt -s nullglob
-          files=(assets/bmoe-* assets/BigMoeOnEdge-*)
-          [ ${#files[@]} -gt 0 ] || { echo "no archive to attach"; exit 1; }
-          # The feed and the install scripts only signed, and together.
-          signed=(assets/feed.json assets/feed.json.sig assets/install.sh assets/install.ps1)
-          have_feed=true
-          for f in "${signed[@]}"; do [ -f "$f" ] || have_feed=false; done
-          if $have_feed; then files+=("${signed[@]}"); fi
-          ls -l "${files[@]}"
-          gh release upload "$TAG" "${files[@]}" --clobber
-          $have_feed || { echo "::error::no signed feed to attach: the app finds no packs or updates for this release"; exit 1; }
