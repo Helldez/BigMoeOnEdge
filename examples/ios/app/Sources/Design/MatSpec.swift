@@ -10,14 +10,10 @@ enum MatSpec {
     static let firmEvery: Int = 5
     /// A fine line's width.
     static let fineWidth: CGFloat = 0.5
-    /// A firm line's width, and a ruler tick's.
+    /// A firm line's width.
     static let firmWidth: CGFloat = 1
     /// How much of the line colour a fine line keeps.
     static let fineOpacity: CGFloat = 0.55
-    /// The ruler tick's length at a fine line.
-    static let fineTick: CGFloat = 5
-    /// The ruler tick's length at a firm line.
-    static let firmTick: CGFloat = 10
     /// How much of the ground covers the mat behind words laid on it.
     static let wash: CGFloat = 0.8
 }

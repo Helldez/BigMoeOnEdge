@@ -1030,8 +1030,8 @@ def load_mat():
     fine, firm = mat["fine"], mat["firm"]
     if not (mat["step"] > 0 and isinstance(firm["every"], int) and firm["every"] > 1):
         fail("mat.json: step is a length, firm.every a whole number of steps above one")
-    if not all(line["width"] > 0 and 0 < line["tick"] <= mat["step"] * firm["every"] for line in (fine, firm)):
-        fail("mat.json: a line has a width, and a tick no longer than the firm lines' distance")
+    if not all(line["width"] > 0 for line in (fine, firm)):
+        fail("mat.json: a line has a width")
     if not (0 < fine["opacity"] <= 1 and 0 < mat["wash"] <= 1):
         fail("mat.json: fine.opacity and wash are shares, above 0 and up to 1")
     return mat
@@ -1051,29 +1051,28 @@ def mat_tiles(mat):
     def grid(size):
         return f"M0 0.5H{num(size)}M0.5 0V{num(size)}"
 
-    ticks = [(num(i * step + 0.5), num((fine if i else firm)["tick"])) for i in range(firm["every"])]
-    deep = max(fine["tick"], firm["tick"])
     return {
         "minor.svg": mat_tile(step, step, grid(step), fine["width"]),
         "major.svg": mat_tile(side, side, grid(side), firm["width"]),
-        "ticks-x.svg": mat_tile(side, deep, "".join(f"M{at} 0V{tick}" for at, tick in ticks), firm["width"]),
-        "ticks-y.svg": mat_tile(deep, side, "".join(f"M0 {at}H{tick}" for at, tick in ticks), firm["width"]),
     }
 
 
 def web_mat_css(mat):
-    step = num(mat["step"])
-    side = num(mat["step"] * mat["firm"]["every"])
-    deep = num(max(mat["fine"]["tick"], mat["firm"]["tick"]))
-    minor = f"url('/mat/minor.svg') 0 0 / {step}px {step}px repeat"
-    firm = (f"\n    url('/mat/major.svg') 0 0 / {side}px {side}px repeat,"
-            f"\n    url('/mat/ticks-x.svg') 0 0 / {side}px {deep}px repeat-x,"
-            f"\n    url('/mat/ticks-y.svg') 0 0 / {deep}px {side}px repeat-y")
+    step = mat["step"]
+    side = step * mat["firm"]["every"]
+
+    # A tile's lines lie on its top and left edges; a percentage places the tile within the box less
+    # the tile, so half a tile more puts an edge, a firm line through the middle, on the box's centre.
+    def at(size):
+        return f"url('/mat/{'minor' if size == step else 'major'}.svg') calc(50% + {num(size / 2)}px) calc(50% + {num(size / 2)}px) / {num(size)}px {num(size)}px repeat"
+
+    minor, firm = at(step), at(side)
     return f"""/* {HEADER} */
 
 /* The cutting mat (docs/design.md, "Geometry"): drawn in the line colour through masks, so the
-   colour stays a token and nothing is a gradient. The element is the positioned box the mat fills;
-   what it holds sits above it. */
+   colour stays a token and nothing is a gradient, and centred, a firm line through the middle both
+   ways, so no edge of the box starts it. The element is the positioned box the mat fills; what it
+   holds sits above it. */
 .mat {{
   position: relative;
   isolation: isolate;
@@ -1095,8 +1094,8 @@ def web_mat_css(mat):
   mask: {minor};
 }}
 .mat::after {{
-  -webkit-mask:{firm};
-  mask:{firm};
+  -webkit-mask: {firm};
+  mask: {firm};
 }}
 
 /* Words laid straight on the mat: a wash of the ground, so the lines do not run through them. */
@@ -1112,10 +1111,8 @@ MAT_FIELDS = (
     ("step", "The distance between two lines.", lambda m: m["step"]),
     ("firmEvery", "Every how many lines a firm one falls.", lambda m: m["firm"]["every"]),
     ("fineWidth", "A fine line's width.", lambda m: m["fine"]["width"]),
-    ("firmWidth", "A firm line's width, and a ruler tick's.", lambda m: m["firm"]["width"]),
+    ("firmWidth", "A firm line's width.", lambda m: m["firm"]["width"]),
     ("fineOpacity", "How much of the line colour a fine line keeps.", lambda m: m["fine"]["opacity"]),
-    ("fineTick", "The ruler tick's length at a fine line.", lambda m: m["fine"]["tick"]),
-    ("firmTick", "The ruler tick's length at a firm line.", lambda m: m["firm"]["tick"]),
     ("wash", "How much of the ground covers the mat behind words laid on it.", lambda m: m["wash"]),
 )
 

@@ -6,24 +6,20 @@ import SwiftUI
 private struct Mat: View {
     var body: some View {
         Canvas { ctx, size in
-            var fine = Path(), firm = Path(), ticks = Path()
-            for i in 0...Int(size.width / MatSpec.step) {
-                let x = CGFloat(i) * MatSpec.step
-                let isFirm = i.isMultiple(of: MatSpec.firmEvery)
-                let end = CGPoint(x: x, y: size.height)
-                if isFirm { firm.line(CGPoint(x: x, y: 0), end) } else { fine.line(CGPoint(x: x, y: 0), end) }
-                ticks.line(CGPoint(x: x, y: 0), CGPoint(x: x, y: isFirm ? MatSpec.firmTick : MatSpec.fineTick))
+            var fine = Path(), firm = Path()
+            // Centred: line 0 is the firm one through the middle, and the rest count out from it both
+            // ways, so no edge of the view starts the grid.
+            func lines(_ extent: CGFloat, _ draw: (inout Path, CGFloat) -> Void) {
+                let middle = extent / 2, reach = Int(middle / MatSpec.step)
+                for i in -reach...reach {
+                    let at = middle + CGFloat(i) * MatSpec.step
+                    if i.isMultiple(of: MatSpec.firmEvery) { draw(&firm, at) } else { draw(&fine, at) }
+                }
             }
-            for i in 0...Int(size.height / MatSpec.step) {
-                let y = CGFloat(i) * MatSpec.step
-                let isFirm = i.isMultiple(of: MatSpec.firmEvery)
-                let end = CGPoint(x: size.width, y: y)
-                if isFirm { firm.line(CGPoint(x: 0, y: y), end) } else { fine.line(CGPoint(x: 0, y: y), end) }
-                ticks.line(CGPoint(x: 0, y: y), CGPoint(x: isFirm ? MatSpec.firmTick : MatSpec.fineTick, y: y))
-            }
+            lines(size.width) { path, x in path.line(CGPoint(x: x, y: 0), CGPoint(x: x, y: size.height)) }
+            lines(size.height) { path, y in path.line(CGPoint(x: 0, y: y), CGPoint(x: size.width, y: y)) }
             ctx.stroke(fine, with: .color(Palette.line.opacity(MatSpec.fineOpacity)), lineWidth: MatSpec.fineWidth)
             ctx.stroke(firm, with: .color(Palette.line), lineWidth: MatSpec.firmWidth)
-            ctx.stroke(ticks, with: .color(Palette.line), lineWidth: MatSpec.firmWidth)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

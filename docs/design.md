@@ -27,7 +27,7 @@ every UI's files from it; CI runs `scripts/design.py --check` and fails when a g
 | `design/palettes.json` | every palette: its id, light or dark, its tokens; which palette the system's light and dark pick; the default | `ui/src/palettes.css`, `ui/src/lib/palettes.ts`, the Android app's `ui/Palettes.kt`, the iOS app's `Design/Palettes.swift` |
 | `design/logo.json` | the mark as rectangles on a 64 grid, which palette colour each of its three inks is, the eyes of each of the mascot's moods and how it goes from one to the next, the app icon's ground and size, the wordmark's word and face | `docs/assets/logo/*.svg` (the mascot's too), `ui/public/logo.svg`, `ui/src/lib/logo.ts`, the `--logo-*` inks in `ui/src/palettes.css`, the Android `ic_logo*.xml`, `mascot_*.xml`, `ui/Mood.kt`, launcher layers and `values/colors.xml`, BmoeKit's `Appearance/Mood.swift` and the iOS `Design/LogoMark.swift` (and, through `make-icon.swift` over `app-icon.svg`, its icon) |
 | `design/fonts.json` + `design/fonts/` | the faces and the role each takes, with their licences | `ui/src/fonts.css` and `ui/public/fonts/`, the Android `ui/Fonts.kt` and `res/font/`, the iOS `Design/Fonts.swift`, `Resources/Fonts/` and the `UIAppFonts` list |
-| `design/mat.json` | the cutting mat: the distance between its lines, the fine and the firm ones, the ruler ticks, the wash under words laid on it | `ui/src/mat.css` and its masks in `ui/public/mat/` (all but `cells.svg`), the Android `ui/MatSpec.kt`, the iOS `Design/MatSpec.swift` |
+| `design/mat.json` | the cutting mat: the distance between its lines, the fine and the firm ones, the wash under words laid on it | `ui/src/mat.css` and its masks in `ui/public/mat/` (all but `cells.svg`), the Android `ui/MatSpec.kt`, the iOS `Design/MatSpec.swift` |
 | `ui/public/devices/*.svg` | the drawings of the machine's parts the server names in a plan's `picture` (one line, one ink; the web UI shows the files) | the Android `drawable/device_*.xml` and `ui/DevicePictures.kt` (name to drawable), the iOS `Design/DevicePictures.swift` (SwiftUI paths): the same lines, tinted with the text's ink |
 
 A palette added to `palettes.json` is offered by every UI after one run of the script; each UI names
@@ -119,7 +119,7 @@ is relative to it.
 - **One filled key per region**: in the sidebar the place you are (New conversation is outlined),
   in a view its one primary action.
 - **The cutting mat**: a hairline grid in `line` (a fine line every 16 px, a firmer one every 80
-  px, ruler ticks along the top and the left), measured once in `design/mat.json`: `.mat` on the web,
+  px, centred on its box so a firm line runs through the middle both ways and no edge starts it), measured once in `design/mat.json`: `.mat` on the web,
   drawn through masks so it is a token's colour and never a gradient, `Modifier.mat()` on Android,
   `.mat()` on iOS. The machine's parts lie on it, framed in `line-strong` (the welcome's strip, the
   Wizard's stage), and so does the conversation, on every UI: from under its title to the foot of

@@ -9,14 +9,10 @@ object MatSpec {
     const val FirmEvery = 5
     /** A fine line's width. */
     const val FineWidth = 0.5f
-    /** A firm line's width, and a ruler tick's. */
+    /** A firm line's width. */
     const val FirmWidth = 1f
     /** How much of the line colour a fine line keeps. */
     const val FineOpacity = 0.55f
-    /** The ruler tick's length at a fine line. */
-    const val FineTick = 5f
-    /** The ruler tick's length at a firm line. */
-    const val FirmTick = 10f
     /** How much of the ground covers the mat behind words laid on it. */
     const val Wash = 0.8f
 }

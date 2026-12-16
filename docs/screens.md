@@ -529,7 +529,7 @@ server's, beside a code the app reads for a colour.
   yourself are never changed." and, after Apply, the settings it changed, each a link to its row
   in Settings.
 - **The machine on the mat**, top to bottom as the bytes travel: storage, memory, the devices in
-  use, the speed, on the same cutting mat as the web UI (a hairline grid with ruler ticks, in the
+  use, the speed, on the same cutting mat as the web UI (a hairline grid centred on the screen, in the
   line colour). Each part is its picture on a plate (the server's `picture`, `host.storage_picture`
   and `host.memory_picture`, drawn in the text's ink from the app's own copy of the drawing; a
   picture the app does not carry leaves the plate empty) and beside it its role's key, its name and

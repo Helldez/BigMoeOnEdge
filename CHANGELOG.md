@@ -17,7 +17,8 @@ Semantic Versioning.
 ### Changed
 - **The conversation lies on the Wizard's cutting mat, on every UI**: the web and desktop showed only
   its fine lines, faded, and the phone apps a plain ground. Words with no sheet of their own sit on a
-  wash of the ground, so no line runs through them. The mat's measures, until now written by hand in the CSS,
+  wash of the ground, so no line runs through them. The grid is centred on its box, a firm line through
+  the middle both ways, and has no ruler ticks: it no longer starts hard at the left edge. The mat's measures, until now written by hand in the CSS,
   the Kotlin and the Swift, are in `design/mat.json`, from which `scripts/design.py` writes each UI's
   ([docs/design.md](docs/design.md)).
 

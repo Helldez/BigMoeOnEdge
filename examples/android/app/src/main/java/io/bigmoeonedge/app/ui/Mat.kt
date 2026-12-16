@@ -21,24 +21,21 @@ fun Modifier.mat(): Modifier {
         val step = MatSpec.Step.dp.toPx()
         val fine = Path()
         val firm = Path()
-        val ticks = Path()
-        fun at(i: Int) = if (i % MatSpec.FirmEvery == 0) firm to MatSpec.FirmTick.dp.toPx() else fine to MatSpec.FineTick.dp.toPx()
-        for (i in 0..(size.width / step).toInt()) {
-            val (lines, tick) = at(i)
-            lines.line(i * step, 0f, i * step, size.height)
-            ticks.line(i * step, 0f, i * step, tick)
+        // Centred: line 0 is the firm one through the middle, and the rest count out from it both ways,
+        // so no edge of the box starts the grid.
+        fun lines(extent: Float, draw: (Path, Float) -> Unit) {
+            val middle = extent / 2
+            for (i in -(middle / step).toInt()..(middle / step).toInt()) {
+                draw(if (i % MatSpec.FirmEvery == 0) firm else fine, middle + i * step)
+            }
         }
-        for (i in 0..(size.height / step).toInt()) {
-            val (lines, tick) = at(i)
-            lines.line(0f, i * step, size.width, i * step)
-            ticks.line(0f, i * step, tick, i * step)
-        }
+        lines(size.width) { path, x -> path.line(x, 0f, x, size.height) }
+        lines(size.height) { path, y -> path.line(0f, y, size.width, y) }
         val fineStroke = Stroke(MatSpec.FineWidth.dp.toPx())
         val firmStroke = Stroke(MatSpec.FirmWidth.dp.toPx())
         onDrawBehind {
             drawPath(fine, line, alpha = MatSpec.FineOpacity, style = fineStroke)
             drawPath(firm, line, style = firmStroke)
-            drawPath(ticks, line, style = firmStroke)
         }
     }
 }
