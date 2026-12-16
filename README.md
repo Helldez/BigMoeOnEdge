@@ -203,6 +203,7 @@ Decode in tokens per second, `--auto`, one stream; a range spans prose to code, 
 | **RTX 4090** | 24 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 168-225 |
 | **RTX 3090** | 24 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 126-172 |
 |  |  | Inkling 2 Mini | 18 GB | GPU | 87 |
+|  |  | DeepSeek V4.1 Flash | 312 GB | flash, GPU cache | 3-4 |
 | **RTX 5070 Ti** | 16 GB + 125 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, GPU cache | 111-114 |
 | **RTX 5070** | 12 GB + 126 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, GPU cache | 91-92 |
 | **RTX 3060** | 12 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, GPU cache | 55 |
