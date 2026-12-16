@@ -138,6 +138,44 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### A phone's NPU is never named: the build has no skel for the arch the DSP reports (#767)
+
+- **Seen on** 0.50.1, Android, a 16 GB phone whose Hexagon reports arch v85, Qwen3.6-35B-A3B Q4_K_M:
+  the plan's device list has no `HTP0`, prompt processing runs at the CPU's rate, and nothing in the
+  log says the NPU was there and unused.
+- **How to recognise it.** The Hexagon backend's entry is missing from the plan and from
+  `GGML_HEXAGON_VERBOSE=1` output, while the same APK names an NPU on an older phone, and the
+  installed APK has no `libggml-htp-v<arch>.so` for the arch the phone's DSP reports.
+- **Cause.** Confirmed in the code: the backend asks FastRPC to open the skel named after the arch the
+  device reports (`libggml-htp-v<arch>.so`, capped into the range it supports), and the APK build had
+  its own list of generations, written by hand, that ended a generation before the pinned
+  llama.cpp's. No file existed under the phone's name, and a module that fails to open prints nothing
+  unless the backend is verbose, so the phone looked like one with no NPU at all.
+- **Fixed in** the next release: no build names a generation any more. A `bmoe-htp-skels` target
+  builds every skel ggml-hexagon's own CMake declares (`cmake/llama_targets.cmake`), the APK and the
+  Windows NPU archive ship and check the files that build made, and the Snapdragon toolchain image is
+  the one llama.cpp's release builds in. Found, diagnosed and checked on a v85 phone
+  by @ChristianKurz (#913): a skel built for that arch opens the session and lists `HTP0`.
+- **Workaround.** On an older version, copy the installed APK's `lib/arm64-v8a/libggml-htp-v81.so`
+  to `libggml-htp-v85.so` and install it again. The DSP sources branch no higher than
+  `__HVX_ARCH__ >= 81`, so the two run the same kernels; checked on a v85 phone, where it lists
+  `HTP0` and on a Qwen3-8B Q4_K_M prefill agrees with the CPU on the next token in 97% of 31
+  positions (#913).
+
+### Models already in the Hugging Face cache are not found (#908)
+
+- **Seen on** 0.56.0, every desktop platform, with models another program downloaded to
+  `~/.cache/huggingface/hub`.
+- **How to recognise it.** The models are not listed, and adding `hub`, or a `models--...` folder in
+  it, as a folder of models finds none.
+- **Cause.** Confirmed in the code and on a cache laid out the same way: a folder was read one level
+  deep, and the cache keeps its files three levels down (`models--<owner>--<name>/snapshots/<commit>/`).
+  From another device, or with `--models-only`, a model in an added `snapshots` folder was listed but
+  refused at load, since its file is a link to a blob outside that folder.
+- **Fixed in** the next release: the cache is read by its own layout, and the Models page offers it.
+- **Workaround.** Add the model's `snapshots` folder, or the commit's folder inside it when the files
+  are in a subfolder such as `Q4_K_M`, and load the model on the same computer.
+
 ### A card's expert cache on an NVFP4 Inkling 2 Mini: the load stops on `ggml_needs_scale` (#888)
 
 - **Seen on** 0.55.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a Q4_K_M build of

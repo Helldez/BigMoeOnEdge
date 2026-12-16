@@ -137,6 +137,9 @@ struct App {
     // chosen folder that is gone (a drive unplugged) falls back to the default with a warning, and
     // stays chosen, so it comes back when the drive does.
     ModelLibrary::FolderRefusal apply_model_folders(const SettingsStore::ModelFolders & chosen);
+    // This computer's Hugging Face cache, where it holds gguf models and is not a folder listed
+    // already: what the Models page offers to add. "" otherwise.
+    std::string unlisted_hf_cache() const;
 
     // /api/models, with which folders a person may change: those the launch named are fixed.
     json models_object();

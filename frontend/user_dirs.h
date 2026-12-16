@@ -21,6 +21,11 @@ std::string user_config_dir();
 // thing a person edits): where the settings files of other programs live.
 std::string home_dir();
 
+// Where Hugging Face's tools keep the models they download, by huggingface_hub's own rule:
+// $HF_HUB_CACHE, else $HF_HOME/hub, else huggingface/hub in $XDG_CACHE_HOME or ~/.cache (on Windows
+// too). "" where there is no home folder. It may not exist.
+std::string hf_hub_dir();
+
 // Where each model's measurements are kept inside a data directory (bmoe/model_records.h).
 std::string records_dir(const std::string & data_dir);
 
