@@ -287,9 +287,11 @@ Per-decision numbers: `bench-data/2026-09-29-prefill-routed/`.
   A dense weight in any other type is converted for the device (see above); Q3_K and below are not
   taken for experts. gpt-oss is natively MXFP4.
 - The Hexagon backend in the build: `scripts/build-hexagon-android.sh` builds the CLI, the backend and
-  one DSP-side skel per NPU generation (v73 to v81) inside upstream's Snapdragon toolchain container,
+  one DSP-side skel per NPU generation ggml-hexagon declares (`bmoe-htp-skels`,
+  `cmake/llama_targets.cmake`), inside the Snapdragon toolchain container llama.cpp's own release
+  uses (`scripts/llama-targets.py`),
   and `scripts/stage-hexagon-jnilibs.ps1` stages them into the app. The release APK is built the same
-  way by CI, so it carries all of them.
+  way by CI, so it carries all of them, and a llama.cpp bump that adds a generation adds its skel.
 - The GPU backends ride in the same APK, as modules ([backends.md](backends.md)). Vulkan needs
   nothing set. The OpenCL module imports `libOpenCL.so`, the phone's own, and the Hexagon backend
   opens `libcdsprpc.so`; both live in `/vendor/lib64`. A process the app starts links in the

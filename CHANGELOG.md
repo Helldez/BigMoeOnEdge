@@ -13,6 +13,16 @@ Semantic Versioning.
   passed having tested nothing. The gates now keep their cache and fail when it is not the size
   they asked for, which a run's summary says (`RunSummary::device_cache_mb`). The engine's rule for
   real devices is unchanged.
+- **A phone with a Hexagon v85 NPU gets its NPU** (#767). The APK built DSP skels from a list of
+  generations written by hand that ended at v81, while the pinned llama.cpp's backend asks a v85
+  phone for a v85 one, so the phone ran its prompts on the CPU with nothing in the log. No build
+  names a target any more, and each comes from where llama.cpp keeps it: the Hexagon skels and the
+  CUDA architectures from its own CMake (`cmake/llama_targets.cmake`: a `bmoe-htp-skels` target for
+  every skel ggml-hexagon declares, and for the shipped CUDA pack ggml's list with each PTX-only
+  architecture also as machine code), the HIP targets and the Snapdragon toolchain image from its release workflow, read
+  as YAML (`scripts/llama-targets.py`, replacing `check-gpu-targets.py`). A llama.cpp bump now
+  brings its new targets along. The APK's Hexagon build moves with it to the toolchain image llama.cpp's own
+  release uses (v0.8, Hexagon SDK 6.7). Found and checked on a v85 phone by @ChristianKurz (#913).
 
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the

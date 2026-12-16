@@ -123,7 +123,8 @@ jobs:
               -DGGML_VULKAN=ON -DGGML_OPENCL=ON -DGGML_OPENCL_USE_ADRENO_KERNELS=ON
               -DGGML_HEXAGON=ON -DPREBUILT_LIB_DIR=windows_aarch64
               "-DHEXAGON_SDK_ROOT=$HEXAGON_SDK_ROOT" "-DHEXAGON_TOOLS_ROOT=$HEXAGON_TOOLS_ROOT"
-            extra_targets: htp-v73 htp-v75 htp-v79 htp-v81 htp-v85
+            # Every DSP skel ggml-hexagon declares (cmake/llama_targets.cmake).
+            extra_targets: bmoe-htp-skels
     runs-on: ${{ matrix.os }}
     steps:
       # The tag is text someone typed: it reaches the shell as data (env), never spliced into the
@@ -353,9 +354,15 @@ jobs:
             if [ "${{ matrix.target }}" = windows-arm64-npu ]; then
               ls "$1" | grep -q 'ggml-hexagon' || { echo "no Hexagon backend module in $1"; exit 1; }
               cp "$(cygpath -u "$HTP_STAGE")"/* "$1/"
-              for f in libggml-htp.cat bigmoeonedge-npu.cer libggml-htp-v73.so; do
+              for f in libggml-htp.cat bigmoeonedge-npu.cer; do
                 [ -f "$1/$f" ] || { echo "the NPU archive is missing $f in $1"; exit 1; }
               done
+              # Every skel the build made (htp-skels.txt, from cmake/llama_targets.cmake).
+              while IFS= read -r rel; do
+                [ -n "$rel" ] || continue
+                f="$(basename "$rel")"
+                [ -f "$1/$f" ] || { echo "the NPU archive is missing $f in $1"; exit 1; }
+              done < build/htp-skels.txt
             fi
           }
           NAME="bmoe-cli-$TAG-${{ matrix.target }}"
