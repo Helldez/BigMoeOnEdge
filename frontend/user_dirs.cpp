@@ -1,5 +1,6 @@
 // The one place a front-end reads where a person's folders are: the known folders on Windows, and
-// on POSIX the environment entries that name them (HOME, XDG_DATA_HOME, XDG_CONFIG_HOME).
+// on POSIX the environment entries that name them (HOME, XDG_DATA_HOME, XDG_CONFIG_HOME). The Hugging
+// Face cache is named by its own entries everywhere (HF_HUB_CACHE, HF_HOME, XDG_CACHE_HOME).
 #include "user_dirs.h"
 
 #include <cstdlib>
@@ -37,6 +38,19 @@ std::string known_folder(REFKNOWNFOLDERID id) {
     return path;
 }
 #endif
+
+// An environment entry that names a folder, UTF-8, with a leading ~ as the home folder; "" when unset.
+std::string env_dir(const char * name, const std::string & home) {
+#if defined(_WIN32)
+    const wchar_t * w = _wgetenv(fs::path(name).c_str());
+    const std::string v = w ? fs::path(w).u8string() : "";
+#else
+    const char * e = std::getenv(name);
+    const std::string v = e ? e : "";
+#endif
+    const bool tilde = v == "~" || v.compare(0, 2, "~/") == 0 || v.compare(0, 2, "~\\") == 0;
+    return tilde ? home + v.substr(1) : v;
+}
 
 } // namespace
 
@@ -79,6 +93,18 @@ std::string home_dir() {
     const char * home = std::getenv("HOME");
     return home ? home : "";
 #endif
+}
+
+std::string hf_hub_dir() {
+    const std::string home = home_dir();
+    if (home.empty()) return "";
+    const std::string hub = env_dir("HF_HUB_CACHE", home);
+    if (!hub.empty()) return hub;
+    const std::string hf = env_dir("HF_HOME", home);
+    if (!hf.empty()) return (fs::u8path(hf) / "hub").u8string();
+    const std::string xdg = env_dir("XDG_CACHE_HOME", home);
+    const fs::path cache = xdg.empty() ? fs::u8path(home) / ".cache" : fs::u8path(xdg);
+    return (cache / "huggingface" / "hub").u8string();
 }
 
 std::string records_dir(const std::string & data_dir) {

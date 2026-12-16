@@ -1,6 +1,7 @@
 #include "model_delete.h"
 
 #include "download_policy.h"
+#include "hf_cache.h"
 #include "model_files.h"
 
 #include <filesystem>
@@ -20,6 +21,18 @@ bool find_model_to_delete(
     const std::string & models_dir, const std::string & rel, ModelDeletion & out, bool & not_found, std::string & err) {
     out = {};
     not_found = false;
+    const std::vector<ModelFiles> listed = scan_model_files(models_dir);
+    for (const ModelFiles & m : listed) {
+        // Matched against the listing, so `rel` is never a path here. The file there is a link, and
+        // its bytes may be another commit's or another program's too: deleting it would free
+        // nothing and leave the cache saying the model is there.
+        if ((m.folder.empty() ? m.first : m.folder + "/" + m.first) != rel) continue;
+        const std::string repo = hf_cached_repo_id(fs::u8path(models_dir) / fs::u8path(m.folder) / fs::u8path(m.first));
+        if (repo.empty()) break;
+        err = repo + " is in the Hugging Face cache, which other programs share: delete it with Hugging Face's own "
+                     "tool (hf cache)";
+        return false;
+    }
     const size_t slash = rel.find('/');
     const std::string folder = slash == std::string::npos ? "" : rel.substr(0, slash);
     const std::string name = slash == std::string::npos ? rel : rel.substr(slash + 1);
@@ -28,7 +41,7 @@ bool find_model_to_delete(
         err = "a model is named as the listing names it: its file, or its folder and file";
         return false;
     }
-    for (const ModelFiles & m : scan_model_files(models_dir)) {
+    for (const ModelFiles & m : listed) {
         if (m.folder != folder || m.first != name) continue;
         const fs::path base = folder.empty() ? fs::u8path(models_dir) : fs::u8path(models_dir) / fs::u8path(folder);
         out.folder = folder;

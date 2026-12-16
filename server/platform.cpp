@@ -300,6 +300,10 @@ void open_url(const std::string & url) {
 #endif
 }
 
+std::string hf_hub_dir() {
+    return frontend::hf_hub_dir();
+}
+
 std::string home_dir() {
     return frontend::home_dir();
 }

@@ -300,6 +300,8 @@ flowchart TD
     srv_load_other_side["<b>srv.load.other-side</b><br/>A plan that names a side gets its other side"]
     srv_plan_other_same["<b>srv.plan.other-same</b><br/>The re-plan chose the same side: no fallback"]
     srv_load_streamable["<b>srv.load.streamable</b><br/>A dense model loads mapped unless streaming is pinned"]
+    srv_load_warm_lists["<b>srv.load.warm-lists</b><br/>The plan's device-cache warm list goes with the load it opens"]
+    srv_load_warm_unlisted["<b>srv.load.warm-unlisted</b><br/>A device warm with no list to read says so"]
     srv_load_fallback["<b>srv.load.fallback</b><br/>Give the answer check a configuration to fall back to"]
     srv_load_prefill_unconfirmed["<b>srv.load.prefill-unconfirmed</b><br/>Mark a planned prefill device unconfirmed"]
     srv_load_with_other["<b>srv.load.with-other</b><br/>Load, with the other side as a fallback"]
@@ -365,7 +367,9 @@ flowchart TD
     srv_autoload -.-> srv_config_paths
     srv_config_paths -.-> srv_load_auto
     srv_load_auto -.-> srv_load_streamable
-    srv_load_streamable -.-> srv_load_fallback
+    srv_load_streamable -.-> srv_load_warm_lists
+    srv_load_warm_lists -.-> srv_load_warm_unlisted
+    srv_load_warm_unlisted -.-> srv_load_fallback
     srv_load_fallback -.-> srv_load_prefill_unconfirmed
     srv_load_prefill_unconfirmed -.-> srv_load_with_other
     srv_load_with_other -.-> srv_request_model
@@ -492,8 +496,11 @@ flowchart TD
 - code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (p.ok) {`
 - Only an accepted, current job enters this callback (`srv.plan.accept`).
-- ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan` and `last_plan`.
-- failed → the previous plan layer is cleared; a cancelled job never enters either branch.
+- ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan`, `last_plan` and `applied_plan`.
+- failed → the previous plan layer is cleared with `load_plan` and `applied_plan`; a cancelled job never
+  enters either branch.
+- The plan layer and those plans change under one lock, so a load never reads one without the other
+  (`srv.load.warm-lists`).
 
 #### `srv.load.other-side` — A plan that names a side gets its other side
 - parent: `srv.load.plan-ok`
@@ -520,6 +527,29 @@ flowchart TD
 - A file whose header reads as not-MoE turns streaming off. Then `drop_streaming_only` clears:
   overlap, two-wave, the predictors, route-ahead, row streaming and the overlap trial.
 - A file that cannot be read (empty arch) keeps streaming on, and the engine decides.
+
+#### `srv.load.warm-lists` — The plan's device-cache warm list goes with the load it opens
+- parent: —
+- code: `server/app_load.cpp` · `carry_plan_lists`
+- condition: `if (plan && to.model_path == plan->model_path && to.moe.device_cache_warm)`
+- A load is rebuilt from parameter values, and no parameter holds which experts the device cache starts with
+  (`plan.cache-warm`). Every config a load opens passes through this one function, with the plan its values
+  came from: the config the load opens (the plan the settings' plan layer holds, `applied_plan`: the auto
+  load's, the other side a load fell back to, or one applied by hand for a load without auto planning), its
+  fallback half (that plan's `fallback`), and the other side `srv.loader.fallback` opens (the other side's plan).
+- That plan's own model, its switch still on → the plan's list goes with it.
+- No plan, another model, or the switch turned off → no list: a plan's experts never go to another model.
+
+#### `srv.load.warm-unlisted` — A device warm with no list to read says so
+- parent: —
+- code: `server/app_load.cpp` · `carry_plan_lists`
+- condition: `if (part == LoadPart::opened && to.moe.device_cache_mb > 0 && to.moe.device_cache_warm &&`
+- After `srv.load.warm-lists`, on every load, planned or not, for the config the load opens: the condition
+  `open.cache-warm` opens the warm on, with the list missing or empty. A warning names it once, and the device
+  cache starts cold. A pinned switch on a model no plan has listed, or on another model than the applied
+  plan's, ends here.
+- The fallback half and the other side are built with the load and open only where its config does not
+  serve: no line for them, which would stand for an open that may never happen.
 
 #### `srv.load.fallback` — Give the answer check a configuration to fall back to
 - parent: —

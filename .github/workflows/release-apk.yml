@@ -71,11 +71,15 @@ jobs:
   # scripts/build-hexagon-android.sh inside upstream's Snapdragon toolchain image (the Hexagon SDK
   # is not otherwise installable on a runner).
   # A third-party image, so it gets its own job: read-only token, no credentials left in the
-  # checkout, no secrets, the image pinned by digest. It hands the libraries over as an artifact;
-  # only the job below signs and publishes, and that job runs no third-party code.
+  # checkout, no secrets. The image is the one llama.cpp's own Android Snapdragon release builds in,
+  # read from the pinned submodule's release workflow (scripts/llama-targets.py), and the digest it resolved to is
+  # printed in the log. It hands the libraries over as an artifact; only the job below signs and
+  # publishes, and that job runs no third-party code.
   native:
     needs: tag
     runs-on: ubuntu-latest
+    outputs:
+      htp: ${{ steps.skels.outputs.names }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -83,11 +87,22 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Build the engine with the Hexagon, Vulkan and OpenCL backends (arm64)
+      # The image llama.cpp's own Android Snapdragon release builds in. Which DSP skels to build
+      # is not decided here either: the build makes every one ggml-hexagon declares.
+      - name: Toolchain image from llama.cpp
+        id: image
         run: |
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
+          echo "image=$(python3 scripts/llama-targets.py snapdragon-image)" >> "$GITHUB_OUTPUT"
+
+      - name: Build the engine with the Hexagon, Vulkan and OpenCL backends (arm64)
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          docker pull -q "$IMAGE"
+          echo "Toolchain image: $(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
           docker run --rm -e OUT=/workspace/build-android -v "$PWD:/workspace" \
-            ghcr.io/snapdragon-toolchain/arm64-android@sha256:91714433626f0d94a926538a1e46ec43756c5b8e3262b91b95df1e812940aed1 \
-            bash /workspace/scripts/build-hexagon-android.sh
+            "$IMAGE" bash /workspace/scripts/build-hexagon-android.sh
 
       # The build's bin directory and the DSP skels, mirroring scripts/stage-hexagon-jnilibs.ps1:
       # nothing else the build tree holds can ride into the APK. The CLI and the server ship as
@@ -95,16 +110,23 @@ jobs:
       # OpenCL module's link-time libOpenCL.so (scripts/android-gpu-deps.sh) stays behind: on the
       # phone the module resolves the system's own, or is not loaded.
       - name: Collect libraries
+        id: skels
         run: |
           mkdir -p jni
           cp build-android/bin/bmoe-cli jni/libbmoe-cli.so
           cp build-android/bin/bmoe-server jni/libbmoe-server.so
           cp build-android/bin/libggml*.so build-android/bin/libllama*.so build-android/bin/libmtmd*.so jni/
-          for f in libggml-htp-v73.so libggml-htp-v75.so libggml-htp-v79.so libggml-htp-v81.so; do
-            src=$(find build-android -name "$f" | head -1)
-            test -n "$src" || { echo "$f not found"; exit 1; }
-            cp "$src" "jni/$f"
-          done
+          # The DSP skels the build made, one per generation ggml-hexagon declares (htp-skels.txt,
+          # written by cmake/llama_targets.cmake), handed on for the APK check.
+          NAMES=""
+          while IFS= read -r rel; do
+            [ -n "$rel" ] || continue
+            test -f "build-android/$rel" || { echo "$rel not built"; exit 1; }
+            cp "build-android/$rel" jni/
+            NAMES="$NAMES $(basename "$rel")"
+          done < build-android/htp-skels.txt
+          [ -n "$NAMES" ] || { echo "no Hexagon DSP skels listed"; exit 1; }
+          echo "names=$NAMES" >> "$GITHUB_OUTPUT"
           # The libc++ the libraries were built against: the image's NDK, not the runner's.
           cp build-android/libc++_shared.so jni/
           ls -la jni
@@ -171,13 +193,16 @@ jobs:
 
       # The whole point of building on CI: fail if anything but the chosen libraries is inside.
       - name: Verify APK contents
+        env:
+          HTP_SKELS: ${{ needs.native.outputs.htp }}
         run: |
           APK=examples/android/app/build/outputs/apk/dev/release/app-dev-release.apk
           unzip -l "$APK" | grep 'lib/arm64-v8a/'
-          # Every backend the release promises, as modules; the CPU one in more than one tier; and
-          # no link-time stand-in for a system library.
-          for f in libggml-hexagon.so libggml-htp-v73.so libggml-htp-v75.so libggml-htp-v79.so libggml-htp-v81.so \
-                   libggml-vulkan.so libggml-opencl.so; do
+          # Every backend the release promises, as modules, with every DSP skel the build made; the
+          # CPU one in more than one tier; and no link-time stand-in for
+          # a system library.
+          [ -n "$HTP_SKELS" ] || { echo "no Hexagon DSP skels handed over by the native job"; exit 1; }
+          for f in libggml-hexagon.so $HTP_SKELS libggml-vulkan.so libggml-opencl.so; do
             unzip -l "$APK" | grep -q "lib/arm64-v8a/$f" || { echo "missing $f in APK"; exit 1; }
           done
           [ "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libggml-cpu-')" -ge 2 ] || { echo "the CPU backend is not in tiers"; exit 1; }
