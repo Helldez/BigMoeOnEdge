@@ -1,4 +1,6 @@
 #include "model_files.h"
+
+#include "hf_cache.h"
 #include "text_util.h"
 
 #include <algorithm>
@@ -151,6 +153,13 @@ std::vector<ModelFiles> scan_model_files(const std::string & dir) {
         subs.push_back(ent.path().filename().u8string());
     }
     std::sort(subs.begin(), subs.end());
+    // A Hugging Face cache keeps its models deeper: its own folders are added to the ones directly
+    // here, and one that is both (a commit, where `dir` is a repository's snapshots) is read once.
+    for (std::string & folder : hf_snapshot_folders(base)) {
+        const auto same = std::find(subs.begin(), subs.end(), folder);
+        if (same != subs.end()) subs.erase(same);
+        subs.push_back(std::move(folder));
+    }
     for (const std::string & sub : subs)
         add_folder(base / fs::u8path(sub), sub);
     return out;

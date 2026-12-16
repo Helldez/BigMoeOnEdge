@@ -56,7 +56,8 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   group (`routes.h`), its flags one table (`server_options.cpp`). The environment it reads: `PATH`
   (`platform.cpp`, to find the coding agents it may start and the init system's tool), and on POSIX
   the entries that name a person's data, config and home folders (`HOME`, `XDG_DATA_HOME`,
-  `XDG_CONFIG_HOME`), read in `frontend/user_dirs.cpp` alone. Its only env writes are the backend
+  `XDG_CONFIG_HOME`), and everywhere those that name the Hugging Face cache (`HF_HUB_CACHE`,
+  `HF_HOME`, `XDG_CACHE_HOME`), read in `frontend/user_dirs.cpp` alone. Its only env writes are the backend
   defaults of `frontend/backend_env.cpp`, which the CLI applies too. The programs it starts (coding
   agents, MCP servers) inherit its environment as a whole, with the entries their configuration
   adds; that is passed through, never read.

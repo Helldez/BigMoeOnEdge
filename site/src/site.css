@@ -152,6 +152,11 @@ h2 { max-width: 22ch; }
 .plan__foot:empty { display: none; }
 
 /* What it does: four points on the sheet */
+/* The video, full measure: it is drawn on the mat itself, so it needs only an edge */
+.film { padding-block: var(--section-gap-s); border-top: 1px solid var(--color-rule); }
+.film__screen { width: 100%; height: auto; aspect-ratio: 16 / 9; border: 1px solid var(--color-rule-strong); border-radius: var(--radius-card); background: var(--color-shell); }
+.film__screen:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
 .does { padding-block: var(--section-gap-s); background: var(--color-sheet); border-block: 1px solid var(--color-rule); }
 .does h2 { margin-bottom: var(--space-2xl); }
 .points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--gap-columns); margin: 0; padding: 0; list-style: none; }

@@ -294,7 +294,9 @@ reads as all there is), the models for this computer, and where models live.
 - **Add a folder of models** opens a dialog in place: what a folder does (its models are listed and
   loaded where they are; nothing is copied or written there), the folder (the system's picker in
   the desktop app, a path typed in a browser), and then how many models the server found in it, or
-  that it found none and the folder stays listed. The same dialog answers "Already have models?"
+  that it found none and the folder stays listed. Where this computer's Hugging Face cache holds
+  models and is not listed yet, the dialog offers it first, by its path, with one button; the
+  first-model card says those models are there. The same dialog answers "Already have models?"
   on the first-model card, Add a folder under Where models live, and the link
   `#/models/add-folder`.
 
@@ -405,7 +407,8 @@ reads as all there is), the models for this computer, and where models live.
 - **Where models live**, folded at the foot: the models directory and the scan directories listed,
   and Add a folder, which opens the dialog above. Delete is offered for a model in the models
   directory and in a folder the person added; a folder the server was launched with is the
-  operator's and its models are never deleted from here.
+  operator's and its models are never deleted from here, and neither are those of the Hugging Face
+  cache, which other programs share: their row names the repository instead of the folder.
 - **Loading.** A load started here ends in the conversation once the model is ready (not after a
   failure); while it runs the screen shows the measuring stages, and the one banner over every
   screen says what is happening and for how many seconds. A model loaded from outside the listed

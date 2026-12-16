@@ -84,7 +84,7 @@
         {#if e?.added}<span class="badge" title={t('models.added.title')}>{t('models.added')}</span>{/if}
       </div>
       <p class="muted meta">
-        {formatBytes(size)}{#if m?.arch}, {m.arch}{/if}{#if m && m.shards > 1}, {t('models.shards', { n: m.shards })}{:else if e?.note}, {e.note}{/if}{#if m && m.name !== r.title}, <code>{m.name}</code>{:else if !m && e}, <code>{e.file}</code>{/if}{#if m?.folder}, {t('models.in')} <code>{m.folder}</code>{/if}{#if m && m.dir !== data.models_dir}, {t('models.in')} <code>{m.dir}</code>{/if}
+        {formatBytes(size)}{#if m?.arch}, {m.arch}{/if}{#if m && m.shards > 1}, {t('models.shards', { n: m.shards })}{:else if e?.note}, {e.note}{/if}{#if m && m.name !== r.title}, <code>{m.name}</code>{:else if !m && e}, <code>{e.file}</code>{/if}{#if m?.repo}, {t('models.inHfCache')} <code>{m.repo}</code>{:else}{#if m?.folder}, {t('models.in')} <code>{m.folder}</code>{/if}{#if m && m.dir !== data.models_dir}, {t('models.in')} <code>{m.dir}</code>{/if}{/if}
       </p>
       {#if e?.blurb && !m}<p class="blurb">{e.blurb}</p>{/if}
       {#if r.state === 'downloading'}
@@ -159,7 +159,7 @@
           <li>
             <span class="name">{m.name}</span>
             <span class="badge">{roleLabel(m.role ?? '')}</span>
-            <span class="muted">{formatBytes(m.bytes)}{m.arch ? `, ${m.arch}` : ''}{m.folder ? `, ${t('models.in')} ${m.folder}` : ''}</span>
+            <span class="muted">{formatBytes(m.bytes)}{m.arch ? `, ${m.arch}` : ''}{m.repo ? `, ${t('models.inHfCache')} ${m.repo}` : m.folder ? `, ${t('models.in')} ${m.folder}` : ''}</span>
             {#if cr.deleteName}
               <button type="button" class="danger small" disabled={pending[`del:${m.path}`]} onclick={() => actions.deleteModel(cr)}>
                 {confirming === m.path ? t('action.delete') : t('models.deleteAsk')}<span class="visually-hidden"> {m.name}</span>

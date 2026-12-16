@@ -3050,6 +3050,7 @@ int main() {
         src.async_copies = Tri::No;
         src.rebindable = true;
         src.runs_expert_op = Tri::Yes;
+        src.runs_expert_view = Tri::No;
         src.needs_repack = Tri::No;
         src.memory_bandwidth_gibs = 63.5;
         src.identity_ok = Tri::Yes;
@@ -3072,9 +3073,9 @@ int main() {
         check(device_facts_from_text(line, dst), "isolated: a device's facts parse back", line);
         check(dst.shares_host_memory == Tri::Yes && dst.host_ptr_buffers == Tri::Unknown &&
                   dst.async_copies == Tri::No && dst.rebindable && dst.runs_expert_op == Tri::Yes &&
-                  dst.needs_repack == Tri::No && dst.memory_bandwidth_gibs == 63.5 && dst.identity_ok == Tri::Yes &&
-                  dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 && dst.graph_splits == 96 &&
-                  dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
+                  dst.runs_expert_view == Tri::No && dst.needs_repack == Tri::No && dst.memory_bandwidth_gibs == 63.5 &&
+                  dst.identity_ok == Tri::Yes && dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 &&
+                  dst.graph_splits == 96 && dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
                   dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
                   dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20),
@@ -3086,7 +3087,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=5"), 3, "v=4");
+        old_line.replace(old_line.find("v=6"), 3, "v=5");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");
@@ -4428,6 +4429,17 @@ int main() {
               "device tier, no record: the cache is on the faster processor all the same", d ? d->reason : "none");
         check(linear.config.buft_overrides.size() == model.n_layer && !linear.config.moe.record_unstreamed,
               "device tier, no record: every layer's experts on the host, nothing recorded for a price");
+
+        // A card that refuses the matmul over a view cannot compute from the cache: the fitter's layers stay.
+        {
+            HardwareProfile no_view = card;
+            no_view.devices[0].runs_expert_view = Tri::No;
+            const Plan p = plan_on(no_view, half, PlanRequest{});
+            check(p.config.moe.device_cache_mb == 0 && p.config.buft_overrides.size() == half.override_patterns.size(),
+                  "device tier, a card that refuses a view: no cache, the fitter's placement stands",
+                  std::to_string(p.config.moe.device_cache_mb) + " MiB, " +
+                      std::to_string(p.config.buft_overrides.size()) + " overrides");
+        }
 
         // The MTP head of a file of its own follows the experts to the device, out of the cache's
         // bytes and never the fitter's layers; a head that does not fit drafts on the host.
@@ -6317,6 +6329,21 @@ int main() {
             check(kept.config.moe.device_cache_mb > 0,
                   "shared cache, the same slow lane filled in place: the cache still serves, on the best lanes");
         }
+        // A backend that runs the expert matmul but not over a view would leave the cache unread: the stream
+        // keeps the cores, and the plan says so on the cache's setting. Unasked, the cache stands as before.
+        {
+            HardwareProfile no_view = uma;
+            no_view.devices[1].runs_expert_view = Tri::No;
+            const Plan p = plan_run(long_ctx, no_view, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+            const Decision * why = find(p, "device-cache-mb");
+            check(p.config.moe.device_cache_mb == 0 && p.config.n_gpu_layers == 0 && p.config.moe.enabled && why &&
+                      why->value == "0" && why->reason.find("view of a larger tensor") != std::string::npos,
+                  "shared cache, a device that refuses a view: streamed on the cores, with the reason",
+                  why ? why->reason : "no decision");
+            check(plan_run(long_ctx, uma, model, pl, PlanRequest{}, PlannerPolicy::defaults())
+                          .config.moe.device_cache_mb > 0,
+                  "shared cache, a profile that never asked about a view: the cache serves");
+        }
         // A device named to write the answer gets the layers where it can take them, though it is the slower
         // side; where it cannot, the plan says why on the setting, and what writes the answer instead.
         {
@@ -6356,8 +6383,9 @@ int main() {
                   "named device: beside another prompt device it writes nothing, and the plan says so",
                   u ? u->brief : "no decision");
             // The facts that keep it out, each said on the setting.
-            HardwareProfile no_op = slow, wrong = slow, untimed = slow;
+            HardwareProfile no_op = slow, no_view = slow, wrong = slow, untimed = slow;
             no_op.devices[1].runs_expert_op = Tri::No;
+            no_view.devices[1].runs_expert_view = Tri::No;
             wrong.devices[1].identity_ok = Tri::No;
             untimed.devices[1].memory_bandwidth_gibs = 0.0;
             untimed.devices[1].wide_matmul_gibs = 30.0;
@@ -6370,6 +6398,7 @@ int main() {
                 ModelProfile mp;
                 const char * says;
             } kept_out[] = {{"a format it lacks", no_op, model, "in the format of this file"},
+                            {"a cache it does not compute from", no_view, model, "from a cache in its memory"},
                             {"results that differ", wrong, model, "did not match the CPU's"},
                             {"no speed measured", untimed, model, "could not be measured"},
                             {"loads that failed", slow, failed, "loads of this model on it failed"}};

@@ -106,16 +106,21 @@ std::string App::load_current_locked() {
             if (other.ok) named = p;
         }
         const bool accepted = host.accept_plan(planning.job, [&] {
+            // The plan layer and the plan that made it change in one step, so a load never reads
+            // one without the other (carry_plan_lists).
+            std::lock_guard<std::mutex> lk(plan_m);
             // dt:srv.load.plan-ok
             if (p.ok) {
                 store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
-                std::lock_guard<std::mutex> lk(plan_m);
                 load_plan = p;
+                applied_plan = p;
                 last_plan = std::move(p);
             } else {
                 // No plan for this load: an earlier one, possibly another model's, must not
                 // open under its name (#718).
                 store.clear_plan();
+                load_plan = PlanOutcome{};
+                applied_plan = PlanOutcome{};
             }
         });
         // dt:srv.load.plan-current
@@ -135,10 +140,13 @@ std::string App::load_current_locked() {
     // to the session, which reopens as it where the device does not keep the model.
     {
         std::lock_guard<std::mutex> lk(plan_m);
+        carry_plan_lists(effective, applied_plan, LoadPart::opened);
         // dt:srv.load.fallback
-        if (load_plan.ok && load_plan.has_fallback && !effective.trial.answer_device.empty())
-            effective.fallback =
-                std::make_shared<const RunConfig>(effective_config(store.config_with_plan(load_plan.fallback_values)));
+        if (load_plan.ok && load_plan.has_fallback && !effective.trial.answer_device.empty()) {
+            RunConfig f = effective_config(store.config_with_plan(load_plan.fallback_values));
+            carry_plan_lists(f, load_plan, LoadPart::fallback_half);
+            effective.fallback = std::make_shared<const RunConfig>(std::move(f));
+        }
     }
     // A cancel after the result was accepted must still prevent record writes and the load.
     // load() checks the same job atomically at admission, closing the check/start gap.
@@ -177,6 +185,7 @@ EngineHost::OpenFallback App::fallback_for(const PlanOutcome & named, const Plan
     EngineHost::OpenFallback fb;
     fb.requested = store.config_with_plan(other.values);
     fb.effective = effective_config(fb.requested);
+    carry_plan_lists(fb.effective, other, LoadPart::other_side);
     fb.taken = [this, other, named](const std::string & error) {
         log_printf(LogLevel::Warn, "the plan's side could not be opened (%s); its other side was loaded instead",
                    error.c_str());
@@ -194,15 +203,31 @@ EngineHost::OpenFallback App::fallback_for(const PlanOutcome & named, const Plan
         }
         PlanOutcome p = other;
         p.seq = ++plan_seq;
-        store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
         {
             std::lock_guard<std::mutex> lk(plan_m);
+            store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
             load_plan = p;
+            applied_plan = p;
             last_plan = std::move(p);
         }
         publish_config();
     };
     return fb;
+}
+
+void App::carry_plan_lists(RunConfig & to, const PlanOutcome & made, LoadPart part) {
+    const RunConfig * plan = made.ok && made.basis ? &made.basis->facts.plan.config : nullptr;
+    if (plan && part == LoadPart::fallback_half) plan = plan->fallback.get();
+    // dt:srv.load.warm-lists
+    if (plan && to.model_path == plan->model_path && to.moe.device_cache_warm)
+        to.moe.device_cache_warm_experts = plan->moe.device_cache_warm_experts;
+    // A warm that would read nothing (the session's own condition, open.cache-warm), said once a load and
+    // only for the config it opens: the other parts are built with it and may never open.
+    // dt:srv.load.warm-unlisted
+    if (part == LoadPart::opened && to.moe.device_cache_mb > 0 && to.moe.device_cache_warm &&
+        (!to.moe.device_cache_warm_experts || to.moe.device_cache_warm_experts->empty()))
+        log_printf(LogLevel::Warn, "device-cache-warm is on, but no plan of this model lists the experts to "
+                                   "warm with: the device cache starts cold");
 }
 
 void App::pair_draft(RunConfig & cfg, bool weigh) {

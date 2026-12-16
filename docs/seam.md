@@ -151,6 +151,18 @@ back for weights only:
   (`rsp.seq == batch_rsp_seq + 1` asserted, or `dspqueue_read` failed). No op writes a weight, so a
   weight write has nothing to wait for; other buffers still flush.
 
+- **Every tiled format at its own slot.** Formats that joined the tilers at later bumps (Q5_0, Q5_1, IQ2_XXS,
+  NVFP4, F8_E4M3, IQ4_XS) kept a call that tiles from position 0, so an expert written on its own landed on the
+  first one. They take the written range like the others. `tests/hexagon_repack_test.cpp` builds the
+  backend's tilers on the host and compares slice writes with a whole one for every format the backend lists:
+  a format a bump brings without its slot fails there.
+- **A matmul over the leading slots of a weight.** The device expert cache (section 3c) binds each layer to a
+  view of the leading 2-D slices of one large bank, and the backend refused any quantized weight that is a
+  view, so on the NPU the cache was allocated and never read (#904). Such a view reads its owner's storage as it
+  is: it is accepted, and what describes the storage (the tiled flag) is kept on the owner and read through the
+  view (`htp_weight_storage`). Any other view is refused as before. Where a device still refuses, the MoE cache
+  says so once in the log.
+
 Over upstream's Hexagon 2.0 (the 0.52 base), a weight the backend stores lowered to F16 (its internal
 F32 lowering) is packed as upstream packs it, ahead of the tiling: the tiling applies only to the weights
 the lowering leaves alone. The `set_tensor_2d` and `set_tensor_n` entries still flush and do not tile, as
@@ -492,6 +504,12 @@ except where noted:
 
 ## Upgrading llama.cpp
 
+Compare the bundled-backend pass in `core/src/plan/hardware_probe.cpp` with
+`ggml_backend_load_all_from_path` and `ggml_backend_load_best` in
+`ggml/src/ggml-backend-reg.cpp` at every pin change. Keep the module families, registration order
+and variant scoring in step, since an omitted family will not load and a different registry
+order changes the planner's hardware fingerprint.
+
 Because the submodule pins the `bmoe/expert-ready-hook` fork branch (section 3), a bump
 rebases that branch's commits (the hook, and the Hexagon weight writes of section 3b) onto the new
 upstream tag, pushes it as a new branch, and re-pins:
@@ -546,7 +564,8 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.56.0`, commit `a2924f4`: the
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/cached-expert-views`, commit `135fff3`: two
+commits for the device expert cache on the Hexagon NPU (section 3b, #904) on `bmoe/rc-0.56.0` (`a2924f4`): the
 device expert cache without its twins (below, #888), on the staged cache fill (section 3c's cache, #877: a device whose buffers the host cannot write in place, such as one whose
 backend lays the weights out as they arrive, has its misses read into host staging and uploaded; the staging is
 written only once the device's backend is synchronized, it holds one token's misses in a layer (`n_expert_used`

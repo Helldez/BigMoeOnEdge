@@ -147,7 +147,7 @@ endif()
 # No HTTP, no session, no model.
 if(TARGET bmoe_server_core)
     add_executable(bmoe_server_test server_test.cpp)
-    target_link_libraries(bmoe_server_test PRIVATE bmoe_server_core)
+    target_link_libraries(bmoe_server_test PRIVATE bmoe_server_core bmoe_frontend)
     target_compile_definitions(bmoe_server_test PRIVATE BMOE_CATALOG_PATH="${CMAKE_SOURCE_DIR}/catalog/models.json"
                                                         BMOE_DEVICES_PATH="${CMAKE_SOURCE_DIR}/catalog/devices.json"
                                                         BMOE_SOURCES_PATH="${CMAKE_SOURCE_DIR}/catalog/sources.json")
@@ -247,6 +247,19 @@ add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 add_executable(bmoe_bandwidth_probe_test bandwidth_probe_test.cpp)
 target_link_libraries(bmoe_bandwidth_probe_test PRIVATE bmoe_core)
 add_test(NAME bandwidth_probe COMMAND bmoe_bandwidth_probe_test)
+
+# How the Hexagon backend lays out a weight written one expert at a time, or read through a view (#904).
+# The backend itself needs Qualcomm's SDK and a Snapdragon; its tilers are plain C++ and build here, so a
+# bump that adds a format without its slot fails on the host. Not a source MSVC is meant to compile.
+if(NOT MSVC)
+    find_package(Threads REQUIRED)
+    set(_hexagon_dir "${PROJECT_SOURCE_DIR}/third_party/llama.cpp/ggml/src/ggml-hexagon")
+    add_executable(bmoe_hexagon_repack_test hexagon_repack_test.cpp "${_hexagon_dir}/htp-repack.cpp")
+    # SYSTEM: these are llama.cpp's internal headers, held to its warnings rather than to ours
+    target_include_directories(bmoe_hexagon_repack_test SYSTEM PRIVATE "${_hexagon_dir}" "${_hexagon_dir}/..")
+    target_link_libraries(bmoe_hexagon_repack_test PRIVATE ggml-base Threads::Threads)
+    add_test(NAME hexagon_repack COMMAND bmoe_hexagon_repack_test)
+endif()
 
 # The n-gram draft matcher. Pure policy over token ids (no llama.cpp, no model), so the drafting
 # decision is covered exhaustively here; what it costs is a bench question, not a test.
