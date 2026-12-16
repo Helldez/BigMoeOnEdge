@@ -6,6 +6,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-16
+
 ### Added
 - **Models already in the Hugging Face cache are used where they are** (#908). Adding
   `~/.cache/huggingface/hub`, or any folder of a model in it, lists the models by name with their
@@ -36,8 +38,8 @@ Semantic Versioning.
   its fine lines, faded, and the phone apps a plain ground. Words with no sheet of their own sit on a
   wash of the ground, so no line runs through them. The grid is centred on its box, a firm line through
   the middle both ways, and has no ruler ticks: it no longer starts hard at the left edge. The mat's
-  measures, until now written by hand in the CSS, the Kotlin and the Swift, are in `design/mat.json`, from which `scripts/design.py` writes each UI's
-  ([docs/design.md](docs/design.md)).
+  measures, until now written by hand in the CSS, the Kotlin and the Swift, are in `design/mat.json`,
+  from which `scripts/design.py` writes each UI's ([docs/design.md](docs/design.md)).
 
 ### Fixed
 - **The device cache gates no longer fail at random on Windows, or pass without a cache.** The loopback
@@ -62,7 +64,7 @@ Semantic Versioning.
   gets an explanation. Windows handles probe errors without a missing-DLL dialog. Bundled
   modules keep ggml's family order and variant scores, and an explicit `GGML_BACKEND_PATH`
   still loads before installed packs are registered. When the server binds its port but never
-  answers, the desktop app shows the end of the startup log.
+  answers, the desktop app shows the end of the startup log. By @gjjkbssg (#871).
 - **bmoe-server warms the device cache again when the plan turns that on.** The server rebuilds a load
   from parameter values, and the experts `plan.cache-warm` picks from the routing record are not a
   parameter, so a planned or pinned `device-cache-warm` opened with an empty list and read nothing.
@@ -73,7 +75,8 @@ Semantic Versioning.
   has the warm and a device cache on but no list logs a warning (`srv.load.warm-unlisted`). A load whose
   plan fails no longer runs the previous plan's list, and the plan layer and the plan behind it change in
   one step. bmoe-cli was not affected. Server checks: a warm planned, one applied by hand, and another
-  model with the switch pinned on, which opens with no list and logs the warning once.
+  model with the switch pinned on, which opens with no list and logs the warning once (#893).
+  By @pt7777 (#894).
 - **A device expert cache is planned only where the device computes from it** (#904). llama.cpp's MoE
   cache gives each layer a view of one large tensor, and the Snapdragon NPU's backend refuses a matmul on
   a quantized weight that is a view: the cache was allocated and never read, and a model planned at 47
