@@ -301,6 +301,27 @@ void note_unused_named_devices(Plan & p, const HardwareProfile & hw, const PlanR
     p.decisions.push_back(std::move(d));
 }
 
+void note_layers_home(Plan & p, const PlanRequest & req) {
+    const RunConfig & c = p.config;
+    if (c.n_gpu_layers == 0) return;
+    std::string names, split;
+    for (const auto & e : c.device_split) {
+        if (e.second <= 0) continue;
+        names += (names.empty() ? "" : ", ") + e.first;
+        split += (split.empty() ? "" : ", ") + std::to_string(e.second) + " on " + e.first;
+    }
+    if (names.empty()) return;
+    const auto say = [&](const char * knob, const std::string & brief, const std::string & reason) {
+        const bool said =
+            std::any_of(p.decisions.begin(), p.decisions.end(), [&](const Decision & d) { return d.knob == knob; });
+        if (!said && !req.is_pinned(knob)) restate(p, knob, find_param(knob)->get(c), Source::Derived, brief, reason);
+    };
+    say("devices", "The answer is written on " + names + ", where the plan put the model's layers.",
+        "left to the plan, which placed " + split + "; naming a device here asks for that one instead");
+    say("gpu-layers", "Layers: " + split + ".",
+        "the layers the plan placed on devices (" + split + "); the rest, if any, are computed by the CPU");
+}
+
 // A placement the fitter made and this planner did not apply, because on shared memory its capacity
 // arithmetic counts the same pool twice. Said out loud: "no layers on devices" on a machine that has
 // one is a sentence a reader would otherwise take as "there is no device".

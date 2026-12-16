@@ -83,7 +83,7 @@ therefore has to reproduce the selection llama.cpp is about to compute from thos
   and by roughly that much the stale-gate number understates the method. A per-expert selection
   bias added after the gating function (DeepSeek V3's `exp_probs_b` and its kin) does not, nor
   does one added to the logits before it (a router's own bias, as gpt-oss has, or a model's
-  selection bias where it routes by itself, as Kolibri-1 does): the probe reads each bias and the
+  selection bias where it routes by itself, as Bienenelfe-1, formerly Kolibri-1, does): the probe reads each bias and the
   gating function off the graph's own nodes that add them (`ffn_moe_logits_biased-<il>`,
   `ffn_moe_probs_biased-<il>`) and ranks every prediction, the control included, as the router
   does.

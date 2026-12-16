@@ -32,7 +32,8 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         at_least(d, 0, "MiB");
         special(d, "0", "off");
         bind_int(d, [](RunConfig & c) -> int & { return c.moe.device_cache_mb; });
-        d.details = "Experimental. Needs the layers on that device and their experts kept on the host.";
+        d.details = "Needs the layers on that device and their experts kept on the host. With several cards "
+                    "this is the total, shared among them by the layers each holds.";
         guide(d, "Fewer uploads and faster answers, until the card is full.",
               "Leaves the card's memory for other uses.",
               {"0", "1024", "2048", "4096", "8192", "12288", "16384", "24576"});
@@ -217,9 +218,10 @@ void streaming_rows(std::vector<ParamDesc> & t) {
         t.push_back(d);
     }
     {
-        ParamDesc d =
-            row("trial-spec", "Measure the draft", G::Speculation, L::Experimental,
-                trial_help("Time decode with the MTP head (1), a draft model (2) or no draft (0). -1 is off."));
+        ParamDesc d = row(
+            "trial-spec", "Measure the draft", G::Speculation, L::Experimental,
+            trial_help(
+                "Time decode with the MTP head (1) or a draft model (2), plus no-draft windows; 0 without. -1 off."));
         d.value_hint = "N";
         bounds(d, -1, KnobTrialConfig::spec_side_drafter, "side");
         special(d, "-1", "off");

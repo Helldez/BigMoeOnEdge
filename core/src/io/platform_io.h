@@ -186,6 +186,16 @@ ChildResult run_self(const std::vector<std::string> & args, double timeout_secon
 // folder (install.sh puts one on PATH) still finds them (#605).
 std::string self_path();
 
+// Open a variant briefly to read its exports without calling its registry initializer.
+// If the loader refuses it, keep the system error for the diagnostic.
+struct ModuleFacts {
+    bool loaded = false;
+    bool backend_init = false;
+    int score = 0;
+    std::string load_error;
+};
+ModuleFacts probe_module(const std::string & path);
+
 // Reserved (address-only) region; physical pages appear on commit, vanish on evict.
 size_t vm_page();
 // Readable bytes every buffer we allocate to hold tensor data keeps past the tensor's last byte.
@@ -247,6 +257,9 @@ int vm_offered_held(const void * p, size_t sz);
 // resident until reclaim. A no-op where the platform cannot (Windows host: a file view is not
 // VirtualFree-able, and the host build never streams). The range must be page-aligned by the caller.
 void vm_drop_file_pages(void * p, size_t sz);
+// Whether vm_drop_file_pages drops anything here: false where it is the no-op above, so a measurement
+// that needs mapped pages gone can say it was not taken rather than time memory.
+bool vm_drops_file_pages();
 
 // Hand the system's cache of a FILE's pages back: the kernel keeps what was read through it (the
 // readahead llama.cpp asks for over the whole mapping at load) until pressure takes it, and under a
@@ -259,6 +272,8 @@ void drop_file_cache(const char * path);
 // unmapped (vm_drop_file_pages), this is what frees its pages now rather than when pressure finds
 // them: unmapped, they are still the cache's and still count against a container's limit.
 void drop_file_cache_range(const char * path, uint64_t offset, uint64_t size);
+// Whether drop_file_cache_range drops anything here: false where it is the no-op above.
+bool drops_file_cache();
 
 // Drop the resident pages of an ANONYMOUS range someone else allocated and still owns, keeping the
 // range valid: the next touch maps a zero page instead of faulting. For memory whose contents moved

@@ -286,6 +286,8 @@ data class PlanResult(
     val decisions: List<PlanDecision>,
     val args: List<String>,
     val notApplicable: List<String>,
+    /** The settings the plan changed, decided on or kept for the person; null from a server that does not say. */
+    val settled: List<String>?,
     val warning: String,
     val fromLastLoad: Boolean,
     val explain: String,
@@ -389,6 +391,7 @@ data class PlanResult(
             decisions = PlanDecision.list(o.optJSONArray("decisions")),
             args = strings(o.optJSONArray("args")),
             notApplicable = strings(o.optJSONArray("not_applicable")),
+            settled = o.optJSONArray("settled")?.let { strings(it) },
             warning = o.optString("warning"),
             fromLastLoad = o.optBoolean("from_last_load", false),
             explain = o.optString("explain"),

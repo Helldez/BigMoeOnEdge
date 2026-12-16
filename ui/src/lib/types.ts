@@ -349,6 +349,8 @@ export interface PlanAvailable {
   decline_reason: string;
   decisions: PlanDecision[];
   values: Record<string, ParamValue>;
+  /** The settings the plan changed, decided on or kept for the person: shown in the open. */
+  settled?: string[];
   args: string[];
   explain: string;
   /** The model file the plan was measured for. */
@@ -397,6 +399,8 @@ export interface LocalModel {
   dir: string;
   /** The folder directly inside `dir` it sits in, "" when it is in `dir` itself. */
   folder?: string;
+  /** The Hugging Face repository it was downloaded from, when it is in that cache; "" otherwise. */
+  repo?: string;
   /** What the header says it is for: "model", "projector", "draft", "adapter", "other"; "" when unreadable. */
   role?: string;
   /** Every file of the model that is present, in shard order. */
@@ -633,6 +637,8 @@ export interface ModelFolders {
   models_dir_at_launch: boolean;
   launch_scan_dirs: string[];
   chosen_scan_dirs: string[];
+  /** This computer's Hugging Face cache, when it holds models and is not listed yet; "" otherwise. */
+  hf_cache?: string;
 }
 
 export interface ModelsResponse {

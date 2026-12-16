@@ -118,7 +118,7 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model);
 // do it here is the same: a device nobody enumerated is a device no rule can consider, and "there
 // is no accelerator" and "nobody went to look" are different answers.
 //
-// Modules are looked for beside the executable and nowhere else - not in the working directory,
+// Automatic module discovery starts beside the executable, not in the working directory,
 // which llama.cpp's own loader would also search. Idempotent; a front-end calls it once, before
 // anything asks ggml about devices, and before llama_backend_init() (which would otherwise load
 // from both places). A statically linked build finds nothing and loses nothing.
@@ -126,8 +126,18 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model);
 // `extra_dirs` are more folders to load modules from, after the executable's, in order: where a
 // front-end keeps backends installed after the program (the server's backend packs,
 // docs/backends.md). The library does not know where those are; the front-end that installed them
-// does. Only the first call's folders count.
-void register_backends(const std::vector<std::string> & extra_dirs = {});
+// does. An explicit module path loads after the bundled modules and before the pack folders.
+// The front-end supplies that path. Only the first call's paths count.
+void register_backends(const std::vector<std::string> & extra_dirs = {}, const std::string & explicit_module = {});
+
+struct BackendVariant {
+    std::string file;
+    int score = 0;
+};
+
+// Choose the first highest positive score, or the base file (empty when it does not exist).
+// The caller supplies variants in directory order.
+BackendVariant choose_backend_module(const std::vector<BackendVariant> & variants, const std::string & base);
 
 // The module files register_backends() loads from `extra_dirs`, given the executable's folder
 // `exe_dir`: in each folder, in order, each file named as ggml names a backend module
@@ -260,7 +270,12 @@ void probe_headroom(HardwareProfile & hw, bool allow_active, uint64_t target_byt
 // one, two and four lanes, and whether a live mapping of the model serialises those reads. Costs
 // real I/O — a few tens of MiB and well under a second — which is why it is separate from the free
 // facts above and runs only when asked. Fills hw.storage; leaves what it could not measure Unknown.
-void probe_storage(HardwareProfile & hw, const char * model_path, uint64_t slice_bytes);
+// `expert_spans` (each expert tensor's offset and size in the file, ModelProfile::expert_file_spans) is
+// where the copied-miss timing reads (StorageFacts::mapped_copy_mibs); empty leaves that unmeasured.
+void probe_storage(HardwareProfile & hw,
+                   const char * model_path,
+                   uint64_t slice_bytes,
+                   const std::vector<std::pair<uint64_t, uint64_t>> & expert_spans = {});
 
 // The first stage: run llama.cpp's own capacity fitter on this model and read off what the second
 // stage needs — which layers kept their experts on the host, and how much host memory the placed

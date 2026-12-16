@@ -265,6 +265,12 @@ bool host_pass_measured(const MK & r) {
 bool decode_measured(const MK & r) {
     return r.decode_compute_s > 0.0 || r.decode_hit >= 0.0;
 }
+bool decode_read_measured(const MK & r) {
+    return r.decode_read_mibs > 0.0;
+}
+bool decode_fault_measured(const MK & r) {
+    return r.decode_fault_s > 0.0;
+}
 bool mix_seen(const MK & r) {
     return r.mix_requests > 0;
 }
@@ -478,6 +484,19 @@ constexpr FieldSpec k_fields[] = {
     real_field("decode_cache_mib", &MK::decode_cache_mib, 1).range(0, k_unbounded).taken_if(decode_measured),
     int_field("decode_gpu_layers", &MK::decode_gpu_layers).range(-1, k_unbounded).taken_if(decode_measured),
     int_field("decode_device_cache_mb", &MK::decode_device_cache_mb).range(0, k_unbounded).taken_if(decode_measured),
+    // The decode's flash reads and faults: later keys, written once measured, replaced with the rest.
+    real_field("decode_read_mibs", &MK::decode_read_mibs, 1)
+        .written_if(decode_read_measured)
+        .range(0, k_unbounded)
+        .taken_if(decode_measured),
+    int_field("decode_io_lanes", &MK::decode_io_lanes)
+        .written_if(decode_read_measured)
+        .range(0, k_unbounded)
+        .taken_if(decode_measured),
+    real_field("decode_fault_s", &MK::decode_fault_s, 9)
+        .written_if(decode_fault_measured)
+        .range(0, k_unbounded)
+        .taken_if(decode_measured),
     // The request mix: later keys again, read past by an older engine and missing as not recorded. It
     // is the latest load's that served a request, whole: a front-end hands on a load's record each time
     // it grows, so the figures are already that load's running means, and adding them to the stored

@@ -52,6 +52,9 @@ enum class Headroom {
 
 // A compute device the graph could run on, as ggml reports it. Kept deliberately thin: the planner
 // only ever asks "how much memory does it have of its own, and can we address it from the host".
+// How a device expert cache's misses reach its slots from the file (ComputeDevice::miss_fill).
+enum class MissFill { Unknown, InPlace, Staged };
+
 struct ComputeDevice {
     // Backend-reported name. No rule reads meaning into it; it is compared only with the device a
     // caller named themselves (`prefill.device`), to find that device's facts, and it is the name a
@@ -158,6 +161,16 @@ struct ComputeDevice {
     // negative there is not evidence of absence. See probe_devices().
     Tri host_ptr_buffers = Tri::Unknown;
 
+    // How a device expert cache's misses reach its slots when the reader lanes fill them from the file
+    // (moe/cache_fill.h). Asked of the backend, not of its name: the capability is the function its
+    // registry exports for it, the one llama.cpp's cache asks for. InPlace where it exports one: the
+    // lanes read straight into the slots (a buffer may still refuse, a card whose memory is not
+    // managed). Staged where it exports none: the lanes read into host memory and llama.cpp uploads
+    // from there, through the backend's own write, which may also lay the weights out its own way.
+    // Unknown where it was not asked, priced as in place. Without the fill (no lanes asked, or the
+    // session's install refused) every device's misses are copied out of the model's mapping instead.
+    MissFill miss_fill = MissFill::Unknown;
+
     // True when this device can copy while it computes. On a device across a link it is the
     // difference between a transfer that costs its own time and one that hides behind the previous
     // operation - a different axis from our own read/compute overlap, which hides compute behind I/O.
@@ -174,6 +187,16 @@ struct ComputeDevice {
     // so a backend that gains a kernel answers differently without anything here changing.
     // Unknown until asked; a rule that needs it declines.
     Tri runs_expert_op = Tri::Unknown;
+
+    // The same matmul with its weight a view of a larger tensor, which is how a device expert cache
+    // poses it: the cache holds the slots of many layers in one tensor and gives each layer a view of
+    // it. A backend may run the plain weight and refuse the view, and the cache then stands unused
+    // while the experts are computed on the host, so it is a question of its own. Unknown until asked.
+    Tri runs_expert_view = Tri::Unknown;
+
+    // Whether a device expert cache can compute here. Only a refusal of the view counts against it: a
+    // profile recorded before that question was asked keeps the answer it was planned on.
+    bool computes_cached_experts() const { return runs_expert_op == Tri::Yes && runs_expert_view != Tri::No; }
 
     // Whether placing a weight here requires the loader to repack it into a device-specific layout.
     // A repacked expert tensor cannot be served by the streamer at all: the whole mechanism is
@@ -274,9 +297,14 @@ struct ComputeDevice {
     // needs. What it is underneath is the backend's business; the rate is the fact.
     double upload_host_buffer_gibs = 0.0;
 
-    // The upload a miss in a device expert cache is priced at: the pageable rate, or the host buffer's
-    // where only that was measured. 0 where neither was.
-    double effective_upload_gibs() const { return upload_gibs > 0.0 ? upload_gibs : upload_host_buffer_gibs; }
+    // The upload a miss in a device expert cache is priced at, in GiB/s, 0 where neither rate was measured:
+    // from ordinary host memory, where a resident or streamed expert lives, else from the device's own host
+    // memory. `from_host_buffer`: the other way round, for an upload whose source is the device's own host
+    // memory where it offers one (the staging a staged fill reads into).
+    double effective_upload_gibs(bool from_host_buffer = false) const {
+        const double first = from_host_buffer ? upload_host_buffer_gibs : upload_gibs;
+        return first > 0.0 ? first : from_host_buffer ? upload_gibs : upload_host_buffer_gibs;
+    }
 };
 
 // The measured read rate at one (request size, lane count) point. A curve of these is the only
@@ -317,6 +345,32 @@ struct StorageFacts {
     // free and the plan under-spends on residency.
     double refault_mibs = 0.0;
 
+    // What a device expert cache's miss is read at where the cache copies it out of the model's mapping
+    // (where no fill from the file is installed, ComputeDevice::miss_fill), in MiB/s, 0 when not measured. Timed on the
+    // path itself: expert slices whose pages were handed back the way the engine hands them back at load, each copied
+    // on one thread, so every byte is faulted in from the file. Neither the lanes' rate (the copy has one thread, which
+    // waits on each fault) nor the refault rate (the faults run along a slice, where the kernel reads ahead, not
+    // scattered pages) is that price. 0 where the platform cannot hand the pages back (from the mapping and from its
+    // cache of the file), or the probe had no expert spans to read.
+    double mapped_copy_mibs = 0.0;
+    // The bytes the same copies moved per major fault the process took for them (getrusage), 0 when not
+    // measured: how much the kernel reads in for one fault on this path (a page, or a page and what it
+    // read ahead). What turns a decode's fault count into bytes (decode_fault_s below).
+    double mapped_copy_fault_bytes = 0.0;
+
+    // The two figures a decode here measured, set by the plan from this model's record
+    // (MeasuredKnobs::decode_read_mibs, decode_fault_s; planner.cpp, calibrate_storage), never by the probe.
+    //
+    // `rate_scale`: what this model's own decode read on a load here, as a share of the curve's rate at the
+    // same slice and lane count; 1 where nothing was measured, never above 1. The probe reads the file alone,
+    // and a decode reads it beside the compute, whose contention for the memory and the cores the probe never
+    // sees. Every rate the curve answers with is scaled by it, so the lane count it picks is the same.
+    double rate_scale = 1.0;
+    // `decode_fault_s`: the seconds a decode step here spent per major fault, fitted over the steps it timed;
+    // 0 where not measured. With `mapped_copy_fault_bytes` it is the rate a copied miss is read at as the
+    // decode itself read it, which the probe's own copy only stands in for.
+    double decode_fault_s = 0.0;
+
     // Spread between the fastest and slowest repeat at the point that decides something, as a
     // ratio; 0 when not measured, 1.0 when perfectly repeatable. A plan quoting a rate whose next
     // run contradicts it is worse than one that admits the range, and this is what lets the
@@ -324,8 +378,8 @@ struct StorageFacts {
     double rate_spread = 0.0;
 
     // Best measured rate at or near `request_bytes` for `lanes`, or 0 when the curve says nothing
-    // about that point. Nearest-sample lookup on purpose: interpolating a curve whose whole shape
-    // is a latency floor would invent throughput between the samples.
+    // about that point, times `rate_scale`. Nearest-sample lookup on purpose: interpolating a curve
+    // whose whole shape is a latency floor would invent throughput between the samples.
     double rate_at(uint32_t request_bytes, uint32_t lanes) const;
 
     // The largest lane count whose measured rate at `request_bytes` is within `lane_tie_fraction`

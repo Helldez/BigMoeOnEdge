@@ -87,7 +87,7 @@
         {#if e?.added}<span class="badge" title={t('models.added.title')}>{t('models.added')}</span>{/if}
       </div>
       <p class="muted meta">
-        {formatBytes(size)}{#if m?.arch}, {m.arch}{/if}{#if m && m.shards > 1}, {t('models.shards', { n: m.shards })}{:else if e?.note}, {e.note}{/if}{#if m && m.name !== r.title}, <code>{m.name}</code>{:else if !m && e}, <code>{e.file}</code>{/if}{#if m?.folder}, {t('models.in')} <code>{m.folder}</code>{/if}{#if m && m.dir !== data.models_dir}, {t('models.in')} <code>{m.dir}</code>{/if}
+        {formatBytes(size)}{#if m?.arch}, {m.arch}{/if}{#if m && m.shards > 1}, {t('models.shards', { n: m.shards })}{:else if e?.note}, {e.note}{/if}{#if m && m.name !== r.title}, <code>{m.name}</code>{:else if !m && e}, <code>{e.file}</code>{/if}{#if m?.repo}, {t('models.inHfCache')} <code>{m.repo}</code>{:else}{#if m?.folder}, {t('models.in')} <code>{m.folder}</code>{/if}{#if m && m.dir !== data.models_dir}, {t('models.in')} <code>{m.dir}</code>{/if}{/if}
       </p>
       {#if e?.blurb && !m}<p class="blurb">{e.blurb}</p>{/if}
       {#if r.state === 'downloading'}
@@ -166,7 +166,7 @@
                 <span class="badge">{roleLabel(m.role ?? '')}</span>
                 {#if m.setting?.chosen}<span class="badge ok">{t('models.adapter.used')}</span>{/if}
               </div>
-              <p class="muted meta">{[formatBytes(m.bytes), goesWith(m.goes_with), m.folder ? `${t('models.in')} ${m.folder}` : ''].filter(Boolean).join(', ')}</p>
+              <p class="muted meta">{[formatBytes(m.bytes), goesWith(m.goes_with), m.repo ? `${t('models.inHfCache')} ${m.repo}` : m.folder ? `${t('models.in')} ${m.folder}` : ''].filter(Boolean).join(', ')}</p>
               {#if m.setting && (m.setting.chosen || m.goes_with?.length)}<p class="muted note">{t('models.adapter.help')}</p>{/if}
             </div>
             <div class="actions">

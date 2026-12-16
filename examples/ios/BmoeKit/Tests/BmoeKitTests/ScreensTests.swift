@@ -310,6 +310,9 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(MachineWalk.stepOf(steps, key: "io"), 0)
         XCTAssertNil(MachineWalk.stepOf(steps, key: "think"))
         XCTAssertEqual(MachineWalk.outside(decisions, params: params).map(\.key), ["think"])
+        // What the server says the plan settled is in the open, whatever its level.
+        let open = MachineWalk.steps(decisions, settled: ["devices", "io"], params: params, userKeys: [])
+        XCTAssertEqual(open[0].rows.map(\.key), ["threads", "devices", "io"])
     }
 
     func testALoadTargetIsReadFromTheReadOnlyGroupNotByName() throws {

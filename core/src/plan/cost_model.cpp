@@ -70,17 +70,16 @@ double fitter_decode_ceiling(const Planning & s) {
 
 // One decode step's cost on `dev` from the rates this machine measured (DeviceStepCost): every byte
 // outside the routed experts at the device's dense rate, a routed byte the cache holds at its expert
-// rate, and a miss through `path` and then computed there. A flash miss is read at the storage's rate
-// at the model's expert slice, over `fill_lanes` lanes (0: the storage's best count).
+// rate, and a miss through `path` and then computed there. A flash miss is priced by miss_read over
+// `fill_lanes` (> 0 as asked, < 0 the storage's best count, 0 no fill): read into its slot, staged in host
+// memory and uploaded, or copied out of the mapping.
 DeviceStepCost device_step_cost(
-    const HardwareProfile & hw, const ModelProfile & m, const ComputeDevice & dev, MissPath path, uint32_t fill_lanes) {
+    const HardwareProfile & hw, const ModelProfile & m, const ComputeDevice & dev, MissPath path, int fill_lanes) {
     DeviceStepCost c;
     const double ex = expert_rates(hw, dev).device, dn = dense_rates(hw, dev).device;
     double miss = 0.0;
     if (path == MissPath::Flash) {
-        const uint32_t slice = (uint32_t) m.expert_slice_bytes;
-        const uint32_t lanes = fill_lanes > 0 ? fill_lanes : (slice ? hw.storage.best_lanes(slice) : 0);
-        const double flash = slice && lanes ? hw.storage.rate_at(slice, lanes) : 0.0;
+        const double flash = miss_read(hw, dev, (uint32_t) m.expert_slice_bytes, fill_lanes).mibs;
         if (flash <= 0.0) return c;
         miss = 1.0 / (flash * units::kMiBf);
     } else {
@@ -108,6 +107,40 @@ double device_cache_decode_seconds(const Planning & s, const ComputeDevice & dev
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
     if (!cost.ok || routed <= 0.0) return 0.0;
     return cost.seconds(routed, std::clamp(expert_share_at(m, cache_bytes), 0.0, 1.0));
+}
+
+// The rate a device expert cache's miss is read at (planning.h, MissRead).
+MissRead miss_read(const HardwareProfile & hw, const ComputeDevice & dev, uint32_t slice, int fill_lanes) {
+    MissRead r;
+    if (!slice) return r;
+    const StorageFacts & st = hw.storage;
+    // dt:plan.shared-cache.copied
+    if (fill_lanes == 0) {
+        r.path = MissRead::Path::Copied;
+        r.lanes = 1;
+        if (st.decode_fault_s > 0.0 && st.mapped_copy_fault_bytes > 0.0) {
+            r.from = MissRead::From::Decode;
+            r.mibs = st.mapped_copy_fault_bytes / (1024.0 * 1024.0) / st.decode_fault_s;
+        } else if (st.mapped_copy_mibs > 0.0) {
+            r.from = MissRead::From::Probe;
+            r.mibs = st.mapped_copy_mibs;
+        } else {
+            r.from = MissRead::From::OneLane;
+            r.mibs = st.rate_at(slice, 1);
+        }
+        return r;
+    }
+    r.lanes = fill_lanes > 0 ? (uint32_t) fill_lanes : st.best_lanes(slice);
+    r.mibs = r.read_mibs = r.lanes ? st.rate_at(slice, r.lanes) : 0.0;
+    // dt:plan.shared-cache.staged
+    if (dev.miss_fill == MissFill::Staged) {
+        r.path = MissRead::Path::Staged;
+        r.upload_gibs = dev.effective_upload_gibs(/*from_host_buffer*/ true);
+        // one after the other: a part's upload starts once its reads are done
+        if (r.read_mibs > 0.0 && r.upload_gibs > 0.0)
+            r.mibs = 1.0 / (1.0 / r.read_mibs + 1.0 / (r.upload_gibs * 1024.0));
+    }
+    return r;
 }
 
 // What a decoded token waits on storage for the experts the host holds, in seconds. The two prices
@@ -193,8 +226,7 @@ StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const Mode
     if (c.moe.device_cache_mb > 0) {
         if (!dev) return r;
         const MissPath path = dev->reads_host_memory() ? MissPath::Flash : MissPath::Upload;
-        static_cast<DeviceStepCost &>(r) =
-            device_step_cost(hw, m, *dev, path, (uint32_t) std::max(0, c.moe.device_cache_fill_lanes));
+        static_cast<DeviceStepCost &>(r) = device_step_cost(hw, m, *dev, path, c.moe.device_cache_fill_lanes);
         if (r.ok) r.cache = units::mib_to_bytes((uint64_t) c.moe.device_cache_mb);
         return r;
     }

@@ -47,7 +47,7 @@ double StorageFacts::rate_at(uint32_t request_bytes, uint32_t lanes) const {
             best_dist = d;
         }
     }
-    return best ? best->mib_per_s : 0.0;
+    return best ? best->mib_per_s * rate_scale : 0.0;
 }
 
 uint32_t StorageFacts::best_lanes(uint32_t request_bytes) const {

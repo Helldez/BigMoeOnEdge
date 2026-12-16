@@ -46,13 +46,16 @@ and opens its page.
    fetches what Vulkan and OpenCL need), then stages the same way:
 
    ```bash
-   docker run --rm -v <repo>:/workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.7 \
+   docker run --rm -v <repo>:/workspace "$(python3 <repo>/scripts/llama-targets.py snapdragon-image)" \
        bash /workspace/scripts/build-hexagon-android.sh
    powershell -File ../../scripts/stage-hexagon-jnilibs.ps1
    ```
 
-   The release APK is built this way by CI, with a skel for every NPU generation the backend
-   supports (v73 to v81) and with both GPU backends, so one APK fits every phone and the planner
+   The image is the one llama.cpp's own Android Snapdragon release builds in, and the skels are one
+   per NPU generation ggml-hexagon declares: the build takes the skels from llama.cpp's own CMake
+   (`cmake/llama_targets.cmake`) and the image from its release workflow (`scripts/llama-targets.py`,
+   which needs PyYAML), so neither is written down here. The release APK is built this way by CI, with every
+   one of those skels and with both GPU backends, so one APK fits every phone and the planner
    measures whichever devices the phone has. A local APK built with `build-android.ps1` has the
    CPU alone.
 
@@ -255,9 +258,10 @@ being answered, under a search that filters them by title; a row's menu renames 
   chat" before it has one), the system prompt and New chat. While the conversation is being
   answered, the model writing it is named under the title in small words; no line of what the
   engine is doing.
-- **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
-  message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
-  thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
+- **Moe at the end of the conversation.** While it is answered, Moe in the mood of the stage beside
+  its words: "Reading your message…" (after 10 s "Still reading: a long message takes a while…"),
+  "Thinking…", "Writing an answer", then "Done." for a moment; a thin bar fills as the engine reads
+  the prompt; no figure, no bar for a short prompt.
 - **The welcome.** An empty conversation shows the mascot, its face the engine's mood, the same
   status words under it ("Private: everything stays on this phone." when all is ready), and "What
   shall we do?".
@@ -295,10 +299,10 @@ teal, compute blue); sheets framed by a hairline, 14 dp corners (9 dp on small p
 round-ended buttons, and one primary button per screen (Send, Load, Apply plan), in ink. Two palettes, Mist (light) and Ink (dark),
 chosen in Settings, or System, the default, which follows the phone. The colours, the mark, the
 mascot and the fonts come from one source, `design/` at the repository root, through
-`scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in
+`scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, `ui/MatSpec.kt` (the cutting mat's measures), the fonts in
 `res/font`, their licences in `app/licenses/`, the mark's drawables (`ic_logo` in black for a light
 palette, `ic_logo_ink` for a dark one; `ic_launcher_foreground` and the themed icon's
-`ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's four moods
+`ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's moods
 (`drawable/mascot_*.xml`, each with its `_ink` twin for a dark palette), and the drawings of the
 machine's parts from the web UI's `ui/public/devices` (`drawable/device_*.xml`, named in
 `ui/DevicePictures.kt`); edit there, never the generated files. `ui/Theme.kt` maps the

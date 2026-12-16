@@ -67,7 +67,6 @@ struct Composer: View {
         .padding(.horizontal, Grid.m)
         .padding(.top, Grid.s)
         .padding(.bottom, 12)
-        .background(Palette.bg)
         // The system's photo picker, up to what the message still has room for, images only.
         .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: max(1, ImageAttachments.maxImages - images.count),
                       matching: .images)

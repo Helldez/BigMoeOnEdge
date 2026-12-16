@@ -209,9 +209,6 @@ fun shellTopBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
 @Composable
 fun shellActionColors(): ButtonColors = ButtonDefaults.textButtonColors(contentColor = tokens.onShell)
 
-/** The mark drawn for the palette's ground: black on a light one, white on a dark one. */
-val logoRes: Int @Composable get() = if (LocalPalette.current.dark) R.drawable.ic_logo_ink else R.drawable.ic_logo
-
 /** The mark beside the wordmark "bigmoe" (design/logo.json) in Onest 800, in [colour] (the shell's words by default). */
 @Composable
 fun BrandMark(wordmark: Boolean = true, colour: Color = tokens.onShell) {

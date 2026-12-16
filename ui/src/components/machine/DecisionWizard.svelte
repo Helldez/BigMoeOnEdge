@@ -17,7 +17,7 @@
 
   const params = $derived(server.params ?? []);
   const userKeys = $derived(new Set(server.config?.user_keys ?? []));
-  const groups = $derived(machineGroups(plan.decisions, params, userKeys));
+  const groups = $derived(machineGroups(plan, params, userKeys));
   const others = $derived(outsideWalk(plan.decisions, params));
   const notes = $derived(planNotes(plan.decisions));
   let at = $state(0);
@@ -225,6 +225,7 @@
   }
   .walk {
     display: flex;
+    flex-wrap: wrap; /* two long step names do not fit side by side on a phone */
     justify-content: space-between;
     gap: var(--s3);
     margin-top: var(--s5);

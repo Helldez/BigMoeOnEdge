@@ -32,7 +32,8 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 adapter_util (what the protocol adapters read the same way: a string field, a
                 tool_choice), param_keys (the parameter keys the server names, written once),
                 model_files (which gguf names make one model, the one-level folder scan, and what a
-                file is for by its header: model, projector, LoRA adapter, draft; and which go together), plan_view (the plan as the Wizard draws it, every word included, and a tried change's effects in words),
+                file is for by its header: model, projector, LoRA adapter, draft; and which go together), hf_cache (the Hugging Face
+                cache's layout: where its models are and where its links may lead), plan_view (the plan as the Wizard draws it, every word included, and a tried change's effects in words),
                 device_pictures (which picture shows a device: rules read from catalog/devices.json),
                 run_log (the last runs, expected against measured), download_policy (which download failures
                 are retried and when, what a resume needs on disk, where a .part may be deleted,
@@ -91,8 +92,8 @@ desktop/        bmoe-desktop (docs/desktop-app.md): the native window over the s
                 update file), and os.h with one file per system (os_macos.mm, os_windows.cpp,
                 os_linux.cpp): tray, notifications, folder dialog, close-to-tray, one instance
 ui/             the web UI (Svelte + TypeScript); settings rendered from the parameter table
-design/         the look, once: palettes.json, logo.json, fonts.json and the font files; scripts/
-                design.py writes every UI's palettes, mark and faces from it (docs/design.md)
+design/         the look, once: palettes.json, logo.json, fonts.json, mat.json and the font files;
+                scripts/design.py writes every UI's palettes, mark, faces and mat from it (docs/design.md)
 catalog/        models.json: the curated model catalog, as data; clients.json: the apps the server can
                 serve and their settings (GET /api/connect); devices.json: the pictures a device is
                 shown with, a drawing of its kind (ui/public/devices/)

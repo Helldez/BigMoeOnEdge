@@ -319,50 +319,6 @@ private enum MatSize {
     static let corner: CGFloat = 6
 }
 
-/// The cutting mat the machine's parts lie on, as the web UI draws it (ui/src/app.css, `.mat`): a
-/// hairline every 16 points, a firmer one every 80, ruler ticks along the top and the left, all in
-/// the line colour, so the mat holds in every palette.
-private struct MatGrid: View {
-    var body: some View {
-        Canvas { ctx, size in
-            func lines(major: Bool) -> Path {
-                var p = Path()
-                var x: CGFloat = 0
-                while x <= size.width {
-                    if (Int(x) % 80 == 0) == major { p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height)) }
-                    x += 16
-                }
-                var y: CGFloat = 0
-                while y <= size.height {
-                    if (Int(y) % 80 == 0) == major { p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)) }
-                    y += 16
-                }
-                return p
-            }
-            var ticks = Path()
-            var x: CGFloat = 0
-            while x <= size.width {
-                ticks.move(to: CGPoint(x: x, y: 0)); ticks.addLine(to: CGPoint(x: x, y: Int(x) % 80 == 0 ? 10 : 5))
-                x += 16
-            }
-            var y: CGFloat = 0
-            while y <= size.height {
-                ticks.move(to: CGPoint(x: 0, y: y)); ticks.addLine(to: CGPoint(x: Int(y) % 80 == 0 ? 10 : 5, y: y))
-                y += 16
-            }
-            ctx.stroke(lines(major: false), with: .color(Palette.line.opacity(0.55)), lineWidth: 0.5)
-            ctx.stroke(lines(major: true), with: .color(Palette.line), lineWidth: 1)
-            ctx.stroke(ticks, with: .color(Palette.line), lineWidth: 1)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-/// Words on the mat sit on a wash of the ground, so the grid does not run through them.
-private extension View {
-    func onMat() -> some View { padding(.horizontal, 2).background(Palette.bg.opacity(0.8)) }
-}
-
 /// A part's picture on its plate: the drawing in the text's ink, or an empty plate for a picture
 /// this app does not carry (a photograph, a drawing added after this build).
 private struct Plate: View {
@@ -492,8 +448,7 @@ private struct MachineMat: View {
         }
         .padding(.horizontal, 14).padding(.top, 16).padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MatGrid())
-        .background(Palette.bg)
+        .mat()
         .clipShape(RoundedRectangle(cornerRadius: MatSize.corner))
         .overlay(RoundedRectangle(cornerRadius: MatSize.corner).stroke(Palette.lineStrong, lineWidth: 1))
     }
@@ -880,7 +835,7 @@ private struct MachineWalkView: View {
     static let stepAnchor = "machine-step"
 
     private var steps: [MachineWalk.Step] {
-        MachineWalk.steps(plan.decisions, params: engine.params, userKeys: engine.config?.userKeys ?? [])
+        MachineWalk.steps(plan.decisions, settled: plan.settled, params: engine.params, userKeys: engine.config?.userKeys ?? [])
     }
 
     var body: some View {

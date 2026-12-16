@@ -60,6 +60,11 @@ struct App {
     // from last_plan: a plan measured by hand with that model resident is a different, pessimistic
     // measurement and must not replace it.
     PlanOutcome load_plan;
+    // The plan whose values the settings' plan layer holds (SettingsStore::apply_plan), whichever path
+    // applied them: the auto load's, the other side a load fell back to, or one applied by hand. Every
+    // load opens on that layer, and what the plan chose that no parameter holds (carry_plan_lists) comes
+    // from it. Changed with the layer under plan_m.
+    PlanOutcome applied_plan;
     std::atomic<uint64_t> plan_seq{0};
     // The pictures a plan's devices are shown with (catalog/devices.json), and the runs this server
     // made, for a person to set a plan beside (GET /api/runs).
@@ -132,6 +137,9 @@ struct App {
     // chosen folder that is gone (a drive unplugged) falls back to the default with a warning, and
     // stays chosen, so it comes back when the drive does.
     ModelLibrary::FolderRefusal apply_model_folders(const SettingsStore::ModelFolders & chosen);
+    // This computer's Hugging Face cache, where it holds gguf models and is not a folder listed
+    // already: what the Models page offers to add. "" otherwise.
+    std::string unlisted_hf_cache() const;
 
     // /api/models, with which folders a person may change: those the launch named are fixed.
     json models_object();
@@ -219,6 +227,15 @@ struct App {
 
     // The config a load opens for the settings `requested`.
     RunConfig effective_config(const RunConfig & requested);
+    // Which of a load's configs carry_plan_lists is handed: the one the load opens, or one it opens only
+    // where that one does not serve (its fallback half, RunConfig::fallback; the other side, OpenFallback).
+    enum class LoadPart { opened, fallback_half, other_side };
+    // What a plan chose that no parameter holds, onto `to`: a config a load opens, rebuilt from the values of
+    // `made` (from its fallback half's, for that part), or from settings alone where `made` is no plan. Every
+    // config a load opens passes here. The experts the device cache starts with come from the model's routing
+    // record (ModelProfile::hottest), never from a setting, so the settings cannot carry them: they go with
+    // the plan that chose them, to a load of that plan's model whose switch is still on, never to another model.
+    static void carry_plan_lists(RunConfig & to, const PlanOutcome & made, LoadPart part);
     // The files this run uses beside its model - projector, LoRA adapter, draft - each settled for that
     // model (model_files.h: companion_used), and no draft file for a source the run does not draft with.
     // A setting this leaves out is said in the config's `unmet`. `weigh`: a plan

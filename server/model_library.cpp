@@ -1,7 +1,8 @@
 #include "model_library.h"
 
-#include "fs_util.h"
 #include "download_policy.h"
+#include "fs_util.h"
+#include "hf_cache.h"
 #include "model_delete.h"
 #include "model_files.h"
 #include "sha256.h"
@@ -416,6 +417,7 @@ void ModelLibrary::list_dir(const std::string & dir, json & out) {
                        {"path", first.generic_u8string()},
                        {"dir", root.generic_u8string()},
                        {"folder", m.folder},
+                       {"repo", hf_cached_repo_id(first)},
                        {"bytes", bytes},
                        {"shards", m.count},
                        {"files", files},

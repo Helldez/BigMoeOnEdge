@@ -27,7 +27,7 @@
   <section class="run">
     <button type="button" class="ghost summary" aria-expanded={open} onclick={() => (userOpen = !open)}>
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={16} />
-      <span class="line">{line || t('run.steps', { n: items.length })}</span>
+      <span class="line on-mat">{line || t('run.steps', { n: items.length })}</span>
       {#if live}<span class="badge info">{t('tool.state.running')}</span>{/if}
       {#if summary.failed}<span class="badge err">{t('run.failed', { n: summary.failed })}</span>{/if}
     </button>

@@ -201,6 +201,10 @@ const ComputeDevice * device_tier_device(const Planning & s, std::string & why) 
                                 : " was not asked whether it executes this model's expert matmul");
             return nullptr;
         }
+        if (!d.computes_cached_experts()) {
+            why = d.name + " does not execute this model's expert matmul over the slots of a cache";
+            return nullptr;
+        }
         if (d.identity_ok == Tri::No) {
             why = d.name + " computes this model's expert matmul too far from the exact result";
             return nullptr;
@@ -372,9 +376,10 @@ bool device_tier_priced(Planning & s, const ComputeDevice & dev, uint64_t budget
     const RequestMix mix = request_mix(s, 0);
     // The prompt counts only where both sides' prompt rates were measured on prompts alike in
     // length (prompt_lengths_alike); otherwise the decode decides, and no load is opened to time one.
-    const RequestCosts rc = request_costs(
-        side_rates(cache_at, mk.device_cache_prompt_tps, mk.device_cache_prompt_at),
-        side_rates(fitter_at, mk.no_device_cache_prompt_tps, mk.no_device_cache_prompt_at), mix.prompt_per_token());
+    const RequestCosts rc =
+        request_costs(side_rates(cache_at, mk.device_cache_prompt_tps, mk.device_cache_prompt_at),
+                      side_rates(fitter_at, mk.no_device_cache_prompt_tps, mk.no_device_cache_prompt_at),
+                      mix.prompt_per_token(), mix.prompt);
     const std::string weighed = weighed_words(rc, mix, "from a device cache", mk.device_cache_prompt_tps,
                                               "with the fitter's placement", mk.no_device_cache_prompt_tps);
     const bool fitter_wins =
@@ -457,15 +462,8 @@ void arm_device_tier(Planning & s, const ComputeDevice & dev, const TierBudget &
     // A front-end's own default overlap (the server arms it wherever the hook is available) waits for
     // the experts inside the CPU's matmul, which no longer computes them: the session refuses the pair,
     // and a server left with both failed every load. A caller who asked for it never reaches here.
-    MoeStreamConfig & moe = s.p.config.moe;
-    if (moe.overlap || moe.io_two_wave || s.p.config.trial.overlap) {
-        moe.overlap = moe.io_two_wave = false;
-        s.p.config.trial.overlap = false;
-        s.note("overlap", "off", Source::Derived, "Off: the experts are computed on the device, beside its cache.",
-               "overlap hides the CPU's expert compute behind the streamer's reads, and with the device expert "
-               "cache armed the experts are computed on " +
-                   dev.name + ", so there is nothing on the CPU for it to hide");
-    }
+    const MoeStreamConfig & moe = s.p.config.moe;
+    if (moe.overlap || moe.io_two_wave || s.p.config.trial.overlap) overlap_yields_to_device_cache(s.p, dev.name);
     s.note("device-cache-mb", u64s(mib(cache_bytes)), Source::Measured,
            "A " + size_brief(cache_bytes) + " cache of the most used experts on " + dev.name +
                ", in place of whole layers' experts.",

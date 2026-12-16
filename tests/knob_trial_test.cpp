@@ -729,6 +729,55 @@ int main() {
                   "record: a drafting load leaves every side's rate as it was");
         }
 
+        // The decode's flash, beside its cost: the lanes' read rate and what a major fault cost a step, read
+        // back as written and replaced with the cost whole.
+        {
+            MeasuredKnobs rd;
+            rd.hardware = a.hardware;
+            rd.engine = a.engine;
+            rd.decode_compute_s = 0.05;
+            rd.decode_threads = 6;
+            rd.decode_read_mibs = 812.5;
+            rd.decode_io_lanes = 4;
+            rd.decode_fault_s = 270e-6;
+            std::vector<MeasuredKnobs> rdb;
+            check(parse_measured_knobs(format_measured_knobs({rd}), rdb, err) && rdb.size() == 1 &&
+                      std::fabs(rdb[0].decode_read_mibs - 812.5) < 1e-9 && rdb[0].decode_io_lanes == 4 &&
+                      std::fabs(rdb[0].decode_fault_s - 270e-6) < 1e-12,
+                  "record: the decode's read rate and fault cost read back as written");
+            std::vector<MeasuredKnobs> kept = {rd};
+            MeasuredKnobs later = rd;
+            later.decode_read_mibs = 0.0; // a later load overlapped its reads, and took no faults that varied
+            later.decode_io_lanes = 0;
+            later.decode_fault_s = 0.0;
+            keep_measured_knobs(kept, later);
+            check(kept.size() == 1 && kept[0].decode_read_mibs == 0.0 && kept[0].decode_fault_s == 0.0,
+                  "record: a later decode's cost replaces the read rate and the fault cost with it");
+            const std::string none = format_measured_knobs({later});
+            check(none.find("decode_read_mibs") == std::string::npos &&
+                      none.find("decode_fault_s") == std::string::npos,
+                  "record: nothing measured, no key");
+        }
+
+        // What a major fault cost a step, fitted over the steps: the slope of a step's seconds on its faults.
+        {
+            FaultCost fc;
+            check(fc.seconds_per_fault() == 0.0, "fault cost: no step, no cost");
+            fc.add(100, 0.090);
+            check(fc.seconds_per_fault() == 0.0, "fault cost: one step separates nothing");
+            fc.add(100, 0.095);
+            check(fc.seconds_per_fault() == 0.0, "fault cost: faults that never varied separate nothing");
+            FaultCost line;
+            for (uint64_t f : {0u, 50u, 200u, 400u, 1000u})
+                line.add(f, 0.067 + 270e-6 * (double) f);
+            check(std::fabs(line.seconds_per_fault() - 270e-6) < 1e-12 && line.steps() == 5,
+                  "fault cost: the slope of seconds on faults");
+            FaultCost free_faults;
+            for (uint64_t f : {0u, 50u, 200u})
+                free_faults.add(f, 0.1 - 1e-5 * (double) f);
+            check(free_faults.seconds_per_fault() == 0.0, "fault cost: faults that cost nothing measurable, none");
+        }
+
         // Every side of every decision fixed at load, through the one table the record walks: a load that
         // names the side records its rate there and nowhere else, the rate reads back as written and
         // counts, a failed open counts against the side where the decision keeps failed opens (the

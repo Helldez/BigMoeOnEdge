@@ -168,7 +168,8 @@ other software, or other people, on that machine or on a network it was told to 
 - A client on the network (a connection whose peer address is not loopback) may name a model, or a file
   made for one, only in a folder the server lists models from: the models directory and each `--scan-dir`. The path is
   made canonical first, with every `..` and symbolic link resolved, a relative one taken inside the
-  models directory, and anything that resolves elsewhere
+  models directory, and anything that resolves elsewhere, but for a Hugging Face cache's link from a
+  listed snapshot to that cache's own blobs,
   is refused: `403` with `code: "outside_models_dir"` on `POST /api/session/load`, a `rejected`
   entry on `PUT /api/config`. A local client is the person at the machine and may still open a
   model anywhere (the Android app reads models from shared storage), unless `--models-only`
@@ -1152,10 +1153,10 @@ a UI shows "flash" from them without knowing whether the session overlaps.
   "models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
   "scan_dirs": [],
   "folders": {"default_models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models", "chosen_models_dir": "",
-              "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": []},
+              "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": [], "hf_cache": ""},
   "recent": ["C:/Users/me/AppData/Local/BigMoeOnEdge/models/Qwen3-30B-A3B-Q4_K_M.gguf"],
   "local": [{"name": "Qwen3-30B-A3B-Q4_K_M.gguf", "path": "...", "dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
-             "folder": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
+             "folder": "", "repo": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
              "role": "model", "streamable": true, "complete": true}],
   "catalog": [{"id": "qwen3-30b-a3b-q4_k_m", "title": "Qwen3-30B-A3B", "quant": "Q4_K_M",
                "file": "Qwen3-30B-A3B-Q4_K_M.gguf", "bytes": 18556686912,
@@ -1175,7 +1176,11 @@ PATH` (repeatable; `scan_dirs` lists them), in that order: a split set once, by 
 own files, then those of every folder directly inside it, which is where a split set kept in a
 folder of its own sits (`<dir>/<model>/<model>-00001-of-00003.gguf`). No deeper, and a link to a
 folder is not followed, so a scan cannot loop or leave the directory through a name inside it; what
-a client may open is still decided by the confinement above, whatever the listing shows. `dir` is
+a client may open is still decided by the confinement above, whatever the listing shows. The one
+layout read deeper is the Hugging Face cache's (`server/hf_cache.h`), whether the directory is the
+cache (`.../huggingface/hub`), one repository's folder in it or that folder's `snapshots`: the files
+of every commit, and of the folders directly inside it, are listed by name, the commit `main` is at
+first, and `repo` is the repository's id (`unsloth/...`; "" for a model anywhere else). `dir` is
 the directory a model was found in, `folder` the folder inside it ("" for the directory itself),
 and `files`
 every file of it that is present, in shard order, so a client that deletes a model deletes the set
@@ -1222,7 +1227,10 @@ into the server's models directory, so the same two fields describe its download
 was started with one (`models_dir_at_launch`), otherwise the one a person chose
 (`chosen_models_dir`, "" for none), otherwise `default_models_dir` (`<data dir>/models`). The scan
 directories are those of `--scan-dir` (`launch_scan_dirs`) followed by the chosen ones
-(`chosen_scan_dirs`). A chosen folder that is gone when the server starts (a drive unplugged) is set
+(`chosen_scan_dirs`). `hf_cache` is this computer's Hugging Face cache (`$HF_HUB_CACHE`,
+`$HF_HOME/hub`, or `huggingface/hub` in `$XDG_CACHE_HOME` or `~/.cache`) where it holds gguf models
+and is not listed yet, for a UI to offer as a scan directory; "" otherwise. It is never listed
+unasked. A chosen folder that is gone when the server starts (a drive unplugged) is set
 aside for that run, with a warning in the log, and comes back with the drive.
 
 ### `PUT /api/models/folders`
@@ -1612,7 +1620,8 @@ unusable instead of ending the server; `--no-isolated-probes` runs them in-proce
  "decisions": [{"knob": "cache-mb", "label": "Expert cache", "group": "set", "value": "703",
                 "source": "derived", "brief": "703 MiB: what the cache earns most with, after the dense weights.",
                 "reason": "..."}],
- "values": {"cache-mb": 703, "threads": 8}, "args": ["--moe-stream", "--cache-mb", "703"],
+ "values": {"cache-mb": 703, "threads": 8}, "settled": ["threads", "cache-mb"],
+ "args": ["--moe-stream", "--cache-mb", "703"],
  "not_applicable": [],
  "summary": {"sentence": "Experts stream from flash, with a 0.7 GiB cache.",
              "lanes": [{"phase": "prompt", "label": "Prompt", "on": ["CPU"]},
@@ -1721,7 +1730,8 @@ so a stage or a role the server adds reaches every UI with no UI change:
   device's layers), so a UI can set what the run keeps in memory against the model's file.
 
 `values` are the parameters the plan changes, read
-through the parameter table; `args` are the arguments that reproduce the plan, one per element
+through the parameter table; `settled` lists the keys a UI shows in the open: those in `values`, those
+a decision sets or keeps, and those the person pinned, debug rows left out; `args` are the arguments that reproduce the plan, one per element
 and unquoted, and empty when the plan declines streaming; `not_applicable` names anything the plan
 decided that the table cannot hold (a tensor-placement pattern, say), so it is shown rather than
 silently dropped.
@@ -1765,7 +1775,8 @@ with those keys pinned, and the answer is the plan they make: the body of `GET /
 `tried` (the values asked) and `effects`, what changes against the plan they were tried on, in
 words. Nothing is measured, nothing is stored and the settings are not touched: a UI keeps a value
 with `PUT /api/config`. Every effect is `{"code", "tone", "text"}`; `code` is `speed` (with
-`before` and `after`, tokens a second as each plan prices them), `memory` (what the tried plan holds
+`before` and `after`, tokens a second as each plan prices them; no `after`, and a text that says so,
+where the price does not read the change), `memory` (what the tried plan holds
 against what is free, and any device it overfills), `quality` (a setting that changes the answers,
 the parameter table's `lossy`) or `moved` (with `moved`: `[{"knob", "label", "before", "after"}]`,
 the settings the rules took again to fit the change). `tone` (`ok`, `warn`, `err`) only picks a

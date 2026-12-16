@@ -20,6 +20,9 @@ void Session::Impl::arm_trials() {
         const bool device_cache = cfg.moe.device_cache_mb > 0;
         trials.cost_probe =
             std::make_unique<RateProbe>(!t.enabled() || device_cache, /*hits_visible*/ !device_cache, pol);
+        trials.cost_io_s = 0.0;
+        trials.cost_read_bytes = 0;
+        trials.cost_faults = FaultCost{};
     }
     // The requests are recorded against the narrow width on every load whose plan has the width's
     // trade, a side timed or not (note_width_turn).
@@ -47,6 +50,14 @@ void Session::Impl::arm_trials() {
         log_printf(LogLevel::Info, "knob trial: this load drafts, so its decode rate is not timed for a side");
         trials.rate = false;
     }
+    // A load that times a draft times the decode without one too, between its drafting windows: switching
+    // the draft off for a window costs nothing to set up, where a load of its own without a draft served a
+    // whole load of answers on the slower side to learn what one load's windows measure. On a rented 32 GB
+    // card holding a 35B model whole, its head decoded 341 and 279 tok/s, and the load after, timing no
+    // draft, served both prompts at 204. A draft a decision weighs only (the head or a draft model): the
+    // n-gram lookup is no side.
+    // dt:open.trials.draft-off
+    trials.draft_off = trials.rate && t.spec_side > 0 && cfg.spec.uses_driver();
     trials.stage = stage_done;
     next_trial_stage(/*settled*/ false);
 }
@@ -61,6 +72,8 @@ void Session::Impl::next_trial_stage(bool settled) {
         trials.stage = stage_threads;
     else if (from < stage_overlap && !trials.overlap.empty())
         trials.stage = stage_overlap;
+    else if (from < stage_draft_off && trials.draft_off)
+        trials.stage = stage_draft_off;
     else if (from < stage_rate && trials.rate)
         trials.stage = stage_rate;
     else {
@@ -82,7 +95,9 @@ void Session::Impl::next_trial_stage(bool settled) {
 void Session::Impl::start_trial_stage(bool settle) {
     KnobTrialPolicy pol;
     pol.window_tokens = cfg.trial.window_tokens;
-    const size_t arms = trials.stage == stage_threads ? trials.threads.size() : trials.overlap.size();
+    const size_t arms = trials.stage == stage_threads   ? trials.threads.size()
+                        : trials.stage == stage_overlap ? trials.overlap.size()
+                                                        : 2; // stage_draft_off: drafting, then without
     trials.cur = std::make_unique<KnobTrial>((int) arms - 1, settle, pol);
 }
 
@@ -111,7 +126,9 @@ bool Session::Impl::apply_trial_arm(int arm) {
         next_trial_stage(/*settled*/ true);
         return false;
     }
-    return true; // the rate probe switches nothing
+    // The draft's windows are switched by the decode, which asks draft_paused(); the rate probe switches
+    // nothing.
+    return true;
 }
 
 void Session::Impl::snapshot_trial_counters() {
@@ -255,6 +272,14 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
             trials.served_wide_tokens += sum.n_prompt;
             trials.served_wide_seconds += sum.prefill_seconds;
             trials.served_wide_sq += (double) sum.n_prompt * (double) sum.n_prompt;
+            // The same prompt without the draft's walk of it (RunSummary::prefill_draft_seconds): what a load
+            // without a draft computes, on a load whose windows time the decode without one.
+            const double target_s = sum.prefill_seconds - sum.prefill_draft_seconds;
+            if (trials.draft_off && sum.prefill_draft_seconds > 0.0 && target_s > 0.0) {
+                trials.undrafted_prompt_tokens += sum.n_prompt;
+                trials.undrafted_prompt_seconds += target_s;
+                trials.undrafted_prompt_sq += (double) sum.n_prompt * (double) sum.n_prompt;
+            }
         }
     }
     MeasuredKnobs & r = trials.result;
@@ -290,11 +315,24 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
     // (RunSummary::mtp_draft_s_per_token), as the trial's windows do not: read without them, a head that
     // decoded 107 tok/s on a rented pair of 16 GB cards was kept at 153, against 83 without a draft.
     trials.served_seconds += sum.gen_seconds + sum.mtp_draft_s_per_token * (double) sum.n_generated;
-    const double served_tokens = trials.served_tokens - trials.settle_tokens;
-    const double served_seconds = trials.served_seconds - trials.settle_seconds;
+    // The steps the draft-off windows ran without drafting are no part of the drafting side's rate.
+    const double served_tokens = trials.served_tokens - trials.settle_tokens - trials.undrafted_tokens;
+    const double served_seconds = trials.served_seconds - trials.settle_seconds - trials.undrafted_seconds;
     if (trials.rate && trials.rate_timed && served_seconds > 0.0 && served_tokens > 0.0) {
         const double tps = served_tokens / served_seconds;
         record_side_rate(cfg.trial, tps, r, cfg.spec.enabled());
+        // The decode without a draft at the drafting side's rate times what the matched windows measured
+        // between them, so the two sides are a whole load's rate alike; its prompt is this load's prompts
+        // without the draft's walk. A side recorded so, and the plan after needs no load without a draft.
+        // dt:req.trial.draft-off
+        if (trials.draft_off_ratio > 0.0) {
+            KnobTrialConfig off;
+            off.spec_side = 0;
+            record_side_rate(off, tps * trials.draft_off_ratio, r, /*drafted*/ false);
+            if (trials.undrafted_prompt_seconds > 0.0)
+                record_prompt_rate(off, trials.undrafted_prompt_tokens / trials.undrafted_prompt_seconds,
+                                   trials.undrafted_prompt_sq / trials.undrafted_prompt_tokens, r);
+        }
         if (!trials.served_rate_said) {
             trials.served_rate_said = true;
             log_printf(LogLevel::Info,
@@ -323,13 +361,16 @@ void Session::Impl::trial_step(double seconds, int tokens) {
     k.record(seconds, tokens, lookups, hits);
     if (settling && !k.settling())
         log_printf(LogLevel::Info, "knob trial: the cache has settled; measuring %s",
-                   trials.stage == stage_threads ? "the decode thread count" : "overlap");
+                   trials.stage == stage_threads   ? "the decode thread count"
+                   : trials.stage == stage_overlap ? "overlap"
+                                                   : "the decode without the draft, in windows that skip it");
     if (const int dead = k.last_abandoned()) {
         const std::vector<double> & w = k.window_seconds_per_token();
         const size_t n = w.size();
-        const std::string what = trials.stage == stage_threads
-                                     ? std::to_string(trials.threads[(size_t) dead]) + " decode threads"
-                                     : std::string("overlap ") + (trials.overlap[(size_t) dead] ? "on" : "off");
+        const std::string what =
+            trials.stage == stage_threads   ? std::to_string(trials.threads[(size_t) dead]) + " decode threads"
+            : trials.stage == stage_overlap ? std::string("overlap ") + (trials.overlap[(size_t) dead] ? "on" : "off")
+                                            : std::string("the decode without the draft");
         if (k.last_abandoned_cut()) {
             // Cut inside its window: the candidate's window is the last one closed, and the bar it
             // passed is the incumbent's, measured in this trial.
@@ -347,18 +388,63 @@ void Session::Impl::trial_step(double seconds, int tokens) {
         }
     }
     if (k.done()) {
-        finish_trial_stage();
+        if (trials.stage == stage_draft_off)
+            finish_draft_off_stage();
+        else
+            finish_trial_stage();
         return;
     }
     apply_trial_arm(k.arm());
 }
 
+// The decode without the draft against the drafting windows around it, as a speed ratio (below 1: slower
+// without). Kept, not served: the load goes on drafting, since the draft is the side it times, and the plan
+// after weighs the two (record_side_rate, note_request_mix). A window without the draft that ran so far past
+// the drafting ones that the trial gave it up inside its first window has no round: its own seconds per token
+// against the mean of the drafting windows timed before it is the ratio then.
+void Session::Impl::finish_draft_off_stage() {
+    KnobTrial & k = *trials.cur;
+    double ratio = k.rounds(1) > 0 ? k.gain(1) : 0.0;
+    if (!(ratio > 0.0)) {
+        const std::vector<int> & arm = k.schedule();
+        const std::vector<double> & spt = k.window_seconds_per_token();
+        double on = 0.0, off = 0.0;
+        int n_on = 0;
+        for (size_t i = 0; i < spt.size() && i < arm.size(); ++i)
+            if (arm[i] == 0) {
+                on += spt[i];
+                ++n_on;
+            } else {
+                off = spt[i];
+            }
+        if (n_on > 0 && off > 0.0) ratio = (on / n_on) / off;
+    }
+    trials.draft_off_ratio = ratio > 0.0 ? ratio : 0.0;
+    if (trials.draft_off_ratio > 0.0)
+        log_printf(LogLevel::Info,
+                   "knob trial: the decode without the draft ran at %.2fx the drafting windows' rate%s; the load "
+                   "goes on drafting",
+                   trials.draft_off_ratio, k.rounds(1) > 0 ? "" : ", in the one window it ran");
+    else
+        log_printf(LogLevel::Info, "knob trial: the decode without the draft was not timed; the load goes on drafting");
+    next_trial_stage(/*settled*/ true);
+}
+
 // A decode step once the trial is done, timed for the decode's own cost: its compute (the CSV's
-// compute_ms: the wall less the flash waits and the cache's management) and the cache's hits. The
-// result carries it with the configuration it ran under, for the next plan (MeasuredKnobs).
-void Session::Impl::cost_step(double compute_seconds, int tokens) {
+// compute_ms: the wall less the flash waits and the cache's management) and the cache's hits, and the
+// flash it waited on: the lanes' reads (`io_seconds`, `read_bytes`) and the major faults it took, whose
+// time is inside its compute. The result carries it with the configuration it ran under, for the next
+// plan (MeasuredKnobs).
+void Session::Impl::cost_step(
+    double compute_seconds, int tokens, double io_seconds, uint64_t read_bytes, uint64_t faults) {
     RateProbe * r = trials.cost_probe.get();
     if (!r || r->done()) return;
+    // Only the steps the probe times, not the ones it waits out while the cache settles.
+    if (!r->settling()) {
+        trials.cost_io_s += io_seconds;
+        trials.cost_read_bytes += read_bytes;
+        if (pio::major_faults_counted()) trials.cost_faults.add(faults, compute_seconds);
+    }
     uint64_t lookups = 0, hits = 0;
     if (cfg.moe.enabled) {
         const uint64_t l0 = trials.lookups_seen, h0 = trials.hits_seen;
@@ -377,6 +463,17 @@ void Session::Impl::cost_step(double compute_seconds, int tokens) {
     k.decode_cache_mib = cfg.moe.enabled ? units::to_mib((double) source.cache_budget()) : 0.0;
     k.decode_gpu_layers = cfg.n_gpu_layers;
     k.decode_device_cache_mb = cfg.moe.device_cache_mb;
+    // The reads' rate: the bytes over the time the lanes took to read them. Serially a token's read time is
+    // the wait the lanes read in together; under overlap it is each lane's busy time summed, so over the lane
+    // count it is at most the time they took, and the rate at least what they delivered: never under the
+    // truth, which the plan only ever lowers a rate to (calibrate_storage).
+    const int lanes = std::max(1, std::min(MoeStreamConfig::io_threads_max, cfg.moe.io_threads));
+    const double read_s = source.overlap() ? trials.cost_io_s / (double) lanes : trials.cost_io_s;
+    k.decode_read_mibs = cfg.moe.enabled && read_s > 0.0 && trials.cost_read_bytes > 0
+                             ? (double) trials.cost_read_bytes / (1024.0 * 1024.0) / read_s
+                             : 0.0;
+    k.decode_io_lanes = k.decode_read_mibs > 0.0 ? lanes : 0;
+    k.decode_fault_s = trials.cost_faults.seconds_per_fault();
     if (k.decode_hit >= 0.0)
         log_printf(LogLevel::Info,
                    "decode cost: %.1f ms/token of compute at %d thread(s), %.0f%% cache hits at %.0f MiB, the median "
@@ -385,6 +482,14 @@ void Session::Impl::cost_step(double compute_seconds, int tokens) {
     else
         log_printf(LogLevel::Info, "decode cost: %.1f ms/token of compute at %d thread(s), the median of %d windows",
                    1e3 * k.decode_compute_s, k.decode_threads, r->windows());
+    if (k.decode_read_mibs > 0.0)
+        log_printf(LogLevel::Info, "decode cost: flash read at %.1f MiB/s on %d lane(s), %.1f MiB over the same steps",
+                   k.decode_read_mibs, k.decode_io_lanes, (double) trials.cost_read_bytes / (1024.0 * 1024.0));
+    if (k.decode_fault_s > 0.0)
+        log_printf(LogLevel::Info, "decode cost: %.0f us per major fault, fitted over %d steps", 1e6 * k.decode_fault_s,
+                   trials.cost_faults.steps());
+    else if (!pio::major_faults_counted())
+        log_printf(LogLevel::Info, "decode cost: a fault's cost unmeasured, this platform counts no major faults");
 }
 
 // A stage's verdict: the winner is applied and stays, the result records it, and the next knob

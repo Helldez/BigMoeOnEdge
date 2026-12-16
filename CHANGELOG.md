@@ -7,6 +7,17 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **Models already in the Hugging Face cache are used where they are** (#908). Adding
+  `~/.cache/huggingface/hub`, or any folder of a model in it, lists the models by name with their
+  repository, split sets too, and nothing is downloaded or copied. Where the cache holds models, Add a
+  folder of models offers it. They load from another device as well, by name and not by the hash the
+  cache keeps them under, and are never deleted from here: other programs share them.
+- **Moe says what the model is at, on every UI**: nine moods in place of four, each its own pair of
+  eyes (ready, measuring, loading, reading, writing, waiting for you, glad, error, asleep). It stands
+  at the end of a conversation for the whole round, where the plain logo showed only before the first
+  word, and is glad for a moment once the answer is done. A mood stays at least a second and Moe
+  blinks between two, so a quick change is seen; with reduced motion only the eyes change. The moods
+  and their times are in `design/logo.json` ([docs/design.md](docs/design.md), "The mascot").
 - **A model brings its projector** (#897). Adding a vision model from a Hugging Face repository downloads
   the repository's projector with it (a tick on the check leaves it out; `"projector": false` over the
   API), so it reads images with nothing to place by hand. Repositories all name theirs `mmproj-F16.gguf`
@@ -19,6 +30,81 @@ Semantic Versioning.
   none is ever applied unasked. The Hugging Face check names an adapter as one and lets it be downloaded.
 - **Models says what each companion file goes with** (#897): a projector, an adapter or a draft file names
   the models on this machine it fits (`goes_with` in `GET /api/models`).
+
+### Changed
+- **The conversation lies on the Wizard's cutting mat, on every UI**: the web and desktop showed only
+  its fine lines, faded, and the phone apps a plain ground. Words with no sheet of their own sit on a
+  wash of the ground, so no line runs through them. The grid is centred on its box, a firm line through
+  the middle both ways, and has no ruler ticks: it no longer starts hard at the left edge. The mat's
+  measures, until now written by hand in the CSS, the Kotlin and the Swift, are in `design/mat.json`, from which `scripts/design.py` writes each UI's
+  ([docs/design.md](docs/design.md)).
+
+### Fixed
+- **The device cache gates no longer fail at random on Windows, or pass without a cache.** The loopback
+  device they run on reports the system's free memory there, so a few MiB taken by another process
+  came off a 4 MiB cache and left none: `G25w the warm filled no slot`, while the other G25 gates
+  passed having tested nothing. The gates now keep their cache and fail when it is not the size
+  they asked for, which a run's summary says (`RunSummary::device_cache_mb`). The engine's rule for
+  real devices is unchanged.
+- **A phone with a Hexagon v85 NPU gets its NPU** (#767). The APK built DSP skels from a list of
+  generations written by hand that ended at v81, while the pinned llama.cpp's backend asks a v85
+  phone for a v85 one, so the phone ran its prompts on the CPU with nothing in the log. No build
+  names a target any more, and each comes from where llama.cpp keeps it: the Hexagon skels and the
+  CUDA architectures from its own CMake (`cmake/llama_targets.cmake`: a `bmoe-htp-skels` target for
+  every skel ggml-hexagon declares, and for the shipped CUDA pack ggml's list with each PTX-only
+  architecture also as machine code), the HIP targets and the Snapdragon toolchain image from its release workflow, read
+  as YAML (`scripts/llama-targets.py`, replacing `check-gpu-targets.py`). A llama.cpp bump now
+  brings its new targets along. The APK's Hexagon build moves with it to the toolchain image llama.cpp's own
+  release uses (v0.8, Hexagon SDK 6.7). Found and checked on a v85 phone by @ChristianKurz (#913).
+- **A startup log names the backend module it reached** (#862). The server logs each backend pack
+  preload, each bundled variant it inspects, and each registration with its result and elapsed
+  time. An unreadable variant gets the system loader error and a variant without the entry point
+  gets an explanation. Windows handles probe errors without a missing-DLL dialog. Bundled
+  modules keep ggml's family order and variant scores, and an explicit `GGML_BACKEND_PATH`
+  still loads before installed packs are registered. When the server binds its port but never
+  answers, the desktop app shows the end of the startup log.
+- **bmoe-server warms the device cache again when the plan turns that on.** The server rebuilds a load
+  from parameter values, and the experts `plan.cache-warm` picks from the routing record are not a
+  parameter, so a planned or pinned `device-cache-warm` opened with an empty list and read nothing.
+  One server function (`carry_plan_lists`) now takes every config a load opens, the load's own, its
+  fallback half and the other side, with the plan its values came from, also a plan applied by hand
+  and loaded without auto planning, and gives it that plan's list where the model is the plan's and the
+  switch is still on (`srv.load.warm-lists`); a list never goes to another model. A load whose config
+  has the warm and a device cache on but no list logs a warning (`srv.load.warm-unlisted`). A load whose
+  plan fails no longer runs the previous plan's list, and the plan layer and the plan behind it change in
+  one step. bmoe-cli was not affected. Server checks: a warm planned, one applied by hand, and another
+  model with the switch pinned on, which opens with no list and logs the warning once.
+- **A device expert cache is planned only where the device computes from it** (#904). llama.cpp's MoE
+  cache gives each layer a view of one large tensor, and the Snapdragon NPU's backend refuses a matmul on
+  a quantized weight that is a view: the cache was allocated and never read, and a model planned at 47
+  tok/s ran at 4-5 with its experts computed on the processor from the mapping. The plan now asks each
+  device that question too (`runs_expert_view`), and where it is refused the experts stream on the
+  processor, with the reason on the cache's setting. Holds for any device and any expert format.
+- **The Snapdragon NPU computes from the device expert cache** (#904). The fork's Hexagon backend accepts the
+  view the cache gives each layer and reads it in the layout its bank was written in; a device that still
+  refuses is named in the log.
+- **Experts in six formats are written to their own slot on the NPU** (#904). Q5_0, Q5_1, IQ2_XXS, IQ4_XS,
+  NVFP4 and F8_E4M3 weights written one expert at a time, as the cache writes them, all landed on the first
+  slot. The device prefill writes each expert at its own address and was not affected. A host test now covers
+  every format the backend tiles.
+- **A projector beside its model is paired by what it fits, not by its name** (#912). A model whose
+  conversion renamed it (unsloth's Gemma 4 26B-A4B QAT, "smart Q4_0, QAT-lossless") was never paired
+  with the projector it ships, which keeps the base's name, so it loaded without vision. A projector now
+  goes with a model when its output is as wide as the model reads and it encodes images; the name only
+  picks among several that fit.
+- **A projector named for one model no longer follows every other** (#897). Settings are shared by the
+  models, so a projector chosen for one was opened with the next, and the load failed. One that does not
+  fit is left out, and the setting says so.
+- **A service keeps a draft file given by a relative path** (#897): `bmoe-server service install` made only
+  the other path flags absolute.
+
+### Documentation
+- **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
+  Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
+
+## [0.56.0] - 2026-12-13
+
+### Added
 - **The server keeps the per-token metrics records, and every UI reads them** (#880). One CSV per
   model loaded, written by the server from its own events while Record is on (off by default), in
   the shape the phone apps wrote themselves until now: `GET /api/metrics/records`, `POST
@@ -35,44 +121,27 @@ Semantic Versioning.
   with them the drift: "Engine not reachable" against "The engine is not running.", "Reasoning"
   against "Thinking", three wordings of the reload notice.
 
-### Fixed
-- **A projector beside its model is paired by what it fits, not by its name** (#912). A model whose
-  conversion renamed it (unsloth's Gemma 4 26B-A4B QAT, "smart Q4_0, QAT-lossless") was never paired
-  with the projector it ships, which keeps the base's name, so it loaded without vision. A projector now
-  goes with a model when its output is as wide as the model reads and it encodes images; the name only
-  picks among several that fit.
-- **A projector named for one model no longer follows every other** (#897). Settings are shared by the
-  models, so a projector chosen for one was opened with the next, and the load failed. One that does not
-  fit is left out, and the setting says so.
-- **A service keeps a draft file given by a relative path** (#897): `bmoe-server service install` made only
-  the other path flags absolute.
-- **A device picked for "Writing the answer" is used, or the setting says why not** (#880). Naming one
-  only allowed it: the plan still left the model on the processor where it priced it faster, or where it
-  could not weigh the device, and said nothing. With `--auto` a named device now gets the layers if it can
-  hold them, the prompt included; otherwise the setting shows what kept it out and what runs instead
-  (`GET /api/config` `unmet`). The same device picked for reading and writing is one placement, where
-  the two used to exclude each other.
-- **A draft file or a measurement that does not belong to a run no longer refuses its load** (#880). A
-  draft model named for one model stopped every other from loading, and so did the plan's own
-  measurement of a draft once another source was chosen: the first is replaced by the file that fits,
-  or left out, and the second is given up.
-- **Back no longer puts the Android app away from the Wizard, Models or Settings** (#880). It returns
-  to the conversation, and leaves the app only from there. One Back too many after typing a setting
-  sent the app to the home screen, which looked like it had closed.
-- **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
-  session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
-  "café" or a dash sent by a script (Python escapes them by default) arrived garbled. It reads them
-  with the JSON library the engine already uses; a line that is not a JSON object is skipped.
-- **A drafter is priced on a card that measured only its host-buffer upload** (#883). The speed
-  estimate behind speculation read the card's plain upload rate alone, where the two other copies
-  of the same formula fell back to the host-buffer rate: such a card got no price for drafting.
-  One step cost now backs all three.
-- **A missing flag value no longer ends the process** (#883): the server and the CLI return an
-  error instead. On iOS the server is a thread of the app, which the old exit closed with it.
-- **A `decide` choice longer than eight tokens is scored** (#883), by its first token like every
-  other choice, where a fixed eight-token buffer refused it.
-
 ### Changed
+- **llama.cpp moves to upstream `e43fe3b` of 2026-12-11**, 214 commits past `dd6b0fa`, on the fork
+  branch `bmoe/rc-0.56.0-bump` ([docs/seam.md](docs/seam.md)). The six fork commits carry over; the
+  device expert cache commit meets upstream's own cache changes as follows:
+  - **Direct I/O.** Upstream now reads a cache's misses from the file with direct I/O when the
+    mapped experts are larger than memory, on macOS too. A device whose slots the host writes in
+    place gets no such reader: its misses are filled, so on a Mac the reader would have been
+    8 idle threads beside the fill lanes.
+  - **Lookup inside the graph.** Upstream's CUDA lookup inside the graph stays off wherever the
+    host's lists serve the misses: fills in place, read-ahead, a lent cache, looped layers. The
+    plan does not arm it yet.
+
+  The Hexagon fused-output fix also covers upstream's new `rms_norm`+`mul`+GLU fusion. Gates 61/61.
+  On the 16 GB Mac, a run without the device cache answers byte-identically to the previous base,
+  and so does one with it (Qwen3.6-35B-A3B Q4_K_M, the cache pinned at 4096 MiB, MTP on), at
+  the same speed: 20.4 against 19.9 tok/s over four alternating pairs. Not yet run on a phone,
+  iPhone, CUDA, Vulkan or ROCm.
+- **The base brings**: sparse flash attention over a q8_0 K/V cache for `qwen4exp` on CUDA and
+  Metal (#33682, #33007); CUDA fusions of the hyper-connection weights (#34052, #33707) and of the
+  GDN prologue (#33868); `llama_decode` returns -1 instead of aborting on a batch larger than
+  `n_batch` (#30523). Kolibri is now Bienenelfe (`bienenelfe1`); `kolibri1` files still load.
 - **Machine is now the Wizard, and every measurement or load opens it** (#880): on the web,
   desktop, Android and iOS, a load or measurement that starts, from any screen or any client, takes
   the person to the screen that shows its progress and the plan it runs on. The first run keeps its
@@ -88,6 +157,19 @@ Semantic Versioning.
   speculative decoding; the experimental and debug rows are folded at the foot of each step. Keep
   this, and the speed and memory priced against the plan, are gone: a row stays where it is when it is
   set, and has one way back, Back to automatic.
+- **The Wizard shows everything automatic chose**, on the web, desktop, Android and iOS. A setting the
+  plan changed was folded at the foot of its step when it was experimental: with the cache moved to a
+  device, "Expert cache" read off and the row with its size was out of sight, and so were what the
+  first answer measures and how the device's cache is filled. `GET /api/plan` now lists what the plan
+  `settled`, and those rows are in the open; the debug ones stay folded. With several cards the device
+  expert cache is one total: its row says over how many devices, and its "?" each card's share.
+- **The plan's reasons follow the value in force.** Where the stream's cache moved to a device that shares
+  the memory, the plan still gave the stream's reasons: 736 MiB for an expert cache that was off, 1024
+  tokens a pass where 2048 ran, overlap waiting to be measured, prompts and experts on the CPU. Each is
+  now said again by the rule that changes it, through one helper every such rule uses.
+- **`POST /api/plan/try` no longer calls an unknown speed the same.** Where the plan's price does not
+  read the change (a thread count, the context, a draft), it answered "About the same speed"; it now
+  says the plan has no estimate.
 - **Settings hold everything in one place** (#880). **Set by you**, first on the page, lists every value
   you set, the Wizard's among them, to change or give back there; each row also stays in its own card.
   **Advanced settings** list every other row, those about how the machine runs the model included.
@@ -129,6 +211,101 @@ Semantic Versioning.
   Windows) instead of assuming two on a machine with one kind of core; where it cannot be read,
   the old guess stays.
 - **The disk read rate in the metrics panel is in GB/s**, like everywhere else in the UI.
+- **A device expert cache the host cannot write in place is filled from the file, staged.** On a
+  device whose backend gives the host no address for its buffers (the Snapdragon NPU's, which lays the
+  weights out as they arrive), the cache copied each miss out of the model's mapping, faulting it in one
+  page at a time. The fill lanes now read each miss from the file into host staging, and llama.cpp
+  uploads it through the backend's own write (`llama_moe_cache_fill_staged`, one fork commit on top of the
+  0.56 bump: the pin moves to `bmoe/rc-0.56.0`;
+  the read-ahead and a wide pass's experts stay in place only). The plan prices such a miss as the lanes'
+  read and the device's measured upload in series, arms no read-ahead there, and keeps the copy's price
+  for a cache without fill lanes; the log says `in place` or `staged`. Gate G25s holds a staged cache,
+  and one warmed at load, to the resident answer. A staged read bypasses the system's file cache, so a
+  miss it used to serve now reads flash: the load's own timing decides between the cache and the stream
+  (#877).
+
+### Fixed
+- **A device picked for "Writing the answer" is used, or the setting says why not** (#880). Naming one
+  only allowed it: the plan still left the model on the processor where it priced it faster, or where it
+  could not weigh the device, and said nothing. With `--auto` a named device now gets the layers if it can
+  hold them, the prompt included; otherwise the setting shows what kept it out and what runs instead
+  (`GET /api/config` `unmet`). The same device picked for reading and writing is one placement, where
+  the two used to exclude each other.
+- **A draft file or a measurement that does not belong to a run no longer refuses its load** (#880). A
+  draft model named for one model stopped every other from loading, and so did the plan's own
+  measurement of a draft once another source was chosen: the first is replaced by the file that fits,
+  or left out, and the second is given up.
+- **An NVFP4 or FP8 model whose layers share experts loads with a device expert cache** (#888). With
+  `device-cache-mb` set, Inkling 2 Mini with NVFP4 experts stopped at load on `ggml_needs_scale`. For a
+  layer that runs another layer's experts, passes wider than the cache serves read a second tensor
+  over the same bytes, and the weight's scale was not registered under it. That second tensor is gone:
+  since this release's llama.cpp the scheduler itself gives each layer a copy of its own (#33256), with
+  or without the cache. Models whose layers do not share experts never had one. The looped gate now
+  also runs with NVFP4 experts, each expert with a scale of its own.
+- **Back no longer puts the Android app away from the Wizard, Models or Settings** (#880). It returns
+  to the conversation, and leaves the app only from there. One Back too many after typing a setting
+  sent the app to the home screen, which looked like it had closed.
+- **Accented text in a `--session` request reaches the model intact** (#883). The CLI read its
+  session requests with a JSON reader of its own that cut every `\uXXXX` escape to one byte, so
+  "café" or a dash sent by a script (Python escapes them by default) arrived garbled. It reads them
+  with the JSON library the engine already uses; a line that is not a JSON object is skipped.
+- **A drafter is priced on a card that measured only its host-buffer upload** (#883). The speed
+  estimate behind speculation read the card's plain upload rate alone, where the two other copies
+  of the same formula fell back to the host-buffer rate: such a card got no price for drafting.
+  One step cost now backs all three.
+- **A missing flag value no longer ends the process** (#883): the server and the CLI return an
+  error instead. On iOS the server is a thread of the app, which the old exit closed with it.
+- **A `decide` choice longer than eight tokens is scored** (#883), by its first token like every
+  other choice, where a fixed eight-token buffer refused it.
+- **`--auto` no longer sizes a device past what its backend says it can take** (#860). On a machine
+  whose GPU reads the host's memory, the device expert cache was sized from the host's available
+  memory alone; on a 16 GB unified-memory desktop with Qwen4-35B-A3B that gave an 8.8 GiB cache, and
+  with the dense weights, the context and the compute buffer beside it the GPU held 70 MiB past its
+  working set: every allocation was accepted, the first command buffer failed out of memory, and the
+  CLI crashed on one drive and the server stopped answering. The plan now reads each device's own
+  figure (`ggml_backend_dev_memory`, less the room the fitter leaves on every device) and gives the
+  cache what is left of it beside what every layer holds there; where that is short of a token's
+  experts the model streams, and the plan says why. A model held whole on such a device is checked
+  against the same figure before a load is asked to try it. A backend that reports nothing is held to
+  the host's figures, as before. Reported by @MichelePiperno.
+- **A device that refuses the in-place cache fill is priced as the copy it does.** On a 12 GB phone
+  with a Snapdragon NPU, `--auto` put a model larger than memory on the NPU with a device expert cache
+  and priced it at about 22 tok/s; it decoded at 5.5-8.4. The plan priced each cache miss as a read
+  from the file straight into the cache on several lanes, which the NPU's backend does not allow: the
+  cache copies each miss out of the model's mapping, one page fault at a time. The hardware probe now
+  asks each device's backend whether the host can write its buffers in place (`fills_in_place`), the
+  storage probe times a copy out of the mapping whose pages were handed back (`mapped_copy_mibs`, at
+  most 64 expert slices or one second), and where the device cannot be filled in place the plan
+  prices a miss at that rate (the one-lane rate where the system could not time it, and it says so)
+  and its words say the misses are copied (#876).
+
+  Flash is now also priced at the rate a decode here read it. The windows that time the decode's cost
+  also sum the bytes the read lanes delivered and the time they took (`decode_read_mibs`,
+  `decode_io_lanes`), and fit what a major fault cost a step (`decode_fault_s`, where the platform
+  counts faults: the copies above, which no lane makes). The next plan on the same lane count scales the
+  storage curve down to the decode's rate, never up (`rate_scale`), and prices a copied miss at the
+  decode's fault cost over the bytes a fault moves on that path, which the storage probe counts beside
+  its copy, ahead of the probe's timing and the one-lane stand-in. A `read-rate` line says which. This
+  supersedes the unmerged #790, which saw only the lanes' reads.
+- **`--auto` no longer spends a load serving answers without a draft to time it** (#887). A load that
+  timed a draft was followed by one that served every answer without it, only to measure that side:
+  on a rented 32 GB card holding Qwen4-35B whole, the head decoded 341 and 279 tok/s and the next load
+  204 on both prompts, 30-40% slower, though the first load's numbers already showed the head winning.
+  Now the load that times a draft times the decode without one too, in windows of the same answer
+  that skip the draft once the cache has settled, alternated with drafting windows like the thread
+  count's; a skipped step is one token and the draft context still catches up, so nothing reopens. The
+  decode without a draft is kept at the drafting side's rate times what those windows measured, its
+  prompts without the draft's walk of them, and the plan after decides with no load of its own: a
+  model with a head and a draft model settles after two loads instead of three, one with only a head
+  after one instead of two.
+  A record that has every draft timed but not the decode without one times the fastest draft again.
+- **A prompt rate is weighed only against prompts of its own length** (#887). Every decision fixed at
+  load weighs a request's prompt too, and a machine that had served a few requests still priced one at
+  the default mix's long prompt (2857 tokens on that card) with prompt rates its loads had timed on
+  44-token prompts. The head, 306 tok/s against 168 without, came out at 0.96x a request's time and was
+  turned off on every load after. A side's prompt rate now counts only where it was measured within a
+  doubling of the prompt a request brings, as it already had to be of the other side's; otherwise the
+  decode decides. The device tier, the shared-memory cache and the draft follow the same rule.
 
 ### Documentation
 - **A showcase page, on GitHub Pages** (<https://helldez.github.io/BigMoeOnEdge/>): one static

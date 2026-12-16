@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -50,11 +51,13 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.R
 import io.bigmoeonedge.app.chat.Chat
+import io.bigmoeonedge.app.chat.ChatItem
 import io.bigmoeonedge.app.chat.ConversationSummary
 import io.bigmoeonedge.app.chat.ImageAttachments
 import io.bigmoeonedge.app.chat.ItemReducer
 import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.chat.Prefill
+import io.bigmoeonedge.app.chat.RoundStage
 import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.engine.ApiException
 import io.bigmoeonedge.app.engine.Decide
@@ -217,8 +220,11 @@ fun ChatScreen(modifier: Modifier = Modifier, nav: ChatNav) {
                 },
                 colors = shellTopBarColors(),
             )
-            Transcript(Modifier.weight(1f), nav)
-            Composer()
+            // The mat stays where it is while the messages scroll over it.
+            Column(Modifier.weight(1f).fillMaxWidth().mat()) {
+                Transcript(Modifier.weight(1f), nav)
+                Composer()
+            }
         }
     }
 
@@ -336,10 +342,14 @@ private fun Transcript(modifier: Modifier, nav: ChatNav) {
         Engine.state.map { s -> s.plan?.takeIf { it.available && it.error.isEmpty() }?.let { planFigures(it).predictedTokS } }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(null)
     val listState = rememberLazyListState()
-    val shown = chat.items
+    // An answer not begun yet is not drawn: Moe speaks for it (WaitingRow).
+    val shown = remember(chat.items) { chat.items.filterNot { it.kind == ChatItem.KIND_ASSISTANT && it.streaming && it.text.isEmpty() && it.reasoning.isEmpty() } }
     val againOn = remember(shown) { ItemReducer.answerAgainOn(shown) }
-    val working = chat.running && shown.lastOrNull()?.streaming != true
-    val total = shown.size + (if (working || chat.sending) 1 else 0) + (if (decision != null) 1 else 0) + (if (chat.error != null) 1 else 0)
+    val inRound = chat.running || chat.sending
+    val ended = rememberJustEnded(inRound, chat.open?.id, MoodMotion.GladMs)
+    // A stop or a failure ends on a notice or an error, not on an answer.
+    val answered = ended != null && chat.error == null && shown.lastOrNull()?.let { it.kind == ChatItem.KIND_ASSISTANT && it.text.isNotEmpty() } == true
+    val total = shown.size + (if (inRound || answered) 1 else 0) + (if (decision != null) 1 else 0) + (if (chat.error != null) 1 else 0)
     val lastText = chat.items.lastOrNull()?.let { it.text.length + it.reasoning.length } ?: 0
 
     // Follow the tail only while the person is parked at the bottom: scrolling back to re-read a
@@ -379,8 +389,15 @@ private fun Transcript(modifier: Modifier, nav: ChatNav) {
                     figures = chat.figures[item.id], expectedTokS = expectedTokS, nav = nav,
                 )
             }
-            if (working || chat.sending) {
-                item(key = "working") { WaitingRow(chat.sending, chat.prefill) }
+            // Moe stays at the end for the whole round; once it is answered, glad for a moment, then
+            // gone with its place kept, so the answer being read does not jump.
+            if (inRound || answered) {
+                item(key = "working") {
+                    WaitingRow(
+                        chat.sending, chat.prefill, writing = shown.lastOrNull()?.let { it.streaming && it.text.isNotEmpty() } == true,
+                        done = !inRound, modifier = Modifier.alpha(if (inRound || ended == true) 1f else 0f),
+                    )
+                }
             }
             decision?.let { d -> item(key = "decision") { DecisionCard(d, nav.openModels) } }
             chat.error?.let { err ->
@@ -418,10 +435,10 @@ private fun EmptyChat(unsupported: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (unsupported) {
-            Text("This engine keeps no conversations.", style = MaterialTheme.typography.titleMedium)
+            Text("This engine keeps no conversations.", style = MaterialTheme.typography.titleMedium, modifier = Modifier.onMat())
             Text(
                 "The server this app started does not offer conversations. Update the app to a build that carries them.",
-                style = MaterialTheme.typography.bodyMedium, color = tokens.muted, textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium, color = tokens.muted, textAlign = TextAlign.Center, modifier = Modifier.onMat(),
             )
             return@Column
         }
@@ -431,12 +448,12 @@ private fun EmptyChat(unsupported: Boolean) {
         Spacer(Modifier.height(16.dp))
         Text(
             status.text, style = MaterialTheme.typography.bodyLarge, color = statusColour(status.mood),
-            textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            textAlign = TextAlign.Center, modifier = Modifier.onMat().semantics { liveRegion = LiveRegionMode.Polite },
         )
         Spacer(Modifier.height(20.dp))
-        Text(Words.t("conversation.welcome"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(Words.t("conversation.welcome"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.onMat())
         Spacer(Modifier.height(8.dp))
-        Text(Words.t("conversation.welcome.plain"), style = MaterialTheme.typography.bodyLarge, color = tokens.muted, textAlign = TextAlign.Center)
+        Text(Words.t("conversation.welcome.plain"), style = MaterialTheme.typography.bodyLarge, color = tokens.muted, textAlign = TextAlign.Center, modifier = Modifier.onMat())
         // Questions to try, once a model can answer them: each is sent as it reads.
         if (engine.ready && !chat.sending && !chat.running) {
             Spacer(Modifier.height(20.dp))
@@ -774,12 +791,33 @@ private fun readUpTo(input: InputStream, limit: Long): ByteArray {
 }
 
 /**
- * Where the answer will be, before its first word: the logo breathing, a few words on the stage,
- * and while the prompt is read a thin bar that fills with the engine's own count ([Prefill]). No
- * figure: what a person needs on a long read is to see it move (the web UI's `Waiting`).
+ * What has just ended: true for [ms] after [active] goes from true to false, then false until the
+ * next start; null when nothing has. Another [key] (a conversation opened) is not an end.
  */
 @Composable
-private fun WaitingRow(sending: Boolean, prefill: Prefill?) {
+private fun rememberJustEnded(active: Boolean, key: Any?, ms: Long): Boolean? {
+    var ended by remember { mutableStateOf<Boolean?>(null) }
+    var was by remember { mutableStateOf(active to key) }
+    LaunchedEffect(active, key) {
+        val (wasActive, wasKey) = was
+        was = active to key
+        ended = null
+        if (active || !wasActive || key != wasKey) return@LaunchedEffect
+        ended = true
+        kotlinx.coroutines.delay(ms)
+        ended = false
+    }
+    return ended
+}
+
+/**
+ * Moe at the conversation's end while a round goes on: its mood and a few words say the stage
+ * ([RoundStage]), and while the prompt is read a thin bar fills with the engine's own count
+ * ([Prefill]). No figure: what a person needs on a long read is to see it move (the web UI's
+ * `Waiting`).
+ */
+@Composable
+private fun WaitingRow(sending: Boolean, prefill: Prefill?, writing: Boolean, done: Boolean, modifier: Modifier = Modifier) {
     val engine by Engine.state.collectAsStateWithLifecycle()
     val loading = engine.info?.state.let { it == "loading" || it == "planning" }
     val reading = prefill?.reading == true
@@ -792,19 +830,12 @@ private fun WaitingRow(sending: Boolean, prefill: Prefill?) {
         }
     }
     val share by androidx.compose.animation.core.animateFloatAsState(prefill?.share ?: 0f, label = "read")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        WaitingLogo(28.dp)
+    val stage = RoundStage.of(RoundStage.Facts(loading = loading, sending = sending, reading = reading, longRead = long, writing = writing, done = done))
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        StatusLogo(stage.mood, 28.dp)
         Column(Modifier.widthIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // One order on every UI: a model still loading, the message on its way, the prompt
-            // read, then the wait for the first word.
-            val words = when {
-                loading -> Words.t("buddy.loading")
-                sending -> Words.t("waiting.sending")
-                reading -> if (long) Words.t("waiting.readingLong") else Words.t("waiting.reading")
-                else -> Words.t("buddy.thinking")
-            }
-            Text(words, style = MaterialTheme.typography.bodySmall, color = tokens.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            if (prefill?.worthABar == true) {
+            Text(stage.text, style = MaterialTheme.typography.bodySmall, color = tokens.muted, modifier = Modifier.onMat().semantics { liveRegion = LiveRegionMode.Polite })
+            if (prefill?.worthABar == true && !done) {
                 LinearProgressIndicator(
                     progress = { share }, modifier = Modifier.fillMaxWidth().height(3.dp),
                     color = tokens.seal, trackColor = tokens.line, drawStopIndicator = {},

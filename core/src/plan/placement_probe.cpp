@@ -228,6 +228,7 @@ Placement probe_placement(const char * model_path,
     }
     pl.fitted = true;
     pl.fitted_with_draft = with_draft;
+    pl.device_margin_bytes = fitter_device_margin_bytes;
     pl.outcome = st == COMMON_PARAMS_FIT_STATUS_SUCCESS
                      ? "the capacity fitter found a placement that is projected to fit"
                      : "the capacity fitter could not make the model fit the devices";

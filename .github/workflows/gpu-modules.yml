@@ -15,11 +15,10 @@
 #
 # Which GPUs each module covers is llama.cpp's decision, not this file's: CUDA builds ggml's own
 # default architecture list for the toolkit, and HIP the target list of llama.cpp's Linux ROCm
-# release. scripts/check-gpu-targets.py fails CI when either drifts from the pinned submodule. How a
-# CUDA architecture ships is ours: ggml ships some as PTX only, which the driver compiles at load
-# and only a driver as new as the toolkit can (R575 for 12.9), so a Turing card on Debian's R550
-# lost CUDA (#694). Each is shipped as machine code too, which any CUDA 12 driver (R525) runs;
-# `check-gpu-targets.py --cuda-archs` derives that list from ggml's.
+# release. No list is written here: CUDA's comes from ggml's own build, reshaped by
+# cmake/llama_targets.cmake (each PTX-only architecture also as machine code, so a driver older than
+# the toolkit still runs it, #694), and HIP's from llama.cpp's release workflow, which is the only
+# place llama.cpp keeps one (scripts/llama-targets.py).
 name: gpu-modules
 
 on:
@@ -36,7 +35,8 @@ on:
       - CMakeLists.txt
       - .github/workflows/gpu-modules.yml
       - scripts/fetch-cuda-redist.py
-      - scripts/check-gpu-targets.py
+      - scripts/llama-targets.py
+      - cmake/llama_targets.cmake
   # A pull request that moves an input builds the modules too, writing no cache: the PR CI builds
   # none, and v0.47.0 went out without CUDA packs after a bump that passed it (nvml.h).
   pull_request:
@@ -44,7 +44,8 @@ on:
       - third_party/llama.cpp
       - .github/workflows/gpu-modules.yml
       - scripts/fetch-cuda-redist.py
-      - scripts/check-gpu-targets.py
+      - scripts/llama-targets.py
+      - cmake/llama_targets.cmake
   schedule:
     - cron: '17 3 * * 1,4'
   workflow_dispatch:
@@ -55,10 +56,6 @@ permissions:
 env:
   # 12.9 is the first CUDA whose default list in ggml includes 121a (GB10, DGX Spark).
   CUDA_VERSION: 12.9.1
-  # llama.cpp's Linux ROCm release list (third_party/llama.cpp/.github/workflows/release.yml,
-  # ubuntu-24-rocm), checked by scripts/check-gpu-targets.py: Instinct, RDNA 1-4 and the integrated
-  # GPUs of the Ryzen mini PCs and laptops (gfx1103 780M, gfx1150/1152 Strix Point, gfx1151 Strix Halo).
-  HIP_TARGETS: "gfx908;gfx90a;gfx942;gfx950;gfx1010;gfx1011;gfx1012;gfx1030;gfx1031;gfx1032;gfx1033;gfx1034;gfx1035;gfx1036;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1200;gfx1201"
 
 jobs:
   # The CUDA module, with the NVIDIA runtime and cuBLAS it links. The toolkit is NVIDIA's
@@ -95,7 +92,7 @@ jobs:
         shell: bash
         run: |
           LLAMA="$(git rev-parse HEAD:third_party/llama.cpp)"
-          INPUTS="$( { sed '/^project(/d' CMakeLists.txt; cat .github/workflows/gpu-modules.yml scripts/fetch-cuda-redist.py scripts/check-gpu-targets.py; } | tr -d '\r' | sha256sum | cut -c1-16)"
+          INPUTS="$( { sed '/^project(/d' CMakeLists.txt; cat .github/workflows/gpu-modules.yml scripts/fetch-cuda-redist.py cmake/llama_targets.cmake; } | tr -d '\r' | sha256sum | cut -c1-16)"
           echo "key=gpu-cuda-${{ matrix.target }}-$CUDA_VERSION-$LLAMA-$INPUTS" >> "$GITHUB_OUTPUT"
 
       - name: Restore the module
@@ -142,21 +139,19 @@ jobs:
           echo "$CUDA/bin" >> "$GITHUB_PATH"
 
       # The top-level build, so the module is configured exactly as the engine it loads beside;
-      # only its target is built. The architectures: ggml's default list for this toolkit, each
-      # PTX-only one also as machine code, plus P100's (the header). ggml echoes the list it builds; a list that
-      # is not the one asked for fails here rather than ship.
+      # only its target is built. The architectures are ggml's default list for this toolkit, as
+      # cmake/llama_targets.cmake ships them; a configure that did not reach that file fails here
+      # rather than ship ggml's PTX-only list.
       - name: Build the CUDA module
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           case "${{ runner.os }}" in Windows) PY=python ;; *) PY=python3 ;; esac
-          CUDA_ARCHS="$($PY scripts/check-gpu-targets.py --cuda-archs "$CUDA_VERSION")"
-          echo "CUDA architectures: $CUDA_ARCHS"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBMOE_BUILD_TESTS=OFF -DBMOE_BUILD_CLI=OFF -DBMOE_BUILD_SERVER=OFF -DBMOE_BUILD_DESKTOP=OFF \
-            -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCHS" | tee configure.log
-          grep -qF "Using CMAKE_CUDA_ARCHITECTURES=$CUDA_ARCHS " configure.log \
-            || { echo "ggml did not take the architectures asked for:"; grep 'CMAKE_CUDA_ARCHITECTURES' configure.log; exit 1; }
+            -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DGGML_CUDA=ON -DBMOE_CUDA_PACK=ON | tee configure.log
+          grep -F "bmoe: CUDA architectures " configure.log \
+            || { echo "cmake/llama_targets.cmake did not set the CUDA architectures"; exit 1; }
           cmake --build build -j --target ggml-cuda
           mkdir -p module
           if [ "${{ runner.os }}" = "Windows" ]; then
@@ -213,7 +208,7 @@ jobs:
     container: rocm/dev-ubuntu-22.04:7.2.1
     steps:
       - name: Tools
-        run: apt-get update -q && apt-get install -y -q git cmake ninja-build python3 hipblas-dev rocblas-dev zstd
+        run: apt-get update -q && apt-get install -y -q git cmake ninja-build python3 python3-yaml hipblas-dev rocblas-dev zstd
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
@@ -223,7 +218,7 @@ jobs:
         run: |
           git config --global --add safe.directory '*'
           LLAMA="$(git rev-parse HEAD:third_party/llama.cpp)"
-          INPUTS="$( { sed '/^project(/d' CMakeLists.txt; cat .github/workflows/gpu-modules.yml; } | sha256sum | cut -c1-16)"
+          INPUTS="$( { sed '/^project(/d' CMakeLists.txt; cat .github/workflows/gpu-modules.yml scripts/llama-targets.py cmake/llama_targets.cmake; } | sha256sum | cut -c1-16)"
           echo "key=gpu-hip-linux-x86_64-rocm7.2.1-$LLAMA-$INPUTS" >> "$GITHUB_OUTPUT"
       - name: Restore the module
         id: cache
@@ -236,6 +231,9 @@ jobs:
         shell: bash
         run: |
           git submodule update --init --recursive
+          # llama.cpp's Linux ROCm release list: its build has no default, its release workflow does.
+          HIP_TARGETS="$(python3 scripts/llama-targets.py hip)"
+          echo "HIP targets: $HIP_TARGETS"
           HIPCXX="$(hipconfig -l)/clang" HIP_PATH="$(hipconfig -R)" cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBMOE_BUILD_TESTS=OFF -DBMOE_BUILD_CLI=OFF -DBMOE_BUILD_SERVER=OFF -DBMOE_BUILD_DESKTOP=OFF \

@@ -43,6 +43,16 @@ bool any_pinned(const PlanRequest & req, std::initializer_list<const char *> kno
 const char * first_pinned(const PlanRequest & req, std::initializer_list<const char *> knobs);
 // Takes a knob's decisions back, for a rule that says it again with what it now knows.
 void drop_decisions(Plan & p, const char * knob);
+// Says a knob's decision again, in its place on the list: for a rule that changes a value another rule
+// already accounted for. A changed value whose line is left as it was tells a person what does not run.
+void restate(Plan & p, const char * knob, std::string value, Source src, std::string brief, std::string reason);
+// Overlap gives way to a cache of experts on `device`: the setting, its trial and its line, together.
+void overlap_yields_to_device_cache(Plan & p, const std::string & device);
+// What a device expert cache already sized (its new size is in the config) gave up to `to`, added to its line.
+void note_cache_lent(Plan & p, uint64_t lent, const std::string & to);
+// The compute buffer `dev` reserves when the session arms it (null: the whole projected sum); the
+// prefill charge and both shared-device rules read it.
+uint64_t compute_buffer_on(const Placement & pl, const ComputeDevice * dev);
 
 // Whether the caller named the devices that write the answer ("Writing the answer"), and whether `d` is
 // one a layer may go on: not left out by that list, and not beside a prompt device the caller named
@@ -297,7 +307,75 @@ Plan plan_run_placed(const RunConfig & base,
                      const PlanRequest & req,
                      const PlannerPolicy & pol);
 
+// What a device expert cache's miss is read at, in MiB/s, and the words for it: the one place a miss's rate
+// is chosen, for every rule that prices one. `fill_lanes` is the fill's lanes: > 0 as asked, < 0 the storage's
+// best count at the expert's slice (the plan's own choice), 0 no fill. The three ways a miss reaches a slot:
+// - in place (ComputeDevice::miss_fill InPlace, or Unknown): the lanes read straight into the slot, at the
+//   storage's rate there;
+// - staged (Staged): the lanes read into host memory and the backend's own write uploads it, at the device's
+//   upload rate from its own host memory (effective_upload_gibs), one after the other;
+// - copied (no fill): the cache copies each miss out of the model's mapping, whose expert pages were handed
+//   back, and the thread that copies faults the bytes in. Its rate, from the surest source there is: a decode
+//   here (the seconds a fault cost its steps, StorageFacts::decode_fault_s, over the bytes a fault moves on
+//   that path, mapped_copy_fault_bytes), else the storage probe's timing of the copy (mapped_copy_mibs), else
+//   the one-lane rate at the slice, said to be unmeasured.
+// Measured on a 12 GB phone with a Snapdragon NPU before the staged fill existed, a cache priced at the best
+// lanes at about 22 tok/s decoded at 5.5 to 8.4, each token's time 67 ms plus 270 us per major fault (#876).
+struct MissRead {
+    enum class Path { InPlace, Staged, Copied };
+    enum class From { Lanes, Decode, Probe, OneLane }; // where the rate of a copied miss came from
+    Path path = Path::InPlace;
+    From from = From::Lanes;
+    double mibs = 0.0;        // the miss's whole rate; 0: no price
+    double read_mibs = 0.0;   // staged: the lanes' part of it
+    double upload_gibs = 0.0; // staged: the upload's part of it, 0 when unmeasured
+    uint32_t lanes = 0;
+    // how the misses reach the slots, in a few words
+    const char * path_words() const {
+        return path == Path::InPlace  ? "filled in place"
+               : path == Path::Staged ? "whose misses are staged in host memory and uploaded"
+                                      : "whose misses are copied out of the model's mapping";
+    }
+    std::string words() const {
+        char b[260];
+        const char * s = lanes == 1 ? "" : "s";
+        switch (path) {
+        case Path::InPlace:
+            std::snprintf(b, sizeof(b), "read into the slots at %.0f MiB/s on %u lane%s", mibs, lanes, s);
+            break;
+        case Path::Staged:
+            if (upload_gibs > 0.0)
+                std::snprintf(b, sizeof(b),
+                              "read into host memory at %.0f MiB/s on %u lane%s and uploaded at %.1f GiB/s, %.0f MiB/s "
+                              "in all",
+                              read_mibs, lanes, s, upload_gibs, mibs);
+            else
+                std::snprintf(b, sizeof(b),
+                              "read into host memory at %.0f MiB/s on %u lane%s and uploaded (the upload's own rate "
+                              "unmeasured)",
+                              read_mibs, lanes, s);
+            break;
+        case Path::Copied:
+            if (from == From::Decode)
+                std::snprintf(b, sizeof(b),
+                              "copied out of the model's mapping at %.0f MiB/s, as a decode here faulted them", mibs);
+            else if (from == From::Probe)
+                std::snprintf(b, sizeof(b),
+                              "copied out of the model's mapping at %.0f MiB/s, as the storage probe copied them",
+                              mibs);
+            else
+                std::snprintf(b, sizeof(b),
+                              "copied out of the model's mapping, priced at %.0f MiB/s on 1 lane (the copy's own rate "
+                              "unmeasured)",
+                              mibs);
+            break;
+        }
+        return b;
+    }
+};
+
 // cost_model.cpp
+MissRead miss_read(const HardwareProfile & hw, const ComputeDevice & dev, uint32_t slice, int fill_lanes);
 double expert_share_at(const ModelProfile & model, uint64_t bytes);
 const char * expert_share_source(const ModelProfile & model);
 double fitter_decode_ceiling(const Planning & s, uint64_t host_expert_bytes);
@@ -305,11 +383,8 @@ double fitter_decode_ceiling(const Planning & s);
 double device_cache_decode_seconds(const Planning & s, const ComputeDevice & dev, uint64_t cache_bytes);
 double host_expert_flash_seconds(const Planning & s, uint64_t host_expert_bytes, double device_hit);
 double prompt_gather_seconds(const ComputeDevice & dev, uint64_t off_device);
-DeviceStepCost device_step_cost(const HardwareProfile & hw,
-                                const ModelProfile & m,
-                                const ComputeDevice & dev,
-                                MissPath path,
-                                uint32_t fill_lanes = 0);
+DeviceStepCost device_step_cost(
+    const HardwareProfile & hw, const ModelProfile & m, const ComputeDevice & dev, MissPath path, int fill_lanes = -1);
 double tokens_per_verify(double alpha, int draft);
 double accept_alpha(double share, int draft);
 StepRates step_rates(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m);
@@ -378,6 +453,9 @@ void note_expert_compute(Planning & s, const DeviceSurvey & v);
 bool leave_out_failed_devices(Planning & s);
 void choose_devices(Planning & s);
 void note_unused_named_devices(Plan & p, const HardwareProfile & hw, const PlanRequest & req);
+// Where the plan put layers on devices: which of them write the answer, and how many layers each holds,
+// said on the two settings that choose it, for whichever rule placed them.
+void note_layers_home(Plan & p, const PlanRequest & req);
 void note_shared_pool(Planning & s);
 
 // rule_ledger.cpp

@@ -25,8 +25,9 @@ every UI's files from it; CI runs `scripts/design.py --check` and fails when a g
 | Source | What it holds | What the script writes from it |
 |---|---|---|
 | `design/palettes.json` | every palette: its id, light or dark, its tokens; which palette the system's light and dark pick; the default | `ui/src/palettes.css`, `ui/src/lib/palettes.ts`, the Android app's `ui/Palettes.kt`, the iOS app's `Design/Palettes.swift` |
-| `design/logo.json` | the mark as rectangles on a 64 grid, which palette colour each of its three inks is, the eyes of each of the mascot's moods, the app icon's ground and size, the wordmark's word and face | `docs/assets/logo/*.svg` (the mascot's too), `ui/public/logo.svg`, `ui/src/lib/logo.ts`, the `--logo-*` inks in `ui/src/palettes.css`, the Android `ic_logo*.xml`, `mascot_*.xml`, launcher layers and `values/colors.xml`, the iOS `Design/LogoMark.swift` (and, through `make-icon.swift` over `app-icon.svg`, its icon) |
+| `design/logo.json` | the mark as rectangles on a 64 grid, which palette colour each of its three inks is, the eyes of each of the mascot's moods and how it goes from one to the next, the app icon's ground and size, the wordmark's word and face | `docs/assets/logo/*.svg` (the mascot's too), `ui/public/logo.svg`, `ui/src/lib/logo.ts`, the `--logo-*` inks in `ui/src/palettes.css`, the Android `ic_logo*.xml`, `mascot_*.xml`, `ui/Mood.kt`, launcher layers and `values/colors.xml`, BmoeKit's `Appearance/Mood.swift` and the iOS `Design/LogoMark.swift` (and, through `make-icon.swift` over `app-icon.svg`, its icon) |
 | `design/fonts.json` + `design/fonts/` | the faces and the role each takes, with their licences | `ui/src/fonts.css` and `ui/public/fonts/`, the Android `ui/Fonts.kt` and `res/font/`, the iOS `Design/Fonts.swift`, `Resources/Fonts/` and the `UIAppFonts` list |
+| `design/mat.json` | the cutting mat: the distance between its lines, the fine and the firm ones, the wash under words laid on it | `ui/src/mat.css` and its masks in `ui/public/mat/` (all but `cells.svg`), the Android `ui/MatSpec.kt`, the iOS `Design/MatSpec.swift` |
 | `ui/public/devices/*.svg` | the drawings of the machine's parts the server names in a plan's `picture` (one line, one ink; the web UI shows the files) | the Android `drawable/device_*.xml` and `ui/DevicePictures.kt` (name to drawable), the iOS `Design/DevicePictures.swift` (SwiftUI paths): the same lines, tinted with the text's ink |
 
 A palette added to `palettes.json` is offered by every UI after one run of the script; each UI names
@@ -118,10 +119,12 @@ is relative to it.
 - **One filled key per region**: in the sidebar the place you are (New conversation is outlined),
   in a view its one primary action.
 - **The cutting mat**: a hairline grid in `line` (a fine line every 16 px, a firmer one every 80
-  px, ruler ticks along the top and the left; `.mat` in `ui/src/app.css`, drawn through masks in
-  `ui/public/mat/`, so it is a token's colour and never a gradient). The machine's parts lie on it,
-  framed in `line-strong` (the welcome's strip, the Wizard's stage); behind a conversation
-  only its fine lines show (`.mat.quiet`), never anything more. Words never sit on the firm lines.
+  px, centred on its box so a firm line runs through the middle both ways and no edge starts it), measured once in `design/mat.json`: `.mat` on the web,
+  drawn through masks so it is a token's colour and never a gradient, `Modifier.mat()` on Android,
+  `.mat()` on iOS. The machine's parts lie on it, framed in `line-strong` (the welcome's strip, the
+  Wizard's stage), and so does the conversation, on every UI: from under its title to the foot of
+  the composer, still while the messages scroll over it. Words of a conversation that have no sheet
+  of their own sit on a wash of the ground (`.on-mat`, `onMat()`), so no line runs through them.
 - **The parts are drawn**, not photographed: a storage drive, a memory module, a card, a
   processor, a chip that shares its memory, an NPU (`ui/public/devices/*.svg`, chosen by
   `catalog/devices.json`), one 2 px line with square ends and no maker's mark, shown in the
@@ -152,7 +155,7 @@ on a light ground, `#EDEDE8`, `#5B8BFF`, `#F2B705` on a dark one; on the web the
 that colour. It is never recoloured otherwise, stretched or put on a busy background. It is the
 sign in the shell, 24 to 32 px beside the wordmark "bigmoe" in Onest 800, and the tab icon; the
 horizontal logo (`docs/assets/logo/horizontal*.svg`) sets the word beside it as outlines, so it
-needs no font. Where an answer is awaited, the mark breathes (full to 45% over 1.4 s).
+needs no font.
 
 ## The app icon
 
@@ -165,21 +168,34 @@ the Android window's ground before the app draws.
 
 ## The mascot
 
-There is no separate mascot: **Moe is the mark**, and it has four moods, one per state of the
-engine, told by the eyes cut out of the body alone (`moods` in `design/logo.json`):
+There is no separate mascot: **Moe is the mark**, and its eyes alone say what is going on (`moods`
+in `design/logo.json`, which every UI's faces are written from):
 
 | Mood | When | Eyes |
 |---|---|---|
 | `idle` | a model is ready | as in the mark |
-| `busy` | waking, measuring, loading, writing | glancing right; the mark fades between full and 55% over 1.6 s |
+| `measure` | connecting, or measuring the machine | level, at the far right |
+| `load` | a model loads, a download runs in the first run | glancing right |
+| `read` | the message is sent and read | low: looking down at it |
+| `write` | the model thinks and writes | low and to the right: following the words |
+| `ask` | a tool waits for the person's yes or no | one wide, one a slit |
+| `glad` | an answer is done, for 2 s | closed, bowed up |
 | `alert` | an error | both wide and equal |
-| `sleep` | no server, or no model loaded | closed: two short slits |
+| `sleep` | no server, or no model loaded | closed, bowed down |
 
-Moe stands where a person looks for the engine's state, always beside the words that say it: the
-engine card at the foot of the sidebar (30 px), the phone's top bar (20 px), the welcome of an
-empty conversation and the first run (40 px). It is never decoration and never talks. Web:
-`ui/src/components/Moe.svelte` (the mark with the mood's eyes); Android: `StatusLogo.kt` (the
-`mascot_*` drawables); iOS: `Mascot` in `Design/Logo.swift`, drawn from `LogoMark.swift`.
+In `measure`, `load`, `read` and `write` (`works` in the file) the mark breathes: on the web between
+full and 75% over 2.4 s, on the phones between full and 55% over 1.6 s. A mood is worn for 1 s at
+least, so a quick one is seen; `alert` does not wait. Between two moods Moe blinks (120 ms on the
+`blink` eyes). These times are `motion` in the same file. Under reduced motion Moe changes its eyes
+and does nothing else.
+
+Moe stands where a person looks for what is going on, always beside the words that say it: the
+engine card at the foot of the sidebar (30 px), the phone's top bar (20 px), the end of a
+conversation while it is answered (28 px), the welcome of an empty conversation and the first run
+(40 px). It is never decoration and never talks. Which state is which mood, web:
+`ui/src/lib/mood.ts`, drawn by `ui/src/components/Moe.svelte`; Android: `ConversationStatus.kt` and
+`RoundStage.kt`, drawn by `StatusLogo.kt` (the `mascot_*` drawables); iOS: BmoeKit's `StatusWords`
+and `RoundStage`, drawn by `Mascot` in `Design/Logo.swift` from `LogoMark.swift`.
 
 ## The engine's figures
 
@@ -215,8 +231,8 @@ the whole window without margin or shadow.
 ## Motion
 
 Short and functional: 120 ms for a hover or a toggle, 200 ms for a pane that opens or a bar that
-fills, eased out. Nothing moves on its own except what reports progress (Moe while
-the engine works, a skeleton's shimmer, a running tool's indicator). With the system's **reduced motion**
+fills, eased out. Nothing moves on its own except what reports progress (Moe while the engine works
+and its blink between two moods, a skeleton's shimmer, a running tool's indicator). With the system's **reduced motion**
 setting every transition and animation is cut to nothing.
 
 ## What each toolkit does with this

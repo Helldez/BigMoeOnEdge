@@ -304,6 +304,8 @@ flowchart TD
     srv_load_other_side["<b>srv.load.other-side</b><br/>A plan that names a side gets its other side"]
     srv_plan_other_same["<b>srv.plan.other-same</b><br/>The re-plan chose the same side: no fallback"]
     srv_load_streamable["<b>srv.load.streamable</b><br/>A dense model loads mapped unless streaming is pinned"]
+    srv_load_warm_lists["<b>srv.load.warm-lists</b><br/>The plan's device-cache warm list goes with the load it opens"]
+    srv_load_warm_unlisted["<b>srv.load.warm-unlisted</b><br/>A device warm with no list to read says so"]
     srv_load_fallback["<b>srv.load.fallback</b><br/>Give the answer check a configuration to fall back to"]
     srv_load_prefill_unconfirmed["<b>srv.load.prefill-unconfirmed</b><br/>Mark a planned prefill device unconfirmed"]
     srv_load_with_other["<b>srv.load.with-other</b><br/>Load, with the other side as a fallback"]
@@ -373,7 +375,9 @@ flowchart TD
     srv_autoload -.-> srv_config_paths
     srv_config_paths -.-> srv_load_auto
     srv_load_auto -.-> srv_load_streamable
-    srv_load_streamable -.-> srv_load_fallback
+    srv_load_streamable -.-> srv_load_warm_lists
+    srv_load_warm_lists -.-> srv_load_warm_unlisted
+    srv_load_warm_unlisted -.-> srv_load_fallback
     srv_load_fallback -.-> srv_load_prefill_unconfirmed
     srv_load_prefill_unconfirmed -.-> srv_load_with_other
     srv_load_with_other -.-> srv_request_model
@@ -534,8 +538,11 @@ flowchart TD
 - code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (p.ok) {`
 - Only an accepted, current job enters this callback (`srv.plan.accept`).
-- ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan` and `last_plan`.
-- failed → the previous plan layer is cleared; a cancelled job never enters either branch.
+- ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan`, `last_plan` and `applied_plan`.
+- failed → the previous plan layer is cleared with `load_plan` and `applied_plan`; a cancelled job never
+  enters either branch.
+- The plan layer and those plans change under one lock, so a load never reads one without the other
+  (`srv.load.warm-lists`).
 
 #### `srv.load.other-side` — A plan that names a side gets its other side
 - parent: `srv.load.plan-ok`
@@ -562,6 +569,29 @@ flowchart TD
 - A file whose header reads as not-MoE turns streaming off. Then `drop_streaming_only` clears:
   overlap, two-wave, the predictors, route-ahead, row streaming and the overlap trial.
 - A file that cannot be read (empty arch) keeps streaming on, and the engine decides.
+
+#### `srv.load.warm-lists` — The plan's device-cache warm list goes with the load it opens
+- parent: —
+- code: `server/app_load.cpp` · `carry_plan_lists`
+- condition: `if (plan && to.model_path == plan->model_path && to.moe.device_cache_warm)`
+- A load is rebuilt from parameter values, and no parameter holds which experts the device cache starts with
+  (`plan.cache-warm`). Every config a load opens passes through this one function, with the plan its values
+  came from: the config the load opens (the plan the settings' plan layer holds, `applied_plan`: the auto
+  load's, the other side a load fell back to, or one applied by hand for a load without auto planning), its
+  fallback half (that plan's `fallback`), and the other side `srv.loader.fallback` opens (the other side's plan).
+- That plan's own model, its switch still on → the plan's list goes with it.
+- No plan, another model, or the switch turned off → no list: a plan's experts never go to another model.
+
+#### `srv.load.warm-unlisted` — A device warm with no list to read says so
+- parent: —
+- code: `server/app_load.cpp` · `carry_plan_lists`
+- condition: `if (part == LoadPart::opened && to.moe.device_cache_mb > 0 && to.moe.device_cache_warm &&`
+- After `srv.load.warm-lists`, on every load, planned or not, for the config the load opens: the condition
+  `open.cache-warm` opens the warm on, with the list missing or empty. A warning names it once, and the device
+  cache starts cold. A pinned switch on a model no plan has listed, or on another model than the applied
+  plan's, ends here.
+- The fallback half and the other side are built with the load and open only where its config does not
+  serve: no line for them, which would stand for an open that may never happen.
 
 #### `srv.load.fallback` — Give the answer check a configuration to fall back to
 - parent: —
@@ -839,6 +869,7 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_fit_host_only["<b>plan.fit.host-only</b><br/>A run on the cores is fitted on the cores"]
     plan_layout_narrow["<b>plan.layout.narrow</b><br/>Re-place at the narrower width the plan chose"]
@@ -851,6 +882,8 @@ flowchart TD
     plan_backends["<b>plan.backends</b><br/>One backend per card"]
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
+    plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>No fill lanes: the cache's misses priced as the copy they are"]
+    plan_shared_cache_staged["<b>plan.shared-cache.staged</b><br/>A device the host cannot write in place: its misses staged and uploaded"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
     plan_cache_warm["<b>plan.cache-warm</b><br/>A device expert cache warmed at load from the model's routing record [EXPERIMENTAL]"]
     plan_failed_width["<b>plan.failed-width</b><br/>A device that failed under the graph is handed half its width"]
@@ -874,6 +907,7 @@ flowchart TD
     plan_shared_sides["<b>plan.shared.sides</b><br/>Device or cores: lost, unmeasured, priced"]
     plan_dense["<b>plan.dense</b><br/>How the dense weights are held"]
     plan_decode_cost["<b>plan.decode-cost</b><br/>Calibrate the price on what an earlier load measured"]
+    plan_read_rate["<b>plan.read-rate</b><br/>Price flash at the rate a decode here read it"]
     plan_prefill["<b>plan.prefill</b><br/>A prefill device (prompts on a device, answers on the cores)"]
     plan_prefill_survey["<b>plan.prefill.survey</b><br/>Which device, if any, prefills faster"]
     plan_prefill_fit["<b>plan.prefill.fit</b><br/>Fit the prefill device's slots"]
@@ -896,8 +930,11 @@ flowchart TD
     plan_threads_trial["<b>plan.threads.trial</b><br/>Time other thread counts on this load"]
     plan_spec["<b>plan.spec</b><br/>A model drafts where its verify is priced faster than no draft"]
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
+    plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
+    plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
+    plan_shared_cache -->|"the cache side is priced on fill lanes"| plan_shared_cache_staged
     plan_tier -->|"a device qualifies"| plan_tier_rates
     plan_tier_rates -->|"faster"| plan_tier_measured
     plan_tier_measured -->|"cache wins"| plan_tier_arm
@@ -915,6 +952,7 @@ flowchart TD
     plan_overlap -->|"not pinned"| plan_overlap_prompts
     plan_threads -->|"unmeasured"| plan_threads_trial
     plan_spec -->|"asked"| plan_spec_sides
+    plan_spec_sides -->|"every draft timed, not the decode without one"| plan_spec_off_windows
     plan_facts_settle -.-> plan_facts_isolated
     plan_facts_isolated -.-> plan_facts_routing
     plan_facts_routing -.-> plan_facts_knobs
@@ -923,7 +961,8 @@ flowchart TD
     plan_facts_head_file -.-> plan_facts_gate
     plan_facts_gate -.-> plan_facts_stop
     plan_facts_stop -.-> plan_facts_storage
-    plan_facts_storage -.-> plan_facts_backends
+    plan_facts_storage -.-> plan_facts_backend_variant
+    plan_facts_backend_variant -.-> plan_facts_backends
     plan_facts_backends -.-> plan_fit_host_only
     plan_fit_host_only -.-> plan_layout_narrow
     plan_layout_narrow -.-> plan_layout_whole
@@ -947,7 +986,8 @@ flowchart TD
     plan_staging -.-> plan_resident
     plan_resident -.-> plan_dense
     plan_dense -.-> plan_decode_cost
-    plan_decode_cost -.-> plan_prefill
+    plan_decode_cost -.-> plan_read_rate
+    plan_read_rate -.-> plan_prefill
     plan_prefill -.-> plan_ledger
     plan_ledger -.-> plan_tables
     plan_tables -.-> plan_cache_lock
@@ -1045,6 +1085,16 @@ flowchart TD
   - the refault rate.
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
 - The server always probes.
+
+#### `plan.facts.backend-variant` — Pick a scored backend variant or the base module
+- parent: —
+- code: `core/src/plan/hardware_probe.cpp` · `choose_backend_module`
+- condition: `if (variant.score > winner.score) winner = variant;`
+- A bundled module family starts with its base file, if any. A higher positive score replaces it.
+  Equal scores keep the first variant returned by the directory, as in ggml.
+- If no supported variant or base exists, the family contributes no backend. A base file is
+  opened only for the actual load. A variant the loader refuses or whose init export is missing
+  does not take part in the choice.
 
 #### `plan.facts.backends` — Which backend of a card the fitter sees
 - parent: —
@@ -1159,9 +1209,12 @@ flowchart TD
 - condition: `if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;`
 - It runs on a plan that streams experts, on a machine whose devices read the host's memory, when no
   whole-model placement was taken (`plan.held-whole`).
-- The device must execute the model's expert matmul with the cores' result, not have differed from
+- The device must execute the model's expert matmul, also over a view of a larger tensor as the cache
+  binds its slots (`computes_cached_experts`), with the cores' result, not have differed from
   the cores on this model before (`device_answer`), and have measured dense and expert rates; nothing is pinned among `moe-stream`, `gpu-layers`, `tensor-overrides`,
   `device-cache-mb`, `device-split`, `cache-mb`; no other cross-load decision is pending.
+- Where the only device left out refuses just the view, the plan says so on `device-cache-mb` and the
+  stream stays on the cores.
 - Devices named to write the answer are the only candidates, and the one taken is not weighed: the
   device side wins unless its loads failed here. A prompt device pinned elsewhere leaves none.
 - Each device left out is recorded with why (`Plan::kept_out`), which `plan.devices.unused` reads.
@@ -1172,7 +1225,12 @@ flowchart TD
   side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
   `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
-  length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling); otherwise the decode decides.
+  length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling) and alike to a request's
+  (`prompt_rate_answers`); otherwise the decode decides.
+- The cache is the stream's cache plus the device's private share, held to what the device's backend
+  says it can take (`device_bound`: `memory_free` less the fitter's margin; 0 states nothing) less what
+  every layer holds there beside it: the weights the experts leave, the context and the compute buffer
+  (`held_with_every_layer`). Held below a token cycle by that bound → the stream, with a line that says so.
 - The device wins past the stream by `min_backend_win` once a side is measured, and on two prices alone
   the faster price wins → every layer on it, the experts
   overridden to the host, the stream's cache becomes `device_cache_mb`, `device_cache_fill_lanes` =
@@ -1182,6 +1240,32 @@ flowchart TD
   whose buffers fit in the cache plus the small batches' buffers (unless `ubatch` is pinned), `trial.device_tier = 1`,
   `trial.answer_device` unless confirmed, `fallback` = the streaming plan.
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
+
+#### `plan.shared-cache.copied` — No fill lanes: the cache's misses priced as the copy they are
+- parent: `plan.shared-cache`
+- when: the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)
+- code: `core/src/plan/cost_model.cpp` · `miss_read`
+- condition: `if (fill_lanes == 0) {`
+- No fill from the file (`device_cache_fill_lanes` 0, typed by hand): the cache copies each miss out of
+  the model's mapping, whose expert pages were handed back → a miss is priced at what a decode here
+  measured (`decode_fault_s` over `mapped_copy_fault_bytes`, `plan.read-rate`), else at the storage
+  probe's timing of that copy (`mapped_copy_mibs`), else at the storage's one-lane rate at the expert
+  slice, and the plan's words say which. No read-ahead.
+- Otherwise the misses are priced on the fill's lanes (the storage's best count, or the count a
+  configuration sets): in place, or staged (`plan.shared-cache.staged`).
+
+#### `plan.shared-cache.staged` — A device the host cannot write in place: its misses staged and uploaded
+- parent: `plan.shared-cache`
+- when: the cache side is priced on fill lanes
+- code: `core/src/plan/cost_model.cpp` · `miss_read`
+- condition: `if (dev.miss_fill == MissFill::Staged) {`
+- The device's backend exports no in-place write of its buffers (`miss_fill`, asked of its registry in
+  `probe_devices`): llama.cpp reads each miss into host staging on the fill's lanes and uploads it →
+  priced at the lanes' rate and the device's upload rate from its own host memory
+  (`upload_rate_gibs`, measured for such a device even on a shared pool), one after the other; with
+  the upload unmeasured, at the read alone, said so. No read-ahead (only a cache filled in place reads
+  ahead).
+- InPlace or Unknown → the lanes' rate into the slots, with read-ahead.
 
 #### `plan.record-unstreamed` — A run that does not stream records its routing where no record exists
 - parent: —
@@ -1273,7 +1357,8 @@ flowchart TD
 - Each side is a request's time (`request_costs`): its decode, and where both sides served prompts
   here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`) the prompt tokens this machine's
   requests bring per decoded token (`request_mix`) at its prompt rate, where the two prompt rates were
-  measured on prompts alike in length (`prompt_lengths_alike`); otherwise the decode alone.
+  measured on prompts alike in length (`prompt_lengths_alike`) and to a request's (`prompt_rate_answers`);
+  otherwise the decode alone.
 - Device cache lost to failures (2 or more), the fitter's placement not → off.
 - The fitter's own placement serves a request 10% faster → off. With no measured tps for it,
   `trial.device_tier = 0` times it on this load.
@@ -1420,7 +1505,9 @@ flowchart TD
   - it fails the identity checks;
   - it needs repacking;
   - it lacks the expert op;
-  - the model plus its compute does not fit with air.
+  - the model plus its compute does not fit with air;
+  - the model whole, its context and compute buffer are past what its backend says it can take
+    (`memory_free`, less the fitter's margin: `device_bound`; a backend that states 0 is not asked).
 - The fastest candidate left is the one weighed.
 - Pinned `devices` or `device-list` → kept, except devices named to write the answer: they are the
   only candidates.
@@ -1461,6 +1548,17 @@ flowchart TD
 - Measured on the same placement → the compute price and the hit credit are scaled to the measured
   ones (`compute_scale`, `hit_scale`).
 - Another placement → unchanged.
+
+#### `plan.read-rate` — Price flash at the rate a decode here read it
+- parent: —
+- code: `core/src/plan/planner.cpp` · `calibrate_storage`
+- condition: `if (best == 0 || probe <= 0.0 || lanes != mk.decode_io_lanes) {`
+- Only where an earlier load read on lanes (`MeasuredKnobs::decode_read_mibs`).
+- Another lane count than this plan's, or no probed rate → the probe's rate stands.
+- Same lanes → `StorageFacts::rate_scale` = the decode's rate over the probe's, never above 1 (a decode
+  faster than the probe was served from the file cache). Every flash price reads it.
+- The decode's fault cost (`decode_fault_s`) is carried to `StorageFacts`, where `miss_read` prices a
+  copied miss at it.
 
 #### `plan.prefill` — A prefill device (prompts on a device, answers on the cores)
 - parent: —
@@ -1688,16 +1786,29 @@ flowchart TD
 - condition: `if (lost(mk.no_spec_unviable)) {`
 - Every draft failed to open twice → off.
 - A draft not timed → this load arms it (`spec = mtp` or `drafter`, `trial.spec_side` 1 or 2) and
-  times it: one draft a load, the head first.
+  times it: one draft a load, the head first. Its load also times the decode without a draft, in windows
+  that skip the draft (`open.trials.draft-off`): no load is spent on the decode without one.
 - Every draft timed and the decode without one too → each side is a request's time (`request_costs`):
   its decode, and where every draft and the decode without one served prompts here
   (`spec_prompt_tps`, `drafter_prompt_tps`, `no_spec_prompt_tps`) the prompt tokens this machine's
   requests bring per decoded token (`request_mix`). The fastest draft only where it serves a request
   faster than none by `PlannerPolicy::min_draft_win` (10%); otherwise off. The prompts count only
-  where every side's prompt rate was measured on prompts alike in length (`prompt_lengths_alike`);
-  otherwise the decode alone decides, and no load is opened to time a prompt.
-- Every draft timed, not the decode without one → `trial.spec_side = 0`, unless loads without a draft
+  where every side's prompt rate was measured on prompts alike in length (`prompt_lengths_alike`) and
+  to a request's (`prompt_rate_answers`); otherwise the decode alone decides, and no load is opened to
+  time a prompt.
+- Every draft timed, not the decode without one → `plan.spec.off-windows`, unless loads without a draft
   failed twice (→ the fastest draft).
+
+#### `plan.spec.off-windows` — The decode without a draft is timed in a drafting load's windows
+- parent: `plan.spec.sides`
+- when: every draft timed, not the decode without one
+- code: `core/src/plan/rule_spec.cpp` · `pick_and_arm`
+- condition: `with_draft(*best, Source::Derived, "This load drafts, and times it against no draft.",`
+- The fastest draft is served and timed again (`trial.spec_side` 1 or 2), and its load's windows time
+  the decode without it (`open.trials.draft-off`). A record kept before loads timed it in windows, or a
+  load whose answers ended before its windows did, lands here. No load is armed without a draft
+  (`trial.spec_side = 0`): it would serve every answer on the side the drafts' own numbers expect to
+  lose, as on a rented 32 GB card where the head decoded 341 and 279 tok/s and that load 204.
 
 ## open — loading a model
 
@@ -1791,6 +1902,7 @@ flowchart TD
     open_prefill_record["<b>open.prefill-record</b><br/>What came of the prefill device, for this model's record"]
     open_cache_fit["<b>open.cache-fit</b><br/>The cache is fitted to what is free once open"]
     open_trials["<b>open.trials</b><br/>Which knobs this load times"]
+    open_trials_draft_off["<b>open.trials.draft-off</b><br/>A load that times a draft times the decode without it, in windows"]
     open_stopped["<b>open.stopped</b><br/>One stop predicate for every placement and opening stage"]
     open_attempt_before["<b>open.attempt.before</b><br/>Native fallbacks inherit the outer open's flag"]
     open_attempt_after["<b>open.attempt.after</b><br/>Discard a placement that succeeds after cancellation"]
@@ -1845,6 +1957,7 @@ flowchart TD
     open_prefill_open -->|"opening"| open_prefill_layer_weights
     open_prefill_open -->|"opening"| open_prefill_slots
     open_prefill_open -->|"opened"| open_prefill_confirm
+    open_trials -->|"a load times a draft"| open_trials_draft_off
     open_stopped --> open_attempt_before
     open_stopped --> open_attempt_after
     open_entry --> open_entry_stopped
@@ -2451,11 +2564,26 @@ flowchart TD
 - The stages run in order, each when armed:
   1. threads (the incumbent and the candidates);
   2. overlap (both sides, when the hook exists);
-  3. rate, timing one side (`device_tier`, `width_side`, `shared_device_side` or `spec_side`); on a load that drafts, only `spec_side` (`record_side_rate`).
+  3. the decode without a draft, on a load that times one (`open.trials.draft-off`);
+  4. rate, timing one side (`device_tier`, `width_side`, `shared_device_side` or `spec_side`); on a load that drafts, only `spec_side` (`record_side_rate`).
 - A cost probe always measures the plain decode cost (`req.trial`).
 - The side a load times is kept at what it decoded over its turns, less the rate probe's settling
   window, on every side alike: a side is compared once its cache is warm, not on the first touches of a
   cache that started empty.
+
+#### `open.trials.draft-off` — A load that times a draft times the decode without it, in windows
+- parent: `open.trials`
+- when: a load times a draft
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::arm_trials`
+- condition: `trials.draft_off = trials.rate && t.spec_side > 0 && cfg.spec.uses_driver();`
+- The side timed is the head or a draft model (`trial.spec_side` 1 or 2) → a stage between overlap and
+  the rate: windows of the answer alternate drafting (the incumbent) and skipping the draft
+  (`Impl::draft_paused`), as the thread count's do. A skipped step decodes one token and the draft
+  context still catches up, so nothing reopens; it is timed as the target's pass alone.
+- The verdict is a speed ratio, without against with (`finish_draft_off_stage`); the load goes on
+  drafting whatever it says. The steps it skipped are left out of the drafting side's rate.
+- Its prompts are timed without the draft's walk of them (`RunSummary::prefill_draft_seconds`), waited
+  for only on this load.
 
 ### Opening cancellation
 
@@ -2620,6 +2748,7 @@ flowchart TD
     req_stop_text["<b>req.stop-text</b><br/>A stop string in the answer"]
     req_brake["<b>req.brake</b><br/>A token stalled on a lost cache: brake the cache budget"]
     req_trial["<b>req.trial</b><br/>Feed the trial, or the cost probe"]
+    req_trial_draft_off["<b>req.trial.draft-off</b><br/>The decode without a draft, recorded from the drafting load's windows"]
     req_trial_window["<b>req.trial.window</b><br/>A trial window closes: settle, cut, decide"]
     req_trial_overlap_flip["<b>req.trial.overlap-flip</b><br/>Overlap can be switched only where the hook exists"]
     req_end_check["<b>req.end-check</b><br/>Stop the loop"]
@@ -2645,6 +2774,7 @@ flowchart TD
     req_verify -->|"failed"| req_decode_fail
     req_verify -->|"decoded"| req_accept
     req_accept -->|"emitting"| req_stop_text
+    req_trial -->|"draft-off windows timed"| req_trial_draft_off
     req_trial -->|"trial running"| req_trial_window
     req_trial -->|"overlap stage"| req_trial_overlap_flip
     req_new_chat -.-> req_render
@@ -2931,6 +3061,16 @@ flowchart TD
 - condition: `if (im.trials.stage != im.stage_done)`
 - A trial running → `req.trial.window`. Otherwise → the cost probe records the plain decode cost
   for the next plan (`plan.decode-cost`).
+
+#### `req.trial.draft-off` — The decode without a draft, recorded from the drafting load's windows
+- parent: `req.trial`
+- when: draft-off windows timed
+- code: `core/src/engine/session_trials.cpp` · `Session::Impl::note_request_mix`
+- condition: `if (trials.draft_off_ratio > 0.0) {`
+- Recorded where the drafting side's rate is (`record_side_rate`): `no_spec_tps` = that rate times the
+  windows' ratio, so both are a whole load's rate alike; `no_spec_prompt_tps` from the prompts less the
+  draft's walk. The plan after weighs the sides with no load of its own without a draft
+  (`plan.spec.sides`).
 
 #### `req.trial.window` — A trial window closes: settle, cut, decide
 - parent: `req.trial`

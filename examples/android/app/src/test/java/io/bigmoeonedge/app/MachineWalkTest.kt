@@ -38,7 +38,7 @@ class MachineWalkTest {
 
     @Test
     fun walksTheMachineGroupsInOrder() {
-        val g = machineGroups(listOf(dec("devices"), dec("think")), table, setOf("lanes"))
+        val g = machineGroups(listOf(dec("devices"), dec("think")), null, table, setOf("lanes"))
         assertEquals(listOf("devices", "cache"), g.map { it.group })
         assertEquals("compute", g[0].part)
         // Table order, and who set a row does not move it.
@@ -50,6 +50,13 @@ class MachineWalkTest {
         assertEquals(1, groupOfKey(g, "cache"))
         assertEquals(0, groupOfKey(g, "devices"))
         assertEquals(-1, groupOfKey(g, "think"))
+    }
+
+    @Test
+    fun showsEveryRowThePlanSettled() {
+        val g = machineGroups(emptyList(), listOf("lanes"), table, emptySet())
+        assertEquals(listOf("threads", "lanes"), g[0].rows.map { it.key })
+        assertEquals(listOf("devices", "deep"), g[0].more.map { it.key })
     }
 
     @Test

@@ -2,6 +2,7 @@
 // the wrong side of, deliberately: platform conditionals belong here and nowhere above.
 
 #include "bmoe/probe.h"
+#include "bmoe/log.h"
 
 #include "../io/platform_io.h"
 #include "../engine/llama_log.h"
@@ -233,6 +234,11 @@ void probe_threads_per_core(HardwareProfile & h) {
 // is opened on every backend (OpenCL's max size read a context that only opening creates, and
 // killed the server on Adreno phones). Every question that needs the device is in
 // probe_device_memory, asked the same way of every backend.
+// The function a backend's registry exports where the host writes that backend's buffers in place: the name
+// llama.cpp's MoE cache asks for (src/llama-moe-cache.cpp) before it fills a miss in place, so the probe asks
+// the same question by the same name.
+constexpr const char * k_host_base_proc = "ggml_backend_buffer_get_host_base";
+
 void probe_devices(HardwareProfile & h) {
     // Nothing is registered before llama_backend_init(); an empty list here simply means the caller
     // probed early, and every rule that reads devices treats it as "no device-local memory".
@@ -304,6 +310,12 @@ void probe_devices(HardwareProfile & h) {
             // ledger charges like a yes - the reading that cannot overcommit, and the one observed
             // where it was measured (a device prefill took the system's wired count to 14.4 GB of 16).
             if (d.is_cpu) d.buffers_locked = Tri::No;
+            // Whether a device cache's misses can be read into its slots in place: the function llama.cpp's
+            // cache asks the device's registry for. Its absence is a fact (the cache then stages each miss in
+            // host memory and uploads it); its presence promises no more than the export.
+            if (!d.is_cpu)
+                d.miss_fill =
+                    ggml_backend_reg_get_proc_address(reg, k_host_base_proc) ? MissFill::InPlace : MissFill::Staged;
             h.devices.push_back(std::move(d));
         }
     }
@@ -349,8 +361,71 @@ std::vector<std::string> files_in(const std::string & dir) {
         std::error_code fec;
         if (it->is_regular_file(fec)) out.push_back(it->path().filename().u8string());
     }
-    std::sort(out.begin(), out.end());
     return out;
+}
+
+} // namespace
+
+BackendVariant choose_backend_module(const std::vector<BackendVariant> & variants, const std::string & base) {
+    BackendVariant winner{base, 0};
+    for (const BackendVariant & variant : variants) {
+        // dt:plan.facts.backend-variant
+        if (variant.score > winner.score) winner = variant;
+    }
+    return winner;
+}
+
+namespace {
+
+// One module load, with the lines a start's log needs: what is being loaded, printed before the
+// load — a driver can stop a module's init for as long as the process lives (#862), and this is
+// the line such a start leaves as its last — then what came of it and how long it took.
+void load_module_logged(const std::string & path) {
+    const size_t slash = path.find_last_of("/\\");
+    const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+    log_printf(LogLevel::Info, "loading backend module %s ...", file.c_str());
+    const auto t0 = std::chrono::steady_clock::now();
+    const ggml_backend_reg_t reg = ggml_backend_load(path.c_str());
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+    if (reg)
+        log_printf(LogLevel::Info, "backend module %s registered %s in %lld ms", file.c_str(),
+                   ggml_backend_reg_name(reg), (long long) ms.count());
+    else
+        log_printf(LogLevel::Warn, "backend module %s did not register in %lld ms", file.c_str(),
+                   (long long) ms.count());
+}
+
+void load_backend_modules_of(const std::filesystem::path & dir,
+                             const std::vector<std::string> & files,
+                             const std::string & backend) {
+    const std::string base_name = kModulePrefix + backend + kModuleExtension;
+    std::string base;
+    std::vector<BackendVariant> variants;
+    for (const std::string & file : files) {
+        if (file == base_name) {
+            // As in ggml, the base needs no score probe. Open it only if it is selected.
+            base = file;
+            continue;
+        }
+        log_printf(LogLevel::Info, "reading backend module %s exports ...", file.c_str());
+        const pio::ModuleFacts facts = pio::probe_module((dir / std::filesystem::u8path(file)).u8string());
+        if (!facts.loaded) {
+            const char * reason = facts.load_error.empty() ? "the system loader refused it" : facts.load_error.c_str();
+            log_printf(LogLevel::Warn, "skipping backend module %s: %s", file.c_str(), reason);
+            continue;
+        }
+        if (!facts.backend_init) {
+            log_printf(LogLevel::Warn, "skipping backend module %s: missing ggml_backend_init", file.c_str());
+            continue;
+        }
+        variants.push_back({file, facts.score});
+    }
+    const BackendVariant winner = choose_backend_module(variants, base);
+    if (winner.file.empty()) return;
+    if (winner.score > 0)
+        log_printf(LogLevel::Info, "backend module choice for %s: %s (score %d) of %zu variants", backend.c_str(),
+                   winner.file.c_str(), winner.score, variants.size());
+    load_module_logged((dir / std::filesystem::u8path(winner.file)).u8string());
 }
 
 } // namespace
@@ -368,7 +443,9 @@ std::vector<std::string> extra_backend_modules(const std::string & exe_dir,
         if (dir.empty()) continue;
         // Per backend, the module named after it alone when there is one, else the first variant.
         std::map<std::string, std::string> pick;
-        for (const std::string & f : files_in(dir)) {
+        std::vector<std::string> files = files_in(dir);
+        std::sort(files.begin(), files.end());
+        for (const std::string & f : files) {
             const std::string b = module_backend(f);
             if (b.empty() || beside_exe.count(f) || taken.count(b)) continue;
             const bool plain = f == kModulePrefix + b + kModuleExtension;
@@ -382,7 +459,7 @@ std::vector<std::string> extra_backend_modules(const std::string & exe_dir,
     return out;
 }
 
-void register_backends(const std::vector<std::string> & extra_dirs) {
+void register_backends(const std::vector<std::string> & extra_dirs, const std::string & explicit_module) {
     // Once: llama_backend_init() loads nothing when the registry is already filled, and a second
     // pass here would count the modules the first one loaded as linked in.
     if (g_backends_looked) return;
@@ -390,20 +467,39 @@ void register_backends(const std::vector<std::string> & extra_dirs) {
     // goes in here: loading the backends already logs, and so does every model load after it.
     detail::install_llama_log();
     // What the registry holds before anything is loaded is what came linked in (the CPU backend
-    // in a build that links it, nothing in one that loads it). Then the modules: ggml looks for
-    // libraries named after each backend, and left to itself it looks in the working directory
-    // too, which is wherever the process happened to be started from. Only the directory the
-    // executable is in is a place a release put files; a module it did not ship is not loaded.
+    // in a build that links it, nothing in one that loads it). Then the modules, one load at a
+    // time with its line before it — a driver can stop a module's init for as long as the process
+    // lives (#862), and the load it stopped is the one the log names. Left to itself ggml looks
+    // for libraries named after each backend in the working directory too, which is wherever the
+    // process happened to be started from; only the directory the executable is in is a place a
+    // release put files, and a module it did not ship is not loaded. Within that folder the
+    // choice is ggml's own: the best of a backend's variants by the score they export, the CPU's
+    // modules last.
     g_backends_linked = (uint32_t) ggml_backend_reg_count();
     const std::string self = pio::self_path();
     if (!self.empty()) {
         const size_t slash = self.find_last_of("/\\");
         const std::string dir = slash == std::string::npos ? std::string(".") : self.substr(0, slash);
-        ggml_backend_load_all_from_path(dir.c_str());
+        // Follow the pinned ggml pass (ggml-backend-reg.cpp). Device order is part of the
+        // planner's hardware fingerprint. Other module names need an explicit path or a pack.
+        static constexpr const char * pass_order[] = {"blas",   "zendnn",  "zdnn", "cann",     "cuda",   "hip",
+                                                      "hrx",    "metal",   "rpc",  "sycl",     "vulkan", "virtgpu",
+                                                      "opencl", "hexagon", "musa", "openvino", "cpu"};
+        std::map<std::string, std::vector<std::string>> by_backend;
+        for (const std::string & file : files_in(dir)) {
+            const std::string backend = module_backend(file);
+            if (!backend.empty()) by_backend[backend].push_back(file);
+        }
+        const std::filesystem::path module_dir = std::filesystem::u8path(dir);
+        for (const char * backend : pass_order) {
+            const auto modules = by_backend.find(backend);
+            if (modules != by_backend.end()) load_backend_modules_of(module_dir, modules->second, backend);
+        }
+        if (!explicit_module.empty()) load_module_logged(explicit_module);
         // Then the folders the front-end installed backends into, one module per backend the
         // executable's folder did not already supply, so no device is registered twice.
         for (const std::string & m : extra_backend_modules(dir, extra_dirs))
-            ggml_backend_load(m.c_str());
+            load_module_logged(m);
     } else {
         ggml_backend_load_all();
     }
@@ -564,7 +660,9 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
     // One op per expert layout the file carries: a mixed quant is executed in every one of its
     // formats, so a device that lacks a kernel for any of them cannot run the experts as a whole.
     // Asked for each rather than for the commonest, which is what this used to do.
-    std::vector<ggml_tensor *> ops;
+    // Each is asked twice: over the weight as the file holds it, and over a view of a larger one, as a
+    // device expert cache binds its slots (ComputeDevice::runs_expert_view).
+    std::vector<ggml_tensor *> ops, view_ops;
     const std::vector<int> types =
         model.expert_type_ids.empty() ? std::vector<int>{model.expert_type_id} : model.expert_type_ids;
     for (int id : types) {
@@ -583,17 +681,27 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
         ggml_tensor * w = ggml_new_tensor_3d(ctx, type, n_embd, n_ff, (int64_t) model.n_expert);
         ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, 1, 1);
         ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, 1);
-        if (w && x && ids) ops.push_back(weight_mul_mat_id(ctx, w, x, ids));
+        // One slot more than the layer reads, as the cache allocates its own.
+        ggml_tensor * bank = ggml_new_tensor_3d(ctx, type, n_embd, n_ff, (int64_t) model.n_expert + 1);
+        if (!w || !x || !ids || !bank) continue;
+        ggml_tensor * slots =
+            ggml_view_3d(ctx, bank, n_embd, n_ff, (int64_t) model.n_expert, bank->nb[1], bank->nb[2], 0);
+        ops.push_back(weight_mul_mat_id(ctx, w, x, ids));
+        view_ops.push_back(weight_mul_mat_id(ctx, slots, x, ids));
     }
     if (!ops.empty() && ops.size() == types.size()) {
         for (ComputeDevice & d : hw.devices) {
             if (!d.is_cpu && !d.probe_here()) continue; // asked in another process, or unusable
             ggml_backend_dev_t dev = ggml_backend_dev_by_name(d.name.c_str());
             if (!dev) continue;
-            bool all = true;
-            for (ggml_tensor * op : ops)
-                all = all && ggml_backend_dev_supports_op(dev, op);
-            d.runs_expert_op = all ? Tri::Yes : Tri::No;
+            const auto runs_all = [dev](const std::vector<ggml_tensor *> & asked) {
+                return std::all_of(asked.begin(), asked.end(),
+                                   [dev](ggml_tensor * op) { return ggml_backend_dev_supports_op(dev, op); })
+                           ? Tri::Yes
+                           : Tri::No;
+            };
+            d.runs_expert_op = runs_all(ops);
+            d.runs_expert_view = runs_all(view_ops);
 
             // A device that executes this layout only out of a buffer type of its own needs the
             // weight converted at load. For a streamed expert that is fatal rather than merely

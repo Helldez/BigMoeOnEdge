@@ -37,6 +37,11 @@ names only the roles in `tokens.css`, which read the bench's tokens: Mist by day
   (8 tokens a second, the server's `k_reading_tok_s`) marked. Each model's weights and experts come
   from its GGUF header (expert tensors, expert count and experts per token); Ornith-1.5 uses
   Qwen3.6's shape scaled to its file (both 35B-A3B), as no header of it was at hand.
+- **The video** (`src/explainer.mp4`, poster `explainer.jpg`): what auto measures, the Wizard and
+  Qwen4's speeds, narrated, with its captions in the picture. It loads only when played. Each speed
+  is the best `--auto` run measured, rounded down: the cards from
+  `docs/bench-data/2026-12-06-rented-qwen4`, the 16 GB Mac on a first load with 0.55.1. A file
+  replaced here stays in the git history, so keep it small (1600 px wide, under 10 MB).
 - **The examples' files**: each machine's number is for the file measured there, named beside it
   (quantization and size, from the README's Performance table and docs/benchmarks.md). The note
   above the controls says they are examples: the engine runs any MoE GGUF in any quantization.

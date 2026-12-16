@@ -12,7 +12,9 @@
   import Waiting from '../components/chat/Waiting.svelte';
   import { modelTitle } from '../lib/modelName';
   import { contextAdvice } from '../lib/context';
+  import { justEnded } from '../lib/ended.svelte';
   import { blocks, latestFile } from '../lib/items';
+  import { LOGO } from '../lib/logo';
   import { agent } from '../stores/agent.svelte';
   import { preview } from '../stores/preview.svelte';
   import { t, tp } from '../lib/text';
@@ -29,14 +31,13 @@
     return '';
   });
   let file = $derived(latestFile(agent.items));
-  // The round runs and nothing of its answer shows yet: the place the answer will take says so.
-  let waiting = $derived.by(() => {
-    if (agent.sending) return true;
-    if (!agent.running || agent.current?.state === 'waiting') return false;
+  // Moe stays at the conversation's end for the whole round, and is glad a moment once it is answered
+  // (a stop or a failure ends on a notice, not on an answer).
+  let inRound = $derived(agent.sending || agent.running);
+  const ended = justEnded(() => inRound, () => agent.currentId, LOGO.motion.gladMs);
+  let answered = $derived.by(() => {
     const last = agent.items[agent.items.length - 1];
-    if (!last) return true;
-    if (last.kind === 'assistant') return !last.text && !last.reasoning;
-    return last.kind === 'user' || (last.kind === 'tool' && last.state !== 'composing');
+    return ended.since && last?.kind === 'assistant' && !!last.text && !agent.actionError;
   });
   let ctx = $derived(contextAdvice(server.info?.model, server.params));
   let ws = $derived(agent.workspaces.find((w) => w.id === agent.workspace) ?? null);
@@ -81,8 +82,7 @@
 
 <SystemPrompt bind:open={showSystem} />
 
-<!-- The conversation lies on the bench too: the mat's fine lines only, quiet behind the words. -->
-<div class="conversation mat quiet">
+<div class="conversation">
   <header class="head">
     <h1 title={title}>{title}</h1>
     {#if ws}<span class="badge" title={ws.path}><Icon name="folder" size={13} />{ws.name}</span>{/if}
@@ -94,101 +94,105 @@
     {/if}
   </header>
 
-  <div class="log" bind:this={log} onscroll={onScroll}>
-    <div class="column">
-      {#if agent.imported > 0}
-        <p class="banner ok" role="status">
-          {tp('conversation.imported', agent.imported)}
-          <button type="button" class="ghost small" onclick={() => (agent.imported = 0)}>{t('action.dismiss')}</button>
-        </p>
-      {/if}
-      {#if agent.currentError}
-        <div class="banner error" role="alert">
-          <span>{t('conversation.openFailed')} {agent.currentError}</span>
-          <button type="button" onclick={() => agent.open(agent.currentId)}>{t('action.retry')}</button>
-        </div>
-      {:else if agent.loadingCurrent && agent.items.length === 0}
-        <div class="skel" aria-hidden="true">
-          <span class="skeleton user-skel"></span>
-          <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span>
-        </div>
-      {:else if agent.items.length === 0 && decisions.list.length === 0}
-        <div class="welcome" class:machine={!!machinePlan}>
-          {#if machinePlan}
-            <MachineStrip plan={machinePlan} />
-            <h2>{t('conversation.welcome.here')}</h2>
-            <p class="muted">{t('conversation.welcome.loaded', { name: modelTitle(server.info?.model?.name ?? '') })}</p>
-          {:else}
-            <ChipBuddy />
-            <h2>{t('conversation.welcome')}</h2>
-            <p class="muted">{ws ? t('conversation.welcome.folder', { name: ws.name }) : t('conversation.welcome.plain')}</p>
-          {/if}
-          {#if canTry}
-            <!-- The first success is one click away: a question that shows what the model does,
-                 sent as it is, editable afterwards like any message. -->
-            <div class="tries" role="group" aria-label={t('conversation.try')}>
-              {#each TRIES as key (key)}
-                <button type="button" class="try" title={t(key)} onclick={() => agent.send(t(key))}><span>{t(key)}</span></button>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      {#each view as b (b.kind === 'run' ? `run:${b.id}` : b.item.id)}
-        {#if b.kind === 'run'}
-          <RunGroup items={b.items} conversation={agent.currentId} />
-        {:else if b.item.kind === 'user' || b.item.kind === 'assistant' || b.item.kind === 'notice'}
-          <MessageItem item={b.item} last={b.item.id === lastAssistant} />
+  <!-- The conversation lies on the cutting mat, as the machine's parts do in the Wizard. The mat
+       stays where it is while the messages scroll over it. -->
+  <div class="bench mat">
+    <div class="log" bind:this={log} onscroll={onScroll}>
+      <div class="column">
+        {#if agent.imported > 0}
+          <p class="banner ok" role="status">
+            {tp('conversation.imported', agent.imported)}
+            <button type="button" class="ghost small" onclick={() => (agent.imported = 0)}>{t('action.dismiss')}</button>
+          </p>
         {/if}
-      {/each}
+        {#if agent.currentError}
+          <div class="banner error" role="alert">
+            <span>{t('conversation.openFailed')} {agent.currentError}</span>
+            <button type="button" onclick={() => agent.open(agent.currentId)}>{t('action.retry')}</button>
+          </div>
+        {:else if agent.loadingCurrent && agent.items.length === 0}
+          <div class="skel" aria-hidden="true">
+            <span class="skeleton user-skel"></span>
+            <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span>
+          </div>
+        {:else if agent.items.length === 0 && decisions.list.length === 0}
+          <div class="welcome" class:machine={!!machinePlan}>
+            {#if machinePlan}
+              <MachineStrip plan={machinePlan} />
+              <h2 class="on-mat">{t('conversation.welcome.here')}</h2>
+              <p class="muted on-mat">{t('conversation.welcome.loaded', { name: modelTitle(server.info?.model?.name ?? '') })}</p>
+            {:else}
+              <ChipBuddy />
+              <h2 class="on-mat">{t('conversation.welcome')}</h2>
+              <p class="muted on-mat">{ws ? t('conversation.welcome.folder', { name: ws.name }) : t('conversation.welcome.plain')}</p>
+            {/if}
+            {#if canTry}
+              <!-- The first success is one click away: a question that shows what the model does,
+                   sent as it is, editable afterwards like any message. -->
+              <div class="tries on-mat" role="group" aria-label={t('conversation.try')}>
+                {#each TRIES as key (key)}
+                  <button type="button" class="try" title={t(key)} onclick={() => agent.send(t(key))}><span>{t(key)}</span></button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
 
-      {#if waiting}<Waiting />{/if}
-
-      {#each decisions.list as d (d.id)}
-        <section class="decision card" aria-label={t('choose.result')}>
-          <p class="q"><strong>{d.question}</strong></p>
-          {#if d.pending}
-            <p class="muted">{t('choose.pending')}</p>
-          {:else if d.error}
-            <p class="err">{d.error}</p>
-          {:else if d.choices}
-            <ul>
-              {#each d.choices as c, i (c.label)}
-                <li class:picked={i === d.best}>
-                  <span class="label">{c.label}</span>
-                  <span class="text">{c.text}</span>
-                  <meter min="0" max="1" value={c.prob}></meter>
-                  <span class="figure prob">{Math.round(100 * c.prob)}%</span>
-                </li>
-              {/each}
-            </ul>
-            {#if d.metrics}<p class="muted small figure">{d.metrics}</p>{/if}
+        {#each view as b (b.kind === 'run' ? `run:${b.id}` : b.item.id)}
+          {#if b.kind === 'run'}
+            <RunGroup items={b.items} conversation={agent.currentId} />
+          {:else if b.item.kind === 'user' || b.item.kind === 'assistant' || b.item.kind === 'notice'}
+            <MessageItem item={b.item} last={b.item.id === lastAssistant} />
           {/if}
-          <button type="button" class="ghost small" onclick={() => decisions.dismiss(d.id)}>{t('action.dismiss')}</button>
-        </section>
-      {/each}
+        {/each}
+
+        {#if inRound || answered}<Waiting done={!inRound} gone={!inRound && !ended.now} />{/if}
+
+        {#each decisions.list as d (d.id)}
+          <section class="decision card" aria-label={t('choose.result')}>
+            <p class="q"><strong>{d.question}</strong></p>
+            {#if d.pending}
+              <p class="muted">{t('choose.pending')}</p>
+            {:else if d.error}
+              <p class="err">{d.error}</p>
+            {:else if d.choices}
+              <ul>
+                {#each d.choices as c, i (c.label)}
+                  <li class:picked={i === d.best}>
+                    <span class="label">{c.label}</span>
+                    <span class="text">{c.text}</span>
+                    <meter min="0" max="1" value={c.prob}></meter>
+                    <span class="figure prob">{Math.round(100 * c.prob)}%</span>
+                  </li>
+                {/each}
+              </ul>
+              {#if d.metrics}<p class="muted small figure">{d.metrics}</p>{/if}
+            {/if}
+            <button type="button" class="ghost small" onclick={() => decisions.dismiss(d.id)}>{t('action.dismiss')}</button>
+          </section>
+        {/each}
+      </div>
     </div>
-  </div>
 
-  <div class="foot">
-    <div class="column">
-      {#if !pinned && agent.items.length > 0}
-        <button type="button" class="jump small" onclick={jumpToLatest}>↓ {t('conversation.jump')}</button>
-      {/if}
-      {#if agent.actionError}
-        <div class="banner error" role="alert">
-          <span class="grow">{actionText}</span>
-          {#if agent.actionCode === CODE_NO_MODEL}
-            <a class="button small" href={href('models')}>{t('nav.models')}</a>
-          {:else if agent.actionCode === CODE_CONTEXT_FULL}
-            <a class="button small" href={href('chat')} onclick={() => agent.newConversation()}>{t('conversation.new')}</a>
-            {#if ctx}<a class="button small" href={ctx.href}>{t('context.raise', { label: ctx.label })}</a>{/if}
-          {/if}
-          <button type="button" class="ghost small" onclick={() => agent.clearError()}>{t('action.dismiss')}</button>
-        </div>
-      {/if}
-      <Composer />
+    <div class="foot">
+      <div class="column">
+        {#if !pinned && agent.items.length > 0}
+          <button type="button" class="jump small" onclick={jumpToLatest}>↓ {t('conversation.jump')}</button>
+        {/if}
+        {#if agent.actionError}
+          <div class="banner error" role="alert">
+            <span class="grow">{actionText}</span>
+            {#if agent.actionCode === CODE_NO_MODEL}
+              <a class="button small" href={href('models')}>{t('nav.models')}</a>
+            {:else if agent.actionCode === CODE_CONTEXT_FULL}
+              <a class="button small" href={href('chat')} onclick={() => agent.newConversation()}>{t('conversation.new')}</a>
+              {#if ctx}<a class="button small" href={ctx.href}>{t('context.raise', { label: ctx.label })}</a>{/if}
+            {/if}
+            <button type="button" class="ghost small" onclick={() => agent.clearError()}>{t('action.dismiss')}</button>
+          </div>
+        {/if}
+        <Composer />
+      </div>
     </div>
   </div>
 </div>
@@ -226,6 +230,13 @@
     .head {
       min-height: 2.5rem;
     }
+  }
+  .bench {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    border-top: var(--edge) solid var(--line-strong);
   }
   .log {
     flex: 1;

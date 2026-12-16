@@ -129,7 +129,7 @@ int main(int argc, char ** argv) {
     // What the backends read from their environment, as every front-end sets it (frontend/backend_env.h),
     // then every backend beside the executable, once, before anything asks ggml about devices.
     frontend::prepare_compute_backends(frontend::default_data_dir());
-    register_backends();
+    register_backends({}, frontend::explicit_backend_module());
     // The child of an isolated device probe: one device, its facts on one line, nothing else. If
     // the driver ends this process, or it never returns, that is the parent's answer about the device.
     if (!o.probe_device.empty()) {
@@ -375,7 +375,7 @@ int main(int argc, char ** argv) {
             // uploaded: this engine's device tier, not a baseline. Where the device did not keep the model
             // the session served its fallback instead, which the log above says.
             std::printf("mode: experts on the device from a %d MiB cache%s%s, dense %s\n", cfg.moe.device_cache_mb,
-                        cfg.moe.device_cache_fill_lanes > 0 ? ", filled in place from the file" : "",
+                        cfg.moe.device_cache_fill_lanes > 0 ? ", filled from the file" : "",
                         cfg.moe.device_cache_read_ahead > 0 ? ", read ahead" : "", dense);
         } else if (s.n_expert > 1) {
             std::printf("mode: mmap. Expert streaming is OFF on a MoE model (%s, %d experts), so this run is a "
