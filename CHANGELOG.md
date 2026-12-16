@@ -6,6 +6,15 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+- **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
+  and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release
+  does; a person publishes the draft once it is complete, so nobody meets a release with half its files.
+  `scripts/gpu-cache-check.sh` says before tagging whether main has cached the GPU modules the release
+  needs (one not cached is built by the release, hours for CUDA on Windows), and the desktop build says
+  it at its top. Each file attached as soon as it was built (0.57.1's run) is withdrawn: it published a
+  release in pieces. Steps in `docs/releasing.md`.
+
 ## [0.57.1] - 2026-12-16
 
 ### Fixed
