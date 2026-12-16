@@ -827,6 +827,7 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_fit_host_only["<b>plan.fit.host-only</b><br/>A run on the cores is fitted on the cores"]
     plan_layout_narrow["<b>plan.layout.narrow</b><br/>Re-place at the narrower width the plan chose"]
@@ -918,7 +919,8 @@ flowchart TD
     plan_facts_head_file -.-> plan_facts_gate
     plan_facts_gate -.-> plan_facts_stop
     plan_facts_stop -.-> plan_facts_storage
-    plan_facts_storage -.-> plan_facts_backends
+    plan_facts_storage -.-> plan_facts_backend_variant
+    plan_facts_backend_variant -.-> plan_facts_backends
     plan_facts_backends -.-> plan_fit_host_only
     plan_fit_host_only -.-> plan_layout_narrow
     plan_layout_narrow -.-> plan_layout_whole
@@ -1041,6 +1043,16 @@ flowchart TD
   - the refault rate.
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
 - The server always probes.
+
+#### `plan.facts.backend-variant` — Pick a scored backend variant or the base module
+- parent: —
+- code: `core/src/plan/hardware_probe.cpp` · `choose_backend_module`
+- condition: `if (variant.score > winner.score) winner = variant;`
+- A bundled module family starts with its base file, if any. A higher positive score replaces it.
+  Equal scores keep the first variant returned by the directory, as in ggml.
+- If no supported variant or base exists, the family contributes no backend. A base file is
+  opened only for the actual load. A variant the loader refuses or whose init export is missing
+  does not take part in the choice.
 
 #### `plan.facts.backends` — Which backend of a card the fitter sees
 - parent: —

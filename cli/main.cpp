@@ -129,7 +129,7 @@ int main(int argc, char ** argv) {
     // What the backends read from their environment, as every front-end sets it (frontend/backend_env.h),
     // then every backend beside the executable, once, before anything asks ggml about devices.
     frontend::prepare_compute_backends(frontend::default_data_dir());
-    register_backends();
+    register_backends({}, frontend::explicit_backend_module());
     // The child of an isolated device probe: one device, its facts on one line, nothing else. If
     // the driver ends this process, or it never returns, that is the parent's answer about the device.
     if (!o.probe_device.empty()) {

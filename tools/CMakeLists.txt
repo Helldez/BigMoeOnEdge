@@ -19,7 +19,7 @@ add_executable(bmoe-iobench
 target_include_directories(bmoe-iobench PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io ${CMAKE_SOURCE_DIR}/core/include)
 target_compile_features(bmoe-iobench PRIVATE cxx_std_17)
 find_package(Threads REQUIRED)
-target_link_libraries(bmoe-iobench PRIVATE Threads::Threads)
+target_link_libraries(bmoe-iobench PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
 # Memory-side counterpart: bandwidth of the allocations the dense weights can live in. It links
 # nothing at all beyond the stdlib — the question is about the allocator and the memory it returns,

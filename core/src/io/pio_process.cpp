@@ -1,6 +1,10 @@
 // This process: its fault and CPU counters, its own path, and a second copy of it for work that can end one.
 #include "pio_internal.h"
 
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
 namespace bmoe::pio {
 
 namespace {
@@ -107,6 +111,28 @@ std::string self_path() {
 
 bool can_run_self() {
     return !self_path().empty();
+}
+
+ModuleFacts probe_module(const std::string & path) {
+    ModuleFacts facts;
+    const std::wstring file = widen(path, CP_UTF8);
+    // Log a loader error in the caller instead of letting a Windows dialog hold the start.
+    // The error mode belongs to this thread so other work in the process keeps its own mode.
+    DWORD previous_mode = 0;
+    const BOOL suppressed = SetThreadErrorMode(GetThreadErrorMode() | SEM_FAILCRITICALERRORS, &previous_mode);
+    const HMODULE handle = LoadLibraryW(file.c_str());
+    const DWORD error = handle ? ERROR_SUCCESS : GetLastError();
+    if (handle) {
+        facts.loaded = true;
+        facts.backend_init = GetProcAddress(handle, "ggml_backend_init") != nullptr;
+        using ScoreFunction = int (*)(void);
+        if (facts.backend_init)
+            if (const auto score = (ScoreFunction) GetProcAddress(handle, "ggml_backend_score")) facts.score = score();
+        FreeLibrary(handle);
+    }
+    if (suppressed) SetThreadErrorMode(previous_mode, nullptr);
+    if (!handle) facts.load_error = "Win32 error " + std::to_string(error);
+    return facts;
 }
 
 namespace {
@@ -257,6 +283,23 @@ bool can_run_self() {
 #else
     return !self_path().empty();
 #endif
+}
+
+ModuleFacts probe_module(const std::string & path) {
+    ModuleFacts facts;
+    // Resolve dependencies the same way as the pinned ggml variant probe.
+    void * handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        if (const char * error = dlerror()) facts.load_error = error;
+        return facts;
+    }
+    facts.loaded = true;
+    facts.backend_init = dlsym(handle, "ggml_backend_init") != nullptr;
+    using ScoreFunction = int (*)(void);
+    if (facts.backend_init)
+        if (const auto score = (ScoreFunction) dlsym(handle, "ggml_backend_score")) facts.score = score();
+    dlclose(handle);
+    return facts;
 }
 
 ChildResult run_self(const std::vector<std::string> & args, double timeout_seconds, std::string * out) {

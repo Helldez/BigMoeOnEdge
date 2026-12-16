@@ -46,6 +46,18 @@ Semantic Versioning.
   one step. bmoe-cli was not affected. Server checks: a warm planned, one applied by hand, and another
   model with the switch pinned on, which opens with no list and logs the warning once.
 
+## [0.56.1] - 2026-12-15
+
+### Fixed
+
+- **A startup log names the backend module it reached** (#862). The server logs each backend pack
+  preload, each bundled variant it inspects, and each registration with its result and elapsed
+  time. An unreadable variant gets the system loader error and a variant without the entry point
+  gets an explanation. Windows handles probe errors without a missing-DLL dialog. Bundled
+  modules keep ggml's family order and variant scores, and an explicit `GGML_BACKEND_PATH`
+  still loads before installed packs are registered. When the server binds its port but never
+  answers, the desktop app shows the end of the startup log.
+
 ## [0.56.0] - 2026-12-13
 
 ### Added
