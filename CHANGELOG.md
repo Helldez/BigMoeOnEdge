@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **The device cache gates no longer fail at random on Windows, or pass without a cache.** The loopback
+  device they run on reports the system's free memory there, so a few MiB taken by another process
+  came off a 4 MiB cache and left none: `G25w the warm filled no slot`, while the other G25 gates
+  passed having tested nothing. The gates now keep their cache and fail when it is not the size
+  they asked for, which a run's summary says (`RunSummary::device_cache_mb`). The engine's rule for
+  real devices is unchanged.
+
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
   Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.

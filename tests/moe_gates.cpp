@@ -289,12 +289,28 @@ static RunConfig base(const std::string & model) {
     return c;
 }
 
+// A run with a device expert cache computes from the cache it was asked for, or it proves nothing: with
+// a smaller one, down to none, the experts' bytes still come out right.
+static bool cache_as_asked(const RunConfig & c, const RunResult & r, std::string & err) {
+    if (r.summary.device_cache_mb == c.moe.device_cache_mb) return true;
+    err = "the device expert cache opened at " + std::to_string(r.summary.device_cache_mb) + " MiB of the " +
+          std::to_string(c.moe.device_cache_mb) + " asked";
+    return false;
+}
+
+// The session takes what left the device's free memory since its first context off the cache
+// (MoeStreamConfig::device_cache_headroom_mb). The loopback device is the processor, whose free memory
+// on Windows is the system's, moved by any other process: a few MiB, and a gate's few MiB of cache were
+// gone. A headroom no such drift reaches keeps the cache the gate asks for.
+constexpr int k_gate_cache_headroom_mb = 1 << 20;
+
 static bool gen(const RunConfig & c, std::string & out, std::string & err) {
     RunResult r = run(c);
     if (!r) {
         err = r.error;
         return false;
     }
+    if (!cache_as_asked(c, r, err)) return false;
     out = r.generated_text;
     return true;
 }
@@ -318,6 +334,7 @@ static bool gen_warm(const RunConfig & c, std::string & out, bool & warmed, std:
         err = r.error;
         return false;
     }
+    if (!cache_as_asked(c, r, err)) return false;
     out = r.generated_text;
     warmed = r.knobs.warm_experts > 0;
     return true;
@@ -564,6 +581,7 @@ static int g25h_compare(const std::string & model, const std::string & dev_name)
     RunConfig filled = whole;
     filled.buft_overrides = {"\\.ffn_(up|down|gate|gate_up)_(ch|)exps"};
     filled.moe.device_cache_mb = 3; // a part of the experts, so that slots are evicted and read ahead
+    filled.moe.device_cache_headroom_mb = k_gate_cache_headroom_mb;
     filled.moe.device_cache_fill_lanes = 2;
     filled.moe.device_cache_read_ahead = 2;
     filled.moe.device_cache_fill_delay_us = 5000;
@@ -2286,8 +2304,10 @@ int main(int argc, char ** argv) {
             {
                 RunConfig cached = placed;
                 cached.moe.device_cache_mb = 4;
+                cached.moe.device_cache_headroom_mb = k_gate_cache_headroom_mb;
                 RunConfig cached_s = placed_s;
                 cached_s.moe.device_cache_mb = 4;
+                cached_s.moe.device_cache_headroom_mb = k_gate_cache_headroom_mb;
                 std::string s_cached, s_cached_s;
                 if (!gen(cached, s_cached, err) || !gen(cached_s, s_cached_s, err)) {
                     std::printf("[FAIL] G25 a device cache run failed: %s\n", err.c_str());
@@ -2420,8 +2440,9 @@ int main(int argc, char ** argv) {
                             const double tps = side ? rt.knobs.device_cache_tps : rt.knobs.no_device_cache_tps;
                             const std::string what =
                                 std::string("G25e ") + (side ? "with" : "without") + " a device cache, timed";
-                            if (!rt) {
-                                std::printf("[FAIL] %s: the run failed: %s\n", what.c_str(), rt.error.c_str());
+                            std::string why = rt.error;
+                            if (!rt || !cache_as_asked(timed, rt, why)) {
+                                std::printf("[FAIL] %s: the run failed: %s\n", what.c_str(), why.c_str());
                                 ++fails;
                                 continue;
                             }
@@ -2441,9 +2462,9 @@ int main(int argc, char ** argv) {
                         drafting.trial.device_tier = 1;
                         drafting.trial.window_tokens = 2;
                         const RunResult rd = run(drafting);
-                        if (!rd) {
-                            std::printf("[FAIL] G25e a timed side under a draft: the run failed: %s\n",
-                                        rd.error.c_str());
+                        std::string why_d = rd.error;
+                        if (!rd || !cache_as_asked(drafting, rd, why_d)) {
+                            std::printf("[FAIL] G25e a timed side under a draft: the run failed: %s\n", why_d.c_str());
                             ++fails;
                         } else {
                             fails += check("G25e a side under an n-gram draft == resident experts", s_ref_t,
