@@ -147,7 +147,11 @@ void register_plan_routes(httplib::Server & svr, App & app) {
         }
         if (!p.ok || p.body.value("model", "") != app.store.config().model_path)
             return send_error(res, 409, "compute a plan for the current model first (GET /api/plan)");
-        app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+        {
+            std::lock_guard<std::mutex> lk(app.plan_m);
+            app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+            app.applied_plan = p;
+        }
         json cfg = app.config_object();
         app.publish_config();
         if (load && (app.host.model_path() != app.store.config().model_path || cfg.value("reload_required", false))) {

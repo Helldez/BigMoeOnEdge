@@ -34,6 +34,17 @@ Semantic Versioning.
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
   Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
+- **bmoe-server warms the device cache again when the plan turns that on.** The server rebuilds a load
+  from parameter values, and the experts `plan.cache-warm` picks from the routing record are not a
+  parameter, so a planned or pinned `device-cache-warm` opened with an empty list and read nothing.
+  One server function (`carry_plan_lists`) now takes every config a load opens, the load's own, its
+  fallback half and the other side, with the plan its values came from, also a plan applied by hand
+  and loaded without auto planning, and gives it that plan's list where the model is the plan's and the
+  switch is still on (`srv.load.warm-lists`); a list never goes to another model. A load whose config
+  has the warm and a device cache on but no list logs a warning (`srv.load.warm-unlisted`). A load whose
+  plan fails no longer runs the previous plan's list, and the plan layer and the plan behind it change in
+  one step. bmoe-cli was not affected. Server checks: a warm planned, one applied by hand, and another
+  model with the switch pinned on, which opens with no list and logs the warning once.
 
 ## [0.56.0] - 2026-12-13
 
