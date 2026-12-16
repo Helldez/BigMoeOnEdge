@@ -9,7 +9,9 @@
 # ios-harness-sim); the GPU modules' own (gpu-*) are what the packs are made from, not release assets.
 # `watch` puts the installers and archives out as soon as they are built, without waiting for a GPU
 # module that takes hours; `final` catches what a re-run job made after `watch` ended, and fails a
-# release left without its signed feed. UPLOAD=false (a dry run) attaches nothing and leaves the feed
+# release left without its signed feed. A feed names at least one installer or archive (a pack is
+# something an installed program adds), so files that come before the first of them are held and
+# attached with it. UPLOAD=false (a dry run) attaches nothing and leaves the feed
 # in ./out for the workflow to keep.
 #
 # Env: TAG, REPO (owner/name), RUN_ID, RUN_ATTEMPT, GH_TOKEN (contents: write, actions: read), UPLOAD,
@@ -43,9 +45,16 @@ fetch_new() {
     comm -13 <(echo "$before") <(echo "$after")
 }
 
+# Whether a feed can be written over what is fetched: an installer or a command-line archive is.
+feedable() {
+    ls -1 "$ASSETS" | grep -q -e '^BigMoeOnEdge-' -e '^bmoe-cli-'
+}
+
 # Signs a feed over everything fetched and attaches FILES with it: the feed and the install scripts
 # only signed, and together.
 attach() {
+    echo "attaching: $*"
+
     local files=() f
     for f in "$@"; do files+=("$ASSETS/$f"); done
     bash scripts/release-feed.sh "$TAG" "$REPO" "$ASSETS" "$OUT"
@@ -57,19 +66,26 @@ attach() {
 
 case "$MODE" in
 watch)
+    held=()
     while :; do
         # Read before fetching: a job seen done here has its artifact listed below.
         pending="$(build_jobs | grep -cv '^completed$' || true)"
-        mapfile -t new < <(fetch_new)
-        if [ ${#new[@]} -gt 0 ]; then attach "${new[@]}"; fi
+        while read -r f; do [ -n "$f" ] && held+=("$f"); done < <(fetch_new)
+        if [ ${#held[@]} -gt 0 ] && feedable; then
+            attach "${held[@]}"
+            held=()
+        fi
         [ "$pending" -eq 0 ] && [ -n "$(build_jobs)" ] && break
-        sleep 60
+        sleep "${POLL_SECONDS:-60}"
     done
+    # Held to the end (no installer or archive was built): `final` fails the release for it.
+    [ ${#held[@]} -eq 0 ] || echo "::warning::not attached, no installer or archive to name them with: ${held[*]}"
     ;;
 final)
     fetch_new > /dev/null
-    mapfile -t all < <(ls -1 "$ASSETS")
-    [ ${#all[@]} -gt 0 ] || { echo "::error::no archive to attach"; exit 1; }
+    all=()
+    while read -r f; do [ -n "$f" ] && all+=("$f"); done < <(ls -1 "$ASSETS")
+    feedable || { echo "::error::no installer or archive to attach"; exit 1; }
     attach "${all[@]}"
     ;;
 *)

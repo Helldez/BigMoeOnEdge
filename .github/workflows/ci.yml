@@ -76,6 +76,15 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: bash scripts/check-version.sh "$TAG"
 
+  # The release publishing script against a stand-in for GitHub (tests/release_publish_test.sh):
+  # what a release attaches when, and with which feed. Seconds, no token.
+  release-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release publishing
+        run: bash tests/release_publish_test.sh
+
   format:
     needs: changes
     if: needs.changes.outputs.code == 'true'

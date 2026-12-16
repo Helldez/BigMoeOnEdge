@@ -12,6 +12,9 @@ Semantic Versioning.
   its module is, where before every file waited for the slowest module (hours, where llama.cpp moved and
   the CUDA module for Windows is built afresh). The signed feed is written again each time, so the app
   and the install scripts always see what the release carries.
+  A pack built before any installer or archive is held and attached with the first of them, since a
+  feed names at least one; `tests/release_publish_test.sh` plays a release run against a stand-in for
+  GitHub and checks it.
 
 ## [0.57.1] - 2026-12-16
 
