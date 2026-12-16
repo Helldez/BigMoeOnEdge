@@ -175,13 +175,9 @@ The second line prints the public key: it goes into `server/feed_key.h` (`kFeedP
 commit of its own. The private key goes into the repository's secrets as `FEED_SIGNING_KEY` (the
 whole PEM file: `gh secret set FEED_SIGNING_KEY < feed-signing-key.pem`), and is then kept offline
 or destroyed: a new key can always be made, at the cost of builds before it no longer reading the
-feeds after it. The release workflow attaches each file as soon as its job has built it, the feed
-signed anew over what the release then carries (`scripts/release-publish.sh`, which signs with
-`scripts/release-feed.sh`): the installers and archives are out in minutes, each GPU pack when its
-module is. Signing refuses to go on without the secret, and when the secret's public half is not the
-one in `server/feed_key.h`; the last pass, once every build is done, attaches everything again and
-fails rather than leave the release without a signed feed. A release made before a fix to the
-publishing can be attached again by dispatching `release-host` with its tag. A fork that publishes its own releases
+feeds after it. The release workflow's `feed` job refuses to go on without the secret, and when the
+secret's public half is not the one in `server/feed_key.h`; `publish` then attaches the release's
+files and fails rather than publish it without a signed feed. A fork that publishes its own releases
 makes its own pair and builds with `-DBMOE_FEED_PUBLIC_KEY=<its public key>` (or edits
 `feed_key.h`), and points `k_feed_url` (or `--feed-url`) at its releases.
 

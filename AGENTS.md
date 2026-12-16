@@ -162,11 +162,13 @@ Android CLI: `pwsh scripts/build-android.ps1` (needs the NDK), then build the AP
 ## Releases
 
 - **Release APKs come from CI, never from a local build.** The `release-apk` workflow runs
-  when a release is published: clean checkout of the tag, NDK build, signed with the stable
-  key from repository secrets, assets attached to the release. Do not hand-upload an APK.
-- **A person publishes the release; no workflow creates one.** A release made with a workflow's
-  `GITHUB_TOKEN` fires no `release: published`, so `release-apk` and `release-host` never run and
-  the release goes out with whatever one job attached. The tag build only builds.
+  when the tag is pushed: clean checkout of the tag, NDK build, signed with the stable
+  key from repository secrets, assets attached to the release's draft. Do not hand-upload an APK.
+- **A release is a draft until it is whole; a person drafts and publishes it.** The tag starts
+  `release-apk` and `release-host`, which attach everything at the end to the draft; the release is
+  published by hand once every asset is on it. No workflow creates or publishes one. Before tagging a
+  release that moves llama.cpp, `scripts/gpu-cache-check.sh` must find the GPU modules cached, or the
+  release waits hours for them. Steps: `docs/releasing.md`.
 - **Every released feature bumps the app version**: `versionCode` + `versionName` in the
   Android app's Gradle config, in the same PR as the change being released, matching the tag.
   The engine's own version (`project(... VERSION ...)` in the top-level `CMakeLists.txt`) moves
