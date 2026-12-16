@@ -139,6 +139,9 @@ struct RunSummary {
     std::string arch;
     // The file's routed expert count, 0 for a dense model: with arch, what the run could have streamed.
     int n_expert = 0;
+    // The device expert cache the session holds, in MiB, as its context opened: less than
+    // MoeStreamConfig::device_cache_mb where the device had no room for it all. 0 without one.
+    int device_cache_mb = 0;
 
     int n_generated = 0;
     // The answer's budget this turn: the request's n_predict, or less when the context had less

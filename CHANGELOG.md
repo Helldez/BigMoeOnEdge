@@ -7,6 +7,12 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+- **The device cache gates no longer fail at random on Windows, or pass without a cache.** The loopback
+  device they run on reports the system's free memory there, so a few MiB taken by another process
+  came off a 4 MiB cache and left none: `G25w the warm filled no slot`, while the other G25 gates
+  passed having tested nothing. The gates now keep their cache and fail when it is not the size
+  they asked for, which a run's summary says (`RunSummary::device_cache_mb`). The engine's rule for
+  real devices is unchanged.
 - **A phone with a Hexagon v85 NPU gets its NPU** (#767). The APK built DSP skels from a list of
   generations written by hand that ended at v81, while the pinned llama.cpp's backend asks a v85
   phone for a v85 one, so the phone ran its prompts on the CPU with nothing in the log. No build
