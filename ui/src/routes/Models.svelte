@@ -136,7 +136,7 @@
   {#if empty}
     <section class="block first">
       <h2>{t('models.first')}</h2>
-      <p class="have">{t('models.have')} <button type="button" class="link" onclick={addFolder}>{t('models.have.add')}</button></p>
+      <p class="have">{data.folders?.hf_cache ? t('models.have.hfCache') : t('models.have')} <button type="button" class="link" onclick={addFolder}>{data.folders?.hf_cache ? t('addFolder.hfCache.add') : t('models.have.add')}</button></p>
       <ol class="three">
         <li><strong>{t('models.first.find')}</strong>{t('models.first.find.how')}</li>
         <li><strong>{t('hf.check')}</strong>{t('models.first.check.how')}</li>

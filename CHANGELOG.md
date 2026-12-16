@@ -7,6 +7,29 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+- **The device cache gates no longer fail at random on Windows, or pass without a cache.** The loopback
+  device they run on reports the system's free memory there, so a few MiB taken by another process
+  came off a 4 MiB cache and left none: `G25w the warm filled no slot`, while the other G25 gates
+  passed having tested nothing. The gates now keep their cache and fail when it is not the size
+  they asked for, which a run's summary says (`RunSummary::device_cache_mb`). The engine's rule for
+  real devices is unchanged.
+- **A phone with a Hexagon v85 NPU gets its NPU** (#767). The APK built DSP skels from a list of
+  generations written by hand that ended at v81, while the pinned llama.cpp's backend asks a v85
+  phone for a v85 one, so the phone ran its prompts on the CPU with nothing in the log. No build
+  names a target any more, and each comes from where llama.cpp keeps it: the Hexagon skels and the
+  CUDA architectures from its own CMake (`cmake/llama_targets.cmake`: a `bmoe-htp-skels` target for
+  every skel ggml-hexagon declares, and for the shipped CUDA pack ggml's list with each PTX-only
+  architecture also as machine code), the HIP targets and the Snapdragon toolchain image from its release workflow, read
+  as YAML (`scripts/llama-targets.py`, replacing `check-gpu-targets.py`). A llama.cpp bump now
+  brings its new targets along. The APK's Hexagon build moves with it to the toolchain image llama.cpp's own
+  release uses (v0.8, Hexagon SDK 6.7). Found and checked on a v85 phone by @ChristianKurz (#913).
+
+### Added
+- **Models already in the Hugging Face cache are used where they are** (#908). Adding
+  `~/.cache/huggingface/hub`, or any folder of a model in it, lists the models by name with their
+  repository, split sets too, and nothing is downloaded or copied. Where the cache holds models, Add a
+  folder of models offers it. They load from another device as well, by name and not by the hash the
+  cache keeps them under, and are never deleted from here: other programs share them.
 - **A device expert cache is planned only where the device computes from it** (#904). llama.cpp's MoE
   cache gives each layer a view of one large tensor, and the Snapdragon NPU's backend refuses a matmul on
   a quantized weight that is a view: the cache was allocated and never read, and a model planned at 47
@@ -17,6 +40,29 @@ Semantic Versioning.
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
   Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
+- **bmoe-server warms the device cache again when the plan turns that on.** The server rebuilds a load
+  from parameter values, and the experts `plan.cache-warm` picks from the routing record are not a
+  parameter, so a planned or pinned `device-cache-warm` opened with an empty list and read nothing.
+  One server function (`carry_plan_lists`) now takes every config a load opens, the load's own, its
+  fallback half and the other side, with the plan its values came from, also a plan applied by hand
+  and loaded without auto planning, and gives it that plan's list where the model is the plan's and the
+  switch is still on (`srv.load.warm-lists`); a list never goes to another model. A load whose config
+  has the warm and a device cache on but no list logs a warning (`srv.load.warm-unlisted`). A load whose
+  plan fails no longer runs the previous plan's list, and the plan layer and the plan behind it change in
+  one step. bmoe-cli was not affected. Server checks: a warm planned, one applied by hand, and another
+  model with the switch pinned on, which opens with no list and logs the warning once.
+
+## [0.56.1] - 2026-12-15
+
+### Fixed
+
+- **A startup log names the backend module it reached** (#862). The server logs each backend pack
+  preload, each bundled variant it inspects, and each registration with its result and elapsed
+  time. An unreadable variant gets the system loader error and a variant without the entry point
+  gets an explanation. Windows handles probe errors without a missing-DLL dialog. Bundled
+  modules keep ggml's family order and variant scores, and an explicit `GGML_BACKEND_PATH`
+  still loads before installed packs are registered. When the server binds its port but never
+  answers, the desktop app shows the end of the startup log.
 
 ## [0.56.0] - 2026-12-13
 

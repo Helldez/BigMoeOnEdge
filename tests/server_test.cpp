@@ -45,6 +45,8 @@
 #include "header_facts.h"
 #include "model_inspect.h"
 #include "model_pick.h"
+#include "hf_cache.h"
+#include "user_dirs.h"
 #include "model_files.h"
 #include "openai_chat.h"
 #include "openai_responses.h"
@@ -3033,6 +3035,128 @@ static void url_entry_tests() {
 #endif
 }
 
+// The Hugging Face cache (#908): the layout huggingface_hub writes, its bytes under hashes and its
+// names as links, one blob in the repository's own folder and one shared between repositories.
+static void hf_cache_tests() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir =
+        fs::weakly_canonical(fs::temp_directory_path()) / ("bmoe-hf-test-" + std::to_string(std::rand()));
+    const auto write = [](const fs::path & p, const char * s) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << s;
+    };
+    const fs::path hub = dir / "hub", repo = hub / "models--unsloth--Big-GGUF", snaps = repo / "snapshots";
+
+    check(hf_cache_repo(snaps / "c1" / "Q4" / "x.gguf").id == "unsloth/Big-GGUF" && hf_cache_repo(snaps).dir == repo,
+          "hf cache: a path in a snapshot names its repository");
+    check(hf_cache_repo(repo / "blobs" / "b0").id.empty() && hf_cache_repo(hub).id.empty() &&
+              hf_cache_repo(dir / "snapshots" / "x.gguf").id.empty(),
+          "hf cache: any other path names none");
+
+    write(repo / "blobs" / "b0", "one");
+    write(hub / "blobs" / "ab" / "b1", "shard 1");
+    write(hub / "blobs" / "ab" / "b2", "shard 2");
+    write(repo / "refs" / "main", "c2");
+    write(dir / "secret.gguf", "secret");
+    write(hub / "datasets--a--b" / "snapshots" / "c1" / "data.gguf", "not a model repository");
+    for (const char * c : {"c1", "c2"})
+        fs::create_directories(snaps / c / "Q4");
+    fs::create_symlink("../../blobs/b0", snaps / "c1" / "one.gguf", ec);
+    if (ec) { // Windows without the right to make links
+        fs::remove_all(dir, ec);
+        return;
+    }
+    fs::create_symlink("../../blobs/b0", snaps / "c2" / "one.gguf", ec);
+    for (const char * n : {"1", "2"}) {
+        const std::string blob = std::string("b") + n;
+        fs::create_symlink("../../blobs/ab/" + blob, repo / "blobs" / blob, ec);
+        fs::create_symlink("../../../blobs/" + blob,
+                           snaps / "c2" / "Q4" / ("S-0000" + std::string(n) + "-of-00002.gguf"), ec);
+    }
+    fs::create_symlink(dir / "secret.gguf", snaps / "c2" / "out.gguf", ec);
+
+    const auto found = [](const fs::path & root, const std::string & folder, const std::string & first) {
+        for (const ModelFiles & m : scan_model_files(root.u8string()))
+            if (m.folder == folder && m.first == first) return m.complete();
+        return false;
+    };
+    const std::string in_hub = "models--unsloth--Big-GGUF/snapshots/";
+    check(found(hub, in_hub + "c2", "one.gguf") && found(hub, in_hub + "c2/Q4", "S-00001-of-00002.gguf"),
+          "hf cache: the cache itself lists its models, a split set in a folder of its own too");
+    check(found(repo, "snapshots/c2/Q4", "S-00001-of-00002.gguf") && found(snaps, "c2/Q4", "S-00001-of-00002.gguf") &&
+              found(snaps / "c2", "Q4", "S-00001-of-00002.gguf"),
+          "hf cache: so do one repository, its snapshots and one commit");
+    const std::vector<std::string> folders = hf_snapshot_folders(hub);
+    check(!folders.empty() && folders.front() == in_hub + "c2", "hf cache: the commit main is at comes first");
+    check(std::none_of(folders.begin(), folders.end(),
+                       [](const std::string & f) { return f.find("datasets--") != std::string::npos; }),
+          "hf cache: a dataset is not entered");
+    int once = 0;
+    for (const ModelFiles & m : scan_model_files(snaps.u8string()))
+        once += m.folder == "c2" && m.first == "one.gguf";
+    check(once == 1, "hf cache: a commit's folder is read once");
+
+    const std::vector<std::string> models = {(dir / "models").u8string(), hub.u8string()};
+    const std::vector<std::string> narrow = {(dir / "models").u8string(), snaps.u8string()};
+    const fs::path shard = snaps / "c2" / "Q4" / "S-00001-of-00002.gguf";
+    std::string out, err;
+    for (const auto & roots : {models, narrow})
+        check(confine_model_path(shard.u8string(), roots, out, err) && out == shard.u8string(),
+              "hf cache: a shard opens by its own name, beside the others: " + err);
+    check(!confine_model_path(shard.u8string(), {models.front()}, out, err), "hf cache: not where it is not listed");
+    check(!confine_model_path((repo / "blobs" / "b0").u8string(), narrow, out, err),
+          "hf cache: a blob named by hand is not opened through the snapshots");
+    for (const auto & roots : {models, narrow})
+        check(!confine_model_path((snaps / "c2" / "out.gguf").u8string(), roots, out, err),
+              "hf cache: a link in a snapshot to anything but a blob is refused");
+
+    // The same folders added through a link under another name.
+    const fs::path alias = dir / "mine";
+    fs::create_directory_symlink(snaps, alias, ec);
+    check(found(alias, "c2/Q4", "S-00001-of-00002.gguf") &&
+              hf_cached_repo_id(alias / "c2" / "one.gguf") == "unsloth/Big-GGUF",
+          "hf cache: it is recognised through a link to it");
+
+    ModelDeletion d;
+    bool not_found = false;
+    for (const auto & [root, rel] :
+         {std::pair{alias, std::string("c2/one.gguf")}, std::pair{hub, in_hub + "c2/one.gguf"},
+          std::pair{snaps, std::string("c2/one.gguf")}, std::pair{snaps / "c2", std::string("one.gguf")}})
+        check(!find_model_to_delete(root.u8string(), rel, d, not_found, err) && !not_found && d.paths.empty() &&
+                  err.find("unsloth/Big-GGUF") != std::string::npos,
+              "hf cache: a model in it is not deleted from here: " + err);
+    fs::remove_all(dir, ec);
+}
+
+#if !defined(_WIN32)
+// Where the cache is, by the environment entries Hugging Face's tools read, in their order.
+static void hf_hub_dir_tests() {
+    const char * names[] = {"HOME", "HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"};
+    std::map<std::string, std::string> saved;
+    for (const char * n : names) {
+        if (const char * v = std::getenv(n)) saved[n] = v;
+        unsetenv(n);
+    }
+    check(frontend::hf_hub_dir().empty(), "hf cache: no home, no cache");
+    setenv("HOME", "/h", 1);
+    check(frontend::hf_hub_dir() == "/h/.cache/huggingface/hub", "hf cache: in the home folder by default");
+    setenv("XDG_CACHE_HOME", "/x", 1);
+    check(frontend::hf_hub_dir() == "/x/huggingface/hub", "hf cache: XDG_CACHE_HOME moves it");
+    setenv("HF_HOME", "~/hf", 1);
+    check(frontend::hf_hub_dir() == "/h/hf/hub", "hf cache: HF_HOME before it, ~ as the home folder");
+    setenv("HF_HUB_CACHE", "/c", 1);
+    check(frontend::hf_hub_dir() == "/c", "hf cache: HF_HUB_CACHE before all");
+    for (const char * n : names) {
+        const auto it = saved.find(n);
+        if (it == saved.end())
+            unsetenv(n);
+        else
+            setenv(n, it->second.c_str(), 1);
+    }
+}
+#endif
+
 static void model_delete_tests() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("bmoe-del-test-" + std::to_string(std::rand()));
@@ -4176,6 +4300,10 @@ int main() {
     client_watch_tests();
     url_entry_tests();
     model_delete_tests();
+    hf_cache_tests();
+#if !defined(_WIN32)
+    hf_hub_dir_tests();
+#endif
     model_folders_tests();
     chat_stream_tests();
     param_key_tests();

@@ -80,6 +80,9 @@ bool started_by_double_click();
 // programs live (connect.h; frontend/user_dirs.h, the one place it is read).
 std::string home_dir();
 
+// Where Hugging Face's tools keep what they download (frontend/user_dirs.h), or "".
+std::string hf_hub_dir();
+
 // This machine's IPv4 addresses on its local networks (neither loopback nor link-local), each
 // once: what another device types to reach a server listening on every address.
 std::vector<std::string> lan_addresses();

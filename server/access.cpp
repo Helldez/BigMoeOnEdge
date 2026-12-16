@@ -1,9 +1,12 @@
 #include "access.h"
 
 #include "api_paths.h"
+#include "fs_util.h"
+#include "hf_cache.h"
 #include "json_util.h"
 #include "listen_port.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -282,13 +285,23 @@ bool confine_model_path(const std::string & requested,
     // what is compared is where the file really is, not how the request spelled it.
     std::error_code ec;
     const fs::path real = fs::weakly_canonical(p, ec);
+    const auto in_a_root = [&real_roots](const fs::path & f) {
+        return std::any_of(real_roots.begin(), real_roots.end(),
+                           [&f](const fs::path & root) { return is_under_folder(f, root); });
+    };
     if (!ec) {
-        for (const fs::path & root : real_roots) {
-            const fs::path rel = real.lexically_relative(root);
-            if (!rel.empty() && rel != "." && *rel.begin() != "..") {
-                out = real.u8string();
-                return true;
-            }
+        // A Hugging Face cache names a file in a snapshot and keeps its bytes under a hash
+        // (hf_cache.h): the link is opened by its own name, which a split set is found by, and may
+        // lead to that cache's blobs even where only the snapshots are a root.
+        std::error_code link_ec;
+        const fs::path link = fs::weakly_canonical(p.parent_path(), link_ec) / p.filename();
+        if (!link_ec && in_a_root(link) && fs::is_symlink(link, link_ec) && hf_cache_blob(link, real)) {
+            out = link.u8string();
+            return true;
+        }
+        if (in_a_root(real)) {
+            out = real.u8string();
+            return true;
         }
     }
     err = "a model must be a file in a folder the server lists models from (" + real_roots.front().u8string() + ")";
