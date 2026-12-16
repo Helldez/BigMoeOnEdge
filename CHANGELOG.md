@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+- **A release's files are attached as each is built**, not all at the end. The installers and the
+  command-line archives are on the release minutes after it is published, and each GPU pack as soon as
+  its module is, where before every file waited for the slowest module (hours, where llama.cpp moved and
+  the CUDA module for Windows is built afresh). The signed feed is written again each time, so the app
+  and the install scripts always see what the release carries.
+
 ## [0.57.1] - 2026-12-16
 
 ### Fixed
