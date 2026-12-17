@@ -527,9 +527,26 @@ int main() {
                     record_side_rate(side, 151.6, drafted, /*drafted*/ true);
                 check(drafted.device_cache_tps == 40.0 && drafted.no_device_cache_tps == 0.0 &&
                           drafted.wide_decode_tps == 42.0 && drafted.narrow_decode_tps == 0.0 &&
-                          drafted.shared_device_tps == 43.0 && drafted.no_shared_device_tps == 0.0 &&
-                          drafted.verdicts() == before.verdicts(),
+                          drafted.shared_device_tps == 43.0 && drafted.no_shared_device_tps == 0.0,
                       "record: a drafting load leaves the device tier's, width's and shared device's rates");
+                // The device tier keeps it apart, as what that side decodes while drafting.
+                check(drafted.no_device_cache_draft_tps == 151.6 && drafted.device_cache_draft_tps == 0.0 &&
+                          drafted.verdicts() == before.verdicts() + 1,
+                      "record: the device tier's side keeps a drafting load's rate apart");
+                drafted.hardware = a.hardware;
+                drafted.engine = a.engine;
+                std::vector<MeasuredKnobs> read;
+                check(parse_measured_knobs(format_measured_knobs({drafted}), read, err) && read.size() == 1 &&
+                          read[0].no_device_cache_draft_tps == 151.6 && read[0].device_cache_tps == 40.0,
+                      "record: the drafting rate reads back as written");
+                MeasuredKnobs next;
+                next.hardware = a.hardware;
+                next.engine = a.engine;
+                next.device_cache_draft_tps = 33.0;
+                keep_measured_knobs(read, next);
+                check(read.size() == 1 && read[0].device_cache_draft_tps == 33.0 &&
+                          read[0].no_device_cache_draft_tps == 151.6,
+                      "record: one side's drafting rate handed on leaves the other's");
             }
             std::vector<MeasuredKnobs> kept = {dback[0]};
             MeasuredKnobs later;
@@ -725,8 +742,9 @@ int main() {
                 record_side_rate(side, 151.6, drafted, /*drafted*/ true);
             check(drafted.staging_tps == before.staging_tps && drafted.no_staging_tps == 0.0 &&
                       drafted.device_cache_tps == 40.0 && drafted.wide_decode_tps == 41.0 &&
-                      drafted.shared_device_tps == 42.0 && drafted.verdicts() == before.verdicts(),
-                  "record: a drafting load leaves every side's rate as it was");
+                      drafted.shared_device_tps == 42.0 && drafted.device_cache_draft_tps == 151.6 &&
+                      drafted.verdicts() == before.verdicts() + 1,
+                  "record: a drafting load leaves every side's rate as it was, the device tier's drafting one apart");
         }
 
         // The decode's flash, beside its cost: the lanes' read rate and what a major fault cost a step, read

@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **`--auto` finds the device cache that drafts, on a machine whose GPU shares the memory.** A streamed
+  model is served from the cores or from a device expert cache, and the two were compared without a draft;
+  the model's own head was considered only for the side that had won. Where the cache alone was the slower
+  one, the cache drafting with the head was never tried. The device side is now weighed with the draft it
+  would serve with, measured where a load timed it. With `--mtp` or `--drafter` typed, each load now also
+  keeps what its side decoded, so the choice settles on a measurement instead of two close estimates.
+
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
   and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release

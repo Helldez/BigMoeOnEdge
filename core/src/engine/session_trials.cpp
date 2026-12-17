@@ -45,8 +45,10 @@ void Session::Impl::arm_trials() {
     trials.rate =
         t.device_tier >= 0 || t.width_side >= 0 || t.shared_device_side >= 0 || t.spec_side >= 0 || t.staging_side >= 0;
     // A drafting load's rate counts the accepted drafts: it compares with no side timed without them
-    // (record_side_rate), so it times none but the draft's own.
-    if (trials.rate && cfg.spec.enabled() && t.spec_side < 0) {
+    // (record_side_rate), so it times the draft's own, or the device tier's, whose two sides keep a rate
+    // for the loads that draft with a draft the plan knows (an n-gram's gain is the prompt's, not the side's).
+    const bool tier_drafting = t.device_tier >= 0 && cfg.spec.uses_driver();
+    if (trials.rate && cfg.spec.enabled() && t.spec_side < 0 && !tier_drafting) {
         log_printf(LogLevel::Info, "knob trial: this load drafts, so its decode rate is not timed for a side");
         trials.rate = false;
     }
