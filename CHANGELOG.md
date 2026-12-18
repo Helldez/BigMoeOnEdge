@@ -6,6 +6,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **The sidebar says which version is running** (#932, from #930), at its foot under the engine card, on
+  the web and desktop UI. It is the engine's own number from `GET /api/info`, as the phone apps show it
+  in Settings, so a browser on a server elsewhere names that server's version. A bug report no longer has
+  to ask for it.
+
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
   and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release
