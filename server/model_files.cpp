@@ -206,7 +206,9 @@ FileRole file_role(const GgufHeaderFacts & h) {
     if (!h.type.empty() && h.type != k_model_type) return FileRole::Other;
     if (h.n_block <= 0) return FileRole::Other;
     if (h.reads_target || h.n_nextn >= h.n_block) return FileRole::Draft;
-    return FileRole::Model;
+    // A split set's first file need not hold its lowest block, so only a whole file is read this way.
+    const bool heads_only = h.n_nextn > 0 && h.split_count <= 1 && h.first_block >= h.n_block - h.n_nextn;
+    return heads_only ? FileRole::Draft : FileRole::Model;
 }
 
 std::string name_key(const std::string & name) {
