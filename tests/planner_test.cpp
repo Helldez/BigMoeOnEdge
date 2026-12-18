@@ -7086,6 +7086,74 @@ int main() {
         check(!nk.config.moe.record_unstreamed, "routing record: a front-end that keeps no records records nothing");
     }
 
+    // ── #927: a plan never counts on taking back memory nothing can take back ──
+    const auto mibs_of = [](uint64_t b) { return std::to_string((unsigned long long) (b >> 20)) + " MiB"; };
+    // A stream's cache offered to the kernel stood outside the margin; moved onto a device that reads this
+    // same memory, it is a buffer the kernel can neither drop nor compress, so it gives that raise back and
+    // the ledger charges it as locked, without the prefill device the device cache replaced.
+    {
+        HardwareProfile uma = unified();
+        uma.discardable_memory = true;
+        uma.host_bandwidth_gibs = 60.0;
+        ComputeDevice & acc = uma.devices[1];
+        acc.usable = Tri::Yes;
+        acc.runs_expert_op = Tri::Yes;
+        acc.identity_ok = Tri::Yes;
+        acc.memory_bandwidth_gibs = 120.0;
+        acc.buffer_max_bytes = 64 * GiB;
+        Placement pl;
+        pl.n_gpu_layers = (int32_t) model.n_layer + 1;
+        for (uint32_t il = 0; il < model.n_layer; ++il)
+            pl.all_expert_patterns.push_back("blk\\." + std::to_string(il) + "\\.ffn_(up|down|gate)_exps");
+        const Plan p = plan_run(base_cfg(), uma, model, pl, PlanRequest{}, PlannerPolicy::defaults());
+        const Ledger & l = p.allocation.ledger;
+        const uint64_t cache = (uint64_t) p.config.moe.device_cache_mb * MiB;
+        const LedgerRow * row = ledger_row(p, LedgerKind::ExpertCache);
+        check(cache > 0 && l.offered_raise > 0, "#927 setup: an offered stream cache moved onto the device",
+              std::to_string(p.config.moe.device_cache_mb) + " MiB, raise " + mibs_of(l.offered_raise));
+        check(row && row->locked && row->bytes / MiB == cache / MiB,
+              "#927: the device cache is charged as locked memory, at the size the run holds",
+              (row ? mibs_of(row->bytes) + (row->locked ? " locked" : " ordinary") : "no row") + " against " +
+                  mibs_of(cache));
+        check(l.held + l.offered_raise <= l.holdable_cap,
+              "#927: a device cache gives back the raise an offered cache had, and the margin stands whole",
+              mibs_of(l.held) + " held, raise " + mibs_of(l.offered_raise) + ", ceiling " + mibs_of(l.holdable_cap));
+        check(!ledger_row(p, LedgerKind::Device) && !ledger_row(p, LedgerKind::DeviceSlots),
+              "#927: the prefill device the device cache replaced leaves the ledger");
+        const Decision * d = find(p, "memory-ledger");
+        check(d && d->reason.rfind("held " + std::to_string(l.held / MiB) + " ", 0) == 0,
+              "#927: the ledger's line is the one the run holds", d ? d->reason : "no decision");
+    }
+    // A plan over its ceiling cannot hold any of the difference pinned: the dense set is ordinary memory
+    // there, and the ledger's line says the run is over.
+    {
+        const HardwareProfile h = phone();
+        const Plan within = plan_run(base_cfg(), h, model, PlanRequest{});
+        check(within.config.moe.dense_weights == DenseWeightsMode::Pinned,
+              "#927 setup: within its ceiling the phone pins the dense set");
+        Placement big;
+        big.raw_host_context_bytes = h.residency_budget - model.dense_bytes / 2;
+        const Plan over = plan_run(base_cfg(), h, model, big, PlanRequest{}, PlannerPolicy::defaults());
+        const Ledger & l = over.allocation.ledger;
+        const LedgerRow * dense = ledger_row(over, LedgerKind::Dense);
+        check(l.held > l.holdable_cap, "#927 setup: a context that takes the ceiling",
+              mibs_of(l.held) + " of " + mibs_of(l.holdable_cap));
+        check(over.config.moe.dense_weights == DenseWeightsMode::Anonymous && !over.allocation.dense_pinned && dense &&
+                  !dense->locked,
+              "#927: past its ceiling the dense set is held as ordinary memory, never pinned",
+              dense_weights_mode_name(over.config.moe.dense_weights));
+        const Decision * d = find(over, "memory-ledger");
+        check(d && d->brief.find("over the") != std::string::npos, "#927: the ledger's line says the run is over",
+              d ? d->brief : "no decision");
+        PlanRequest asked;
+        asked.pinned = {"dense-weights"};
+        RunConfig pinned_cfg = base_cfg();
+        pinned_cfg.moe.dense_weights = DenseWeightsMode::Pinned;
+        check(plan_run(pinned_cfg, h, model, big, asked, PlannerPolicy::defaults()).config.moe.dense_weights ==
+                  DenseWeightsMode::Pinned,
+              "#927: a dense policy the caller set is kept");
+    }
+
     // ── every key a rule asks about is a parameter table key ──
     {
         const std::vector<std::string> keys = pinned_keys_in_sources();

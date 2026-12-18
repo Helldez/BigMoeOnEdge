@@ -6,6 +6,21 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **A plan no longer counts on taking back memory that nothing can take back** (#927). On a 12 GB
+  phone, Qwen4-35B-A3B planned to hold 5.6 GiB with 5.5 free and the phone restarted while it loaded.
+  Two rules let the plan reach that point: the expert cache moved onto a device that shares the host's
+  memory (the NPU or the GPU) kept the room the plan had left it as a cache the kernel may drop, which a
+  device buffer is not (the plan held 5066 of 5066 MiB, 2554 of them on the NPU); and the dense weights
+  stayed pinned in a plan whose memory account was already over its ceiling (4158 of 3577 MiB with the
+  prompt on OpenCL). The device cache now gives that room back and is charged as locked memory, the
+  prefill device it replaced leaves the account, and a plan over its ceiling holds the dense weights
+  as ordinary memory, which the system can still compress, rather than pinned. The account's line says
+  when a run is over what it may use. A dense policy set by hand is kept.
+- **The Android app's engine log survives a phone restart** (#927). Each line is written through to
+  storage instead of only flushed, so a load that takes the phone down still leaves the log that
+  explains it under Metrics.
+
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
   and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release

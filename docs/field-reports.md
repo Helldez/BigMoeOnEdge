@@ -16,6 +16,31 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Android: the phone restarts while a large model loads (#927, #830)
+
+- **Seen on** 0.52.0 to 0.57.1, 12 GB and 16 GB phones with Snapdragon 8 Elite and 8s Gen 4, models
+  larger than memory: Qwen4-35B-A3B at Q4_K_M and Q5_K_S from several publishers (one in two files, the
+  n-gram table in the second), and once a 26B Gemma at Q3_K_L. Smaller quantizations of the same model
+  load.
+- **How to recognise it.** The compatibility check and the measurement pass; while the model loads the
+  phone lags and the whole system restarts, sooner on 0.57 (about a minute) than on 0.56. The Wizard's
+  plan holds as much memory as is free or more (5.6 GiB with 5.5 free). A system log of the same case
+  (#830) shows the memory killer closing every background app within a second, the engine still
+  running, and then the restart.
+- **What it is not.** The n-gram table (`per_layer_token_embd`, 13 GiB at Q5_0) stays on flash: the
+  engine leaves it mapped whatever the dense policy (`exceeds the ... MiB available: left mmap'd`).
+- **Cause.** Not confirmed on the reporter's phone, which left no log. Read in the plans: the account of
+  memory reached its ceiling or passed it, and part of it was memory no reclaim can take back (dense
+  weights pinned, an expert cache in NPU or GPU memory counted as memory the kernel may drop). Our 12 GB
+  test phone, with the same model, planned 5066 of 5066 MiB on the NPU and 4158 of 3577 MiB with the
+  prompt on OpenCL, and loaded without a restart; its OpenCL refuses the expert arena for this model,
+  so that plan stops at an error there.
+- **Changed in** the next release: the plan gives back the room it counted on dropping, and a plan
+  over its ceiling pins nothing; the Android engine log is synced line by line, so the next case leaves
+  a log.
+- **Workaround.** Close other apps before loading, or pick a smaller quantization. With adb, `adb logcat
+  -v time | grep -iE "bmoe|lmkd|lowmemory|kgsl|fastrpc"` before loading keeps the system's account.
+
 ### Android, Snapdragon NPU: the plan says about 22 tok/s, the answer comes at 5-8 (#876)
 
 - **Seen on** 0.53.0 to 0.55.1, a 12 GB phone with a Snapdragon NPU, a model larger than the memory

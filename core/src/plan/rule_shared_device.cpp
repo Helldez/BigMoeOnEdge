@@ -440,7 +440,7 @@ void back_with_cores(Plan & p, bool whole_on_shared_device) {
 // The streaming plan's lines, said again for the plan that computes every layer on `device` from the
 // cache in its memory: the stream, its cache, what only acts on them, and who computes the prompt and
 // the experts. What sized the cache (its floor, its hits, the ledger) stands: the memory is the same.
-static void move_stream_account(Plan & q, const std::string & device, uint64_t cache_bytes) {
+static void move_stream_account(Plan & q, const std::string & device, uint64_t cache_bytes, uint64_t host_bytes) {
     const std::string moved = "every layer is computed on " + device + " from a " + mib_text(cache_bytes) +
                               " expert cache in this same memory (device-cache-mb says why)";
     const auto said = [&](const char * knob, const std::string & value, const std::string & brief,
@@ -457,6 +457,28 @@ static void move_stream_account(Plan & q, const std::string & device, uint64_t c
          "a miss is brought into the cache and computed there");
     overlap_yields_to_device_cache(q, device);
     drop_decisions(q, "extra-offload"); // "nothing more moves to the device": everything did
+
+    // The ledger follows the cache. It is a device buffer now, which no reclaim can take back, so it is
+    // charged as locked memory; and the prefill device it was sized beside is gone (the device holds
+    // every layer and reads the prompt itself), so that device's rows go with it. Left as it was, the
+    // plan printed the stream's account under a run that no longer had it. What the cache took of the
+    // device's own memory (device_private_share) is not this pool's, and is not charged here.
+    Ledger & l = q.allocation.ledger;
+    l.rows.erase(std::remove_if(l.rows.begin(), l.rows.end(),
+                                [](const LedgerRow & r) {
+                                    return r.kind == LedgerKind::ExpertCache || r.kind == LedgerKind::Device ||
+                                           r.kind == LedgerKind::DeviceSlots;
+                                }),
+                 l.rows.end());
+    if (host_bytes > 0)
+        l.rows.push_back({LedgerKind::ExpertCache, ledger_kind_name(LedgerKind::ExpertCache), host_bytes, true});
+    l.held = l.locked = 0;
+    for (const LedgerRow & r : l.rows) {
+        if (r.in_turn) continue;
+        l.held += r.bytes;
+        if (r.locked) l.locked += r.bytes;
+    }
+    restate(q, "memory-ledger", mib_text(l.held), Source::Derived, ledger_brief(l), ledger_reason(l));
 }
 
 // ── a model the plan streams, its experts computed on a device that reads this same memory ──
@@ -537,7 +559,14 @@ Plan shared_device_cache(Plan p,
     // counted, is room beside it: the cache is a buffer of the device's own, so it can grow by all of
     // what is free there without taking a byte more of this pool (device_private_share). 0 on a device
     // with none, which leaves the cache the stream's. A size given by hand is taken as given.
-    const uint64_t stream_cache = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    //
+    // The stream's cache was sized as memory offered to the kernel, which drops an offered entry
+    // under pressure, so the margin left beside it was sized without it (Ledger::offered_raise). A
+    // device buffer is never offered: the kernel can neither drop nor compress it, so the cache
+    // gives that raise back and the margin stands whole. Kept, it took the margin on a 12 GB phone:
+    // the plan held 5066 of 5066 MiB with 2554 MiB of them a cache on the NPU (#927).
+    const uint64_t offered = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    const uint64_t stream_cache = offered - std::min(offered, p.allocation.ledger.offered_raise);
     const uint64_t own =
         dev && !sized_by_caller ? device_private_share(*dev, stream_cache + dev->private_memory_free) : 0;
     // Every layer computes on the device, so it holds the weights the experts leave, the context and its
@@ -652,7 +681,7 @@ Plan shared_device_cache(Plan p,
     }
     q.allocation.seconds_per_token = cache_at > 0.0 ? 1.0 / cache_at : cache_s; // what this side is predicted at
     c.moe.device_cache_mb = (int) mib(cache_bytes);
-    move_stream_account(q, dev->name, cache_bytes);
+    move_stream_account(q, dev->name, cache_bytes, cache_bytes - std::min(cache_bytes, own));
     if (!req.is_pinned("force-cache")) { // it allowed the size of a cache that is off now
         c.moe.force_cache = RunConfig().moe.force_cache;
         drop_decisions(q, "force-cache");
