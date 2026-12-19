@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+- **A browser on the network gets the web UI from the phone** (#864). With Serve on the network on, the
+  API answered but `http://<phone IP>:<port>/` said "The web UI is not built": the APK carried no UI and
+  the app started the server without `--ui-dir`. The APK now carries the web UI built from `ui/` (the
+  release and PR builds build it first and check the APK has it), the app copies it out beside the
+  catalog when it was installed or updated, and starts the server with it. The browser asks for the
+  API key Settings shows, once.
+- **The web UI builds on older x86 CPUs** (#851). Vite 8.4.0 failed there; the UI now takes 8.4.1, the
+  release the report found working.
+
 ## [0.58.0] - 2026-12-19
 
 ### Added

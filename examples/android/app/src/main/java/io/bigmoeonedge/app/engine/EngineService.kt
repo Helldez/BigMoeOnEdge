@@ -77,6 +77,8 @@ class ServerProcess(private val ctx: Context) {
             "--chat-only",
         )
         if (port > 0) argv += listOf("--port", port.toString())
+        // The web UI the server hands a browser on the network; on loopback only this app talks to it.
+        stageWebUi(ctx)?.let { argv += listOf("--ui-dir", it.absolutePath) }
         // The other places a model can sit: the server lists what they hold and loads it in place.
         for (d in ModelManager.scanDirs(ctx)) argv += listOf("--scan-dir", d.absolutePath)
 
@@ -180,6 +182,43 @@ class ServerProcess(private val ctx: Context) {
         }
 
         /**
+         * The web UI, shipped in the APK's assets under `ui/` and copied out beside the catalog, so the
+         * server serves it as plain files to a browser on the network (#864). Copied again only when
+         * the app was installed or updated since the last copy, so a start costs nothing; null where
+         * the APK carries no UI (a local build without `ui/dist`), and the server then says so at `/`.
+         */
+        fun stageWebUi(ctx: Context): File? {
+            val assets = ctx.assets
+            if (assets.list(WEB_UI_ASSETS)?.contains("index.html") != true) return null
+            val dir = File(dataDir(ctx), WEB_UI_ASSETS)
+            val stamp = File(dataDir(ctx), "$WEB_UI_ASSETS.installed")
+            val installed = runCatching {
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString()
+            }.getOrDefault("")
+            if (installed.isNotEmpty() && File(dir, "index.html").isFile &&
+                runCatching { stamp.readText() }.getOrNull() == installed
+            ) return dir
+            return runCatching {
+                dir.deleteRecursively()
+                copyAssetTree(assets, WEB_UI_ASSETS, dir)
+                stamp.writeText(installed)
+                dir
+            }.getOrNull()
+        }
+
+        /** Copy an asset folder, its subfolders included: a name that lists children is a folder. */
+        private fun copyAssetTree(assets: android.content.res.AssetManager, path: String, to: File) {
+            val children = assets.list(path).orEmpty()
+            if (children.isEmpty()) {
+                to.parentFile?.mkdirs()
+                assets.open(path).use { src -> to.outputStream().use { dst -> src.copyTo(dst) } }
+                return
+            }
+            to.mkdirs()
+            for (name in children) copyAssetTree(assets, "$path/$name", File(to, name))
+        }
+
+        /**
          * The key, in a file of the app's private storage that only its owner may read or write
          * (0600), made so before the key is written, and kept out of backups. Rewritten every launch.
          */
@@ -193,6 +232,7 @@ class ServerProcess(private val ctx: Context) {
         }
 
         private const val MODE_OWNER_RW = 0x180 // 0600
+        private const val WEB_UI_ASSETS = "ui"
         private const val EXIT_GRACE_MS = 3000L
         private const val EXIT_FORCE_MS = 3000L
         private const val PORT_POLL_MS = 50L
