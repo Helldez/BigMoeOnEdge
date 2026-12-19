@@ -616,12 +616,17 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.58.0-bump`, commit `27d181f`: eight
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.58.0-bump`, commit `2cde998`: nine
 commits on upstream `ggml-org/llama.cpp` commit `76559a2` of 2026-12-19, 311 commits past `e43fe3b`. They are the
 expert-ready hook (section 3), the three Hexagon commits (section 3b), the RPC shape query, the prefetch of section
-3d, the device expert cache squashed into one (section 3c) and the CUDA matrix-vector change. The hook, the Hexagon
-weight writes and leading slots, the RPC commit and the prefetch moved over unchanged; the fused-output fix and the
-cache commit were rewritten as sections 3b and 3c say. What else moved under the engine at this base:
+3d, the device expert cache squashed into one (section 3c), the CUDA matrix-vector change, and a test fix. The hook,
+the Hexagon weight writes and leading slots, the RPC commit and the prefetch moved over unchanged; the fused-output fix
+and the cache commit were rewritten as sections 3b and 3c say. The test fix is for upstream's `test-llama-archs`,
+which CI's `hexagon-stub` job runs. Its non-host MoE cache config runs where a device accepts a matmul over a view of a
+cache bank. Since the leading-slots commit, the Hexagon backend accepts that view and still refuses the fixture's
+24-wide F32 down experts, as it refuses any F32 weight whose rows are not a multiple of 32. The context then refuses
+the config and the test stopped with exit code 255; that config is now skipped, as on a device that runs no lookup.
+What else moved under the engine at this base:
 
 - **`llama_model_n_embd_nextn`** (#34462): the width of a model's MTP hidden row, wider than `n_embd` on a model
   with hyper-connections (Qwen 4, DeepSeek V4). The engine sizes its own MTP head's device rows from it

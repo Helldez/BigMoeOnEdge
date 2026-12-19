@@ -8,7 +8,7 @@ Semantic Versioning.
 
 ### Added
 - **Mistral's NemoChonk models load** with llama.cpp moved to upstream `76559a2` of 2026-12-19, 311 commits
-  past the 0.56 base. The fork's eight commits moved with it ([docs/seam.md](docs/seam.md)); every
+  past the 0.56 base. The fork's commits moved with it ([docs/seam.md](docs/seam.md)); every
   byte-identity gate passes on the new pin. NemoChonk has no gate of its own yet.
 - **Qualcomm's Adreno kernels ship with their licence.** The OpenCL backend calls Qualcomm's binary kernels
   for the dense matmuls and flash attention of a prompt on Adreno 840/850 phones and Snapdragon X2 laptops
