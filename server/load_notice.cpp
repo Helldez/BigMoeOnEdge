@@ -70,6 +70,8 @@ json LoadNotice::keep_in(std::string path, long long now) {
         } catch (const std::exception &) {
             // A record that does not parse says nothing: it is dropped below.
         }
+        // Closed before the record is written or removed below: Windows removes no file still open.
+        in.close();
         // dt:srv.load-notice.recover
         if (record_.is_object() && record_.value("outcome", "") == k_loading) {
             record_["outcome"] = k_ended_engine;
