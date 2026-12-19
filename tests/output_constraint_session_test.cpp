@@ -588,6 +588,62 @@ void session_penalties(const std::string & model) {
           p2.result.generated_text + " | " + a2.result.generated_text);
 }
 
+// A raw prompt (a text completion) on a chat session reuses what the context holds, as a chat turn
+// does (#853): sent again it prefills one token, extended it prefills the new part, and every answer is
+// the one a fresh session gives. A chat turn after it answers as it does on a fresh session.
+void raw_prefix_reuse(const std::string & model) {
+    const auto raw = [](const std::string & prompt) {
+        bmoe::GenerateRequest req;
+        req.raw = true;
+        req.prompt = prompt;
+        req.clear_kv = false;
+        req.n_predict = 12;
+        return req;
+    };
+    const auto fresh = [&](const bmoe::GenerateRequest & req) {
+        std::string error;
+        auto session = bmoe::Session::open(config(model, false), error);
+        if (session) return generate(*session, req);
+        Captured captured;
+        captured.result.error = error;
+        return captured;
+    };
+    const std::string base = "Once upon a time there was a small village by the sea, and";
+    const auto same = [](const Captured & a, const Captured & b) {
+        return a.result.ok && b.result.ok && a.pieces == b.pieces && a.result.generated_text == b.result.generated_text;
+    };
+
+    std::string error;
+    auto session = bmoe::Session::open(config(model, false), error);
+    check(session != nullptr, "raw reuse: the session opens", error);
+    if (!session) return;
+    const auto first = generate(*session, raw(base));
+    const int whole = first.result.summary.n_prompt;
+    check(first.result.ok && whole > 1, "raw reuse: a first raw prompt prefills it whole", first.result.error);
+    const auto again = generate(*session, raw(base));
+    check(again.result.summary.n_prompt == 1 && same(first, again),
+          "raw reuse: the same prompt sent again prefills one token and answers the same",
+          "prefilled " + std::to_string(again.result.summary.n_prompt) + " of " + std::to_string(whole));
+    const auto longer = raw(base + " the fishermen");
+    const auto extended = generate(*session, longer);
+    const auto extended_fresh = fresh(longer);
+    check(extended.result.summary.n_prompt < extended_fresh.result.summary.n_prompt && same(extended, extended_fresh),
+          "raw reuse: an extended prompt prefills the new part and answers as a fresh session does",
+          "prefilled " + std::to_string(extended.result.summary.n_prompt) + " against " +
+              std::to_string(extended_fresh.result.summary.n_prompt));
+    bmoe::GenerateRequest chat;
+    chat.messages = {{"user", "x"}};
+    chat.clear_kv = false;
+    chat.n_predict = 8;
+    chat.think = false;
+    const auto after = generate(*session, chat);
+    check(same(after, fresh(chat)), "raw reuse: a chat turn after raw prompts answers as on a fresh session",
+          after.result.error);
+    const auto back = generate(*session, raw(base));
+    check(same(back, first), "raw reuse: a raw prompt after a chat turn answers as the first one did",
+          back.result.error);
+}
+
 int main(int argc, char ** argv) {
     if (argc != 2) {
         std::fprintf(stderr, "usage: bmoe_output_constraint_session_test <tiny-model.gguf>\n");
@@ -607,5 +663,6 @@ int main(int argc, char ** argv) {
     streamed_identity(argv[1], true, oracle);
     request_controls(argv[1]);
     session_penalties(argv[1]);
+    raw_prefix_reuse(argv[1]);
     return failures ? 1 : 0;
 }

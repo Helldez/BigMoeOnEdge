@@ -2874,8 +2874,9 @@ flowchart TD
 - parent: —
 - code: `core/src/engine/turn_prompt.cpp` · `Turn::render_prompt`
 - condition: `if (!chat_on) {`
-- No chat template, or a raw request (`req.raw`, a text completion, which needs `clear_kv` and takes
-  no messages, tools, schema or grammar) → the prompt as given.
+- No chat template, or a raw request (`req.raw`, a text completion, which takes no messages, tools,
+  schema or grammar) → the prompt as given. A raw request on a chat session still reuses the KV
+  (`req.reuse`).
 - Otherwise → messages replace the history, or a user message is pushed. The template is then
   applied.
 - A template that throws:
@@ -2938,8 +2939,10 @@ flowchart TD
 #### `req.reuse` — Reuse the KV prefix this conversation already holds
 - parent: —
 - code: `core/src/engine/turn_prompt.cpp` · `Turn::reuse_kv_prefix`
-- condition: `if (!chat_on || im.kv.empty()) return;`
-- Raw prompts, or an empty KV → prefill everything.
+- condition: `if (!keeps_kv || im.kv.empty()) return;`
+- A session opened without chat turns (no token record), or an empty KV → prefill everything. A
+  raw prompt on a chat session is diffed like any other turn: a repeated text completion prefills
+  only what changed.
 - Otherwise → the common prefix is kept, but at least one token is always prefilled. An image must
   be the same span at the same place.
 
@@ -2979,7 +2982,7 @@ flowchart TD
 - parent: `req.prefill.chunk`
 - when: each piece
 - code: `core/src/engine/turn_prompt.cpp` · `Turn::prefill`
-- condition: `if (chat_on && i > (int) n_common && im.checkpoints.wanted_at(stops, i, chunk))`
+- condition: `if (keeps_kv && i > (int) n_common && im.checkpoints.wanted_at(stops, i, chunk))`
 - At user turn starts, and near the prompt's end (`k_checkpoint_tail_tokens + n_ubatch`, and 4),
   each spaced at least `checkpoint_min_step` apart. Then one at the end of an image, and one at
   the prompt's end.

@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+- **A text completion reuses what the context already holds** (#853). `/completion` and
+  `/v1/completions` started every request from an empty context, so regenerating a 9666-token prompt
+  prefilled all of it again, about 12 s each time. A raw prompt is now diffed against the context's
+  tokens like a chat turn: sent again it prefills one token, extended it prefills the new part, and a
+  chat turn after it keeps whatever prefix still matches. The answer is the one a fresh context gives,
+  token for token (a session test checks it). The engine keeps one record of what its context holds on
+  any chat session, whether or not a turn speaks through the template.
+
 ## [0.58.0] - 2026-12-19
 
 ### Added

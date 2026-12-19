@@ -10,12 +10,10 @@ namespace bmoe {
 bool Session::Impl::Turn::render_prompt() {
     // A message list replaces the engine-held conversation instead of adding one user turn to it.
     const bool replace = !req.messages.empty();
-    // A raw turn is fed as text from an empty context; anything that speaks through the template,
-    // or a context holding a conversation the raw tokens would not be appended to, is refused.
-    if (req.raw && (replace || !req.tools.empty() || structured() || !req.grammar.empty() || !req.clear_kv))
-        return fail(RunError::InvalidRequest,
-                    !req.clear_kv ? "a raw prompt starts from an empty context: it needs clear_kv"
-                                  : "a raw prompt takes no messages, tools, response format or grammar");
+    // A raw turn is fed as text; anything that speaks through the template is refused. Its tokens
+    // are diffed against what the context holds like any other turn's (reuse_kv_prefix).
+    if (req.raw && (replace || !req.tools.empty() || structured() || !req.grammar.empty()))
+        return fail(RunError::InvalidRequest, "a raw prompt takes no messages, tools, response format or grammar");
     if (replace && !chat_on)
         return fail(RunError::NeedsChatMode, "a message list needs chat turns: open the session with {chatml} on");
     // The images, in the order the rendered prompt places their markers: a message list renders
@@ -199,14 +197,15 @@ Session::Impl::Turn::ShownView Session::Impl::Turn::shown_view(const common_chat
     }
 }
 
-// Reuse the KV prefix already decoded from earlier turns (chat mode only): find how many
+// Reuse the KV prefix already decoded from earlier turns (on a chat session, a raw prompt's turn
+// included: the diff is over tokens, whatever rendered them): find how many
 // leading tokens still match the cache, drop the divergent tail, and prefill only the suffix.
 // Keeping at least one token to decode means a turn is never a no-op. clear_kv leaves
 // kv_tokens empty, so n_common = 0 and this reduces to a full prefill — the one-shot path the
 // byte-identity gates exercise stays unchanged.
 void Session::Impl::Turn::reuse_kv_prefix() {
     // dt:req.reuse
-    if (!chat_on || im.kv.empty()) return;
+    if (!keeps_kv || im.kv.empty()) return;
     const size_t max_common = tokens.size() > 0 ? tokens.size() - 1 : 0;
     n_common = im.kv.common_prefix(tk.stream, max_common);
     // A memory that cannot be cut here (a recurrent state, a sliding window) goes back to the
@@ -224,7 +223,7 @@ void Session::Impl::Turn::reuse_kv_prefix() {
 // Roll this turn back to the state before it started: drop the KV added this turn, forget the
 // tokens we fed, and un-append the user message. Used on cancel so prior turns stay usable.
 void Session::Impl::Turn::rollback_turn() {
-    if (chat_on) {
+    if (keeps_kv) {
         // A cleared context cannot leave a reusable prefix in the bookkeeping: n_common follows it.
         n_common = im.keep_kv_prefix(n_common);
         undo_history();
@@ -234,7 +233,7 @@ void Session::Impl::Turn::rollback_turn() {
     // Whatever the target rolled back to, the draft context follows: a cancelled turn that left
     // the two at different positions would fail the NEXT turn, not this one.
     if (im.ctx_dft) {
-        const llama_pos keep = chat_on ? im.kv.pos_at(n_common) : 0;
+        const llama_pos keep = keeps_kv ? im.kv.pos_at(n_common) : 0;
         if (!llama_memory_seq_rm(llama_get_memory(im.ctx_dft.get()), 0, keep, -1)) {
             llama_memory_clear(llama_get_memory(im.ctx_dft.get()), true);
             // Both contexts must resume at the same prefix after an aborted turn.
@@ -347,9 +346,9 @@ bool Session::Impl::Turn::prefill() {
         int chunk = span ? (int) span->n_tokens : std::min(pf_step, run_end - i);
         // A text piece stops where a checkpoint is due (a user message's start, the prompt's last
         // tokens), and the checkpoint is taken at the start of the piece, before it is decoded.
-        if (chat_on && !span) chunk = (int) (im.checkpoints.next_stop(stops, i, chunk) - i);
+        if (keeps_kv && !span) chunk = (int) (im.checkpoints.next_stop(stops, i, chunk) - i);
         // dt:req.checkpoint.create
-        if (chat_on && i > (int) n_common && im.checkpoints.wanted_at(stops, i, chunk))
+        if (keeps_kv && i > (int) n_common && im.checkpoints.wanted_at(stops, i, chunk))
             im.checkpoints.create(im.checkpoint_contexts(), i, turn,
                                   !user_starts.empty() && (size_t) i == user_starts.front());
         if (im.prefill) {
@@ -401,7 +400,7 @@ bool Session::Impl::Turn::prefill() {
         // block), where a memory that cannot be cut falls back to the newest checkpoint before the
         // divergence. Without one here that was the one before the image, and the image was
         // encoded and prefilled again on every turn after it.
-        if (chat_on && span) im.checkpoints.create(im.checkpoint_contexts(), i, turn);
+        if (keeps_kv && span) im.checkpoints.create(im.checkpoint_contexts(), i, turn);
         // The draft context has to walk the prompt too: its KV must reach the last prompt position
         // or the first draft is made from a hidden state that never saw the prompt. It is a second
         // context on the host's backends, so the weights go home for its walk, slots kept, and the
@@ -423,10 +422,10 @@ bool Session::Impl::Turn::prefill() {
     im.place_prefill(false); // decode reads the host bindings
     prefill_device_nodes = im.hook->device_nodes() - device_nodes0;
     // The suffix is now in the KV; record it so the next turn can diff against it.
-    if (chat_on) im.kv.append(tk.stream, n_common, (size_t) n_prompt);
+    if (keeps_kv) im.kv.append(tk.stream, n_common, (size_t) n_prompt);
     // The end of this prompt is where the next request most often diverges: a client sends the
     // answer back as text, and the template's tokens for it need not be the ones sampled.
-    if (chat_on && im.checkpoints.create(im.checkpoint_contexts(), n_prompt, turn) && !im.checkpoint_size_logged) {
+    if (keeps_kv && im.checkpoints.create(im.checkpoint_contexts(), n_prompt, turn) && !im.checkpoint_size_logged) {
         im.checkpoint_size_logged = true;
         log_printf(LogLevel::Info, "context checkpoints: %.1f MiB each, up to %d kept",
                    units::to_mib((double) im.checkpoints.bytes() / im.checkpoints.count()), im.cfg.ctx_checkpoints);

@@ -580,12 +580,12 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
     gr.tool_choice = req.tool_choice;
     gr.parallel_tool_calls = req.parallel_tool_calls;
     gr.clear_kv = false;
-    // A text completion is no conversation: it starts from an empty context, and the chat turn after
-    // it prefills its conversation again.
+    // A text completion is no conversation, but the context's tokens are reused all the same: a
+    // prompt sent again (a regenerate) or extended prefills only what changed, as llama-server's
+    // cache_prompt does, and a chat turn after it diffs against what the completion left.
     if (req.raw) {
         gr.raw = true;
         gr.prompt = req.prompt;
-        gr.clear_kv = true;
     }
     gr.n_predict = req.n_predict;
     gr.think = req.think;
