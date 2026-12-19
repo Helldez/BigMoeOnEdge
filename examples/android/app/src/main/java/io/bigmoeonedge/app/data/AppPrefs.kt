@@ -31,8 +31,9 @@ object AppPrefs {
     fun setPort(ctx: Context, port: Int) = prefs(ctx).edit().putInt("port", port).apply()
 
     /**
-     * The key clients send as a bearer token when the server is shared. Generated once per install,
-     * random, and shown in Settings; a new one is one tap away. Never sent anywhere by the app.
+     * The key clients send as a bearer token, shared on the network or bound to loopback alone.
+     * Generated once per install, random, and shown in Settings; a new one is one tap away. Never
+     * sent anywhere by the app.
      */
     fun apiKey(ctx: Context): String {
         prefs(ctx).getString("api_key", null)?.let { return it }

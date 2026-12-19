@@ -6604,6 +6604,101 @@ int main() {
                   "device-cache draft, short prompts here: the draft's decode decides, kept");
         }
 
+        // ── the side is chosen with the draft it would serve with ──
+        // The rates of a 16 GB laptop and a 35B MoE model: the cache without a draft timed slower than the
+        // stream, and drafting from it the fastest of all. Weighed without its draft the cache lost for good.
+        {
+            ModelProfile lost_alone = headed;
+            lost_alone.knobs.device_cache_tps = 13.4;
+            lost_alone.knobs.no_device_cache_tps = 19.8;
+            for (const int d : {PlannerPolicy::defaults().draft_tokens, PlannerPolicy::defaults().draft_tokens_wide}) {
+                VerifyCurve v;
+                v.width = (uint32_t) (1 + d);
+                v.bytes_per_step = lost_alone.token_cycle_bytes * 8 / 5;
+                v.curve = prior_hit_curve(lost_alone.expert_bytes, lost_alone.token_cycle_bytes);
+                lost_alone.verify_curves.push_back(v);
+            }
+            const auto why = [&](const Plan & p) {
+                const Decision * x = find(p, "device-cache-mb");
+                return x ? x->reason : std::string("no decision");
+            };
+            const auto streams = [](const Plan & p) {
+                return p.config.moe.enabled && p.config.moe.device_cache_mb == 0 && !p.config.spec.enabled();
+            };
+            const Plan tried = plan_on(long_ctx, lost_alone, keep);
+            check(on_cache(tried) && tried.config.spec.is_mtp() && tried.config.trial.spec_side == 1 &&
+                      tried.config.trial.device_tier < 0 && validate(tried.config).ok &&
+                      why(tried).find("the model's own head") != std::string::npos,
+                  "side with its draft: a cache that lost alone is served once with its draft, and timed", why(tried));
+            // The side is weighed at the rate the draft's own rule gives the configuration that serves: asked on a
+            // part of it (no fill lanes yet) the same draft was priced on copied misses and never paid.
+            const Decision * spec_said = find(tried, "spec");
+            const auto rate_after = [](const std::string & text, const std::string & mark) {
+                const size_t at = text.find(mark);
+                return at == std::string::npos ? -1.0 : std::atof(text.c_str() + at + mark.size());
+            };
+            const double weighed_at = rate_after(why(tried), "it decodes at ");
+            const double served_at = spec_said ? rate_after(spec_said->reason, "on this machine (") : -2.0;
+            check(weighed_at > 0.0 && std::fabs(weighed_at - served_at) < 0.02,
+                  "side with its draft: weighed at the price of the configuration that serves",
+                  std::to_string(weighed_at) + " against " + std::to_string(served_at));
+            ModelProfile none = lost_alone;
+            none.has_mtp = false;
+            check(streams(plan_on(long_ctx, none, keep)), "side with its draft: no draft, the faster stream stays");
+            ModelProfile won = lost_alone;
+            won.knobs.spec_tps = 33.0;
+            won.knobs.no_spec_tps = 15.0;
+            won.knobs.spec_accept = 0.6;
+            won.knobs.spec_draft = PlannerPolicy::defaults().draft_tokens;
+            const Plan kept = plan_on(long_ctx, won, keep);
+            check(on_cache(kept) && kept.config.spec.is_mtp() && !names_side(kept.config.trial),
+                  "side with its draft: measured faster, the pair stays and no load times anything", why(kept));
+            ModelProfile slow = won;
+            slow.knobs.spec_tps = 18.0;
+            check(streams(plan_on(long_ctx, slow, keep)),
+                  "side with its draft: measured slower than the stream, the stream is back",
+                  why(plan_on(long_ctx, slow, keep)));
+            ModelProfile failed = lost_alone;
+            failed.knobs.spec_unviable = MeasuredKnobs::unviable_max;
+            check(streams(plan_on(long_ctx, failed, keep)),
+                  "side with its draft: a draft whose loads failed here counts for nothing");
+            RunConfig sampled = long_ctx;
+            sampled.sampling.temp = 0.8f;
+            check(streams(plan_on(sampled, lost_alone, keep)),
+                  "side with its draft: a session the plan arms no draft in is weighed without one");
+            // The head in a file of its own: the plan made again with it armed keeps the side too.
+            ModelProfile filed = lost_alone;
+            filed.has_mtp = false;
+            filed.mtp_head_file = {"/m/mtp-head.gguf", 600 * MiB};
+            const Plan f = plan_on(long_ctx, filed, keep);
+            check(on_cache(f) && f.config.spec.mtp_head == "/m/mtp-head.gguf" && f.config.trial.spec_side == 1 &&
+                      validate(f.config).ok,
+                  "side with its draft: a head in a file of its own is weighed the same", why(f));
+
+            // A draft the caller typed: each side at what its drafting loads decoded, never at what it
+            // decodes without one, and each is timed until it has that rate.
+            RunConfig with_head = long_ctx;
+            with_head.spec.source = DraftSource::mtp;
+            with_head.spec.draft_max = PlannerPolicy::defaults().draft_tokens;
+            PlanRequest pinned = keep;
+            pinned.pinned = {"spec"};
+            const Plan first_typed = plan_on(with_head, lost_alone, pinned);
+            check(on_cache(first_typed) && first_typed.config.trial.device_tier == 1,
+                  "typed draft: the sides' rates without a draft do not decide, and this load times its own",
+                  why(first_typed));
+            ModelProfile both = lost_alone;
+            both.knobs.device_cache_draft_tps = 33.0;
+            both.knobs.no_device_cache_draft_tps = 21.0;
+            const Plan settled_typed = plan_on(with_head, both, pinned);
+            check(on_cache(settled_typed) && settled_typed.config.spec.is_mtp() &&
+                      !names_side(settled_typed.config.trial),
+                  "typed draft: both sides timed drafting, the faster serves every load", why(settled_typed));
+            std::swap(both.knobs.device_cache_draft_tps, both.knobs.no_device_cache_draft_tps);
+            const Plan other = plan_on(with_head, both, pinned);
+            check(other.config.moe.enabled && other.config.spec.is_mtp() && !names_side(other.config.trial),
+                  "typed draft: the stream where it drafts faster", why(other));
+        }
+
         // A draft typed by hand is the person's: kept as typed, the rule silent. A width typed alone is
         // the width the rule arms.
         {

@@ -53,7 +53,7 @@ PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
                 bus.publish("plan_progress",
                             json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
             },
-            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get());
+            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get(), opt.data_dir);
     });
     bus.publish("plan_progress", json{{"step", "done"}});
     p.seq = ++plan_seq;

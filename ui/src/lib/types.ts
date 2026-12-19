@@ -112,7 +112,7 @@ export interface Info {
   version: string;
   overlap_available: boolean;
   planner_available: boolean;
-  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number };
+  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number; backend_warnings?: string[] };
   state: ServerState;
   error: string;
   model: ModelInfo | null;

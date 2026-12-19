@@ -7,6 +7,37 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+- **An MTP head in a file of its own is paired with its model, and can be downloaded** (#931, from #930).
+  Head files cut out of their model keep the model's block count (ggml-org's and unsloth's Qwen4-35B-A3B
+  heads declare 41 blocks and carry only block 40), and the server counted a file as a head only where
+  every declared block was one. So it listed such a file as a model, never paired it, dropped it when it
+  was chosen in Settings, and the Hugging Face check refused to download it. A file not part of a split
+  whose tensors start at its first prediction block is now a head, read from the header (`first_block`).
+  The check also offers a draft file (a head or a draft model) for download like a projector or an
+  adapter, where it lands beside the models and is paired by its header.
+
+### Added
+- **The sidebar says which version is running** (#932, from #930), at its foot under the engine card, on
+  the web and desktop UI. It is the engine's own number from `GET /api/info`, as the phone apps show it
+  in Settings, so a browser on a server elsewhere names that server's version. A bug report no longer has
+  to ask for it.
+
+- **`--auto` finds the device cache that drafts, on a machine whose GPU shares the memory.** A streamed
+  model is served from the cores or from a device expert cache, and the two were compared without a draft;
+  the model's own head was considered only for the side that had won. Where the cache alone was the slower
+  one, the cache drafting with the head was never tried. The device side is now weighed with the draft it
+  would serve with, measured where a load timed it. With `--mtp` or `--drafter` typed, each load now also
+  keeps what its side decoded, so the choice settles on a measurement instead of two close estimates.
+- **A routing record taken while the model drafts is read one token at a time.** Such a load records every
+  verify as one batch of several positions, and each was counted as a single token: a verify then looked
+  twice as heavy to read, and the plan priced the draft at half its speed or less and kept it off. Records
+  already on disk are read correctly too.
+
+- **A compute module that hangs on first load no longer holds up every start** (#862). The server
+  and CLI try the module in a child first. After 120 seconds they stop the child and continue with
+  the other backends. The log and app name the skipped module and say how to retry. The desktop
+  shows which module it is waiting for. [How it works](docs/backends.md#when-a-backend-module-never-finishes-loading).
+
 - **A plan no longer counts on taking back memory that nothing can take back** (#927). On a 12 GB
   phone, Qwen4-35B-A3B planned to hold 5.6 GiB with 5.5 free and the phone restarted while it loaded.
   Two rules let the plan reach that point: the expert cache moved onto a device that shares the host's

@@ -35,7 +35,9 @@ written from it by `scripts/words.py`; a key any UI names that the dictionary la
   (working, needs you, stopped with an error) instead of the time while it is not idle; rename and
   delete on each row, delete asked twice. At its foot, the engine card: Moe in the engine's mood
   ([design.md](design.md), "The mascot"), the loaded model and the engine's state in words (it leads
-  to Models). On the desktop it folds to a rail of icons, remembered.
+  to Models), and under it the engine's version, as `GET /api/info` gives it (the phone apps show the
+  same in Settings). On the desktop it folds to a rail of icons, remembered, and the version is left
+  out of the rail.
 - **The screen**, in the middle: the open conversation, or the screen picked in the sidebar, in a
   readable column.
 - **The preview pane**, on the right beside a conversation, for a file the agent produced or

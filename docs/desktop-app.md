@@ -24,6 +24,12 @@ UI the server serves, so the app and a browser show the same thing. The server's
 `<data>/logs/server.log` (the run before is kept as `server.log.1`). One copy of the app runs per
 user: a second start brings the first one's window forward and exits.
 
+During a backend check, `/health` answers `503` with `code: "starting"`. The app keeps waiting
+and shows the module name. Each new step restarts the 90-second wait, with a further 120 seconds
+for a child probe. Repeating the same step buys no more time. A `503` with `no_model` means the
+server can already serve the UI. A [skipped module](backends.md#when-a-backend-module-never-finishes-loading)
+is named there with instructions for retrying it.
+
 Closing the window keeps the app in the tray (the menu bar on macOS) when the person chose that
 (`closeToTray`, on by default); Quit, in the tray menu, the app menu or Cmd-Q, stops the server. The
 tray menu also has **Restart Server**. Per system:

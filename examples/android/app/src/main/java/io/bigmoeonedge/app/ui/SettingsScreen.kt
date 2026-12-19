@@ -346,21 +346,24 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
             AppPrefs.setShareOnNetwork(context, on)
             Engine.restart(context)
         }
-        if (!share) return@FoldCard
-        Text("Address", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (lan.isEmpty()) {
-            Text(
-                "Not on a Wi-Fi or Ethernet network: no other device can reach the engine until the phone joins one.",
-                fontSize = 12.sp, color = warnColor(),
-            )
-        }
-        if (port == null && lan.isNotEmpty()) Hint("The engine is starting; its address appears once it listens.")
-        if (port != null) lan.forEach { ip ->
-            val address = LanAddress.address(ip, port)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(address, fontFamily = MonoFont, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                TextButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(address)) }) { Text("Copy") }
+        if (share) {
+            Text("Address", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (lan.isEmpty()) {
+                Text(
+                    "Not on a Wi-Fi or Ethernet network: no other device can reach the engine until the phone joins one.",
+                    fontSize = 12.sp, color = warnColor(),
+                )
             }
+            if (port == null && lan.isNotEmpty()) Hint("The engine is starting; its address appears once it listens.")
+            if (port != null) lan.forEach { ip ->
+                val address = LanAddress.address(ip, port)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(address, fontFamily = MonoFont, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    TextButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(address)) }) { Text("Copy") }
+                }
+            }
+        } else if (port != null) {
+            Hint("On this phone: base URL http://127.0.0.1:$port/v1, and the key below.")
         }
         Text("API key", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // Masked: the screen may be seen or recorded, and the key is what lets a device in. On its
@@ -376,8 +379,9 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
             TextButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(key)) }) { Text("Copy") }
             TextButton(shape = Corner, onClick = { key = AppPrefs.regenerateApiKey(context); Engine.restart(context) }) { Text("New key") }
         }
-        if (first != null && port != null) Hint("In a client: base URL ${LanAddress.url(first, port)}, and the key above.")
+        if (share && first != null && port != null) Hint("In a client: base URL ${LanAddress.url(first, port)}, and the key above.")
         PortField(port)
+        if (!share) return@FoldCard
         // Where the clients are switched on, what they need: said here whether or not the status
         // line's warning was dismissed.
         if (ctx?.short == true) {

@@ -298,6 +298,25 @@ int main() {
         const RoutingTrace same = verify_trace(t, 1, one);
         check(same.batches.size() == t.batches.size() && one == 400, "verify trace: a width of one is the trace itself",
               std::to_string(one));
+
+        // The same three tokens as a load that drafts records them: two positions verified at once, then one.
+        RoutingTrace drafted = t;
+        drafted.batches = {t.batches[0], t.batches[1], {0, true, {0, 1, 1, 5}}, {1, true, {2, 3, 3, 4}},
+                           t.batches[6], t.batches[7]};
+        const auto same_batches = [](const RoutingTrace & a, const RoutingTrace & b) {
+            if (a.batches.size() != b.batches.size()) return false;
+            for (size_t i = 0; i < a.batches.size(); ++i)
+                if (a.batches[i].layer != b.batches[i].layer || a.batches[i].decode != b.batches[i].decode ||
+                    a.batches[i].experts != b.batches[i].experts)
+                    return false;
+            return true;
+        };
+        check(same_batches(per_token_trace(drafted), t),
+              "per-token trace: a drafted load's steps are the tokens in them");
+        check(same_batches(per_token_trace(t), t), "per-token trace: a plain load's trace is unchanged");
+        RoutingTrace odd = t;
+        odd.batches[2].experts = {0, 1, 5};
+        check(same_batches(per_token_trace(odd), odd), "per-token trace: a batch of no whole number of picks stays");
     }
 
     return failures ? 1 : 0;

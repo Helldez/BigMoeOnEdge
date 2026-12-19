@@ -15,9 +15,7 @@
 
 namespace bmoe::desktop {
 
-// How long a server is given to answer (kServerReadyPath) after it starts. It probes nothing and loads no
-// model at start, so seconds are the norm; the margin is for a first start, when the system
-// checks a freshly installed binary and a GPU backend compiles its kernels.
+// How long to wait without progress. A new probe gets its own bounded allowance.
 inline constexpr std::chrono::seconds kServerStartTimeout{90};
 
 class ServerSupervisor {
@@ -36,7 +34,8 @@ public:
                const std::string & port_file,
                int & port,
                std::string & err,
-               bool & stuck_after_bind);
+               bool & stuck_after_bind,
+               const std::function<void(const std::string &)> & progress);
     // Stops the server, if one runs, and waits for it to be gone.
     void stop();
     bool running() const { return running_; }

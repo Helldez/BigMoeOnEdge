@@ -7,3 +7,14 @@ target_compile_features(bmoe_frontend PUBLIC cxx_std_17)
 if(WIN32)
     target_link_libraries(bmoe_frontend PUBLIC shell32 ole32)
 endif()
+
+# Only the server and CLI load compute modules. The desktop supervisor also uses
+# bmoe_frontend but must not link the engine or its driver dependencies.
+if(BMOE_HAVE_LLAMA)
+    add_library(bmoe_backend_start STATIC backend_start.cpp)
+    target_link_libraries(bmoe_backend_start PUBLIC bmoe_frontend PRIVATE bmoe_core)
+    target_include_directories(bmoe_backend_start PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+    if(BMOE_BACKEND_MODULES AND NOT ANDROID AND NOT IOS)
+        target_compile_definitions(bmoe_backend_start PRIVATE BMOE_PROBE_MODULES=1)
+    endif()
+endif()

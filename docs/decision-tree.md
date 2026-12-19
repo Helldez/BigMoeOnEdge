@@ -284,6 +284,7 @@ A model is loaded by `load_current_locked`. A request then runs on the session t
 <!-- dt:graph srv -->
 ```mermaid
 flowchart TD
+    srv_start_waiting["<b>srv.start.waiting</b><br/>The server reports startup progress before serving the app"]
     srv_defaults_overlap["<b>srv.defaults.overlap</b><br/>The server's default overlap is what the backend can do"]
     srv_layers["<b>srv.layers</b><br/>Settings layers: defaults #lt; plan #lt; person #lt; launch"]
     srv_api_think["<b>srv.api-think</b><br/>An API client thinks unless the operator said otherwise"]
@@ -368,6 +369,7 @@ flowchart TD
     srv_load_admit --> srv_loader_open_current
     srv_loader_fallback --> srv_loader_accept_fallback
     srv_load_admit --> srv_loader_stopped
+    srv_start_waiting -.-> srv_defaults_overlap
     srv_defaults_overlap -.-> srv_layers
     srv_layers -.-> srv_config_unmet
     srv_config_unmet -.-> srv_forget_missing
@@ -393,6 +395,14 @@ flowchart TD
     srv_load_admit -.-> srv_cancel_job
 ```
 <!-- /dt:graph -->
+
+#### `srv.start.waiting` — The server reports startup progress before serving the app
+- parent: —
+- code: `server/server_run.cpp` · `register_guards`
+- condition: `if (startup.waiting(res)) return httplib::Server::HandlerResponse::Handled;`
+- yes → an allowed request gets HTTP 503 with `starting`. The desktop waits for a new step or
+  the end of startup. A repeated step cannot renew the wait.
+- no → route the request normally. A server with no model can already serve the UI.
 
 #### `srv.defaults.overlap` — The server's default overlap is what the backend can do
 - parent: —
@@ -502,7 +512,9 @@ flowchart TD
 - projector → of those as wide as the model reads, the ones naming the model where any do, else every one
   where the model is alone in its folder, else none: a width alone is shared by many models. The smallest
   where they are one projector's precisions, none where they are different ones.
-- a draft file → the one that fits; none or several is no choice.
+- a draft file → the one that fits; none or several is no choice. A head file is one by its header: every
+  declared block a prediction block, or, in a file not part of a split, no tensor below the first prediction
+  block (`file_role`), since a head cut out of its model keeps the model's block count.
 
 #### `srv.load.draft-file` — A draft file is used only by the source that reads it
 - parent: `srv.load.auto`
@@ -870,6 +882,7 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_backend_probe["<b>plan.facts.backend-probe</b><br/>Check a backend module before entering its loader"]
     plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_fit_host_only["<b>plan.fit.host-only</b><br/>A run on the cores is fitted on the cores"]
@@ -883,6 +896,7 @@ flowchart TD
     plan_backends["<b>plan.backends</b><br/>One backend per card"]
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
+    plan_shared_cache_draft["<b>plan.shared-cache.draft</b><br/>The device side is weighed with the draft it would serve with"]
     plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>No fill lanes: the cache's misses priced as the copy they are"]
     plan_shared_cache_staged["<b>plan.shared-cache.staged</b><br/>A device the host cannot write in place: its misses staged and uploaded"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
@@ -935,6 +949,7 @@ flowchart TD
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
+    plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
     plan_shared_cache -->|"the cache side is priced on fill lanes"| plan_shared_cache_staged
     plan_tier -->|"a device qualifies"| plan_tier_rates
@@ -964,7 +979,8 @@ flowchart TD
     plan_facts_head_file -.-> plan_facts_gate
     plan_facts_gate -.-> plan_facts_stop
     plan_facts_stop -.-> plan_facts_storage
-    plan_facts_storage -.-> plan_facts_backend_variant
+    plan_facts_storage -.-> plan_facts_backend_probe
+    plan_facts_backend_probe -.-> plan_facts_backend_variant
     plan_facts_backend_variant -.-> plan_facts_backends
     plan_facts_backends -.-> plan_fit_host_only
     plan_fit_host_only -.-> plan_layout_narrow
@@ -1089,6 +1105,15 @@ flowchart TD
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
 - The server always probes.
 
+#### `plan.facts.backend-probe` — Check a backend module before entering its loader
+- parent: —
+- code: `core/src/plan/hardware_probe.cpp` · `load_module_logged`
+- condition: `if (guard && !guard->begin(path, step)) return;`
+- yes → skip this module and say why. The front-end remembers a timeout or crash. A child
+  that could not start leaves no verdict.
+- no → keep the registration order and the CPU variant choice. A parent load interrupted before
+  it returned leaves a marker that makes the next start check the module again.
+
 #### `plan.facts.backend-variant` — Pick a scored backend variant or the base module
 - parent: —
 - code: `core/src/plan/hardware_probe.cpp` · `choose_backend_module`
@@ -1195,7 +1220,7 @@ flowchart TD
 #### `plan.held-whole` — Shared memory: hold the whole model on the device, streaming as the fallback
 - parent: —
 - code: `core/src/plan/planner.cpp` · `plan_from`
-- condition: `if (!devices_share_host_memory(hw) || projected.fitted || room == 0) return shared_device_cache(std::move(p), hw, model, projected, req, pol);`
+- condition: `if (!devices_share_host_memory(hw) || projected.fitted || room == 0) return shared_device_cache(std::move(p), base, hw, model, projected, req, pol);`
 - It runs after a plan that streams experts, on a machine whose devices share host memory
   (Apple, an iGPU), when the model fits the memory it can hold.
 - A second `plan_once` with the whole room → when it places everything on one device without
@@ -1223,7 +1248,10 @@ flowchart TD
 - Each device left out is recorded with why (`Plan::kept_out`), which `plan.devices.unused` reads.
 - Both sides are priced: the stream at its own allocation, the device from its rates, the model's hit
   curve at the stream's cache size and the storage rate at the expert slice. A side a load measured
-  (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement.
+  (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement; where the caller typed a draft,
+  at what its drafting loads decoded (`device_cache_draft_tps`, `no_device_cache_draft_tps`), and the
+  device's price is then the draft's verify (`drafting_rate`).
+- The device side counts the draft it would serve with: `plan.shared-cache.draft`.
 - Where both sides served prompts here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`), each
   side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
@@ -1246,6 +1274,21 @@ flowchart TD
   `trial.answer_device` unless confirmed, `fallback` = the streaming plan. The ledger follows: the
   cache's row is its share of this pool, locked, and the prefill device's rows leave it (#927).
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
+
+#### `plan.shared-cache.draft` — The device side is weighed with the draft it would serve with
+- parent: `plan.shared-cache`
+- when: no draft typed, the cache not sized by hand
+- code: `core/src/plan/rule_shared_device.cpp` · `shared_device_cache`
+- condition: `if (!typed && !sized_by_caller) {`
+- condition: `with_draft = choose_spec(drafting, base, hw, m, projected, req, pol);`
+- `plan.spec` is asked on the device side as it would serve. Where it arms a draft, this side is weighed
+  at that draft's rate: measured by a load here (`spec_tps`, `drafter_tps`), else priced from the routing
+  record. An untimed pair that wins on its price is served by one load, which times it; measured slower
+  than the stream, the stream is back on the next.
+- The stream has no such rate: a verify widens the reads from the file, and `plan.spec` arms none there.
+- No draft, one that failed to open twice, a session that samples, or a draft with no price → the side
+  stands at its rate alone.
+- A plan made again with a draft file armed (`plan.draft-home`) reads that draft's rate the same way.
 
 #### `plan.shared-cache.copied` — No fill lanes: the cache's misses priced as the copy they are
 - parent: `plan.shared-cache`
@@ -1766,7 +1809,7 @@ flowchart TD
 #### `plan.spec` — A model drafts where its verify is priced faster than no draft
 - parent: —
 - code: `core/src/plan/rule_spec.cpp` · `choose_spec`
-- condition: `if (all.empty() || !req.measure_knobs) return;`
+- condition: `if (all.empty() || !req.measure_knobs) return 0.0;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
 - condition: `if (armed.spec.enabled() && (armed.sampling.temp > 0.0f || armed.sampling.penalized())) {`
 - Asked by `plan_run` on the plan as it will serve. The model has a draft

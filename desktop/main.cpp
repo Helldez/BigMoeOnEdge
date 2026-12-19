@@ -197,7 +197,10 @@ private:
                           port_path_, server::platform::current_pid(), network ? key_path_ : "", opt_.server_args);
         int port = 0;
         bool stuck_after_bind = false;
-        if (!sup_.start(launch, port_path_, port, err, stuck_after_bind)) {
+        const auto progress = [this](const std::string & module) {
+            w_.dispatch([this, module] { w_.set_html(page("Starting…", module.empty() ? "" : "Loading " + module)); });
+        };
+        if (!sup_.start(launch, port_path_, port, err, stuck_after_bind, progress)) {
             if (!quitting_) {
                 // A start that took its port but never answered is not about the port: the advice
                 // to pick another one would point at the wrong thing.
