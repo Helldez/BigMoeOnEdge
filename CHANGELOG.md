@@ -6,13 +6,20 @@ Semantic Versioning.
 
 ## [Unreleased]
 
-## [0.57.2] - 2026-12-17
-
 ### Fixed
 - **A compute module that hangs on first load no longer holds up every start** (#862). The server
   and CLI try the module in a child first. After 120 seconds they stop the child and continue with
   the other backends. The log and app name the skipped module and say how to retry. The desktop
   shows which module it is waiting for. [How it works](docs/backends.md#when-a-backend-module-never-finishes-loading).
+
+### Changed
+- **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
+  and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release
+  does; a person publishes the draft once it is complete, so nobody meets a release with half its files.
+  `scripts/gpu-cache-check.sh` says before tagging whether main has cached the GPU modules the release
+  needs (one not cached is built by the release, hours for CUDA on Windows), and the desktop build says
+  it at its top. Each file attached as soon as it was built (0.57.1's run) is withdrawn: it published a
+  release in pieces. Steps in `docs/releasing.md`.
 
 ## [0.57.1] - 2026-12-16
 

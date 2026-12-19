@@ -34,6 +34,7 @@ on:
       - third_party/llama.cpp
       - CMakeLists.txt
       - .github/workflows/gpu-modules.yml
+      - scripts/gpu-module-key.sh
       - scripts/fetch-cuda-redist.py
       - scripts/llama-targets.py
       - cmake/llama_targets.cmake
@@ -43,6 +44,7 @@ on:
     paths:
       - third_party/llama.cpp
       - .github/workflows/gpu-modules.yml
+      - scripts/gpu-module-key.sh
       - scripts/fetch-cuda-redist.py
       - scripts/llama-targets.py
       - cmake/llama_targets.cmake
@@ -85,15 +87,14 @@ jobs:
           ref: ${{ inputs.ref }}
 
       # The key: the toolkit, the pinned llama.cpp commit, and a digest of the files that decide
-      # how the module is configured and built. The top-level CMakeLists' project() line is left
-      # out: it carries the version, which moves with every release and changes nothing here.
+      # how the module is configured and built (scripts/gpu-module-key.sh, which
+      # scripts/gpu-cache-check.sh asks main's cache about before a release).
       - name: Cache key
         id: key
         shell: bash
-        run: |
-          LLAMA="$(git rev-parse HEAD:third_party/llama.cpp)"
-          INPUTS="$( { sed '/^project(/d' CMakeLists.txt; cat .github/workflows/gpu-modules.yml scripts/fetch-cuda-redist.py cmake/llama_targets.cmake; } | tr -d '\r' | sha256sum | cut -c1-16)"
-          echo "key=gpu-cuda-${{ matrix.target }}-$CUDA_VERSION-$LLAMA-$INPUTS" >> "$GITHUB_OUTPUT"
+        env:
+          TARGET: ${{ matrix.target }}
+        run: echo "key=$(bash scripts/gpu-module-key.sh cuda "$TARGET")" >> "$GITHUB_OUTPUT"
 
       - name: Restore the module
         id: cache
@@ -217,9 +218,7 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory '*'
-          LLAMA="$(git rev-parse HEAD:third_party/llama.cpp)"
-          INPUTS="$( { sed '/^project(/d' CMakeLists.txt; cat .github/workflows/gpu-modules.yml scripts/llama-targets.py cmake/llama_targets.cmake; } | sha256sum | cut -c1-16)"
-          echo "key=gpu-hip-linux-x86_64-rocm7.2.1-$LLAMA-$INPUTS" >> "$GITHUB_OUTPUT"
+          echo "key=$(bash scripts/gpu-module-key.sh hip linux-x86_64)" >> "$GITHUB_OUTPUT"
       - name: Restore the module
         id: cache
         uses: actions/cache/restore@v6

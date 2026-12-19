@@ -1,4 +1,5 @@
-# Builds the example-app APKs for a published release and attaches them to it.
+# Builds the example-app APKs when a release's tag is pushed and attaches them to the release's draft,
+# which a person publishes once every asset is on it (docs/releasing.md).
 #
 # Runs from a clean checkout of the release tag, so no local build residue can ride into a
 # published artifact (a stale cmake cache once shipped an OpenCL backend nobody chose — see
@@ -14,8 +15,8 @@
 name: release-apk
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   # Manual re-run for an existing release (e.g. to rebuild assets for an old tag), or a dry run
   # from any ref: the same container build, the APKs kept as a workflow artifact instead of
   # attached to a release. The one way to see the release recipe run before a release.
@@ -48,9 +49,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
         run: |
-          if [ "$EVENT" = "workflow_dispatch" ]; then T="$INPUT_TAG"; else T="$RELEASE_TAG"; fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then T="$INPUT_TAG"; else T="$PUSHED_TAG"; fi
           case "$T" in
             ''|*[!A-Za-z0-9._-]*) echo "not a plain tag name: '$T'"; exit 1 ;;
           esac
@@ -209,7 +210,7 @@ jobs:
           if unzip -l "$APK" | grep -q 'lib/arm64-v8a/libOpenCL.so'; then echo "the OpenCL stand-in library is in the APK"; exit 1; fi
 
       - name: Upload assets to the release
-        if: github.event_name == 'release' || inputs.upload
+        if: github.event_name == 'push' || inputs.upload
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.tag.outputs.tag }}

@@ -77,7 +77,8 @@ and opens its page.
    Published sideload builds are signed with a stable key instead, so an update installs over
    the previous one rather than being refused. That needs a `keystore.properties` next to `app/`
    (gitignored); without it, builds fall back to debug signing. The APKs attached to a GitHub
-   release are built by the `release-apk` workflow from a clean checkout of the tag.
+   release are built by the `release-apk` workflow from a clean checkout of the tag, when the tag
+   is pushed (`docs/releasing.md`).
 
 ## Flavors
 
