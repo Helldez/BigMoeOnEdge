@@ -201,6 +201,8 @@ public:
     bool with_session(const std::function<void(const HostedSession &)> & f) const;
     // What /metrics reports (llama_compat.h), its rate window emptied by the read, as a scrape does.
     std::string scrape_metrics();
+    // Where the running chat turn stands, or how the last one ended (/slots). Read beside the turn.
+    SlotProgress slot_progress() const;
     // Turns waiting their place behind the running one.
     size_t waiting() const { return turns_.waiting(); }
 
@@ -281,6 +283,11 @@ private:
     json last_turn_ = nullptr;
     ServeTotals totals_; // every answered turn since the server started, for /metrics
     std::thread loader_;
+
+    // Written on the engine's thread at every prompt chunk and answer token, read by /slots: a lock
+    // of its own, so neither waits on m_ (held across with_session's callback).
+    mutable std::mutex slot_m_;
+    SlotProgress slot_;
 
     std::mutex gen_m_; // held for a whole generation, and by a load while it swaps the session
     std::atomic<bool> generating_{false};

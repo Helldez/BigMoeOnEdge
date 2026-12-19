@@ -50,7 +50,7 @@ void register_llama_routes(httplib::Server & svr, App & app) {
         int n_ctx = 0;
         if (!app.host.with_session([&](const HostedSession & s) { n_ctx = s.n_ctx(); }))
             return send_error(res, 503, "no model is loaded", error_code::no_model);
-        send_json(res, slots_json(n_ctx, app.host.generating()));
+        send_json(res, slots_json(n_ctx, app.host.generating(), app.host.slot_progress()));
     });
 
     svr.Post(k_tokenize_path, [&](const httplib::Request & req, httplib::Response & res) {

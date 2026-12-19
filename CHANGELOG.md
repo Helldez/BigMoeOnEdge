@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+- **`GET /slots` says where a long prompt stands** (#858). The slot carried only `id`, `n_ctx` and
+  `is_processing`, so a client written for llama-server had nothing to draw a progress bar from while a
+  prompt went in. It now has llama-server's counters, kept live chunk by chunk and left as the turn ended
+  once it has: `id_task`, `n_prompt_tokens`, `n_prompt_tokens_processed`, `n_prompt_tokens_cache`,
+  `n_past`, and `next_token` with `n_decoded` and `n_remain`. Every chat turn and text completion fills
+  them, whether or not its own client streams `prompt_progress`. The `/metrics` counters still move once
+  per turn, as before.
+
 ## [0.58.0] - 2026-12-19
 
 ### Added
