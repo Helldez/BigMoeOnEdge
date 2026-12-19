@@ -136,6 +136,7 @@ jobs:
           mkdir -p jni/bundled
           cp build-android/bundled-libs.txt jni/bundled/
           while IFS= read -r lib; do
+            lib=${lib%$'\r'}  # a Windows build may end its lines with CR
             [ -n "$lib" ] || continue
             test -f "build-android/bin/$lib" || { echo "$lib is listed in bundled-libs.txt but was not built"; exit 1; }
             cp "build-android/bin/$lib" jni/bundled/
@@ -235,6 +236,7 @@ jobs:
           if unzip -l "$APK" | grep -q 'lib/arm64-v8a/libOpenCL.so'; then echo "the OpenCL stand-in library is in the APK"; exit 1; fi
           # Each bundled vendor library, byte for byte as published, with its licence among the assets.
           while IFS= read -r lib; do
+            lib=${lib%$'\r'}  # a Windows build may end its lines with CR
             [ -n "$lib" ] || continue
             unzip -p "$APK" "lib/arm64-v8a/$lib" | cmp -s - "jni/bundled/$lib" ||
               { echo "$lib is missing from the APK or was changed on the way"; exit 1; }

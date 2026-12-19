@@ -365,6 +365,7 @@ jobs:
             # stripped copy, with every licence the build put beside the binaries (LICENSE-*.txt).
             BINDIR=build/bin; [ "${{ runner.os }}" = "Windows" ] && BINDIR=$WB
             while IFS= read -r lib; do
+              lib=${lib%$'\r'}  # a Windows build may end its lines with CR
               [ -n "$lib" ] || continue
               [ -f "$BINDIR/$lib" ] || { echo "$lib is listed in bundled-libs.txt but was not built"; exit 1; }
               cp "$BINDIR/$lib" "$1/"

@@ -395,6 +395,7 @@ jobs:
           mkdir -p "$bundled"
           cp build-android/bundled-libs.txt "$bundled/"
           while IFS= read -r lib; do
+            lib=${lib%$'\r'}  # a Windows build may end its lines with CR
             [ -n "$lib" ] || continue
             test -f "build-android/bin/$lib" || { echo "$lib is listed in bundled-libs.txt but was not built"; exit 1; }
             cp "build-android/bin/$lib" "$jni/"
@@ -410,6 +411,7 @@ jobs:
         run: |
           APK=examples/android/app/build/outputs/apk/dev/debug/app-dev-debug.apk
           while IFS= read -r lib; do
+            lib=${lib%$'\r'}  # a Windows build may end its lines with CR
             [ -n "$lib" ] || continue
             unzip -p "$APK" "lib/arm64-v8a/$lib" | cmp -s - "build-android/bin/$lib" ||
               { echo "$lib is missing from the APK or was changed on the way"; exit 1; }
