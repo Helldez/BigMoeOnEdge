@@ -142,9 +142,18 @@ void register_system_routes(httplib::Server & svr, App & app) {
     });
 
     svr.Post("/api/session/unload", [&](const httplib::Request &, httplib::Response & res) {
+        // What the run measured, kept before its session goes.
+        app.runs.measured(app.host.model_path(), app.host.last_turn());
         app.host.unload();
         send_json(res, app.host.info());
         app.publish_config();
+    });
+
+    // The person read what came of the last load (GET /api/info `last_load`): it is not said again.
+    svr.Post("/api/last-load/dismiss", [&](const httplib::Request &, httplib::Response & res) {
+        app.last_load.dismiss();
+        app.host.set_last_load(app.last_load.current());
+        send_json(res, app.host.info());
     });
 
     svr.Post("/api/cancel", [&](const httplib::Request &, httplib::Response & res) {

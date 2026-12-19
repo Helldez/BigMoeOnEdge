@@ -13,6 +13,7 @@
 #include "bmoe/params.h"
 #include "bmoe/version.h"
 
+#include <algorithm>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +21,53 @@
 namespace fs = std::filesystem;
 
 namespace bmoe::server {
+
+namespace {
+
+json string_map_json(const std::map<std::string, std::string> & m) {
+    json o = json::object();
+    for (const auto & [k, v] : m)
+        o[k] = v;
+    return o;
+}
+
+std::map<std::string, std::string> json_string_map(const json & o) {
+    std::map<std::string, std::string> m;
+    if (!o.is_object()) return m;
+    for (auto it = o.begin(); it != o.end(); ++it)
+        if (it.value().is_string()) m[it.key()] = it.value().get<std::string>();
+    return m;
+}
+
+// A plan as a run keeps it in the runs' file: what loading the run again applies. Its basis (the facts
+// it was made from) is no file's, so a plan read back has none: it names no side to fall back from and
+// lists no experts to warm a device cache with. The plan of a run of this server's life is kept whole
+// beside it (App::run_plans).
+json plan_record(const PlanOutcome & p) {
+    return json{{"values", string_map_json(p.values)},
+                {"decisions", p.decisions},
+                {"body", p.body},
+                {"has_fallback", p.has_fallback},
+                {"fallback_values", string_map_json(p.fallback_values)},
+                {"held_bytes", p.held_bytes},
+                {"hardware", p.hardware}};
+}
+
+PlanOutcome plan_from_record(const json & r) {
+    PlanOutcome p;
+    if (!r.is_object() || !r.contains("values") || !r["values"].is_object()) return p;
+    p.ok = true;
+    p.values = json_string_map(r["values"]);
+    p.decisions = r.value("decisions", json::array());
+    p.body = r.value("body", json::object());
+    p.has_fallback = r.value("has_fallback", false);
+    p.fallback_values = json_string_map(r.value("fallback_values", json::object()));
+    p.held_bytes = r.value("held_bytes", (uint64_t) 0);
+    p.hardware = r.value("hardware", "");
+    return p;
+}
+
+} // namespace
 
 ModelEstimate App::model_estimate() {
     std::shared_ptr<const PlanBasis> basis;
@@ -77,6 +125,8 @@ void App::keep_check(const std::string & id, const json & facts) {
 
 void App::log_run_start(const RunConfig & requested) {
     json changed = json::array();
+    // The operator's values as the parameter table reads them: what loading the run again sets back.
+    json settings = json::object();
     for (const std::string & k : store.operator_keys()) {
         const ParamDesc * d = find_param(k);
         if (!d || k == param_key::model) continue;
@@ -84,33 +134,82 @@ void App::log_run_start(const RunConfig & requested) {
         dec.knob = k;
         dec.value = d->get(requested);
         changed.push_back({{"key", k}, {"label", d->label}, {"value_text", value_text(dec)}});
+        settings[k] = dec.value;
     }
     json e = {{"model", fs::u8path(requested.model_path).filename().u8string()},
               {"path", requested.model_path},
               {"started", (long long) std::time(nullptr)},
               {"auto", auto_plan()},
-              {"changed", changed}};
+              {"changed", changed},
+              {"settings", settings}};
+    std::lock_guard<std::mutex> lk(plan_m);
+    // The plan the run opens on: the plan layer in force for its model (an auto load's, or one applied by hand).
+    // dt:srv.runs.plan-kept
+    const bool planned = applied_plan.ok && applied_plan.body.value("model", "") == requested.model_path &&
+                         !store.plan_decisions().is_null();
+    if (planned) e["plan"] = plan_record(applied_plan);
+    if (load_plan.ok && load_plan.body.value("model", "") == requested.model_path) {
+        const json summary = load_plan.body.value("summary", json::object());
+        if (summary.is_object()) e["sentence"] = summary.value("sentence", "");
+        e["regime"] = load_plan.body.value("regime", "");
+        // What the model list prices this model at (estimate_model): the run's answer is set
+        // beside the same price, so the factor it gives is the list's own error here.
+        if (load_plan.basis) {
+            const json priced = estimate_model(load_plan.basis->facts.model, load_plan.basis->facts.hw);
+            if (priced.is_object()) {
+                e["priced_tok_s"] = priced.value("tok_s", 0.0);
+                e["regime"] = priced.value("regime", "");
+            }
+        }
+        const json predicted = load_plan.body.value("predicted", json::object());
+        const double s = predicted.is_object() ? predicted.value("s_per_token", 0.0) : 0.0;
+        e["predicted_tok_s"] = s > 0 ? 1.0 / s : 0.0;
+    }
+    const std::string id = runs.begin(std::move(e));
+    if (planned) run_plans[id] = applied_plan;
+    for (auto it = run_plans.begin(); it != run_plans.end();)
+        it = runs.find(it->first).is_null() ? run_plans.erase(it) : std::next(it);
+}
+
+std::string App::load_run(const json & run) {
+    const std::string path = run.value("path", "");
+    std::lock_guard<std::mutex> load(load_m);
+    const std::vector<std::string> launch = store.launch_keys();
+    const auto launched = [&](const std::string & k) {
+        return std::find(launch.begin(), launch.end(), k) != launch.end();
+    };
+    // dt:srv.runs.load-launch-model
+    if (launched(param_key::model) && store.config().model_path != path)
+        return "this server was started with another model, which a run cannot replace";
+    // What a person may set over the API, and only that: a file the engine writes is set at launch
+    // (srv.config.paths), so a run that was launched with one does not make it the person's setting.
+    const auto settable = [&](const std::string & k) {
+        const ParamDesc * d = find_param(k);
+        // dt:srv.runs.load-settable
+        if (!d || launched(k) || k == param_key::model) return false;
+        return d->type != ParamType::Path || d->companion != CompanionKind::None;
+    };
+    const json kept = run.value("settings", json::object());
+    json values = json::object();
+    for (auto it = kept.begin(); it != kept.end(); ++it)
+        if (settable(it.key())) values[it.key()] = it.value();
+    if (!launched(param_key::model)) values[param_key::model] = path;
+    std::vector<std::string> reset;
+    for (const std::string & k : store.operator_keys())
+        if (settable(k) && !kept.contains(k)) reset.push_back(k);
+    // A value this build no longer reads is left out: the rest of the run still loads.
+    const json rejected = store.apply(values, reset);
+    for (auto it = rejected.begin(); it != rejected.end(); ++it)
+        log_printf(LogLevel::Warn, "the run's %s is not set again: %s", it.key().c_str(),
+                   it.value().get<std::string>().c_str());
+    PlanOutcome given;
     {
         std::lock_guard<std::mutex> lk(plan_m);
-        if (load_plan.ok && load_plan.body.value("model", "") == requested.model_path) {
-            const json summary = load_plan.body.value("summary", json::object());
-            if (summary.is_object()) e["sentence"] = summary.value("sentence", "");
-            e["regime"] = load_plan.body.value("regime", "");
-            // What the model list prices this model at (estimate_model): the run's answer is set
-            // beside the same price, so the factor it gives is the list's own error here.
-            if (load_plan.basis) {
-                const json priced = estimate_model(load_plan.basis->facts.model, load_plan.basis->facts.hw);
-                if (priced.is_object()) {
-                    e["priced_tok_s"] = priced.value("tok_s", 0.0);
-                    e["regime"] = priced.value("regime", "");
-                }
-            }
-            const json predicted = load_plan.body.value("predicted", json::object());
-            const double s = predicted.is_object() ? predicted.value("s_per_token", 0.0) : 0.0;
-            e["predicted_tok_s"] = s > 0 ? 1.0 / s : 0.0;
-        }
+        const auto it = run_plans.find(run.value("id", ""));
+        given = it != run_plans.end() ? it->second : plan_from_record(run.value("plan", json()));
     }
-    runs.begin(std::move(e));
+    publish_config();
+    return load_current_locked(&given);
 }
 
 App::App(Options o,
@@ -148,10 +247,27 @@ App::App(Options o,
     static const ServerSeams none;
     const ServerSeams & seams = embedding.seams ? *embedding.seams : none;
     plan_fn = seams.plan;
+    // Every admitted load is told to the record of the last load (load_notice.h): kept while it runs, so a
+    // load that ends the process is found by the next start, and dropped or turned into a notice at its end.
+    host.set_load_watch(
+        [this](const std::string & model_path) {
+            last_load.begun(model_path, (long long) std::time(nullptr));
+            host.set_last_load(nullptr);
+        },
+        [this](const EngineHost::LoadEnd & e) {
+            // dt:srv.load-notice.end
+            if (e.outcome == EngineHost::LoadEnd::Outcome::failed)
+                last_load.failed(e.model_path, e.error, (long long) std::time(nullptr));
+            else
+                last_load.ended_quietly();
+            host.set_last_load(last_load.current());
+        });
 }
 
 App::~App() {
     closing = true;
+    // What the last run measured, kept before its session goes.
+    runs.measured(host.model_path(), host.last_turn());
     host.unload();
 }
 

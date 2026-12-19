@@ -326,7 +326,8 @@ key, under the same security statement.
                            "warn": false}},
   "generating": false,
   "load_elapsed_s": 12.4,
-  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf"
+  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+  "last_load": null
 }
 ```
 
@@ -335,6 +336,16 @@ reason and how to try each again. The same messages go to the log.
 
 `load_model` is the model a load would open now: the configured `model` setting, `""` when none is
 set.
+
+`last_load` is what came of the last load that did not open the model, `null` for none:
+`{"model", "outcome", "message", "at"}`, `model` the file's name, `at` a Unix time. `outcome` is
+`failed` (the load ended with an error, `message` says why) or `ended_engine` (the engine itself stopped
+while the model loaded: a crash in a driver, the system ending the process for memory, or the process
+killed. The server keeps a small record in its data folder (`last-load.json`) while a load runs and
+takes it away when the load ends in any way it sees, so the next start finds one that ended the
+process). It stays across restarts until the next load begins or a person dismisses it
+(`POST /api/last-load/dismiss`), so a UI says it wherever the person is, even after the engine was
+started again. A measurement alone (`GET /api/plan?measure=1`) is no load and leaves no record.
 
 `load_elapsed_s` is present while `state` is `planning` or `loading`: the seconds since that load
 began, planning included. A UI that shows them counts on from the value and the moment it received
@@ -387,6 +398,11 @@ becomes `empty`. An in-flight loader is joined after it sees the stop at a coope
 even a session that finishes opening after the signal is discarded. A measurement may still be
 finishing its current stage when unload returns, but its result cannot apply settings, update the
 cached plan, or start a delayed load.
+
+### `POST /api/last-load/dismiss`
+
+The person read `last_load` (`GET /api/info`): it is dropped, here and from the data folder, and the
+next `state` event says so. A load under way is not dismissed. Returns `/api/info`.
 
 ### `POST /api/cancel`
 
@@ -1803,15 +1819,32 @@ refuses.
 
 ### `GET /api/runs`
 
-The runs this server started, newest first, the last 12, kept while it runs: `{"runs": [{"model",
-"started", "auto", "sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens",
-"changed"}]}`.
-`model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
+The runs this server started, newest first, the last 12: `{"runs": [{"id", "model", "started", "auto",
+"sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens", "changed", "current",
+"loadable"}]}`. They are kept in the data folder (`runs.json`), written when a run begins and when what it
+measured changes (when the list is read, when the model is unloaded or replaced, and at shutdown), never
+for a token, so the list outlives a restart of the engine.
+`id` is what `POST /api/runs/load` takes, `current` whether it is the run the loaded model is, `loadable`
+whether its model's file is still there. `model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
 `sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `priced_tok_s` and
 `regime` what the model list priced the model at (`POST /api/models/inspect`'s estimate, the base
 of its calibration), `measured_tok_s` and
 `tokens` the last complete answer's decode (0 until one), and `changed` the person's own settings
-for that load (`[{"key", "label", "value_text"}]`).
+for that load (`[{"key", "label", "value_text"}]`). The model's path, the settings and the plan a run
+loads again with are kept by the server and never listed.
+
+### `POST /api/runs/load`
+
+Loads a run again as it was, measuring nothing: `{"id": "..."}` from `GET /api/runs`. The person's
+settings go back to the ones the run had (those set since are dropped; what the server was launched with
+stays the launch's), and the plan the run opened on is applied as made, whatever `auto_plan` says, with
+the same plan layer and records a planned load writes. A run of this server's life opens on its plan
+whole (the side it names and the experts it warms its device cache with); one read back after a restart
+opens on the plan's values and decisions. A run with no plan opens on its settings alone. Returns `202`
+with `/api/info` once the load is under way; `404` for an unknown id, `409` when the model's file is
+gone, `403` (`outside_models_dir`) for a client on the network and a model outside the listed folders,
+`400` when the server was launched with another model or the load cannot start, and `400` with code
+`stopped` for a load stopped meanwhile.
 
 ### `POST /api/plan/apply`
 

@@ -58,9 +58,7 @@ struct ModelsView: View {
                 if setup {
                     SetupView(rows: rows, importFile: { importing = true })
                 } else {
-                    if engine.info?.state == .error, let why = engine.info?.error, !why.isEmpty {
-                        Banner(text: "\(Words.t("models.loadFailed")) \(why)", color: Palette.err)
-                    }
+                    // A load that did not open the model is said by the status line, on every screen.
                     LoadStages()
                     loadedElsewhere(rows)
                     if !engine.modelsListed {
@@ -77,6 +75,8 @@ struct ModelsView: View {
                         SectionTitle(Words.t("models.yours"), trailing: "\(yours.count)")
                         ForEach(yours) { r in row(r).id(r.id) }
                         if !companions.isEmpty { companionFold(companions) }
+                        // The runs made here, each loadable again as it ran: one tap, nothing measured again.
+                        RecentRuns(title: Words.t("models.runs"), onFailure: { failure = $0 })
                         otherModel
                     }
                     whereModelsLive

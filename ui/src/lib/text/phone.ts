@@ -7,11 +7,14 @@ export const phone = {
   'buddy.measuring': 'Measuring this phone…',
   'buddy.hello': 'Private: everything stays on this phone.',
   'status.measuring.long': 'Measuring this phone for the plan. This can take a minute.',
+  'machine.runs.note': 'Words a second, the last answer of each run. Load again opens a run with the settings and the plan it ran with, without measuring this phone again.',
   'figure.speed.hint': 'Tokens written per second. A token is a piece of a word: about three quarters of a word in English. The plan expected rate is what the plan predicted for this phone.',
   'network.help': 'Other devices on this network use this phone\'s engine as an OpenAI-compatible server. Changing this restarts the engine.',
   // A phone has no folders to work in: the welcome drops the folder clause.
   'conversation.welcome.plain': 'Ask a question.',
   // Words only the phones show.
+  // The status line names the model ready, beside Unload (the web UI's model card names it on its own).
+  'status.loadedModel': '{model} is loaded',
   'network.allow': 'Allow',
   'plan.applying': 'Applying…',
   'plan.applyFailed': 'The plan could not be applied. Try again.',

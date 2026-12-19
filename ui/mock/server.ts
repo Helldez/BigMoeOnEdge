@@ -243,8 +243,8 @@ const DISCOVER = {
 };
 
 const RUNS = [
-  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 3600, auto: true, sentence: 'Experts stream from storage, with a 5.0 GiB cache', predicted_tok_s: 28, measured_tok_s: 29.4, tokens: 412, changed: [] },
-  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 7200, auto: false, sentence: 'Experts stream from storage, with a 1.5 GiB cache', predicted_tok_s: 17, measured_tok_s: 15.8, tokens: 230, changed: [{ key: 'cache-mb', label: 'Expert cache', value_text: '1.5 GiB' }] },
+  { id: '2', current: false, loadable: true, model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 3600, auto: true, sentence: 'Experts stream from storage, with a 5.0 GiB cache', predicted_tok_s: 28, measured_tok_s: 29.4, tokens: 412, changed: [] },
+  { id: '1', current: false, loadable: true, model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 7200, auto: false, sentence: 'Experts stream from storage, with a 1.5 GiB cache', predicted_tok_s: 17, measured_tok_s: 15.8, tokens: 230, changed: [{ key: 'cache-mb', label: 'Expert cache', value_text: '1.5 GiB' }] },
 ];
 
 const BACKENDS = {
@@ -446,6 +446,14 @@ async function handle(req: Req, res: Res, next: () => void) {
   }
   if (p === '/api/plan') return send(res, 200, PLAN_FIXTURE);
   if (p === '/api/runs') return send(res, 200, { runs: RUNS });
+  // A run loaded again: its model, as it ran (the mock keeps no settings to set back).
+  if (p === '/api/runs/load' && m === 'POST') {
+    const { id } = (await body(req)) as { id?: string };
+    if (!RUNS.some((r) => r.id === id)) return send(res, 404, { error: { message: 'no such run' } });
+    startLoad(PLAN_FIXTURE.model);
+    return send(res, 202, info());
+  }
+  if (p === '/api/last-load/dismiss' && m === 'POST') return send(res, 200, info());
   // Metrics records and the engine log: one record, kept in memory while the mock runs.
   if (p === '/api/metrics/records' && m === 'GET')
     return send(res, 200, { recording: mockRecording, records: mockRecords.map((name) => ({ name, bytes: RECORD_CSV.length, modified: 1797000000, current: false })) });

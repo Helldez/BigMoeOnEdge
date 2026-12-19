@@ -42,6 +42,7 @@
 #include "model_delete.h"
 #include "model_discover.h"
 #include "run_log.h"
+#include "load_notice.h"
 #include "header_facts.h"
 #include "model_inspect.h"
 #include "model_pick.h"
@@ -3869,6 +3870,98 @@ static void calibration_tests() {
     check(log.calibration("held") == 0.25, "calibration: bounded, so odd turns do not reprice every model at will");
 }
 
+// The runs outlive the process: kept in their file at each run and at each change of what one measured,
+// read back by the next server, capped, and served to clients without what loading one takes.
+static void run_log_tests() {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bmoe_server_test_runs.json";
+    std::filesystem::remove(path);
+    std::string first;
+    {
+        RunLog log;
+        log.keep_in(path.u8string());
+        first = log.begin({{"model", "a.gguf"},
+                           {"path", "/m/a.gguf"},
+                           {"settings", {{"ctx-size", "8192"}}},
+                           {"plan", {{"values", {{"device-cache", "512"}}}}}});
+        log.measured("/m/a.gguf", {{"s_per_token", 0.1}, {"tokens", 64}});
+        for (int i = 0; i < (int) RunLog::k_max + 3; ++i)
+            log.begin({{"model", "b.gguf"}, {"path", "/m/b.gguf"}});
+        check(log.list().size() == RunLog::k_max, "runs: capped at k_max, the oldest dropped");
+        check(log.find(first).is_null(), "runs: a run past the cap is gone");
+    }
+    {
+        RunLog log;
+        log.keep_in(path.u8string());
+        check(log.list().size() == RunLog::k_max, "runs: read back by the next server");
+        const std::string id = log.begin({{"model", "a.gguf"}, {"path", "/m/a.gguf"}, {"settings", {{"k", "v"}}}});
+        check(id != first && !log.find(id).is_null(), "runs: ids are not given twice across restarts");
+        const json listed = log.list()[0];
+        check(!listed.contains("path") && !listed.contains("settings") && !listed.contains("plan") &&
+                  listed.value("id", "") == id,
+              "runs: a client reads names only, never the path, the settings or the plan");
+        log.measured("/m/a.gguf", {{"s_per_token", 0.05}, {"tokens", 40}});
+    }
+    {
+        RunLog log;
+        log.keep_in(path.u8string());
+        const json r = log.list()[0];
+        check(std::abs(r.value("measured_tok_s", 0.0) - 20.0) < 1e-9 && r.value("tokens", 0) == 40,
+              "runs: what a run measured is kept");
+        check(log.find(r.value("id", "")).value("settings", json::object()).value("k", "") == "v",
+              "runs: the settings a run loads again with are kept");
+    }
+    {
+        std::ofstream(path, std::ios::binary) << "not json";
+        RunLog log;
+        log.keep_in(path.u8string());
+        check(log.list().empty(), "runs: a file that does not parse is a list not kept");
+    }
+    std::filesystem::remove(path);
+}
+
+// The record of the last load: written when a load begins, gone when it ends quietly, a notice when it
+// fails, and, found still "loading" by the next server, a load that ended the process.
+static void load_notice_tests() {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bmoe_server_test_last_load.json";
+    std::filesystem::remove(path);
+    {
+        LoadNotice n;
+        check(n.keep_in(path.u8string(), 1).is_null(), "last load: nothing to say on a first start");
+        n.begun("/m/a.gguf", 10);
+        check(std::filesystem::exists(path) && n.current().is_null(),
+              "last load: kept while it runs, and no notice meanwhile");
+        n.ended_quietly();
+        check(!std::filesystem::exists(path) && n.current().is_null(), "last load: a load that opened leaves nothing");
+        n.begun("/m/a.gguf", 11);
+        n.failed("/m/a.gguf", "out of memory", 12);
+        const json f = n.current();
+        check(f.value("outcome", "") == LoadNotice::k_failed && f.value("message", "") == "out of memory" &&
+                  f.value("model", "") == "a.gguf" && !f.contains("path"),
+              "last load: a failure is said, by file name");
+    }
+    {
+        LoadNotice n;
+        check(n.keep_in(path.u8string(), 20).value("outcome", "") == LoadNotice::k_failed,
+              "last load: a failure is still said after a restart");
+        n.dismiss();
+        check(n.current().is_null() && !std::filesystem::exists(path), "last load: dismissed, it is not said again");
+        n.begun("/m/b.gguf", 21);
+        n.dismiss();
+        check(std::filesystem::exists(path), "last load: a load under way is not dismissed");
+    }
+    {
+        // The process ended with the load still running: the next server says so.
+        LoadNotice n;
+        const json e = n.keep_in(path.u8string(), 30);
+        check(e.value("outcome", "") == LoadNotice::k_ended_engine && e.value("model", "") == "b.gguf",
+              "last load: a load the process never saw end is one that ended it");
+        LoadNotice again;
+        check(again.keep_in(path.u8string(), 31).value("outcome", "") == LoadNotice::k_ended_engine,
+              "last load: said until a load or a dismissal, across restarts");
+    }
+    std::filesystem::remove(path);
+}
+
 static void discover_tests() {
     std::string err;
     std::vector<std::string> warnings;
@@ -4463,6 +4556,8 @@ int main() {
     model_files_tests();
     hf_tests();
     calibration_tests();
+    run_log_tests();
+    load_notice_tests();
     header_facts_tests();
     discover_tests();
     model_pick_tests();

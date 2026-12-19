@@ -164,7 +164,7 @@ void EngineHost::set_cpu_temperature(std::function<double()> provider) {
     cpu_temp_ = std::move(provider);
 }
 
-EngineHost::LoadJob EngineHost::begin_planning() {
+EngineHost::LoadJob EngineHost::begin_planning(const std::string & load_of) {
     std::lock_guard<std::mutex> life(life_m_);
     LoadJob job;
     {
@@ -175,12 +175,19 @@ EngineHost::LoadJob EngineHost::begin_planning() {
         job_ = job = std::make_shared<std::atomic<bool>>(false);
         load_started_ = std::chrono::steady_clock::now();
         planning_ = true;
+        if (!load_of.empty()) {
+            watched_ = job;
+            watched_model_ = load_of;
+        }
     }
+    if (!load_of.empty() && began_sink_) began_sink_(load_of);
     publish_state();
     return job;
 }
 
 void EngineHost::end_planning(const LoadJob & job) {
+    LoadEnd told;
+    bool tell = false;
     {
         std::lock_guard<std::mutex> operation(job_m_);
         // dt:srv.plan.end-current
@@ -188,6 +195,37 @@ void EngineHost::end_planning(const LoadJob & job) {
         // Under the lock a waiting turn reads it with (take_turn), so its wake-up is not lost.
         std::lock_guard<std::mutex> lk(m_);
         planning_ = false;
+        // A measurement no load took over (a load clears the watch when it ends): it was stopped, or
+        // its load refused to start and said so itself.
+        // dt:srv.plan.end-watch
+        if (state_ != State::Loading) tell = take_watch_locked(job, LoadEnd::Outcome::stopped, "", told);
+    }
+    if (tell) tell_ended(told);
+    publish_state();
+}
+
+bool EngineHost::take_watch_locked(const LoadJob & job,
+                                   LoadEnd::Outcome outcome,
+                                   const std::string & error,
+                                   LoadEnd & out) {
+    if (!job || job != watched_) return false;
+    out.outcome = outcome;
+    out.model_path = watched_model_;
+    out.error = error;
+    watched_ = nullptr;
+    watched_model_.clear();
+    return true;
+}
+
+void EngineHost::tell_ended(const LoadEnd & e) const {
+    if (ended_sink_) ended_sink_(e);
+}
+
+void EngineHost::set_last_load(json notice) {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (last_load_ == notice) return;
+        last_load_ = std::move(notice);
     }
     publish_state();
 }
@@ -209,7 +247,19 @@ std::string EngineHost::load(const RunConfig & effective,
                              std::optional<OpenFallback> fallback,
                              LoadJob job) {
     const ValidationResult v = validate(effective);
-    if (!v) return engine_message(v.error);
+    if (!v) {
+        // A load its measurement admitted ends here: the watch is told why. One never admitted is
+        // the caller's to report.
+        const std::string why = engine_message(v.error);
+        LoadEnd told;
+        bool tell;
+        {
+            std::lock_guard<std::mutex> operation(job_m_);
+            tell = take_watch_locked(job, LoadEnd::Outcome::failed, why, told);
+        }
+        if (tell) tell_ended(told);
+        return why;
+    }
     std::lock_guard<std::mutex> life(life_m_);
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -217,6 +267,7 @@ std::string EngineHost::load(const RunConfig & effective,
     }
     if (loader_.joinable()) loader_.join(); // the previous load finished: its state was not Loading
     std::shared_ptr<HostedSession> previous;
+    bool began = false;
     {
         std::lock_guard<std::mutex> operation(job_m_);
         std::lock_guard<std::mutex> lk(m_);
@@ -226,6 +277,12 @@ std::string EngineHost::load(const RunConfig & effective,
         if (!job) {
             if (planning_.load()) return "a plan is already being measured";
             job_ = job = std::make_shared<std::atomic<bool>>(false);
+        }
+        // A load with no measurement before it is admitted here; one that had one was told at its start.
+        if (watched_ != job) {
+            watched_ = job;
+            watched_model_ = requested.model_path;
+            began = true;
         }
         if (!planning_.load()) load_started_ = std::chrono::steady_clock::now(); // else the planning's clock runs on
         state_ = State::Loading;
@@ -240,6 +297,7 @@ std::string EngineHost::load(const RunConfig & effective,
     // dt:srv.load.previous
     if (previous) previous->cancel();
     previous.reset();
+    if (began && began_sink_) began_sink_(requested.model_path);
     publish_state();
     start_loader(effective, std::move(fallback), std::move(job));
     return "";
@@ -298,6 +356,8 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
         // A stopped load's session, freed once the locks are released: tearing a model down takes a
         // while, and a cancel or a state read must not wait behind it.
         std::shared_ptr<HostedSession> stopped;
+        LoadEnd told;
+        bool tell = false;
         {
             std::lock_guard<std::mutex> operation(job_m_);
             // A fallback's settings/records are committed only if this load is still wanted. The
@@ -318,6 +378,7 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                 error_.clear();
                 model_ = nullptr;
                 log_printf(LogLevel::Info, "the load was stopped");
+                tell = take_watch_locked(job, LoadEnd::Outcome::stopped, "", told);
             } else if (!s) {
                 state_ = State::Error;
                 error_ = error.empty() ? "the model failed to load" : engine_message(error);
@@ -325,7 +386,9 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                 // Said in the log too: a server started with a model and nobody at the UI otherwise
                 // shows only "no model is loaded" to the client that asks.
                 log_printf(LogLevel::Error, "the model failed to load: %s", error_.c_str());
+                tell = take_watch_locked(job, LoadEnd::Outcome::failed, error_, told);
             } else {
+                tell = take_watch_locked(job, LoadEnd::Outcome::ready, "", told);
                 session_ = s;
                 routing_kept_ = 0; // a new session records afresh
                 knobs_kept_ = 0;   // and measures afresh
@@ -359,6 +422,7 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
             }
         }
         stopped.reset();
+        if (tell) tell_ended(told);
         // What came of the prefill device is known now, not after the first answer: kept at once, so a
         // load nobody asks anything of does not leave the record saying it never finished opening.
         if (s) keep_knobs(*s);
@@ -494,7 +558,9 @@ json EngineHost::info() const {
            {"state", planning && state_ == State::Empty ? "planning" : state_name((int) state_)},
            {"error", error_},
            {"model", model_},
-           {"generating", generating_.load()}};
+           {"generating", generating_.load()},
+           // What came of the last load that did not open the model, until the next load or a dismissal.
+           {"last_load", last_load_}};
     // Seconds since the load under way began, planning included: a UI counts on from the value
     // it received and the moment it received it, so its own clock and the server's never meet.
     if (planning || state_ == State::Loading)
