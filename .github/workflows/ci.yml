@@ -125,6 +125,34 @@ jobs:
       - name: Byte-identity gates
         run: cd build && ctest --output-on-failure
 
+  # The Hexagon backend's host side, which three of this project's llama.cpp commits touch, run without
+  # the SDK against upstream's stubbed NPU (GGML_HEXAGON_STUB): every suite upstream's own CI runs
+  # (build-hexagon-stub.yml, scripts/snapdragon/test-hexagon-stub.py), on the pinned fork and on the
+  # runner upstream uses, since the script's time limits are set for it (ops-fusion takes ~260 of its
+  # 300 s there and twice as long on a 24.04 runner). Only on-device runs prove the DSP side; this keeps
+  # the host side from breaking unseen.
+  hexagon-stub:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install deps
+        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build clang
+      - name: Build llama.cpp with the stubbed Hexagon backend
+        working-directory: third_party/llama.cpp
+        run: |
+          cmake -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGGML_NATIVE=OFF \
+            -DGGML_HEXAGON=ON -DGGML_HEXAGON_STUB=ON \
+            -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build build -j --target test-backend-ops test-llama-archs
+      - name: Stub suites
+        working-directory: third_party/llama.cpp
+        run: python3 scripts/snapdragon/test-hexagon-stub.py --bin-dir build/bin
+
   sanitizers:
     # The same gates under AddressSanitizer and UndefinedBehaviorSanitizer. The streamer rebinds
     # tensor->data onto buffers it allocates itself and fills from several I/O lanes, which is where
@@ -361,10 +389,41 @@ jobs:
           cp build-android/bin/libggml*.so build-android/bin/libllama*.so build-android/bin/libmtmd*.so "$jni/"
           # bmoe-cli links the c++_shared STL; ship its runtime from the NDK sysroot.
           cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$jni/"
-          ls -la "$jni"
+          # What a backend fetched from its vendor (bundled-libs.txt, from cmake/llama_targets.cmake), as
+          # published, and the licences beside it for the app's assets: as release-apk.yml stages them.
+          bundled=examples/android/app/bundled
+          mkdir -p "$bundled"
+          cp build-android/bundled-libs.txt "$bundled/"
+          while IFS= read -r lib; do
+            lib=${lib%$'\r'}  # a Windows build may end its lines with CR
+            [ -n "$lib" ] || continue
+            test -f "build-android/bin/$lib" || { echo "$lib is listed in bundled-libs.txt but was not built"; exit 1; }
+            cp "build-android/bin/$lib" "$jni/"
+          done < build-android/bundled-libs.txt
+          for lic in build-android/bin/LICENSE-*.txt; do if [ -f "$lic" ]; then cp "$lic" "$bundled/"; fi; done
+          ls -la "$jni" "$bundled"
       - name: Build debug APK (dev flavor — sideloaded, all-files access)
         working-directory: examples/android
         run: ./gradlew assembleDevDebug --no-daemon
+      # The checks release-apk.yml makes, on the APK every PR builds: each bundled vendor library byte for
+      # byte as published (not stripped on the way), its licence among the assets.
+      - name: Verify bundled libraries
+        run: |
+          APK=examples/android/app/build/outputs/apk/dev/debug/app-dev-debug.apk
+          while IFS= read -r lib; do
+            lib=${lib%$'\r'}  # a Windows build may end its lines with CR
+            [ -n "$lib" ] || continue
+            unzip -p "$APK" "lib/arm64-v8a/$lib" | cmp -s - "build-android/bin/$lib" ||
+              { echo "$lib is missing from the APK or was changed on the way"; exit 1; }
+          done < build-android/bundled-libs.txt
+          for lic in examples/android/app/bundled/LICENSE-*.txt; do
+            if [ -f "$lic" ]; then
+              unzip -l "$APK" | grep -q "assets/$(basename "$lic")" || { echo "missing $(basename "$lic") in the APK's assets"; exit 1; }
+            fi
+          done
+          if [ -s build-android/bundled-libs.txt ] && ! ls examples/android/app/bundled/LICENSE-*.txt > /dev/null 2>&1; then
+            echo "a bundled library ships without the licence it came with"; exit 1
+          fi
       - name: App unit tests
         working-directory: examples/android
         run: ./gradlew testDevDebugUnitTest --no-daemon

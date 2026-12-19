@@ -39,4 +39,18 @@ $skels = Get-ChildItem -Path $BuildDir -Recurse -Filter "libggml-htp-v*.so" -Fil
     Sort-Object LastWriteTime -Descending | Group-Object Name | ForEach-Object { $_.Group[0] }
 if (-not $skels) { throw "no libggml-htp-v*.so under $BuildDir" }
 foreach ($s in $skels) { Copy-Item $s.FullName (Join-Path $jni $s.Name) -Force }
+# What a backend fetched from its vendor (bundled-libs.txt, from cmake/llama_targets.cmake) is among
+# the lib*.so above, as published; its list and the licence each came with go to the app, which keeps
+# those libraries unstripped and carries the licences as assets (app/build.gradle).
+$bundled = Join-Path $root "examples\android\app\bundled"
+if (Test-Path $bundled) { Remove-Item -Recurse -Force $bundled }
+New-Item -ItemType Directory -Force $bundled | Out-Null
+$list = Join-Path $BuildDir "bundled-libs.txt"
+if (Test-Path $list) {
+    Copy-Item $list $bundled -Force
+    foreach ($name in (Get-Content $list | Where-Object { $_.Trim() })) {
+        if (-not (Test-Path (Join-Path $jni $name))) { throw "$name is listed in bundled-libs.txt but was not built" }
+    }
+}
+Get-ChildItem $bin -Filter "LICENSE-*.txt" | ForEach-Object { Copy-Item $_.FullName $bundled -Force }
 Get-ChildItem $jni -Filter "*.so" | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize

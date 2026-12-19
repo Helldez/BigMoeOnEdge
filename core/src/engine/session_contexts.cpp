@@ -327,15 +327,20 @@ llama_context * Session::Impl::open_draft_context(llama_context * target, const 
 
 // What the speculative driver allocates on the target's output device when it starts, beside the two
 // contexts: F32 rows of the target's it reads, one per batch row. The MTP head reads the hidden states,
-// n_embd x (n_batch + n_seq_max) (llama.cpp's h_nextn_dev_alloc); a draft model its target layers'
-// input, n_target_layers x n_embd x n_batch (layer_inp_dev_alloc). Both are moved to the host by
-// llama.cpp where they do not fit, which leaves the card with nothing to spare. 0 without a driver.
+// llama_model_n_embd_nextn x (n_batch + n_seq_max) (llama.cpp's h_nextn_dev_alloc): the model's width, or
+// the wider residual a model with several residual streams hands its head, which the loaded model says;
+// a draft model its target layers' input, n_target_layers x n_embd x n_batch (layer_inp_dev_alloc). Both
+// are moved to the host by llama.cpp where they do not fit, which leaves the card with nothing to spare.
+// 0 without a driver.
 uint64_t Session::Impl::draft_driver_device_bytes(Opening & o, uint32_t n_batch) {
     if (!cfg.spec.uses_driver()) return 0;
+    if (draft_kind.is_head()) {
+        const int32_t width = model ? llama_model_n_embd_nextn(model.get()) : 0;
+        return width > 0 ? sizeof(float) * (uint64_t) width * ((uint64_t) n_batch + 1) : 0;
+    }
     const GgufModelInfo & info = o.gguf();
     if (!info.ok || info.n_embd <= 0) return 0;
     const uint64_t row = sizeof(float) * (uint64_t) info.n_embd;
-    if (draft_kind.is_head()) return row * ((uint64_t) n_batch + 1);
     if (!cfg.spec.has_draft_file()) return 0;
     const GgufModelInfo d = read_gguf_model_info(cfg.spec.draft_file().c_str());
     return d.ok && d.n_target_layers > 0 ? row * (uint64_t) d.n_target_layers * n_batch : 0;

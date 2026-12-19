@@ -11,6 +11,7 @@
 
 #include "ggml-backend.h"
 #include "ggml.h"
+#include "../util/backend_procs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -514,7 +515,7 @@ set_expert_ready_hook_t resolve_expert_ready_hook() {
     if (!cpu) return nullptr;
     ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(cpu);
     if (!reg) return nullptr;
-    return (set_expert_ready_hook_t) ggml_backend_reg_get_proc_address(reg, "ggml_cpu_set_expert_ready_hook");
+    return (set_expert_ready_hook_t) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_expert_ready_hook);
 }
 } // namespace
 

@@ -34,6 +34,37 @@ if(TARGET ggml-hexagon)
     message(STATUS "bmoe: Hexagon DSP skels from ggml-hexagon: ${_bmoe_htp_projects}")
 endif()
 
+# --- Libraries a backend downloads at configure, shipped beside it --------------------------------
+#
+# The OpenCL backend loads a vendor's precompiled kernel library from beside itself where the vendor
+# publishes one for the target (ggml-opencl's ADRENO_BIN_KERNELS_PACKAGE); llama.cpp downloads it at
+# configure, checks its hash, and copies it and its licence (LICENSE-*.txt) into the binaries'
+# folder. A failed download is only a warning there, so two builds of one tag could ship different
+# backends: here a build for a target the library is published for stops instead. bundled-libs.txt
+# names what was fetched, for the packaging steps to copy beside the backends unchanged (it is not
+# ours to strip) and to check; each licence beside it travels with it.
+set(_bmoe_bundled "")
+if(TARGET ggml-opencl)
+    set(_bmoe_ocl_dir "${_bmoe_ggml_src}/ggml-opencl")
+    get_directory_property(_bmoe_ocl_package DIRECTORY "${_bmoe_ocl_dir}" DEFINITION ADRENO_BIN_KERNELS_PACKAGE)
+    get_directory_property(_bmoe_ocl_lib DIRECTORY "${_bmoe_ocl_dir}" DEFINITION ADRENO_BIN_KERNELS_LIB)
+    get_directory_property(_bmoe_ocl_lib_name DIRECTORY "${_bmoe_ocl_dir}" DEFINITION ADRENO_BIN_KERNELS_LIB_NAME)
+    if(GGML_OPENCL_USE_ADRENO_BIN_KERNELS AND GGML_OPENCL_ADRENO_BIN_KERNELS_FETCH AND _bmoe_ocl_package)
+        if(NOT _bmoe_ocl_lib OR NOT EXISTS "${_bmoe_ocl_lib}")
+            message(FATAL_ERROR "the OpenCL backend's kernel library ${_bmoe_ocl_package} was not fetched (see the "
+                                "warning above): a build for this target ships it. Configure again once it can be "
+                                "downloaded, or pass -DGGML_OPENCL_ADRENO_BIN_KERNELS_FETCH=OFF for a build without it")
+        endif()
+        list(APPEND _bmoe_bundled "${_bmoe_ocl_lib_name}")
+        message(STATUS "bmoe: the OpenCL backend ships with ${_bmoe_ocl_package}")
+    endif()
+endif()
+list(JOIN _bmoe_bundled "\n" _bmoe_bundled_text)
+if(_bmoe_bundled_text)
+    string(APPEND _bmoe_bundled_text "\n")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/bundled-libs.txt" "${_bmoe_bundled_text}")
+
 # --- CUDA: ggml's architectures, each also as machine code ----------------------------------------
 #
 # ggml ships some architectures as PTX only (`XX-virtual`). PTX is compiled by the driver when the
