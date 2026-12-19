@@ -22,6 +22,17 @@ Semantic Versioning.
   in Settings, so a browser on a server elsewhere names that server's version. A bug report no longer has
   to ask for it.
 
+- **`--auto` finds the device cache that drafts, on a machine whose GPU shares the memory.** A streamed
+  model is served from the cores or from a device expert cache, and the two were compared without a draft;
+  the model's own head was considered only for the side that had won. Where the cache alone was the slower
+  one, the cache drafting with the head was never tried. The device side is now weighed with the draft it
+  would serve with, measured where a load timed it. With `--mtp` or `--drafter` typed, each load now also
+  keeps what its side decoded, so the choice settles on a measurement instead of two close estimates.
+- **A routing record taken while the model drafts is read one token at a time.** Such a load records every
+  verify as one batch of several positions, and each was counted as a single token: a verify then looked
+  twice as heavy to read, and the plan priced the draft at half its speed or less and kept it off. Records
+  already on disk are read correctly too.
+
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
   and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release

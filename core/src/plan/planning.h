@@ -440,6 +440,7 @@ void choose_shared_device(Planning & s, uint64_t resident);
 void choose_shared_device_dense(Planning & s);
 void back_with_cores(Plan & p, bool whole_on_shared_device);
 Plan shared_device_cache(Plan p,
+                         const RunConfig & base,
                          const HardwareProfile & hw,
                          const ModelProfile & m,
                          const Placement & projected,
@@ -494,13 +495,20 @@ void note_overlap(Planning & s);
 void choose_threads(Planning & s);
 
 // rule_spec.cpp
-void choose_spec(Plan & p,
-                 const RunConfig & base,
-                 const HardwareProfile & hw,
-                 const ModelProfile & m,
-                 const Placement & projected,
-                 const PlanRequest & req,
-                 const PlannerPolicy & pol);
+// The decode rate of the draft it armed, measured or priced: 0 where it armed none, or one with no price.
+double choose_spec(Plan & p,
+                   const RunConfig & base,
+                   const HardwareProfile & hw,
+                   const ModelProfile & m,
+                   const Placement & projected,
+                   const PlanRequest & req,
+                   const PlannerPolicy & pol);
+// What a configuration that drafts with the caller's draft decodes at, priced; 0 without a price.
+double
+drafting_rate(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m, const PlannerPolicy & pol);
+// The device tier's side at its measurement, as this run would serve it: drafting where the caller typed a
+// draft, or not. A plan made again with a draft of its own armed (price_draft_options) is no such run. 0 untimed.
+double tier_side_tps(const RunConfig & c, const PlanRequest & req, const MeasuredKnobs & mk, bool cache);
 
 // rule_cache_warm.cpp
 void choose_record_unstreamed(Plan & p, const ModelProfile & m, const PlanRequest & req);

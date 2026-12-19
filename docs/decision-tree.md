@@ -885,6 +885,7 @@ flowchart TD
     plan_backends["<b>plan.backends</b><br/>One backend per card"]
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
+    plan_shared_cache_draft["<b>plan.shared-cache.draft</b><br/>The device side is weighed with the draft it would serve with"]
     plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>No fill lanes: the cache's misses priced as the copy they are"]
     plan_shared_cache_staged["<b>plan.shared-cache.staged</b><br/>A device the host cannot write in place: its misses staged and uploaded"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
@@ -936,6 +937,7 @@ flowchart TD
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
+    plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
     plan_shared_cache -->|"the cache side is priced on fill lanes"| plan_shared_cache_staged
     plan_tier -->|"a device qualifies"| plan_tier_rates
@@ -1195,7 +1197,7 @@ flowchart TD
 #### `plan.held-whole` — Shared memory: hold the whole model on the device, streaming as the fallback
 - parent: —
 - code: `core/src/plan/planner.cpp` · `plan_from`
-- condition: `if (!devices_share_host_memory(hw) || projected.fitted || room == 0) return shared_device_cache(std::move(p), hw, model, projected, req, pol);`
+- condition: `if (!devices_share_host_memory(hw) || projected.fitted || room == 0) return shared_device_cache(std::move(p), base, hw, model, projected, req, pol);`
 - It runs after a plan that streams experts, on a machine whose devices share host memory
   (Apple, an iGPU), when the model fits the memory it can hold.
 - A second `plan_once` with the whole room → when it places everything on one device without
@@ -1223,7 +1225,10 @@ flowchart TD
 - Each device left out is recorded with why (`Plan::kept_out`), which `plan.devices.unused` reads.
 - Both sides are priced: the stream at its own allocation, the device from its rates, the model's hit
   curve at the stream's cache size and the storage rate at the expert slice. A side a load measured
-  (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement.
+  (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement; where the caller typed a draft,
+  at what its drafting loads decoded (`device_cache_draft_tps`, `no_device_cache_draft_tps`), and the
+  device's price is then the draft's verify (`drafting_rate`).
+- The device side counts the draft it would serve with: `plan.shared-cache.draft`.
 - Where both sides served prompts here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`), each
   side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
@@ -1243,6 +1248,21 @@ flowchart TD
   whose buffers fit in the cache plus the small batches' buffers (unless `ubatch` is pinned), `trial.device_tier = 1`,
   `trial.answer_device` unless confirmed, `fallback` = the streaming plan.
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
+
+#### `plan.shared-cache.draft` — The device side is weighed with the draft it would serve with
+- parent: `plan.shared-cache`
+- when: no draft typed, the cache not sized by hand
+- code: `core/src/plan/rule_shared_device.cpp` · `shared_device_cache`
+- condition: `if (!typed && !sized_by_caller) {`
+- condition: `with_draft = choose_spec(drafting, base, hw, m, projected, req, pol);`
+- `plan.spec` is asked on the device side as it would serve. Where it arms a draft, this side is weighed
+  at that draft's rate: measured by a load here (`spec_tps`, `drafter_tps`), else priced from the routing
+  record. An untimed pair that wins on its price is served by one load, which times it; measured slower
+  than the stream, the stream is back on the next.
+- The stream has no such rate: a verify widens the reads from the file, and `plan.spec` arms none there.
+- No draft, one that failed to open twice, a session that samples, or a draft with no price → the side
+  stands at its rate alone.
+- A plan made again with a draft file armed (`plan.draft-home`) reads that draft's rate the same way.
 
 #### `plan.shared-cache.copied` — No fill lanes: the cache's misses priced as the copy they are
 - parent: `plan.shared-cache`
@@ -1752,7 +1772,7 @@ flowchart TD
 #### `plan.spec` — A model drafts where its verify is priced faster than no draft
 - parent: —
 - code: `core/src/plan/rule_spec.cpp` · `choose_spec`
-- condition: `if (all.empty() || !req.measure_knobs) return;`
+- condition: `if (all.empty() || !req.measure_knobs) return 0.0;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
 - condition: `if (armed.spec.enabled() && (armed.sampling.temp > 0.0f || armed.sampling.penalized())) {`
 - Asked by `plan_run` on the plan as it will serve. The model has a draft

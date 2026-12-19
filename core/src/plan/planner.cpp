@@ -205,19 +205,19 @@ Plan plan_from(const RunConfig & base,
     // reopens with the plan above, unchanged (RunConfig::fallback): the stream is what this engine
     // adds, and it serves wherever holding the model whole is not the faster run.
     if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !model.is_moe)
-        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
+        return shared_device_cache(std::move(p), base, hw, model, projected, req, pol);
     // What the streaming plan may hold of this pool: its ledger's ceiling, the margin already off it.
     const uint64_t room = p.allocation.ledger.holdable_cap;
     // dt:plan.held-whole
     if (!devices_share_host_memory(hw) || projected.fitted || room == 0)
-        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
+        return shared_device_cache(std::move(p), base, hw, model, projected, req, pol);
     // a cache size given by hand, on the host or on the device, asks for a stream, not the model held whole
     if (req.is_pinned("moe-stream") || req.is_pinned("cache-mb") || req.is_pinned("device-cache-mb"))
-        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
+        return shared_device_cache(std::move(p), base, hw, model, projected, req, pol);
     Plan whole = plan_once(base, hw, model, projected, req, pol, home_from, room);
     if (whole.config.n_gpu_layers == 0 || whole.config.device_split.size() != 1 || whole.config.moe.enabled) {
         p.decisions.push_back(not_held_whole(whole, room, hw, model));
-        return shared_device_cache(std::move(p), hw, model, projected, req, pol);
+        return shared_device_cache(std::move(p), base, hw, model, projected, req, pol);
     }
     const std::string dev = whole.config.device_split.front().first;
     whole.config.fallback = std::make_shared<const RunConfig>(p.config);
