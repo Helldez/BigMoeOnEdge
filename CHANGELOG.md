@@ -13,7 +13,9 @@ Semantic Versioning.
   "... (error loading model: tensor 'blk.2.attn_k.weight' data is not within the file bounds, model is
   corrupted or incomplete)" for a download cut short, "(failed to open GGUF file ...)" for a file that is
   not there, and the architecture or the type it does not know for a model this build cannot read. An
-  MTP head or drafter file that does not load says why the same way.
+  MTP head or drafter file that does not load says why the same way. Bytes of the file llama.cpp quotes
+  (a file that is no GGUF has its first four in the message) reach the message as valid UTF-8, so the
+  record of the last load can always be written.
 - **One model folder is saved once, however it was spelled** (#857). The UI sends back the folder list
   it was given, written with `/`, beside a folder picked in the system's own form, and on Windows the same
   folder ended up twice in `settings.json`. The list is saved as the library uses it, one entry per

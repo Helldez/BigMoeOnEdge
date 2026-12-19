@@ -64,7 +64,8 @@ public:
     LlamaErrorCapture & operator=(const LlamaErrorCapture &) = delete;
 
     // The first line captured, which is where llama.cpp names the cause before its summary lines,
-    // without the function name it starts with or its line end. Empty when nothing was logged.
+    // without the function name it starts with or its line end, as valid UTF-8 (a byte of the file
+    // llama.cpp quotes that is not becomes U+FFFD). Empty when nothing was logged.
     std::string first() const;
 
     // Called by the bridge: one piece of a line (a CONT piece continues the line before it).

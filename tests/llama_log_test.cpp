@@ -94,6 +94,19 @@ int main() {
         CHECK(outer.first() == "no function prefix here");
     }
     {
+        // A file that is no GGUF: llama.cpp quotes its first bytes as they are. What comes back is
+        // valid UTF-8, so it can travel in JSON.
+        LlamaErrorCapture binary;
+        say(GGML_LOG_LEVEL_ERROR,
+            "gguf_init_from_file_impl: invalid magic characters: '\x1f\x8b\x08\xff', expected 'GGUF'\n");
+        CHECK(binary.first() == "invalid magic characters: '\x1f\xEF\xBF\xBD\x08\xEF\xBF\xBD', expected 'GGUF'");
+    }
+    {
+        LlamaErrorCapture accented;
+        say(GGML_LOG_LEVEL_ERROR, "llama_model_load: error loading model: caf\xC3\xA9 \xE2\x82\xAC\n");
+        CHECK(accented.first() == "error loading model: caf\xC3\xA9 \xE2\x82\xAC"); // whole UTF-8 is kept
+    }
+    {
         LlamaErrorCapture quiet;
         say(GGML_LOG_LEVEL_INFO, "fine\n");
         CHECK(quiet.first().empty());
