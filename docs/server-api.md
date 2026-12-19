@@ -809,7 +809,9 @@ The prompt continued as written, with no chat template: llama-server's `/complet
   but its tokens are diffed against what the context holds, as llama-server's `cache_prompt` does: a
   prompt sent again (a regenerate) or extended prefills only what changed, and `tokens_cached` /
   `timings.cache_n` say how much was reused. A chat turn after it keeps whatever prefix still
-  matches. The answer is the one a fresh context gives, token for token.
+  matches. Decoded greedily on the cores the answer is the one a fresh context gives; on a GPU the
+  reused part can round differently, as with llama-server's `cache_prompt`. The session's random
+  stream runs on across completions as across chat turns: for the same draw twice, send a `seed`.
 
 ### Sizing the context for a client
 

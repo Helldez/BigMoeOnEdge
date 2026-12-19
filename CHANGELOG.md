@@ -11,9 +11,12 @@ Semantic Versioning.
   `/v1/completions` started every request from an empty context, so regenerating a 9666-token prompt
   prefilled all of it again, about 12 s each time. A raw prompt is now diffed against the context's
   tokens like a chat turn: sent again it prefills one token, extended it prefills the new part, and a
-  chat turn after it keeps whatever prefix still matches. The answer is the one a fresh context gives,
-  token for token (a session test checks it). The engine keeps one record of what its context holds on
-  any chat session, whether or not a turn speaks through the template.
+  chat turn after it keeps whatever prefix still matches. Decoded greedily on the cores, the answer is
+  the one a fresh context gives (a session test checks it); on a GPU the reused part can round
+  differently, as llama-server's `cache_prompt` documents. The engine keeps one record of what its
+  context holds on any chat session, whether or not a turn speaks through the template. A completion
+  now continues the session's random stream like a chat turn: with a fixed session seed and no sampling
+  in the request, the same prompt sent twice no longer draws the same text (a request's own `seed` does).
 
 ## [0.58.0] - 2026-12-19
 
