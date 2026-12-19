@@ -73,7 +73,7 @@ other software, or other people, on that machine or on a network it was told to 
   compatibility; the two together are refused.
 - One exception to the key, as llama-server makes it: `GET` and `HEAD` on `/health` and
   `/v1/health` answer without it, since a supervisor asks before it holds the key and the answer
-  says only whether a model is ready. The host and origin rules below still apply to them.
+  reports startup progress or whether a model is ready. The host and origin rules below still apply.
 - On loopback it answers only to loopback host names, so a DNS-rebinding page cannot reach it
   through a name of its own.
 - A browser request to `/api/*` or `/v1/*` from anywhere but the UI's own page is refused with
@@ -329,6 +329,9 @@ key, under the same security statement.
   "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf"
 }
 ```
+
+`host.backend_warnings`, when present, lists the backend modules skipped at startup, with the
+reason and how to try each again. The same messages go to the log.
 
 `load_model` is the model a load would open now: the configured `model` setting, `""` when none is
 set.
@@ -964,6 +967,12 @@ is linked, so a llama.cpp upgrade does not touch them. None of them runs a turn,
 one. Each answers `503` `no_model` when it needs a model and none is ready. They are the engine,
 under the same key and origin rules as `/api/*` and `/v1/*`, except that `/health` (and
 `/v1/health`) answers without the key.
+
+While a host checks backend modules, requests that pass the access checks receive HTTP 503
+with `code: "starting"`, `Retry-After: 1` and a `step` number that advances as work progresses.
+During a check, `module` is the file name and `probing` says whether the child is running.
+These two fields disappear when module loading finishes. Wait for `starting` to clear before
+opening the UI. A later `no_model` or `loading` response from `/health` concerns the model only.
 
 | route | answer |
 |---|---|

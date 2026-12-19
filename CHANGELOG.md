@@ -33,6 +33,11 @@ Semantic Versioning.
   twice as heavy to read, and the plan priced the draft at half its speed or less and kept it off. Records
   already on disk are read correctly too.
 
+- **A compute module that hangs on first load no longer holds up every start** (#862). The server
+  and CLI try the module in a child first. After 120 seconds they stop the child and continue with
+  the other backends. The log and app name the skipped module and say how to retry. The desktop
+  shows which module it is waiting for. [How it works](docs/backends.md#when-a-backend-module-never-finishes-loading).
+
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
   and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release

@@ -284,6 +284,7 @@ A model is loaded by `load_current_locked`. A request then runs on the session t
 <!-- dt:graph srv -->
 ```mermaid
 flowchart TD
+    srv_start_waiting["<b>srv.start.waiting</b><br/>The server reports startup progress before serving the app"]
     srv_defaults_overlap["<b>srv.defaults.overlap</b><br/>The server's default overlap is what the backend can do"]
     srv_layers["<b>srv.layers</b><br/>Settings layers: defaults #lt; plan #lt; person #lt; launch"]
     srv_api_think["<b>srv.api-think</b><br/>An API client thinks unless the operator said otherwise"]
@@ -368,6 +369,7 @@ flowchart TD
     srv_load_admit --> srv_loader_open_current
     srv_loader_fallback --> srv_loader_accept_fallback
     srv_load_admit --> srv_loader_stopped
+    srv_start_waiting -.-> srv_defaults_overlap
     srv_defaults_overlap -.-> srv_layers
     srv_layers -.-> srv_config_unmet
     srv_config_unmet -.-> srv_forget_missing
@@ -393,6 +395,14 @@ flowchart TD
     srv_load_admit -.-> srv_cancel_job
 ```
 <!-- /dt:graph -->
+
+#### `srv.start.waiting` — The server reports startup progress before serving the app
+- parent: —
+- code: `server/server_run.cpp` · `register_guards`
+- condition: `if (startup.waiting(res)) return httplib::Server::HandlerResponse::Handled;`
+- yes → an allowed request gets HTTP 503 with `starting`. The desktop waits for a new step or
+  the end of startup. A repeated step cannot renew the wait.
+- no → route the request normally. A server with no model can already serve the UI.
 
 #### `srv.defaults.overlap` — The server's default overlap is what the backend can do
 - parent: —
@@ -872,6 +882,7 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_backend_probe["<b>plan.facts.backend-probe</b><br/>Check a backend module before entering its loader"]
     plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_fit_host_only["<b>plan.fit.host-only</b><br/>A run on the cores is fitted on the cores"]
@@ -966,7 +977,8 @@ flowchart TD
     plan_facts_head_file -.-> plan_facts_gate
     plan_facts_gate -.-> plan_facts_stop
     plan_facts_stop -.-> plan_facts_storage
-    plan_facts_storage -.-> plan_facts_backend_variant
+    plan_facts_storage -.-> plan_facts_backend_probe
+    plan_facts_backend_probe -.-> plan_facts_backend_variant
     plan_facts_backend_variant -.-> plan_facts_backends
     plan_facts_backends -.-> plan_fit_host_only
     plan_fit_host_only -.-> plan_layout_narrow
@@ -1090,6 +1102,15 @@ flowchart TD
   - the refault rate.
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
 - The server always probes.
+
+#### `plan.facts.backend-probe` — Check a backend module before entering its loader
+- parent: —
+- code: `core/src/plan/hardware_probe.cpp` · `load_module_logged`
+- condition: `if (guard && !guard->begin(path, step)) return;`
+- yes → skip this module and say why. The front-end remembers a timeout or crash. A child
+  that could not start leaves no verdict.
+- no → keep the registration order and the CPU variant choice. A parent load interrupted before
+  it returned leaves a marker that makes the next start check the module again.
 
 #### `plan.facts.backend-variant` — Pick a scored backend variant or the base module
 - parent: —

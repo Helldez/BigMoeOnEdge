@@ -113,6 +113,15 @@ void probe_device_memory(HardwareProfile & hw);
 // asked (no devices registered yet, or an unknown expert type) — which every rule declines on.
 void probe_device_support(HardwareProfile & hw, const ModelProfile & model);
 
+// A front-end may decline a module before even looking at its exports. The pair brackets
+// just one synchronous loader call. No policy, process or file state is kept by the registry.
+enum class BackendStep { Inspect, Load, Pack };
+struct BackendLoadGuard {
+    virtual ~BackendLoadGuard() = default;
+    virtual bool begin(const std::string & path, BackendStep step) = 0;
+    virtual void finish() = 0;
+};
+
 // Make every backend this machine has available for enumeration: the ones linked in, and the ones
 // that ship as modules beside the executable, which is how every release of this project is built
 // (docs/backends.md). llama.cpp's own tools do this before they look at devices, and the reason to
@@ -129,7 +138,9 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model);
 // docs/backends.md). The library does not know where those are; the front-end that installed them
 // does. An explicit module path loads after the bundled modules and before the pack folders.
 // The front-end supplies that path. Only the first call's paths count.
-void register_backends(const std::vector<std::string> & extra_dirs = {}, const std::string & explicit_module = {});
+void register_backends(const std::vector<std::string> & extra_dirs = {},
+                       const std::string & explicit_module = {},
+                       BackendLoadGuard * guard = nullptr);
 
 struct BackendVariant {
     std::string file;

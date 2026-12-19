@@ -108,7 +108,8 @@ PlanOutcome make_plan(const RunConfig & cfg,
                       const RoutingTrace * routing,
                       const std::vector<MeasuredKnobs> * knobs,
                       bool measure_knobs,
-                      const std::atomic<bool> * stop) {
+                      const std::atomic<bool> * stop,
+                      const std::string & data_dir) {
     PlanOutcome o;
     if (cfg.model_path.empty()) {
         o.error = "choose a model first: a plan is for one model on this machine";
@@ -133,8 +134,10 @@ PlanOutcome make_plan(const RunConfig & cfg,
     opt.stop = stop;
     if (isolated_probes) {
         const std::string model = cfg.model_path;
-        opt.isolated_probe_args = [model](const std::string & dev) {
-            return std::vector<std::string>{"--probe-device", dev, "-m", model};
+        opt.isolated_probe_args = [model, data_dir](const std::string & dev) {
+            std::vector<std::string> args{"--probe-device", dev, "-m", model};
+            if (!data_dir.empty()) args.insert(args.end(), {"--data-dir", data_dir});
+            return args;
         };
     }
     if (on_step)
