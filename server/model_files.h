@@ -80,7 +80,9 @@ const char * file_role_name(FileRole r);
 
 // The role the header facts give. A projector says so (`general.type` "mmproj", or llama.cpp's
 // projector architecture); a draft reads another model's layers (`<arch>.target_layers`) or is
-// nothing but prediction heads (every block counted in `<arch>.nextn_predict_layers`); an adapter
+// nothing but prediction heads (every block counted in `<arch>.nextn_predict_layers`, or, in a
+// file that is not a split's, no tensor below the first head block, since heads cut out of their
+// model may keep its block count); an adapter
 // says so (`general.type` "adapter"); a file
 // that declares another type, or no transformer blocks at all, is no causal language model. A
 // model that carries its own prediction head beside its blocks is a model.

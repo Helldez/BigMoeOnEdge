@@ -718,6 +718,7 @@ CacheSizing cache_ceiling(Pricing & c) {
         sized = whole_mib(std::min(holdable_cap > taken ? holdable_cap - taken : 0, cache_max));
     }
     a.ledger.holdable_cap = holdable_cap;
+    a.ledger.offered_raise = cache_offered ? holdable_cap - in.budget_bytes : 0;
     // Where the ranking priced the cache and gave it nothing, the groups ahead of it took the budget
     // and what is left is all there is: the ranking's remainder and whatever the ceiling was raised
     // by for a cache that is locked or offered. Sized from the whole budget instead, as an unpriced

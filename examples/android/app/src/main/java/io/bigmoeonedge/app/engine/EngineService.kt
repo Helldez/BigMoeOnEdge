@@ -108,12 +108,12 @@ class ServerProcess(private val ctx: Context) {
                         errTail.append(line).append('\n')
                         if (errTail.length > 6000) errTail.delete(0, errTail.length - 4000)
                     }
-                    log?.let { w -> runCatching { w.write(line); w.write("\n"); w.flush() } }
+                    log?.line(line)
                 }
             } catch (_: Throwable) {
                 // the stream closes with the process
             }
-            runCatching { log?.close() }
+            log?.close()
         }
         // The port, once the server has bound it: before its slow start-up (the compute backends),
         // so the app connects and waits in the listen queue rather than guess. Given up when the
@@ -247,9 +247,10 @@ class EngineService : Service() {
     private fun startServer() {
         if (server?.process != null) return
         val share = AppPrefs.shareOnNetwork(this)
-        // Shared, the key is the one Settings shows, so a client keeps working across restarts; on
-        // loopback alone nobody but this app needs it, and a fresh one per launch expires with it.
-        val key = if (share) AppPrefs.apiKey(this) else Api.randomKey()
+        // The key lives with the install in both modes: a client on this phone (a script, another
+        // app) needs the same key across engine restarts, and loopback alone still bounds who can
+        // reach the server.
+        val key = AppPrefs.apiKey(this)
         val launch = Engine.serverStarting(share, key)
         val s = ServerProcess(applicationContext)
         server = s

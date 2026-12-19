@@ -274,6 +274,13 @@ Per-decision numbers: `bench-data/2026-09-29-prefill-routed/`.
   Such a weight is carried to the device in the nearest type it takes (Q8_0 for a quantised grid,
   F16 or F32 for a float one), converted once at load. The file and the CPU decode are untouched.
   Which type is asked of the device with a probe matmul, not read off a list.
+  is the expert tensors: those are 3-D and routed through `MUL_MAT_ID`, which the 2-D conversion above
+  does not cover, so a type the matmul refuses leaves them on the CPU. That is not free. Qwen3.6-35B-A3B
+  IQ2_M (375 `IQ2_S` + 16 `IQ3_S` of 733 tensors, 53%) prefilled at 16.0 tok/s on the NPU against 8.8 on
+  the CPU and 70.0 on the Adreno GPU, on the same 316-token prompt, because half of every graph was
+  split back to the CPU. The tensor table at the head of the file says which types a gguf carries, so
+  the question is settled before the weights are taken: `scripts/gguf-npu-coverage.py` reads that table
+  alone, over a partial file if that is all there is, and reports what the matmul refuses.
 - **Compute buffers.** llama.cpp reserves compute memory at load for the widest graph with every
   weight on the CPU, a graph this session never runs there, and it reserves a logit row per token of
   the ubatch, each the width of the vocabulary: 2.2 GB at ubatch 2048, which pushed decode into

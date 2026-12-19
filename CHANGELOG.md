@@ -7,6 +7,14 @@ Semantic Versioning.
 ## [0.58.0] - 2026-12-19
 
 ### Added
+- **The sidebar says which version is running** (#932, from #930), at its foot under the engine card, on
+  the web and desktop UI. It is the engine's own number from `GET /api/info`, as the phone apps show it
+  in Settings, so a browser on a server elsewhere names that server's version. A bug report no longer has
+  to ask for it.
+- **`scripts/gguf-npu-coverage.py` says which tensor types the Hexagon NPU's matmul refuses**, from the
+  header of a partly downloaded gguf, before the weights are fetched. The accepted set and the type names
+  are read from llama.cpp's sources, and the exit status can gate a download (`docs/npu-prefill.md`).
+  By @ChristianKurz (#916).
 - **Mistral's NemoChonk models load** with llama.cpp moved to upstream `76559a2` of 2026-12-19, 311 commits
   past the 0.56 base. The fork's commits moved with it ([docs/seam.md](docs/seam.md)); every
   byte-identity gate passes on the new pin. NemoChonk has no gate of its own yet.
@@ -15,6 +23,57 @@ Semantic Versioning.
   (decode is unchanged). The Windows ARM64 archive and now the APK carry the library as Qualcomm publishes
   it, with `LICENSE-adreno-opencl-kernels.txt` beside it. A build that was to fetch it and could not fails,
   so no release goes out without it by chance, and the release and PR builds check both files are there.
+
+### Fixed
+- **A plan no longer counts on taking back memory that nothing can take back** (#927). On a 12 GB
+  phone, Qwen4-35B-A3B planned to hold 5.6 GiB with 5.5 free and the phone restarted while it loaded.
+  Two rules let the plan reach that point: the expert cache moved onto a device that shares the host's
+  memory (the NPU or the GPU) kept the room the plan had left it as a cache the kernel may drop, which a
+  device buffer is not (the plan held 5066 of 5066 MiB, 2554 of them on the NPU); and the dense weights
+  stayed pinned in a plan whose memory account was already over its ceiling (4158 of 3577 MiB with the
+  prompt on OpenCL). The device cache now gives that room back and is charged as locked memory, the
+  prefill device it replaced leaves the account, and a plan over its ceiling holds the dense weights
+  as ordinary memory, which the system can still compress, rather than pinned. The account's line says
+  when a run is over what it may use. A dense policy set by hand is kept.
+- **The Android app's engine log survives a phone restart** (#927). Each line is written through to
+  storage instead of only flushed, so a load that takes the phone down still leaves the log that
+  explains it under Metrics.
+- **`--auto` finds the device cache that drafts, on a machine whose GPU shares the memory** (#925). A streamed
+  model is served from the cores or from a device expert cache, and the two were compared without a draft;
+  the model's own head was considered only for the side that had won. Where the cache alone was the slower
+  one, the cache drafting with the head was never tried. The device side is now weighed with the draft it
+  would serve with, measured where a load timed it. With `--mtp` or `--drafter` typed, each load now also
+  keeps what its side decoded, so the choice settles on a measurement instead of two close estimates.
+- **A routing record taken while the model drafts is read one token at a time.** Such a load records every
+  verify as one batch of several positions, and each was counted as a single token: a verify then looked
+  twice as heavy to read, and the plan priced the draft at half its speed or less and kept it off. Records
+  already on disk are read correctly too.
+- **An MTP head in a file of its own is paired with its model, and can be downloaded** (#931, from #930).
+  Head files cut out of their model keep the model's block count (ggml-org's and unsloth's Qwen4-35B-A3B
+  heads declare 41 blocks and carry only block 40), and the server counted a file as a head only where
+  every declared block was one. So it listed such a file as a model, never paired it, dropped it when it
+  was chosen in Settings, and the Hugging Face check refused to download it. A file not part of a split
+  whose tensors start at its first prediction block is now a head, read from the header (`first_block`).
+  The check also offers a draft file (a head or a draft model) for download like a projector or an
+  adapter, where it lands beside the models and is paired by its header.
+- **A compute module that hangs on first load no longer holds up every start** (#862). The server
+  and CLI try the module in a child first. After 120 seconds they stop the child and continue with
+  the other backends. The log and app name the skipped module and say how to retry. The desktop
+  shows which module it is waiting for. A module skipped this way is checked again on the first start
+  of the next release. By @gjjkbssg (#921).
+  [How it works](docs/backends.md#when-a-backend-module-never-finishes-loading).
+- **The Android app keeps one API key when the engine serves this phone alone.** With "Serve on the
+  network" off the engine took a new random key on every start, so a script or another app on the same
+  phone lost access at each restart. The key saved with the install is now used in both modes, and
+  Settings shows it with the local address (`http://127.0.0.1:<port>/v1`). The server still listens on
+  loopback alone. By @ChristianKurz (#915).
+- **0.57.1's Windows ARM64 archive carried Qualcomm's Adreno library without its licence.** The licence
+  ships with it from this release, and `THIRD_PARTY_LICENSES` names Wuffs and the Vulkan shader compiler
+  (shaderc, glslang, SPIRV-Tools, SPIRV-Headers) that the new base builds in. The configure now fails
+  while a library llama.cpp registers a licence for has no section there.
+- **A bump can no longer silence a backend feature.** The entry points the engine asks a backend for by
+  name are listed in one header (`core/src/util/backend_procs.h`), and the `llama_contract` test fails when
+  the pinned llama.cpp no longer exports one, where the feature used to stop without a word.
 
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
@@ -31,15 +90,6 @@ Semantic Versioning.
   embedding on a model with hyper-connections (Qwen 4, DeepSeek V4), where its device rows were sized short.
 - **The Android build needs no shader compiler.** The Vulkan backend builds its own and compiles its
   shaders on the phone; `scripts/android-gpu-deps.sh` no longer fetches SPIRV-Headers or looks for glslc.
-
-### Fixed
-- **0.57.1's Windows ARM64 archive carried Qualcomm's Adreno library without its licence.** The licence
-  ships with it from this release, and `THIRD_PARTY_LICENSES` names Wuffs and the Vulkan shader compiler
-  (shaderc, glslang, SPIRV-Tools, SPIRV-Headers) that the new base builds in. The configure now fails
-  while a library llama.cpp registers a licence for has no section there.
-- **A bump can no longer silence a backend feature.** The entry points the engine asks a backend for by
-  name are listed in one header (`core/src/util/backend_procs.h`), and the `llama_contract` test fails when
-  the pinned llama.cpp no longer exports one, where the feature used to stop without a word.
 
 ### Tests
 - **G25h compares a device cache filled in place with the same cache filled by copies.** The model held
