@@ -80,7 +80,7 @@ The same-machine runs against Strata and Lucebox on this model are [below](#same
 | colibri 2.2 | RTX PRO 4000 Blackwell 24 GB, 62 GB RAM | V4 Flash UD-IQ1_S | 6 (CUDA), 6.4-6.5 (Vulkan) | | [colibri 2.2.0 release](https://github.com/JustVugg/colibri/releases) |
 | colibri | RTX 5080 16 GB, 32 GB RAM, two NVMe | V4 Flash | 1.5-1.6 | | [colibri](https://github.com/JustVugg/colibri) |
 | FreeToken-EXL3 ([dsv41-flash-offload](https://github.com/sybil-solutions/dsv41-flash-offload)) | RTX 3090 24 GB, 503 GB RAM (every expert in RAM), 24-core CPU | V4.1 Flash, EXL3 3.0 bpw | 16-21 (one stream) | 690-790 (8k-261k) | [its README](https://github.com/sybil-solutions/dsv41-flash-offload) |
-| BigMoeOnEdge 0.57 | RTX 3090 24 GB, 251 GB RAM, 48 threads (312 GB file: experts read from flash behind a 164 GB RAM cache, 97% hits) | V4.1 Flash, UD-Q2_K_XL | 3-4 | 190-200 (3k), 490 (12k) | [README](../README.md#performance); the experts the card does not hold are computed on the CPU, 176 ms of each token |
+| BigMoeOnEdge 0.57 | RTX 4090 24 GB, 342 GB RAM, 62 threads (every expert in RAM, one layer's on the card) | V4.1 Flash, UD-Q2_K_XL | 17 | 634 (3k), 1,020 (12k) | [README](../README.md#performance); same file and machine: llama.cpp `--fit` 17 decode, 277-324 prefill; `-ngl 999 -cmoe` 19-21 decode, 244-277 prefill |
 | BigMoeOnEdge | two 16 GB desktop GPUs, 60 GB RAM (streamed) | V4 Flash, UD-IQ2_M | 5 | | [README](../README.md#performance) |
 | BigMoeOnEdge | 12 GB Android phone | V4 Flash | 1 | | [README](../README.md#performance) |
 

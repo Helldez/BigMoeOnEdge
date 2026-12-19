@@ -137,8 +137,17 @@ std::string server_origin(int port) {
     return "http://127.0.0.1:" + std::to_string(port);
 }
 
-bool server_is_serving(int http_status) {
-    return http_status > 0;
+ServerReadiness server_readiness(int status, const std::string & body) {
+    ServerReadiness reply;
+    reply.serving = status > 0;
+    if (status != 503) return reply;
+    const json data = json::parse(body, nullptr, false);
+    if (!data.is_object() || !data.contains("code") || data["code"] != "starting") return reply;
+    reply.serving = false;
+    if (data.contains("module") && data["module"].is_string()) reply.module = data["module"].get<std::string>();
+    if (data.contains("step") && data["step"].is_number_integer()) reply.step = data["step"].get<int>();
+    reply.probing = data.contains("probing") && data["probing"] == true;
+    return reply;
 }
 
 bool same_origin(const std::string & url, const std::string & origin) {

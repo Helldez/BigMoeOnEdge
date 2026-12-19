@@ -342,6 +342,9 @@ bool device_tier_priced(Planning & s, const ComputeDevice & dev, uint64_t budget
     const ModelProfile & m = s.model;
     const MeasuredKnobs & mk = s.model.knobs;
     const std::string margin = margin_pct(s);
+    // Where the caller armed a draft, each side is read at what its drafting loads decoded.
+    const double cache_timed = tier_side_tps(s.p.config, s.req, mk, true);
+    const double fitter_timed = tier_side_tps(s.p.config, s.req, mk, false);
     // Each side's compute, and what its host's experts wait on flash for where they stream. With
     // the cache every expert is the host's; the fitter's placement leaves it the layers it did.
     const double cache_compute = device_cache_decode_seconds(s, dev, budget);
@@ -355,15 +358,14 @@ bool device_tier_priced(Planning & s, const ComputeDevice & dev, uint64_t budget
     const double fitter_priced =
         ceiling > 0.0 ? 1.0 / (1.0 / ceiling + host_expert_flash_seconds(s, s.host_expert_bytes, 0.0)) : 0.0;
     // Each side at its measurement where a load timed it, at its price otherwise.
-    const double cache_at = mk.device_cache_tps > 0.0 ? mk.device_cache_tps : cache_priced;
-    const double fitter_at = mk.no_device_cache_tps > 0.0 ? mk.no_device_cache_tps : fitter_priced;
+    const double cache_at = cache_timed > 0.0 ? cache_timed : cache_priced;
+    const double fitter_at = fitter_timed > 0.0 ? fitter_timed : fitter_priced;
     char sides[320];
-    std::snprintf(
-        sides, sizeof(sides),
-        "%.2f tok/s with a device cache (%s) against %.2f with the fitter's "
-        "placement (%s)",
-        cache_at, mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", fitter_at,
-        mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "priced from its ceiling at the probed rates");
+    std::snprintf(sides, sizeof(sides),
+                  "%.2f tok/s with a device cache (%s) against %.2f with the fitter's "
+                  "placement (%s)",
+                  cache_at, cache_timed > 0.0 ? "measured on a load here" : "priced from the probed rates", fitter_at,
+                  fitter_timed > 0.0 ? "measured on a load here" : "priced from its ceiling at the probed rates");
     // The cache is the side in force wherever the device is the faster processor: the fitter's
     // placement takes over only past it by the margin, or where a cache could not be opened here; a
     // price is not a reason to leave it on a few percent, and a side with no price and no
@@ -394,8 +396,8 @@ bool device_tier_priced(Planning & s, const ComputeDevice & dev, uint64_t budget
         return false;
     }
     if (fitter_wins) {
-        if (mk.no_device_cache_tps <= 0.0) s.p.config.trial.device_tier = 0; // served, and timed as it serves
-        const bool measured = mk.no_device_cache_tps > 0.0;
+        if (fitter_timed <= 0.0) s.p.config.trial.device_tier = 0; // served, and timed as it serves
+        const bool measured = fitter_timed > 0.0;
         s.note("device-cache-mb", "0", measured ? Source::Measured : Source::Derived,
                rc.prompts ? "The experts stay where the fitter put them: on this machine that serves a "
                             "request faster than a device cache."
@@ -411,7 +413,7 @@ bool device_tier_priced(Planning & s, const ComputeDevice & dev, uint64_t budget
     else if (cache_at > 0.0 && fitter_at > 0.0)
         std::snprintf(nums + std::strlen(nums), sizeof(nums) - std::strlen(nums), "; %s%s, not past the %s margin",
                       sides, weighed.c_str(), margin.c_str());
-    if (mk.device_cache_tps <= 0.0) s.p.config.trial.device_tier = 1; // served, and timed as it serves
+    if (cache_timed <= 0.0) s.p.config.trial.device_tier = 1; // served, and timed as it serves
     return true;
 }
 

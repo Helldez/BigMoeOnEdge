@@ -160,15 +160,16 @@ void append_quoted(std::string & cmd, const std::string & a) {
 }
 
 // Whatever the pipe holds right now, appended to the tail kept for the caller.
-bool drain_pipe(HANDLE rd, std::string * out, size_t keep) {
-    for (;;) {
+void drain_pipe(HANDLE rd, std::string * out, size_t keep) {
+    // Even a driver printing in a tight loop must give the deadline a turn.
+    for (size_t drained = 0; drained < keep;) {
         DWORD avail = 0;
-        if (!PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr)) return false; // the child closed its end
-        if (avail == 0) return true;
+        if (!PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) return;
         char buf[8192];
         DWORD want = avail < (DWORD) sizeof(buf) ? avail : (DWORD) sizeof(buf);
         DWORD n = 0;
-        if (!ReadFile(rd, buf, want, &n, nullptr) || n == 0) return false;
+        if (!ReadFile(rd, buf, want, &n, nullptr) || n == 0) return;
+        drained += n;
         if (out) {
             out->append(buf, (size_t) n);
             if (out->size() > 2 * keep) out->erase(0, out->size() - keep);
@@ -214,14 +215,14 @@ ChildResult run_self(const std::vector<std::string> & args, double timeout_secon
         return r;
     }
 
-    // Read until the child closes its end or its time is up. The pipe is polled rather than read
+    // Wait for the process even if it closed both streams. The pipe is polled rather than read
     // blocking, because a blocking read has no deadline and a child that never answers is the
     // case this exists for.
     const size_t keep = 1u << 20;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_seconds);
     bool timed_out = false;
     for (;;) {
-        if (!drain_pipe(rd, out, keep)) break;
+        drain_pipe(rd, out, keep);
         const double left = std::chrono::duration<double>(deadline - std::chrono::steady_clock::now()).count();
         if (left <= 0.0) {
             timed_out = true;
@@ -344,6 +345,7 @@ ChildResult run_self(const std::vector<std::string> & args, double timeout_secon
             fds[0], POLLIN, 0
         };
         const int pr = poll(&pf, 1, (int) std::min(left * 1000.0, 1000.0));
+        if (pr < 0 && errno == EINTR) continue;
         if (pr < 0) break;
         if (pr == 0) continue;
         char buf[8192];
@@ -355,9 +357,19 @@ ChildResult run_self(const std::vector<std::string> & args, double timeout_secon
         }
     }
     close(fds[0]);
-    if (timed_out) kill(pid, SIGKILL);
+    // EOF can precede a hang in the driver, including during process teardown.
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    while (!timed_out) {
+        const pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) break;
+        if (done < 0 && errno != EINTR) return r;
+        timed_out = std::chrono::steady_clock::now() >= deadline;
+        if (!timed_out) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (timed_out) {
+        kill(pid, SIGKILL);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
     }
     if (timed_out) {
         r.outcome = ChildOutcome::TimedOut;

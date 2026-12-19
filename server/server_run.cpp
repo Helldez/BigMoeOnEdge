@@ -10,6 +10,7 @@
 #include "app.h"
 #include "atomic_file.h"
 #include "backend_env.h"
+#include "backend_start.h"
 #include "backend_packs.h"
 #include "connect_command.h"
 #include "cpu_thermal.h"
@@ -35,6 +36,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -116,16 +118,70 @@ std::string first_existing(const std::vector<fs::path> & candidates) {
     return "";
 }
 
+// A slow module can occupy the main thread. Start the single, already routed listener
+// at the first such load. Until publication, only the access checks and this reply run.
+// On a failed start the listener must stop before the App its handlers capture goes away.
+class Startup {
+public:
+    explicit Startup(httplib::Server & server) : server_(server) {}
+    ~Startup() {
+        if (listener_.joinable()) {
+            server_.stop();
+            listener_.join();
+        }
+    }
+
+    void loading(const std::string & file, bool probing) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        message_ = {{"code", "starting"},
+                    {"error", "starting: loading " + file},
+                    {"module", file},
+                    {"step", ++step_},
+                    {"probing", probing}};
+        if (!listener_.joinable()) listener_ = std::thread([this] { server_.listen_after_bind(); });
+    }
+
+    void modules_done() {
+        if (!listener_.joinable()) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        message_ = {{"code", "starting"}, {"error", "starting"}, {"step", ++step_}};
+    }
+
+    bool waiting(httplib::Response & res) {
+        if (ready_) return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        res.set_header("Retry-After", "1");
+        send_json(res, message_, 503);
+        return true;
+    }
+
+    void publish() { ready_ = true; }
+    void serve() {
+        if (listener_.joinable())
+            listener_.join();
+        else
+            server_.listen_after_bind();
+    }
+
+private:
+    httplib::Server & server_;
+    std::thread listener_;
+    std::atomic<bool> ready_{false};
+    std::mutex mutex_;
+    json message_;
+    int step_ = 0;
+};
+
 // Every rule about who may reach the API lives in access.h; here the request is read into the
 // facts those rules take, ahead of routing, so that no handler can forget one.
-void register_guards(httplib::Server & svr, const Options & o) {
+void register_guards(httplib::Server & svr, const Options & o, Startup & startup) {
     AccessPolicy policy;
     policy.loopback = is_loopback_host(o.host);
     policy.api_key = o.api_key;
     policy.origins = {"http://127.0.0.1:" + std::to_string(o.port), "http://localhost:" + std::to_string(o.port),
                       "http://[::1]:" + std::to_string(o.port)};
     policy.origins.insert(o.allow_origins.begin(), o.allow_origins.end());
-    svr.set_pre_routing_handler([policy](const httplib::Request & req, httplib::Response & res) {
+    svr.set_pre_routing_handler([policy, &startup](const httplib::Request & req, httplib::Response & res) {
         RequestFacts f;
         f.method = req.method;
         f.path = req.path;
@@ -143,7 +199,11 @@ void register_guards(httplib::Server & svr, const Options & o) {
         if (d.allowed() && agent_route_locality(req.path) == Locality::Always && !is_loopback_peer(req.remote_addr))
             d = {403, "only a client on this computer may do this: it reaches this computer's files, processes or keys",
                  k_local_only_code};
-        if (d.allowed()) return httplib::Server::HandlerResponse::Unhandled;
+        if (d.allowed()) {
+            // dt:srv.start.waiting
+            if (startup.waiting(res)) return httplib::Server::HandlerResponse::Handled;
+            return httplib::Server::HandlerResponse::Unhandled;
+        }
         if (d.status == 401) res.set_header("WWW-Authenticate", "Bearer realm=\"bmoe-server\"");
         send_path_error(req.path, res, d.status, d.error, d.code);
         return httplib::Server::HandlerResponse::Handled;
@@ -171,9 +231,9 @@ void register_guards(httplib::Server & svr, const Options & o) {
 }
 
 // The socket is bound before any slow start-up work (loading the compute backends, which on some
-// machines compiles a GPU library for tens of seconds): the port is the server's from here, a
-// client that connects meanwhile waits in the listen queue until the server serves, and --port 0
-// reports the port it took at once. 0 once bound, `o.port` the port taken; otherwise the code to
+// machines compiles a GPU library for tens of seconds). The port is the server's from here.
+// --port 0 reports the port it took at once, including on a start still checking modules.
+// 0 once bound, `o.port` the port taken; otherwise the code to
 // exit with, said on stderr.
 int bind_listener(httplib::Server & svr, Options & o, const Embedding & embedding) {
     // A worker is held for a request's whole life, and a connection past the queue is closed at
@@ -226,7 +286,7 @@ int bind_listener(httplib::Server & svr, Options & o, const Embedding & embeddin
 // Every backend beside the executable, then the packs installed into the data folder, before
 // anything asks ggml about devices. `load` false: a test with the engine scripted
 // (ServerSeams::load_backends) loads no compute backend, and only the packs are tidied.
-void load_backends_and_packs(const std::string & data_dir, bool load) {
+frontend::BackendStart prepare_backends(const std::string & data_dir, bool load) {
     // What a backend reads from its environment, set before any backend is loaded.
     if (load) frontend::prepare_compute_backends(data_dir);
     // A pack replaced while in use is moved into place first.
@@ -241,10 +301,11 @@ void load_backends_and_packs(const std::string & data_dir, bool load) {
                      "warning: backend pack %s is not this release's (%s) and is not loaded: install it again "
                      "from Settings\n",
                      p.c_str(), version());
-    if (load) {
-        platform::prepare_backend_modules(extra_backend_modules(platform::executable_dir(), pack_dirs));
-        register_backends(pack_dirs, frontend::explicit_backend_module());
-    }
+    frontend::BackendStart start;
+    start.data_dir = data_dir;
+    start.pack_dirs = pack_dirs;
+    start.prepare = platform::prepare_backend_modules;
+    return start;
 }
 
 std::string absolute(const std::string & p) {
@@ -342,7 +403,6 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     if (o.auto_plan >= 0) app.store.set_launch_auto_plan(o.auto_plan == 1);
     if (app.forget_missing_model())
         std::fprintf(stderr, "note: the saved model's file is gone; no model is selected until one is chosen\n");
-    app.host.set_host_info(platform::host_info);
     auto thermal = std::make_shared<CpuThermal>(platform::thermal_zone_root());
     app.host.set_cpu_temperature([thermal] { return thermal->sample(); });
     app.records = std::make_unique<MetricsRecords>(app.bus, (fs::u8path(data_dir) / "metrics").u8string(),
@@ -486,7 +546,8 @@ void mount_ui(httplib::Server & svr, const std::string & ui_dir) {
 
 // Serves until stopped: by the embedder (Embedding::listening), by the end of the process that
 // started this server (--parent-pid), or by the process's own end.
-void serve_until_stopped(httplib::Server & svr, App & app, const Options & o, const Embedding & embedding) {
+void serve_until_stopped(
+    httplib::Server & svr, App & app, const Options & o, const Embedding & embedding, Startup & startup) {
     // A stop ends what keeps a worker busy first (a generation, every event stream), since the
     // server's stop waits for its workers.
     const auto stop = [&svr, &app] {
@@ -513,7 +574,7 @@ void serve_until_stopped(httplib::Server & svr, App & app, const Options & o, co
                 std::this_thread::sleep_for(k_parent_poll_interval);
             }
         });
-    svr.listen_after_bind();
+    startup.serve();
     listening_done = true;
     if (parent_watch.joinable()) parent_watch.join();
     if (embedding.listening) embedding.listening(nullptr);
@@ -529,6 +590,7 @@ int run(int argc, char ** argv) {
 }
 
 int run(int argc, char ** argv, const Embedding & embedding) {
+    if (const auto rc = frontend::backend_probe_child(argc, argv, platform::prepare_backend_modules)) return *rc;
     // `service <verb>`: the server as a service of the init system (service_manager.h). The
     // installer parses the arguments the service will start with exactly as this start does.
     if (argc >= 2 && std::string(argv[1]) == "connect") return run_connect_command(argc - 2, argv + 2);
@@ -561,7 +623,9 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     if (o.probe_device.empty())
         if (const int rc = bind_listener(svr, o, embedding)) return rc;
     const bool load_backends = !embedding.seams || embedding.seams->load_backends;
-    load_backends_and_packs(data_dir, load_backends);
+    auto backends = prepare_backends(data_dir, load_backends);
+    if (embedding.seams && embedding.seams->backend_probe_seconds > 0)
+        backends.timeout_seconds = embedding.seams->backend_probe_seconds;
     // The child of an isolated device probe: one device, its facts on one line, nothing else. If
     // the driver ends this process, or it never returns, that is the parent's answer about the device.
     if (!o.probe_device.empty()) {
@@ -570,6 +634,8 @@ int run(int argc, char ** argv, const Embedding & embedding) {
             std::fprintf(stderr, "bmoe-server: --probe-device needs -m MODEL\n");
             return 2;
         }
+        backends.device_child = true;
+        if (load_backends) frontend::start_backends(backends);
         return run_device_probe_child(model->second, o.probe_device);
     }
     const std::string refusal = launch_refusal(o.host, o.api_key, o.no_api_key);
@@ -583,9 +649,8 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     const std::string scratch = (fs::u8path(data_dir) / "tmp").u8string();
     const std::string routing_dir = frontend::records_dir(data_dir);
     App app(o, settings, paths.models_dir, paths.catalog, added, scratch, routing_dir, embedding);
-    if (const int rc = wire_app(app, o, paths, load_backends, embedding)) return rc;
-
-    register_guards(svr, o);
+    Startup startup(svr);
+    register_guards(svr, o, startup);
     register_system_routes(svr, app);
     register_chat_routes(svr, app);
     register_model_routes(svr, app);
@@ -594,6 +659,17 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     register_llama_routes(svr, app);
     register_agent_routes(svr, app.agent_routes);
     mount_ui(svr, paths.ui_dir);
+
+    backends.progress = [&startup](const std::string & file, bool probing) { startup.loading(file, probing); };
+    std::vector<std::string> warnings;
+    if (load_backends) warnings = frontend::start_backends(backends);
+    startup.modules_done();
+    app.host.set_host_info([warnings] {
+        json info = platform::host_info();
+        if (!warnings.empty()) info["backend_warnings"] = warnings;
+        return info;
+    });
+    if (const int rc = wire_app(app, o, paths, load_backends, embedding)) return rc;
 
     const std::string url = browse_url(o.host, o.port);
     {
@@ -619,8 +695,9 @@ int run(int argc, char ** argv, const Embedding & embedding) {
         const std::string err = app.load_current();
         if (!err.empty()) std::fprintf(stderr, "warning: not loading the model at start: %s\n", err.c_str());
     }
+    startup.publish();
     if (o.open_browser || (argc == 1 && platform::started_by_double_click())) platform::open_url(url);
-    serve_until_stopped(svr, app, o, embedding);
+    serve_until_stopped(svr, app, o, embedding, startup);
     return 0;
 }
 

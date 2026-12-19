@@ -1,4 +1,5 @@
 #include "gguf_offsets.h"
+#include "tensor_names.h"
 #include "bmoe/log.h"
 
 #include "gguf.h"
@@ -139,6 +140,10 @@ void fill_model_info(const gguf_context * gctx, GgufModelInfo & out) {
         for (int i = 0; i < out.n_vocab; ++i)
             mix(gguf_get_arr_str(gctx, tokens, i));
         out.vocab_hash = h;
+    }
+    for (int64_t i = 0, n = gguf_get_n_tensors(gctx); i < n; ++i) {
+        const int il = tensor_names::block_layer(gguf_get_tensor_name(gctx, i));
+        if (il >= 0 && (out.first_block < 0 || il < out.first_block)) out.first_block = il;
     }
     out.split_count = meta_int(gctx, "split.count", 0);
     if (out.split_count > 0) {

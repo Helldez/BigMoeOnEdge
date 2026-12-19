@@ -49,6 +49,9 @@
   {:else if !server.connected && !info}
     <p class="banner info"><span class="skeleton spin"></span>{t('status.connecting')}</p>
   {/if}
+  {#each info?.host?.backend_warnings ?? [] as warning}
+    <p class="banner warn"><Icon name="alert" size={16} /><span class="grow">{warning}</span></p>
+  {/each}
   {#if loading || measuringOnly}
     <p class="banner info">
       <span class="skeleton spin"></span><span class="grow"

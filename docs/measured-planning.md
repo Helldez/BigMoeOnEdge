@@ -605,10 +605,12 @@ side but the rate the next plan prices a warm at
 times, it is kept at what it decoded less the rate probe's settling window, so both sides are compared once
 their cache is warm.
 
-A load that drafts times no side but the draft's own (`spec_tps`, `drafter_tps`). Its tokens per second
+A load that drafts times the draft's own side (`spec_tps`, `drafter_tps`) or, where the caller typed the
+draft, the device tier's, in rates of their own (`device_cache_draft_tps`, `no_device_cache_draft_tps`)
+that only another drafting load's is compared with. It times no other side. Its tokens per second
 count the drafts its verifies accepted, so its rate compares with no side timed without them: on a rented
 24 GB card an n-gram load recorded 151.6 tok/s for the file's mapping against 105.3 for the experts' copy,
-and every load after turned the copy off and decoded 30-40% slower. The session does not time it
+and every load after turned the copy off and decoded 30-40% slower. The session does not time such a side
 (`record_side_rate` keeps nothing else from a drafting load), and the experts' copy's rule does not ask such a
 load to time its unmeasured side, which also waits while a load times a draft. The device tier's, the width's and the shared-memory device's rules
 never serve a side in order to time it: they serve the side measured or priced faster and time that, so a

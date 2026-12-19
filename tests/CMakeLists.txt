@@ -335,6 +335,17 @@ add_test(NAME decide_policy COMMAND bmoe_decide_test)
 
 find_program(PYTHON3 NAMES python3 python)
 
+if(PYTHON3 AND TARGET bmoe_server AND BMOE_BACKEND_MODULES AND NOT ANDROID AND NOT IOS)
+    add_library(bmoe_hung_backend MODULE hung_backend.cpp)
+    set_target_properties(bmoe_hung_backend PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixture")
+    add_executable(bmoe_backend_start_server backend_start_server.cpp)
+    target_link_libraries(bmoe_backend_start_server PRIVATE bmoe_server)
+    bmoe_utf8_process(bmoe_backend_start_server)
+    add_test(NAME backend_start COMMAND ${PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/backend_start_test.py
+             $<TARGET_FILE:bmoe_backend_start_server> $<TARGET_FILE:bmoe_hung_backend>)
+    set_tests_properties(backend_start PROPERTIES TIMEOUT 90)
+endif()
+
 # The overlap gates (G4, G5b, S2) need the fork's expert-ready hook, which a module build only finds
 # at run time, in the CPU backend it loaded. By default they skip themselves where it is absent, so a
 # build on stock upstream still passes its gates; the build whose job is to prove --overlap turns
