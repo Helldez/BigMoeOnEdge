@@ -54,7 +54,11 @@ and opens its page.
    The image is the one llama.cpp's own Android Snapdragon release builds in, and the skels are one
    per NPU generation ggml-hexagon declares: the build takes the skels from llama.cpp's own CMake
    (`cmake/llama_targets.cmake`) and the image from its release workflow (`scripts/llama-targets.py`,
-   which needs PyYAML), so neither is written down here. The release APK is built this way by CI, with every
+   which needs PyYAML), so neither is written down here. The OpenCL backend also downloads Qualcomm's
+   binary kernels for Adreno at configure (`libadreno-opencl-kernels.so`, prefill on Adreno 840/850);
+   the staging script puts its licence and the build's `bundled-libs.txt` in `app/bundled/` (ignored),
+   and the APK ships that library unstripped, as published, with the licence among its assets.
+   The release APK is built this way by CI, with every
    one of those skels and with both GPU backends, so one APK fits every phone and the planner
    measures whichever devices the phone has. A local APK built with `build-android.ps1` has the
    CPU alone.
@@ -310,7 +314,7 @@ machine's parts from the web UI's `ui/public/devices` (`drawable/device_*.xml`, 
 palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels,
 titles, figures and the wordmark are set in Onest, code and paths in JetBrains Mono, both bundled under
 the SIL Open Font License; the APK carries each font's licence from `app/licenses/`, beside
-`LICENSE` and `THIRD_PARTY_LICENSES`.
+`LICENSE`, `THIRD_PARTY_LICENSES` and the licence of each vendor library the build bundles (`app/bundled/`).
 
 ## Settings
 

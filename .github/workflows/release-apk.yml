@@ -130,7 +130,21 @@ jobs:
           echo "names=$NAMES" >> "$GITHUB_OUTPUT"
           # The libc++ the libraries were built against: the image's NDK, not the runner's.
           cp build-android/libc++_shared.so jni/
-          ls -la jni
+          # What a backend fetched from its vendor at configure (bundled-libs.txt, from
+          # cmake/llama_targets.cmake), kept apart so that it ships as published, never stripped,
+          # with the licence each brings (LICENSE-*.txt beside the binaries).
+          mkdir -p jni/bundled
+          cp build-android/bundled-libs.txt jni/bundled/
+          while IFS= read -r lib; do
+            [ -n "$lib" ] || continue
+            test -f "build-android/bin/$lib" || { echo "$lib is listed in bundled-libs.txt but was not built"; exit 1; }
+            cp "build-android/bin/$lib" jni/bundled/
+          done < build-android/bundled-libs.txt
+          for lic in build-android/bin/LICENSE-*.txt; do if [ -f "$lic" ]; then cp "$lic" jni/bundled/; fi; done
+          if [ -s jni/bundled/bundled-libs.txt ] && ! ls jni/bundled/LICENSE-*.txt > /dev/null 2>&1; then
+            echo "a bundled library ships without the licence it came with"; exit 1
+          fi
+          ls -la jni jni/bundled
 
       - uses: actions/upload-artifact@v7
         with:
@@ -172,6 +186,17 @@ jobs:
           # The DSP skels are Hexagon code, not arm64: they stay as the SDK built them.
           find "$JNI" -name '*.so' ! -name 'libggml-htp-*.so' -print0 |
             xargs -0 "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded
+          # The vendor's libraries after the strip, as published; their list and licences go to the app,
+          # which keeps them unstripped and carries the licences as assets (app/build.gradle).
+          BUNDLED=examples/android/app/bundled
+          rm -rf "$BUNDLED" && mkdir -p "$BUNDLED"
+          cp jni/bundled/bundled-libs.txt "$BUNDLED/"
+          for f in jni/bundled/*; do
+            case "$f" in
+              *.so) cp "$f" "$JNI/" ;;
+              */LICENSE-*.txt) cp "$f" "$BUNDLED/" ;;
+            esac
+          done
 
       # The secrets travel as environment variables and are written with printf '%s', so a `$`, a
       # backtick or a quote in a password is a character of the password, not shell syntax.
@@ -208,6 +233,16 @@ jobs:
           done
           [ "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libggml-cpu-')" -ge 2 ] || { echo "the CPU backend is not in tiers"; exit 1; }
           if unzip -l "$APK" | grep -q 'lib/arm64-v8a/libOpenCL.so'; then echo "the OpenCL stand-in library is in the APK"; exit 1; fi
+          # Each bundled vendor library, byte for byte as published, with its licence among the assets.
+          while IFS= read -r lib; do
+            [ -n "$lib" ] || continue
+            unzip -p "$APK" "lib/arm64-v8a/$lib" | cmp -s - "jni/bundled/$lib" ||
+              { echo "$lib is missing from the APK or was changed on the way"; exit 1; }
+          done < jni/bundled/bundled-libs.txt
+          for lic in jni/bundled/LICENSE-*.txt; do
+            [ -f "$lic" ] || continue
+            unzip -l "$APK" | grep -q "assets/$(basename "$lic")" || { echo "missing $(basename "$lic") in the APK's assets"; exit 1; }
+          done
 
       - name: Upload assets to the release
         if: github.event_name == 'push' || inputs.upload

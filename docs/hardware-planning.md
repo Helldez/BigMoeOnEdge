@@ -1547,7 +1547,7 @@ phone. A size not read is not one the lend can be shown to fit, so it stays off 
 writes the device's memory and uploaded on the backend's queue elsewhere (gate G25g runs it on a device
 of the second kind, G25h on one of the first where the build has one: misses filled in place, read ahead
 in the background, every background fill held back so that a lookup that reads a slot before its fill
-lands fails the gate).
+lands fails the gate, each run against the same cache filled by copies).
 
 How the misses reach the slots is a fact of the device, `miss_fill`, asked of its backend where the
 devices are listed: the function the backend's registry exports for it
@@ -2109,7 +2109,7 @@ The logical flow, as implemented. Diamonds are decisions.
  +--------------------------------+-------------------------------+
                                   v
  +----------------------------------------------------------------+
- | llama.cpp + ggml (upstream + one commit, the expert-ready hook) |
+ | llama.cpp + ggml (upstream + the fork commits of docs/seam.md)  |
  | CPU . CUDA . Metal . Vulkan . ROCm . SYCL . OpenCL             |
  +----------------------------------------------------------------+
 

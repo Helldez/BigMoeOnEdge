@@ -4,7 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
-## [Unreleased]
+## [0.58.0] - 2026-12-19
+
+### Added
+- **Mistral's NemoChonk models load** with llama.cpp moved to upstream `76559a2` of 2026-12-19, 311 commits
+  past the 0.56 base. The fork's eight commits moved with it ([docs/seam.md](docs/seam.md)); every
+  byte-identity gate passes on the new pin. NemoChonk has no gate of its own yet.
+- **Qualcomm's Adreno kernels ship with their licence.** The OpenCL backend calls Qualcomm's binary kernels
+  for the dense matmuls and flash attention of a prompt on Adreno 840/850 phones and Snapdragon X2 laptops
+  (decode is unchanged). The Windows ARM64 archive and now the APK carry the library as Qualcomm publishes
+  it, with `LICENSE-adreno-opencl-kernels.txt` beside it. A build that was to fetch it and could not fails,
+  so no release goes out without it by chance, and the release and PR builds check both files are there.
 
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
@@ -14,6 +24,31 @@ Semantic Versioning.
   needs (one not cached is built by the release, hours for CUDA on Windows), and the desktop build says
   it at its top. Each file attached as soon as it was built (0.57.1's run) is withdrawn: it published a
   release in pieces. Steps in `docs/releasing.md`.
+- **An image's size is read by the decoder that encodes it.** Upstream decodes images with Wuffs and no
+  longer vendors stb; the engine asks mtmd for an image's size (`mtmd_helper_get_media_meta`) before it
+  decodes, so what is refused for its size and what the encoder reads agree.
+- **A model's own MTP head reserves its real row width** (`llama_model_n_embd_nextn`): wider than the
+  embedding on a model with hyper-connections (Qwen 4, DeepSeek V4), where its device rows were sized short.
+- **The Android build needs no shader compiler.** The Vulkan backend builds its own and compiles its
+  shaders on the phone; `scripts/android-gpu-deps.sh` no longer fetches SPIRV-Headers or looks for glslc.
+
+### Fixed
+- **0.57.1's Windows ARM64 archive carried Qualcomm's Adreno library without its licence.** The licence
+  ships with it from this release, and `THIRD_PARTY_LICENSES` names Wuffs and the Vulkan shader compiler
+  (shaderc, glslang, SPIRV-Tools, SPIRV-Headers) that the new base builds in. The configure now fails
+  while a library llama.cpp registers a licence for has no section there.
+- **A bump can no longer silence a backend feature.** The entry points the engine asks a backend for by
+  name are listed in one header (`core/src/util/backend_procs.h`), and the `llama_contract` test fails when
+  the pinned llama.cpp no longer exports one, where the feature used to stop without a word.
+
+### Tests
+- **G25h compares a device cache filled in place with the same cache filled by copies.** The model held
+  whole computes on another path with its own rounding, on the old pin as on the new: logprobs differed from
+  the first token, and the text agreed only until a near-tie flipped. The same cache with its misses copied,
+  no read-ahead, no lend, no warm, is identical bit for bit, token for token, with the read-ahead, the
+  lend and the warm each held to it.
+- **CI builds the Hexagon backend's host side without the SDK** (upstream's `GGML_HEXAGON_STUB`) on the
+  pinned fork and runs every suite upstream's own CI runs, on the same runner, on every PR.
 
 ## [0.57.1] - 2026-12-16
 

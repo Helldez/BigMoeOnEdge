@@ -9,6 +9,7 @@
 #include "memory_topology.h"
 #include "open_device.h"
 #include "../moe/weight_matmul.h"
+#include "../util/backend_procs.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -237,7 +238,7 @@ void probe_threads_per_core(HardwareProfile & h) {
 // The function a backend's registry exports where the host writes that backend's buffers in place: the name
 // llama.cpp's MoE cache asks for (src/llama-moe-cache.cpp) before it fills a miss in place, so the probe asks
 // the same question by the same name.
-constexpr const char * k_host_base_proc = "ggml_backend_buffer_get_host_base";
+constexpr const char * k_host_base_proc = bmoe::procs::k_buffer_host_base;
 
 void probe_devices(HardwareProfile & h) {
     // Nothing is registered before llama_backend_init(); an empty list here simply means the caller
@@ -521,7 +522,7 @@ BackendInventory backend_inventory() {
         // naming a server is remote: it offers nothing local whatever this machine has. The host's
         // own backend and a library the host calls into have devices of their own kind. Anything
         // else could offer a device here, and offering none on this machine is then the answer.
-        if (ggml_backend_reg_get_proc_address(reg, "ggml_backend_rpc_add_server")) continue;
+        if (ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_rpc_add_server)) continue;
         const size_t n = ggml_backend_reg_dev_count(reg);
         bool host_side = n > 0;
         for (size_t j = 0; j < n; ++j) {

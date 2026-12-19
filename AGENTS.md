@@ -72,9 +72,11 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   `catalog/clients.json`: the apps the server can connect, as data.
 - `third_party/llama.cpp` — the pinned submodule: upstream plus the commits on the fork branch hard
   rule 1 describes (`docs/seam.md`): the expert-ready hook `--overlap` needs, the Hexagon backend's
-  weight writes the NPU prefill's streamed slots need, and, since 0.51.0 and by decision, the
-  experimental device expert cache with the RPC fix its gates need (section 3c). Everything else
-  builds against stock upstream.
+  weight writes and fused-output fix the NPU prefill's streamed slots need, the prefetch skipped for a
+  model larger than memory (section 3d), and, since 0.51.0 and by decision, the experimental device
+  expert cache with the RPC fix its gates need and a CUDA matrix-vector tuning (section 3c). Everything
+  else builds against stock upstream. The backend entry points the engine asks for by name are spelled
+  once, in `core/src/util/backend_procs.h`, and the `llama_contract` test holds the pin to them.
 - `docs/decision-tree.md` + `scripts/decision-tree.py` — every decision the code makes, as a tree
   held to the code by `// dt:<id>` markers (hard rule 8).
 - `tests/` — byte-identity gates. `examples/android/` — the Android app, a client of `bmoe-server`

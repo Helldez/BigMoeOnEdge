@@ -33,6 +33,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml.h"
+#include "../util/backend_procs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -256,7 +257,7 @@ double measure_host_hop(ggml_backend_dev_t dev, int64_t n_embd, int n_threads) {
         if (n_threads > 0) {
             ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(cpu));
             auto set_threads = reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(
-                                         reg, "ggml_backend_set_n_threads")
+                                         reg, bmoe::procs::k_set_n_threads)
                                    : nullptr;
             if (set_threads) set_threads(cpu, n_threads);
         }

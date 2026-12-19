@@ -1,6 +1,7 @@
 // What a session holds on a device: the device expert cache and its commit charge, the experts
 // staged in a backend's host buffer, and the prefill device.
 #include "session_impl.h"
+#include "../util/backend_procs.h"
 
 namespace bmoe {
 
@@ -217,9 +218,9 @@ bool Session::Impl::stage_experts_in_host_buffer(Opening & o) {
     using RegisterFn = bool (*)(void *, size_t);
     using UnregisterFn = void (*)(void *);
     const auto do_register =
-        reg ? (RegisterFn) ggml_backend_reg_get_proc_address(reg, "ggml_backend_register_host_buffer") : nullptr;
+        reg ? (RegisterFn) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_register_host_buffer) : nullptr;
     const auto do_unregister =
-        reg ? (UnregisterFn) ggml_backend_reg_get_proc_address(reg, "ggml_backend_unregister_host_buffer") : nullptr;
+        reg ? (UnregisterFn) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_unregister_host_buffer) : nullptr;
     // Asked first on one page, so a backend that declines (its entry point off, as ggml's CUDA backend
     // is unless its environment enables it) costs no copy of the experts made for nothing.
     const auto pins = [&] {

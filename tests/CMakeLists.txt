@@ -55,6 +55,13 @@ target_compile_definitions(bmoe_chat_parse_test PRIVATE
     BMOE_QWEN3_TEMPLATE_PATH="${CMAKE_SOURCE_DIR}/third_party/llama.cpp/models/templates/Qwen3.5-4B.jinja")
 add_test(NAME chat_parse COMMAND bmoe_chat_parse_test)
 
+# The backend entry points the engine asks ggml's registries for by name are still in the pinned
+# llama.cpp: a renamed one returns null at run time and its feature stops without a word, so a bump
+# that renames one fails here (core/src/util/backend_procs.h, tests/llama_contract.cmake).
+add_test(NAME llama_contract
+         COMMAND ${CMAKE_COMMAND} -DHEADER=${CMAKE_SOURCE_DIR}/core/src/util/backend_procs.h
+                 -DGGML_SRC=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src -P ${CMAKE_CURRENT_SOURCE_DIR}/llama_contract.cmake)
+
 # Tool calls through the engine's chat types (bmoe/chat.h): tools into a real vendored template, a
 # call parsed back out, the template's grammar holding a call to its syntax, and the next prompt
 # extending the previous one. Needs no model: the grammar runs over llama.cpp's vendored vocab file.
