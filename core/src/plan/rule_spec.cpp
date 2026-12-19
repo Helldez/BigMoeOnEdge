@@ -59,11 +59,23 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
                                             const PlannerPolicy & pol,
                                             const StepRates & rates,
                                             double none_priced);
-void pick_and_arm(Plan & p,
-                  const std::vector<ArmedDraft> & options,
-                  const ModelProfile & m,
-                  const PlannerPolicy & pol,
-                  double none_priced);
+double pick_and_arm(Plan & p,
+                    const std::vector<ArmedDraft> & options,
+                    const ModelProfile & m,
+                    const PlannerPolicy & pol,
+                    double none_priced);
+
+// The per-position acceptance a draft is priced at: what its loads measured, or the prior.
+double draft_alpha(const MeasuredKnobs & mk, bool head, const PlannerPolicy & pol) {
+    const int at = head ? mk.spec_draft : mk.drafter_draft;
+    return at > 0 ? accept_alpha(head ? mk.spec_accept : mk.drafter_accept, at)
+                  : accept_alpha((double) pol.draft_accept_prior, pol.draft_tokens);
+}
+
+// One step of a head's own pass: it runs one block per drafted token.
+double head_pass_seconds(const StepRates & at, const ModelProfile & m, int draft, uint64_t cache) {
+    return draft * step_seconds(at, m, 1, cache) / std::max<uint32_t>(1, m.n_layer);
+}
 
 } // namespace
 
@@ -80,32 +92,32 @@ void pick_and_arm(Plan & p,
 // load of its own: on a rented 32 GB card holding a 35B model whole, its head decoded 341 and 279 tok/s and a
 // load timing no draft served both prompts at 204. One decision is timed a load: any other this plan left
 // pending goes first, and so does a device whose answers the load compares.
-void choose_spec(Plan & p,
-                 const RunConfig & base,
-                 const HardwareProfile & hw,
-                 const ModelProfile & m,
-                 const Placement & projected,
-                 const PlanRequest & req,
-                 const PlannerPolicy & pol) {
+double choose_spec(Plan & p,
+                   const RunConfig & base,
+                   const HardwareProfile & hw,
+                   const ModelProfile & m,
+                   const Placement & projected,
+                   const PlanRequest & req,
+                   const PlannerPolicy & pol) {
     // dt:plan.spec
     const std::vector<DraftOption> all = draft_options(m);
-    if (all.empty() || !req.measure_knobs) return;
+    if (all.empty() || !req.measure_knobs) return 0.0;
     // A model without a routing record of its own is planned again on the prior curve (plan_run_placed),
     // and that plan asked: asked again here on the uncredited curve, a draft it priced out would be
     // weighed on a different hit rate.
-    if (!m.hit_curve.credited() && m.is_moe && m.expert_bytes > 0 && m.token_cycle_bytes > 0) return;
+    if (!m.hit_curve.credited() && m.is_moe && m.expert_bytes > 0 && m.token_cycle_bytes > 0) return 0.0;
     // A typed mtp-head is not a pin here: without spec=mtp it is the head file the front-end paired
     // (plan_on_facts), and with it spec is pinned.
-    if (any_pinned(req, {"spec", "trial-spec"})) return;
+    if (any_pinned(req, {"spec", "trial-spec"})) return 0.0;
     for (const Decision & x : p.decisions)
-        if (x.knob == "spec") return; // a plan made again from this one already asked
+        if (x.knob == "spec") return 0.0; // a plan made again from this one already asked
     const RunConfig & c = p.config;
-    if (c.spec.enabled()) return;
+    if (c.spec.enabled()) return 0.0;
     // The experts' copy's side yields to the draft's: a load that times a draft times nothing else, and the
     // copy's side waits for one that does not.
     KnobTrialConfig pending = c.trial;
     pending.staging_side = -1;
-    if (names_side(pending) || !pending.answer_device.empty()) return;
+    if (names_side(pending) || !pending.answer_device.empty()) return 0.0;
     const StepRates rates = step_rates(c, hw, m);
     // The decode without a draft, priced the same way as the drafts, so the two prices are compared with
     // each other and a measurement with a measurement.
@@ -113,8 +125,8 @@ void choose_spec(Plan & p,
 
     const std::vector<ArmedDraft> options =
         price_draft_options(p, all, base, hw, m, projected, req, pol, rates, none_priced);
-    if (options.empty()) return;
-    pick_and_arm(p, options, m, pol, none_priced);
+    if (options.empty()) return 0.0;
+    return pick_and_arm(p, options, m, pol, none_priced);
 }
 
 namespace {
@@ -146,7 +158,6 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
     std::vector<ArmedDraft> options;
     for (const DraftOption & o : all) {
         const bool head = o.source == DraftSource::mtp;
-        const double share = head ? mk.spec_accept : mk.drafter_accept;
         const int share_at = head ? mk.spec_draft : mk.drafter_draft;
         std::vector<int> widths;
         if (req.is_pinned("draft"))
@@ -155,8 +166,7 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
             widths = {share_at};
         else
             widths = {pol.draft_tokens, pol.draft_tokens_wide};
-        const double alpha = share_at > 0 ? accept_alpha(share, share_at)
-                                          : accept_alpha((double) pol.draft_accept_prior, pol.draft_tokens);
+        const double alpha = draft_alpha(mk, head, pol);
         bool have = false;
         ArmedDraft best;
         // The homes a draft model is weighed in: the fastest device first, then the host; a head is the
@@ -238,8 +248,8 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
                 const double verify_s = at.ok ? step_seconds(at, m, (uint32_t) (1 + d), at_cache) : -1.0;
                 if (verify_s > 0.0) {
                     const uint64_t cache = at_cache;
-                    // The draft's own pass: the head runs one block per drafted token, a draft model reads its
-                    // weights once for the block it proposes, where it was placed.
+                    // The draft's own pass: the head's blocks (head_pass_seconds), or a draft model's weights
+                    // read once for the block it proposes, where it was placed.
                     const double dense_s = !drafter                            ? at.dense_s_per_byte
                                            : !a.config.spec.drafter_on_devices ? host_dense_s
                                            : fast_dense_s > 0.0                ? fast_dense_s
@@ -247,7 +257,7 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
                     // A draft model's pass where it is computed, measured there or priced
                     // (draft_pass_seconds), where the plan has a device to put it on.
                     const double draft_s =
-                        head ? d * step_seconds(at, m, 1, cache) / std::max<uint32_t>(1, m.n_layer)
+                        head ? head_pass_seconds(at, m, d, cache)
                         : !fast.empty() || !a.config.spec.drafter_on_devices
                             ? draft_pass_seconds(hw, m, a.config.spec,
                                                  a.config.spec.drafter_on_devices ? fast.front() : nullptr,
@@ -278,11 +288,11 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
 
 // The drafts priced (price_draft_options) against the decode without one: a draft not yet timed is
 // timed, then the fastest is kept only past the margin, weighed on this machine's request mix.
-void pick_and_arm(Plan & p,
-                  const std::vector<ArmedDraft> & options,
-                  const ModelProfile & m,
-                  const PlannerPolicy & pol,
-                  double none_priced) {
+double pick_and_arm(Plan & p,
+                    const std::vector<ArmedDraft> & options,
+                    const ModelProfile & m,
+                    const PlannerPolicy & pol,
+                    double none_priced) {
     RunConfig & c = p.config;
     const MeasuredKnobs & mk = m.knobs;
     const char * knob = "spec";
@@ -347,16 +357,18 @@ void pick_and_arm(Plan & p,
     const auto without = [&](Source src, const std::string & brief, const std::string & reason) {
         note("off", src, brief, reason);
     };
+    double armed_tps = 0.0; // what the armed draft decodes at: its measurement, or its price
     const auto with_draft = [&](const ArmedDraft & a, Source src, const std::string & brief, const std::string & reason,
                                 int side) {
-        if (arm(a, side))
+        if (arm(a, side)) {
+            armed_tps = a.o.tps > 0.0 ? a.o.tps : a.priced;
             note(c.spec.source_name(), src, brief,
                  reason + "; " + u64s((uint64_t) a.draft) + " tokens drafted per verify, with " + a.o.words +
                      (a.lent > 0 ? "; the device expert cache gives the draft " + mib_text(a.lent) +
                                        " (its weights, KV, compute and the layer input it reads), " +
                                        u64s((uint64_t) c.moe.device_cache_mb) + " MiB left"
                                  : std::string()));
-        else
+        } else
             without(Source::Derived, "No draft: this configuration cannot draft.",
                     "the draft could not be armed here: " + refused);
     };
@@ -369,7 +381,7 @@ void pick_and_arm(Plan & p,
     if (alive.empty()) {
         without(Source::Measured, "No draft: loads that drafted failed here.",
                 "loads of this model with each of its drafts failed on this machine");
-        return;
+        return armed_tps;
     }
     // A draft not yet timed: this load serves it and times it, one draft a load, and the decode without
     // one in windows between its own; its failure to open reopens without it (the server's other side), and
@@ -384,7 +396,7 @@ void pick_and_arm(Plan & p,
                        "no load has timed this draft on this machine (" + measured +
                            "); every draft is timed, one a load, and " + windows,
                        a->o.side);
-            return;
+            return armed_tps;
         }
     // Every side is weighed on a request of this machine's mix (request_costs): its decoded tokens, and
     // its prompt where loads here served prompts on each side (MeasuredKnobs::spec_prompt_tps). A draft
@@ -425,12 +437,12 @@ void pick_and_arm(Plan & p,
                     rc.prompts ? "No draft: drafting does not serve a request faster here."
                                : "No draft: drafting does not decode faster here.",
                     weighed + "; the fastest draft is inside the " + margin + " margin");
-        return;
+        return armed_tps;
     }
     if (lost(mk.no_spec_unviable)) {
         with_draft(*best, Source::Measured, "The model drafts: loads without a draft failed here.",
                    measured + "; loads of this model without a draft failed on this machine", -1);
-        return;
+        return armed_tps;
     }
     // Every draft timed and the decode without one not (a record kept before loads timed it in windows, or
     // a load whose answers ended before its windows did): the fastest draft is served and timed again, and
@@ -441,9 +453,30 @@ void pick_and_arm(Plan & p,
                measured + "; the decode without a draft is untimed, so this load serves the fastest draft and " +
                    windows,
                best->o.side);
+    return armed_tps;
 }
 
 } // namespace
+
+double
+drafting_rate(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m, const PlannerPolicy & pol) {
+    if (!c.spec.uses_driver() || c.spec.draft_max <= 0) return 0.0;
+    const StepRates at = step_rates(c, hw, m);
+    if (!at.ok) return 0.0;
+    const int d = c.spec.draft_max;
+    const uint64_t cache = at.held_whole ? 0 : at.cache;
+    const double verify_s = step_seconds(at, m, (uint32_t) (1 + d), cache);
+    if (verify_s <= 0.0) return 0.0;
+    const bool head = c.spec.is_mtp();
+    const double draft_s = head ? head_pass_seconds(at, m, d, cache) : (double) m.drafter.bytes * at.dense_s_per_byte;
+    return tokens_per_verify(draft_alpha(m.knobs, head, pol), d) / (verify_s + draft_s);
+}
+
+double tier_side_tps(const RunConfig & c, const PlanRequest & req, const MeasuredKnobs & mk, bool cache) {
+    if (req.is_pinned("spec") && c.spec.uses_driver())
+        return cache ? mk.device_cache_draft_tps : mk.no_device_cache_draft_tps;
+    return cache ? mk.device_cache_tps : mk.no_device_cache_tps;
+}
 
 } // namespace plan_rules
 

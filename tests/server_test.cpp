@@ -2194,6 +2194,13 @@ static void model_files_tests() {
     h.n_block = 47;
     h.n_nextn = 1;
     check(file_role(h) == FileRole::Model, "role: a model with its own prediction head is a model");
+    // The head cut out of its model with the model's block count kept (#931): its tensors start at the head.
+    h.first_block = 46;
+    check(file_role(h) == FileRole::Draft, "role: a file whose tensors are its prediction head's alone is a draft");
+    h.split_count = 2;
+    check(file_role(h) == FileRole::Model, "role: but a split's file is not judged by the blocks it holds");
+    h.split_count = 0;
+    h.first_block = 0;
     h.type.clear();
     check(file_role(h) == FileRole::Model, "role: and so is one with no general.type");
     h.n_block = 0;
@@ -2442,13 +2449,12 @@ static void hf_tests() {
     v = fit_verdict(in);
     check(v.mode == "not a model" && v.downloadable && v.memory.find("beside the model") != std::string::npos,
           "hf: a projector is not a model to chat with, and is offered for download beside its model");
+    // The engine pairs a draft file with its model by their headers and the plan weighs it (#931).
     in.role = "draft";
     v = fit_verdict(in);
-    check(v.mode == "not a model" && !v.downloadable, "hf: a draft head is not offered for download");
-    in.role = "projector";
-    in.role = "draft";
-    check(fit_verdict(in).mode == "not a model" && fit_verdict(in).memory.find("draft") != std::string::npos,
-          "hf: nor is a draft head");
+    check(v.mode == "not a model" && v.downloadable && v.fit == "companion" &&
+              v.memory.find("beside the model") != std::string::npos,
+          "hf: a draft head or draft model is not a model to chat with, and is offered for download beside it");
     in.role = "other";
     check(fit_verdict(in).mode == "not a model", "hf: nor a file with no transformer blocks");
     in.role = "adapter";
@@ -2505,8 +2511,10 @@ static void hf_tests() {
     check(fit_verdict(f).fit == "no_streaming", "hf: so does a dense model");
     f.disk_free = 1ull << 30;
     check(fit_verdict(f).fit == "no_disk" && !fit_verdict(f).downloadable, "hf: a disk too small comes first");
-    f.role = "draft";
+    f.role = "other";
     check(fit_verdict(f).fit == "not_a_model", "hf: but a file that is no model says that first");
+    f.role = "draft";
+    check(fit_verdict(f).fit == "no_disk", "hf: a companion the disk cannot take says the disk");
 
     // The same answer for a person: a sentence with no engine term, and the tone a UI colours it by.
     const auto plain = [](const FitVerdict & w) {
@@ -3777,6 +3785,10 @@ void header_facts_tests() {
     h.reads_target = true;
     h.n_target_layers = 6;
     h.target_layer_max = 7;
+    h.first_block = 30;
+    h.split_no = 31;
+    h.split_count = 32;
+    h.split_tensors = 33;
     h.n_embd = 8;
     h.reads_media = true;
     h.n_vocab = 9;
