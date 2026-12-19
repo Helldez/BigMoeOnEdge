@@ -66,6 +66,7 @@ struct GgufHeaderFacts {
     bool reads_target = false;
     int n_target_layers = 0;   // how many of the target's layers it reads (`<arch>.target_layers`)
     int target_layer_max = -1; // the deepest of them, -1 where it names none
+    int first_block = -1;      // the lowest block its tensors belong to, -1 where none does
     int n_embd = 0;            // `<arch>.embedding_length`; a projector's `<arch>.<modality>.projection_dim`
     bool reads_media = false;  // a projector with an encoder for an input this engine reads (images)
     int n_vocab = 0;           // the tokenizer's token count, 0 without one

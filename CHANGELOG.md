@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **An MTP head in a file of its own is paired with its model, and can be downloaded** (#931, from #930).
+  Head files cut out of their model keep the model's block count (ggml-org's and unsloth's Qwen4-35B-A3B
+  heads declare 41 blocks and carry only block 40), and the server counted a file as a head only where
+  every declared block was one. So it listed such a file as a model, never paired it, dropped it when it
+  was chosen in Settings, and the Hugging Face check refused to download it. A file not part of a split
+  whose tensors start at its first prediction block is now a head, read from the header (`first_block`).
+  The check also offers a draft file (a head or a draft model) for download like a projector or an
+  adapter, where it lands beside the models and is paired by its header.
+
 ### Changed
 - **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
   and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release

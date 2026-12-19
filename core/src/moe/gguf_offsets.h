@@ -89,6 +89,10 @@ struct GgufModelInfo {
     bool reads_target = false;
     int n_target_layers = 0;   // the length of `<arch>.target_layers`, 0 where it names none
     int target_layer_max = -1; // the deepest layer it names, -1 where it names none
+    // The lowest block any of its tensors belongs to, -1 where none does. A model's prediction heads
+    // cut out into a file of their own may keep the model's block count; their tensors still start
+    // at the first head block, which is how such a file is told from the model.
+    int first_block = -1;
     // The vocabulary: `tokenizer.ggml.tokens`' count and a hash of the tokenizer's model and every
     // token's text (0 where the file carries no tokenizer).
     int n_vocab = 0;

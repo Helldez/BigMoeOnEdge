@@ -617,7 +617,8 @@ projector, an adapter or a draft file that does not fit the model being loaded i
 checks the pair by, read from both headers: the model's vocabulary (the same token count and the same
 hash of every token's text) and its hidden width, and then, for a draft model, layers of another model it
 reads (`<arch>.target_layers`), all of them layers this model has; for an MTP head in a file of its own,
-the model's architecture and nothing but prediction blocks. No name decides: a drafter's `general.name` is
+the model's architecture and nothing but prediction blocks (its tensors start at the first one, whatever
+block count it kept from its model). No name decides: a drafter's `general.name` is
 whatever its conversion wrote. A run that drafts with one, and a plan being made with no source of
 drafts named, uses the file the person named where it fits the model, else the one such file in the
 model's folder; none or several is no choice, and a model that carries its head gets no head file. A
@@ -1201,7 +1202,8 @@ says how a model runs only once `complete` and `arch` are set. `role` is what th
 architecture `clip`; a model entry's own `projector` is the name of the one in its folder that goes
 with it, by `general.name`, "" when none does); `draft` (a draft head for speculative decoding: it names another model's
 `<arch>.target_layers`, or every one of its `<arch>.block_count` blocks is a prediction head,
-`<arch>.nextn_predict_layers`); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
+`<arch>.nextn_predict_layers`, or, in a file that is not part of a split, none of its tensors sits below
+the first prediction block: a head cut out of its model often keeps the model's block count); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
 all); `""` when the header could not be read. A UI lists anything but `model` and `""` apart from
 the models, as files that are not loaded on their own. A `projector`, `draft` or `adapter` carries `goes_with`, the
 names of the models listed that it fits (a projector: that a load of them uses, [Images](#chat)), a
@@ -1551,8 +1553,9 @@ whose experts this engine does not stream carries the reason in `refusal` and `s
 `model.role` is what the file is for, by its header, as `GET /api/models` has it; `type` and
 `block_count` are the header's `general.type` and `<arch>.block_count` it was read from. A file
 that is not a model (a projector, a LoRA adapter, a draft head, or no language model at all) is
-`verdict.mode` `not a model`, with a sentence saying what it is. A projector and an adapter may still be
-downloaded, for the models they were made for; for the rest `downloadable` is false. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
+`verdict.mode` `not a model`, with a sentence saying what it is. A projector, an adapter and a draft
+file (an MTP head or a draft model) may still be downloaded, for the models they were made for; for a
+file that is no language model `downloadable` is false. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
 false only when the disk cannot take what is still to download (`present_bytes` is what is
 already there, complete).
 
@@ -1560,8 +1563,8 @@ already there, complete).
 it, shown as the verdict's headline: `fits` (it streams and its resident floor fits what this process
 may hold), `no_streaming` (a dense model,
 or a MoE this build does not stream: it runs whole from the file), `will_not_fit` (its resident
-floor is more than this process may hold), `no_disk` (the disk cannot take it), `companion` (a projector or a LoRA
-adapter: no model, but a file one uses), `not_a_model`,
+floor is more than this process may hold), `no_disk` (the disk cannot take it), `companion` (a projector, a LoRA
+adapter or a draft file: no model, but a file one uses), `not_a_model`,
 `unknown` (the header did not parse, or it streams and the memory free here could not be read,
 which the headline says). A UI keeps no threshold of its own; it shows the line and
 colours by the code, and a code it does not know gets no colour.
