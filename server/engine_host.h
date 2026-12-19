@@ -121,8 +121,10 @@ public:
     // A load's start and its end, each told once per admitted load (a measurement and the load it is
     // followed by are one): what the record of the last load is kept from (load_notice.h). `began`
     // when a measurement or a load is admitted, `ended` when it ends in any way the host sees. Both run
-    // on the thread that saw it, with no lock of the host held, before the state that follows is
-    // published. Set before any load.
+    // on the thread that saw it, before the state that follows is set, so a client never reads a new
+    // state beside the last load's old notice. They may run with the host's load locks held (`began`
+    // inside the admission, `ended` inside the loader's outcome): a sink may call set_last_load and
+    // nothing that loads, unloads or cancels. Set before any load.
     void set_load_watch(std::function<void(const std::string & model_path)> began,
                         std::function<void(const LoadEnd &)> ended) {
         began_sink_ = std::move(began);
@@ -131,6 +133,9 @@ public:
     // What /api/info says came of the last load that did not open the model (load_notice.h), null for
     // none. Published when it changes.
     void set_last_load(json notice);
+    // A person read what the last load came to: a host left in error by it goes back to empty, so no
+    // client says the same failure again in other words. A host in any other state is left as it is.
+    void forget_failure();
 
     // A load in auto mode measures the machine before it loads, for tens of seconds on a phone,
     // with nothing loaded meanwhile: `state` reads "planning" between these two calls, so a UI can
@@ -183,6 +188,8 @@ public:
     // A model is or will soon be there: loaded, loading, or a load in auto mode measuring first. What
     // a request waits for rather than being refused.
     bool model_coming() const;
+    // A load or a measurement is under way: another would be refused.
+    bool busy() const;
     // Why the last load failed, for a person; empty unless the host is in its error state.
     std::string load_error() const;
     bool generating() const { return generating_; }
@@ -273,7 +280,8 @@ private:
     std::function<void(const std::string &)> began_sink_;
     std::function<void(const LoadEnd &)> ended_sink_;
     // Whether `job` is the watched load, and if so the end it is told with; the watch is then done
-    // with it. The caller holds job_m_ and tells the sink once every lock is released.
+    // with it. The caller holds job_m_ and tells the sink without m_ (the loader with job_m_ still held,
+    // so the state it sets next comes after the notice).
     bool take_watch_locked(const LoadJob & job, LoadEnd::Outcome outcome, const std::string & error, LoadEnd & out);
     void tell_ended(const LoadEnd & e) const;
 

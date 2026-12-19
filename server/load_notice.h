@@ -37,6 +37,12 @@ public:
     // A person read it.
     void dismiss();
 
+    // For a handler of the signals that ask the process to stop (SIGTERM, SIGINT): a stop someone
+    // asked for is a load stopped, not one that ended the engine, so the record of a load under way is
+    // taken away and the next start says nothing. Async-signal-safe; a no-op where no such signal is
+    // sent (Windows) and when no load is under way.
+    static void forget_loading_on_stop();
+
     // `{model, outcome, message, at}` (`model` the file name, `at` unix seconds), or null: none, or a
     // load under way.
     json current() const;

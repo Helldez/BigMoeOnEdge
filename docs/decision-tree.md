@@ -343,7 +343,7 @@ flowchart TD
     srv_load_notice_end["<b>srv.load-notice.end</b><br/>How a load ended becomes the last-load notice"]
     srv_load_notice_recover["<b>srv.load-notice.recover</b><br/>A load the last process never saw end is one that ended it"]
     srv_runs_plan_kept["<b>srv.runs.plan-kept</b><br/>A run keeps the plan it opens on"]
-    srv_runs_measured_write["<b>srv.runs.measured-write</b><br/>What a run measured is written only when it changed"]
+    srv_runs_measured_write["<b>srv.runs.measured-write</b><br/>What a run measured is written a few times a run, not a turn's"]
     srv_runs_load_launch_model["<b>srv.runs.load-launch-model</b><br/>A run cannot replace the model the server was launched with"]
     srv_runs_load_settable["<b>srv.runs.load-settable</b><br/>A run sets back only what a person may set"]
     srv_runs_load_stopped["<b>srv.runs.load-stopped</b><br/>A run's load stopped meanwhile answers with its own code"]
@@ -868,9 +868,10 @@ flowchart TD
 #### `srv.loader.stopped` — A stopped load ends empty, not in error
 - parent: `srv.load.admit`
 - code: `server/engine_host.cpp` · `EngineHost::start_loader`
-- condition: `if (job->load()) {`
-- Discard even a successfully opened session; clear model/error state. An ordinary failed open
-  still ends in error, and an accepted successful one ends ready.
+- condition: `if (outcome == LoadEnd::Outcome::stopped) {`
+- The outcome is `job->load()` read under the job lock: discard even a successfully opened session;
+  clear model/error state. An ordinary failed open still ends in error, and an accepted successful one
+  ends ready. The load watch is told the outcome before the state is set.
 
 #### `srv.plan.end-watch` — A measurement no load took over ends its load as stopped
 - parent: `srv.plan.end-current`
@@ -886,7 +887,8 @@ flowchart TD
 - code: `server/app.cpp` · `App::App`
 - condition: `if (e.outcome == EngineHost::LoadEnd::Outcome::failed)`
 - yes → `last_load` says the model and why (`GET /api/info`), kept in `last-load.json` until the next
-  load or `POST /api/last-load/dismiss`.
+  load or `POST /api/last-load/dismiss`, which also takes the host out of `error`. Told before the
+  loader sets the state, so a client that reads the new state reads its notice with it.
 - no (opened, or stopped by a person) → the record the load's start wrote is taken away: nothing to say.
 
 #### `srv.load-notice.recover` — A load the last process never saw end is one that ended it
@@ -894,8 +896,11 @@ flowchart TD
 - code: `server/load_notice.cpp` · `LoadNotice::keep_in`
 - condition: `if (record_.is_object() && record_.value("outcome", "") == k_loading) {`
 - At start, before any load. yes → `last_load` says `ended_engine`: the engine stopped while the model
-  loaded (a crash, the system ending the process, the process killed). no → what the record said
-  (a failure not yet dismissed, or nothing).
+  loaded (a crash, the system ending the process, the process killed outright). A stop the process is
+  asked for (SIGTERM, SIGINT: an app ending its engine, a service manager, Ctrl-C) takes the record away
+  first (`LoadNotice::forget_loading_on_stop`, in `server/main.cpp`), so it is not one. no → what the
+  record said (a failure not yet dismissed, or nothing). A record not of the kind this build writes is
+  dropped.
 
 #### `srv.runs.plan-kept` — A run keeps the plan it opens on
 - parent: —
@@ -905,12 +910,14 @@ flowchart TD
   `runs.json` as values and decisions (`plan_record`) and, for the server's life, whole
   (`App::run_plans`). Without it the run loads again on its settings alone (`srv.load.given`).
 
-#### `srv.runs.measured-write` — What a run measured is written only when it changed
+#### `srv.runs.measured-write` — What a run measured is written a few times a run, not a turn's
 - parent: —
 - code: `server/run_log.cpp` · `RunLog::measured`
-- condition: `if (tok_s == r.value("measured_tok_s", 0.0) && tokens == r.value("tokens", 0)) return;`
-- Called when the runs are read, before a load replaces the model, at unload and at shutdown: at most
-  one write a finished turn, never a token's.
+- condition: `if (!dirty_ || (keep == Keep::when_read && !first_timed)) return;`
+- Called when the runs are read (`when_read`), and before a load replaces the model, at unload and at
+  shutdown (`at_end`). The list always reads the latest turn; the file (on flash) is written as the
+  list is read only for the run's first turn of `k_timed_tokens` or more, and as the run ends when
+  anything changed since: a few writes a run, never a turn's or a token's.
 
 #### `srv.runs.load-launch-model` — A run cannot replace the model the server was launched with
 - parent: —

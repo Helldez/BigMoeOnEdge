@@ -44,9 +44,13 @@ std::map<std::string, std::string> json_string_map(const json & o) {
 // lists no experts to warm a device cache with. The plan of a run of this server's life is kept whole
 // beside it (App::run_plans).
 json plan_record(const PlanOutcome & p) {
+    // The plan's long explanation stays out: the file is written on every run, and the explanation
+    // is what a screen shows of a fresh plan, not what loading the run again takes.
+    json body = p.body;
+    if (body.is_object()) body.erase("explain");
     return json{{"values", string_map_json(p.values)},
                 {"decisions", p.decisions},
-                {"body", p.body},
+                {"body", body},
                 {"has_fallback", p.has_fallback},
                 {"fallback_values", string_map_json(p.fallback_values)},
                 {"held_bytes", p.held_bytes},
@@ -127,6 +131,7 @@ void App::log_run_start(const RunConfig & requested) {
     json changed = json::array();
     // The operator's values as the parameter table reads them: what loading the run again sets back.
     json settings = json::object();
+    const std::vector<std::string> launch = store.launch_keys();
     for (const std::string & k : store.operator_keys()) {
         const ParamDesc * d = find_param(k);
         if (!d || k == param_key::model) continue;
@@ -134,7 +139,9 @@ void App::log_run_start(const RunConfig & requested) {
         dec.knob = k;
         dec.value = d->get(requested);
         changed.push_back({{"key", k}, {"label", d->label}, {"value_text", value_text(dec)}});
-        settings[k] = dec.value;
+        // What this process was launched with is the launch's, not the run's: a later process loading
+        // the run again would otherwise make a flag of this one a person's setting.
+        if (std::find(launch.begin(), launch.end(), k) == launch.end()) settings[k] = dec.value;
     }
     json e = {{"model", fs::u8path(requested.model_path).filename().u8string()},
               {"path", requested.model_path},
@@ -181,6 +188,8 @@ std::string App::load_run(const json & run) {
     // dt:srv.runs.load-launch-model
     if (launched(param_key::model) && store.config().model_path != path)
         return "this server was started with another model, which a run cannot replace";
+    // Refused before anything is set: a load that cannot start leaves the person's settings as they were.
+    if (host.busy()) return "a model is already loading or being measured";
     // What a person may set over the API, and only that: a file the engine writes is set at launch
     // (srv.config.paths), so a run that was launched with one does not make it the person's setting.
     const auto settable = [&](const std::string & k) {
@@ -267,7 +276,7 @@ App::App(Options o,
 App::~App() {
     closing = true;
     // What the last run measured, kept before its session goes.
-    runs.measured(host.model_path(), host.last_turn());
+    runs.measured(host.model_path(), host.last_turn(), RunLog::Keep::at_end);
     host.unload();
 }
 

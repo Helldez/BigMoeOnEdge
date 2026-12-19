@@ -78,7 +78,7 @@ std::string App::model_for_request() {
 std::string App::load_current_locked(const PlanOutcome * given) {
     if (store.config().model_path.empty()) return "no model selected";
     // What the run being replaced measured last, before its session goes.
-    runs.measured(host.model_path(), host.last_turn());
+    runs.measured(host.model_path(), host.last_turn(), RunLog::Keep::at_end);
     // Hold through the handoff: no standalone measurement may reset the admitted load's flag.
     // Cancellation/unload never takes this mutex, so it can signal the active job immediately.
     std::unique_lock<std::mutex> measuring(measure_m);
@@ -102,7 +102,10 @@ std::string App::load_current_locked(const PlanOutcome * given) {
                 p.seq = ++plan_seq;
                 store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
                 load_plan = auto_plan() ? p : PlanOutcome{};
-                if (auto_plan()) last_plan = p;
+                // A plan read back from the runs' file has no basis (plan_record): the last measured
+                // plan stays the one the model list prices from and a change is made to, so a run loaded
+                // again does not take this process's estimates away.
+                if (auto_plan() && p.basis) last_plan = p;
                 applied_plan = std::move(p);
             } else {
                 store.clear_plan();

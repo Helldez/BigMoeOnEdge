@@ -4,6 +4,7 @@
 #include "bmoe/log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -36,7 +37,13 @@ void RunLog::keep_in(std::string path) {
             runs_.push_back(r);
             if (runs_.size() == k_max) break;
         }
-        next_id_ = std::max<long long>(1, doc.value("next_id", 1LL));
+        // Past every id kept, whatever `next_id` says: a damaged count cannot hand out an id a run has.
+        long long next =
+            doc.contains("next_id") && doc["next_id"].is_number_integer() ? doc["next_id"].get<long long>() : 1;
+        for (const json & r : runs_)
+            next = std::max(next, std::strtoll(r["id"].get<std::string>().c_str(), nullptr, 10) + 1);
+        next_id_ = std::max<long long>(1, next);
+        timed_kept_ = !runs_.empty() && runs_.front().value("tokens", 0) >= k_timed_tokens;
     } catch (const std::exception &) {
         // A list that does not parse is a list not kept: the next run writes it again.
     }
@@ -49,13 +56,15 @@ std::string RunLog::begin(json entry) {
     entry["measured_tok_s"] = 0.0;
     entry["tokens"] = 0;
     runs_.push_front(std::move(entry));
+    dirty_ = false;
+    timed_kept_ = false;
     while (runs_.size() > k_max)
         runs_.pop_back();
     save_locked();
     return id;
 }
 
-void RunLog::measured(const std::string & path, const json & last_turn) {
+void RunLog::measured(const std::string & path, const json & last_turn, Keep keep) {
     if (last_turn.is_null() || !last_turn.is_object()) return;
     std::lock_guard<std::mutex> lk(m_);
     if (runs_.empty() || runs_.front().value("path", "") != path) return;
@@ -63,21 +72,26 @@ void RunLog::measured(const std::string & path, const json & last_turn) {
     const double s = last_turn.value("s_per_token", 0.0);
     const double tok_s = s > 0 ? 1.0 / s : r.value("measured_tok_s", 0.0);
     const int tokens = last_turn.value("tokens", 0);
+    if (tok_s != r.value("measured_tok_s", 0.0) || tokens != r.value("tokens", 0)) {
+        r["measured_tok_s"] = tok_s;
+        r["tokens"] = tokens;
+        dirty_ = true;
+    }
+    const bool first_timed = !timed_kept_ && tokens >= k_timed_tokens;
     // dt:srv.runs.measured-write
-    if (tok_s == r.value("measured_tok_s", 0.0) && tokens == r.value("tokens", 0)) return;
-    r["measured_tok_s"] = tok_s;
-    r["tokens"] = tokens;
+    if (!dirty_ || (keep == Keep::when_read && !first_timed)) return;
+    timed_kept_ = timed_kept_ || tokens >= k_timed_tokens;
+    dirty_ = false;
     save_locked();
 }
 
 double RunLog::calibration(const std::string & regime) const {
-    constexpr int k_min_tokens = 32;
     constexpr double k_low = 0.25, k_high = 4.0;
     std::lock_guard<std::mutex> lk(m_);
     std::vector<double> same, all;
     for (const json & r : runs_) {
         const double p = r.value("priced_tok_s", 0.0), m = r.value("measured_tok_s", 0.0);
-        if (p <= 0 || m <= 0 || r.value("tokens", 0) < k_min_tokens) continue;
+        if (p <= 0 || m <= 0 || r.value("tokens", 0) < k_timed_tokens) continue;
         all.push_back(m / p);
         if (!regime.empty() && r.value("regime", "") == regime) same.push_back(m / p);
     }

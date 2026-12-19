@@ -3854,7 +3854,7 @@ static void calibration_tests() {
     const auto run = [&log](const std::string & path, const std::string & regime, double predicted, double measured,
                             int tokens) {
         log.begin({{"path", path}, {"regime", regime}, {"priced_tok_s", predicted}});
-        log.measured(path, {{"s_per_token", 1.0 / measured}, {"tokens", tokens}});
+        log.measured(path, {{"s_per_token", 1.0 / measured}, {"tokens", tokens}}, RunLog::Keep::when_read);
     };
     run("a", "streamed", 20.0, 14.0, 200);
     run("b", "streamed", 10.0, 7.0, 200);
@@ -3883,7 +3883,7 @@ static void run_log_tests() {
                            {"path", "/m/a.gguf"},
                            {"settings", {{"ctx-size", "8192"}}},
                            {"plan", {{"values", {{"device-cache", "512"}}}}}});
-        log.measured("/m/a.gguf", {{"s_per_token", 0.1}, {"tokens", 64}});
+        log.measured("/m/a.gguf", {{"s_per_token", 0.1}, {"tokens", 64}}, RunLog::Keep::when_read);
         for (int i = 0; i < (int) RunLog::k_max + 3; ++i)
             log.begin({{"model", "b.gguf"}, {"path", "/m/b.gguf"}});
         check(log.list().size() == RunLog::k_max, "runs: capped at k_max, the oldest dropped");
@@ -3899,16 +3899,43 @@ static void run_log_tests() {
         check(!listed.contains("path") && !listed.contains("settings") && !listed.contains("plan") &&
                   listed.value("id", "") == id,
               "runs: a client reads names only, never the path, the settings or the plan");
-        log.measured("/m/a.gguf", {{"s_per_token", 0.05}, {"tokens", 40}});
+        log.measured("/m/a.gguf", {{"s_per_token", 0.05}, {"tokens", 40}}, RunLog::Keep::when_read);
     }
     {
         RunLog log;
         log.keep_in(path.u8string());
         const json r = log.list()[0];
         check(std::abs(r.value("measured_tok_s", 0.0) - 20.0) < 1e-9 && r.value("tokens", 0) == 40,
-              "runs: what a run measured is kept");
+              "runs: a run's first turn long enough to time is kept as the list is read");
         check(log.find(r.value("id", "")).value("settings", json::object()).value("k", "") == "v",
               "runs: the settings a run loads again with are kept");
+        // Later turns, as the list is read, stay in memory: the file is written again only as the run ends.
+        log.measured("/m/a.gguf", {{"s_per_token", 0.04}, {"tokens", 90}}, RunLog::Keep::when_read);
+        check(std::abs(log.list()[0].value("measured_tok_s", 0.0) - 25.0) < 1e-9,
+              "runs: the list reads the latest turn");
+        RunLog peek;
+        peek.keep_in(path.u8string());
+        check(peek.list()[0].value("tokens", 0) == 40, "runs: a later turn read in the list is not a write");
+        log.measured("/m/a.gguf", json{{"s_per_token", 0.04}, {"tokens", 90}}, RunLog::Keep::at_end);
+        RunLog after;
+        after.keep_in(path.u8string());
+        check(after.list()[0].value("tokens", 0) == 90, "runs: what the run measured since is written as it ends");
+    }
+    {
+        // A count that is not one: ids go on past every id kept, never one a run already has.
+        std::ifstream in(path, std::ios::binary);
+        json doc = json::parse(in);
+        in.close();
+        doc["next_id"] = "seven";
+        std::ofstream(path, std::ios::binary) << doc.dump();
+        RunLog log;
+        log.keep_in(path.u8string());
+        const size_t kept = log.list().size();
+        const std::string id = log.begin({{"model", "c.gguf"}, {"path", "/m/c.gguf"}});
+        int same = 0;
+        for (const json & r : log.list())
+            same += r.value("id", "") == id;
+        check(kept == RunLog::k_max && same == 1, "runs: a damaged next id still gives a new id");
     }
     {
         std::ofstream(path, std::ios::binary) << "not json";
@@ -3958,6 +3985,30 @@ static void load_notice_tests() {
         LoadNotice again;
         check(again.keep_in(path.u8string(), 31).value("outcome", "") == LoadNotice::k_ended_engine,
               "last load: said until a load or a dismissal, across restarts");
+    }
+    {
+        // A record of a kind this build does not write says nothing, and does not stop the start.
+        std::ofstream(path, std::ios::binary)
+            << R"({"version":1,"outcome":7,"model":"a.gguf","path":"/m/a.gguf","message":"","at":1})";
+        LoadNotice n;
+        check(n.keep_in(path.u8string(), 40).is_null() && !std::filesystem::exists(path),
+              "last load: a damaged record is dropped");
+    }
+    {
+        // Asked to stop while a load runs (SIGTERM, Ctrl-C): a stop, not a load that ended the engine.
+        LoadNotice n;
+        n.keep_in(path.u8string(), 50);
+        n.begun("/m/a.gguf", 51);
+        LoadNotice::forget_loading_on_stop();
+#ifndef _WIN32
+        check(!std::filesystem::exists(path), "last load: a stop someone asked for takes the record away");
+        LoadNotice next;
+        check(next.keep_in(path.u8string(), 52).is_null(), "last load: and the next start says nothing");
+#endif
+        n.ended_quietly();
+        n.failed("/m/a.gguf", "out of memory", 53);
+        LoadNotice::forget_loading_on_stop();
+        check(std::filesystem::exists(path), "last load: a failure is kept through a stop");
     }
     std::filesystem::remove(path);
 }

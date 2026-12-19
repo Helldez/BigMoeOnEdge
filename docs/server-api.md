@@ -341,9 +341,12 @@ set.
 `{"model", "outcome", "message", "at"}`, `model` the file's name, `at` a Unix time. `outcome` is
 `failed` (the load ended with an error, `message` says why) or `ended_engine` (the engine itself stopped
 while the model loaded: a crash in a driver, the system ending the process for memory, or the process
-killed. The server keeps a small record in its data folder (`last-load.json`) while a load runs and
-takes it away when the load ends in any way it sees, so the next start finds one that ended the
-process). It stays across restarts until the next load begins or a person dismisses it
+killed outright. The server keeps a small record in its data folder (`last-load.json`) while a load runs
+and takes it away when the load ends in any way it sees, so the next start finds one that ended the
+process. A stop the process is asked for, `SIGTERM` or `SIGINT` (an app ending its engine, a service
+manager, Ctrl-C), takes it away too: that is a load stopped, not one that ended the engine).
+`last_load` is set before the `state` it goes with, so a client never reads the new state beside the
+notice of the load before. It stays across restarts until the next load begins or a person dismisses it
 (`POST /api/last-load/dismiss`), so a UI says it wherever the person is, even after the engine was
 started again. A measurement alone (`GET /api/plan?measure=1`) is no load and leaves no record.
 
@@ -402,7 +405,8 @@ cached plan, or start a delayed load.
 ### `POST /api/last-load/dismiss`
 
 The person read `last_load` (`GET /api/info`): it is dropped, here and from the data folder, and the
-next `state` event says so. A load under way is not dismissed. Returns `/api/info`.
+next `state` event says so. A host left in `error` by that load goes back to `empty`, so no client says the
+same failure again. A load under way is not dismissed. Returns `/api/info`.
 
 ### `POST /api/cancel`
 
@@ -1821,9 +1825,10 @@ refuses.
 
 The runs this server started, newest first, the last 12: `{"runs": [{"id", "model", "started", "auto",
 "sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens", "changed", "current",
-"loadable"}]}`. They are kept in the data folder (`runs.json`), written when a run begins and when what it
-measured changes (when the list is read, when the model is unloaded or replaced, and at shutdown), never
-for a token, so the list outlives a restart of the engine.
+"loadable"}]}`. They are kept in the data folder (`runs.json`), so the list outlives a restart of the
+engine: written when a run begins, once when it first has an answer of 32 tokens or more, and when it
+ends (the model unloaded or replaced, shutdown) if it measured more since; a few writes a run, never a
+turn's. The list always reads the latest answer.
 `id` is what `POST /api/runs/load` takes, `current` whether it is the run the loaded model is, `loadable`
 whether its model's file is still there. `model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
 `sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `priced_tok_s` and
@@ -1840,7 +1845,10 @@ settings go back to the ones the run had (those set since are dropped; what the 
 stays the launch's), and the plan the run opened on is applied as made, whatever `auto_plan` says, with
 the same plan layer and records a planned load writes. A run of this server's life opens on its plan
 whole (the side it names and the experts it warms its device cache with); one read back after a restart
-opens on the plan's values and decisions. A run with no plan opens on its settings alone. Returns `202`
+opens on the plan's values and decisions, without the facts it was made from: the model list's estimates
+and changes to the plan then come from the last plan this server measured, and wait for a measurement
+where there is none yet. A run with no plan opens on its settings alone. A run asked for while a load or
+a measurement is under way is refused before any setting changes. Returns `202`
 with `/api/info` once the load is under way; `404` for an unknown id, `409` when the model's file is
 gone, `403` (`outside_models_dir`) for a client on the network and a model outside the listed folders,
 `400` when the server was launched with another model or the load cannot start, and `400` with code

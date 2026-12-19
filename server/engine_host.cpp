@@ -230,6 +230,16 @@ void EngineHost::set_last_load(json notice) {
     publish_state();
 }
 
+void EngineHost::forget_failure() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (state_ != State::Error) return;
+        state_ = State::Empty;
+        error_.clear();
+    }
+    publish_state();
+}
+
 bool EngineHost::accept_plan(const LoadJob & job, const std::function<void()> & accept) {
     std::lock_guard<std::mutex> operation(job_m_);
     // dt:srv.plan.accept
@@ -370,25 +380,33 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                 }
                 if (fallback->taken) fallback->taken(error);
             }
+            // The watch is told before the state is set, with job_m_ held (a cancel cannot change the
+            // outcome meanwhile): a client that reads the new state reads what the record of the last
+            // load says of it with it, never the notice of the load before.
+            const LoadEnd::Outcome outcome = job->load() ? LoadEnd::Outcome::stopped
+                                             : !s        ? LoadEnd::Outcome::failed
+                                                         : LoadEnd::Outcome::ready;
+            const std::string failure = outcome != LoadEnd::Outcome::failed ? std::string()
+                                        : error.empty()                     ? std::string("the model failed to load")
+                                                                            : engine_message(error);
+            tell = take_watch_locked(job, outcome, failure, told);
+            if (tell) tell_ended(told);
             std::lock_guard<std::mutex> lk(m_);
             // dt:srv.loader.stopped
-            if (job->load()) {
+            if (outcome == LoadEnd::Outcome::stopped) {
                 stopped = std::move(s);
                 state_ = State::Empty;
                 error_.clear();
                 model_ = nullptr;
                 log_printf(LogLevel::Info, "the load was stopped");
-                tell = take_watch_locked(job, LoadEnd::Outcome::stopped, "", told);
-            } else if (!s) {
+            } else if (outcome == LoadEnd::Outcome::failed) {
                 state_ = State::Error;
-                error_ = error.empty() ? "the model failed to load" : engine_message(error);
+                error_ = failure;
                 model_ = nullptr;
                 // Said in the log too: a server started with a model and nobody at the UI otherwise
                 // shows only "no model is loaded" to the client that asks.
                 log_printf(LogLevel::Error, "the model failed to load: %s", error_.c_str());
-                tell = take_watch_locked(job, LoadEnd::Outcome::failed, error_, told);
             } else {
-                tell = take_watch_locked(job, LoadEnd::Outcome::ready, "", told);
                 session_ = s;
                 routing_kept_ = 0; // a new session records afresh
                 knobs_kept_ = 0;   // and measures afresh
@@ -422,7 +440,6 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
             }
         }
         stopped.reset();
-        if (tell) tell_ended(told);
         // What came of the prefill device is known now, not after the first answer: kept at once, so a
         // load nobody asks anything of does not leave the record saying it never finished opening.
         if (s) keep_knobs(*s);
@@ -526,6 +543,11 @@ std::string EngineHost::load_error() const {
 bool EngineHost::model_coming() const {
     std::lock_guard<std::mutex> lk(m_);
     return state_ == State::Ready || state_ == State::Loading || planning_.load();
+}
+
+bool EngineHost::busy() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return state_ == State::Loading || planning_.load();
 }
 
 bool EngineHost::vision() const {

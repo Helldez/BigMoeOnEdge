@@ -682,6 +682,8 @@ int main() {
         check(post(cli, "/api/last-load/dismiss", json::object()) == 200 &&
                   get_json(cli, "/api/info")["last_load"].is_null() && !fs::exists(dir / "last-load.json"),
               "dismissed, it is said no more");
+        check(get_json(cli, "/api/info").value("state", "") == "empty",
+              "and the host is no longer in error: no client says the same failure again in other words");
     }
 
     // ── a second failure reaches the count a plan drops the side at ──

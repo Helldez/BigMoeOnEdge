@@ -134,7 +134,7 @@ void register_plan_routes(httplib::Server & svr, App & app) {
     // (`loadable`: its model's file is still there), so every UI offers the same runs to load.
     svr.Get("/api/runs", [&](const httplib::Request &, httplib::Response & res) {
         const std::string loaded = app.host.model_path();
-        app.runs.measured(loaded, app.host.last_turn());
+        app.runs.measured(loaded, app.host.last_turn(), RunLog::Keep::when_read);
         json runs = app.runs.list();
         for (size_t i = 0; i < runs.size(); ++i) {
             const json kept = app.runs.find(runs[i].value("id", ""));
