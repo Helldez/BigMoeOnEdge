@@ -73,7 +73,7 @@ other software, or other people, on that machine or on a network it was told to 
   compatibility; the two together are refused.
 - One exception to the key, as llama-server makes it: `GET` and `HEAD` on `/health` and
   `/v1/health` answer without it, since a supervisor asks before it holds the key and the answer
-  says only whether a model is ready. The host and origin rules below still apply to them.
+  reports startup progress or whether a model is ready. The host and origin rules below still apply.
 - On loopback it answers only to loopback host names, so a DNS-rebinding page cannot reach it
   through a name of its own.
 - A browser request to `/api/*` or `/v1/*` from anywhere but the UI's own page is refused with
@@ -329,6 +329,9 @@ key, under the same security statement.
   "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf"
 }
 ```
+
+`host.backend_warnings`, when present, lists the backend modules skipped at startup, with the
+reason and how to try each again. The same messages go to the log.
 
 `load_model` is the model a load would open now: the configured `model` setting, `""` when none is
 set.
@@ -617,7 +620,8 @@ projector, an adapter or a draft file that does not fit the model being loaded i
 checks the pair by, read from both headers: the model's vocabulary (the same token count and the same
 hash of every token's text) and its hidden width, and then, for a draft model, layers of another model it
 reads (`<arch>.target_layers`), all of them layers this model has; for an MTP head in a file of its own,
-the model's architecture and nothing but prediction blocks. No name decides: a drafter's `general.name` is
+the model's architecture and nothing but prediction blocks (its tensors start at the first one, whatever
+block count it kept from its model). No name decides: a drafter's `general.name` is
 whatever its conversion wrote. A run that drafts with one, and a plan being made with no source of
 drafts named, uses the file the person named where it fits the model, else the one such file in the
 model's folder; none or several is no choice, and a model that carries its head gets no head file. A
@@ -964,6 +968,12 @@ one. Each answers `503` `no_model` when it needs a model and none is ready. They
 under the same key and origin rules as `/api/*` and `/v1/*`, except that `/health` (and
 `/v1/health`) answers without the key.
 
+While a host checks backend modules, requests that pass the access checks receive HTTP 503
+with `code: "starting"`, `Retry-After: 1` and a `step` number that advances as work progresses.
+During a check, `module` is the file name and `probing` says whether the child is running.
+These two fields disappear when module loading finishes. Wait for `starting` to clear before
+opening the UI. A later `no_model` or `loading` response from `/health` concerns the model only.
+
 | route | answer |
 |---|---|
 | `GET /health` (and `/v1/health`) | answered without the API key (`GET` and `HEAD`), as llama-server does. `{"status": "ok"}` with a model ready; `503` with `code: "loading"` while one loads or the plan measures, `no_model` with none (after a load that failed, its message says why). |
@@ -1201,7 +1211,8 @@ says how a model runs only once `complete` and `arch` are set. `role` is what th
 architecture `clip`; a model entry's own `projector` is the name of the one in its folder that goes
 with it, by `general.name`, "" when none does); `draft` (a draft head for speculative decoding: it names another model's
 `<arch>.target_layers`, or every one of its `<arch>.block_count` blocks is a prediction head,
-`<arch>.nextn_predict_layers`); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
+`<arch>.nextn_predict_layers`, or, in a file that is not part of a split, none of its tensors sits below
+the first prediction block: a head cut out of its model often keeps the model's block count); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
 all); `""` when the header could not be read. A UI lists anything but `model` and `""` apart from
 the models, as files that are not loaded on their own. A `projector`, `draft` or `adapter` carries `goes_with`, the
 names of the models listed that it fits (a projector: that a load of them uses, [Images](#chat)), a
@@ -1551,8 +1562,9 @@ whose experts this engine does not stream carries the reason in `refusal` and `s
 `model.role` is what the file is for, by its header, as `GET /api/models` has it; `type` and
 `block_count` are the header's `general.type` and `<arch>.block_count` it was read from. A file
 that is not a model (a projector, a LoRA adapter, a draft head, or no language model at all) is
-`verdict.mode` `not a model`, with a sentence saying what it is. A projector and an adapter may still be
-downloaded, for the models they were made for; for the rest `downloadable` is false. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
+`verdict.mode` `not a model`, with a sentence saying what it is. A projector, an adapter and a draft
+file (an MTP head or a draft model) may still be downloaded, for the models they were made for; for a
+file that is no language model `downloadable` is false. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
 false only when the disk cannot take what is still to download (`present_bytes` is what is
 already there, complete).
 
@@ -1560,8 +1572,8 @@ already there, complete).
 it, shown as the verdict's headline: `fits` (it streams and its resident floor fits what this process
 may hold), `no_streaming` (a dense model,
 or a MoE this build does not stream: it runs whole from the file), `will_not_fit` (its resident
-floor is more than this process may hold), `no_disk` (the disk cannot take it), `companion` (a projector or a LoRA
-adapter: no model, but a file one uses), `not_a_model`,
+floor is more than this process may hold), `no_disk` (the disk cannot take it), `companion` (a projector, a LoRA
+adapter or a draft file: no model, but a file one uses), `not_a_model`,
 `unknown` (the header did not parse, or it streams and the memory free here could not be read,
 which the headline says). A UI keeps no threshold of its own; it shows the line and
 colours by the code, and a code it does not know gets no colour.

@@ -101,7 +101,8 @@ PlanOutcome make_plan(const RunConfig & cfg,
                       const RoutingTrace * routing = nullptr,
                       const std::vector<MeasuredKnobs> * knobs = nullptr,
                       bool measure_knobs = false,
-                      const std::atomic<bool> * stop = nullptr);
+                      const std::atomic<bool> * stop = nullptr,
+                      const std::string & data_dir = {});
 
 // The child's side of an isolated probe: probe `device` for `model_path`, print its facts after
 // the marker, and return the process's exit code. 3 when there is no such device or no planner.

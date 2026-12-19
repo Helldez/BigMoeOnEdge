@@ -59,6 +59,12 @@ struct MeasuredKnobs {
     // at 1.6 tok/s where the fitter's placement did 3.9, and a cache on a 12 GB card won 17.5 to 9.9.
     double device_cache_tps = 0.0;
     double no_device_cache_tps = 0.0;
+    // The same two sides on a load whose caller armed the draft (SpecConfig::uses_driver with spec typed):
+    // its rate counts the accepted drafts, so it is compared only with the other side's drafting too. The
+    // draft does not rank the sides as the plain decode does: on a 16 GB laptop a 35B model with its own
+    // head decoded 33 tok/s from the device's cache and 21 streamed, and without it 13 to 23 and 21.
+    double device_cache_draft_tps = 0.0;
+    double no_device_cache_draft_tps = 0.0;
     // The same two sides' prompt rate, in tokens per second over the prompts a load served on that side
     // as wide as a device computes one (the request mix's, MeasuredKnobs::mix_*), 0 when that side served
     // none. Every load records the side it ran, timed or not. The decode alone does not rank the sides
@@ -369,9 +375,10 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
 // The decode rate of a load that ran the side `trial` names (KnobTrialConfig::device_tier, width_side,
 // shared_device_side, staging_side or spec_side), put where a plan reads it. One decision per load, in that
 // order, so a rate never answers two questions measured under one placement. Nothing when `trial`
-// names no side, and nothing for any side but the draft's own (spec_side) when the load drafted
-// (`drafted`: SpecConfig::enabled): a drafting load's tokens per second count the accepted drafts, so
-// its rate compares with no side timed without them. On a rented 24 GB card an n-gram load recorded
+// names no side. A load that drafted (`drafted`: SpecConfig::enabled) keeps the draft's own side
+// (spec_side), or a side that has a rate for drafting loads (device_cache_draft_tps) in that rate, and
+// nothing else: its tokens per second count the accepted drafts, so they compare with no side timed
+// without them. On a rented 24 GB card an n-gram load recorded
 // 151.6 tok/s for the file's mapping against 105.3 for the experts' copy, and every load after turned
 // the copy off and decoded 30-40% slower.
 void record_side_rate(const KnobTrialConfig & trial,

@@ -1,7 +1,8 @@
 <script lang="ts">
   // The left column (docs/screens.md, "Layout"): the mark, New conversation, search, the way to
   // every other screen, the conversations by workspace and by date, and at the foot the engine:
-  // the loaded model and what it is doing. Folded, it is a rail of icons; on a phone, a drawer.
+  // the loaded model, what it is doing, and its version, the one a bug report needs. Folded, it is a
+  // rail of icons; on a phone, a drawer.
   import Icon, { type IconName } from './Icon.svelte';
   import Logo from './Logo.svelte';
   import { WORDMARK } from '../lib/logo';
@@ -12,6 +13,7 @@
   import { prefs } from '../stores/prefs.svelte';
   import { t } from '../lib/text';
   import { router } from '../stores/router.svelte';
+  import { server } from '../stores/server.svelte';
 
   let { drawer = false, onNavigate = () => {} }: { drawer?: boolean; onNavigate?: () => void } = $props();
 
@@ -92,6 +94,8 @@
 
   <div class="foot">
     <ModelCard compact={collapsed} {onNavigate} />
+    <!-- The engine's own number (GET /api/info), so a browser on another machine's server names that server's. -->
+    {#if !collapsed && server.info?.version}<p class="version muted">{t('nav.version', { version: server.info.version })}</p>{/if}
   </div>
 </nav>
 
@@ -205,6 +209,11 @@
     gap: var(--s2);
     border-top: var(--edge) solid var(--line);
     padding-top: var(--s2);
+  }
+  .version {
+    margin: 0;
+    padding: 0 var(--s2);
+    font-size: var(--fs-2xs);
   }
   .nav {
     list-style: none;

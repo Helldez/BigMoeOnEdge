@@ -535,9 +535,12 @@ FitVerdict verdict_parts(const FitInputs & in) {
             {"adapter", true, "Not a model on its own: a LoRA adapter",
              "Not a model on its own: it changes how the model it was made for answers, once you choose it.",
              "a LoRA adapter, by its header: downloaded, it is offered on the models it was made for"},
-            {"draft", false, "Not a model to chat with", "Not a model to chat with.",
-             "a draft head, by its header: it proposes tokens for the model it was trained beside and "
-             "cannot run on its own"},
+            {"draft", true, "Not a model on its own: a draft file",
+             "Not a model on its own: downloaded beside the model it was made for, it can make that model answer "
+             "faster.",
+             "a draft file, by its header (an MTP head or a draft model): downloaded beside the model it was "
+             "trained for, it proposes tokens that model checks, and the plan drafts with it where that is "
+             "faster (the server pairs the two by their headers)"},
             {"", false, "Not a model to chat with", "Not a model to chat with.",
              "by its header this is no language model: it declares no transformer blocks to run, or a "
              "file type other than a model"},

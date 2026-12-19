@@ -157,7 +157,7 @@ add_library(bmoe_server STATIC
     agent_external.cpp
     agent_routes.cpp
 )
-target_link_libraries(bmoe_server PUBLIC bmoe_server_core bmoe_server_platform PRIVATE cpp-httplib)
+target_link_libraries(bmoe_server PUBLIC bmoe_server_core bmoe_server_platform PRIVATE cpp-httplib bmoe_backend_start)
 if(BMOE_FEED_PUBLIC_KEY)
     target_compile_definitions(bmoe_server PRIVATE BMOE_FEED_PUBLIC_KEY_OVERRIDE="${BMOE_FEED_PUBLIC_KEY}")
 endif()
