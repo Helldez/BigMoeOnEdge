@@ -110,6 +110,28 @@ public:
     // Set before any load.
     void set_ready_sink(std::function<void()> sink) { ready_sink_ = std::move(sink); }
 
+    // How an admitted load ended: with the model open, with an error, or stopped (an unload, a cancel,
+    // a newer load).
+    struct LoadEnd {
+        enum class Outcome { ready, failed, stopped };
+        Outcome outcome = Outcome::ready;
+        std::string model_path;
+        std::string error;
+    };
+    // A load's start and its end, each told once per admitted load (a measurement and the load it is
+    // followed by are one): what the record of the last load is kept from (load_notice.h). `began`
+    // when a measurement or a load is admitted, `ended` when it ends in any way the host sees. Both run
+    // on the thread that saw it, with no lock of the host held, before the state that follows is
+    // published. Set before any load.
+    void set_load_watch(std::function<void(const std::string & model_path)> began,
+                        std::function<void(const LoadEnd &)> ended) {
+        began_sink_ = std::move(began);
+        ended_sink_ = std::move(ended);
+    }
+    // What /api/info says came of the last load that did not open the model (load_notice.h), null for
+    // none. Published when it changes.
+    void set_last_load(json notice);
+
     // A load in auto mode measures the machine before it loads, for tens of seconds on a phone,
     // with nothing loaded meanwhile: `state` reads "planning" between these two calls, so a UI can
     // say what is happening the moment a person asks for a load.
@@ -117,7 +139,9 @@ public:
     // job and stays alive through the loader; a later job cannot clear an earlier job's cancel.
     // Callers serialize measurement admission, then retain this handle until end_planning().
     using LoadJob = std::shared_ptr<std::atomic<bool>>;
-    LoadJob begin_planning(); // null if a load or another measurement is still running
+    // `load_of`: the model the load that follows opens, which the load watch is told of; empty for a
+    // measurement alone (a Plan page's), which is no load. Null if a load or another measurement runs.
+    LoadJob begin_planning(const std::string & load_of = "");
     void end_planning(const LoadJob & job);
     // Accept a result only while this job is current and not cancelled. `accept` may update
     // settings/records, but must not start/end a host lifecycle operation. It runs under job_m_,
@@ -243,6 +267,15 @@ private:
     // or a request's generation, and is borrowed by SessionConfig/AutoPlanOptions only while opening.
     std::mutex job_m_;
     LoadJob job_;
+    // The admitted load whose end the watch has not been told yet, and its model; under job_m_.
+    LoadJob watched_;
+    std::string watched_model_;
+    std::function<void(const std::string &)> began_sink_;
+    std::function<void(const LoadEnd &)> ended_sink_;
+    // Whether `job` is the watched load, and if so the end it is told with; the watch is then done
+    // with it. The caller holds job_m_ and tells the sink once every lock is released.
+    bool take_watch_locked(const LoadJob & job, LoadEnd::Outcome outcome, const std::string & error, LoadEnd & out);
+    void tell_ended(const LoadEnd & e) const;
 
     std::function<void(const std::string &, const MeasuredKnobs &)> knobs_sink_;
     int knobs_kept_ = 0; // verdicts in the record last handed on; under gen_m_
@@ -279,7 +312,8 @@ private:
     RunConfig requested_;
     json model_ = nullptr;
     json last_turn_ = nullptr;
-    ServeTotals totals_; // every answered turn since the server started, for /metrics
+    json last_load_ = nullptr; // set_last_load
+    ServeTotals totals_;       // every answered turn since the server started, for /metrics
     std::thread loader_;
 
     std::mutex gen_m_; // held for a whole generation, and by a load while it swaps the session

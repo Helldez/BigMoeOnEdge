@@ -75,7 +75,7 @@ std::string App::model_for_request() {
     return load_current_locked();
 }
 
-std::string App::load_current_locked() {
+std::string App::load_current_locked(const PlanOutcome * given) {
     if (store.config().model_path.empty()) return "no model selected";
     // What the run being replaced measured last, before its session goes.
     runs.measured(host.model_path(), host.last_turn());
@@ -87,10 +87,34 @@ std::string App::load_current_locked() {
     // plan names a side of a decision across loads (the side it priced best, which this load
     // times as it serves), the other side is what opens if that one does not (fallback_for).
     PlanOutcome named, other;
-    // dt:srv.load.auto
-    if (auto_plan()) {
+    // dt:srv.load.given
+    if (given) {
+        // The plan as it was made, measured nothing again: the plan layer and the plan that made it in one
+        // step, as an auto load's are. In auto mode it is the plan the loaded model runs with.
+        PlanOutcome p = *given;
+        if (p.ok && p.names_side()) {
+            other = plan_other_side(p);
+            if (other.ok) named = p;
+        }
+        {
+            std::lock_guard<std::mutex> lk(plan_m);
+            if (p.ok) {
+                p.seq = ++plan_seq;
+                store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+                load_plan = auto_plan() ? p : PlanOutcome{};
+                if (auto_plan()) last_plan = p;
+                applied_plan = std::move(p);
+            } else {
+                store.clear_plan();
+                load_plan = PlanOutcome{};
+                applied_plan = PlanOutcome{};
+            }
+        }
+        publish_config();
+        // dt:srv.load.auto
+    } else if (auto_plan()) {
         host.unload();
-        planning.job = host.begin_planning();
+        planning.job = host.begin_planning(store.config().model_path);
         // dt:srv.load.plan-admitted
         if (!planning.job) return "a model is already loading or being measured";
         PlanOutcome p = measure_plan(planning.job);
