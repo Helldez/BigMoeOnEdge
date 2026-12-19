@@ -7,6 +7,21 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+- **An MTP head in a file of its own is paired with its model, and can be downloaded** (#931, from #930).
+  Head files cut out of their model keep the model's block count (ggml-org's and unsloth's Qwen4-35B-A3B
+  heads declare 41 blocks and carry only block 40), and the server counted a file as a head only where
+  every declared block was one. So it listed such a file as a model, never paired it, dropped it when it
+  was chosen in Settings, and the Hugging Face check refused to download it. A file not part of a split
+  whose tensors start at its first prediction block is now a head, read from the header (`first_block`).
+  The check also offers a draft file (a head or a draft model) for download like a projector or an
+  adapter, where it lands beside the models and is paired by its header.
+
+### Added
+- **The sidebar says which version is running** (#932, from #930), at its foot under the engine card, on
+  the web and desktop UI. It is the engine's own number from `GET /api/info`, as the phone apps show it
+  in Settings, so a browser on a server elsewhere names that server's version. A bug report no longer has
+  to ask for it.
+
 - **`--auto` finds the device cache that drafts, on a machine whose GPU shares the memory.** A streamed
   model is served from the cores or from a device expert cache, and the two were compared without a draft;
   the model's own head was considered only for the side that had won. Where the cache alone was the slower

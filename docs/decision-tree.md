@@ -502,7 +502,9 @@ flowchart TD
 - projector → of those as wide as the model reads, the ones naming the model where any do, else every one
   where the model is alone in its folder, else none: a width alone is shared by many models. The smallest
   where they are one projector's precisions, none where they are different ones.
-- a draft file → the one that fits; none or several is no choice.
+- a draft file → the one that fits; none or several is no choice. A head file is one by its header: every
+  declared block a prediction block, or, in a file not part of a split, no tensor below the first prediction
+  block (`file_role`), since a head cut out of its model keeps the model's block count.
 
 #### `srv.load.draft-file` — A draft file is used only by the source that reads it
 - parent: `srv.load.auto`

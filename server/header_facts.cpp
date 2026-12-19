@@ -32,11 +32,15 @@ json header_facts_json(const RemoteHeader & r) {
           {"reads_target", h.reads_target},
           {"n_target_layers", h.n_target_layers},
           {"target_layer_max", h.target_layer_max},
+          {"first_block", h.first_block},
           {"n_embd", h.n_embd},
           {"reads_media", h.reads_media},
           {"n_vocab", h.n_vocab},
           {"vocab_hash", h.vocab_hash},
           {"name", h.name},
+          {"split_no", h.split_no},
+          {"split_count", h.split_count},
+          {"split_tensors", h.split_tensors},
           {"ok", h.ok}}},
         {"model",
          {{"arch", m.arch},
@@ -96,11 +100,15 @@ bool header_facts_from(const json & j, RemoteHeader & out) {
         f.reads_target = h.at("reads_target").get<bool>();
         f.n_target_layers = h.at("n_target_layers").get<int>();
         f.target_layer_max = h.at("target_layer_max").get<int>();
+        f.first_block = h.at("first_block").get<int>();
         f.n_embd = h.at("n_embd").get<int>();
         f.reads_media = h.at("reads_media").get<bool>();
         f.n_vocab = h.at("n_vocab").get<int>();
         f.vocab_hash = h.at("vocab_hash").get<uint64_t>();
         f.name = h.at("name").get<std::string>();
+        f.split_no = h.at("split_no").get<int>();
+        f.split_count = h.at("split_count").get<int>();
+        f.split_tensors = h.at("split_tensors").get<int>();
         f.ok = h.at("ok").get<bool>();
         const json & m = j.at("model");
         ModelProfile & p = r.model;

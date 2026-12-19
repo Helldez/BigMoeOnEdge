@@ -42,6 +42,7 @@ GgufHeaderFacts probe_gguf_header(const char * model_path) {
     h.reads_target = info.reads_target;
     h.n_target_layers = info.n_target_layers;
     h.target_layer_max = info.target_layer_max;
+    h.first_block = info.first_block;
     h.n_embd = info.n_embd;
     // Only a projector is asked: the library reads the file as one and logs a failure for any other.
     h.reads_media = info.projects && detail::MediaInput::reads_inputs_of(model_path);

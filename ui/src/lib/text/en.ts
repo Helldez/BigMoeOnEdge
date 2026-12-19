@@ -40,6 +40,7 @@ export const en = {
   'nav.expand': 'Unfold the sidebar',
   'nav.open': 'Open the menu',
   'nav.skip': 'Skip to the content',
+  'nav.version': 'Version {version}',
 
   'key.title': 'This server needs a key',
   'key.help': 'It was started with an access key. Type it here to use it from this browser; it is kept on this device only.',
