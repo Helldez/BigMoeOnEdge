@@ -928,6 +928,7 @@ flowchart TD
     plan_prefill_fit["<b>plan.prefill.fit</b><br/>Fit the prefill device's slots"]
     plan_layers_home_funded["<b>plan.layers-home.funded</b><br/>The ledger funds the layers' move: re-plan on it"]
     plan_ledger["<b>plan.ledger</b><br/>Spend the memory: the allocator"]
+    plan_dense_over["<b>plan.dense.over</b><br/>A plan over its ceiling pins nothing"]
     plan_dense_settle["<b>plan.dense.settle</b><br/>Keep the dense pin only if the ledger could pin it"]
     plan_tables["<b>plan.tables</b><br/>Leave the embedding tables mapped"]
     plan_cache_lock["<b>plan.cache-lock</b><br/>Lock the cache only if the ledger could lock it"]
@@ -963,7 +964,8 @@ flowchart TD
     plan_prefill -->|"not pinned"| plan_prefill_survey
     plan_prefill_survey -->|"a faster device"| plan_prefill_fit
     plan_layers_home -->|"priced"| plan_layers_home_funded
-    plan_dense -->|"Pinned candidate"| plan_dense_settle
+    plan_dense -->|"Pinned candidate"| plan_dense_over
+    plan_dense -->|"Pinned candidate, within the ceiling"| plan_dense_settle
     plan_devices -->|"devices named by hand"| plan_devices_unused
     plan_overlap -->|"not pinned"| plan_overlap_prompts
     plan_threads -->|"unmeasured"| plan_threads_trial
@@ -1256,7 +1258,9 @@ flowchart TD
   `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
   length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling) and alike to a request's
   (`prompt_rate_answers`); otherwise the decode decides.
-- The cache is the stream's cache plus the device's private share, held to what the device's backend
+- The cache is the stream's cache, less what the ceiling was raised by for offering it to the kernel
+  (`Ledger::offered_raise`: a device buffer cannot be dropped, so the margin stands whole), plus the
+  device's private share, held to what the device's backend
   says it can take (`device_bound`: `memory_free` less the fitter's margin; 0 states nothing) less what
   every layer holds there beside it: the weights the experts leave, the context and the compute buffer
   (`held_with_every_layer`). Held below a token cycle by that bound → the stream, with a line that says so.
@@ -1267,7 +1271,8 @@ flowchart TD
   `device_cache_lend` (unless pinned) where the cache plus the small batches' device buffers fit in the
   device's largest buffer (`buffer_max_bytes`; unread → off), with `n_ubatch` widened to the widest graph
   whose buffers fit in the cache plus the small batches' buffers (unless `ubatch` is pinned), `trial.device_tier = 1`,
-  `trial.answer_device` unless confirmed, `fallback` = the streaming plan.
+  `trial.answer_device` unless confirmed, `fallback` = the streaming plan. The ledger follows: the
+  cache's row is its share of this pool, locked, and the prefill device's rows leave it (#927).
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
 
 #### `plan.shared-cache.draft` — The device side is weighed with the draft it would serve with
@@ -1661,9 +1666,20 @@ flowchart TD
   lock or offer raise carries it past the floor (`cache-raised`). A person's `--cache-ceil-mb`
   bounds the cache the plan sizes (`cache-ceil-mb`); a pinned `--cache-mb` is left whole.
 
-#### `plan.dense.settle` — Keep the dense pin only if the ledger could pin it
+#### `plan.dense.over` — A plan over its ceiling pins nothing
 - parent: `plan.dense`
 - when: Pinned candidate
+- code: `core/src/plan/rule_cache.cpp` · `settle_dense_pin`
+- condition: `if (alloc.dense_pinned && ledger.held > ledger.holdable_cap && !s.req.is_pinned("dense-weights")) {`
+- The ledger holds more than `holdable_cap` (the dense policy copies what the budget had no room for,
+  a prefill device the caller set, a context that takes the ceiling) → Anonymous, the dense rows unlocked:
+  the difference can then be compressed or reclaimed from this run instead of taken from the rest of
+  the system (#927). A dense policy the caller set is kept.
+- Otherwise `plan.dense.settle`.
+
+#### `plan.dense.settle` — Keep the dense pin only if the ledger could pin it
+- parent: `plan.dense`
+- when: Pinned candidate, within the ceiling
 - code: `core/src/plan/rule_cache.cpp` · `settle_dense_pin`
 - condition: `if (alloc.dense_pinned) {`
 - pinned → Pinned. not → Anonymous.

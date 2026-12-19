@@ -478,6 +478,8 @@ void settle_cache_lock(Planning & s, const Allocation & alloc);
 void charge_caller_cache(Planning & s);
 void price_caller_cache(Planning & s, const AllocationInputs & ai);
 void note_ledger(Planning & s, const Allocation & alloc);
+std::string ledger_brief(const Ledger & l);
+std::string ledger_reason(const Ledger & l);
 void note_hit_curve(Planning & s, const Allocation & alloc);
 bool size_cache(Planning & s, const Allocation & alloc);
 void note_kv_budget(Planning & s);

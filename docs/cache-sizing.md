@@ -246,6 +246,13 @@ ordinary memory, and that includes one token cycle of the cache: the experts the
 not offered. Before, an offered cache paid the full margin as if a reclaim of it would write: 452 MiB
 of a 12 GB test phone with 4.5 GB available, and 0.9 GB of a 16 GB Mac.
 
+The raise belongs to the offer. Where the plan moves the stream's cache onto a device that reads the
+same memory (`device-cache-mb`), the cache becomes a device buffer, which the kernel can neither drop
+nor compress, so it gives the raise back (`Ledger::offered_raise`) and the margin stands whole; the
+ledger then charges it as locked. Kept, it took the margin on a 12 GB phone with a 35B model: 2554 MiB
+of cache on the NPU in a plan that held 5066 of 5066 MiB (#927). By that plan's own figures the cache
+is 276 MiB smaller.
+
 Windows has the API (`OfferVirtualMemory` / `ReclaimVirtualMemory`) but not yet the mechanism: an
 offered range leaves the working set and turns `PAGE_NOACCESS` the moment it is offered, kept or not,
 and the offer and the reclaim each cost microseconds per page: about 1 ms per 1.7 MiB entry, twice

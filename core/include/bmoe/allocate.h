@@ -217,6 +217,10 @@ struct Ledger {
     bool lockable_cap_known = true;
     uint64_t held = 0;   // every row
     uint64_t locked = 0; // the rows held reclaim-exempt
+    // What `holdable_cap` was raised by because the expert cache is offered to the kernel, which takes
+    // it back by dropping it (AllocationInputs::cache_offered). The raise is the offer's: a cache moved
+    // where nothing can be dropped, a device buffer, gives it back.
+    uint64_t offered_raise = 0;
 };
 
 // One thing the cost model has to say that is not a setting: a fact it priced by, or a reason it
