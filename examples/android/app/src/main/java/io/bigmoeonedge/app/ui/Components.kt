@@ -126,12 +126,13 @@ fun SwitchRow(label: String, description: String?, checked: Boolean, enabled: Bo
  * Where models are loaded or downloaded, the engine's state when that cannot happen, and the way
  * back: an engine that is down says why and offers to start, so nobody has to find Start engine in
  * Settings. While it starts (no reason yet) it says only that; a crash it came back from is said
- * once, until the next load.
+ * once, until the next load, unless it ended a load, which the status line says.
  */
 @Composable
 fun EngineDown(engine: io.bigmoeonedge.app.engine.EngineUi) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    engine.crashNote?.let { Text(it, color = tokens.muted, fontSize = 13.sp) }
+    // A crash during a load is said by the status line, in the server's words (ServerInfo.lastLoad).
+    engine.crashNote?.takeIf { engine.info?.lastLoad?.endedEngine != true }?.let { Text(it, color = tokens.muted, fontSize = 13.sp) }
     if (engine.serverUp) return
     val why = engine.serverError?.lineSequence()?.firstOrNull()?.take(120)
     if (why == null) {
