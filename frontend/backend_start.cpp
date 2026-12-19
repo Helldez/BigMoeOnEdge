@@ -3,6 +3,7 @@
 #include "backend_env.h"
 #include "bmoe/log.h"
 #include "bmoe/probe.h"
+#include "bmoe/version.h"
 #include "platform_io.h"
 
 #include "ggml-backend.h"
@@ -32,7 +33,9 @@ const char * operation(BackendStep step) {
 }
 
 // A variant's score returning says nothing about its init. Keep the two answers separate,
-// including for files with the same name in different installations.
+// including for files with the same name in different installations. The engine's version is part
+// of the key: a refusal is a fact about one release's start, and the release after it (new modules,
+// often a driver updated meanwhile) asks again instead of leaving a backend off for good.
 fs::path record_for(const std::string & data_dir, const fs::path & path, BackendStep step) {
     if (data_dir.empty()) return {};
     std::error_code ec;
@@ -44,7 +47,7 @@ fs::path record_for(const std::string & data_dir, const fs::path & path, Backend
     if (ec) return {};
     const std::string key = absolute.u8string() + "\n" + std::to_string(size) + "\n" +
                             std::to_string(static_cast<int64_t>(time.time_since_epoch().count())) + "\n" +
-                            operation(step);
+                            operation(step) + "\n" + version();
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : key)
         hash = (hash ^ c) * 1099511628211ull;

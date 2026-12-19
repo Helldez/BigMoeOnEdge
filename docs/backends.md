@@ -340,7 +340,9 @@ shows the module name. After startup the log and the app show the reason for eac
 
 **To retry after fixing a driver**, remove the single `backend-probes/<number>.state` file named
 in the warning from the data folder, then restart. The key includes the module's absolute path,
-size, modification time and the operation. Replacing the module normally changes the key.
+size, modification time, the operation and the engine's version. Replacing the module normally
+changes the key, and so does a new release: every recorded result, a skip included, is checked again
+once on the first start of the next version.
 An unchanged module with a recorded result needs no child on the next start.
 
 A driver can change while the module stays the same. The parent records `loading` before entering
