@@ -2708,7 +2708,9 @@ flowchart TD
 - code: `core/src/engine/session_load.cpp` · `Session::Impl::load_model`
 - condition: `if (!m) {`
 - condition: `if (o.stopped()) return false;`
-- Cancellation keeps the stop reason; an ordinary failure keeps the model-load error.
+- Cancellation keeps the stop reason; an ordinary failure keeps the model-load error, with the
+  first error line llama.cpp logged while it loaded (`LlamaErrorCapture`): the cause, which the null
+  pointer it returns does not carry.
 
 #### `open.load.completed` — Free weights that arrive after the stop
 - parent: `open.load.stop`

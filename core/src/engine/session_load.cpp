@@ -217,11 +217,15 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
             layer_devices = detail::default_layer_devices();
         }
     }
+    // llama.cpp answers a model it cannot load with a null pointer and says why only in its log: the
+    // first error line is kept and handed on with the failure, so every front-end shows the cause.
+    detail::LlamaErrorCapture load_errors;
     llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
     // dt:open.load.failed
     if (!m) {
         if (o.stopped()) return false;
-        return o.fail("could not load the model: " + cfg.model_path);
+        const std::string why = load_errors.first();
+        return o.fail("could not load the model: " + cfg.model_path + (why.empty() ? "" : " (" + why + ")"));
     }
     // dt:open.load.completed
     if (o.stopped()) {
@@ -255,12 +259,14 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
         // The same stop as the model's own load (dt:open.load.stop); its log lines were said already.
         hp.progress_callback = mparams.progress_callback;
         hp.progress_callback_user_data = mparams.progress_callback_user_data;
+        detail::LlamaErrorCapture head_errors;
         llama_model * h = llama_model_load_from_file(file.c_str(), hp);
         // dt:open.load.mtp-head.failed
         if (!h) {
             if (o.stopped()) return false;
+            const std::string why = head_errors.first();
             return o.fail(std::string("could not load ") + (cfg.spec.is_mtp() ? "{mtp-head}" : "{drafter-file}") +
-                          ": " + file);
+                          ": " + file + (why.empty() ? "" : " (" + why + ")"));
         }
         model_dft.reset(h);
         if (!draft_kind.is_head() && !common_speculative_are_compatible(m, h))

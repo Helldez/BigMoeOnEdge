@@ -3,6 +3,7 @@
 // from a Hugging Face repository.
 #include "routes.h"
 
+#include "download_policy.h"
 #include "hf_repo.h"
 #include "http_reply.h"
 #include "model_discover.h"
@@ -148,6 +149,10 @@ void register_model_routes(httplib::Server & svr, App & app) {
         }
         const ModelLibrary::FolderRefusal r = app.apply_model_folders(chosen);
         if (r.status) return send_error(res, r.status, r.error);
+        // Saved as the library lists them: one entry per folder, however it was spelled. A UI sends back
+        // the list it was given (in the generic form, `/`) with a folder added in the system's own, and
+        // the same folder was kept twice in settings.json (#857).
+        chosen.scan_dirs = distinct_scan_dirs(app.lib.model_roots().front(), std::move(chosen.scan_dirs));
         app.store.set_model_folders(chosen);
         app.bus.publish("models_folders", json::object());
         send_json(res, app.models_object());
