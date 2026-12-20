@@ -6,6 +6,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-20
+
 ### Added
 - **The last runs are on Models, each with Load again** (#939). The runs the server made are kept in its
   data folder now, so the list outlives a restart of the engine (an app that ends its engine, or one the
