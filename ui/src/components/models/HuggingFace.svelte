@@ -6,6 +6,7 @@
   verdict's headline and its colour are the server's (`verdict.headline`, `verdict.fit`).
 -->
 <script lang="ts">
+  import ModelFactList from './ModelFactList.svelte';
   import { api, ApiError, CODE_NOT_A_REPO, errorText } from '../../lib/api';
   import { formatBytes, formatNum } from '../../lib/format';
   import { fitTone } from '../../lib/library';
@@ -217,22 +218,7 @@
         {#if f.model.role && f.model.role !== 'model'}<span class="badge">{roleLabel(f.model.role)}</span>{/if}
       </header>
       {#if f.model.readable}
-        <dl>
-          <dt>{t('hf.fact.arch')}</dt>
-          <dd>{f.model.arch || '?'}</dd>
-          <dt>{t('hf.fact.experts')}</dt>
-          <dd>{f.model.is_moe ? t('hf.fact.experts.value', { n: f.model.n_expert, used: f.model.n_expert_used }) : t('hf.fact.dense')}</dd>
-          {#if f.model.streamable}
-            <dt>{t('hf.fact.layers')}</dt>
-            <dd>{t('hf.fact.layers.value', { n: f.model.n_layer, moe: f.model.n_moe_layer })}</dd>
-            <dt>{t('hf.fact.resident')}</dt>
-            <dd>{formatBytes(f.model.resident_bytes ?? f.model.dense_bytes)}</dd>
-            <dt>{t('hf.fact.flash')}</dt>
-            <dd>{t('hf.fact.flash.value', { size: formatBytes(f.model.expert_bytes), token: formatBytes(f.model.token_cycle_bytes) })}</dd>
-          {/if}
-          <dt>{t('hf.fact.disk')}</dt>
-          <dd>{f.files > 1 ? t('hf.fact.disk.files', { size: formatBytes(f.bytes), n: f.files }) : formatBytes(f.bytes)}</dd>
-        </dl>
+        <ModelFactList facts={{ ...f.model, file_bytes: f.bytes }} files={f.files} streams={f.model.streamable} />
       {/if}
       <p class="muted">{f.verdict.memory}</p>
       <p class={f.verdict.downloadable ? 'muted' : 'err'}>{f.verdict.disk}</p>
@@ -366,18 +352,6 @@
     gap: 0.5rem;
     align-items: center;
     flex-wrap: wrap;
-  }
-  .facts dl {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 0.2rem 0.75rem;
-    margin: 0.5rem 0;
-  }
-  .facts dt {
-    color: var(--muted);
-  }
-  .facts dd {
-    margin: 0;
   }
   .facts p {
     margin: 0.3rem 0;

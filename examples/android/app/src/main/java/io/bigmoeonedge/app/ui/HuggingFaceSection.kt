@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,6 +27,7 @@ import io.bigmoeonedge.app.data.fitTone
 import io.bigmoeonedge.app.data.hfStep
 import io.bigmoeonedge.app.data.HfModel
 import io.bigmoeonedge.app.data.HfRepoHit
+import io.bigmoeonedge.app.data.ModelFacts
 import io.bigmoeonedge.app.engine.ApiException
 import io.bigmoeonedge.app.data.formatBytes
 import io.bigmoeonedge.app.engine.Engine
@@ -263,18 +265,8 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                 Chip(f.mode, tone)
             }
             if (f.readable) {
-                val lines = buildList {
-                    add("Architecture: ${f.arch.ifEmpty { "?" }}")
-                    if (FileRole.isCompanion(f.role)) add("What it is: ${FileRole.label(f.role)}")
-                    add(if (f.isMoe) "Experts: ${f.nExpert}, ${f.nExpertUsed} per token" else "Experts: none (dense)")
-                    if (f.streamable) {
-                        add("Layers: ${f.nLayer} (${f.nMoeLayer} with experts)")
-                        add("Resident: ~${formatBytes(f.denseBytes)}")
-                        add("Experts on flash: ~${formatBytes(f.expertBytes)}, ~${f.tokenCycleBytes shr 20} MiB a token")
-                    }
-                    add("On disk: ~${formatBytes(f.bytes)}" + if (f.files > 1) " in ${f.files} files" else "")
-                }
-                lines.forEach { Text(it, fontSize = 12.sp) }
+                if (FileRole.isCompanion(f.role)) Text("What it is: ${FileRole.label(f.role)}", fontSize = 12.sp)
+                ModelFactRows(f.facts)
             }
             Text(f.memory, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(f.disk, fontSize = 12.sp, color = if (f.downloadable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
@@ -299,6 +291,17 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                 ) { Text(if (busy == "add") "Starting…" else "Download") }
                 if (!chosen.complete) Hint("Shards are missing from the repository: it cannot be downloaded whole.")
             }
+        }
+    }
+}
+
+/** A model's characteristics, one to a line: before its download here, and after in the Wizard. */
+@Composable
+fun ModelFactRows(facts: ModelFacts) {
+    facts.rows(::formatBytes).forEach { (name, value) ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
         }
     }
 }

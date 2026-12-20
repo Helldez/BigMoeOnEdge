@@ -13,6 +13,7 @@
   import MemoryBand from '../components/machine/MemoryBand.svelte';
   import DeviceBoard from '../components/machine/DeviceBoard.svelte';
   import DecisionWizard from '../components/machine/DecisionWizard.svelte';
+  import ModelFactList from '../components/models/ModelFactList.svelte';
   import RecentRuns from '../components/machine/RecentRuns.svelte';
   import { api, isStopped, errorText } from '../lib/api';
   import { appliedChanges, planDecisions, type AppliedChange } from '../lib/plan';
@@ -204,6 +205,16 @@
     {#if avail.warning}<p class="banner warn" role="status">{avail.warning}</p>{/if}
     {#if loading}<p class="muted" role="status">{t('plan.loading')}</p>{/if}
 
+    {#if avail.model_facts?.file_bytes}
+      {@const m = avail.model_facts}
+      <!-- What the model's check showed before its download, kept in view beside what runs. -->
+      <section class="card model" aria-labelledby="model-title">
+        <h2 id="model-title">{t('machine.story.model')}</h2>
+        {#if m.size_text}<p class="muted">{m.size_text}</p>{/if}
+        <ModelFactList facts={m} streams={m.is_moe && m.expert_bytes > 0} across />
+      </section>
+    {/if}
+
     <DeviceBoard plan={avail} />
 
     <section class="why" aria-labelledby="why-title">
@@ -298,6 +309,16 @@
   }
   .auto input {
     margin-top: 0.125rem;
+  }
+  .model {
+    margin-bottom: var(--s4);
+  }
+  .model h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+  }
+  .model p {
+    margin: var(--s1) 0 var(--s3);
   }
   .applied {
     flex-direction: column;

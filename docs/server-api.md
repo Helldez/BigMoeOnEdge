@@ -326,7 +326,8 @@ key, under the same security statement.
                            "warn": false}},
   "generating": false,
   "load_elapsed_s": 12.4,
-  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf"
+  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+  "last_load": null
 }
 ```
 
@@ -335,6 +336,19 @@ reason and how to try each again. The same messages go to the log.
 
 `load_model` is the model a load would open now: the configured `model` setting, `""` when none is
 set.
+
+`last_load` is what came of the last load that did not open the model, `null` for none:
+`{"model", "outcome", "message", "at"}`, `model` the file's name, `at` a Unix time. `outcome` is
+`failed` (the load ended with an error, `message` says why, naming the file but not its path) or `ended_engine` (the engine itself stopped
+while the model loaded: a crash in a driver, the system ending the process for memory, or the process
+killed outright. The server keeps a small record in its data folder (`last-load.json`) while a load runs
+and takes it away when the load ends in any way it sees, so the next start finds one that ended the
+process. A stop the process is asked for, `SIGTERM` or `SIGINT` (an app ending its engine, a service
+manager, Ctrl-C), takes it away too: that is a load stopped, not one that ended the engine).
+`last_load` is set before the `state` it goes with, so a client never reads the new state beside the
+notice of the load before. It stays across restarts until the next load begins or a person dismisses it
+(`POST /api/last-load/dismiss`), so a UI says it wherever the person is, even after the engine was
+started again. A measurement alone (`GET /api/plan?measure=1`) is no load and leaves no record.
 
 `load_elapsed_s` is present while `state` is `planning` or `loading`: the seconds since that load
 began, planning included. A UI that shows them counts on from the value and the moment it received
@@ -387,6 +401,12 @@ becomes `empty`. An in-flight loader is joined after it sees the stop at a coope
 even a session that finishes opening after the signal is discarded. A measurement may still be
 finishing its current stage when unload returns, but its result cannot apply settings, update the
 cached plan, or start a delayed load.
+
+### `POST /api/last-load/dismiss`
+
+The person read `last_load` (`GET /api/info`): it is dropped, here and from the data folder, and the
+next `state` event says so. A host left in `error` by that load goes back to `empty`, so no client says the
+same failure again. A load under way is not dismissed. Returns `/api/info`.
 
 ### `POST /api/cancel`
 
@@ -805,8 +825,13 @@ The prompt continued as written, with no chat template: llama-server's `/complet
 - **`/v1/completions` answers** a `text_completion` object (`choices[0].text`, `finish_reason`,
   `usage`, and llama-server's `timings`). Streamed, `text_completion` chunks, the last with the
   `finish_reason` (and `usage` with `stream_options.include_usage`), then `data: [DONE]`.
-- **The context.** A completion starts from an empty context (`GenerateRequest::raw`): it neither
-  reads nor keeps the conversation, so the chat turn after it prefills its conversation again.
+- **The context.** A completion neither reads nor keeps the conversation (`GenerateRequest::raw`),
+  but its tokens are diffed against what the context holds, as llama-server's `cache_prompt` does: a
+  prompt sent again (a regenerate) or extended prefills only what changed, and `tokens_cached` /
+  `timings.cache_n` say how much was reused. A chat turn after it keeps whatever prefix still
+  matches. Decoded greedily on the cores the answer is the one a fresh context gives; on a GPU the
+  reused part can round differently, as with llama-server's `cache_prompt`. The session's random
+  stream runs on across completions as across chat turns: for the same draw twice, send a `seed`.
 
 ### Sizing the context for a client
 
@@ -979,7 +1004,7 @@ opening the UI. A later `no_model` or `loading` response from `/health` concerns
 | `GET /health` (and `/v1/health`) | answered without the API key (`GET` and `HEAD`), as llama-server does. `{"status": "ok"}` with a model ready; `503` with `code: "loading"` while one loads or the plan measures, `no_model` with none (after a load that failed, its message says why). |
 | `GET /props` | `default_generation_settings` (`n_ctx`, and `params` with `n_predict`, `temperature`, `top_k`, `top_p`, `seed`, `presence_penalty`, `frequency_penalty`, `repeat_penalty`, `repeat_last_n`: the session's sampling), `total_slots: 1`, `model_alias`, `model_path`, `modalities` (`vision`), `build_info`. |
 | `GET /metrics` | Prometheus text under llama-server's names: the counters `llamacpp:prompt_tokens_total` (decoded, the cached part excluded), `prompt_tokens_cached_total`, `prompt_seconds_total`, `tokens_predicted_total`, `tokens_predicted_seconds_total`, `n_tokens_max`, and the gauges `prompt_tokens_seconds` and `predicted_tokens_seconds` (rates over the turns since the previous scrape) and `requests_processing`, `requests_deferred`. Always on: there is no `--metrics` flag. |
-| `GET /slots` | the one slot: `[{"id": 0, "n_ctx": ..., "is_processing": ...}]`. Saving and restoring a slot is not implemented. |
+| `GET /slots` | the one slot: `[{"id": 0, "n_ctx": ..., "is_processing": ...}]`, and from the first turn on llama-server's counters for the running turn, or the last one once it has ended: `id_task` (turns since the server started), `n_prompt_tokens` (the whole prompt), `n_prompt_tokens_processed` (decoded so far this turn, updated after every prompt chunk), `n_prompt_tokens_cache` (what the context already held), `n_past`, and `next_token: [{"has_next_token", "n_decoded", "n_remain"}]` (`n_remain` is `-1` until the answer's first token). A client polls it for a progress bar while a long prompt goes in. Saving and restoring a slot is not implemented. |
 | `POST /tokenize` | `{"content": "...", "add_special": false, "parse_special": true, "with_pieces": false}` (llama-server's defaults) to `{"tokens": [ids]}`, or `[{"id", "piece"}]` with `with_pieces`; a piece that is not whole UTF-8 is its bytes. `content` must be a string. |
 | `POST /detokenize` | `{"tokens": [ids]}` to `{"content": "..."}`, special tokens spelled out. An id outside the vocabulary is a `400`. |
 | `POST /apply-template` | a chat completions body (messages, tools, `think`, `reasoning_effort`, `response_format`) to `{"prompt": "..."}`: what a turn would decode, by the model's own template. |
@@ -1720,8 +1745,10 @@ so a stage or a role the server adds reaches every UI with no UI change:
   the plan's reasoning in a sentence ("This computer has 16.0 GiB of memory; 8.6 GiB of it is free
   for a model now."). `memory_picture` and `storage_picture` are the pictures of the machine's
   own parts (below).
-- `model_facts` is the model the plan is for, read from its header: `file_bytes`, `dense_bytes`,
-  `expert_bytes`, `token_cycle_bytes`, `is_moe`, `n_expert`, `n_expert_used`, `n_params` (tensor
+- `model_facts` is the model the plan is for, read from its header, with the facts its check gave
+  before the download (`/api/hf/inspect`'s `model`): `file_bytes`, `arch`, `n_layer`, `n_moe_layer`,
+  `dense_bytes`, `resident_bytes` (the dense bytes less the tables read a row at a time: what stays in
+  memory while the experts stream), `expert_bytes`, `token_cycle_bytes`, `is_moe`, `n_expert`, `n_expert_used`, `n_params` (tensor
   elements, an MTP block left out) and `n_params_active` (those one token computes with: everything
   outside the routed experts and the embedding tables, plus the routed share of the experts).
 - Each device also carries `backend` (the backend that drives it, as the engine names it) and `kind`,
@@ -1803,15 +1830,36 @@ refuses.
 
 ### `GET /api/runs`
 
-The runs this server started, newest first, the last 12, kept while it runs: `{"runs": [{"model",
-"started", "auto", "sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens",
-"changed"}]}`.
-`model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
+The runs this server started, newest first, the last 12: `{"runs": [{"id", "model", "started", "auto",
+"sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens", "changed", "current",
+"loadable"}]}`. They are kept in the data folder (`runs.json`), so the list outlives a restart of the
+engine: written when a run begins, once when it first has an answer of 32 tokens or more, and when it
+ends (the model unloaded or replaced, shutdown) if it measured more since; a few writes a run, never a
+turn's. The list always reads the latest answer.
+`id` is what `POST /api/runs/load` takes, `current` whether it is the run the loaded model is, `loadable`
+whether its model's file is still there. `model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
 `sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `priced_tok_s` and
 `regime` what the model list priced the model at (`POST /api/models/inspect`'s estimate, the base
 of its calibration), `measured_tok_s` and
 `tokens` the last complete answer's decode (0 until one), and `changed` the person's own settings
-for that load (`[{"key", "label", "value_text"}]`).
+for that load (`[{"key", "label", "value_text"}]`). The model's path, the settings and the plan a run
+loads again with are kept by the server and never listed.
+
+### `POST /api/runs/load`
+
+Loads a run again as it was, measuring nothing: `{"id": "..."}` from `GET /api/runs`. The person's
+settings go back to the ones the run had (those set since are dropped; what the server was launched with
+stays the launch's), and the plan the run opened on is applied as made, whatever `auto_plan` says, with
+the same plan layer and records a planned load writes. A run of this server's life opens on its plan
+whole (the side it names and the experts it warms its device cache with); one read back after a restart
+opens on the plan's values and decisions, without the facts it was made from: it is the plan
+`GET /api/plan` shows, the model list goes on pricing from the machine this server last measured (none
+before a first measurement), and a change to the plan waits for a measurement. A run with no plan opens on its settings alone. A run asked for while a load or
+a measurement is under way is refused before any setting changes. Returns `202`
+with `/api/info` once the load is under way; `404` for an unknown id, `409` when the model's file is
+gone, `403` (`outside_models_dir`) for a client on the network and a model outside the listed folders,
+`400` when the server was launched with another model or the load cannot start, and `400` with code
+`stopped` for a load stopped meanwhile.
 
 ### `POST /api/plan/apply`
 
