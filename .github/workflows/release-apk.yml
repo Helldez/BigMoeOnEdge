@@ -212,6 +212,13 @@ jobs:
           printf '%s\n' "storeFile=bmoe-release.jks" "storePassword=$STORE_PASSWORD" \
             "keyAlias=$KEY_ALIAS" "keyPassword=$KEY_PASSWORD" > examples/android/keystore.properties
 
+      # The web UI the phone serves to a browser on the network (app/build.gradle stages ui/dist).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Build the web UI
+        run: cd ui && npm ci && npm run build
+
       - name: Build APKs
         run: |
           cd examples/android
@@ -245,6 +252,7 @@ jobs:
             [ -f "$lic" ] || continue
             unzip -l "$APK" | grep -q "assets/$(basename "$lic")" || { echo "missing $(basename "$lic") in the APK's assets"; exit 1; }
           done
+          unzip -l "$APK" | grep -q 'assets/ui/index.html' || { echo "the web UI is not in the APK's assets"; exit 1; }
 
       - name: Upload assets to the release
         if: github.event_name == 'push' || inputs.upload

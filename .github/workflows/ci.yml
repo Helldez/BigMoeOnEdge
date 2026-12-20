@@ -402,6 +402,12 @@ jobs:
           done < build-android/bundled-libs.txt
           for lic in build-android/bin/LICENSE-*.txt; do if [ -f "$lic" ]; then cp "$lic" "$bundled/"; fi; done
           ls -la "$jni" "$bundled"
+      # The web UI the phone serves to a browser on the network (app/build.gradle stages ui/dist).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Build the web UI
+        run: cd ui && npm ci && npm run build
       - name: Build debug APK (dev flavor — sideloaded, all-files access)
         working-directory: examples/android
         run: ./gradlew assembleDevDebug --no-daemon
@@ -424,6 +430,7 @@ jobs:
           if [ -s build-android/bundled-libs.txt ] && ! ls examples/android/app/bundled/LICENSE-*.txt > /dev/null 2>&1; then
             echo "a bundled library ships without the licence it came with"; exit 1
           fi
+          unzip -l "$APK" | grep -q 'assets/ui/index.html' || { echo "the web UI is not in the APK's assets"; exit 1; }
       - name: App unit tests
         working-directory: examples/android
         run: ./gradlew testDevDebugUnitTest --no-daemon
