@@ -190,6 +190,14 @@ struct RunConfig {
     static constexpr int reasoning_budget_unlimited = -1;
     int reasoning_budget = reasoning_budget_unlimited;
 
+    // Rounds of tool calls bmoe-server's agent runs on one message before it pauses and asks the
+    // person whether to go on (#947). The engine never reads it: it lives here so the server's
+    // settings and every UI's form get it from the parameter table like any other setting. Asking
+    // keeps the run, so going on reuses the context the run built; a scheduled task, with nobody
+    // to ask, stops there instead. 0: never asks.
+    static constexpr int agent_rounds_never_ask = 0;
+    int agent_rounds = 30;
+
     // Override the number of active MoE experts per token (top-k routing). 0 = use the
     // model's own <arch>.expert_used_count from the gguf. A lower value cuts per-token
     // compute (and, with moe.enabled, flash I/O) proportionally, at a quality cost — it
@@ -258,6 +266,7 @@ struct RunConfig {
     static constexpr int n_expert_used_max = 256;
     static constexpr int n_gpu_layers_max = 1024;
     static constexpr int ctx_checkpoints_max = 256;
+    static constexpr int agent_rounds_max = 1000;
 
     // The context a client of a server needs, below which a front-end warns before the first
     // request fails rather than after. Measured: opencode's first request, its system prompt and
