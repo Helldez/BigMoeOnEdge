@@ -26,6 +26,11 @@ Semantic Versioning.
   list; `GET /api/plan`'s `model_facts` carries `arch`, `n_layer`, `n_moe_layer` and `resident_bytes`.
 
 ### Fixed
+- **The NVIDIA and AMD GPU packs are on the release again.** v0.58.0 and the first v0.59.0 build went out
+  without them: since the llama.cpp of 0.58.0 the AMD module's device code, for every GPU llama.cpp
+  builds it for, is about 2 GB, too large to link, and a pack waited on both modules, so the NVIDIA
+  packs were dropped with it. The AMD module is built with its device code compressed now, as the NVIDIA
+  one already was, and each pack waits only on its own module. The v0.59.0 release assets were rebuilt.
 - **A load that did not open the model is said wherever the person is** (#939), with why, and also when
   the engine itself stopped while the model loaded: the server keeps a small record while a load runs, so
   the next start knows the last load ended the process. The notice (`last_load` in `GET /api/info`) stays

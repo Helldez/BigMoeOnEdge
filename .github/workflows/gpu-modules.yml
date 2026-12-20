@@ -233,11 +233,16 @@ jobs:
           # llama.cpp's Linux ROCm release list: its build has no default, its release workflow does.
           HIP_TARGETS="$(python3 scripts/llama-targets.py hip)"
           echo "HIP targets: $HIP_TARGETS"
+          # The device code compressed, as the CUDA module's is by ggml's default: for every target
+          # of that list it is about 2 GB uncompressed, past the +-2 GiB reach of the x86-64
+          # relocations from the code to its constants, and the module does not link (v0.58.0,
+          # v0.59.0). llama.cpp turned compression on by default and back off over its ccache, which
+          # this build does not use; the runtime decompresses on load, in every ROCm 7.
           HIPCXX="$(hipconfig -l)/clang" HIP_PATH="$(hipconfig -R)" cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBMOE_BUILD_TESTS=OFF -DBMOE_BUILD_CLI=OFF -DBMOE_BUILD_SERVER=OFF -DBMOE_BUILD_DESKTOP=OFF \
             -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF \
-            -DGGML_HIP=ON "-DGPU_TARGETS=$HIP_TARGETS" \
+            -DGGML_HIP=ON "-DGPU_TARGETS=$HIP_TARGETS" -DCMAKE_HIP_FLAGS=--offload-compress \
             -DBMOE_EXTRA_RPATH=/opt/rocm/lib
           cmake --build build -j --target ggml-hip
           mkdir -p module && cp -P build/bin/libggml-hip.so module/
