@@ -3457,6 +3457,9 @@ static void model_folders_tests() {
     check(model_folders_refusal(models, {other, other, models, ""}, dir, scans).empty(), "absolute folders are taken");
     check(fs::is_directory(fs::u8path(models)), "the models folder is created when missing");
     check(scans == std::vector<std::string>{other}, "repeats, empties and the models folder leave the scan list");
+    check(distinct_scan_dirs(models, {other, other + "/", (root / "other" / ".").u8string(),
+                                      (root / "models").u8string()}) == std::vector<std::string>{other},
+          "one folder spelled several ways is one scan folder, kept as first given (#857)");
     check(!fs::exists(fs::u8path(models) / ".bmoe-write-test"), "the write test leaves nothing behind");
 
     // Chosen folders are a server setting: kept across a restart, beside the parameter values.

@@ -51,6 +51,19 @@ Semantic Versioning.
   context holds on any chat session, whether or not a turn speaks through the template. A completion
   now continues the session's random stream like a chat turn: with a fixed session seed and no sampling
   in the request, the same prompt sent twice no longer draws the same text (a request's own `seed` does).
+- **A model that does not load says why** (#857). The failure read only "could not load the model:
+  <path>", on every UI, and the cause was in llama.cpp's log, which a person in the app never sees.
+  The first error line llama.cpp logs while it loads is now kept and handed on with the failure:
+  "... (error loading model: tensor 'blk.2.attn_k.weight' data is not within the file bounds, model is
+  corrupted or incomplete)" for a download cut short, "(failed to open GGUF file ...)" for a file that is
+  not there, and the architecture or the type it does not know for a model this build cannot read. An
+  MTP head or drafter file that does not load says why the same way. Bytes of the file llama.cpp quotes
+  (a file that is no GGUF has its first four in the message) reach the message as valid UTF-8, so the
+  record of the last load can always be written.
+- **One model folder is saved once, however it was spelled** (#857). The UI sends back the folder list
+  it was given, written with `/`, beside a folder picked in the system's own form, and on Windows the same
+  folder ended up twice in `settings.json`. The list is saved as the library uses it, one entry per
+  folder.
 
 ## [0.58.0] - 2026-12-19
 
