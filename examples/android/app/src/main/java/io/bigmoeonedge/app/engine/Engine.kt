@@ -18,6 +18,8 @@ import io.bigmoeonedge.app.data.ModelCheck
 import io.bigmoeonedge.app.data.Telemetry
 import io.bigmoeonedge.app.data.applyDone
 import io.bigmoeonedge.app.data.applyToken
+import io.bigmoeonedge.app.data.modelTitle
+import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,6 +112,8 @@ data class ServerInfo(
     val loadElapsedS: Double,
     /** The processor threads the server sees; 0 when it does not say. */
     val cpuThreads: Int = 0,
+    /** What came of the last load that did not open the model, until the next load or a dismissal. */
+    val lastLoad: LastLoad? = null,
 ) {
     val ready get() = state == "ready" && model != null
 
@@ -127,8 +131,34 @@ data class ServerInfo(
                 ramAvailableMib = host?.optLong("ram_available_mib", 0) ?: 0,
                 loadElapsedS = o.optDouble("load_elapsed_s", -1.0),
                 cpuThreads = host?.optInt("cpu_threads", 0) ?: 0,
+                lastLoad = LastLoad.of(o.optJSONObject("last_load")),
             )
         }
+    }
+}
+
+/**
+ * A load that did not open the model (`last_load` in `GET /api/info`): it failed, with why, or the engine
+ * itself stopped while it ran, which the next start says. [model] is the file name.
+ */
+data class LastLoad(val model: String, val outcome: String, val message: String) {
+    val endedEngine get() = outcome == ENDED_ENGINE
+
+    /** In the words every UI says it with (the web UI's lastLoadText). */
+    fun text(): String {
+        val name = modelTitle(model).ifEmpty { model }
+        return when {
+            endedEngine -> Words.t("lastLoad.ended", "model" to name)
+            message.isNotEmpty() -> Words.t("lastLoad.failed", "model" to name, "why" to message)
+            else -> Words.t("lastLoad.failedPlain", "model" to name)
+        }
+    }
+
+    companion object {
+        const val ENDED_ENGINE = "ended_engine"
+
+        fun of(o: JSONObject?): LastLoad? =
+            o?.let { LastLoad(it.optString("model"), it.optString("outcome"), it.optString("message")) }?.takeIf { it.model.isNotEmpty() }
     }
 }
 
@@ -901,6 +931,25 @@ object Engine {
     }
 
     suspend fun unload(): Result<Unit> = call { api.unload() }
+
+    /** The person read what came of the last load ([ServerInfo.lastLoad]): it is not said again. */
+    fun dismissLastLoad() {
+        scope.launch { catching { api.dismissLastLoad() } }
+    }
+
+    /**
+     * Load a run again as it was (`POST /api/runs/load`): its settings and the plan it opened on,
+     * measuring nothing. A load the person stopped is no failure, as with [load].
+     */
+    suspend fun loadRun(id: String): Result<Unit> = call {
+        cancelIdleUnload()
+        _state.update { it.copy(crashNote = null) }
+        try {
+            api.loadRun(id)
+        } catch (e: ApiException) {
+            if (e.code != ApiException.CODE_STOPPED) throw e
+        }
+    }
     suspend fun cancel(): Result<Unit> = call { api.cancel() }
 
     suspend fun setConfig(values: Map<String, Any?>, reset: List<String> = emptyList()): Result<ConfigState> =

@@ -293,6 +293,7 @@ flowchart TD
     srv_forget_missing["<b>srv.forget-missing</b><br/>A saved model that is gone is forgotten"]
     srv_autoload["<b>srv.autoload</b><br/>Load at start"]
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
+    srv_load_given["<b>srv.load.given</b><br/>A run loaded again opens on its own plan"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
     srv_load_projector["<b>srv.load.projector</b><br/>A vision model plans with its projector"]
     srv_load_lora["<b>srv.load.lora</b><br/>A LoRA adapter is used with the model it was made for"]
@@ -338,6 +339,14 @@ flowchart TD
     srv_loader_open_current["<b>srv.loader.open-current</b><br/>A stopped job does not start another open"]
     srv_loader_accept_fallback["<b>srv.loader.accept-fallback</b><br/>A late successful fallback cannot commit side effects"]
     srv_loader_stopped["<b>srv.loader.stopped</b><br/>A stopped load ends empty, not in error"]
+    srv_plan_end_watch["<b>srv.plan.end-watch</b><br/>A measurement no load took over ends its load as stopped"]
+    srv_load_notice_end["<b>srv.load-notice.end</b><br/>How a load ended becomes the last-load notice"]
+    srv_load_notice_recover["<b>srv.load-notice.recover</b><br/>A load the last process never saw end is one that ended it"]
+    srv_runs_plan_kept["<b>srv.runs.plan-kept</b><br/>A run keeps the plan it opens on"]
+    srv_runs_measured_write["<b>srv.runs.measured-write</b><br/>What a run measured is written a few times a run, not a turn's"]
+    srv_runs_load_launch_model["<b>srv.runs.load-launch-model</b><br/>A run cannot replace the model the server was launched with"]
+    srv_runs_load_settable["<b>srv.runs.load-settable</b><br/>A run sets back only what a person may set"]
+    srv_runs_load_stopped["<b>srv.runs.load-stopped</b><br/>A run's load stopped meanwhile answers with its own code"]
     srv_cancel_job["<b>srv.cancel.job</b><br/>Cancellation reaches work that has no session yet"]
     srv_layers -->|"API requests"| srv_api_think
     srv_config_unmet --> srv_config_unmet_file
@@ -369,13 +378,16 @@ flowchart TD
     srv_load_admit --> srv_loader_open_current
     srv_loader_fallback --> srv_loader_accept_fallback
     srv_load_admit --> srv_loader_stopped
+    srv_plan_end_current --> srv_plan_end_watch
+    srv_runs_load_launch_model --> srv_runs_load_settable
     srv_start_waiting -.-> srv_defaults_overlap
     srv_defaults_overlap -.-> srv_layers
     srv_layers -.-> srv_config_unmet
     srv_config_unmet -.-> srv_forget_missing
     srv_forget_missing -.-> srv_autoload
     srv_autoload -.-> srv_config_paths
-    srv_config_paths -.-> srv_load_auto
+    srv_config_paths -.-> srv_load_given
+    srv_load_given -.-> srv_load_auto
     srv_load_auto -.-> srv_load_streamable
     srv_load_streamable -.-> srv_load_warm_lists
     srv_load_warm_lists -.-> srv_load_warm_unlisted
@@ -392,7 +404,13 @@ flowchart TD
     srv_watch_closed -.-> srv_plan_admit
     srv_plan_admit -.-> srv_load_stopped_code
     srv_load_stopped_code -.-> srv_load_admit
-    srv_load_admit -.-> srv_cancel_job
+    srv_load_admit -.-> srv_load_notice_end
+    srv_load_notice_end -.-> srv_load_notice_recover
+    srv_load_notice_recover -.-> srv_runs_plan_kept
+    srv_runs_plan_kept -.-> srv_runs_measured_write
+    srv_runs_measured_write -.-> srv_runs_load_launch_model
+    srv_runs_load_launch_model -.-> srv_runs_load_stopped
+    srv_runs_load_stopped -.-> srv_cancel_job
 ```
 <!-- /dt:graph -->
 
@@ -469,10 +487,21 @@ flowchart TD
   model roots unless the request comes from loopback.
 - Accepted values go to the person's layer. They neither load nor re-plan.
 
+#### `srv.load.given` — A run loaded again opens on its own plan
+- parent: —
+- code: `server/app_load.cpp` · `load_current_locked`
+- condition: `if (given) {`
+- yes (`POST /api/runs/load`, `App::load_run`) → nothing is measured, whatever `auto_plan()` says: the
+  run's plan becomes the plan layer in one step with the plan that made it, as an auto load's does
+  (`load_plan` and `last_plan` too in auto mode). A plan of this server's life is whole, so the side it
+  names gets its other side as a planned load's does; one read back from `runs.json` has no basis and
+  names none. A run with no plan clears the plan layer and opens on its settings alone.
+- no → `srv.load.auto`.
+
 #### `srv.load.auto` — Plan before loading
 - parent: —
 - code: `server/app_load.cpp` · `load_current_locked`
-- condition: `if (auto_plan()) {`
+- condition: `} else if (auto_plan()) {`
 - `auto_plan()` is on unless it was turned off, from the UI or with `--no-auto`.
 - yes → the current model is unloaded first, so the probes measure a quiet machine. Then
   `measure_plan` plans on `planning_config()`, with the operator's keys pinned and
@@ -839,9 +868,78 @@ flowchart TD
 #### `srv.loader.stopped` — A stopped load ends empty, not in error
 - parent: `srv.load.admit`
 - code: `server/engine_host.cpp` · `EngineHost::start_loader`
-- condition: `if (job->load()) {`
-- Discard even a successfully opened session; clear model/error state. An ordinary failed open
-  still ends in error, and an accepted successful one ends ready.
+- condition: `if (outcome == LoadEnd::Outcome::stopped) {`
+- The outcome is `job->load()` read under the job lock: discard even a successfully opened session;
+  clear model/error state. An ordinary failed open still ends in error, and an accepted successful one
+  ends ready. The load watch is told the outcome before the state is set.
+
+#### `srv.plan.end-watch` — A measurement no load took over ends its load as stopped
+- parent: `srv.plan.end-current`
+- code: `server/engine_host.cpp` · `EngineHost::end_planning`
+- condition: `if (state_ != State::Loading) tell = take_watch_locked(job, LoadEnd::Outcome::stopped, "", told);`
+- The load watch (`set_load_watch`) is told once per admitted load. A load's measurement whose load
+  started leaves the telling to the loader (`srv.loader.stopped`, a failure, or ready); one whose load
+  never started was stopped, or its load refused to start and told the watch why itself. A
+  measurement alone (`begin_planning` with no model) is never watched.
+
+#### `srv.load-notice.end` — How a load ended becomes the last-load notice
+- parent: —
+- code: `server/app.cpp` · `App::App`
+- condition: `if (e.outcome == EngineHost::LoadEnd::Outcome::failed)`
+- yes → `last_load` says the model and why (`GET /api/info`), kept in `last-load.json` until the next
+  load or `POST /api/last-load/dismiss`, which also takes the host out of `error`. Told before the
+  loader sets the state, so a client that reads the new state reads its notice with it.
+- no (opened, or stopped by a person) → the record the load's start wrote is taken away: nothing to say.
+
+#### `srv.load-notice.recover` — A load the last process never saw end is one that ended it
+- parent: —
+- code: `server/load_notice.cpp` · `LoadNotice::keep_in`
+- condition: `if (record_.is_object() && record_.value("outcome", "") == k_loading) {`
+- At start, before any load. yes → `last_load` says `ended_engine`: the engine stopped while the model
+  loaded (a crash, the system ending the process, the process killed outright). A stop the process is
+  asked for (SIGTERM, SIGINT: an app ending its engine, a service manager, Ctrl-C) takes the record away
+  first (`LoadNotice::forget_loading_on_stop`, in `server/main.cpp`), so it is not one. no → what the
+  record said (a failure not yet dismissed, or nothing). A record not of the kind this build writes is
+  dropped.
+
+#### `srv.runs.plan-kept` — A run keeps the plan it opens on
+- parent: —
+- code: `server/app.cpp` · `App::log_run_start`
+- condition: `const bool planned = applied_plan.ok && applied_plan.body.value("model", "") == requested.model_path &&`
+- The plan layer in force for the run's model (an auto load's, or one applied by hand): kept in
+  `runs.json` as values and decisions (`plan_record`) and, for the server's life, whole
+  (`App::run_plans`). Without it the run loads again on its settings alone (`srv.load.given`).
+
+#### `srv.runs.measured-write` — What a run measured is written a few times a run, not a turn's
+- parent: —
+- code: `server/run_log.cpp` · `RunLog::measured`
+- condition: `if (!dirty_ || (keep == Keep::when_read && !first_timed)) return;`
+- Called when the runs are read (`when_read`), and before a load replaces the model, at unload and at
+  shutdown (`at_end`). The list always reads the latest turn; the file (on flash) is written as the
+  list is read only for the run's first turn of `k_timed_tokens` or more, and as the run ends when
+  anything changed since: a few writes a run, never a turn's or a token's.
+
+#### `srv.runs.load-launch-model` — A run cannot replace the model the server was launched with
+- parent: —
+- code: `server/app.cpp` · `App::load_run`
+- condition: `if (launched(param_key::model) && store.config().model_path != path)`
+- yes → `400`, nothing changed. no → the run's settings are set back (what the launch named stays the
+  launch's) and it loads (`srv.load.given`).
+
+#### `srv.runs.load-settable` — A run sets back only what a person may set
+- parent: `srv.runs.load-launch-model`
+- code: `server/app.cpp` · `App::load_run`
+- condition: `if (!d || launched(k) || k == param_key::model) return false;`
+- A key the parameter table no longer has, one the server was launched with, and the model (set apart)
+  are not the run's to set or drop. Nor is a file the engine writes (`srv.config.paths`): a run launched
+  with a trace file does not make it the person's setting. Everything else the run had is set again, and
+  what the person set since is dropped.
+
+#### `srv.runs.load-stopped` — A run's load stopped meanwhile answers with its own code
+- parent: —
+- code: `server/plan_routes.cpp` · `register_plan_routes` (`POST /api/runs/load`)
+- condition: `if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);`
+- As `srv.load.stopped-code`: a UI says it was stopped, not that it failed.
 
 #### `srv.cancel.job` — Cancellation reaches work that has no session yet
 - parent: —

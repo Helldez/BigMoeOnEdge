@@ -121,6 +121,18 @@ export interface Info {
   load_elapsed_s?: number;
   /** The model a load would open now (the settings' model), "" for none. */
   load_model: string;
+  /** What came of the last load that did not open the model, until the next load or a dismissal
+   * (`POST /api/last-load/dismiss`); null for none, absent from an older server. */
+  last_load?: LastLoad | null;
+}
+
+/** A load that did not open the model: it failed (`failed`, `message` says why), or the engine itself
+ * stopped while it ran (`ended_engine`, said by the next start). `model` is the file name, `at` unix seconds. */
+export interface LastLoad {
+  model: string;
+  outcome: 'failed' | 'ended_engine' | (string & {});
+  message: string;
+  at: number;
 }
 
 export type PlanSource = 'measured' | 'derived' | 'policy' | 'operator' | 'unprobed';
@@ -241,6 +253,8 @@ export interface ModelFacts {
 
 /** One run this server made (`GET /api/runs`). */
 export interface RunEntry {
+  /** What `POST /api/runs/load` takes (absent from an older server). */
+  id?: string;
   model: string;
   started: number;
   auto: boolean;
@@ -249,6 +263,10 @@ export interface RunEntry {
   measured_tok_s: number;
   tokens: number;
   changed: { key: string; label: string; value_text: string }[];
+  /** The run the loaded model is. */
+  current?: boolean;
+  /** Its model's file is still there, so it can be loaded again. */
+  loadable?: boolean;
 }
 
 /** One per-token metrics record the server keeps (`GET /api/metrics/records`). */

@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+- **The last runs are on Models, each with Load again** (#939). The runs the server made are kept in its
+  data folder now, so the list outlives a restart of the engine (an app that ends its engine, or one the
+  system ends, used to show an empty list). Load again opens a run with the settings and the plan it ran
+  with, without measuring the machine again (`POST /api/runs/load`); the Wizard's Last runs has the same
+  button. On every UI. The file is written a few times a run (as it begins, at its first answer long
+  enough to time, as it ends), never an answer's, and keeps neither the plan's long explanation nor what
+  the server was launched with. A run asked for while a load or a measurement is under way is refused
+  before any setting changes.
+- **Unload is on the model bar** (#939): the engine card at the foot of the sidebar on the web and desktop UI,
+  with Stop there while a model is measured for or loads, and the status line on Android and iOS, which now
+  names the model loaded. No more looking for the loaded model's row on Models.
+
+### Fixed
+- **A load that did not open the model is said wherever the person is** (#939), with why, and also when
+  the engine itself stopped while the model loaded: the server keeps a small record while a load runs, so
+  the next start knows the last load ended the process. The notice (`last_load` in `GET /api/info`) stays
+  across restarts until the next load or a dismissal (`POST /api/last-load/dismiss`), which also takes the
+  host out of `error`, so the notice does not come back as the old error banner. A stop the process is asked
+  for (SIGTERM or SIGINT: an app stopping its engine, a service manager, Ctrl-C) is a load stopped, never
+  told as one that ended the engine; a damaged record is dropped, never a reason not to start. The notice
+  names the file, never its path. Before, a
+  failed load was said only on Models, and a load that crashed the engine left nothing but an empty model
+  bar.
+
 ## [0.58.0] - 2026-12-19
 
 ### Added

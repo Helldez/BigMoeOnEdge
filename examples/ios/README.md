@@ -165,8 +165,11 @@ them, is filled in ink.
 
 The status line over every screen shows only while there is something to know or act on (the
 engine unreachable, measuring or loading (with Stop, and once stopped what was stopped, not as an
-error), failed or without a model, a download, an answer the screen does not show, with Stop), in a
-few plain words, never a figure. An empty chat is the welcome: Moe, in the
+error), without a model, a model ready (named, with Unload), a download, an answer the screen does not
+show, with Stop), in a few plain words, never a figure. A load that did not open the model (its error,
+or that the engine stopped while it loaded, `last_load` from the server) is said there with Dismiss,
+across restarts, until the next load. Models lists the last runs after your models, each with Load
+again, which opens the run with the settings and the plan it ran with, measuring nothing. An empty chat is the welcome: Moe, in the
 engine's mood, over the name, the engine's state ("Private: everything stays on this
 phone." with a model ready), "What shall we do?"; Moe breathes while the engine works,
 unless the system asks for less motion. While an answer is on its way Moe stands at the end of the
