@@ -224,7 +224,10 @@ when an answer ends, whichever screen is open, so the figures are there when you
 (where it runs, memory, prefill, the cache, streaming, prefetch, speculative decoding), each with its
 part's picture, Back and Next. A step lists its settings as the Settings screen draws them, the
 plan's reason for a value behind its "?", and the deeper ones folded at its foot. **Last runs** (`GET /api/runs`) lists the runs this server made,
-the speed each was expected at against the one it wrote at. Settings keeps what the answer is
+the speed each was expected at against the one it wrote at, with Load again; the same list is on
+Models, after your models. Load again opens a run with the settings and the plan it ran with, measuring
+nothing. The status line at the bottom names the model loaded, with Unload, and says a load that did
+not open the model (its error, or that the engine stopped while it loaded) until it is dismissed. Settings keeps what the answer is
 (length, thinking, context, sampling) and a card that opens the Wizard. At the foot, for developers,
 the folded **Command** with Copy, and Copy diagnostic, which puts the command and the planner's
 whole account on the clipboard for a bug report: the one place a run is copied as a command, on

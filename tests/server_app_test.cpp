@@ -672,6 +672,20 @@ int main() {
               "side's");
     }
 
+    // ── a load that failed is said until a person dismisses it, and kept for a restart ──
+    {
+        const json ll = get_json(cli, "/api/info").value("last_load", json());
+        check(ll.value("outcome", "") == "failed" && ll.value("model", "") == "fake.gguf" &&
+                  !ll.value("message", "").empty() && !ll.contains("path"),
+              "the failed load is in /api/info, by file name, with why");
+        check(fs::exists(dir / "last-load.json"), "and kept in the data folder for the next start");
+        check(post(cli, "/api/last-load/dismiss", json::object()) == 200 &&
+                  get_json(cli, "/api/info")["last_load"].is_null() && !fs::exists(dir / "last-load.json"),
+              "dismissed, it is said no more");
+        check(get_json(cli, "/api/info").value("state", "") == "empty",
+              "and the host is no longer in error: no client says the same failure again in other words");
+    }
+
     // ── a second failure reaches the count a plan drops the side at ──
     {
         load_failing(1);
@@ -681,6 +695,29 @@ int main() {
               "the other side is loaded again");
         check(knobs().find("unviable=device_cache:" + std::to_string(MeasuredKnobs::unviable_max)) != std::string::npos,
               "the second failure is counted on the first: the side has reached the limit");
+    }
+
+    // ── a run loaded again opens as it was, measuring nothing ──
+    {
+        check(get_json(cli, "/api/info")["last_load"].is_null() && !fs::exists(dir / "last-load.json"),
+              "a load that opened leaves no notice");
+        const json runs = get_json(cli, "/api/runs").value("runs", json::array());
+        check(runs.size() >= 2 && runs[0].value("current", false) && runs[0].value("loadable", false) &&
+                  !runs[1].value("current", true) && !runs[0].contains("path") && !runs[0].contains("plan"),
+              "the runs say which is loaded and which can load again, by name only");
+        check(fs::exists(dir / "runs.json"), "the runs are kept in the data folder");
+        // A setting changed since that run: loading the run again sets its own back.
+        check(post(cli, "/api/config", {{"values", {{"ctx-size", 4096}}}}, "PUT") == 200 &&
+                  config_value(cli, "ctx-size") == "4096",
+              "a setting is changed after the run");
+        const int planned = plans(), before = opened();
+        check(post(cli, "/api/runs/load", {{"id", runs[1].value("id", "")}}) == 202, "an earlier run is loaded again");
+        check(sc.wait([&] { return sc.opened > before; }) && wait_info(cli, ready) && plans() == planned,
+              "it opens on the plan it ran with: nothing is measured");
+        const json user = get_json(cli, "/api/config").value("user_keys", json::array());
+        check(std::find(user.begin(), user.end(), json("ctx-size")) == user.end(),
+              "with the settings it ran with: the one changed since is dropped");
+        check(post(cli, "/api/runs/load", {{"id", "no-such-run"}}) == 404, "a run the server never made is refused");
     }
 
     // ── a streaming client that leaves stops its own turn, in the prefill, on every streaming endpoint ──

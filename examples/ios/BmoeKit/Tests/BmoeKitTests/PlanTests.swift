@@ -135,7 +135,9 @@ final class PlanTests: XCTestCase {
 
     func testTheMachinesPartsCarryTheirPicturesTheStorageRateAndTheModelsSize() throws {
         let p = PlanResult(try JSON(parsing: #"""
-            {"available": true, "model_facts": {"file_bytes": 9234567890},
+            {"available": true, "model_facts": {"file_bytes": 9234567890, "arch": "qwen3moe", "is_moe": true,
+             "n_expert": 128, "n_expert_used": 8, "n_layer": 48, "n_moe_layer": 48, "dense_bytes": 900, "resident_bytes": 700,
+             "expert_bytes": 8000, "token_cycle_bytes": 500},
              "host": {"memory_total": 12000000000, "storage_mibs": 3719.0,
                       "memory_picture": {"src": "devices/memory.svg", "alt": "A memory module"},
                       "storage_picture": {"src": "devices/storage.svg", "alt": "An M.2 drive"}},
@@ -144,6 +146,8 @@ final class PlanTests: XCTestCase {
                          {"name": "CPU", "kind": "cpu", "status": "unused"}]}
             """#))
         XCTAssertEqual(p.modelFileBytes, 9_234_567_890)
+        XCTAssertEqual(p.modelFacts?.rows { "\($0)" }.map(\.value),
+                       ["qwen3moe", "128, 8 per token", "48 (48 with experts)", "700", "8000, 500 a token", "9234567890"])
         XCTAssertEqual(p.host?.memoryPicture?.name, "memory")
         XCTAssertEqual(p.host?.storagePicture?.name, "storage")
         XCTAssertEqual(p.figures.storageGbs ?? 0, 3.9, accuracy: 0.05)
@@ -156,6 +160,7 @@ final class PlanTests: XCTestCase {
         XCTAssertNil(bare.figures.storageGbs)
         XCTAssertNil(bare.host?.storagePicture)
         XCTAssertEqual(bare.modelFileBytes, 0)
+        XCTAssertNil(bare.modelFacts)
         XCTAssertNil(PlanResult(try JSON(parsing: #"{"available": true}"#)).host)
     }
 }

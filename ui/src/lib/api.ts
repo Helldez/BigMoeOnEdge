@@ -217,6 +217,11 @@ export const api = {
   runs: () =>
     request<{ runs: RunEntry[] }>('GET', 'api/runs', undefined, (v): v is { runs: RunEntry[] } =>
       typeof v === 'object' && v !== null && Array.isArray((v as { runs?: unknown }).runs)),
+  /** Load a run again as it was: its settings and the plan it opened on, measuring nothing. A load
+   *  stopped meanwhile answers 400 `stopped`, as `load` does. */
+  loadRun: (id: string) => request<unknown>('POST', 'api/runs/load', { id }),
+  /** The person read what came of the last load (`Info.last_load`): it is not said again. */
+  dismissLastLoad: () => request<unknown>('POST', 'api/last-load/dismiss'),
   /** The per-token metrics records the server keeps, and whether it writes one for each load. */
   metricsRecords: () => request<MetricsRecords>('GET', 'api/metrics/records', undefined, isMetricsRecords),
   /** Record (or stop recording) from the next load on; the server keeps the choice. */

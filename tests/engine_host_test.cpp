@@ -420,6 +420,83 @@ static void loading_tests() {
     }
 }
 
+// The load watch (set_load_watch): told once at an admitted load's start and once at its end, a measurement
+// and its load being one, and never of a measurement alone.
+static void load_watch_tests() {
+    // The end is told on the loader's thread, just before the state that follows is published: a test
+    // waits for what it was told, not for the state.
+    struct Told {
+        std::mutex m;
+        std::condition_variable cv;
+        std::vector<std::string> said;
+        void add(const std::string & s) {
+            std::lock_guard<std::mutex> lk(m);
+            said.push_back(s);
+            cv.notify_all();
+        }
+        std::vector<std::string> get(size_t n = 0) {
+            std::unique_lock<std::mutex> lk(m);
+            cv.wait_for(lk, 5s, [&] { return said.size() >= n; });
+            return said;
+        }
+    };
+    const auto watch = [](EngineHost & host, Told & told) {
+        host.set_load_watch([&told](const std::string & model) { told.add("began " + model); },
+                            [&told](const EngineHost::LoadEnd & e) {
+                                const char * o = e.outcome == EngineHost::LoadEnd::Outcome::ready    ? "ready"
+                                                 : e.outcome == EngineHost::LoadEnd::Outcome::failed ? "failed"
+                                                                                                     : "stopped";
+                                told.add(std::string(o) + " " + e.model_path + (e.error.empty() ? "" : " !"));
+                            });
+    };
+    const std::string m = config().model_path;
+    {
+        auto bus_owner = std::make_unique<EventBus>();
+        Script script;
+        auto host_owner = std::make_unique<EngineHost>(*bus_owner, opener(script));
+        EngineHost & host = *host_owner;
+        auto told_owner = std::make_unique<Told>();
+        Told & told = *told_owner;
+        watch(host, told);
+        check(host.load(config(), config()).empty() && wait_state(host, "ready"), "load watch: a load opens");
+        check(told.get(2) == std::vector<std::string>{"began " + m, "ready " + m}, "load watch: its start and its end");
+        const EngineHost::LoadJob alone = host.begin_planning();
+        host.end_planning(alone);
+        check(told.get().size() == 2, "load watch: a measurement alone is no load");
+        host.set_last_load(json{{"outcome", "failed"}});
+        check(host.info()["last_load"].value("outcome", "") == "failed", "load watch: the notice is in the info");
+    }
+    {
+        auto bus_owner = std::make_unique<EventBus>();
+        Script script;
+        auto host_owner = std::make_unique<EngineHost>(*bus_owner, opener(script, nullptr, "no such tensor"));
+        EngineHost & host = *host_owner;
+        auto told_owner = std::make_unique<Told>();
+        Told & told = *told_owner;
+        watch(host, told);
+        const EngineHost::LoadJob job = host.begin_planning(m);
+        check(host.load(config(), config(), std::nullopt, job).empty(), "load watch: a planned load starts");
+        host.end_planning(job);
+        check(wait_state(host, "error"), "load watch: and fails");
+        check(told.get(2) == std::vector<std::string>{"began " + m, "failed " + m + " !"},
+              "load watch: a measurement and its load are told once, with why it failed");
+    }
+    {
+        auto bus_owner = std::make_unique<EventBus>();
+        Script script;
+        auto host_owner = std::make_unique<EngineHost>(*bus_owner, opener(script));
+        EngineHost & host = *host_owner;
+        auto told_owner = std::make_unique<Told>();
+        Told & told = *told_owner;
+        watch(host, told);
+        const EngineHost::LoadJob job = host.begin_planning(m);
+        host.unload();
+        host.end_planning(job);
+        check(told.get(2) == std::vector<std::string>{"began " + m, "stopped " + m},
+              "load watch: a load unloaded while it measures is told as stopped");
+    }
+}
+
 // #746: cancellation belongs to one admitted load, including the gap before its loader starts.
 static void load_cancel_tests() {
     {
@@ -1467,6 +1544,7 @@ int main() {
     fallback_cancel_tests();
     load_tests();
     loading_tests();
+    load_watch_tests();
     load_cancel_tests();
     planning_job_tests();
     request_tests();

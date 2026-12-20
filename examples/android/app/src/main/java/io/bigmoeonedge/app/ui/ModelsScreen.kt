@@ -189,10 +189,8 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // A load that did not open the model is said by the status line, on every screen.
             EngineDown(engine)
-            if (engine.info?.state == "error") {
-                Text("Last load failed: ${engine.info?.error.orEmpty()}", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            }
             if (engine.loading) {
                 // Seconds since the load began, so a long load reads as progress rather than as a hang.
                 // Counted from the engine's own start time, not this screen's: leaving and coming back
@@ -288,6 +286,10 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                                 ?.let { { askDelete(m.name, m, serverDeleteName(m, models.modelsDir)) } })
                         }
                     }
+                    // The runs made here, each loadable again as it ran: one tap, nothing measured again.
+                    HorizontalDivider()
+                    Section(Words.t("models.runs"))
+                    RecentRuns(onFailure = { say(it) })
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Any other model", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))

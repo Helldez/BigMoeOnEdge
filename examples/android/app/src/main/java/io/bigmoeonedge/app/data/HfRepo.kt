@@ -84,6 +84,10 @@ data class HfFacts(
     /** The server's line for it, shown as the verdict's headline. */
     val headline: String = "",
 ) {
+    /** The characteristics, as the Wizard shows them once the model is here. */
+    val facts: ModelFacts
+        get() = ModelFacts(arch, isMoe, nExpert, nExpertUsed, nLayer, nMoeLayer, denseBytes, expertBytes, tokenCycleBytes, bytes, files, streamable)
+
     companion object {
         fun of(o: JSONObject): HfFacts {
             val m = o.optJSONObject("model") ?: JSONObject()
