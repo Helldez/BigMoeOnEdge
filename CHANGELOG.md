@@ -35,10 +35,6 @@ Semantic Versioning.
   failed load was said only on Models, and a load that crashed the engine left nothing but an empty model
   bar.
 
-### Documentation
-- **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
-  Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
-
 ## [0.58.0] - 2026-12-19
 
 ### Added
