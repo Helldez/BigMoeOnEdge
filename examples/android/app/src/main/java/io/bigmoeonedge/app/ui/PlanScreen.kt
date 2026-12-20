@@ -321,6 +321,14 @@ private fun PlanBody(
         }
     }
 
+    p.modelFacts?.let { m ->
+        // What the model's check showed before its download, kept in view beside what runs.
+        Tile {
+            GroupTitle(Words.t("machine.story.model"), null)
+            if (p.modelSizeText.isNotEmpty()) Text(p.modelSizeText, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ModelFactRows(m)
+        }
+    }
     // The machine as the model moves through it, top to bottom, on the mat: storage, memory, the
     // devices that compute, the speed. The devices the run leaves out fold below it.
     MachineMat(p, f)

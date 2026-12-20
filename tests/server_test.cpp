@@ -1927,6 +1927,27 @@ static void model_files_tests() {
     check(g.size() == 3 && g[2].first == "c-00001-of-00002.gguf" && g[2].files.size() == 1 && !g[2].complete(),
           "a set missing its first shard is still listed under the first shard's name, incomplete");
 
+    {
+        // The model beside its plan: the facts its check gave before the download, and what stays in
+        // memory without the table the graph reads a row at a time.
+        ModelProfile m;
+        m.arch = "qwen3moe";
+        m.file_bytes = 1000;
+        m.dense_bytes = 300;
+        m.expert_bytes = 700;
+        m.is_moe = true;
+        m.n_layer = 48;
+        m.n_moe_layer = 47;
+        GroupDemand & emb = m.group(WeightGroup::Embedding);
+        emb.bytes = 100;
+        emb.row_gatherable = true;
+        const json v = model_view(m);
+        check(v["arch"] == "qwen3moe" && v["n_layer"] == 48 && v["n_moe_layer"] == 47 && v["resident_bytes"] == 200,
+              "model view: its architecture, its layers and what stays in memory");
+        emb.row_gatherable = false;
+        check(resident_bytes(m) == 300, "model view: a table the graph reads whole stays in memory");
+    }
+
     // What a file is for, from its header. The facts mirror three companion files of one released
     // repository and a model that carries its own prediction head.
     GgufHeaderFacts h;

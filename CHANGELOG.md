@@ -18,6 +18,10 @@ Semantic Versioning.
 - **Unload is on the model bar** (#939): the engine card at the foot of the sidebar on the web and desktop UI,
   with Stop there while a model is measured for or loads, and the status line on Android and iOS, which now
   names the model loaded. No more looking for the loaded model's row on Models.
+- **The Wizard shows the model's characteristics**, the ones its check shows before the download:
+  architecture, experts and how many a token uses, layers, what stays in memory, what streams from
+  flash and how much of it a token reads, size on disk. On the web, desktop, Android and iOS, from one
+  list; `GET /api/plan`'s `model_facts` carries `arch`, `n_layer`, `n_moe_layer` and `resident_bytes`.
 
 ### Fixed
 - **A load that did not open the model is said wherever the person is** (#939), with why, and also when
