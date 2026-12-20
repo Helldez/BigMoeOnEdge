@@ -682,8 +682,11 @@ jobs:
   # top, so extracted where the program is they land beside it, with a README. The app installs a
   # pack into <data>/backends/<id> where its driver library loads (packaging/packs.json); bmoe-cli
   # loads it from its own folder.
+  # Each pack from its own module: one vendor's module that did not build fails its own pack, never
+  # the other vendor's (v0.58.0 went out with no CUDA pack because the HIP module did not link).
   packs:
     needs: gpu
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
