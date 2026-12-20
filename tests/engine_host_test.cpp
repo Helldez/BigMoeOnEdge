@@ -743,6 +743,13 @@ static void request_tests() {
               script.last_request.tools.empty() && script.last_request.tool_choice == ToolChoice::Auto &&
               !script.last_request.parallel_tool_calls.has_value(),
           "schema, tools and tool choice do not leak into the next ordinary request");
+    ChatRequest completion;
+    completion.raw = true;
+    completion.prompt = "Once upon a time";
+    check(host.chat(completion, nullptr).status == 200 && script.last_request.raw &&
+              script.last_request.prompt == "Once upon a time" && script.last_request.messages.empty() &&
+              !script.last_request.clear_kv,
+          "a text completion reaches the session raw, reusing the context like a chat turn (#853)");
 }
 
 // /slots reads where the running turn stands, chunk by chunk, and keeps how the last one ended.

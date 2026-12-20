@@ -825,8 +825,13 @@ The prompt continued as written, with no chat template: llama-server's `/complet
 - **`/v1/completions` answers** a `text_completion` object (`choices[0].text`, `finish_reason`,
   `usage`, and llama-server's `timings`). Streamed, `text_completion` chunks, the last with the
   `finish_reason` (and `usage` with `stream_options.include_usage`), then `data: [DONE]`.
-- **The context.** A completion starts from an empty context (`GenerateRequest::raw`): it neither
-  reads nor keeps the conversation, so the chat turn after it prefills its conversation again.
+- **The context.** A completion neither reads nor keeps the conversation (`GenerateRequest::raw`),
+  but its tokens are diffed against what the context holds, as llama-server's `cache_prompt` does: a
+  prompt sent again (a regenerate) or extended prefills only what changed, and `tokens_cached` /
+  `timings.cache_n` say how much was reused. A chat turn after it keeps whatever prefix still
+  matches. Decoded greedily on the cores the answer is the one a fresh context gives; on a GPU the
+  reused part can round differently, as with llama-server's `cache_prompt`. The session's random
+  stream runs on across completions as across chat turns: for the same draw twice, send a `seed`.
 
 ### Sizing the context for a client
 
