@@ -36,7 +36,8 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 file is for by its header: model, projector, LoRA adapter, draft; and which go together), hf_cache (the Hugging Face
                 cache's layout: where its models are and where its links may lead), plan_view (the plan as the Wizard draws it, every word included, and a tried change's effects in words),
                 device_pictures (which picture shows a device: rules read from catalog/devices.json),
-                run_log (the last runs, expected against measured), download_policy (which download failures
+                run_log (the last runs, expected against measured, kept in the data folder), load_notice (the last load
+                that did not open the model, a failure or one that ended the process), download_policy (which download failures
                 are retried and when, what a resume needs on disk, where a .part may be deleted,
                 what a catalog file's name, URL and digest may be, the protocols curl may use),
                 sha256 (the digest a finished download is checked against),

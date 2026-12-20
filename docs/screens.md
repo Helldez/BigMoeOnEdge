@@ -57,11 +57,20 @@ written from it by `scripts/words.py`; a key any UI names that the dictionary la
 
 Present on every screen: what the engine is doing, from `GET /api/info` and the `state` events. On
 the desktop it is the engine card at the foot of the sidebar (Moe in the engine's mood and the state in words, the
-model's name, a running download; ready, "private, on this computer"; no figure), with a banner over the screen for what asks for attention: an unreachable server,
-a load under way (with its seconds, the only place a load is announced) or failed, the context
-warning below. On a phone app it is one line over the screen only while there is something to
-know or act on (the rows below); a model ready shows nothing there, and no line at the top of a
-conversation says what the engine does. An answer being written that the screen shows has its Stop
+model's name, a running download; ready, "private, on this computer"; no figure), with Unload on its corner
+while a model is loaded and Stop while one is measured for or loads, and a banner over the screen for what asks
+for attention: an unreachable server, a load under way (with its seconds, the only place a load is announced),
+a load that did not open the model (below), the context warning below. On a phone app it is one line over
+the screen while there is something to know or act on (the rows below); a model ready and quiet is named
+there with Unload, so the model in use is one tap from unloading on every screen, and no line at the top
+of a conversation says what the engine does.
+
+A load that did not open the model is said wherever the person is, in the server's words
+(`last_load` in `GET /api/info`): "Qwen3 30B A3B did not load: out of memory", or, when the engine itself
+stopped while the model loaded and was started again, "The engine stopped while Qwen3 30B A3B was
+loading, so it is not loaded". The server keeps it across restarts until the next load or a dismissal,
+so a phone that restarted its engine after a crash still says why nothing is loaded; ✕ (Dismiss on a
+phone) sends `POST /api/last-load/dismiss`. An answer being written that the screen shows has its Stop
 in the composer and nothing over the screen; one the screen does not show (a network client's, or
 the open conversation's while another screen is up) is said, with Stop, on every UI: the banner on
 the desktop, the line on a phone.
@@ -88,10 +97,11 @@ says the same and offers Load it again instead of starting by itself.
 | any, a download running | "Downloading 42%" (or "2 downloads 42%"), beside the state | the way to Models |
 | `planning`, `loading`, or a measurement asked for in the Wizard | "Loading model…" (with auto-plan: "Measuring, then loading…"; a measurement alone: "Measuring this computer for the plan") | Stop |
 | `empty` after a Stop | "The load was stopped" / "The measurement was stopped" | dismiss; the way to Models |
-| `ready` | desktop: the model's name, "ready"; phone: nothing | everything |
+| `ready` | desktop: the model's name, "ready"; phone: "Qwen3-30B-A3B-Q4_K_M is loaded" | Unload |
 | `ready`, `generating`, an answer the screen shows | desktop: the model's name, "generating"; phone: nothing | Stop, in the composer |
 | `ready`, `generating`, an answer the screen does not show | "Writing an answer" | Stop |
-| `error` | "Engine error", the message | the way to Models, to load again |
+| `last_load` set (a failed load, or one the engine ended) | "… did not load: why" / "The engine stopped while … was loading" | dismiss; the way to Models (desktop) |
+| `error` from a server that keeps no `last_load` | "Engine error", the message | the way to Models, to load again |
 
 A model that loaded with streaming off (a dense model, or a plan that declined) is marked as such
 wherever the model's name is shown: the live metrics then have no flash column, and the UI says why.
@@ -290,8 +300,15 @@ and processor threads in one line over them and no graphics step: they carry the
 
 What it is: which model to run on this machine, what is on the device, and how to get another.
 Under the title, one button, Add a folder of models, and one line on what the screen holds. Then,
-top to bottom: your models, the search of any model on Hugging Face (so the list after it never
-reads as all there is), the models for this computer, and where models live.
+top to bottom: your models, the last runs, the search of any model on Hugging Face (so the list after it
+never reads as all there is), the models for this computer, and where models live.
+
+- **Last runs**, after your models (on the phones, after your models and their companion files): the runs
+  this server made (`GET /api/runs`, kept in the data folder so the list outlives a restart), newest first,
+  each with the speed expected and the speed measured and one action: Load again, which opens the run as
+  it was, with its settings and the plan it ran with, without measuring the machine again
+  (`POST /api/runs/load`); "Loaded" on the run the model in use is; "File gone" when its model was deleted.
+  The same list, with the same action, stays on the Wizard's Last runs.
 
 - **Add a folder of models** opens a dialog in place: what a folder does (its models are listed and
   loaded where they are; nothing is copied or written there), the folder (the system's picker in
@@ -461,6 +478,10 @@ server beside a code a UI colours by.
   are never changed), then loads the plan's model on them: with nothing open or another model open
   it loads, and the same model reloads only when a value it takes at load moved. Apply then lists
   what it changed, each row linked to its setting, from and to.
+- **The model.** Under the head, a card with the model's characteristics: its parameters in words
+  (`model_facts.size_text`), then the list its Hugging Face check showed before the download, one
+  component for both: architecture, experts and how many a token uses, layers, what stays in memory,
+  what streams and how much of it a token reads, the size on disk.
 - **Under the head**: the Auto switch ("Plan before every load", on a quiet machine: the previous
   model is unloaded first; off, a load uses the settings as they are); one banner for what went
   wrong (a failed read, a failed Apply, a plan the server could not make), with Measure again beside
@@ -507,7 +528,7 @@ server beside a code a UI colours by.
     found: the notes that are no setting, each with its value and brief.
   - **Last runs.** The runs this server made (`GET /api/runs`), newest first, as a table: the model
     and when, Automatic or By hand with the settings the person changed, the speed expected and the
-    speed measured, with the difference as a share.
+    speed measured, with the difference as a share, and Load again (as on Models).
 - **Why this plan**, what it holds: the memory this machine has free, of
   its total, in the server's sentence (`host.text`); the model (`model_facts`: its file size and
   what its parameters are); what follows from the two (`summary.sentence`, with the regime's

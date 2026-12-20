@@ -6,7 +6,51 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **The last runs are on Models, each with Load again** (#939). The runs the server made are kept in its
+  data folder now, so the list outlives a restart of the engine (an app that ends its engine, or one the
+  system ends, used to show an empty list). Load again opens a run with the settings and the plan it ran
+  with, without measuring the machine again (`POST /api/runs/load`); the Wizard's Last runs has the same
+  button. On every UI. The file is written a few times a run (as it begins, at its first answer long
+  enough to time, as it ends), never an answer's, and keeps neither the plan's long explanation nor what
+  the server was launched with. A run asked for while a load or a measurement is under way is refused
+  before any setting changes.
+- **Unload is on the model bar** (#939): the engine card at the foot of the sidebar on the web and desktop UI,
+  with Stop there while a model is measured for or loads, and the status line on Android and iOS, which now
+  names the model loaded. No more looking for the loaded model's row on Models.
+- **The Wizard shows the model's characteristics**, the ones its check shows before the download:
+  architecture, experts and how many a token uses, layers, what stays in memory, what streams from
+  flash and how much of it a token reads, size on disk. On the web, desktop, Android and iOS, from one
+  list; `GET /api/plan`'s `model_facts` carries `arch`, `n_layer`, `n_moe_layer` and `resident_bytes`.
+
 ### Fixed
+- **A load that did not open the model is said wherever the person is** (#939), with why, and also when
+  the engine itself stopped while the model loaded: the server keeps a small record while a load runs, so
+  the next start knows the last load ended the process. The notice (`last_load` in `GET /api/info`) stays
+  across restarts until the next load or a dismissal (`POST /api/last-load/dismiss`), which also takes the
+  host out of `error`, so the notice does not come back as the old error banner. A stop the process is asked
+  for (SIGTERM or SIGINT: an app stopping its engine, a service manager, Ctrl-C) is a load stopped, never
+  told as one that ended the engine; a damaged record is dropped, never a reason not to start. The notice
+  names the file, never its path. Before, a
+  failed load was said only on Models, and a load that crashed the engine left nothing but an empty model
+  bar.
+- **`GET /slots` says where a long prompt stands** (#858). The slot carried only `id`, `n_ctx` and
+  `is_processing`, so a client written for llama-server had nothing to draw a progress bar from while a
+  prompt went in. It now has llama-server's counters, kept live chunk by chunk and left as the turn ended
+  once it has: `id_task`, `n_prompt_tokens`, `n_prompt_tokens_processed`, `n_prompt_tokens_cache`,
+  `n_past`, and `next_token` with `n_decoded` and `n_remain`. Every chat turn and text completion fills
+  them, whether or not its own client streams `prompt_progress`. The `/metrics` counters still move once
+  per turn, as before.
+- **A text completion reuses what the context already holds** (#853). `/completion` and
+  `/v1/completions` started every request from an empty context, so regenerating a 9666-token prompt
+  prefilled all of it again, about 12 s each time. A raw prompt is now diffed against the context's
+  tokens like a chat turn: sent again it prefills one token, extended it prefills the new part, and a
+  chat turn after it keeps whatever prefix still matches. Decoded greedily on the cores, the answer is
+  the one a fresh context gives (a session test checks it); on a GPU the reused part can round
+  differently, as llama-server's `cache_prompt` documents. The engine keeps one record of what its
+  context holds on any chat session, whether or not a turn speaks through the template. A completion
+  now continues the session's random stream like a chat turn: with a fixed session seed and no sampling
+  in the request, the same prompt sent twice no longer draws the same text (a request's own `seed` does).
 - **A model that does not load says why** (#857). The failure read only "could not load the model:
   <path>", on every UI, and the cause was in llama.cpp's log, which a person in the app never sees.
   The first error line llama.cpp logs while it loads is now kept and handed on with the failure:

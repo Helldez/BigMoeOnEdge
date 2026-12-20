@@ -447,7 +447,7 @@ void Session::Impl::Turn::emit(const Step & s,
                 shown -= detail::stop_prefix_tail(gen, req.stop_text, floor);
             }
         }
-        if (chat_on) im.kv.push_token(out); // this token is now in the KV
+        if (keeps_kv) im.kv.push_token(out); // this token is now in the KV
         if (spec_on) mtp_ctx.push_back(out);
         ++n_gen;
 
@@ -588,9 +588,9 @@ void Session::Impl::Turn::trim_speculative_kv() {
     const llama_pos emitted_end = (llama_pos) n_prompt + n_gen;
     // A memory that refuses the cut keeps what a checkpoint still describes, at worst nothing,
     // rather than leave kv_tokens asserting a prefix the context no longer holds. The
-    // bookkeeping is kept in chat mode only: outside it the cut goes to the memory directly,
+    // bookkeeping is kept on a chat session only: outside it the cut goes to the memory directly,
     // or the prefix clamp would read an empty record as "keep nothing".
-    if (chat_on)
+    if (keeps_kv)
         im.keep_kv_prefix((size_t) emitted_end);
     else if (!llama_memory_seq_rm(llama_get_memory(ctx), 0, emitted_end, -1))
         im.clear_memory(ctx);

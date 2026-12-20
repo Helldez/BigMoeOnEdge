@@ -397,6 +397,19 @@ final class Engine: ObservableObject {
     func unload() async throws { try await api.unload() }
     func cancel() async { try? await api.cancel() }
 
+    /// A run loaded again as it was (`POST /api/runs/load`): its settings and its plan, measuring
+    /// nothing. A load the person stopped is no failure, as with `load`.
+    func loadRun(_ id: String) async throws {
+        do {
+            try await api.loadRun(id: id)
+        } catch let e as APIError where e.code == APIError.stopped {
+            return
+        }
+    }
+
+    /// The person read what came of the last load: the server's next state has it gone.
+    func dismissLastLoad() async { try? await api.dismissLastLoad() }
+
     @discardableResult
     func setConfig(_ values: [String: JSON] = [:], reset: [String] = []) async throws -> ConfigState {
         let c = try await api.updateConfig(values: values, reset: reset)

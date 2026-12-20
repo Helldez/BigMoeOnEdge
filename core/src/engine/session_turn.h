@@ -126,7 +126,12 @@ struct Session::Impl::Turn {
 
     // ── the prompt ──
     std::string prompt;
+    // The turn speaks through the chat template (parsing, the conversation, delimiters).
     bool chat_on;
+    // The session keeps its record of the tokens the context holds (Impl::kv): what a turn reuses,
+    // cuts back to and checkpoints. A raw prompt on a chat session keeps it too, though it uses no
+    // template, so a text completion that repeats a prompt prefills only what changed.
+    const bool keeps_kv;
     bool history_pushed = false;                 // did we append this turn's user message to chat_history?
     bool history_replaced = false;               // did we swap chat_history for the request's messages?
     std::vector<common_chat_msg> history_before; // what a replaced conversation goes back to
@@ -220,7 +225,7 @@ struct Session::Impl::Turn {
 
     Turn(Impl & im_, const GenerateRequest & req_, RunResult & res_)
         : im(im_), req(req_), res(res_), moe(im_.cfg.moe), ctx(im_.ctx.get()), prompt(req_.prompt),
-          chat_on(im_.chat_on && !req_.raw) {}
+          chat_on(im_.chat_on && !req_.raw), keeps_kv(im_.chat_on) {}
 
     bool fail(RunError kind, std::string msg) {
         res.ok = false;

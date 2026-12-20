@@ -341,9 +341,18 @@ json host_json(const HardwareProfile & hw) {
 
 } // namespace
 
+uint64_t resident_bytes(const ModelProfile & m) {
+    const GroupDemand & emb = m.group(WeightGroup::Embedding);
+    return m.dense_bytes - std::min(emb.row_gatherable ? emb.bytes : 0, m.dense_bytes);
+}
+
 json model_view(const ModelProfile & m) {
     json o = {{"file_bytes", m.file_bytes},
+              {"arch", m.arch},
+              {"n_layer", m.n_layer},
+              {"n_moe_layer", m.n_moe_layer},
               {"dense_bytes", m.dense_bytes},
+              {"resident_bytes", resident_bytes(m)},
               {"expert_bytes", m.expert_bytes},
               {"token_cycle_bytes", m.token_cycle_bytes},
               {"is_moe", m.is_moe},

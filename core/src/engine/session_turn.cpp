@@ -18,8 +18,8 @@ void Session::Impl::Turn::summarize(IMetricsSink * sink) {
     // Close the accounting: the tail after the last decode belongs to no row, so add it here.
     loop_overhead_s += clock::seconds_since(loop_mark);
     s.loop_overhead_s_per_token = n_gen ? loop_overhead_s / n_gen : 0.0;
-    s.n_prompt = n_prompt - (int) n_common;                     // tokens actually prefilled this turn (after KV reuse)
-    s.n_past = chat_on ? (int) im.kv.size() : n_prompt + n_gen; // total context length now
+    s.n_prompt = n_prompt - (int) n_common;                      // tokens actually prefilled this turn (after KV reuse)
+    s.n_past = keeps_kv ? (int) im.kv.size() : n_prompt + n_gen; // total context length now
     s.load_seconds = im.load_seconds;
     s.prefill_seconds = prefill_seconds;
     s.prefill_draft_seconds = prefill_draft_seconds;

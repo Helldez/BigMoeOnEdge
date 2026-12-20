@@ -256,6 +256,8 @@ public struct PlanResult: Equatable, Sendable {
     public let modelFileBytes: Int64
     /// The model in words (`model_facts.size_text`): parameters, how many a token uses, bits each.
     public let modelSizeText: String
+    /// The model's characteristics, the ones its check showed before the download; nil when the plan does not say.
+    public let modelFacts: ModelFacts?
 
     public init(_ j: JSON) {
         available = j["available"].bool(or: false)
@@ -312,6 +314,7 @@ public struct PlanResult: Equatable, Sendable {
                    holdable: h["holdable"].int64(or: 0), text: h["text"].string(or: ""))
         modelFileBytes = j["model_facts"]["file_bytes"].int64(or: 0)
         modelSizeText = j["model_facts"]["size_text"].string(or: "")
+        modelFacts = ModelFacts(plan: j["model_facts"])
     }
 
     /// The command line that reproduces the plan, for a bug report.
