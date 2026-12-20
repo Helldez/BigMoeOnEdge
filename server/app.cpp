@@ -77,7 +77,7 @@ ModelEstimate App::model_estimate() {
     std::shared_ptr<const PlanBasis> basis;
     {
         std::lock_guard<std::mutex> lk(plan_m);
-        basis = last_plan.basis ? last_plan.basis : load_plan.basis;
+        basis = last_plan.basis ? last_plan.basis : load_plan.basis ? load_plan.basis : machine_basis;
     }
     if (!basis) return {};
     // The rules' price, set right by what this machine measured against what its plans expected

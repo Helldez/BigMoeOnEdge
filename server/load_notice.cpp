@@ -101,9 +101,17 @@ void LoadNotice::ended_quietly() {
 }
 
 void LoadNotice::failed(const std::string & model_path, const std::string & message, long long now) {
+    // The notice is read over the network: the engine's message names the file by its path, which
+    // only the server's log keeps. The file's name stands in for it.
+    std::string said = message;
+    if (!model_path.empty()) {
+        const std::string name = fs::u8path(model_path).filename().u8string();
+        for (size_t at = said.find(model_path); at != std::string::npos; at = said.find(model_path, at + name.size()))
+            said.replace(at, model_path.size(), name);
+    }
     std::lock_guard<std::mutex> lk(m_);
     g_loading.store(false);
-    record_ = make_record(model_path, k_failed, message, now);
+    record_ = make_record(model_path, k_failed, said, now);
     write_locked();
 }
 

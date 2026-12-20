@@ -32,7 +32,7 @@ public:
     void begun(const std::string & model_path, long long now);
     // The load ended with the model open, or stopped by a person: nothing to tell.
     void ended_quietly();
-    // The load ended with `message`.
+    // The load ended with `message`, kept with the model's path in it replaced by the file's name.
     void failed(const std::string & model_path, const std::string & message, long long now);
     // A person read it.
     void dismiss();

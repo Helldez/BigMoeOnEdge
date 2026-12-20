@@ -3960,11 +3960,12 @@ static void load_notice_tests() {
         n.ended_quietly();
         check(!std::filesystem::exists(path) && n.current().is_null(), "last load: a load that opened leaves nothing");
         n.begun("/m/a.gguf", 11);
-        n.failed("/m/a.gguf", "out of memory", 12);
+        n.failed("/m/a.gguf", "could not load the model: /m/a.gguf (out of memory)", 12);
         const json f = n.current();
-        check(f.value("outcome", "") == LoadNotice::k_failed && f.value("message", "") == "out of memory" &&
+        check(f.value("outcome", "") == LoadNotice::k_failed &&
+                  f.value("message", "") == "could not load the model: a.gguf (out of memory)" &&
                   f.value("model", "") == "a.gguf" && !f.contains("path"),
-              "last load: a failure is said, by file name");
+              "last load: a failure is said, by file name, the path out of its message too");
     }
     {
         LoadNotice n;

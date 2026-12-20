@@ -101,11 +101,16 @@ std::string App::load_current_locked(const PlanOutcome * given) {
             if (p.ok) {
                 p.seq = ++plan_seq;
                 store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+                // A plan read back from the runs' file has no basis (plan_record): the machine facts of
+                // the plan it replaces are kept, so the model list goes on pricing from this machine.
+                if (!p.basis) {
+                    if (last_plan.basis)
+                        machine_basis = last_plan.basis;
+                    else if (load_plan.basis)
+                        machine_basis = load_plan.basis;
+                }
                 load_plan = auto_plan() ? p : PlanOutcome{};
-                // A plan read back from the runs' file has no basis (plan_record): the last measured
-                // plan stays the one the model list prices from and a change is made to, so a run loaded
-                // again does not take this process's estimates away.
-                if (auto_plan() && p.basis) last_plan = p;
+                if (auto_plan()) last_plan = p;
                 applied_plan = std::move(p);
             } else {
                 store.clear_plan();

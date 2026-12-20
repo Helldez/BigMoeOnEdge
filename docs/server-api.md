@@ -339,7 +339,7 @@ set.
 
 `last_load` is what came of the last load that did not open the model, `null` for none:
 `{"model", "outcome", "message", "at"}`, `model` the file's name, `at` a Unix time. `outcome` is
-`failed` (the load ended with an error, `message` says why) or `ended_engine` (the engine itself stopped
+`failed` (the load ended with an error, `message` says why, naming the file but not its path) or `ended_engine` (the engine itself stopped
 while the model loaded: a crash in a driver, the system ending the process for memory, or the process
 killed outright. The server keeps a small record in its data folder (`last-load.json`) while a load runs
 and takes it away when the load ends in any way it sees, so the next start finds one that ended the
@@ -1845,9 +1845,9 @@ settings go back to the ones the run had (those set since are dropped; what the 
 stays the launch's), and the plan the run opened on is applied as made, whatever `auto_plan` says, with
 the same plan layer and records a planned load writes. A run of this server's life opens on its plan
 whole (the side it names and the experts it warms its device cache with); one read back after a restart
-opens on the plan's values and decisions, without the facts it was made from: the model list's estimates
-and changes to the plan then come from the last plan this server measured, and wait for a measurement
-where there is none yet. A run with no plan opens on its settings alone. A run asked for while a load or
+opens on the plan's values and decisions, without the facts it was made from: it is the plan
+`GET /api/plan` shows, the model list goes on pricing from the machine this server last measured (none
+before a first measurement), and a change to the plan waits for a measurement. A run with no plan opens on its settings alone. A run asked for while a load or
 a measurement is under way is refused before any setting changes. Returns `202`
 with `/api/info` once the load is under way; `404` for an unknown id, `409` when the model's file is
 gone, `403` (`outside_models_dir`) for a client on the network and a model outside the listed folders,

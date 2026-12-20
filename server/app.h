@@ -62,6 +62,10 @@ struct App {
     // from last_plan: a plan measured by hand with that model resident is a different, pessimistic
     // measurement and must not replace it.
     PlanOutcome load_plan;
+    // The machine facts of the last plan this server measured, kept when a run loaded again from the
+    // runs' file (a plan with no basis, plan_record) takes the plan's place: the model list still
+    // prices from this machine (model_estimate). Under plan_m.
+    std::shared_ptr<const PlanBasis> machine_basis;
     // The plan whose values the settings' plan layer holds (SettingsStore::apply_plan), whichever path
     // applied them: the auto load's, the other side a load fell back to, or one applied by hand. Every
     // load opens on that layer, and what the plan chose that no parameter holds (carry_plan_lists) comes

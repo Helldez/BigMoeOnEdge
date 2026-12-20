@@ -26,7 +26,8 @@ Semantic Versioning.
   across restarts until the next load or a dismissal (`POST /api/last-load/dismiss`), which also takes the
   host out of `error`, so the notice does not come back as the old error banner. A stop the process is asked
   for (SIGTERM or SIGINT: an app stopping its engine, a service manager, Ctrl-C) is a load stopped, never
-  told as one that ended the engine; a damaged record is dropped, never a reason not to start. Before, a
+  told as one that ended the engine; a damaged record is dropped, never a reason not to start. The notice
+  names the file, never its path. Before, a
   failed load was said only on Models, and a load that crashed the engine left nothing but an empty model
   bar.
 
