@@ -94,6 +94,7 @@ add_library(bmoe_server_core STATIC
     metrics_records.cpp
     json_util.cpp
     model_files.cpp
+    hf_cache.cpp
     download_policy.cpp
     sha256.cpp
     hf_repo.cpp
@@ -125,6 +126,8 @@ add_library(bmoe_server_core STATIC
     update_service.cpp
     service_spec.cpp
     log_file.cpp
+    run_log.cpp
+    load_notice.cpp
 )
 # The platform's calendar time (platform.h) for the schedule and the backups' stamps.
 target_link_libraries(bmoe_server_core PUBLIC bmoe_core PRIVATE bmoe_monocypher bmoe_server_platform)
@@ -156,7 +159,7 @@ add_library(bmoe_server STATIC
     agent_external.cpp
     agent_routes.cpp
 )
-target_link_libraries(bmoe_server PUBLIC bmoe_server_core bmoe_server_platform PRIVATE cpp-httplib)
+target_link_libraries(bmoe_server PUBLIC bmoe_server_core bmoe_server_platform PRIVATE cpp-httplib bmoe_backend_start)
 if(BMOE_FEED_PUBLIC_KEY)
     target_compile_definitions(bmoe_server PRIVATE BMOE_FEED_PUBLIC_KEY_OVERRIDE="${BMOE_FEED_PUBLIC_KEY}")
 endif()

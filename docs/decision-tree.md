@@ -284,15 +284,21 @@ A model is loaded by `load_current_locked`. A request then runs on the session t
 <!-- dt:graph srv -->
 ```mermaid
 flowchart TD
+    srv_start_waiting["<b>srv.start.waiting</b><br/>The server reports startup progress before serving the app"]
     srv_defaults_overlap["<b>srv.defaults.overlap</b><br/>The server's default overlap is what the backend can do"]
     srv_layers["<b>srv.layers</b><br/>Settings layers: defaults #lt; plan #lt; person #lt; launch"]
     srv_api_think["<b>srv.api-think</b><br/>An API client thinks unless the operator said otherwise"]
     srv_config_unmet["<b>srv.config.unmet</b><br/>Which settings the plan could not follow"]
+    srv_config_unmet_file["<b>srv.config.unmet-file</b><br/>A file named for another model is said to be unused"]
     srv_forget_missing["<b>srv.forget-missing</b><br/>A saved model that is gone is forgotten"]
     srv_autoload["<b>srv.autoload</b><br/>Load at start"]
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
+    srv_load_given["<b>srv.load.given</b><br/>A run loaded again opens on its own plan"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
     srv_load_projector["<b>srv.load.projector</b><br/>A vision model plans with its projector"]
+    srv_load_lora["<b>srv.load.lora</b><br/>A LoRA adapter is used with the model it was made for"]
+    srv_load_companion_named["<b>srv.load.companion-named</b><br/>The file named where it fits, else the one found"]
+    srv_load_companion["<b>srv.load.companion</b><br/>Which file of the folder is used unasked"]
     srv_load_draft_file["<b>srv.load.draft-file</b><br/>A draft file is used only by the source that reads it"]
     srv_load_draft_file_kept["<b>srv.load.draft-file-kept</b><br/>The file named, else the one beside the model"]
     srv_load_moot_trial["<b>srv.load.moot-trial</b><br/>A measurement the person's settings rule out is given up"]
@@ -300,6 +306,8 @@ flowchart TD
     srv_load_other_side["<b>srv.load.other-side</b><br/>A plan that names a side gets its other side"]
     srv_plan_other_same["<b>srv.plan.other-same</b><br/>The re-plan chose the same side: no fallback"]
     srv_load_streamable["<b>srv.load.streamable</b><br/>A dense model loads mapped unless streaming is pinned"]
+    srv_load_warm_lists["<b>srv.load.warm-lists</b><br/>The plan's device-cache warm list goes with the load it opens"]
+    srv_load_warm_unlisted["<b>srv.load.warm-unlisted</b><br/>A device warm with no list to read says so"]
     srv_load_fallback["<b>srv.load.fallback</b><br/>Give the answer check a configuration to fall back to"]
     srv_load_prefill_unconfirmed["<b>srv.load.prefill-unconfirmed</b><br/>Mark a planned prefill device unconfirmed"]
     srv_load_with_other["<b>srv.load.with-other</b><br/>Load, with the other side as a fallback"]
@@ -331,9 +339,21 @@ flowchart TD
     srv_loader_open_current["<b>srv.loader.open-current</b><br/>A stopped job does not start another open"]
     srv_loader_accept_fallback["<b>srv.loader.accept-fallback</b><br/>A late successful fallback cannot commit side effects"]
     srv_loader_stopped["<b>srv.loader.stopped</b><br/>A stopped load ends empty, not in error"]
+    srv_plan_end_watch["<b>srv.plan.end-watch</b><br/>A measurement no load took over ends its load as stopped"]
+    srv_load_notice_end["<b>srv.load-notice.end</b><br/>How a load ended becomes the last-load notice"]
+    srv_load_notice_recover["<b>srv.load-notice.recover</b><br/>A load the last process never saw end is one that ended it"]
+    srv_runs_plan_kept["<b>srv.runs.plan-kept</b><br/>A run keeps the plan it opens on"]
+    srv_runs_measured_write["<b>srv.runs.measured-write</b><br/>What a run measured is written a few times a run, not a turn's"]
+    srv_runs_load_launch_model["<b>srv.runs.load-launch-model</b><br/>A run cannot replace the model the server was launched with"]
+    srv_runs_load_settable["<b>srv.runs.load-settable</b><br/>A run sets back only what a person may set"]
+    srv_runs_load_stopped["<b>srv.runs.load-stopped</b><br/>A run's load stopped meanwhile answers with its own code"]
     srv_cancel_job["<b>srv.cancel.job</b><br/>Cancellation reaches work that has no session yet"]
     srv_layers -->|"API requests"| srv_api_think
-    srv_load_auto -->|"planning"| srv_load_projector
+    srv_config_unmet --> srv_config_unmet_file
+    srv_load_auto -->|"planning, and again as the load opens"| srv_load_projector
+    srv_load_auto -->|"planning, and again as the load opens"| srv_load_lora
+    srv_load_projector -->|"a file was named"| srv_load_companion_named
+    srv_load_projector -->|"none named, or it does not fit"| srv_load_companion
     srv_load_auto -->|"planning, and again as the load opens"| srv_load_draft_file
     srv_load_draft_file -->|"a draft file is used"| srv_load_draft_file_kept
     srv_load_auto -->|"the load opens, or the settings are checked"| srv_load_moot_trial
@@ -358,14 +378,20 @@ flowchart TD
     srv_load_admit --> srv_loader_open_current
     srv_loader_fallback --> srv_loader_accept_fallback
     srv_load_admit --> srv_loader_stopped
+    srv_plan_end_current --> srv_plan_end_watch
+    srv_runs_load_launch_model --> srv_runs_load_settable
+    srv_start_waiting -.-> srv_defaults_overlap
     srv_defaults_overlap -.-> srv_layers
     srv_layers -.-> srv_config_unmet
     srv_config_unmet -.-> srv_forget_missing
     srv_forget_missing -.-> srv_autoload
     srv_autoload -.-> srv_config_paths
-    srv_config_paths -.-> srv_load_auto
+    srv_config_paths -.-> srv_load_given
+    srv_load_given -.-> srv_load_auto
     srv_load_auto -.-> srv_load_streamable
-    srv_load_streamable -.-> srv_load_fallback
+    srv_load_streamable -.-> srv_load_warm_lists
+    srv_load_warm_lists -.-> srv_load_warm_unlisted
+    srv_load_warm_unlisted -.-> srv_load_fallback
     srv_load_fallback -.-> srv_load_prefill_unconfirmed
     srv_load_prefill_unconfirmed -.-> srv_load_with_other
     srv_load_with_other -.-> srv_request_model
@@ -378,9 +404,23 @@ flowchart TD
     srv_watch_closed -.-> srv_plan_admit
     srv_plan_admit -.-> srv_load_stopped_code
     srv_load_stopped_code -.-> srv_load_admit
-    srv_load_admit -.-> srv_cancel_job
+    srv_load_admit -.-> srv_load_notice_end
+    srv_load_notice_end -.-> srv_load_notice_recover
+    srv_load_notice_recover -.-> srv_runs_plan_kept
+    srv_runs_plan_kept -.-> srv_runs_measured_write
+    srv_runs_measured_write -.-> srv_runs_load_launch_model
+    srv_runs_load_launch_model -.-> srv_runs_load_stopped
+    srv_runs_load_stopped -.-> srv_cancel_job
 ```
 <!-- /dt:graph -->
+
+#### `srv.start.waiting` — The server reports startup progress before serving the app
+- parent: —
+- code: `server/server_run.cpp` · `register_guards`
+- condition: `if (startup.waiting(res)) return httplib::Server::HandlerResponse::Handled;`
+- yes → an allowed request gets HTTP 503 with `starting`. The desktop waits for a new step or
+  the end of startup. A repeated step cannot renew the wait.
+- no → route the request normally. A server with no model can already serve the UI.
 
 #### `srv.defaults.overlap` — The server's default overlap is what the backend can do
 - parent: —
@@ -417,6 +457,13 @@ flowchart TD
 - A decision marked `unmet` (`plan.devices.unused`) is listed while the setting still holds the value
   that plan answered. Changed → gone, until the next plan.
 
+#### `srv.config.unmet-file` — A file named for another model is said to be unused
+- parent: `srv.config.unmet`
+- code: `server/app.cpp` · `App::config_object`
+- condition: `if (!named.empty() && p->get(opened) != named)`
+- The projector and the adapter a load of the current model leaves out (`srv.load.projector`,
+  `srv.load.lora`) are listed beside the settings the plan could not follow.
+
 #### `srv.forget-missing` — A saved model that is gone is forgotten
 - parent: —
 - code: `server/settings_store.cpp` · `SettingsStore::forget_missing_model`
@@ -434,15 +481,27 @@ flowchart TD
 #### `srv.config.paths` — Paths that write are launch-only
 - parent: —
 - code: `server/system_routes.cpp` · `register_system_routes` (`PUT /api/config`)
-- condition: `if (d && d->type == ParamType::Path && it.key() != param_key::model)`
-- `PUT /api/config` refuses a path parameter other than the model (a trace file, a records folder).
-  The model must lie under the model roots, unless the request comes from loopback.
+- condition: `if (d && !reads && d->type == ParamType::Path)`
+- `PUT /api/config` refuses a path parameter the engine writes (a trace file, a records folder). The
+  model and the files made for it (a row with a `companion` kind) are only read, and must lie under the
+  model roots unless the request comes from loopback.
 - Accepted values go to the person's layer. They neither load nor re-plan.
+
+#### `srv.load.given` — A run loaded again opens on its own plan
+- parent: —
+- code: `server/app_load.cpp` · `load_current_locked`
+- condition: `if (given) {`
+- yes (`POST /api/runs/load`, `App::load_run`) → nothing is measured, whatever `auto_plan()` says: the
+  run's plan becomes the plan layer in one step with the plan that made it, as an auto load's does
+  (`load_plan` and `last_plan` too in auto mode). A plan of this server's life is whole, so the side it
+  names gets its other side as a planned load's does; one read back from `runs.json` has no basis and
+  names none. A run with no plan clears the plan layer and opens on its settings alone.
+- no → `srv.load.auto`.
 
 #### `srv.load.auto` — Plan before loading
 - parent: —
 - code: `server/app_load.cpp` · `load_current_locked`
-- condition: `if (auto_plan()) {`
+- condition: `} else if (auto_plan()) {`
 - `auto_plan()` is on unless it was turned off, from the UI or with `--no-auto`.
 - yes → the current model is unloaded first, so the probes measure a quiet machine. Then
   `measure_plan` plans on `planning_config()`, with the operator's keys pinned and
@@ -452,15 +511,44 @@ flowchart TD
 
 #### `srv.load.projector` — A vision model plans with its projector
 - parent: `srv.load.auto`
-- when: planning
-- code: `server/app_load.cpp` · `measure_plan`
-- condition: `if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);`
-- The projector is the companion `.gguf` in the same folder.
+- when: planning, and again as the load opens
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `cfg.mmproj = lib.companion_used(CompanionKind::Projector, cfg.model_path, cfg.mmproj);`
+- The one named, or with none named the one downloaded with the model, where it fits; else the one in the
+  model's folder (`srv.load.companion-named`).
+
+#### `srv.load.lora` — A LoRA adapter is used with the model it was made for
+- parent: `srv.load.auto`
+- when: planning, and again as the load opens
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `cfg.lora.file = lib.companion_used(CompanionKind::Adapter, cfg.model_path, cfg.lora.file);`
+- The one named where its architecture and every weight it changes are the model's (`probe_lora_fits`);
+  otherwise none, and the settings say so (`srv.config.unmet-file`).
+
+#### `srv.load.companion-named` — The file named where it fits, else the one found
+- parent: `srv.load.projector`
+- when: a file was named
+- code: `server/model_files.cpp` · `companion_used`
+- condition: `if (!named.path.empty() && companion_fits(kind, model, named.header)) return named.path;`
+- A projector fits where it writes rows as wide as the model reads, whatever its name.
+
+#### `srv.load.companion` — Which file of the folder is used unasked
+- parent: `srv.load.projector`
+- when: none named, or it does not fit
+- code: `server/model_files.cpp` · `companion_for`
+- condition: `if (kind == CompanionKind::Adapter) return "";`
+- adapter → never: it changes the answers.
+- projector → of those as wide as the model reads, the ones naming the model where any do, else every one
+  where the model is alone in its folder, else none: a width alone is shared by many models. The smallest
+  where they are one projector's precisions, none where they are different ones.
+- a draft file → the one that fits; none or several is no choice. A head file is one by its header: every
+  declared block a prediction block, or, in a file not part of a split, no tensor below the first prediction
+  block (`file_role`), since a head cut out of its model keeps the model's block count.
 
 #### `srv.load.draft-file` — A draft file is used only by the source that reads it
 - parent: `srv.load.auto`
 - when: planning, and again as the load opens
-- code: `server/app_load.cpp` · `pair_draft`
+- code: `server/app_load.cpp` · `pair_files`
 - condition: `if (!drafts && !open) return "";`
 - A run that drafts with a draft model or with the model's head gets its file, and so does a plan
   being made with no source named: it weighs each (`plan.facts.drafter`, `plan.facts.head-file`,
@@ -469,8 +557,8 @@ flowchart TD
 #### `srv.load.draft-file-kept` — The file named, else the one beside the model
 - parent: `srv.load.draft-file`
 - when: a draft file is used
-- code: `server/app_load.cpp` · `pair_draft`
-- condition: `return found.empty() && drafts ? named : found;`
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `return used.empty() && drafts ? named : used;`
 - The file the person named is used where it fits the model (`companion_fits`): the same vocabulary
   (token count and hash) and hidden width, target layers within the model's blocks for a draft model,
   the same architecture for a head. Otherwise the one file of the model's folder that fits is
@@ -492,8 +580,11 @@ flowchart TD
 - code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (p.ok) {`
 - Only an accepted, current job enters this callback (`srv.plan.accept`).
-- ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan` and `last_plan`.
-- failed → the previous plan layer is cleared; a cancelled job never enters either branch.
+- ok → `store.apply_plan(p.values, ...)`, and the plan becomes `load_plan`, `last_plan` and `applied_plan`.
+- failed → the previous plan layer is cleared with `load_plan` and `applied_plan`; a cancelled job never
+  enters either branch.
+- The plan layer and those plans change under one lock, so a load never reads one without the other
+  (`srv.load.warm-lists`).
 
 #### `srv.load.other-side` — A plan that names a side gets its other side
 - parent: `srv.load.plan-ok`
@@ -520,6 +611,29 @@ flowchart TD
 - A file whose header reads as not-MoE turns streaming off. Then `drop_streaming_only` clears:
   overlap, two-wave, the predictors, route-ahead, row streaming and the overlap trial.
 - A file that cannot be read (empty arch) keeps streaming on, and the engine decides.
+
+#### `srv.load.warm-lists` — The plan's device-cache warm list goes with the load it opens
+- parent: —
+- code: `server/app_load.cpp` · `carry_plan_lists`
+- condition: `if (plan && to.model_path == plan->model_path && to.moe.device_cache_warm)`
+- A load is rebuilt from parameter values, and no parameter holds which experts the device cache starts with
+  (`plan.cache-warm`). Every config a load opens passes through this one function, with the plan its values
+  came from: the config the load opens (the plan the settings' plan layer holds, `applied_plan`: the auto
+  load's, the other side a load fell back to, or one applied by hand for a load without auto planning), its
+  fallback half (that plan's `fallback`), and the other side `srv.loader.fallback` opens (the other side's plan).
+- That plan's own model, its switch still on → the plan's list goes with it.
+- No plan, another model, or the switch turned off → no list: a plan's experts never go to another model.
+
+#### `srv.load.warm-unlisted` — A device warm with no list to read says so
+- parent: —
+- code: `server/app_load.cpp` · `carry_plan_lists`
+- condition: `if (part == LoadPart::opened && to.moe.device_cache_mb > 0 && to.moe.device_cache_warm &&`
+- After `srv.load.warm-lists`, on every load, planned or not, for the config the load opens: the condition
+  `open.cache-warm` opens the warm on, with the list missing or empty. A warning names it once, and the device
+  cache starts cold. A pinned switch on a model no plan has listed, or on another model than the applied
+  plan's, ends here.
+- The fallback half and the other side are built with the load and open only where its config does not
+  serve: no line for them, which would stand for an open that may never happen.
 
 #### `srv.load.fallback` — Give the answer check a configuration to fall back to
 - parent: —
@@ -754,9 +868,78 @@ flowchart TD
 #### `srv.loader.stopped` — A stopped load ends empty, not in error
 - parent: `srv.load.admit`
 - code: `server/engine_host.cpp` · `EngineHost::start_loader`
-- condition: `if (job->load()) {`
-- Discard even a successfully opened session; clear model/error state. An ordinary failed open
-  still ends in error, and an accepted successful one ends ready.
+- condition: `if (outcome == LoadEnd::Outcome::stopped) {`
+- The outcome is `job->load()` read under the job lock: discard even a successfully opened session;
+  clear model/error state. An ordinary failed open still ends in error, and an accepted successful one
+  ends ready. The load watch is told the outcome before the state is set.
+
+#### `srv.plan.end-watch` — A measurement no load took over ends its load as stopped
+- parent: `srv.plan.end-current`
+- code: `server/engine_host.cpp` · `EngineHost::end_planning`
+- condition: `if (state_ != State::Loading) tell = take_watch_locked(job, LoadEnd::Outcome::stopped, "", told);`
+- The load watch (`set_load_watch`) is told once per admitted load. A load's measurement whose load
+  started leaves the telling to the loader (`srv.loader.stopped`, a failure, or ready); one whose load
+  never started was stopped, or its load refused to start and told the watch why itself. A
+  measurement alone (`begin_planning` with no model) is never watched.
+
+#### `srv.load-notice.end` — How a load ended becomes the last-load notice
+- parent: —
+- code: `server/app.cpp` · `App::App`
+- condition: `if (e.outcome == EngineHost::LoadEnd::Outcome::failed)`
+- yes → `last_load` says the model and why (`GET /api/info`), kept in `last-load.json` until the next
+  load or `POST /api/last-load/dismiss`, which also takes the host out of `error`. Told before the
+  loader sets the state, so a client that reads the new state reads its notice with it.
+- no (opened, or stopped by a person) → the record the load's start wrote is taken away: nothing to say.
+
+#### `srv.load-notice.recover` — A load the last process never saw end is one that ended it
+- parent: —
+- code: `server/load_notice.cpp` · `LoadNotice::keep_in`
+- condition: `if (record_.is_object() && record_.value("outcome", "") == k_loading) {`
+- At start, before any load. yes → `last_load` says `ended_engine`: the engine stopped while the model
+  loaded (a crash, the system ending the process, the process killed outright). A stop the process is
+  asked for (SIGTERM, SIGINT: an app ending its engine, a service manager, Ctrl-C) takes the record away
+  first (`LoadNotice::forget_loading_on_stop`, in `server/main.cpp`), so it is not one. no → what the
+  record said (a failure not yet dismissed, or nothing). A record not of the kind this build writes is
+  dropped.
+
+#### `srv.runs.plan-kept` — A run keeps the plan it opens on
+- parent: —
+- code: `server/app.cpp` · `App::log_run_start`
+- condition: `const bool planned = applied_plan.ok && applied_plan.body.value("model", "") == requested.model_path &&`
+- The plan layer in force for the run's model (an auto load's, or one applied by hand): kept in
+  `runs.json` as values and decisions (`plan_record`) and, for the server's life, whole
+  (`App::run_plans`). Without it the run loads again on its settings alone (`srv.load.given`).
+
+#### `srv.runs.measured-write` — What a run measured is written a few times a run, not a turn's
+- parent: —
+- code: `server/run_log.cpp` · `RunLog::measured`
+- condition: `if (!dirty_ || (keep == Keep::when_read && !first_timed)) return;`
+- Called when the runs are read (`when_read`), and before a load replaces the model, at unload and at
+  shutdown (`at_end`). The list always reads the latest turn; the file (on flash) is written as the
+  list is read only for the run's first turn of `k_timed_tokens` or more, and as the run ends when
+  anything changed since: a few writes a run, never a turn's or a token's.
+
+#### `srv.runs.load-launch-model` — A run cannot replace the model the server was launched with
+- parent: —
+- code: `server/app.cpp` · `App::load_run`
+- condition: `if (launched(param_key::model) && store.config().model_path != path)`
+- yes → `400`, nothing changed. no → the run's settings are set back (what the launch named stays the
+  launch's) and it loads (`srv.load.given`).
+
+#### `srv.runs.load-settable` — A run sets back only what a person may set
+- parent: `srv.runs.load-launch-model`
+- code: `server/app.cpp` · `App::load_run`
+- condition: `if (!d || launched(k) || k == param_key::model) return false;`
+- A key the parameter table no longer has, one the server was launched with, and the model (set apart)
+  are not the run's to set or drop. Nor is a file the engine writes (`srv.config.paths`): a run launched
+  with a trace file does not make it the person's setting. Everything else the run had is set again, and
+  what the person set since is dropped.
+
+#### `srv.runs.load-stopped` — A run's load stopped meanwhile answers with its own code
+- parent: —
+- code: `server/plan_routes.cpp` · `register_plan_routes` (`POST /api/runs/load`)
+- condition: `if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);`
+- As `srv.load.stopped-code`: a UI says it was stopped, not that it failed.
 
 #### `srv.cancel.job` — Cancellation reaches work that has no session yet
 - parent: —
@@ -797,6 +980,8 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_backend_probe["<b>plan.facts.backend-probe</b><br/>Check a backend module before entering its loader"]
+    plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_fit_host_only["<b>plan.fit.host-only</b><br/>A run on the cores is fitted on the cores"]
     plan_layout_narrow["<b>plan.layout.narrow</b><br/>Re-place at the narrower width the plan chose"]
@@ -809,6 +994,7 @@ flowchart TD
     plan_backends["<b>plan.backends</b><br/>One backend per card"]
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
+    plan_shared_cache_draft["<b>plan.shared-cache.draft</b><br/>The device side is weighed with the draft it would serve with"]
     plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>No fill lanes: the cache's misses priced as the copy they are"]
     plan_shared_cache_staged["<b>plan.shared-cache.staged</b><br/>A device the host cannot write in place: its misses staged and uploaded"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
@@ -840,6 +1026,7 @@ flowchart TD
     plan_prefill_fit["<b>plan.prefill.fit</b><br/>Fit the prefill device's slots"]
     plan_layers_home_funded["<b>plan.layers-home.funded</b><br/>The ledger funds the layers' move: re-plan on it"]
     plan_ledger["<b>plan.ledger</b><br/>Spend the memory: the allocator"]
+    plan_dense_over["<b>plan.dense.over</b><br/>A plan over its ceiling pins nothing"]
     plan_dense_settle["<b>plan.dense.settle</b><br/>Keep the dense pin only if the ledger could pin it"]
     plan_tables["<b>plan.tables</b><br/>Leave the embedding tables mapped"]
     plan_cache_lock["<b>plan.cache-lock</b><br/>Lock the cache only if the ledger could lock it"]
@@ -860,6 +1047,7 @@ flowchart TD
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
+    plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
     plan_shared_cache -->|"the cache side is priced on fill lanes"| plan_shared_cache_staged
     plan_tier -->|"a device qualifies"| plan_tier_rates
@@ -874,7 +1062,8 @@ flowchart TD
     plan_prefill -->|"not pinned"| plan_prefill_survey
     plan_prefill_survey -->|"a faster device"| plan_prefill_fit
     plan_layers_home -->|"priced"| plan_layers_home_funded
-    plan_dense -->|"Pinned candidate"| plan_dense_settle
+    plan_dense -->|"Pinned candidate"| plan_dense_over
+    plan_dense -->|"Pinned candidate, within the ceiling"| plan_dense_settle
     plan_devices -->|"devices named by hand"| plan_devices_unused
     plan_overlap -->|"not pinned"| plan_overlap_prompts
     plan_threads -->|"unmeasured"| plan_threads_trial
@@ -888,7 +1077,9 @@ flowchart TD
     plan_facts_head_file -.-> plan_facts_gate
     plan_facts_gate -.-> plan_facts_stop
     plan_facts_stop -.-> plan_facts_storage
-    plan_facts_storage -.-> plan_facts_backends
+    plan_facts_storage -.-> plan_facts_backend_probe
+    plan_facts_backend_probe -.-> plan_facts_backend_variant
+    plan_facts_backend_variant -.-> plan_facts_backends
     plan_facts_backends -.-> plan_fit_host_only
     plan_fit_host_only -.-> plan_layout_narrow
     plan_layout_narrow -.-> plan_layout_whole
@@ -1012,6 +1203,25 @@ flowchart TD
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
 - The server always probes.
 
+#### `plan.facts.backend-probe` — Check a backend module before entering its loader
+- parent: —
+- code: `core/src/plan/hardware_probe.cpp` · `load_module_logged`
+- condition: `if (guard && !guard->begin(path, step)) return;`
+- yes → skip this module and say why. The front-end remembers a timeout or crash. A child
+  that could not start leaves no verdict.
+- no → keep the registration order and the CPU variant choice. A parent load interrupted before
+  it returned leaves a marker that makes the next start check the module again.
+
+#### `plan.facts.backend-variant` — Pick a scored backend variant or the base module
+- parent: —
+- code: `core/src/plan/hardware_probe.cpp` · `choose_backend_module`
+- condition: `if (variant.score > winner.score) winner = variant;`
+- A bundled module family starts with its base file, if any. A higher positive score replaces it.
+  Equal scores keep the first variant returned by the directory, as in ggml.
+- If no supported variant or base exists, the family contributes no backend. A base file is
+  opened only for the actual load. A variant the loader refuses or whose init export is missing
+  does not take part in the choice.
+
 #### `plan.facts.backends` — Which backend of a card the fitter sees
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
@@ -1108,7 +1318,7 @@ flowchart TD
 #### `plan.held-whole` — Shared memory: hold the whole model on the device, streaming as the fallback
 - parent: —
 - code: `core/src/plan/planner.cpp` · `plan_from`
-- condition: `if (!devices_share_host_memory(hw) || projected.fitted || room == 0) return shared_device_cache(std::move(p), hw, model, projected, req, pol);`
+- condition: `if (!devices_share_host_memory(hw) || projected.fitted || room == 0) return shared_device_cache(std::move(p), base, hw, model, projected, req, pol);`
 - It runs after a plan that streams experts, on a machine whose devices share host memory
   (Apple, an iGPU), when the model fits the memory it can hold.
 - A second `plan_once` with the whole room → when it places everything on one device without
@@ -1125,22 +1335,30 @@ flowchart TD
 - condition: `if (p.regime != Regime::ExpertsStream || !p.config.moe.enabled || p.streaming_declined || !m.is_moe) return p;`
 - It runs on a plan that streams experts, on a machine whose devices read the host's memory, when no
   whole-model placement was taken (`plan.held-whole`).
-- The device must execute the model's expert matmul with the cores' result, not have differed from
+- The device must execute the model's expert matmul, also over a view of a larger tensor as the cache
+  binds its slots (`computes_cached_experts`), with the cores' result, not have differed from
   the cores on this model before (`device_answer`), and have measured dense and expert rates; nothing is pinned among `moe-stream`, `gpu-layers`, `tensor-overrides`,
   `device-cache-mb`, `device-split`, `cache-mb`; no other cross-load decision is pending.
+- Where the only device left out refuses just the view, the plan says so on `device-cache-mb` and the
+  stream stays on the cores.
 - Devices named to write the answer are the only candidates, and the one taken is not weighed: the
   device side wins unless its loads failed here. A prompt device pinned elsewhere leaves none.
 - Each device left out is recorded with why (`Plan::kept_out`), which `plan.devices.unused` reads.
 - Both sides are priced: the stream at its own allocation, the device from its rates, the model's hit
   curve at the stream's cache size and the storage rate at the expert slice. A side a load measured
-  (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement.
+  (`device_cache_tps`, `no_device_cache_tps`) stands at its measurement; where the caller typed a draft,
+  at what its drafting loads decoded (`device_cache_draft_tps`, `no_device_cache_draft_tps`), and the
+  device's price is then the draft's verify (`drafting_rate`).
+- The device side counts the draft it would serve with: `plan.shared-cache.draft`.
 - Where both sides served prompts here (`device_cache_prompt_tps`, `no_device_cache_prompt_tps`), each
   side is a request's time instead: its decoded tokens at the side's decode rate and the prompt tokens
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
   `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
   length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling) and alike to a request's
   (`prompt_rate_answers`); otherwise the decode decides.
-- The cache is the stream's cache plus the device's private share, held to what the device's backend
+- The cache is the stream's cache, less what the ceiling was raised by for offering it to the kernel
+  (`Ledger::offered_raise`: a device buffer cannot be dropped, so the margin stands whole), plus the
+  device's private share, held to what the device's backend
   says it can take (`device_bound`: `memory_free` less the fitter's margin; 0 states nothing) less what
   every layer holds there beside it: the weights the experts leave, the context and the compute buffer
   (`held_with_every_layer`). Held below a token cycle by that bound → the stream, with a line that says so.
@@ -1151,8 +1369,24 @@ flowchart TD
   `device_cache_lend` (unless pinned) where the cache plus the small batches' device buffers fit in the
   device's largest buffer (`buffer_max_bytes`; unread → off), with `n_ubatch` widened to the widest graph
   whose buffers fit in the cache plus the small batches' buffers (unless `ubatch` is pinned), `trial.device_tier = 1`,
-  `trial.answer_device` unless confirmed, `fallback` = the streaming plan.
+  `trial.answer_device` unless confirmed, `fallback` = the streaming plan. The ledger follows: the
+  cache's row is its share of this pool, locked, and the prefill device's rows leave it (#927).
 - Otherwise the stream stays, timed as it serves (`trial.device_tier = 0`).
+
+#### `plan.shared-cache.draft` — The device side is weighed with the draft it would serve with
+- parent: `plan.shared-cache`
+- when: no draft typed, the cache not sized by hand
+- code: `core/src/plan/rule_shared_device.cpp` · `shared_device_cache`
+- condition: `if (!typed && !sized_by_caller) {`
+- condition: `with_draft = choose_spec(drafting, base, hw, m, projected, req, pol);`
+- `plan.spec` is asked on the device side as it would serve. Where it arms a draft, this side is weighed
+  at that draft's rate: measured by a load here (`spec_tps`, `drafter_tps`), else priced from the routing
+  record. An untimed pair that wins on its price is served by one load, which times it; measured slower
+  than the stream, the stream is back on the next.
+- The stream has no such rate: a verify widens the reads from the file, and `plan.spec` arms none there.
+- No draft, one that failed to open twice, a session that samples, or a draft with no price → the side
+  stands at its rate alone.
+- A plan made again with a draft file armed (`plan.draft-home`) reads that draft's rate the same way.
 
 #### `plan.shared-cache.copied` — No fill lanes: the cache's misses priced as the copy they are
 - parent: `plan.shared-cache`
@@ -1530,9 +1764,20 @@ flowchart TD
   lock or offer raise carries it past the floor (`cache-raised`). A person's `--cache-ceil-mb`
   bounds the cache the plan sizes (`cache-ceil-mb`); a pinned `--cache-mb` is left whole.
 
-#### `plan.dense.settle` — Keep the dense pin only if the ledger could pin it
+#### `plan.dense.over` — A plan over its ceiling pins nothing
 - parent: `plan.dense`
 - when: Pinned candidate
+- code: `core/src/plan/rule_cache.cpp` · `settle_dense_pin`
+- condition: `if (alloc.dense_pinned && ledger.held > ledger.holdable_cap && !s.req.is_pinned("dense-weights")) {`
+- The ledger holds more than `holdable_cap` (the dense policy copies what the budget had no room for,
+  a prefill device the caller set, a context that takes the ceiling) → Anonymous, the dense rows unlocked:
+  the difference can then be compressed or reclaimed from this run instead of taken from the rest of
+  the system (#927). A dense policy the caller set is kept.
+- Otherwise `plan.dense.settle`.
+
+#### `plan.dense.settle` — Keep the dense pin only if the ledger could pin it
+- parent: `plan.dense`
+- when: Pinned candidate, within the ceiling
 - code: `core/src/plan/rule_cache.cpp` · `settle_dense_pin`
 - condition: `if (alloc.dense_pinned) {`
 - pinned → Pinned. not → Anonymous.
@@ -1662,7 +1907,7 @@ flowchart TD
 #### `plan.spec` — A model drafts where its verify is priced faster than no draft
 - parent: —
 - code: `core/src/plan/rule_spec.cpp` · `choose_spec`
-- condition: `if (all.empty() || !req.measure_knobs) return;`
+- condition: `if (all.empty() || !req.measure_knobs) return 0.0;`
 - condition: `} else if (!verify_reads_held(a.config, m, d, a.where)) {`
 - condition: `if (armed.spec.enabled() && (armed.sampling.temp > 0.0f || armed.sampling.penalized())) {`
 - Asked by `plan_run` on the plan as it will serve. The model has a draft
@@ -1762,6 +2007,7 @@ flowchart TD
     open_read_layout["<b>open.read.layout</b><br/>Which tensors are the routed experts"]
     open_read_layout_rule["<b>open.read.layout.rule</b><br/>An expert tensor: a block's 3-D weight indexed by the expert count"]
     open_read_chat["<b>open.read.chat</b><br/>Chat template"]
+    open_load_lora["<b>open.load.lora</b><br/>Load the LoRA adapter beside the model"]
     open_read_vision["<b>open.read.vision</b><br/>Vision projector"]
     open_hook_gate_mirror["<b>open.hook.gate-mirror</b><br/>Route-ahead's gate: int8 or float"]
     open_hook_gate_mirror_auto["<b>open.hook.gate-mirror.auto</b><br/>Auto: time both kernels, int8 when no slower"]
@@ -1894,7 +2140,8 @@ flowchart TD
     open_load_top_k -.-> open_load_mtp_head
     open_load_mtp_head -.-> open_read_layout
     open_read_layout -.-> open_read_chat
-    open_read_chat -.-> open_read_vision
+    open_read_chat -.-> open_load_lora
+    open_load_lora -.-> open_read_vision
     open_read_vision -.-> open_hook_gate_mirror
     open_hook_gate_mirror -.-> open_hook_decide_probe
     open_hook_decide_probe -.-> open_ctx_callback
@@ -2043,6 +2290,13 @@ flowchart TD
 - yes → the GGUF's template. Its thinking control is probed once here, and whether it takes several
   tool calls in one turn is read (`req.render.parallel`).
 - A template that does not load → a warning, and raw prompts.
+
+#### `open.load.lora` — Load the LoRA adapter beside the model
+- parent: —
+- code: `core/src/engine/lora_adapter.cpp` · `load_lora_adapter`
+- condition: `if (!cfg.enabled()) return true;`
+- An adapter llama.cpp refuses for this model fails the open, and so does one that switches on at a
+  phrase in the prompt. Applied to the model's contexts and to the answer check's reference.
 
 #### `open.read.vision` — Vision projector
 - parent: —

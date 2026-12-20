@@ -279,6 +279,10 @@ bool Session::Impl::create_contexts(Opening & o) {
                           : std::string("failed to create context")); // llama.cpp's own log says why
     ctx.reset(c);
     ctx_dft.reset(dc);
+    // Every context over the model's weights, its own prediction head's too. A draft file is another
+    // model: what it guesses is checked against this one, so it needs no adapter.
+    detail::apply_lora_adapter(c, lora, cfg.lora.scale);
+    if (!model_dft) detail::apply_lora_adapter(dc, lora, cfg.lora.scale);
     // Decode and prefill get their own counts. They are different workloads: prefill is compute-bound
     // and scales with cores, a streamed decode waits on flash. 0 means "the same", which is what
     // every caller got before this existed.
@@ -323,15 +327,20 @@ llama_context * Session::Impl::open_draft_context(llama_context * target, const 
 
 // What the speculative driver allocates on the target's output device when it starts, beside the two
 // contexts: F32 rows of the target's it reads, one per batch row. The MTP head reads the hidden states,
-// n_embd x (n_batch + n_seq_max) (llama.cpp's h_nextn_dev_alloc); a draft model its target layers'
-// input, n_target_layers x n_embd x n_batch (layer_inp_dev_alloc). Both are moved to the host by
-// llama.cpp where they do not fit, which leaves the card with nothing to spare. 0 without a driver.
+// llama_model_n_embd_nextn x (n_batch + n_seq_max) (llama.cpp's h_nextn_dev_alloc): the model's width, or
+// the wider residual a model with several residual streams hands its head, which the loaded model says;
+// a draft model its target layers' input, n_target_layers x n_embd x n_batch (layer_inp_dev_alloc). Both
+// are moved to the host by llama.cpp where they do not fit, which leaves the card with nothing to spare.
+// 0 without a driver.
 uint64_t Session::Impl::draft_driver_device_bytes(Opening & o, uint32_t n_batch) {
     if (!cfg.spec.uses_driver()) return 0;
+    if (draft_kind.is_head()) {
+        const int32_t width = model ? llama_model_n_embd_nextn(model.get()) : 0;
+        return width > 0 ? sizeof(float) * (uint64_t) width * ((uint64_t) n_batch + 1) : 0;
+    }
     const GgufModelInfo & info = o.gguf();
     if (!info.ok || info.n_embd <= 0) return 0;
     const uint64_t row = sizeof(float) * (uint64_t) info.n_embd;
-    if (draft_kind.is_head()) return row * ((uint64_t) n_batch + 1);
     if (!cfg.spec.has_draft_file()) return 0;
     const GgufModelInfo d = read_gguf_model_info(cfg.spec.draft_file().c_str());
     return d.ok && d.n_target_layers > 0 ? row * (uint64_t) d.n_target_layers * n_batch : 0;

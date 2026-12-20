@@ -127,6 +127,8 @@ const char * ledger_kind_name(LedgerKind k) {
         return "context and compute";
     case LedgerKind::Projector:
         return "projector";
+    case LedgerKind::Adapter:
+        return "LoRA adapter";
     case LedgerKind::Checkpoints:
         return "context checkpoints";
     case LedgerKind::Device:
@@ -328,7 +330,7 @@ void measure_rates(Pricing & c) {
 void charge_fixed(Pricing & c) {
     const AllocationInputs & in = c.in;
     Allocation & a = c.a;
-    c.fixed = in.fixed_bytes + in.projector_bytes + in.checkpoint_bytes + in.device_bytes;
+    c.fixed = in.fixed_bytes + in.projector_bytes + in.adapter_bytes + in.checkpoint_bytes + in.device_bytes;
     c.spendable = in.budget_bytes > c.fixed ? in.budget_bytes - c.fixed : 0;
     c.locked = in.device_locked ? in.device_bytes : 0;
 
@@ -704,9 +706,10 @@ CacheSizing cache_ceiling(Pricing & c) {
         const uint64_t exempt_cache =
             cache_protected ? std::min(cache_lock_room, cache_max) : cache_max - model.token_cycle_bytes;
         const uint64_t locked_all = c.locked + exempt_cache;
-        const uint64_t ordinary_rows =
-            in.fixed_bytes + in.projector_bytes + in.checkpoint_bytes + (in.device_locked ? 0 : in.device_bytes) +
-            (a.dense_pinned ? 0 : in.reserved_bytes) + (cache_offered ? model.token_cycle_bytes : 0);
+        const uint64_t ordinary_rows = in.fixed_bytes + in.projector_bytes + in.adapter_bytes + in.checkpoint_bytes +
+                                       (in.device_locked ? 0 : in.device_bytes) +
+                                       (a.dense_pinned ? 0 : in.reserved_bytes) +
+                                       (cache_offered ? model.token_cycle_bytes : 0);
         const uint64_t ordinary =
             std::max(in.holdable_bytes > locked_all ? in.holdable_bytes - locked_all : 0, ordinary_rows);
         const uint64_t m = std::max((uint64_t) ((double) ordinary * in.margin_frac), in.margin_min_bytes);
@@ -715,6 +718,7 @@ CacheSizing cache_ceiling(Pricing & c) {
         sized = whole_mib(std::min(holdable_cap > taken ? holdable_cap - taken : 0, cache_max));
     }
     a.ledger.holdable_cap = holdable_cap;
+    a.ledger.offered_raise = cache_offered ? holdable_cap - in.budget_bytes : 0;
     // Where the ranking priced the cache and gave it nothing, the groups ahead of it took the budget
     // and what is left is all there is: the ranking's remainder and whatever the ceiling was raised
     // by for a cache that is locked or offered. Sized from the whole budget instead, as an unpriced
@@ -1070,6 +1074,7 @@ void write_ledger(Pricing & c) {
     };
     row(LedgerKind::ContextCompute, in.fixed_bytes, false);
     row(LedgerKind::Projector, in.projector_bytes, false);
+    row(LedgerKind::Adapter, in.adapter_bytes, false);
     row(LedgerKind::Checkpoints, in.checkpoint_bytes, false);
     row(LedgerKind::Device, in.device_bytes, in.device_locked);
     row(LedgerKind::Dense, in.reserved_bytes, a.dense_pinned);

@@ -208,9 +208,11 @@ private struct ShellBar: ViewModifier {
 /// not show (a network client's, or the open conversation's while another screen is up), with Stop,
 /// the only way to end it from there. A measurement or a load under way has Stop too
 /// (`Engine.stopLoad`), and what Stop ended is said here, not as an error, until it is dismissed or
-/// the next one starts. Otherwise nothing: a model ready, or writing an answer the
-/// composer shows with its own Stop, is not a strip over the screen (the web UI's notices, one rule
-/// on every UI).
+/// the next one starts. A load that did not open the model (it failed, or the engine stopped while
+/// it ran: `ServerInfo.lastLoad`, kept by the server across restarts) is said with Dismiss until the
+/// next load. A model ready is named with Unload, the model in use one tap away from any screen as the
+/// web UI's model card has it; one writing an answer the composer shows, with its own Stop, says
+/// nothing.
 struct StatusLine: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var chat: ChatModel
@@ -227,8 +229,18 @@ struct StatusLine: View {
 
     /// The first row: the engine's words, an unseen answer's Stop, or a running download.
     private var stateLine: Bool {
-        !engineFine || unseen || measuringOnly || stoppedWords != nil || Library.downloadSummary(engine.downloads) != nil
+        !engineFine || unseen || measuringOnly || stoppedWords != nil || lastLoad != nil || loadedIdle
+            || Library.downloadSummary(engine.downloads) != nil
     }
+
+    /// What came of the last load that did not open the model, while nothing is under way to say instead.
+    private var lastLoad: LastLoad? {
+        guard engine.serverUp, !engine.stoppable, let l = engine.info?.lastLoad else { return nil }
+        return l
+    }
+
+    /// A model ready and quiet: named, with Unload.
+    private var loadedIdle: Bool { engineFine && !engine.generating && !measuringOnly && engine.info?.model != nil }
 
     /// A measurement asked for on Machine, with a model loaded or not: it loads nothing after.
     private var measuringOnly: Bool { engine.measuring && engine.info?.state != .loading }
@@ -240,9 +252,11 @@ struct StatusLine: View {
     }
 
     /// The words of the first row: a measurement or a Stop's outcome before the engine's own state.
-    private func words(_ said: (text: String, mood: StatusWords.Mood)) -> String {
+    private func words(_ said: (text: String, mood: Mood)) -> String {
         if measuringOnly { return StatusWords.measuringPlan }
         if let stoppedWords { return stoppedWords }
+        if let lastLoad { return lastLoad.text }
+        if loadedIdle, let m = engine.info?.model { return Words.t("status.loadedModel", ["model": m.label]) }
         return engineFine ? Words.t("status.generating") : said.text
     }
 
@@ -263,11 +277,11 @@ struct StatusLine: View {
             // A ready engine has no words to add: only the download or the warning brought the line.
             if stateLine {
                 HStack(spacing: 10) {
-                    if !engineFine || unseen || measuringOnly || stoppedWords != nil {
+                    if !engineFine || unseen || measuringOnly || stoppedWords != nil || lastLoad != nil || loadedIdle {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(words(said)).font(.ui(14, weight: .semibold))
-                                .foregroundStyle(said.mood == .alert && stoppedWords == nil ? Palette.warn : Palette.muted)
-                                .lineLimit(stoppedWords == nil ? 1 : 3)
+                                .foregroundStyle((said.mood == .alert && stoppedWords == nil) || lastLoad != nil ? Palette.warn : Palette.muted)
+                                .lineLimit(stoppedWords == nil && lastLoad == nil ? 1 : 3)
                             if let detail { Text(detail).font(.ui(12)).foregroundStyle(Palette.muted).lineLimit(2) }
                         }
                         .accessibilityElement(children: .combine)
@@ -329,8 +343,12 @@ struct StatusLine: View {
                 .buttonStyle(.appSecondary).disabled(engine.stopping)
         } else if stoppedWords != nil {
             Button(Words.t("action.dismiss")) { engine.dismissStopped() }.buttonStyle(.appSecondary)
+        } else if lastLoad != nil {
+            Button(Words.t("action.dismiss")) { Task { await engine.dismissLastLoad() } }.buttonStyle(.appSecondary)
         } else if unseen {
             Button(Words.t("status.stop")) { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
+        } else if loadedIdle {
+            Button(Words.t("models.unload")) { Task { try? await engine.unload() } }.buttonStyle(.appSecondary)
         } else if let s = engine.info?.state, s == .empty || s == .error, nav.screen != .models {
             Button(Words.t("nav.models")) { nav.open(.models) }.buttonStyle(.appSecondary)
         }

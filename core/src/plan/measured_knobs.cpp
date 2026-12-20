@@ -77,14 +77,16 @@ struct LoadSide {
     const char * prompt_at_key;
     int MK::*unviable;
     const char * unviable_name;
+    double MK::*drafting = nullptr; // the decode of a load that drafted on this side, where the decision keeps one
+    const char * drafting_key = nullptr;
 };
 constexpr LoadSide k_load_sides[] = {
     {&KnobTrialConfig::device_tier, 1, &MK::device_cache_tps, "device_cache_tps", &MK::device_cache_prompt_tps,
      "device_cache_prompt_tps", &MK::device_cache_prompt_at, "device_cache_prompt_at", &MK::device_cache_unviable,
-     "device_cache"},
+     "device_cache", &MK::device_cache_draft_tps, "device_cache_draft_tps"},
     {&KnobTrialConfig::device_tier, 0, &MK::no_device_cache_tps, "no_device_cache_tps", &MK::no_device_cache_prompt_tps,
      "no_device_cache_prompt_tps", &MK::no_device_cache_prompt_at, "no_device_cache_prompt_at",
-     &MK::no_device_cache_unviable, "no_device_cache"},
+     &MK::no_device_cache_unviable, "no_device_cache", &MK::no_device_cache_draft_tps, "no_device_cache_draft_tps"},
     {&KnobTrialConfig::width_side, 1, &MK::wide_decode_tps, "wide_decode_tps", &MK::wide_prefill_tps,
      "wide_prefill_tps", nullptr, nullptr, &MK::wide_unviable, "wide"},
     {&KnobTrialConfig::width_side, 0, &MK::narrow_decode_tps, "narrow_decode_tps", &MK::narrow_prefill_tps,
@@ -586,6 +588,7 @@ void write_sides(const MK & r, std::string & line) {
     for (const LoadSide & d : k_load_sides) {
         const std::pair<const char *, double> rates[] = {
             {d.decode_key, r.*d.decode},
+            {d.drafting_key, d.drafting ? r.*d.drafting : 0.0},
             {d.prompt_key, d.prompt ? r.*d.prompt : 0.0},
             {d.prompt_at_key, d.prompt_at && d.prompt && r.*d.prompt > 0.0 ? r.*d.prompt_at : 0.0}};
         for (const auto & kv : rates)
@@ -629,8 +632,12 @@ bool read_value(const FieldSpec & f, const std::string & v, MK & r) {
 // A side's rate, read into its field. False where `k` names no side's rate.
 bool read_side(const std::string & k, const std::string & v, MK & r, bool & ok) {
     for (const LoadSide & d : k_load_sides)
-        if (k == d.decode_key || (d.prompt && k == d.prompt_key) || (d.prompt_at && k == d.prompt_at_key)) {
-            double & dst = k == d.decode_key ? r.*d.decode : k == d.prompt_key ? r.*d.prompt : r.*d.prompt_at;
+        if (k == d.decode_key || (d.drafting && k == d.drafting_key) || (d.prompt && k == d.prompt_key) ||
+            (d.prompt_at && k == d.prompt_at_key)) {
+            double & dst = k == d.decode_key                   ? r.*d.decode
+                           : d.drafting && k == d.drafting_key ? r.*d.drafting
+                           : d.prompt && k == d.prompt_key     ? r.*d.prompt
+                                                               : r.*d.prompt_at;
             char * end = nullptr;
             dst = std::strtod(v.c_str(), &end);
             ok = !v.empty() && !*end;
@@ -647,7 +654,8 @@ const FieldSpec * field_named(const std::string & k) {
 
 bool in_range(const MK & r) {
     for (const LoadSide & d : k_load_sides)
-        if (!(r.*d.decode >= 0.0 && (!d.prompt || r.*d.prompt >= 0.0) && (!d.prompt_at || r.*d.prompt_at >= 0.0)))
+        if (!(r.*d.decode >= 0.0 && (!d.drafting || r.*d.drafting >= 0.0) && (!d.prompt || r.*d.prompt >= 0.0) &&
+              (!d.prompt_at || r.*d.prompt_at >= 0.0)))
             return false;
     for (const FieldSpec & f : k_fields)
         if (f.ranged) {
@@ -764,7 +772,8 @@ int MeasuredKnobs::verdicts() const {
         n += f.verdict == Verdict::Value ? (int) v : f.verdict == Verdict::Positive ? v > 0.0 : v >= 0.0;
     }
     for (const LoadSide & d : k_load_sides)
-        n += (this->*d.decode > 0.0) + (d.prompt && this->*d.prompt > 0.0) + (d.unviable && this->*d.unviable > 0);
+        n += (this->*d.decode > 0.0) + (d.drafting && this->*d.drafting > 0.0) + (d.prompt && this->*d.prompt > 0.0) +
+             (d.unviable && this->*d.unviable > 0);
     return n;
 }
 
@@ -785,11 +794,11 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
             // own), and is cleared only by a rate measured since: a record handed on carries the side's
             // earlier rate too, which says nothing about the failure after it.
             for (const LoadSide & d : k_load_sides) {
-                if (d.unviable)
-                    r.*d.unviable = rec.*d.decode > 0.0 && rec.*d.decode != r.*d.decode
-                                        ? 0
-                                        : std::max(r.*d.unviable, rec.*d.unviable);
+                const bool timed_since = (rec.*d.decode > 0.0 && rec.*d.decode != r.*d.decode) ||
+                                         (d.drafting && rec.*d.drafting > 0.0 && rec.*d.drafting != r.*d.drafting);
+                if (d.unviable) r.*d.unviable = timed_since ? 0 : std::max(r.*d.unviable, rec.*d.unviable);
                 if (rec.*d.decode > 0.0) r.*d.decode = rec.*d.decode;
+                if (d.drafting && rec.*d.drafting > 0.0) r.*d.drafting = rec.*d.drafting;
                 // A prompt rate goes with the length it was measured at: both handed on together, so a
                 // rate kept from an earlier load never reads as measured at a later one's length.
                 if (d.prompt && rec.*d.prompt > 0.0) {
@@ -829,12 +838,14 @@ void keep_measured_knobs(std::vector<MeasuredKnobs> & records, const MeasuredKno
 
 void record_side_rate(const KnobTrialConfig & trial, double tokens_per_second, MeasuredKnobs & rec, bool drafted) {
     if (!(tokens_per_second > 0.0)) return;
-    if (drafted && trial.spec_side < 0) return;
     const LoadSide * side = named_side(trial);
     if (!side) return;
+    // A drafting load's rate is the draft's own side's, or the side's rate for loads that draft.
+    const bool in_drafting = drafted && trial.spec_side < 0;
+    if (in_drafting && !side->drafting) return;
     // A rate measured against another narrow width starts the width's record afresh.
     if (side->decision == &KnobTrialConfig::width_side) set_width_narrow(rec, trial.width_narrow);
-    rec.*side->decode = tokens_per_second;
+    rec.*(in_drafting ? side->drafting : side->decode) = tokens_per_second;
     // A rate measured clears the side's failed opens, and the room a failed device reported with them.
     if (side->unviable) rec.*side->unviable = 0;
     if (side->unviable == &MK::shared_device_unviable) rec.shared_device_unviable_free_mib = 0;

@@ -88,6 +88,7 @@ constexpr int threads_lo = 4, threads_hi = 8;
 constexpr int threads_batch_lo = 4, threads_batch_hi = 16;
 constexpr double temp_lo = 0.6, temp_hi = 1.0;
 constexpr int top_k_lo = 20, top_k_hi = 100;
+constexpr double lora_scale_lo = 0.5, lora_scale_hi = 1.0;
 constexpr double top_p_lo = 0.8, top_p_hi = 0.95;
 constexpr int io_threads_lo = 2, io_threads_hi = 8;
 constexpr int cache_hi_mb = 8192;

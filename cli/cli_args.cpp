@@ -76,7 +76,8 @@ void print_param_usage() {
             if (d.lossy) help = "LOSSY: " + help;
             if (d.level == ParamLevel::Experimental) help = "EXPERIMENTAL: " + help;
             if (d.level == ParamLevel::Debug) help = "debug: " + help;
-            if (!d.flag.empty() && d.type != ParamType::Path) help += " (default " + d.get(defaults) + ")";
+            if (!d.flag.empty() && d.type != ParamType::Path && d.companion == CompanionKind::None)
+                help += " (default " + d.get(defaults) + ")";
             for (const ParamSwitch & s : d.switches)
                 if (s.deprecated) help += " Deprecated alias: " + s.flag + " = " + s.value + ".";
 

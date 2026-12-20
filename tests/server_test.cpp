@@ -42,9 +42,12 @@
 #include "model_delete.h"
 #include "model_discover.h"
 #include "run_log.h"
+#include "load_notice.h"
 #include "header_facts.h"
 #include "model_inspect.h"
 #include "model_pick.h"
+#include "hf_cache.h"
+#include "user_dirs.h"
 #include "model_files.h"
 #include "openai_chat.h"
 #include "openai_responses.h"
@@ -61,6 +64,8 @@
 #include "url_entry.h"
 
 #include "bmoe/planner.h"
+#include "bmoe/probe.h"
+#include "gguf.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1955,41 +1960,151 @@ static void model_files_tests() {
     h.type.clear();
     check(file_role(h) == FileRole::Projector, "role: and an older one by its projector architecture");
     {
-        // The projector that goes with a model: by the base model both headers name, else the only one.
+        // The projector that goes with a model: one as wide as the model reads; the name breaks a tie.
         GgufHeaderFacts model;
         model.ok = true;
         model.arch = "qwen35moe";
         model.type = "model";
         model.n_block = 40;
+        model.n_embd = 2048;
         model.name = "Qwen3.6 35B A3B";
-        auto proj = [](const std::string & name) {
+        auto proj = [](const std::string & name, int width) {
             GgufHeaderFacts p;
             p.ok = true;
             p.arch = "clip";
             p.type = "mmproj";
             p.name = name;
+            p.n_embd = width;
+            p.reads_media = true;
             return p;
         };
         GgufHeaderFacts other = model;
         other.name = "Other 7B";
-        std::vector<CompanionFile> folder = {{"/m/other.gguf", other},
-                                             {"/m/mmproj-other.gguf", proj("Other 7B")},
-                                             {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}};
-        check(projector_for(model, folder) == "/m/mmproj-qwen.gguf",
-              "pairing: the projector naming the same base model, hyphens and spaces aside");
-        check(projector_for(other, folder) == "/m/mmproj-other.gguf", "pairing: each model finds its own");
-        GgufHeaderFacts unnamed = model;
-        unnamed.name = "Something else";
-        check(projector_for(unnamed, folder).empty(), "pairing: two projectors and no name match is no choice");
-        check(projector_for(unnamed, {{"/m/mmproj-only.gguf", proj("Whatever")}}).empty(),
-              "pairing: the folder's only projector names another model, so it is nobody else's");
-        check(projector_for(unnamed, {{"/m/mmproj-only.gguf", proj("")}}) == "/m/mmproj-only.gguf",
-              "pairing: the folder's only projector with no name of its own goes with the model");
-        GgufHeaderFacts nameless = model;
-        nameless.name = "";
-        check(projector_for(nameless, {{"/m/mmproj-only.gguf", proj("Whatever")}}) == "/m/mmproj-only.gguf",
-              "pairing: a model with no name takes the folder's only projector");
-        check(projector_for(nameless, folder).empty(), "pairing: ...but never one of two");
+        other.n_embd = 4096;
+        const std::vector<CompanionFile> folder = {{"/m/other.gguf", other},
+                                                   {"/m/mmproj-other.gguf", proj("Other 7B", 4096)},
+                                                   {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}};
+        check(companion_for(CompanionKind::Projector, model, folder) == "/m/mmproj-qwen.gguf",
+              "pairing: the projector as wide as the model reads");
+        check(companion_for(CompanionKind::Projector, other, folder) == "/m/mmproj-other.gguf",
+              "pairing: each model finds its own");
+        GgufHeaderFacts renamed = model;
+        renamed.name = "Qwen3.6 35B A3B (smart Q4_0, QAT-lossless)";
+        check(companion_for(CompanionKind::Projector, renamed,
+                            {{"/m/mmproj-F16.gguf", proj("Qwen3.6-35B-A3B", 2048)}}) == "/m/mmproj-F16.gguf",
+              "pairing: a model its conversion renamed keeps its base's projector (#912)");
+        check(
+            companion_for(CompanionKind::Projector, model, {{"/m/mmproj.gguf", proj("Qwen3.6-35B-A3B", 4096)}}).empty(),
+            "pairing: a projector of another width is never the model's, whatever it is called");
+        check(companion_for(CompanionKind::Projector, model, {{"/m/mmproj.gguf", proj("Qwen3.6-35B-A3B", 0)}}).empty(),
+              "pairing: nor one that says no width");
+        check(companion_for(CompanionKind::Projector, renamed,
+                            {{"/m/a.gguf", proj("Family A", 2048)}, {"/m/b.gguf", proj("Family B", 2048)}})
+                  .empty(),
+              "pairing: two different projectors that fit and none naming the model are the person's choice");
+        check(companion_for(CompanionKind::Projector, model,
+                            {{"/m/a.gguf", proj("Family A", 2048)}, {"/m/qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}}) ==
+                  "/m/qwen.gguf",
+              "pairing: of two that fit, the one naming the model");
+
+        // Fitting is not belonging: three families of one width in one folder (a phone's), one projector.
+        {
+            GgufHeaderFacts minicpm = model;
+            minicpm.arch = "minicpm";
+            minicpm.name = "MiniCPM5 15B A2.5B";
+            const std::vector<CompanionFile> flat = {{"/m/minicpm.gguf", minicpm},
+                                                     {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}};
+            check(companion_for(CompanionKind::Projector, minicpm, {{"/m/qwen.gguf", model}, flat[1]}).empty(),
+                  "pairing: a projector of another model is never taken by itself, however well it fits");
+            check(companion_for(CompanionKind::Projector, model, flat) == "/m/mmproj-qwen.gguf",
+                  "pairing: ...and is still its own model's beside the others");
+            check(companion_fits(CompanionKind::Projector, minicpm, flat[1].header),
+                  "pairing: it still fits the other, so a person may choose it");
+            check(companion_used(CompanionKind::Projector, minicpm, flat[1], {}) == "/m/mmproj-qwen.gguf",
+                  "pairing: ...and once chosen it is used");
+            // A model alone in its folder: what sits beside it was put there for it, whatever it is called.
+            const CompanionFile tower{"/g/mmproj-F16.gguf", proj("Vision Tower", 2048)};
+            GgufHeaderFacts q8 = model;
+            q8.name = "Qwen3.6-35B-A3B";
+            check(companion_for(CompanionKind::Projector, minicpm, {tower}) == tower.path,
+                  "pairing: the projector beside a model alone in its folder (#912)");
+            check(companion_for(CompanionKind::Projector, model, {tower, {"/g/q8.gguf", q8}}) == tower.path,
+                  "pairing: ...where the other models there are the same one");
+            check(companion_for(CompanionKind::Projector, model, {tower, {"/g/minicpm.gguf", minicpm}}).empty(),
+                  "pairing: ...and not where another model shares the folder");
+            check(one_model_name("gemma-4-26B-A4B-it", "gemma-4-26B-A4B-it-qat") &&
+                      one_model_name("Qwen3.6 35B A3B", "Qwen3.6-35B-A3B"),
+                  "names: a tuning of a model, and one name spelled two ways, are one model");
+            check(!one_model_name("Qwen3", "Qwen3.6 35B A3B") && !one_model_name("Qwen4 35B A3B", "Qwen3.6 35B A3B") &&
+                      !one_model_name("", "Qwen3.6"),
+                  "names: a version going on, another family, or no name, are not");
+        }
+
+        // One projector in several precisions: the smallest, of those that name the model where any do.
+        check(companion_for(CompanionKind::Projector, model,
+                            {{"/m/f32.gguf", proj("Qwen3.6-35B-A3B", 2048), 900},
+                             {"/m/f16.gguf", proj("Qwen3.6-35B-A3B", 2048), 450},
+                             {"/m/bf16.gguf", proj("Other 7B", 2048), 10}}) == "/m/f16.gguf",
+              "pairing: of two that name the model, the smallest");
+        check(companion_for(CompanionKind::Projector, renamed,
+                            {{"/m/f32.gguf", proj("Qwen3.6-35B-A3B", 2048), 900},
+                             {"/m/f16.gguf", proj("Qwen3.6-35B-A3B", 2048), 450}}) == "/m/f16.gguf",
+              "pairing: ...and of one projector's precisions where none names the model");
+        {
+            // The width as a projector file writes it: under the encoder it carries, vision or audio alone.
+            namespace fs = std::filesystem;
+            const fs::path dir = fs::temp_directory_path() / ("bmoe-proj-test-" + std::to_string(std::rand()));
+            fs::create_directories(dir);
+            auto write_projector = [&](const std::string & file, const std::string & modality) {
+                gguf_context * g = gguf_init_empty();
+                gguf_set_val_str(g, "general.architecture", "clip");
+                gguf_set_val_str(g, "general.type", "mmproj");
+                gguf_set_val_bool(g, ("clip.has_" + modality + "_encoder").c_str(), true);
+                gguf_set_val_u32(g, ("clip." + modality + ".projection_dim").c_str(), 2048);
+                gguf_set_val_u32(g, ("clip." + modality + ".embedding_length").c_str(), 1152);
+                const std::string path = (dir / file).string();
+                gguf_write_to_file(g, path.c_str(), false);
+                gguf_free(g);
+                return probe_gguf_header(path.c_str());
+            };
+            const GgufHeaderFacts vision = write_projector("vision.gguf", "vision");
+            const GgufHeaderFacts audio = write_projector("audio.gguf", "audio");
+            check(vision.ok && vision.n_embd == 2048, "header: a vision projector's width is what it hands the model");
+            check(audio.ok && audio.n_embd == 2048, "header: ...and an audio-only one's");
+            check(vision.reads_media && companion_fits(CompanionKind::Projector, model, vision),
+                  "pairing: a vision projector of the model's width fits it");
+            check(!audio.reads_media && !companion_fits(CompanionKind::Projector, model, audio),
+                  "pairing: an audio-only one does not, since the engine reads no audio");
+            fs::remove_all(dir);
+        }
+        {
+            const CompanionFile named{"/m/tuned.gguf", proj("A Fine-tune", 2048)};
+            check(companion_used(CompanionKind::Projector, model, named, folder) == "/m/tuned.gguf",
+                  "pairing: a projector the person named that fits is the one used");
+            GgufHeaderFacts wide = model;
+            wide.n_embd = 4096;
+            check(companion_used(CompanionKind::Projector, wide, named, {}).empty(),
+                  "pairing: a projector named for another model is left out, not failed on");
+        }
+        // A LoRA adapter: of the model's architecture, and never one nobody chose.
+        {
+            GgufHeaderFacts lora;
+            lora.ok = true;
+            lora.arch = model.arch;
+            lora.type = "adapter";
+            const CompanionFile named{"/m/lora.gguf", lora};
+            check(companion_fits(CompanionKind::Adapter, model, lora) &&
+                      !companion_fits(CompanionKind::Projector, model, lora),
+                  "pairing: an adapter of the model's architecture fits it, as an adapter");
+            check(companion_for(CompanionKind::Adapter, model, {named}).empty(),
+                  "pairing: an adapter beside the model is not applied unasked");
+            check(companion_used(CompanionKind::Adapter, model, named, {}) == named.path,
+                  "pairing: the adapter the person chose is");
+            GgufHeaderFacts other_arch = model;
+            other_arch.arch = "otherarch";
+            check(companion_used(CompanionKind::Adapter, other_arch, named, {named}).empty(),
+                  "pairing: ...and is left out for a model of another architecture");
+        }
 
         // The draft model that goes with a model: by the facts the speculative driver checks, never by a
         // name. The vocabulary (its count and its tokens' hash), the hidden width, and target layers the
@@ -2020,7 +2135,7 @@ static void model_files_tests() {
         check(companion_for(CompanionKind::Drafter, target, {real}) == real.path,
               "drafter pairing: a name unlike the model's ('Qwendflash') pairs on the facts");
         check(companion_for(CompanionKind::Drafter, target,
-                            {{"/m/head.gguf", head}, {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B")}, real}) ==
+                            {{"/m/head.gguf", head}, {"/m/mmproj-qwen.gguf", proj("Qwen3.6-35B-A3B", 2048)}, real}) ==
                   real.path,
               "drafter pairing: a head file or a projector beside it is no draft model");
         GgufHeaderFacts other_vocab = drafter("Qwen3.6-35B-A3B-DFlash");
@@ -2064,7 +2179,8 @@ static void model_files_tests() {
                             {{"/m/a.gguf", other_arch}, {"/m/b.gguf", other_head}, real})
                   .empty(),
               "head pairing: another architecture, another vocabulary or a draft model is none");
-        check(projector_for(model, {{"/m/draft.gguf", other}}).empty(), "pairing: a folder without a projector");
+        check(companion_for(CompanionKind::Projector, model, {{"/m/draft.gguf", other}}).empty(),
+              "pairing: a folder without a projector");
         check(name_key("Qwen3.6-35B-A3B") == "qwen3635ba3b" && name_key("Qwen3.6 35B A3B") == "qwen3635ba3b",
               "pairing: the name key keeps letters and digits only");
     }
@@ -2100,6 +2216,13 @@ static void model_files_tests() {
     h.n_block = 47;
     h.n_nextn = 1;
     check(file_role(h) == FileRole::Model, "role: a model with its own prediction head is a model");
+    // The head cut out of its model with the model's block count kept (#931): its tensors start at the head.
+    h.first_block = 46;
+    check(file_role(h) == FileRole::Draft, "role: a file whose tensors are its prediction head's alone is a draft");
+    h.split_count = 2;
+    check(file_role(h) == FileRole::Model, "role: but a split's file is not judged by the blocks it holds");
+    h.split_count = 0;
+    h.first_block = 0;
     h.type.clear();
     check(file_role(h) == FileRole::Model, "role: and so is one with no general.type");
     h.n_block = 0;
@@ -2107,12 +2230,17 @@ static void model_files_tests() {
     check(file_role(h) == FileRole::Other, "role: no transformer blocks is no language model");
     h.n_block = 10;
     h.type = "adapter";
+    check(file_role(h) == FileRole::Adapter && std::string(file_role_name(FileRole::Adapter)) == "adapter",
+          "role: a LoRA adapter says so in general.type");
+    h.type = "imatrix";
     check(file_role(h) == FileRole::Other && std::string(file_role_name(FileRole::Other)) == "other",
           "role: another file type is not a model");
     check(file_role_hint("mmproj-gemma-4-26B-A4B-it-Q8_0.gguf") == FileRole::Projector &&
               file_role_hint("sub/Model-MMPROJ-f16.gguf") == FileRole::Projector &&
               file_role_hint("mtp-gemma-4-26B-A4B-it-Q8_0.gguf") == FileRole::Draft &&
               file_role_hint("dflash-x-BF16.gguf") == FileRole::Draft &&
+              file_role_hint("my-LoRA-F16.gguf") == FileRole::Adapter &&
+              file_role_hint("Explorator-7B-Q4_0.gguf") == FileRole::Model &&
               file_role_hint("gemma-4-26B-A4B-it-Q4_0.gguf") == FileRole::Model,
           "role: a name only hints, for ordering a listing whose headers are unread");
 }
@@ -2208,6 +2336,48 @@ static void hf_tests() {
         complete_split_sets(other, {{cands[0], 2, 3}}, 8);
         check(other.size() == 5 && !other[0].complete(), "hf: a part of another split shape completes nothing");
     }
+    // The projector downloaded with a model: the repository's, by the names in its listing.
+    {
+        const json vision = json::parse(R"([
+          {"type":"file","path":"M-Q4_K_M.gguf","size":1000},
+          {"type":"file","path":"big/M-Q8_0.gguf","size":2000},
+          {"type":"file","path":"mmproj-F32.gguf","size":90},
+          {"type":"file","path":"mmproj-F16.gguf","size":45},
+          {"type":"file","path":"big/mmproj-BF16.gguf","size":46},
+          {"type":"file","path":"other/mmproj-F16.gguf","size":5}
+        ])");
+        HfRef repo;
+        parse_hf_ref("owner/M-GGUF", repo, err);
+        std::vector<HfModel> ms;
+        check(parse_hf_tree(vision, ms, err) && ms.size() == 6, "hf: a vision repository's listing");
+        pair_projectors(repo, ms);
+        const auto named = [](const std::vector<HfModel> & all, const std::string & name) {
+            return *std::find_if(all.begin(), all.end(), [&](const HfModel & m) { return m.name == name; });
+        };
+        check(named(ms, "M-Q4_K_M.gguf").projector.path == "mmproj-F16.gguf",
+              "hf: a model's projector is the smallest beside it, never one of a folder it is not in");
+        check(named(ms, "big/M-Q8_0.gguf").projector.path == "big/mmproj-BF16.gguf",
+              "hf: ...and the one in its own folder before one above");
+        const CatalogEntry with = hf_catalog_entry("https://huggingface.co", repo, named(ms, "M-Q4_K_M.gguf"));
+        check(with.files.size() == 2 && with.shards() == 1 && with.files[1].beside &&
+                  with.files[1].name == "owner_M-GGUF-mmproj-F16.gguf" && with.files[1].bytes == 45,
+              "hf: it is downloaded after the model, under its repository's name");
+        const CatalogEntry alone = hf_catalog_entry("https://huggingface.co", repo, named(ms, "mmproj-F16.gguf"));
+        check(alone.files.size() == 1 && alone.files[0].name == with.files[1].name,
+              "hf: the projector downloaded on its own is the same file");
+        // A repository of two models: each gets the projector that names it, whatever the sizes.
+        const json two = json::parse(R"([
+          {"type":"file","path":"Foo-9B-Q4_K_M.gguf","size":1000},
+          {"type":"file","path":"Bar-2B-Q4_K_M.gguf","size":500},
+          {"type":"file","path":"mmproj-Foo-9B-F16.gguf","size":80},
+          {"type":"file","path":"Bar-2B-mmproj-F16.gguf","size":20}
+        ])");
+        parse_hf_tree(two, ms, err);
+        pair_projectors(repo, ms);
+        check(named(ms, "Foo-9B-Q4_K_M.gguf").projector.path == "mmproj-Foo-9B-F16.gguf" &&
+                  named(ms, "Bar-2B-Q4_K_M.gguf").projector.path == "Bar-2B-mmproj-F16.gguf",
+              "hf: of two models in one repository, each its own");
+    }
     std::vector<HfModel> none;
     check(!parse_hf_tree(json{{"error", "Repository not found"}}, none, err) && err == "Repository not found" &&
               none.empty(),
@@ -2301,15 +2471,17 @@ static void hf_tests() {
     v = fit_verdict(in);
     check(v.mode == "not a model" && v.downloadable && v.memory.find("beside the model") != std::string::npos,
           "hf: a projector is not a model to chat with, and is offered for download beside its model");
+    // The engine pairs a draft file with its model by their headers and the plan weighs it (#931).
     in.role = "draft";
     v = fit_verdict(in);
-    check(v.mode == "not a model" && !v.downloadable, "hf: a draft head is not offered for download");
-    in.role = "projector";
-    in.role = "draft";
-    check(fit_verdict(in).mode == "not a model" && fit_verdict(in).memory.find("draft") != std::string::npos,
-          "hf: nor is a draft head");
+    check(v.mode == "not a model" && v.downloadable && v.fit == "companion" &&
+              v.memory.find("beside the model") != std::string::npos,
+          "hf: a draft head or draft model is not a model to chat with, and is offered for download beside it");
     in.role = "other";
     check(fit_verdict(in).mode == "not a model", "hf: nor a file with no transformer blocks");
+    in.role = "adapter";
+    check(fit_verdict(in).fit == "companion" && fit_verdict(in).headline.find("LoRA") != std::string::npos,
+          "hf: a LoRA adapter is said to be one, and may be downloaded");
 
     // The model loaded now is given back: loading this one unloads it first (#285). The figures are
     // the measured case: 450 MiB free with a session holding ~8.6 GB, 9323 MiB once it was unloaded.
@@ -2361,8 +2533,10 @@ static void hf_tests() {
     check(fit_verdict(f).fit == "no_streaming", "hf: so does a dense model");
     f.disk_free = 1ull << 30;
     check(fit_verdict(f).fit == "no_disk" && !fit_verdict(f).downloadable, "hf: a disk too small comes first");
-    f.role = "projector";
+    f.role = "other";
     check(fit_verdict(f).fit == "not_a_model", "hf: but a file that is no model says that first");
+    f.role = "draft";
+    check(fit_verdict(f).fit == "no_disk", "hf: a companion the disk cannot take says the disk");
 
     // The same answer for a person: a sentence with no engine term, and the tone a UI colours it by.
     const auto plain = [](const FitVerdict & w) {
@@ -3054,6 +3228,128 @@ static void url_entry_tests() {
 #endif
 }
 
+// The Hugging Face cache (#908): the layout huggingface_hub writes, its bytes under hashes and its
+// names as links, one blob in the repository's own folder and one shared between repositories.
+static void hf_cache_tests() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir =
+        fs::weakly_canonical(fs::temp_directory_path()) / ("bmoe-hf-test-" + std::to_string(std::rand()));
+    const auto write = [](const fs::path & p, const char * s) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << s;
+    };
+    const fs::path hub = dir / "hub", repo = hub / "models--unsloth--Big-GGUF", snaps = repo / "snapshots";
+
+    check(hf_cache_repo(snaps / "c1" / "Q4" / "x.gguf").id == "unsloth/Big-GGUF" && hf_cache_repo(snaps).dir == repo,
+          "hf cache: a path in a snapshot names its repository");
+    check(hf_cache_repo(repo / "blobs" / "b0").id.empty() && hf_cache_repo(hub).id.empty() &&
+              hf_cache_repo(dir / "snapshots" / "x.gguf").id.empty(),
+          "hf cache: any other path names none");
+
+    write(repo / "blobs" / "b0", "one");
+    write(hub / "blobs" / "ab" / "b1", "shard 1");
+    write(hub / "blobs" / "ab" / "b2", "shard 2");
+    write(repo / "refs" / "main", "c2");
+    write(dir / "secret.gguf", "secret");
+    write(hub / "datasets--a--b" / "snapshots" / "c1" / "data.gguf", "not a model repository");
+    for (const char * c : {"c1", "c2"})
+        fs::create_directories(snaps / c / "Q4");
+    fs::create_symlink("../../blobs/b0", snaps / "c1" / "one.gguf", ec);
+    if (ec) { // Windows without the right to make links
+        fs::remove_all(dir, ec);
+        return;
+    }
+    fs::create_symlink("../../blobs/b0", snaps / "c2" / "one.gguf", ec);
+    for (const char * n : {"1", "2"}) {
+        const std::string blob = std::string("b") + n;
+        fs::create_symlink("../../blobs/ab/" + blob, repo / "blobs" / blob, ec);
+        fs::create_symlink("../../../blobs/" + blob,
+                           snaps / "c2" / "Q4" / ("S-0000" + std::string(n) + "-of-00002.gguf"), ec);
+    }
+    fs::create_symlink(dir / "secret.gguf", snaps / "c2" / "out.gguf", ec);
+
+    const auto found = [](const fs::path & root, const std::string & folder, const std::string & first) {
+        for (const ModelFiles & m : scan_model_files(root.u8string()))
+            if (m.folder == folder && m.first == first) return m.complete();
+        return false;
+    };
+    const std::string in_hub = "models--unsloth--Big-GGUF/snapshots/";
+    check(found(hub, in_hub + "c2", "one.gguf") && found(hub, in_hub + "c2/Q4", "S-00001-of-00002.gguf"),
+          "hf cache: the cache itself lists its models, a split set in a folder of its own too");
+    check(found(repo, "snapshots/c2/Q4", "S-00001-of-00002.gguf") && found(snaps, "c2/Q4", "S-00001-of-00002.gguf") &&
+              found(snaps / "c2", "Q4", "S-00001-of-00002.gguf"),
+          "hf cache: so do one repository, its snapshots and one commit");
+    const std::vector<std::string> folders = hf_snapshot_folders(hub);
+    check(!folders.empty() && folders.front() == in_hub + "c2", "hf cache: the commit main is at comes first");
+    check(std::none_of(folders.begin(), folders.end(),
+                       [](const std::string & f) { return f.find("datasets--") != std::string::npos; }),
+          "hf cache: a dataset is not entered");
+    int once = 0;
+    for (const ModelFiles & m : scan_model_files(snaps.u8string()))
+        once += m.folder == "c2" && m.first == "one.gguf";
+    check(once == 1, "hf cache: a commit's folder is read once");
+
+    const std::vector<std::string> models = {(dir / "models").u8string(), hub.u8string()};
+    const std::vector<std::string> narrow = {(dir / "models").u8string(), snaps.u8string()};
+    const fs::path shard = snaps / "c2" / "Q4" / "S-00001-of-00002.gguf";
+    std::string out, err;
+    for (const auto & roots : {models, narrow})
+        check(confine_model_path(shard.u8string(), roots, out, err) && out == shard.u8string(),
+              "hf cache: a shard opens by its own name, beside the others: " + err);
+    check(!confine_model_path(shard.u8string(), {models.front()}, out, err), "hf cache: not where it is not listed");
+    check(!confine_model_path((repo / "blobs" / "b0").u8string(), narrow, out, err),
+          "hf cache: a blob named by hand is not opened through the snapshots");
+    for (const auto & roots : {models, narrow})
+        check(!confine_model_path((snaps / "c2" / "out.gguf").u8string(), roots, out, err),
+              "hf cache: a link in a snapshot to anything but a blob is refused");
+
+    // The same folders added through a link under another name.
+    const fs::path alias = dir / "mine";
+    fs::create_directory_symlink(snaps, alias, ec);
+    check(found(alias, "c2/Q4", "S-00001-of-00002.gguf") &&
+              hf_cached_repo_id(alias / "c2" / "one.gguf") == "unsloth/Big-GGUF",
+          "hf cache: it is recognised through a link to it");
+
+    ModelDeletion d;
+    bool not_found = false;
+    for (const auto & [root, rel] :
+         {std::pair{alias, std::string("c2/one.gguf")}, std::pair{hub, in_hub + "c2/one.gguf"},
+          std::pair{snaps, std::string("c2/one.gguf")}, std::pair{snaps / "c2", std::string("one.gguf")}})
+        check(!find_model_to_delete(root.u8string(), rel, d, not_found, err) && !not_found && d.paths.empty() &&
+                  err.find("unsloth/Big-GGUF") != std::string::npos,
+              "hf cache: a model in it is not deleted from here: " + err);
+    fs::remove_all(dir, ec);
+}
+
+#if !defined(_WIN32)
+// Where the cache is, by the environment entries Hugging Face's tools read, in their order.
+static void hf_hub_dir_tests() {
+    const char * names[] = {"HOME", "HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"};
+    std::map<std::string, std::string> saved;
+    for (const char * n : names) {
+        if (const char * v = std::getenv(n)) saved[n] = v;
+        unsetenv(n);
+    }
+    check(frontend::hf_hub_dir().empty(), "hf cache: no home, no cache");
+    setenv("HOME", "/h", 1);
+    check(frontend::hf_hub_dir() == "/h/.cache/huggingface/hub", "hf cache: in the home folder by default");
+    setenv("XDG_CACHE_HOME", "/x", 1);
+    check(frontend::hf_hub_dir() == "/x/huggingface/hub", "hf cache: XDG_CACHE_HOME moves it");
+    setenv("HF_HOME", "~/hf", 1);
+    check(frontend::hf_hub_dir() == "/h/hf/hub", "hf cache: HF_HOME before it, ~ as the home folder");
+    setenv("HF_HUB_CACHE", "/c", 1);
+    check(frontend::hf_hub_dir() == "/c", "hf cache: HF_HUB_CACHE before all");
+    for (const char * n : names) {
+        const auto it = saved.find(n);
+        if (it == saved.end())
+            unsetenv(n);
+        else
+            setenv(n, it->second.c_str(), 1);
+    }
+}
+#endif
+
 static void model_delete_tests() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("bmoe-del-test-" + std::to_string(std::rand()));
@@ -3511,7 +3807,12 @@ void header_facts_tests() {
     h.reads_target = true;
     h.n_target_layers = 6;
     h.target_layer_max = 7;
+    h.first_block = 30;
+    h.split_no = 31;
+    h.split_count = 32;
+    h.split_tensors = 33;
     h.n_embd = 8;
+    h.reads_media = true;
     h.n_vocab = 9;
     h.vocab_hash = 0xfedcba9876543210ull;
     h.name = "n";
@@ -3574,7 +3875,7 @@ static void calibration_tests() {
     const auto run = [&log](const std::string & path, const std::string & regime, double predicted, double measured,
                             int tokens) {
         log.begin({{"path", path}, {"regime", regime}, {"priced_tok_s", predicted}});
-        log.measured(path, {{"s_per_token", 1.0 / measured}, {"tokens", tokens}});
+        log.measured(path, {{"s_per_token", 1.0 / measured}, {"tokens", tokens}}, RunLog::Keep::when_read);
     };
     run("a", "streamed", 20.0, 14.0, 200);
     run("b", "streamed", 10.0, 7.0, 200);
@@ -3588,6 +3889,150 @@ static void calibration_tests() {
     run("e", "held", 40.0, 1.0, 200);
     run("f", "held", 40.0, 1.0, 200);
     check(log.calibration("held") == 0.25, "calibration: bounded, so odd turns do not reprice every model at will");
+}
+
+// The runs outlive the process: kept in their file at each run and at each change of what one measured,
+// read back by the next server, capped, and served to clients without what loading one takes.
+static void run_log_tests() {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bmoe_server_test_runs.json";
+    std::filesystem::remove(path);
+    std::string first;
+    {
+        RunLog log;
+        log.keep_in(path.u8string());
+        first = log.begin({{"model", "a.gguf"},
+                           {"path", "/m/a.gguf"},
+                           {"settings", {{"ctx-size", "8192"}}},
+                           {"plan", {{"values", {{"device-cache", "512"}}}}}});
+        log.measured("/m/a.gguf", {{"s_per_token", 0.1}, {"tokens", 64}}, RunLog::Keep::when_read);
+        for (int i = 0; i < (int) RunLog::k_max + 3; ++i)
+            log.begin({{"model", "b.gguf"}, {"path", "/m/b.gguf"}});
+        check(log.list().size() == RunLog::k_max, "runs: capped at k_max, the oldest dropped");
+        check(log.find(first).is_null(), "runs: a run past the cap is gone");
+    }
+    {
+        RunLog log;
+        log.keep_in(path.u8string());
+        check(log.list().size() == RunLog::k_max, "runs: read back by the next server");
+        const std::string id = log.begin({{"model", "a.gguf"}, {"path", "/m/a.gguf"}, {"settings", {{"k", "v"}}}});
+        check(id != first && !log.find(id).is_null(), "runs: ids are not given twice across restarts");
+        const json listed = log.list()[0];
+        check(!listed.contains("path") && !listed.contains("settings") && !listed.contains("plan") &&
+                  listed.value("id", "") == id,
+              "runs: a client reads names only, never the path, the settings or the plan");
+        log.measured("/m/a.gguf", {{"s_per_token", 0.05}, {"tokens", 40}}, RunLog::Keep::when_read);
+    }
+    {
+        RunLog log;
+        log.keep_in(path.u8string());
+        const json r = log.list()[0];
+        check(std::abs(r.value("measured_tok_s", 0.0) - 20.0) < 1e-9 && r.value("tokens", 0) == 40,
+              "runs: a run's first turn long enough to time is kept as the list is read");
+        check(log.find(r.value("id", "")).value("settings", json::object()).value("k", "") == "v",
+              "runs: the settings a run loads again with are kept");
+        // Later turns, as the list is read, stay in memory: the file is written again only as the run ends.
+        log.measured("/m/a.gguf", {{"s_per_token", 0.04}, {"tokens", 90}}, RunLog::Keep::when_read);
+        check(std::abs(log.list()[0].value("measured_tok_s", 0.0) - 25.0) < 1e-9,
+              "runs: the list reads the latest turn");
+        RunLog peek;
+        peek.keep_in(path.u8string());
+        check(peek.list()[0].value("tokens", 0) == 40, "runs: a later turn read in the list is not a write");
+        log.measured("/m/a.gguf", json{{"s_per_token", 0.04}, {"tokens", 90}}, RunLog::Keep::at_end);
+        RunLog after;
+        after.keep_in(path.u8string());
+        check(after.list()[0].value("tokens", 0) == 90, "runs: what the run measured since is written as it ends");
+    }
+    {
+        // A count that is not one: ids go on past every id kept, never one a run already has.
+        std::ifstream in(path, std::ios::binary);
+        json doc = json::parse(in);
+        in.close();
+        doc["next_id"] = "seven";
+        std::ofstream(path, std::ios::binary) << doc.dump();
+        RunLog log;
+        log.keep_in(path.u8string());
+        const size_t kept = log.list().size();
+        const std::string id = log.begin({{"model", "c.gguf"}, {"path", "/m/c.gguf"}});
+        int same = 0;
+        for (const json & r : log.list())
+            same += r.value("id", "") == id;
+        check(kept == RunLog::k_max && same == 1, "runs: a damaged next id still gives a new id");
+    }
+    {
+        std::ofstream(path, std::ios::binary) << "not json";
+        RunLog log;
+        log.keep_in(path.u8string());
+        check(log.list().empty(), "runs: a file that does not parse is a list not kept");
+    }
+    std::filesystem::remove(path);
+}
+
+// The record of the last load: written when a load begins, gone when it ends quietly, a notice when it
+// fails, and, found still "loading" by the next server, a load that ended the process.
+static void load_notice_tests() {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bmoe_server_test_last_load.json";
+    std::filesystem::remove(path);
+    {
+        LoadNotice n;
+        check(n.keep_in(path.u8string(), 1).is_null(), "last load: nothing to say on a first start");
+        n.begun("/m/a.gguf", 10);
+        check(std::filesystem::exists(path) && n.current().is_null(),
+              "last load: kept while it runs, and no notice meanwhile");
+        n.ended_quietly();
+        check(!std::filesystem::exists(path) && n.current().is_null(), "last load: a load that opened leaves nothing");
+        n.begun("/m/a.gguf", 11);
+        n.failed("/m/a.gguf", "could not load the model: /m/a.gguf (out of memory)", 12);
+        const json f = n.current();
+        check(f.value("outcome", "") == LoadNotice::k_failed &&
+                  f.value("message", "") == "could not load the model: a.gguf (out of memory)" &&
+                  f.value("model", "") == "a.gguf" && !f.contains("path"),
+              "last load: a failure is said, by file name, the path out of its message too");
+    }
+    {
+        LoadNotice n;
+        check(n.keep_in(path.u8string(), 20).value("outcome", "") == LoadNotice::k_failed,
+              "last load: a failure is still said after a restart");
+        n.dismiss();
+        check(n.current().is_null() && !std::filesystem::exists(path), "last load: dismissed, it is not said again");
+        n.begun("/m/b.gguf", 21);
+        n.dismiss();
+        check(std::filesystem::exists(path), "last load: a load under way is not dismissed");
+    }
+    {
+        // The process ended with the load still running: the next server says so.
+        LoadNotice n;
+        const json e = n.keep_in(path.u8string(), 30);
+        check(e.value("outcome", "") == LoadNotice::k_ended_engine && e.value("model", "") == "b.gguf",
+              "last load: a load the process never saw end is one that ended it");
+        LoadNotice again;
+        check(again.keep_in(path.u8string(), 31).value("outcome", "") == LoadNotice::k_ended_engine,
+              "last load: said until a load or a dismissal, across restarts");
+    }
+    {
+        // A record of a kind this build does not write says nothing, and does not stop the start.
+        std::ofstream(path, std::ios::binary)
+            << R"({"version":1,"outcome":7,"model":"a.gguf","path":"/m/a.gguf","message":"","at":1})";
+        LoadNotice n;
+        check(n.keep_in(path.u8string(), 40).is_null() && !std::filesystem::exists(path),
+              "last load: a damaged record is dropped");
+    }
+    {
+        // Asked to stop while a load runs (SIGTERM, Ctrl-C): a stop, not a load that ended the engine.
+        LoadNotice n;
+        n.keep_in(path.u8string(), 50);
+        n.begun("/m/a.gguf", 51);
+        LoadNotice::forget_loading_on_stop();
+#ifndef _WIN32
+        check(!std::filesystem::exists(path), "last load: a stop someone asked for takes the record away");
+        LoadNotice next;
+        check(next.keep_in(path.u8string(), 52).is_null(), "last load: and the next start says nothing");
+#endif
+        n.ended_quietly();
+        n.failed("/m/a.gguf", "out of memory", 53);
+        LoadNotice::forget_loading_on_stop();
+        check(std::filesystem::exists(path), "last load: a failure is kept through a stop");
+    }
+    std::filesystem::remove(path);
 }
 
 static void discover_tests() {
@@ -4184,6 +4629,8 @@ int main() {
     model_files_tests();
     hf_tests();
     calibration_tests();
+    run_log_tests();
+    load_notice_tests();
     header_facts_tests();
     discover_tests();
     model_pick_tests();
@@ -4197,6 +4644,10 @@ int main() {
     client_watch_tests();
     url_entry_tests();
     model_delete_tests();
+    hf_cache_tests();
+#if !defined(_WIN32)
+    hf_hub_dir_tests();
+#endif
     model_folders_tests();
     chat_stream_tests();
     param_key_tests();

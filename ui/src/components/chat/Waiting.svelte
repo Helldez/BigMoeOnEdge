@@ -1,14 +1,19 @@
 <script lang="ts">
-  // Where the answer will be, before its first word (docs/screens.md, "Conversation"): the logo
-  // breathing, a few words on the stage, and while the prompt is read a thin bar that fills with
-  // the engine's own count (`prefill` events). No figure: a long prompt on a slow device is minutes
-  // of reading, and what a person needs is to see it move, not a percentage.
+  // Moe at the conversation's end while a round goes on (docs/screens.md, "Conversation"): its mood
+  // and a few words say the stage, and while the prompt is read a thin bar fills with the engine's
+  // own count (`prefill` events); once the answer is done, glad for a moment, then gone with its
+  // place kept, so the answer being read does not jump. No figure: a long prompt on a slow device
+  // is minutes of reading, and what a person needs is to see it move, not a percentage.
   import { prefillShare } from '../../lib/agent';
-  import Logo from '../Logo.svelte';
+  import { roundStage } from '../../lib/mood';
+  import Moe from '../Moe.svelte';
   import { agent } from '../../stores/agent.svelte';
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
   import { clock } from '../../stores/clock.svelte';
+
+  /** `done`: the round is over, its answer just finished; `gone`: and said long enough. */
+  let { done = false, gone = false }: { done?: boolean; gone?: boolean } = $props();
 
   // Past this many seconds of reading, the words say a long message takes a while: what moves is
   // then the bar, and the words own up to the wait.
@@ -27,22 +32,26 @@
     if (reading) since = Date.now();
   });
 
-  let words = $derived.by(() => {
-    // One order on every UI: a model still loading, the message on its way, the prompt read, then
-    // the wait for the first word.
+  let stage = $derived.by(() => {
     const state = server.info?.state;
-    if (agent.route === 'local' && (state === 'loading' || state === 'planning')) return t('buddy.loading');
-    if (agent.sending) return t('waiting.sending');
-    if (reading) return (clock.now - since) / 1000 > LONG_READ_S ? t('waiting.readingLong') : t('waiting.reading');
-    return t('buddy.thinking');
+    const last = agent.items[agent.items.length - 1];
+    return roundStage({
+      loading: agent.route === 'local' && (state === 'loading' || state === 'planning'),
+      asking: agent.current?.state === 'waiting',
+      sending: agent.sending,
+      reading,
+      longRead: reading && (clock.now - since) / 1000 > LONG_READ_S,
+      writing: last?.kind === 'assistant' && !!last.text,
+      done,
+    });
   });
 </script>
 
-<div class="waiting" role="status" aria-live="polite">
-  <span class="mark"><Logo size={28} /></span>
+<div class="waiting" class:gone role="status" aria-live="polite">
+  <Moe mood={stage.mood} size={28} />
   <div class="body">
-    <p>{words}</p>
-    {#if bar}
+    <p class="on-mat">{t(stage.words)}</p>
+    {#if bar && !done}
       <span class="bar" aria-hidden="true"><span class="fill" style:transform="scaleX({share})"></span></span>
     {/if}
   </div>
@@ -55,8 +64,8 @@
     gap: var(--s3);
     padding: var(--s2) 0;
   }
-  .mark {
-    flex: none;
+  .gone {
+    visibility: hidden;
   }
   .body {
     display: flex;
@@ -67,6 +76,7 @@
     max-width: 16rem;
   }
   p {
+    align-self: flex-start;
     margin: 0;
     font-size: var(--fs-md);
     font-weight: 550;
@@ -85,8 +95,5 @@
     background: var(--series-3);
     transform-origin: left;
     transition: transform 0.6s ease-out;
-  }
-  .mark {
-    animation: pulse 1.4s ease-in-out infinite alternate;
   }
 </style>

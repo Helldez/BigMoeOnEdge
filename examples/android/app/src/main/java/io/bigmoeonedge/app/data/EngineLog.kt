@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import java.io.File
-import java.io.FileWriter
+import java.io.FileOutputStream
 
 /**
  * The engine's own log, kept in a file as the server writes it, for a report.
@@ -15,6 +15,10 @@ import java.io.FileWriter
  * appended here and flushed, and the previous start's file is kept beside it: the start after a
  * failure is usually the one that comes next, and it must not overwrite what it would explain.
  * Only the engine's own lines: its plan, its memory figures, the model and device it ran on.
+ *
+ * Each line is synced to storage, not only flushed: a flush hands it to the kernel, and a phone that
+ * restarts loses what the kernel had not yet written, which is the very end of the log - the lines a
+ * load that took the phone down would be reported by (#927). A load writes a few hundred lines.
  */
 object EngineLog {
     private const val DIR = "logs"
@@ -23,13 +27,27 @@ object EngineLog {
 
     private fun dir(ctx: Context): File? = ctx.getExternalFilesDir(null)?.let { File(it, DIR) }
 
+    /** One start's log: every line written through to storage before the next is taken. */
+    class Sink(private val out: FileOutputStream) {
+        fun line(text: String) {
+            runCatching {
+                out.write((text + "\n").toByteArray())
+                out.fd.sync()
+            }
+        }
+
+        fun close() {
+            runCatching { out.close() }
+        }
+    }
+
     /** Move the last start's log aside and open a fresh one, or null where there is no storage. */
-    fun open(ctx: Context): FileWriter? {
+    fun open(ctx: Context): Sink? {
         val d = dir(ctx) ?: return null
         if (!d.isDirectory && !d.mkdirs()) return null
         val cur = File(d, NAME)
         if (cur.length() > 0) cur.renameTo(File(d, PREVIOUS))
-        return runCatching { FileWriter(cur) }.getOrNull()
+        return runCatching { Sink(FileOutputStream(cur)) }.getOrNull()
     }
 
     /** The logs there are to share, the current start's first. */

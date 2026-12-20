@@ -26,6 +26,7 @@ import type {
   HfAdded,
   HfFacts,
   HfModelsResponse,
+  HfPick,
   HfSearchResponse,
   Info,
   MetricsRecords,
@@ -182,20 +183,19 @@ export const api = {
   hfModels: (repo: string, token?: string) =>
     request<HfModelsResponse>('POST', 'api/hf/models', token ? { repo, token } : { repo }, isHfModelsResponse),
   /** One model's header against this machine, before any download. */
-  hfInspect: (repo: string, name: string, token?: string) =>
-    request<HfFacts>('POST', 'api/hf/inspect', token ? { repo, name, token } : { repo, name }, isHfFacts),
+  hfInspect: (pick: HfPick) => request<HfFacts>('POST', 'api/hf/inspect', pick, isHfFacts),
   /** A catalog entry's header against this machine, before its download. */
   inspectEntry: (id: string) => request<CatalogCheck>('POST', 'api/models/inspect', { id }, isCatalogCheck),
   /** The model as a catalog entry; the download is then `download(id)`. */
-  hfAdd: (repo: string, name: string, token?: string) =>
-    request<HfAdded>('POST', 'api/hf/add', token ? { repo, name, token } : { repo, name }, isHfAdded),
+  hfAdd: (pick: HfPick) => request<HfAdded>('POST', 'api/hf/add', pick, isHfAdded),
   /** Models found at the publishers the server's sources name, answered from what it keeps; `refresh`
    *  asks for a new look in the background. */
   discover: (refresh = false) =>
     request<DiscoverResponse>('GET', refresh ? 'api/discover?refresh=1' : 'api/discover', undefined, isDiscoverResponse),
-  /** A discovered model as a catalog entry, at the commit it was found at; the download is then `download(id)`. */
+  /** A discovered model as a catalog entry, at the commit it was found at; the download is then `download(id)`.
+   *  Without a projector: the size and the speed its row shows are the model's alone. */
   discoverAdd: (m: DiscoveredModel) =>
-    request<HfAdded>('POST', 'api/hf/add', { repo: `${m.repo}/tree/${m.revision}`, name: m.name }, isHfAdded),
+    request<HfAdded>('POST', 'api/hf/add', { repo: `${m.repo}/tree/${m.revision}`, name: m.name, projector: false }, isHfAdded),
   removeAdded: (id: string) => request<unknown>('DELETE', `api/hf/entry/${encodeURIComponent(id)}`),
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),
@@ -217,6 +217,11 @@ export const api = {
   runs: () =>
     request<{ runs: RunEntry[] }>('GET', 'api/runs', undefined, (v): v is { runs: RunEntry[] } =>
       typeof v === 'object' && v !== null && Array.isArray((v as { runs?: unknown }).runs)),
+  /** Load a run again as it was: its settings and the plan it opened on, measuring nothing. A load
+   *  stopped meanwhile answers 400 `stopped`, as `load` does. */
+  loadRun: (id: string) => request<unknown>('POST', 'api/runs/load', { id }),
+  /** The person read what came of the last load (`Info.last_load`): it is not said again. */
+  dismissLastLoad: () => request<unknown>('POST', 'api/last-load/dismiss'),
   /** The per-token metrics records the server keeps, and whether it writes one for each load. */
   metricsRecords: () => request<MetricsRecords>('GET', 'api/metrics/records', undefined, isMetricsRecords),
   /** Record (or stop recording) from the next load on; the server keeps the choice. */

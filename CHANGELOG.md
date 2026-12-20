@@ -7,10 +7,239 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **The last runs are on Models, each with Load again** (#939). The runs the server made are kept in its
+  data folder now, so the list outlives a restart of the engine (an app that ends its engine, or one the
+  system ends, used to show an empty list). Load again opens a run with the settings and the plan it ran
+  with, without measuring the machine again (`POST /api/runs/load`); the Wizard's Last runs has the same
+  button. On every UI. The file is written a few times a run (as it begins, at its first answer long
+  enough to time, as it ends), never an answer's, and keeps neither the plan's long explanation nor what
+  the server was launched with. A run asked for while a load or a measurement is under way is refused
+  before any setting changes.
+- **Unload is on the model bar** (#939): the engine card at the foot of the sidebar on the web and desktop UI,
+  with Stop there while a model is measured for or loads, and the status line on Android and iOS, which now
+  names the model loaded. No more looking for the loaded model's row on Models.
 - **The Wizard shows the model's characteristics**, the ones its check shows before the download:
   architecture, experts and how many a token uses, layers, what stays in memory, what streams from
   flash and how much of it a token reads, size on disk. On the web, desktop, Android and iOS, from one
   list; `GET /api/plan`'s `model_facts` carries `arch`, `n_layer`, `n_moe_layer` and `resident_bytes`.
+
+### Fixed
+- **A load that did not open the model is said wherever the person is** (#939), with why, and also when
+  the engine itself stopped while the model loaded: the server keeps a small record while a load runs, so
+  the next start knows the last load ended the process. The notice (`last_load` in `GET /api/info`) stays
+  across restarts until the next load or a dismissal (`POST /api/last-load/dismiss`), which also takes the
+  host out of `error`, so the notice does not come back as the old error banner. A stop the process is asked
+  for (SIGTERM or SIGINT: an app stopping its engine, a service manager, Ctrl-C) is a load stopped, never
+  told as one that ended the engine; a damaged record is dropped, never a reason not to start. The notice
+  names the file, never its path. Before, a
+  failed load was said only on Models, and a load that crashed the engine left nothing but an empty model
+  bar.
+
+### Documentation
+- **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the
+  Wizard, and Qwen4 on a 16 GB Mac and six graphics cards. It loads only when played.
+
+## [0.58.0] - 2026-12-19
+
+### Added
+- **The sidebar says which version is running** (#932, from #930), at its foot under the engine card, on
+  the web and desktop UI. It is the engine's own number from `GET /api/info`, as the phone apps show it
+  in Settings, so a browser on a server elsewhere names that server's version. A bug report no longer has
+  to ask for it.
+- **`scripts/gguf-npu-coverage.py` says which tensor types the Hexagon NPU's matmul refuses**, from the
+  header of a partly downloaded gguf, before the weights are fetched. The accepted set and the type names
+  are read from llama.cpp's sources, and the exit status can gate a download (`docs/npu-prefill.md`).
+  By @ChristianKurz (#916).
+- **Mistral's NemoChonk models load** with llama.cpp moved to upstream `76559a2` of 2026-12-19, 311 commits
+  past the 0.56 base. The fork's commits moved with it ([docs/seam.md](docs/seam.md)); every
+  byte-identity gate passes on the new pin. NemoChonk has no gate of its own yet.
+- **Qualcomm's Adreno kernels ship with their licence.** The OpenCL backend calls Qualcomm's binary kernels
+  for the dense matmuls and flash attention of a prompt on Adreno 840/850 phones and Snapdragon X2 laptops
+  (decode is unchanged). The Windows ARM64 archive and now the APK carry the library as Qualcomm publishes
+  it, with `LICENSE-adreno-opencl-kernels.txt` beside it. A build that was to fetch it and could not fails,
+  so no release goes out without it by chance, and the release and PR builds check both files are there.
+
+### Fixed
+- **A plan no longer counts on taking back memory that nothing can take back** (#927). On a 12 GB
+  phone, Qwen4-35B-A3B planned to hold 5.6 GiB with 5.5 free and the phone restarted while it loaded.
+  Two rules let the plan reach that point: the expert cache moved onto a device that shares the host's
+  memory (the NPU or the GPU) kept the room the plan had left it as a cache the kernel may drop, which a
+  device buffer is not (the plan held 5066 of 5066 MiB, 2554 of them on the NPU); and the dense weights
+  stayed pinned in a plan whose memory account was already over its ceiling (4158 of 3577 MiB with the
+  prompt on OpenCL). The device cache now gives that room back and is charged as locked memory, the
+  prefill device it replaced leaves the account, and a plan over its ceiling holds the dense weights
+  as ordinary memory, which the system can still compress, rather than pinned. The account's line says
+  when a run is over what it may use. A dense policy set by hand is kept.
+- **The Android app's engine log survives a phone restart** (#927). Each line is written through to
+  storage instead of only flushed, so a load that takes the phone down still leaves the log that
+  explains it under Metrics.
+- **`--auto` finds the device cache that drafts, on a machine whose GPU shares the memory** (#925). A streamed
+  model is served from the cores or from a device expert cache, and the two were compared without a draft;
+  the model's own head was considered only for the side that had won. Where the cache alone was the slower
+  one, the cache drafting with the head was never tried. The device side is now weighed with the draft it
+  would serve with, measured where a load timed it. With `--mtp` or `--drafter` typed, each load now also
+  keeps what its side decoded, so the choice settles on a measurement instead of two close estimates.
+- **A routing record taken while the model drafts is read one token at a time.** Such a load records every
+  verify as one batch of several positions, and each was counted as a single token: a verify then looked
+  twice as heavy to read, and the plan priced the draft at half its speed or less and kept it off. Records
+  already on disk are read correctly too.
+- **An MTP head in a file of its own is paired with its model, and can be downloaded** (#931, from #930).
+  Head files cut out of their model keep the model's block count (ggml-org's and unsloth's Qwen4-35B-A3B
+  heads declare 41 blocks and carry only block 40), and the server counted a file as a head only where
+  every declared block was one. So it listed such a file as a model, never paired it, dropped it when it
+  was chosen in Settings, and the Hugging Face check refused to download it. A file not part of a split
+  whose tensors start at its first prediction block is now a head, read from the header (`first_block`).
+  The check also offers a draft file (a head or a draft model) for download like a projector or an
+  adapter, where it lands beside the models and is paired by its header.
+- **A compute module that hangs on first load no longer holds up every start** (#862). The server
+  and CLI try the module in a child first. After 120 seconds they stop the child and continue with
+  the other backends. The log and app name the skipped module and say how to retry. The desktop
+  shows which module it is waiting for. A module skipped this way is checked again on the first start
+  of the next release. By @gjjkbssg (#921).
+  [How it works](docs/backends.md#when-a-backend-module-never-finishes-loading).
+- **The Android app keeps one API key when the engine serves this phone alone.** With "Serve on the
+  network" off the engine took a new random key on every start, so a script or another app on the same
+  phone lost access at each restart. The key saved with the install is now used in both modes, and
+  Settings shows it with the local address (`http://127.0.0.1:<port>/v1`). The server still listens on
+  loopback alone. By @ChristianKurz (#915).
+- **0.57.1's Windows ARM64 archive carried Qualcomm's Adreno library without its licence.** The licence
+  ships with it from this release, and `THIRD_PARTY_LICENSES` names Wuffs and the Vulkan shader compiler
+  (shaderc, glslang, SPIRV-Tools, SPIRV-Headers) that the new base builds in. The configure now fails
+  while a library llama.cpp registers a licence for has no section there.
+- **A bump can no longer silence a backend feature.** The entry points the engine asks a backend for by
+  name are listed in one header (`core/src/util/backend_procs.h`), and the `llama_contract` test fails when
+  the pinned llama.cpp no longer exports one, where the feature used to stop without a word.
+
+### Changed
+- **A release is built from its tag into a draft, and published whole.** Pushing the tag starts the APK
+  and desktop builds, which attach every file at the end to the release's draft, as llama.cpp's release
+  does; a person publishes the draft once it is complete, so nobody meets a release with half its files.
+  `scripts/gpu-cache-check.sh` says before tagging whether main has cached the GPU modules the release
+  needs (one not cached is built by the release, hours for CUDA on Windows), and the desktop build says
+  it at its top. Each file attached as soon as it was built (0.57.1's run) is withdrawn: it published a
+  release in pieces. Steps in `docs/releasing.md`.
+- **An image's size is read by the decoder that encodes it.** Upstream decodes images with Wuffs and no
+  longer vendors stb; the engine asks mtmd for an image's size (`mtmd_helper_get_media_meta`) before it
+  decodes, so what is refused for its size and what the encoder reads agree.
+- **A model's own MTP head reserves its real row width** (`llama_model_n_embd_nextn`): wider than the
+  embedding on a model with hyper-connections (Qwen 4, DeepSeek V4), where its device rows were sized short.
+- **The Android build needs no shader compiler.** The Vulkan backend builds its own and compiles its
+  shaders on the phone; `scripts/android-gpu-deps.sh` no longer fetches SPIRV-Headers or looks for glslc.
+
+### Tests
+- **G25h compares a device cache filled in place with the same cache filled by copies.** The model held
+  whole computes on another path with its own rounding, on the old pin as on the new: logprobs differed from
+  the first token, and the text agreed only until a near-tie flipped. The same cache with its misses copied,
+  no read-ahead, no lend, no warm, is identical bit for bit, token for token, with the read-ahead, the
+  lend and the warm each held to it.
+- **CI builds the Hexagon backend's host side without the SDK** (upstream's `GGML_HEXAGON_STUB`) on the
+  pinned fork and runs every suite upstream's own CI runs, on the same runner, on every PR.
+
+## [0.57.1] - 2026-12-16
+
+### Fixed
+- **A projector is no longer paired with every model of its width.** Since 0.57.0 a projector found
+  beside a model was used for any model as wide as it, and models of one width are many: on a phone with
+  one folder of models, Qwen3.6's projector went with MiniCPM5 and Qwen4 as well, costing its memory and
+  giving them images encoded for another model. A load now takes one by itself only where it fits and
+  belongs: its `general.name` names the model (a tuning such as `-qat` still does), or the model is alone
+  in its folder (#912's case). One that only fits is still offered in Settings, Projector file, and the
+  Models list says "fits …: choose it in Settings" on every UI.
+
+## [0.57.0] - 2026-12-16
+
+### Added
+- **Models already in the Hugging Face cache are used where they are** (#908). Adding
+  `~/.cache/huggingface/hub`, or any folder of a model in it, lists the models by name with their
+  repository, split sets too, and nothing is downloaded or copied. Where the cache holds models, Add a
+  folder of models offers it. They load from another device as well, by name and not by the hash the
+  cache keeps them under, and are never deleted from here: other programs share them.
+- **Moe says what the model is at, on every UI**: nine moods in place of four, each its own pair of
+  eyes (ready, measuring, loading, reading, writing, waiting for you, glad, error, asleep). It stands
+  at the end of a conversation for the whole round, where the plain logo showed only before the first
+  word, and is glad for a moment once the answer is done. A mood stays at least a second and Moe
+  blinks between two, so a quick change is seen; with reduced motion only the eyes change. The moods
+  and their times are in `design/logo.json` ([docs/design.md](docs/design.md), "The mascot").
+- **A model brings its projector** (#897). Adding a vision model from a Hugging Face repository downloads
+  the repository's projector with it (a tick on the check leaves it out; `"projector": false` over the
+  API), so it reads images with nothing to place by hand. Repositories all name theirs `mmproj-F16.gguf`
+  or so, and one folder keeps one of them: it is now saved under its repository's name, shared by the
+  quantizations of one repository and fetched once. **Projector file** and **Image tokens** are in Settings
+  on every UI, where they were hidden, and the first lists the ones found.
+- **LoRA adapters** (#897). `--lora FILE` and `--lora-scale` apply one adapter over a streamed or a held
+  model, gated byte for byte on every expert layout, and priced by `--auto`. On every UI an adapter is
+  listed on Models with the models it was made for, with **Use** and **Stop using**, and is in Settings;
+  none is ever applied unasked. The Hugging Face check names an adapter as one and lets it be downloaded.
+- **Models says what each companion file goes with** (#897): a projector, an adapter or a draft file names
+  the models on this machine it fits (`goes_with` in `GET /api/models`).
+
+### Changed
+- **The conversation lies on the Wizard's cutting mat, on every UI**: the web and desktop showed only
+  its fine lines, faded, and the phone apps a plain ground. Words with no sheet of their own sit on a
+  wash of the ground, so no line runs through them. The grid is centred on its box, a firm line through
+  the middle both ways, and has no ruler ticks: it no longer starts hard at the left edge. The mat's
+  measures, until now written by hand in the CSS, the Kotlin and the Swift, are in `design/mat.json`,
+  from which `scripts/design.py` writes each UI's ([docs/design.md](docs/design.md)).
+
+### Fixed
+- **The device cache gates no longer fail at random on Windows, or pass without a cache.** The loopback
+  device they run on reports the system's free memory there, so a few MiB taken by another process
+  came off a 4 MiB cache and left none: `G25w the warm filled no slot`, while the other G25 gates
+  passed having tested nothing. The gates now keep their cache and fail when it is not the size
+  they asked for, which a run's summary says (`RunSummary::device_cache_mb`). The engine's rule for
+  real devices is unchanged.
+- **A phone with a Hexagon v85 NPU gets its NPU** (#767). The APK built DSP skels from a list of
+  generations written by hand that ended at v81, while the pinned llama.cpp's backend asks a v85
+  phone for a v85 one, so the phone ran its prompts on the CPU with nothing in the log. No build
+  names a target any more, and each comes from where llama.cpp keeps it: the Hexagon skels and the
+  CUDA architectures from its own CMake (`cmake/llama_targets.cmake`: a `bmoe-htp-skels` target for
+  every skel ggml-hexagon declares, and for the shipped CUDA pack ggml's list with each PTX-only
+  architecture also as machine code), the HIP targets and the Snapdragon toolchain image from its release workflow, read
+  as YAML (`scripts/llama-targets.py`, replacing `check-gpu-targets.py`). A llama.cpp bump now
+  brings its new targets along. The APK's Hexagon build moves with it to the toolchain image llama.cpp's own
+  release uses (v0.8, Hexagon SDK 6.7). Found and checked on a v85 phone by @ChristianKurz (#913).
+- **A startup log names the backend module it reached** (#862). The server logs each backend pack
+  preload, each bundled variant it inspects, and each registration with its result and elapsed
+  time. An unreadable variant gets the system loader error and a variant without the entry point
+  gets an explanation. Windows handles probe errors without a missing-DLL dialog. Bundled
+  modules keep ggml's family order and variant scores, and an explicit `GGML_BACKEND_PATH`
+  still loads before installed packs are registered. When the server binds its port but never
+  answers, the desktop app shows the end of the startup log. By @gjjkbssg (#871).
+- **bmoe-server warms the device cache again when the plan turns that on.** The server rebuilds a load
+  from parameter values, and the experts `plan.cache-warm` picks from the routing record are not a
+  parameter, so a planned or pinned `device-cache-warm` opened with an empty list and read nothing.
+  One server function (`carry_plan_lists`) now takes every config a load opens, the load's own, its
+  fallback half and the other side, with the plan its values came from, also a plan applied by hand
+  and loaded without auto planning, and gives it that plan's list where the model is the plan's and the
+  switch is still on (`srv.load.warm-lists`); a list never goes to another model. A load whose config
+  has the warm and a device cache on but no list logs a warning (`srv.load.warm-unlisted`). A load whose
+  plan fails no longer runs the previous plan's list, and the plan layer and the plan behind it change in
+  one step. bmoe-cli was not affected. Server checks: a warm planned, one applied by hand, and another
+  model with the switch pinned on, which opens with no list and logs the warning once (#893).
+  By @pt7777 (#894).
+- **A device expert cache is planned only where the device computes from it** (#904). llama.cpp's MoE
+  cache gives each layer a view of one large tensor, and the Snapdragon NPU's backend refuses a matmul on
+  a quantized weight that is a view: the cache was allocated and never read, and a model planned at 47
+  tok/s ran at 4-5 with its experts computed on the processor from the mapping. The plan now asks each
+  device that question too (`runs_expert_view`), and where it is refused the experts stream on the
+  processor, with the reason on the cache's setting. Holds for any device and any expert format.
+- **The Snapdragon NPU computes from the device expert cache** (#904). The fork's Hexagon backend accepts the
+  view the cache gives each layer and reads it in the layout its bank was written in; a device that still
+  refuses is named in the log.
+- **Experts in six formats are written to their own slot on the NPU** (#904). Q5_0, Q5_1, IQ2_XXS, IQ4_XS,
+  NVFP4 and F8_E4M3 weights written one expert at a time, as the cache writes them, all landed on the first
+  slot. The device prefill writes each expert at its own address and was not affected. A host test now covers
+  every format the backend tiles.
+- **A projector beside its model is paired by what it fits, not by its name** (#912). A model whose
+  conversion renamed it (unsloth's Gemma 4 26B-A4B QAT, "smart Q4_0, QAT-lossless") was never paired
+  with the projector it ships, which keeps the base's name, so it loaded without vision. A projector now
+  goes with a model when its output is as wide as the model reads and it encodes images; the name only
+  picks among several that fit.
+- **A projector named for one model no longer follows every other** (#897). Settings are shared by the
+  models, so a projector chosen for one was opened with the next, and the load failed. One that does not
+  fit is left out, and the setting says so.
+- **A service keeps a draft file given by a relative path** (#897): `bmoe-server service install` made only
+  the other path flags absolute.
 
 ### Documentation
 - **The showcase page has a video**: in three minutes, what `--auto` measures and decides, the

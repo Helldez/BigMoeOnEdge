@@ -98,6 +98,8 @@ struct AllocationInputs {
     // The multimodal projector, where the run has one and it lands in this pool: dense weights held
     // whole for the run to read images, never streamed, and not the planner's to size.
     uint64_t projector_bytes = 0;
+    // The LoRA adapter, where the run applies one: held the same way.
+    uint64_t adapter_bytes = 0;
     // Held the same way, and filled as a chat goes rather than at load: the context checkpoints the
     // run may keep. A line of its own, so a reader finds what a chat run costs over a one-shot one.
     uint64_t checkpoint_bytes = 0;
@@ -187,6 +189,7 @@ struct AllocationInputs {
 enum class LedgerKind {
     ContextCompute, // the context and the compute buffers
     Projector,      // a vision projector
+    Adapter,        // a LoRA adapter
     Checkpoints,    // the context checkpoints
     Device,         // an armed device's host-side share
     Dense,          // the dense weights the dense policy keeps
@@ -214,6 +217,10 @@ struct Ledger {
     bool lockable_cap_known = true;
     uint64_t held = 0;   // every row
     uint64_t locked = 0; // the rows held reclaim-exempt
+    // What `holdable_cap` was raised by because the expert cache is offered to the kernel, which takes
+    // it back by dropping it (AllocationInputs::cache_offered). The raise is the offer's: a cache moved
+    // where nothing can be dropped, a device buffer, gives it back.
+    uint64_t offered_raise = 0;
 };
 
 // One thing the cost model has to say that is not a setting: a fact it priced by, or a reason it

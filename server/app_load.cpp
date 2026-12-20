@@ -30,11 +30,9 @@ App::Planning::~Planning() {
 
 PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
     RunConfig cfg = store.planning_config();
-    // The projector the load pairs (load_current, below) is priced by the plan, so it is paired
-    // here first: a plan made without it would size the cache into the projector's bytes.
-    // dt:srv.load.projector
-    if (cfg.mmproj.empty()) cfg.mmproj = lib.projector_for(cfg.model_path);
-    pair_draft(cfg, /*weigh*/ true);
+    // The files the load pairs (settle, below) are priced by the plan, so they are paired here first: a
+    // plan made without the projector would size the cache into its bytes.
+    pair_files(cfg, /*weigh*/ true);
     RoutingTrace kept;
     const bool have = routing.load(cfg.model_path, kept);
     // The knob verdicts kept for this model; a plan here always lets the first answer measure
@@ -55,7 +53,7 @@ PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
                 bus.publish("plan_progress",
                             json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
             },
-            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get());
+            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get(), opt.data_dir);
     });
     bus.publish("plan_progress", json{{"step", "done"}});
     p.seq = ++plan_seq;
@@ -77,10 +75,10 @@ std::string App::model_for_request() {
     return load_current_locked();
 }
 
-std::string App::load_current_locked() {
+std::string App::load_current_locked(const PlanOutcome * given) {
     if (store.config().model_path.empty()) return "no model selected";
     // What the run being replaced measured last, before its session goes.
-    runs.measured(host.model_path(), host.last_turn());
+    runs.measured(host.model_path(), host.last_turn(), RunLog::Keep::at_end);
     // Hold through the handoff: no standalone measurement may reset the admitted load's flag.
     // Cancellation/unload never takes this mutex, so it can signal the active job immediately.
     std::unique_lock<std::mutex> measuring(measure_m);
@@ -89,10 +87,42 @@ std::string App::load_current_locked() {
     // plan names a side of a decision across loads (the side it priced best, which this load
     // times as it serves), the other side is what opens if that one does not (fallback_for).
     PlanOutcome named, other;
-    // dt:srv.load.auto
-    if (auto_plan()) {
+    // dt:srv.load.given
+    if (given) {
+        // The plan as it was made, measured nothing again: the plan layer and the plan that made it in one
+        // step, as an auto load's are. In auto mode it is the plan the loaded model runs with.
+        PlanOutcome p = *given;
+        if (p.ok && p.names_side()) {
+            other = plan_other_side(p);
+            if (other.ok) named = p;
+        }
+        {
+            std::lock_guard<std::mutex> lk(plan_m);
+            if (p.ok) {
+                p.seq = ++plan_seq;
+                store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+                // A plan read back from the runs' file has no basis (plan_record): the machine facts of
+                // the plan it replaces are kept, so the model list goes on pricing from this machine.
+                if (!p.basis) {
+                    if (last_plan.basis)
+                        machine_basis = last_plan.basis;
+                    else if (load_plan.basis)
+                        machine_basis = load_plan.basis;
+                }
+                load_plan = auto_plan() ? p : PlanOutcome{};
+                if (auto_plan()) last_plan = p;
+                applied_plan = std::move(p);
+            } else {
+                store.clear_plan();
+                load_plan = PlanOutcome{};
+                applied_plan = PlanOutcome{};
+            }
+        }
+        publish_config();
+        // dt:srv.load.auto
+    } else if (auto_plan()) {
         host.unload();
-        planning.job = host.begin_planning();
+        planning.job = host.begin_planning(store.config().model_path);
         // dt:srv.load.plan-admitted
         if (!planning.job) return "a model is already loading or being measured";
         PlanOutcome p = measure_plan(planning.job);
@@ -106,16 +136,21 @@ std::string App::load_current_locked() {
             if (other.ok) named = p;
         }
         const bool accepted = host.accept_plan(planning.job, [&] {
+            // The plan layer and the plan that made it change in one step, so a load never reads
+            // one without the other (carry_plan_lists).
+            std::lock_guard<std::mutex> lk(plan_m);
             // dt:srv.load.plan-ok
             if (p.ok) {
                 store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
-                std::lock_guard<std::mutex> lk(plan_m);
                 load_plan = p;
+                applied_plan = p;
                 last_plan = std::move(p);
             } else {
                 // No plan for this load: an earlier one, possibly another model's, must not
                 // open under its name (#718).
                 store.clear_plan();
+                load_plan = PlanOutcome{};
+                applied_plan = PlanOutcome{};
             }
         });
         // dt:srv.load.plan-current
@@ -135,10 +170,13 @@ std::string App::load_current_locked() {
     // to the session, which reopens as it where the device does not keep the model.
     {
         std::lock_guard<std::mutex> lk(plan_m);
+        carry_plan_lists(effective, applied_plan, LoadPart::opened);
         // dt:srv.load.fallback
-        if (load_plan.ok && load_plan.has_fallback && !effective.trial.answer_device.empty())
-            effective.fallback =
-                std::make_shared<const RunConfig>(effective_config(store.config_with_plan(load_plan.fallback_values)));
+        if (load_plan.ok && load_plan.has_fallback && !effective.trial.answer_device.empty()) {
+            RunConfig f = effective_config(store.config_with_plan(load_plan.fallback_values));
+            carry_plan_lists(f, load_plan, LoadPart::fallback_half);
+            effective.fallback = std::make_shared<const RunConfig>(std::move(f));
+        }
     }
     // A cancel after the result was accepted must still prevent record writes and the load.
     // load() checks the same job atomically at admission, closing the check/start gap.
@@ -177,6 +215,7 @@ EngineHost::OpenFallback App::fallback_for(const PlanOutcome & named, const Plan
     EngineHost::OpenFallback fb;
     fb.requested = store.config_with_plan(other.values);
     fb.effective = effective_config(fb.requested);
+    carry_plan_lists(fb.effective, other, LoadPart::other_side);
     fb.taken = [this, other, named](const std::string & error) {
         log_printf(LogLevel::Warn, "the plan's side could not be opened (%s); its other side was loaded instead",
                    error.c_str());
@@ -194,10 +233,11 @@ EngineHost::OpenFallback App::fallback_for(const PlanOutcome & named, const Plan
         }
         PlanOutcome p = other;
         p.seq = ++plan_seq;
-        store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
         {
             std::lock_guard<std::mutex> lk(plan_m);
+            store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
             load_plan = p;
+            applied_plan = p;
             last_plan = std::move(p);
         }
         publish_config();
@@ -205,16 +245,34 @@ EngineHost::OpenFallback App::fallback_for(const PlanOutcome & named, const Plan
     return fb;
 }
 
-void App::pair_draft(RunConfig & cfg, bool weigh) {
+void App::carry_plan_lists(RunConfig & to, const PlanOutcome & made, LoadPart part) {
+    const RunConfig * plan = made.ok && made.basis ? &made.basis->facts.plan.config : nullptr;
+    if (plan && part == LoadPart::fallback_half) plan = plan->fallback.get();
+    // dt:srv.load.warm-lists
+    if (plan && to.model_path == plan->model_path && to.moe.device_cache_warm)
+        to.moe.device_cache_warm_experts = plan->moe.device_cache_warm_experts;
+    // A warm that would read nothing (the session's own condition, open.cache-warm), said once a load and
+    // only for the config it opens: the other parts are built with it and may never open.
+    // dt:srv.load.warm-unlisted
+    if (part == LoadPart::opened && to.moe.device_cache_mb > 0 && to.moe.device_cache_warm &&
+        (!to.moe.device_cache_warm_experts || to.moe.device_cache_warm_experts->empty()))
+        log_printf(LogLevel::Warn, "device-cache-warm is on, but no plan of this model lists the experts to "
+                                   "warm with: the device cache starts cold");
+}
+
+void App::pair_files(RunConfig & cfg, bool weigh) {
+    // dt:srv.load.projector
+    cfg.mmproj = lib.companion_used(CompanionKind::Projector, cfg.model_path, cfg.mmproj);
+    // dt:srv.load.lora
+    cfg.lora.file = lib.companion_used(CompanionKind::Adapter, cfg.model_path, cfg.lora.file);
     SpecConfig & s = cfg.spec;
     const bool open = weigh && !s.enabled();
     const auto file = [&](CompanionKind kind, const std::string & named, bool drafts) -> std::string {
         // dt:srv.load.draft-file
         if (!drafts && !open) return "";
-        if (!named.empty() && lib.fits(kind, cfg.model_path, named)) return named;
-        const std::string found = lib.companion_for(kind, cfg.model_path);
+        const std::string used = lib.companion_used(kind, cfg.model_path, named);
         // dt:srv.load.draft-file-kept
-        return found.empty() && drafts ? named : found;
+        return used.empty() && drafts ? named : used;
     };
     s.drafter_file = file(CompanionKind::Drafter, s.drafter_file, s.is_drafter());
     s.mtp_head = file(CompanionKind::DraftHead, s.mtp_head, s.is_mtp());
@@ -230,7 +288,7 @@ void App::drop_moot_trial(RunConfig & cfg) {
 
 void App::settle(RunConfig & cfg) {
     settle_prompt_device(cfg);
-    pair_draft(cfg, /*weigh*/ false);
+    pair_files(cfg, /*weigh*/ false);
     drop_moot_trial(cfg);
 }
 
@@ -244,9 +302,6 @@ RunConfig App::effective_config(const RunConfig & requested) {
     // dt:srv.load.streamable
     if (effective.moe.enabled && !pinned && !facts.arch.empty() && !facts.streamable) effective.moe.enabled = false;
     if (!effective.moe.enabled) disable_streaming_only(effective);
-    // The projector beside the model, unless one was named: a model whose folder holds its
-    // mmproj file reads images with nothing set.
-    if (effective.mmproj.empty()) effective.mmproj = lib.projector_for(requested.model_path);
     settle(effective);
     return effective;
 }

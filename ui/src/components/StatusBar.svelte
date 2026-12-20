@@ -1,6 +1,6 @@
 <script lang="ts">
   // What the engine's state asks a person to know, over every screen: an unreachable server, a load
-  // under way or failed (with Stop while it runs, and what Stop ended once it has), a context too small for the clients the server serves, and an answer being
+  // under way or one that did not open the model (with Stop while it runs, and what Stop ended once it has), a context too small for the clients the server serves, and an answer being
   // written that this screen does not show (a network client's, or one away from its conversation),
   // with Stop, the only way to end it from here. The everyday state (the model, ready, a download)
   // lives in the sidebar's model card; an answer the composer shows has its Stop there.
@@ -9,6 +9,7 @@
   import { agent } from '../stores/agent.svelte';
   import { router } from '../stores/router.svelte';
   import { contextAdvice, dismissContextWarning, dismissedContextWarning, warningText } from '../lib/context';
+  import { lastLoadText } from '../lib/lastLoad';
   import { href } from '../lib/route';
   import { server } from '../stores/server.svelte';
   import { t } from '../lib/text';
@@ -37,6 +38,10 @@
       stopping = false;
     }
   }
+  function dismissLastLoad() {
+    // The next state the server publishes has it gone; a failed request leaves it to be dismissed again.
+    api.dismissLastLoad().catch(() => {});
+  }
   function dismiss(key: string) {
     dismissContextWarning(key);
     dismissed = key;
@@ -49,6 +54,9 @@
   {:else if !server.connected && !info}
     <p class="banner info"><span class="skeleton spin"></span>{t('status.connecting')}</p>
   {/if}
+  {#each info?.host?.backend_warnings ?? [] as warning}
+    <p class="banner warn"><Icon name="alert" size={16} /><span class="grow">{warning}</span></p>
+  {/each}
   {#if loading || measuringOnly}
     <p class="banner info">
       <span class="skeleton spin"></span><span class="grow"
@@ -59,7 +67,18 @@
         {server.stopping ? t('status.stopping') : t('status.stop')}
       </button>
     </p>
+  {:else if info?.last_load}
+    <!-- What came of the last load that did not open the model, kept by the server until a load or a
+         dismissal: a failure, or the engine stopping while it loaded, which the next start says. -->
+    <p class="banner error">
+      <Icon name="alert" size={16} /><span class="grow">{lastLoadText(info.last_load)}</span>
+      <a class="button small" href={href('models')}>{t('status.error.next')}</a>
+      <button type="button" class="ghost icon small" aria-label={t('action.dismiss')} title={t('action.dismiss')} onclick={dismissLastLoad}>
+        <Icon name="close" size={16} />
+      </button>
+    </p>
   {:else if info?.state === 'error'}
+    <!-- An older server, which keeps no record of the last load. -->
     <p class="banner error">
       <Icon name="alert" size={16} /><span>{t('status.error.long')}{info.error ? `: ${info.error}` : ''}</span>
       <a class="button small" href={href('models')}>{t('status.error.next')}</a>

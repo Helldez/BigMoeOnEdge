@@ -68,6 +68,9 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
         send("POST", "/api/session/load", if (modelPath == null) null else JSONObject().put("model", modelPath), SLOW_MS)
 
     fun unload(): JSONObject = send("POST", "/api/session/unload", null, SLOW_MS)
+    /** A run loaded again as it was; answers once the load is under way, as [load] does. */
+    fun loadRun(id: String): JSONObject = send("POST", "/api/runs/load", JSONObject().put("id", id), SLOW_MS)
+    fun dismissLastLoad(): JSONObject = send("POST", "/api/last-load/dismiss", null, QUICK_MS)
     fun cancel(): JSONObject = send("POST", "/api/cancel", null, QUICK_MS)
 
     /** A decision (docs/decide.md): the model picks one of the choices from a single prefill. */

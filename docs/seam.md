@@ -151,6 +151,18 @@ back for weights only:
   (`rsp.seq == batch_rsp_seq + 1` asserted, or `dspqueue_read` failed). No op writes a weight, so a
   weight write has nothing to wait for; other buffers still flush.
 
+- **Every tiled format at its own slot.** Formats that joined the tilers at later bumps (Q5_0, Q5_1, IQ2_XXS,
+  NVFP4, F8_E4M3, IQ4_XS) kept a call that tiles from position 0, so an expert written on its own landed on the
+  first one. They take the written range like the others. `tests/hexagon_repack_test.cpp` builds the
+  backend's tilers on the host and compares slice writes with a whole one for every format the backend lists:
+  a format a bump brings without its slot fails there.
+- **A matmul over the leading slots of a weight.** The device expert cache (section 3c) binds each layer to a
+  view of the leading 2-D slices of one large bank, and the backend refused any quantized weight that is a
+  view, so on the NPU the cache was allocated and never read (#904). Such a view reads its owner's storage as it
+  is: it is accepted, and what describes the storage (the tiled flag) is kept on the owner and read through the
+  view (`htp_weight_storage`). Any other view is refused as before. Where a device still refuses, the MoE cache
+  says so once in the log.
+
 Over upstream's Hexagon 2.0 (the 0.52 base), a weight the backend stores lowered to F16 (its internal
 F32 lowering) is packed as upstream packs it, ahead of the tiling: the tiling applies only to the weights
 the lowering leaves alone. The `set_tensor_2d` and `set_tensor_n` entries still flush and do not tile, as
@@ -165,8 +177,17 @@ after the routing read the ffn norm that the part before it had fused into the r
 written, so the device prefill matched the host on 0 of 31 positions (0.52.0 to 0.52.2) and was refused at
 every load. A second fork commit makes the passes check the whole graph's use counts, which a view shares, and
 keep an output read in a later part. The 0.56 base adds one more such pass, an `rms_norm`+`mul` folded into a
-GLU, and the commit holds it to the same check. A graph computed whole fuses as before. Sunset: when upstream's passes
+GLU, and the commit holds it to the same check. The 0.58 base (`76559a2`) reworked the passes (a norm, GLU and
+matmul fused as one, the SSM conv with its L2 norm, #34467, #34506), so the commit was rewritten around them: it
+finds once the outputs a node outside the given graph reads (`htp_reads_outside_graph`, from the use counts the
+view shares) and counts each such read as a use in the maps every pass consults, and the SSM concat pass, which
+counts its readers itself, asks that list directly. A graph computed whole fuses as before. Sunset: when upstream's passes
 weigh a view's outside readers, which is a fix for any eval-callback user and is to be proposed there.
+
+The same base builds the backend's host side without the SDK, against a stubbed NPU (`GGML_HEXAGON_STUB`,
+#34516). CI's `hexagon-stub` job builds the pinned fork that way and runs every suite upstream's own CI runs
+(`scripts/snapdragon/test-hexagon-stub.py`), on the runner upstream uses, since the script's time limits are set
+for it. The host side of these commits is checked on every PR; the DSP side is still proved only on a phone.
 
 Nothing changes off Hexagon: the commits touch only `ggml/src/ggml-hexagon`. Sunset: when upstream
 tiles on a weight write and leaves the session alone there, or gives a streamer another public way to
@@ -246,6 +267,24 @@ At the 0.56 base (`e43fe3b`) upstream's cache gained three things of its own, an
 - **Pinned host experts** (#33612, #33966) apply to llama.cpp's `-lm auto` load only; the engine loads
   memory-mapped (hard rule 2), so nothing is pinned behind its back.
 
+At the 0.58 base (`76559a2`) the cache's four commits are squashed into one again, and the CUDA change that rode
+in them (a short row of a float matrix-vector product is one warp's, 0.51.0) is its own commit, touching only
+`mmvf.cu`. Upstream's cache moved under the commit in five places:
+
+- **Layers that share their experts** are upstream's physical layers (`phys_il`, #33130), with bindings kept per
+  device (#34911): the commit's own aliases and their slot maps are gone, and the fills, the warm and the
+  read-ahead reach a layer's slots through its physical layer.
+- **Borrowed banks** (#33473): a context may lend its idle cache banks to a wide pass. A lending context never
+  borrows, a warm and a read-ahead never write a borrowed group, and a graph run without the banks empties the
+  lent slots as it drops the borrowed ones.
+- **A draft context shares the target's compute buffers** (#34202); one that lends its cache does not, since
+  the lent banks live there.
+- **The gate/up/swiglu fusion** (#34973) orders the gate and up views next to each other; the commit orders the
+  view of every cached expert tensor with the lookup, so none lands between the expert matmuls.
+- **Experts in a CPU buffer that is not host memory** (#34635) are uploaded through the buffer's own read, and
+  filled in place only where a fill function is set. The lookup inside the graph no longer stays off for
+  looped layers, only where the host's lists serve the misses.
+
 bmoe drives them through `RunConfig::moe.device_cache_fill_lanes`, `device_cache_read_ahead`,
 `device_cache_lend` and `device_cache_warm`, and fills misses from the file with
 `core/src/moe/cache_fill.cpp`. Sunset: dropped with the branch if the levers do not earn a place.
@@ -294,7 +333,16 @@ when there is one), tokenizes a prompt with its images into text and image chunk
 session decodes through its own placed decode, so the arena, the prefill device and the route trace
 see an image's graphs as they see a text batch's. The library is built through upstream's own
 `LLAMA_BUILD_MTMD` hook, as a library of its own (`libmtmd`), and nothing in it is patched. Like
-`common`, it is not a stable API: a submodule bump re-reads these calls.
+`common`, it is not a stable API: a submodule bump re-reads these calls. One of them is read before any
+load: `mtmd_get_cap_from_file` (marked experimental upstream, the call llama-server makes for the same
+question) says which encoders a projector carries, from its header alone, so a projector with none the
+engine reads is never paired with a model.
+
+**A LoRA adapter: `llama_adapter_lora_init` and `llama_set_adapters_lora`.** `lora_adapter.cpp` is the one
+file that calls them, before the contexts are created as upstream asks. llama.cpp then adds each delta
+beside the multiplication it changes: `mul_mat_id(W, x, ids)` stays a node of its own over the base
+experts, which is what the streamer serves, and the adapter's tensors are never among those it rebinds.
+The gate is `lora_session` (`tests/lora_session_test.cpp`), on every expert layout the fixtures have.
 
 Cancellation uses the existing public `llama_set_abort_callback` for decode and `mtmd`'s `cb_eval`
 for image encoding. Each reads the session latch or the current `GenerateRequest::stop` atomic;
@@ -492,6 +540,12 @@ except where noted:
 
 ## Upgrading llama.cpp
 
+Compare the bundled-backend pass in `core/src/plan/hardware_probe.cpp` with
+`ggml_backend_load_all_from_path` and `ggml_backend_load_best` in
+`ggml/src/ggml-backend-reg.cpp` at every pin change. Keep the module families, registration order
+and variant scoring in step, since an omitted family will not load and a different registry
+order changes the planner's hardware fingerprint.
+
 Because the submodule pins the `bmoe/expert-ready-hook` fork branch (section 3), a bump
 rebases that branch's commits (the hook, and the Hexagon weight writes of section 3b) onto the new
 upstream tag, pushes it as a new branch, and re-pins:
@@ -506,6 +560,22 @@ cd third_party/llama.cpp && git fetch origin && git checkout <rebased-commit>
 cd ../.. && git add third_party/llama.cpp && scripts/build-host.sh
 cd build && ctest --output-on-failure     # gates must stay green, chat_turn_parse included
 ```
+
+Three checks hold a bump to what the engine takes from llama.cpp beyond its headers:
+
+- **Entry points asked for by name.** What is specific to one backend is reached through
+  `ggml_backend_reg_get_proc_address`, which returns null for a name nobody exports, and the engine then goes on
+  without the feature. Every such name is in `core/src/util/backend_procs.h`, and the `llama_contract` test
+  (`tests/llama_contract.cmake`) finds each in ggml's sources: a rename fails `ctest`, not a run.
+- **Licences.** llama.cpp registers the licence of every third-party library it builds in (`license_add_file`),
+  and a bump can add one, as the 0.58 base did with Wuffs and the Vulkan backend's shader compiler. The configure
+  (`cmake/llama_licenses.cmake`) fails until `THIRD_PARTY_LICENSES` has a section for each, and names every
+  `licenses/LICENSE-*` file upstream keeps.
+- **Libraries a backend downloads.** A backend may fetch a vendor's library at configure and ship it beside its
+  module (the OpenCL backend's Adreno kernels). `cmake/llama_targets.cmake` lists them in
+  `build/bundled-libs.txt` and fails a build that was to fetch one and has none, so a release never goes out
+  without it by chance; the release workflows ship each as published, with the licence it came with, and check
+  that both are in the archive and the APK.
 
 The chat glue reads `common`, which a bump may change without a compile error. `ctest` runs
 `chat_turn_parse` with the rest; on a bump, read its lines too, and add a row when the new
@@ -546,7 +616,40 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.56.0`, commit `a2924f4`: the
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.58.0-bump`, commit `2cde998`: nine
+commits on upstream `ggml-org/llama.cpp` commit `76559a2` of 2026-12-19, 311 commits past `e43fe3b`. They are the
+expert-ready hook (section 3), the three Hexagon commits (section 3b), the RPC shape query, the prefetch of section
+3d, the device expert cache squashed into one (section 3c), the CUDA matrix-vector change, and a test fix. The hook,
+the Hexagon weight writes and leading slots, the RPC commit and the prefetch moved over unchanged; the fused-output fix
+and the cache commit were rewritten as sections 3b and 3c say. The test fix is for upstream's `test-llama-archs`,
+which CI's `hexagon-stub` job runs. Its non-host MoE cache config runs where a device accepts a matmul over a view of a
+cache bank. Since the leading-slots commit, the Hexagon backend accepts that view and still refuses the fixture's
+24-wide F32 down experts, as it refuses any F32 weight whose rows are not a multiple of 32. The context then refuses
+the config and the test stopped with exit code 255; that config is now skipped, as on a device that runs no lookup.
+What else moved under the engine at this base:
+
+- **`llama_model_n_embd_nextn`** (#34462): the width of a model's MTP hidden row, wider than `n_embd` on a model
+  with hyper-connections (Qwen 4, DeepSeek V4). The engine sizes its own MTP head's device rows from it
+  (`draft_driver_device_bytes`). The planner still prices them at `n_embd`, an underestimate on those models that
+  it owes a fix for.
+- **Images are decoded by Wuffs**, not stb, which upstream no longer vendors. The engine reads an image's size
+  through mtmd's own `mtmd_helper_get_media_meta`, the decoder the encoder runs, so what is refused before
+  decoding and what is encoded agree.
+- **The Vulkan backend builds its shader compiler** (shaderc, glslang, SPIRV-Tools and SPIRV-Headers, pinned by
+  hash) at configure and compiles its shaders on the device: the Android build no longer fetches SPIRV-Headers or
+  looks for glslc (`scripts/android-gpu-deps.sh`).
+- **Qualcomm's binary kernels for Adreno.** The OpenCL backend calls them for dense Q4_0, Q4_K, Q5_K and Q6_K
+  matmuls at prefill width and for flash attention at prefill, on Snapdragon X2 and on Adreno 840/850; decode is
+  unchanged. The library is downloaded at configure, under Qualcomm's licence. It stays on, as upstream ships it:
+  the Windows ARM64 archive and the APK carry it with that licence (`LICENSE-adreno-opencl-kernels.txt`). 0.57.1's
+  Windows ARM64 archive carried the library without the licence.
+- **ggml 1.3.0**: a ternary type (`PTQ1_0`, id 143, which leaves a gap in the type ids that every loop over
+  them skips by its zero block size), a BF16 compute type, and child schedulers that share their parent's buffers.
+  A backend module built against an earlier base must not be loaded by this one.
+- **NemoChonk** (Mistral, #35028) loads, with no byte-identity gate yet.
+
+The previous pin (0.56 to 0.57) was `Helldez/llama.cpp` branch `bmoe/cached-expert-views`, commit `135fff3`: two
+commits for the device expert cache on the Hexagon NPU (section 3b, #904) on `bmoe/rc-0.56.0` (`a2924f4`): the
 device expert cache without its twins (below, #888), on the staged cache fill (section 3c's cache, #877: a device whose buffers the host cannot write in place, such as one whose
 backend lays the weights out as they arrive, has its misses read into host staging and uploaded; the staging is
 written only once the device's backend is synchronized, it holds one token's misses in a layer (`n_expert_used`

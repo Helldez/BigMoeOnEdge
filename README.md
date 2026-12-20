@@ -74,8 +74,8 @@ You can load any MoE GGUF that llama.cpp loads, in any quantization; the engine 
 Its answers match the model held whole in memory, and the tests compare the two byte for byte.
 
 You run it as a desktop or phone app, or as `bmoe-server`, which speaks the OpenAI and Anthropic APIs
-so coding agents can connect to it. The app also has an agent of its own, and it reads images when you
-add the model's projector file.
+so coding agents can connect to it. The app also has an agent of its own. It reads images with a model
+that has a projector, downloaded with it, and applies a LoRA adapter you choose.
 
 ## Platforms
 
@@ -201,6 +201,7 @@ Decode in tokens per second, `--auto`, one stream; a range spans prose to code, 
 | **Windows laptop** | 16 GB | Qwen3.6-35B-A3B | 21 GB | flash | 5 |
 | **RTX 5090** | 32 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 239-307 |
 | **RTX 4090** | 24 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 168-225 |
+|  | 24 GB + 342 GB RAM | DeepSeek V4.1 Flash | 312 GB | RAM | 17 |
 | **RTX 3090** | 24 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 126-172 |
 |  |  | Inkling 2 Mini | 18 GB | GPU | 87 |
 | **RTX 5070 Ti** | 16 GB + 125 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, GPU cache | 111-114 |

@@ -31,6 +31,7 @@ examples/android/app/build/
 examples/android/local.properties
 examples/android/.idea/
 examples/android/app/src/main/jniLibs/**/*.so
+examples/android/app/bundled/
 examples/android/captures/
 
 # IDE / editor

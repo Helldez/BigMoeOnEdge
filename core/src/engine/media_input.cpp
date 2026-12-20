@@ -97,6 +97,11 @@ bool MediaInput::vision() const {
     return ctx_ && mtmd_support_vision(ctx_);
 }
 
+bool MediaInput::reads_inputs_of(const std::string & mmproj) {
+    mtmd_helper_log_set(mtmd_to_bmoe_log, nullptr);
+    return mtmd_get_cap_from_file(mmproj.c_str()).inp_vision;
+}
+
 const char * MediaInput::marker() const {
     return ctx_ ? mtmd_get_marker(ctx_) : mtmd_default_marker();
 }

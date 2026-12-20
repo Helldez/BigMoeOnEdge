@@ -19,6 +19,8 @@ import io.bigmoeonedge.app.data.ModelFacts
 import io.bigmoeonedge.app.data.Telemetry
 import io.bigmoeonedge.app.data.applyDone
 import io.bigmoeonedge.app.data.applyToken
+import io.bigmoeonedge.app.data.modelTitle
+import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -111,6 +113,8 @@ data class ServerInfo(
     val loadElapsedS: Double,
     /** The processor threads the server sees; 0 when it does not say. */
     val cpuThreads: Int = 0,
+    /** What came of the last load that did not open the model, until the next load or a dismissal. */
+    val lastLoad: LastLoad? = null,
 ) {
     val ready get() = state == "ready" && model != null
 
@@ -128,8 +132,34 @@ data class ServerInfo(
                 ramAvailableMib = host?.optLong("ram_available_mib", 0) ?: 0,
                 loadElapsedS = o.optDouble("load_elapsed_s", -1.0),
                 cpuThreads = host?.optInt("cpu_threads", 0) ?: 0,
+                lastLoad = LastLoad.of(o.optJSONObject("last_load")),
             )
         }
+    }
+}
+
+/**
+ * A load that did not open the model (`last_load` in `GET /api/info`): it failed, with why, or the engine
+ * itself stopped while it ran, which the next start says. [model] is the file name.
+ */
+data class LastLoad(val model: String, val outcome: String, val message: String) {
+    val endedEngine get() = outcome == ENDED_ENGINE
+
+    /** In the words every UI says it with (the web UI's lastLoadText). */
+    fun text(): String {
+        val name = modelTitle(model).ifEmpty { model }
+        return when {
+            endedEngine -> Words.t("lastLoad.ended", "model" to name)
+            message.isNotEmpty() -> Words.t("lastLoad.failed", "model" to name, "why" to message)
+            else -> Words.t("lastLoad.failedPlain", "model" to name)
+        }
+    }
+
+    companion object {
+        const val ENDED_ENGINE = "ended_engine"
+
+        fun of(o: JSONObject?): LastLoad? =
+            o?.let { LastLoad(it.optString("model"), it.optString("outcome"), it.optString("message")) }?.takeIf { it.model.isNotEmpty() }
     }
 }
 
@@ -223,8 +253,15 @@ data class LocalModel(
     val arch: String,
     val streamable: Boolean,
     val complete: Boolean,
-    /** What the header says it is for: "model", "projector", "draft", "other"; "" when unreadable (data/FileRole.kt). */
+    /** What the header says it is for: "model", "projector", "draft", "adapter", "other"; "" when unreadable (data/FileRole.kt). */
     val role: String = "",
+    /** A companion file: the models listed that it goes with; null from a server that does not say. */
+    val goesWith: List<String>? = null,
+    /** The models a projector fits that no load pairs it with by itself: chosen in Settings. */
+    val fits: List<String>? = null,
+    /** A companion used only where it is chosen: the setting that names it, "" for the others. */
+    val settingKey: String = "",
+    val chosen: Boolean = false,
 )
 
 /** `GET /api/models`: the server's directories, and the catalog with the server's view of each entry. */
@@ -256,6 +293,10 @@ data class ModelsList(
                         streamable = m.optBoolean("streamable", false),
                         complete = m.optBoolean("complete", true),
                         role = m.optString("role", ""),
+                        goesWith = m.optJSONArray("goes_with")?.let { strings(it) },
+                        fits = m.optJSONArray("fits")?.let { strings(it) },
+                        settingKey = m.optJSONObject("setting")?.optString("key", "").orEmpty(),
+                        chosen = m.optJSONObject("setting")?.optBoolean("chosen", false) ?: false,
                     )
                 }
             }.orEmpty()
@@ -894,6 +935,25 @@ object Engine {
     }
 
     suspend fun unload(): Result<Unit> = call { api.unload() }
+
+    /** The person read what came of the last load ([ServerInfo.lastLoad]): it is not said again. */
+    fun dismissLastLoad() {
+        scope.launch { catching { api.dismissLastLoad() } }
+    }
+
+    /**
+     * Load a run again as it was (`POST /api/runs/load`): its settings and the plan it opened on,
+     * measuring nothing. A load the person stopped is no failure, as with [load].
+     */
+    suspend fun loadRun(id: String): Result<Unit> = call {
+        cancelIdleUnload()
+        _state.update { it.copy(crashNote = null) }
+        try {
+            api.loadRun(id)
+        } catch (e: ApiException) {
+            if (e.code != ApiException.CODE_STOPPED) throw e
+        }
+    }
     suspend fun cancel(): Result<Unit> = call { api.cancel() }
 
     suspend fun setConfig(values: Map<String, Any?>, reset: List<String> = emptyList()): Result<ConfigState> =
@@ -959,6 +1019,10 @@ object Engine {
         }
     }
 
+    /** Uses a companion file that is used only where it is chosen, or stops using it: the next load reads it. */
+    suspend fun toggleCompanion(m: LocalModel): Result<Unit> =
+        (if (m.chosen) setConfig(emptyMap(), listOf(m.settingKey)) else setConfig(mapOf(m.settingKey to m.path))).map { refreshModels() }
+
     // ── a model from a Hugging Face repository (data/HfRepo.kt) ──
     suspend fun hfSearch(query: String, token: String): Result<HfSearch> = withContext(Dispatchers.IO) {
         catching { HfSearch.of(api.hfSearch(hfSearchBody(query, token))) }
@@ -968,8 +1032,8 @@ object Engine {
         catching { HfModels.of(api.hfModels(hfRequestBody(repo, token = token))) }
     }
 
-    suspend fun hfInspect(repo: String, name: String, token: String): Result<HfFacts> = withContext(Dispatchers.IO) {
-        catching { HfFacts.of(api.hfInspect(hfRequestBody(repo, name, token))) }
+    suspend fun hfInspect(repo: String, name: String, token: String, projector: Boolean): Result<HfFacts> = withContext(Dispatchers.IO) {
+        catching { HfFacts.of(api.hfInspect(hfRequestBody(repo, name, token, projector))) }
     }
 
     /** The server's check of a catalog entry on this phone (data/ModelCheck.kt). */
@@ -984,13 +1048,14 @@ object Engine {
 
     /**
      * A discovered model as a catalog entry at the commit it was found at, as the variant [name] (the
-     * one the check picked); answers its id, for the download every entry gets.
+     * one the check picked); answers its id, for the download every entry gets. Without a projector: the
+     * size and the speed its row shows are the model's alone.
      */
-    suspend fun discoverAdd(m: DiscoveredModel, name: String): Result<String> = hfAdd("${m.repo}/tree/${m.revision}", name, "")
+    suspend fun discoverAdd(m: DiscoveredModel, name: String): Result<String> = hfAdd("${m.repo}/tree/${m.revision}", name, "", projector = false)
 
     /** Adds the model to the catalog and answers its id; the models list is refreshed so the entry shows. */
-    suspend fun hfAdd(repo: String, name: String, token: String): Result<String> = withContext(Dispatchers.IO) {
-        catching { api.hfAdd(hfRequestBody(repo, name, token)).getString("id") }.also { refreshModels() }
+    suspend fun hfAdd(repo: String, name: String, token: String, projector: Boolean = true): Result<String> = withContext(Dispatchers.IO) {
+        catching { api.hfAdd(hfRequestBody(repo, name, token, projector)).getString("id") }.also { refreshModels() }
     }
 
     /**

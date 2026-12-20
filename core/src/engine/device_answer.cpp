@@ -219,8 +219,12 @@ std::vector<int> answer_piece_widths(int n_ctx, int n_batch) {
     return widths;
 }
 
-AnswerReference held_answer_reference(
-    std::function<llama_model *()> load_model, ggml_type type_k, ggml_type type_v, int n_threads, int n_threads_batch) {
+AnswerReference held_answer_reference(std::function<llama_model *()> load_model,
+                                      std::function<void(llama_context *)> on_context,
+                                      ggml_type type_k,
+                                      ggml_type type_v,
+                                      int n_threads,
+                                      int n_threads_batch) {
     struct Held {
         std::function<llama_model *()> load;
         llama_model * model = nullptr;
@@ -229,7 +233,7 @@ AnswerReference held_answer_reference(
     auto h = std::make_shared<Held>();
     h->load = std::move(load_model);
     AnswerReference ref;
-    ref.open = [h, type_k, type_v, n_threads, n_threads_batch](int n_ctx, int width) -> llama_context * {
+    ref.open = [h, on_context, type_k, type_v, n_threads, n_threads_batch](int n_ctx, int width) -> llama_context * {
         if (h->ctx && (int) llama_n_ctx(h->ctx) >= n_ctx && (int) llama_n_ubatch(h->ctx) >= width) return h->ctx;
         if (h->ctx) llama_free(h->ctx);
         h->ctx = nullptr;
@@ -246,6 +250,7 @@ AnswerReference held_answer_reference(
         cp.n_outputs_max = (uint32_t) k_answer_rows;
         h->ctx = llama_init_from_model(h->model, cp);
         if (h->ctx) llama_set_n_threads(h->ctx, n_threads, n_threads_batch);
+        if (h->ctx && on_context) on_context(h->ctx);
         return h->ctx;
     };
     ref.close = [h] {

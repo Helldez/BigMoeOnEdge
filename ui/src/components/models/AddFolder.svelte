@@ -68,6 +68,13 @@
       {found.n ? tp('addFolder.found', found.n, { dir: found.dir }) : t('addFolder.none', { dir: found.dir })}
     </p>
   {/if}
+  {#if data.folders?.hf_cache}
+    {@const cache = data.folders.hf_cache}
+    <div class="cache">
+      <p>{t('addFolder.hfCache')} <code>{cache}</code></p>
+      <button type="button" disabled={busy} onclick={() => add(cache)}>{t('addFolder.hfCache.add')}</button>
+    </div>
+  {/if}
   {#if isDesktop()}
     <button type="button" class="primary" disabled={busy} onclick={pick}>{found ? t('addFolder.another') : t('addFolder.choose')}</button>
   {:else}
@@ -89,6 +96,13 @@
   }
   .banner {
     margin: 0 0 var(--s3);
+  }
+  .cache {
+    margin: 0 0 var(--s4);
+  }
+  .cache p {
+    margin: 0 0 var(--s2);
+    overflow-wrap: anywhere;
   }
   .row {
     display: flex;

@@ -73,7 +73,7 @@ other software, or other people, on that machine or on a network it was told to 
   compatibility; the two together are refused.
 - One exception to the key, as llama-server makes it: `GET` and `HEAD` on `/health` and
   `/v1/health` answer without it, since a supervisor asks before it holds the key and the answer
-  says only whether a model is ready. The host and origin rules below still apply to them.
+  reports startup progress or whether a model is ready. The host and origin rules below still apply.
 - On loopback it answers only to loopback host names, so a DNS-rebinding page cannot reach it
   through a name of its own.
 - A browser request to `/api/*` or `/v1/*` from anywhere but the UI's own page is refused with
@@ -162,12 +162,14 @@ other software, or other people, on that machine or on a network it was told to 
   models are kept in, and the backend-pack and update routes ([Backend packs and updates](#backend-packs-and-updates)).
 - A server started by an app with `--parent-pid PID` stops when that process ends, so an app that
   crashes leaves no server holding the port and a model's memory.
-- Over the API a client may name one file to open, the model, and it is only read (what it may delete is a model as the listing names it, above). Parameters that make
+- Over the API a client may name the files an engine opens, the model and those made for it (its projector, a
+  LoRA adapter, a draft model, a head file), and they are only read (what it may delete is a model as the listing names it, above). Parameters that make
   the engine write a file are set at launch and are refused over `PUT /api/config`.
-- A client on the network (a connection whose peer address is not loopback) may name a model only
-  in a folder the server lists models from: the models directory and each `--scan-dir`. The path is
+- A client on the network (a connection whose peer address is not loopback) may name a model, or a file
+  made for one, only in a folder the server lists models from: the models directory and each `--scan-dir`. The path is
   made canonical first, with every `..` and symbolic link resolved, a relative one taken inside the
-  models directory, and anything that resolves elsewhere
+  models directory, and anything that resolves elsewhere, but for a Hugging Face cache's link from a
+  listed snapshot to that cache's own blobs,
   is refused: `403` with `code: "outside_models_dir"` on `POST /api/session/load`, a `rejected`
   entry on `PUT /api/config`. A local client is the person at the machine and may still open a
   model anywhere (the Android app reads models from shared storage), unless `--models-only`
@@ -318,17 +320,35 @@ key, under the same security statement.
   "model": {"path": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf", "name": "Qwen3-30B-A3B-Q4_K_M.gguf",
             "arch": "qwen3moe", "n_ctx": 16384, "n_expert_used": 8, "think_ctl": "template",
             "load_s": 12.4, "streaming": true, "vision": true, "projector": "mmproj-Qwen3-30B-A3B-Q8_0.gguf",
+            "lora": "",
             "compute_threads": 8, "busy_threads": 12,
             "ctx_advice": {"recommended": 16384, "short": true, "param": "ctx-size", "refused": false,
                            "warn": false}},
   "generating": false,
   "load_elapsed_s": 12.4,
-  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf"
+  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+  "last_load": null
 }
 ```
 
+`host.backend_warnings`, when present, lists the backend modules skipped at startup, with the
+reason and how to try each again. The same messages go to the log.
+
 `load_model` is the model a load would open now: the configured `model` setting, `""` when none is
 set.
+
+`last_load` is what came of the last load that did not open the model, `null` for none:
+`{"model", "outcome", "message", "at"}`, `model` the file's name, `at` a Unix time. `outcome` is
+`failed` (the load ended with an error, `message` says why, naming the file but not its path) or `ended_engine` (the engine itself stopped
+while the model loaded: a crash in a driver, the system ending the process for memory, or the process
+killed outright. The server keeps a small record in its data folder (`last-load.json`) while a load runs
+and takes it away when the load ends in any way it sees, so the next start finds one that ended the
+process. A stop the process is asked for, `SIGTERM` or `SIGINT` (an app ending its engine, a service
+manager, Ctrl-C), takes it away too: that is a load stopped, not one that ended the engine).
+`last_load` is set before the `state` it goes with, so a client never reads the new state beside the
+notice of the load before. It stays across restarts until the next load begins or a person dismisses it
+(`POST /api/last-load/dismiss`), so a UI says it wherever the person is, even after the engine was
+started again. A measurement alone (`GET /api/plan?measure=1`) is no load and leaves no record.
 
 `load_elapsed_s` is present while `state` is `planning` or `loading`: the seconds since that load
 began, planning included. A UI that shows them counts on from the value and the moment it received
@@ -381,6 +401,12 @@ becomes `empty`. An in-flight loader is joined after it sees the stop at a coope
 even a session that finishes opening after the signal is discarded. A measurement may still be
 finishing its current stage when unload returns, but its result cannot apply settings, update the
 cached plan, or start a delayed load.
+
+### `POST /api/last-load/dismiss`
+
+The person read `last_load` (`GET /api/info`): it is dropped, here and from the data folder, and the
+next `state` event says so. A host left in `error` by that load goes back to `empty`, so no client says the
+same failure again. A load under way is not dismissed. Returns `/api/info`.
 
 ### `POST /api/cancel`
 
@@ -458,7 +484,7 @@ row's place in the array is not its group's: a group's rows need not be contiguo
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
 sets with a control of its own (the model file, from the model list), which a settings form shows
 without editing; the field is absent otherwise. `group_place` says where a front-end shows the
-group: `answer` (what the reply is: its length, thinking, sampling, quality trades) in Settings,
+group: `answer` (what the reply is: the files used beside the model, its length, thinking, sampling, quality trades) in Settings,
 `machine` (how this machine runs it: devices and threads, streaming, cache, memory, speculation,
 diagnostics) on the Wizard beside the plan. `group_part` (`compute`, `memory` or `storage`;
 absent otherwise) names the part of the machine a `machine` group is about, whose picture a front-end
@@ -585,17 +611,37 @@ part is refused with `400` rather than dropped.
 
 **Images.** A model loaded with its projector reads them (`GET /api/info` says so: `model.vision`,
 and `model.projector` names the file). The projector is the `mmproj` GGUF the model's own conversion
-writes; put it in the model's folder and the server pairs the two by their headers: both name the
-same base model in `general.name`, letters and digits compared. A projector that names another
-model is never paired, however alone it is in the folder; the folder's only projector goes with a
-model only when one of the two headers has no name to check. Or name it with the `mmproj`
-parameter.
+writes. A model added from a Hugging Face repository downloads its own ([below](#post-apihfmodels)); one
+put in the model's folder by hand is paired by its headers and its folder, both at once. It fits: its
+output (`clip.vision.projection_dim`) is as wide as the model's hidden state (`<arch>.embedding_length`),
+the check llama.cpp makes when it opens the pair, and it has an encoder for images, the input the engine
+reads (an audio-only projector is never paired: it would only cost its memory). And it belongs, since
+many models share one width: its `general.name` names the model (the same letters and digits, or the
+words of one starting the other, where what the longer adds is not a number carrying the version on:
+`gemma-4-26B-A4B-it` belongs to `gemma-4-26B-A4B-it-qat`, `Qwen3` not to `Qwen3.6`), or the model is
+alone in its folder (other quantizations of it aside), where whatever sits beside it was put there for
+it. Those naming the model come first; among them the smallest where they are one projector's
+precisions, and none where they are different projectors, which is the person's choice. One that only
+fits is never paired by itself: name it with the `mmproj` parameter (Settings lists every one that fits
+the model), or keep the one downloaded with the model.
+
+**LoRA adapters.** The `lora` parameter names one adapter (a gguf whose `general.type` is `adapter`) and
+`lora-scale` how strongly it is applied, `1` as it was trained. It is made for one model: the same
+`general.architecture`, and every weight it changes is one the model has, at its size. It changes the
+answers, so none is ever applied unasked, however alone it is in the folder. Its weights stay in memory
+beside the model and a streamed expert's delta is added after the expert is read, so the model still
+streams. An adapter that switches on at a phrase in the prompt (an activated LoRA) is refused at load.
+
+**A file named for another model** does not stop a load. The settings are shared by every model, so a
+projector, an adapter or a draft file that does not fit the model being loaded is left out, and
+`GET /api/config` says so in `unmet`; it is used again with the model it fits.
 
 **Draft models and head files.** A file drafts for a model by the facts llama.cpp's speculative driver
 checks the pair by, read from both headers: the model's vocabulary (the same token count and the same
 hash of every token's text) and its hidden width, and then, for a draft model, layers of another model it
 reads (`<arch>.target_layers`), all of them layers this model has; for an MTP head in a file of its own,
-the model's architecture and nothing but prediction blocks. No name decides: a drafter's `general.name` is
+the model's architecture and nothing but prediction blocks (its tensors start at the first one, whatever
+block count it kept from its model). No name decides: a drafter's `general.name` is
 whatever its conversion wrote. A run that drafts with one, and a plan being made with no source of
 drafts named, uses the file the person named where it fits the model, else the one such file in the
 model's folder; none or several is no choice, and a model that carries its head gets no head file. A
@@ -942,6 +988,12 @@ one. Each answers `503` `no_model` when it needs a model and none is ready. They
 under the same key and origin rules as `/api/*` and `/v1/*`, except that `/health` (and
 `/v1/health`) answers without the key.
 
+While a host checks backend modules, requests that pass the access checks receive HTTP 503
+with `code: "starting"`, `Retry-After: 1` and a `step` number that advances as work progresses.
+During a check, `module` is the file name and `probing` says whether the child is running.
+These two fields disappear when module loading finishes. Wait for `starting` to clear before
+opening the UI. A later `no_model` or `loading` response from `/health` concerns the model only.
+
 | route | answer |
 |---|---|
 | `GET /health` (and `/v1/health`) | answered without the API key (`GET` and `HEAD`), as llama-server does. `{"status": "ok"}` with a model ready; `503` with `code: "loading"` while one loads or the plan measures, `no_model` with none (after a load that failed, its message says why). |
@@ -957,7 +1009,7 @@ under the same key and origin rules as `/api/*` and `/v1/*`, except that `/healt
 `/chat/completions`, `/responses` and `/models` answer as their `/v1` routes; `/completion` is
 [the text completion](#text-completion-completion-and-v1completions). Not implemented, from
 llama-server: `/infill`, embeddings and
-reranking, LoRA adapters, slot save and restore, serving several models (`/models/load`), and
+reranking, changing LoRA adapters per request (`/lora-adapters`; one is applied at load, `lora`), slot save and restore, serving several models (`/models/load`), and
 parallel slots: this server answers one turn at a time.
 
 ## Decide
@@ -1134,10 +1186,10 @@ a UI shows "flash" from them without knowing whether the session overlaps.
   "models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
   "scan_dirs": [],
   "folders": {"default_models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models", "chosen_models_dir": "",
-              "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": []},
+              "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": [], "hf_cache": ""},
   "recent": ["C:/Users/me/AppData/Local/BigMoeOnEdge/models/Qwen3-30B-A3B-Q4_K_M.gguf"],
   "local": [{"name": "Qwen3-30B-A3B-Q4_K_M.gguf", "path": "...", "dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
-             "folder": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
+             "folder": "", "repo": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
              "role": "model", "streamable": true, "complete": true}],
   "catalog": [{"id": "qwen3-30b-a3b-q4_k_m", "title": "Qwen3-30B-A3B", "quant": "Q4_K_M",
                "file": "Qwen3-30B-A3B-Q4_K_M.gguf", "bytes": 18556686912,
@@ -1157,7 +1209,11 @@ PATH` (repeatable; `scan_dirs` lists them), in that order: a split set once, by 
 own files, then those of every folder directly inside it, which is where a split set kept in a
 folder of its own sits (`<dir>/<model>/<model>-00001-of-00003.gguf`). No deeper, and a link to a
 folder is not followed, so a scan cannot loop or leave the directory through a name inside it; what
-a client may open is still decided by the confinement above, whatever the listing shows. `dir` is
+a client may open is still decided by the confinement above, whatever the listing shows. The one
+layout read deeper is the Hugging Face cache's (`server/hf_cache.h`), whether the directory is the
+cache (`.../huggingface/hub`), one repository's folder in it or that folder's `snapshots`: the files
+of every commit, and of the folders directly inside it, are listed by name, the commit `main` is at
+first, and `repo` is the repository's id (`unsloth/...`; "" for a model anywhere else). `dir` is
 the directory a model was found in, `folder` the folder inside it ("" for the directory itself),
 and `files`
 every file of it that is present, in shard order, so a client that deletes a model deletes the set
@@ -1175,12 +1231,18 @@ says how a model runs only once `complete` and `arch` are set. `role` is what th
 architecture `clip`; a model entry's own `projector` is the name of the one in its folder that goes
 with it, by `general.name`, "" when none does); `draft` (a draft head for speculative decoding: it names another model's
 `<arch>.target_layers`, or every one of its `<arch>.block_count` blocks is a prediction head,
-`<arch>.nextn_predict_layers`); `other` (another `general.type`, or no `<arch>.block_count` at
+`<arch>.nextn_predict_layers`, or, in a file that is not part of a split, none of its tensors sits below
+the first prediction block: a head cut out of its model often keeps the model's block count); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
 all); `""` when the header could not be read. A UI lists anything but `model` and `""` apart from
-the models, as files that are not loaded on their own. Catalog `status`: `on_disk`, `downloading`, `available`. `files` is every file of the
+the models, as files that are not loaded on their own. A `projector`, `draft` or `adapter` carries `goes_with`, the
+names of the models listed that it fits (a projector: that a load of them uses, [Images](#chat)), a
+projector `fits` where it fits others no load pairs it with by itself (chosen in Settings), and one that is used only where the person chooses it (an
+adapter) `setting`: `{"key", "chosen"}`, the parameter that names it and whether it names this file, so a
+UI offers Use and Stop using without knowing the parameter. Catalog `status`: `on_disk`, `downloading`, `available`. `files` is every file of the
 entry with its URL, in order, for a client that downloads for itself (a phone, where the server
-has no `curl`), and its `sha256` when the catalog names one (64 lowercase hex digits; absent
-otherwise), which the Android app checks its download against as the server does, and the iOS
+has no `curl`), its `sha256` when the catalog names one (64 lowercase hex digits; absent
+otherwise), and `beside: true` on a file that is not the model's own but downloaded with it (its projector,
+last in the list). The digest is what the Android app checks its download against as the server does, and the iOS
 app too; `file` and `bytes` are the first file's name and the whole entry's size. A catalog row is held to what its fields
 become: `name` a bare file name (no separator, no `.` or `..`, no drive colon), `url` an https
 URL (plain http only under an http mirror named with `--hf-endpoint`), `sha256` a digest when present. An entry with a file that fails this is not listed, and the
@@ -1200,7 +1262,10 @@ into the server's models directory, so the same two fields describe its download
 was started with one (`models_dir_at_launch`), otherwise the one a person chose
 (`chosen_models_dir`, "" for none), otherwise `default_models_dir` (`<data dir>/models`). The scan
 directories are those of `--scan-dir` (`launch_scan_dirs`) followed by the chosen ones
-(`chosen_scan_dirs`). A chosen folder that is gone when the server starts (a drive unplugged) is set
+(`chosen_scan_dirs`). `hf_cache` is this computer's Hugging Face cache (`$HF_HUB_CACHE`,
+`$HF_HOME/hub`, or `huggingface/hub` in `$XDG_CACHE_HOME` or `~/.cache`) where it holds gguf models
+and is not listed yet, for a UI to offer as a scan directory; "" otherwise. It is never listed
+unasked. A chosen folder that is gone when the server starts (a drive unplugged) is set
 aside for that run, with a warning in the log, and comes back with the drive.
 
 ### `PUT /api/models/folders`
@@ -1453,8 +1518,17 @@ preselect it.
 ```json
 {"repo": "ggml-org/gemma-4-26B-A4B-it-GGUF", "revision": "main", "file": "",
  "models": [{"name": "gemma-4-26B-A4B-it-Q4_0.gguf", "quant": "Q4_0", "bytes": 14618145824, "role": "model",
-             "count": 1, "complete": true, "files": [{"path": "gemma-4-26B-A4B-it-Q4_0.gguf", "bytes": 14618145824}]}]}
+             "count": 1, "complete": true, "files": [{"path": "gemma-4-26B-A4B-it-Q4_0.gguf", "bytes": 14618145824}],
+             "projector": {"path": "mmproj-gemma-4-26B-A4B-it-F16.gguf", "bytes": 1194000000}}]}
 ```
+
+`projector` is the one downloaded with the model, absent where the repository has none. It is chosen from
+the listing: among the projectors in the model's folder or one above it, the one whose name holds the
+model's, then the nearest folder, then the smallest, since they differ in precision. `POST /api/hf/inspect`
+counts it in the disk and the speed it gives, and `POST /api/hf/add` downloads it after the model;
+`"projector": false` in either leaves it out. It is saved as `<owner>_<repository>-<its name>`, because
+repositories give their projectors the same few names and one folder holds every model; two
+quantizations of one repository share the file, fetched once.
 
 A set missing shards is completed from the same repository where it can be: one shard may be kept
 once under another name and shared by several sets (a table every quantization of a model reads),
@@ -1468,7 +1542,8 @@ stand-in under the missing shard's name, so the set loads as gguf-split wrote it
 is no longer listed as a model of its own. A listing with no incomplete set reads no header.
 
 `role` here comes from the file NAME, because the listing reads no header: `projector` for a name
-with `mmproj` in it, `draft` for one starting `mtp-`, `dflash-` or `draft-`, `model` otherwise. Names
+with `mmproj` in it, `adapter` for one with the word `lora`, `draft` for one starting `mtp-`, `dflash-` or
+`draft-`, `model` otherwise. Names
 are a convention and not the format, so this only orders the listing (what the names suggest are
 models first, then the companion files) and lets a UI group them; `POST /api/hf/inspect` reads the
 header and decides.
@@ -1480,7 +1555,7 @@ exist or needs a token answers through it as `401`); `404` when the site answers
 
 ### `POST /api/hf/inspect`
 
-Body `{"repo", "name": "<a model's name from the listing>", "token"}`. What the model is before
+Body `{"repo", "name": "<a model's name from the listing>", "token", "projector"}`. What the model is before
 a byte of it is downloaded: its header, read through a range request (the first tens of
 megabytes of each shard) and parsed by the planner's own model probe, set against this machine.
 
@@ -1506,9 +1581,10 @@ the verdict weighs it, not `dense_bytes`. `model.readable` false means the heade
 whose experts this engine does not stream carries the reason in `refusal` and `streamable` false.
 `model.role` is what the file is for, by its header, as `GET /api/models` has it; `type` and
 `block_count` are the header's `general.type` and `<arch>.block_count` it was read from. A file
-that is not a model (a projector, a draft head, or no language model at all) is `verdict.mode`
-`not a model`, with a sentence saying what it is, and `downloadable` false: it cannot be chatted
-with. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
+that is not a model (a projector, a LoRA adapter, a draft head, or no language model at all) is
+`verdict.mode` `not a model`, with a sentence saying what it is. A projector, an adapter and a draft
+file (an MTP head or a draft model) may still be downloaded, for the models they were made for; for a
+file that is no language model `downloadable` is false. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
 false only when the disk cannot take what is still to download (`present_bytes` is what is
 already there, complete).
 
@@ -1516,7 +1592,8 @@ already there, complete).
 it, shown as the verdict's headline: `fits` (it streams and its resident floor fits what this process
 may hold), `no_streaming` (a dense model,
 or a MoE this build does not stream: it runs whole from the file), `will_not_fit` (its resident
-floor is more than this process may hold), `no_disk` (the disk cannot take it), `not_a_model`,
+floor is more than this process may hold), `no_disk` (the disk cannot take it), `companion` (a projector, a LoRA
+adapter or a draft file: no model, but a file one uses), `not_a_model`,
 `unknown` (the header did not parse, or it streams and the memory free here could not be read,
 which the headline says). A UI keeps no threshold of its own; it shows the line and
 colours by the code, and a code it does not know gets no colour.
@@ -1748,15 +1825,36 @@ refuses.
 
 ### `GET /api/runs`
 
-The runs this server started, newest first, the last 12, kept while it runs: `{"runs": [{"model",
-"started", "auto", "sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens",
-"changed"}]}`.
-`model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
+The runs this server started, newest first, the last 12: `{"runs": [{"id", "model", "started", "auto",
+"sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens", "changed", "current",
+"loadable"}]}`. They are kept in the data folder (`runs.json`), so the list outlives a restart of the
+engine: written when a run begins, once when it first has an answer of 32 tokens or more, and when it
+ends (the model unloaded or replaced, shutdown) if it measured more since; a few writes a run, never a
+turn's. The list always reads the latest answer.
+`id` is what `POST /api/runs/load` takes, `current` whether it is the run the loaded model is, `loadable`
+whether its model's file is still there. `model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
 `sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `priced_tok_s` and
 `regime` what the model list priced the model at (`POST /api/models/inspect`'s estimate, the base
 of its calibration), `measured_tok_s` and
 `tokens` the last complete answer's decode (0 until one), and `changed` the person's own settings
-for that load (`[{"key", "label", "value_text"}]`).
+for that load (`[{"key", "label", "value_text"}]`). The model's path, the settings and the plan a run
+loads again with are kept by the server and never listed.
+
+### `POST /api/runs/load`
+
+Loads a run again as it was, measuring nothing: `{"id": "..."}` from `GET /api/runs`. The person's
+settings go back to the ones the run had (those set since are dropped; what the server was launched with
+stays the launch's), and the plan the run opened on is applied as made, whatever `auto_plan` says, with
+the same plan layer and records a planned load writes. A run of this server's life opens on its plan
+whole (the side it names and the experts it warms its device cache with); one read back after a restart
+opens on the plan's values and decisions, without the facts it was made from: it is the plan
+`GET /api/plan` shows, the model list goes on pricing from the machine this server last measured (none
+before a first measurement), and a change to the plan waits for a measurement. A run with no plan opens on its settings alone. A run asked for while a load or
+a measurement is under way is refused before any setting changes. Returns `202`
+with `/api/info` once the load is under way; `404` for an unknown id, `409` when the model's file is
+gone, `403` (`outside_models_dir`) for a client on the network and a model outside the listed folders,
+`400` when the server was launched with another model or the load cannot start, and `400` with code
+`stopped` for a load stopped meanwhile.
 
 ### `POST /api/plan/apply`
 

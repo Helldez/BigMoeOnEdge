@@ -62,9 +62,9 @@ Three things in that table decide what this engine can do with a backend.
 | Metal | macOS | measured on one 16 GB Apple-silicon laptop; on in every macOS build | prefill on the GPU, decode on the CPU ([npu-prefill.md](npu-prefill.md)) |
 | RPC | host test builds | a test fixture only: a loopback server fronting the CPU, so the prefill-device gates have a second device | nothing a front-end can select |
 | BLAS | macOS, where llama.cpp turns it on by default | linked, never given a weight; the planner does not list it as a device, since it registers as an accelerator, part of the host | nothing placed on it |
-| OpenCL | Android, Windows on ARM | built, in the Windows ARM64 archive with the Adreno kernels (never run on a Snapdragon laptop; the driver's own loader is used, none is shipped) and in the release APK beside Hexagon (`scripts/build-hexagon-android.sh`), importing the Khronos ICD loader so a phone without OpenCL still starts the engine, and the vendor's own library where there is one; in July the dense set on a phone's integrated GPU was measured and lost 27 % | run on a Snapdragon-class phone with an Adreno GPU: 344 GiB/s at prefill width against the cores' 36, and it did not reproduce the host's result, so the plan refuses it on correctness and the prefill stays where the decode is; named by hand it is refused by the arena, whose per-expert placement its padded allocations do not fit ([npu-prefill.md](npu-prefill.md)) |
+| OpenCL | Android, Windows on ARM | built, in the Windows ARM64 archive with the Adreno kernels (never run on a Snapdragon laptop; the driver's own loader is used, none is shipped) and in the release APK beside Hexagon (`scripts/build-hexagon-android.sh`), with Qualcomm's Adreno kernels for prefill on Adreno 840/850 and their licence since 0.58.0, importing the Khronos ICD loader so a phone without OpenCL still starts the engine, and the vendor's own library where there is one; in July the dense set on a phone's integrated GPU was measured and lost 27 % | run on a Snapdragon-class phone with an Adreno GPU: 344 GiB/s at prefill width against the cores' 36, and it did not reproduce the host's result, so the plan refuses it on correctness and the prefill stays where the decode is; named by hand it is refused by the arena, whose per-expert placement its padded allocations do not fit ([npu-prefill.md](npu-prefill.md)) |
 | Vulkan | Android, Linux, Windows | built, in the release APK and in the Linux and Windows archives, as a module that loads only where a Vulkan driver is present. One 2020 phone ran it and its driver ended the probe, which is what the isolated probe contains | run on the same phone: 44 GiB/s one token wide against the cores' 36, and 36 at prefill width, so no prefill win; its fp16 path did not reproduce the host's result and its fp32 one did. Forced by hand, a 1727-token prompt prefilled in 85 s against 65 on the cores ([npu-prefill.md](npu-prefill.md)) |
-| CUDA, HIP | Linux, Windows | shipped as packs beside the archives ([platforms.md](platforms.md)), built by `.github/workflows/gpu-modules.yml` once per llama.cpp version; the GPUs they have code for are llama.cpp's release's, checked in CI by `scripts/check-gpu-targets.py`; measured on rented NVIDIA cards and one AMD datacenter card | every role a device with memory of its own takes |
+| CUDA, HIP | Linux, Windows | shipped as packs beside the archives ([platforms.md](platforms.md)), built by `.github/workflows/gpu-modules.yml` once per llama.cpp version; the GPUs they have code for are llama.cpp's: CUDA's from ggml's own build (`cmake/llama_targets.cmake`), HIP's from llama.cpp's release workflow (`scripts/llama-targets.py`), none written in this repository; measured on rented NVIDIA cards and one AMD datacenter card | every role a device with memory of its own takes |
 | SYCL | Linux, Windows | not in any archive: a module built where the toolchain is (`-DGGML_SYCL=ON`) and dropped beside the binary is loaded like the shipped ones; never run here | unknown |
 | MUSA, WebGPU, CANN, OpenVINO, ET, zDNN, ZenDNN, VirtGPU | - | never built here | unknown |
 
@@ -318,7 +318,7 @@ Volta, Turing, A100 and H100 as PTX only, which the driver compiles when the mod
 driver can compile only PTX from a toolkit no newer than itself: R575 for 12.9. Built that way, a
 Turing card on Debian 13's R550 ended its probe in "PTX compiled with an unsupported toolchain" and
 ran on Vulkan, a third slower (#694). So each PTX-only architecture also ships as machine code
-(`scripts/check-gpu-targets.py --cuda-archs`, which reads the list from the pinned ggml), and the
+(`cmake/llama_targets.cmake`, which takes the list from ggml's own build), and the
 PTX stays for a card newer than the list. One architecture is added to ggml's list: the P100's
 (sm_60), which no entry of it runs as machine code (machine code runs only on its own major
 architecture at the same or a later minor, and ggml ships Pascal as sm_61), so a P100 ran Maxwell's
@@ -327,15 +327,32 @@ Q4_K_M at 42-47 tok/s on a rented P100, where the 0.43.1 pack's probe aborted.
 
 ## When a backend module never finishes loading
 
-A start that binds its port and then never answers, its log silent past the start's own warnings,
-can indicate a compute backend module whose load did not return: the port is bound before the
-modules load (`server/server_run.cpp`), the hang sits in the module's own initialization — a
-driver's, in the known case — and it happens before the first line a start prints once its backends
-are up (only a port fallback or a stale pack warns earlier), which is why the log stays silent. A
-connect succeeds, the port is the server's; every request then waits with no answer for as long as
-the process lives. A port genuinely in use is a different failure: another process holds it, and the
-start moves to the next free port under `--port-fallback` and says so, or else says it cannot listen
-and ends.
+On a host with loadable backends, the server and CLI check a new non-CPU module in a child
+process before loading it themselves. The child opens one file, reports that the call returned
+and exits. A variant's exports and its registration are checked separately. An installed pack's
+check includes its preload. A normal refusal to register still goes through the usual loader
+diagnostics. The bundled CPU keeps its score-based selection and its place in the load order.
+Linked backends need no check.
+
+If the child hangs for 120 seconds or crashes, that module is skipped. Other modules can still
+register. The server answers `503` with `code: "starting"` while checking modules. The desktop
+shows the module name. After startup the log and the app show the reason for each skip.
+
+**To retry after fixing a driver**, remove the single `backend-probes/<number>.state` file named
+in the warning from the data folder, then restart. The key includes the module's absolute path,
+size, modification time, the operation and the engine's version. Replacing the module normally
+changes the key, and so does a new release: every recorded result, a skip included, is checked again
+once on the first start of the next version.
+An unchanged module with a recorded result needs no child on the next start.
+
+A driver can change while the module stays the same. The parent records `loading` before entering
+the loader and replaces it with `ready` when the call returns. If the parent hangs during that
+call, stop it and start it again. The unfinished marker sends that module back through the child.
+The 120-second bound applies to the child. The parent's own driver call cannot be interrupted.
+
+The startup log names the module before each step and gives the registration result and time.
+A port genuinely in use still triggers the next free port under `--port-fallback` or an error
+at bind time.
 
 The known case is the AMD driver's `VK_LAYER_AMD_switchable_graphics` implicit Vulkan layer, on a
 laptop with an AMD integrated GPU beside an NVIDIA discrete card. On that combination the layer
@@ -358,5 +375,6 @@ route to the same card that does not go through Vulkan at all. Renaming a module
 to `ggml-vulkan.dll.off`) is the heavier escape: it disables the backend rather than the driver's
 fault, on every machine the folder is copied to, and the next install puts it back.
 
-Until the start says where it stopped itself — the per-module load lines and the start-time probe
-of #862 — an empty log beside a bound port is the signature to read.
+On older releases a module could leave the port bound and every request waiting. From 0.57.0
+the last startup line identifies the module. An explicit `GGML_BACKEND_PATH` still registers after
+the bundled modules and before installed packs.

@@ -1,4 +1,5 @@
-# Builds the desktop hosts' release when a release is published and attaches it (docs/desktop-app.md):
+# Builds the desktop hosts' release when its tag is pushed and attaches it to the release's draft, all
+# at the end, as llama.cpp's own release does (docs/releasing.md; the assets, docs/desktop-app.md):
 #   - one installer per OS, of the app (bmoe-desktop, the native window, with bmoe-server, the web UI
 #     and the backends that need nothing but the system), built by the scripts under packaging/:
 #     BigMoeOnEdge.app in a .dmg, a per-user setup .exe (Inno Setup) and an AppImage;
@@ -10,6 +11,8 @@
 #   - feed.json, which names all of these with their SHA-256 and size, and its Ed25519 signature,
 #     made by the `feed` job with the repository's FEED_SIGNING_KEY. No release goes out with an
 #     unsigned feed: without the key the job fails.
+# A person publishes the draft once every asset is on it: nothing here publishes, and a published
+# release triggers nothing.
 # Same clean-checkout rule as release-apk.yml: nothing from a developer machine rides into a
 # published artifact.
 #
@@ -35,8 +38,8 @@
 name: release-host
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   # A PR that edits this workflow, the GPU modules' or the packaging scripts builds every target as
   # workflow artifacts: the dry run.
   pull_request:
@@ -57,12 +60,30 @@ permissions:
   contents: read
 
 jobs:
+  # Whether main has cached the GPU modules this tag needs (scripts/gpu-cache-check.sh), said at the
+  # top of the run within a minute: one that is not cached is built below, and the release waits
+  # hours for it. It decides nothing; the modules are built either way.
+  gpu-cache:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      - name: GPU modules in main's cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/gpu-cache-check.sh || true
+
   # The CUDA and HIP modules (gpu-modules.yml): restored from main's cache when llama.cpp has not
   # moved, built otherwise, in parallel with the archives either way.
   gpu:
     uses: ./.github/workflows/gpu-modules.yml
     with:
-      ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag || '' }}
+      ref: ${{ github.event_name == 'push' && github.ref_name || inputs.tag || '' }}
 
   cli:
     strategy:
@@ -123,7 +144,8 @@ jobs:
               -DGGML_VULKAN=ON -DGGML_OPENCL=ON -DGGML_OPENCL_USE_ADRENO_KERNELS=ON
               -DGGML_HEXAGON=ON -DPREBUILT_LIB_DIR=windows_aarch64
               "-DHEXAGON_SDK_ROOT=$HEXAGON_SDK_ROOT" "-DHEXAGON_TOOLS_ROOT=$HEXAGON_TOOLS_ROOT"
-            extra_targets: htp-v73 htp-v75 htp-v79 htp-v81 htp-v85
+            # Every DSP skel ggml-hexagon declares (cmake/llama_targets.cmake).
+            extra_targets: bmoe-htp-skels
     runs-on: ${{ matrix.os }}
     steps:
       # The tag is text someone typed: it reaches the shell as data (env), never spliced into the
@@ -133,14 +155,14 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           # `tag` names the archives; `ref` is what gets checked out. On a PR the ref stays empty,
           # which actions/checkout reads as "this PR's merge commit".
           case "$EVENT" in
-            release)           T="$RELEASE_TAG"; R="$T" ;;
+            push)              T="$PUSHED_TAG"; R="$T" ;;
             workflow_dispatch) T="$INPUT_TAG"; R="$T" ;;
             *)                 T="pr-$PR_NUMBER"; R="" ;;
           esac
@@ -338,6 +360,20 @@ jobs:
               done
             elif [ "${{ runner.os }}" = "macOS" ]; then cp -P build/bin/*.dylib build/bin/*.so "$1/"; strip -x "$1"/*.dylib "$1"/*.so || true;
             else cp -P build/bin/*.so* "$1/"; strip "$1"/*.so* || true; fi
+            # What a backend fetched from its vendor at configure (bundled-libs.txt, from
+            # cmake/llama_targets.cmake) ships as the vendor published it: copied again over the
+            # stripped copy, with every licence the build put beside the binaries (LICENSE-*.txt).
+            BINDIR=build/bin; [ "${{ runner.os }}" = "Windows" ] && BINDIR=$WB
+            while IFS= read -r lib; do
+              lib=${lib%$'\r'}  # a Windows build may end its lines with CR
+              [ -n "$lib" ] || continue
+              [ -f "$BINDIR/$lib" ] || { echo "$lib is listed in bundled-libs.txt but was not built"; exit 1; }
+              cp "$BINDIR/$lib" "$1/"
+            done < build/bundled-libs.txt
+            for lic in "$BINDIR"/LICENSE-*.txt; do if [ -f "$lic" ]; then cp "$lic" "$1/"; fi; done
+            if [ -s build/bundled-libs.txt ] && ! ls "$1"/LICENSE-*.txt > /dev/null 2>&1; then
+              echo "a bundled library ships without the licence it came with"; exit 1
+            fi
             ls "$1" | grep -q 'ggml-cpu' || { echo "no CPU backend module in $1"; exit 1; }
             # And the GPU module this archive promises: a Vulkan SDK step that failed quietly would
             # otherwise ship a CPU-only archive under the name of one that carries Vulkan.
@@ -353,9 +389,15 @@ jobs:
             if [ "${{ matrix.target }}" = windows-arm64-npu ]; then
               ls "$1" | grep -q 'ggml-hexagon' || { echo "no Hexagon backend module in $1"; exit 1; }
               cp "$(cygpath -u "$HTP_STAGE")"/* "$1/"
-              for f in libggml-htp.cat bigmoeonedge-npu.cer libggml-htp-v73.so; do
+              for f in libggml-htp.cat bigmoeonedge-npu.cer; do
                 [ -f "$1/$f" ] || { echo "the NPU archive is missing $f in $1"; exit 1; }
               done
+              # Every skel the build made (htp-skels.txt, from cmake/llama_targets.cmake).
+              while IFS= read -r rel; do
+                [ -n "$rel" ] || continue
+                f="$(basename "$rel")"
+                [ -f "$1/$f" ] || { echo "the NPU archive is missing $f in $1"; exit 1; }
+              done < build/htp-skels.txt
             fi
           }
           NAME="bmoe-cli-$TAG-${{ matrix.target }}"
@@ -657,12 +699,12 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           case "$EVENT" in
-            release)           T="$RELEASE_TAG" ;;
+            push)              T="$PUSHED_TAG" ;;
             workflow_dispatch) T="$INPUT_TAG" ;;
             *)                 T="pr-$PR_NUMBER" ;;
           esac
@@ -734,12 +776,12 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           case "$EVENT" in
-            release)           T="$RELEASE_TAG"; R="$T" ;;
+            push)              T="$PUSHED_TAG"; R="$T" ;;
             workflow_dispatch) T="$INPUT_TAG"; R="$T" ;;
             *)                 T="pr-$PR_NUMBER"; R="" ;;
           esac
@@ -819,11 +861,11 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           case "$EVENT" in
-            release) T="$RELEASE_TAG" ;;
+            push) T="$PUSHED_TAG" ;;
             *)       T="$INPUT_TAG" ;;
           esac
           case "$T" in
@@ -856,7 +898,7 @@ jobs:
         shell: bash
         env:
           FEED_SIGNING_KEY: ${{ secrets.FEED_SIGNING_KEY }}
-          PUBLISHING: ${{ github.event_name == 'release' || inputs.upload }}
+          PUBLISHING: ${{ github.event_name == 'push' || inputs.upload }}
         run: |
           set -euo pipefail
           if [ -z "$FEED_SIGNING_KEY" ]; then
@@ -901,7 +943,7 @@ jobs:
   # release is never left without its signed feed unnoticed: the job fails at the end without it.
   publish:
     needs: [cli, packs, ios-harness, feed]
-    if: always() && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.upload))
+    if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -911,11 +953,11 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           case "$EVENT" in
-            release) T="$RELEASE_TAG" ;;
+            push) T="$PUSHED_TAG" ;;
             *)       T="$INPUT_TAG" ;;
           esac
           case "$T" in
@@ -958,5 +1000,11 @@ jobs:
           for f in "${signed[@]}"; do [ -f "$f" ] || have_feed=false; done
           if $have_feed; then files+=("${signed[@]}"); fi
           ls -l "${files[@]}"
+          # The release a person drafted for the tag (docs/releasing.md), or published already when
+          # an old tag is rebuilt by hand.
+          gh release view "$TAG" > /dev/null || {
+            echo "::error::no release for $TAG: draft it (gh release create $TAG --draft --verify-tag --title $TAG), then re-run this job"
+            exit 1
+          }
           gh release upload "$TAG" "${files[@]}" --clobber
           $have_feed || { echo "::error::no signed feed to attach: the app finds no packs or updates for this release"; exit 1; }

@@ -16,9 +16,16 @@ public struct LocalModel: Equatable, Sendable, Identifiable {
     public let arch: String
     public let streamable: Bool
     public let complete: Bool
-    /// What its header says it is for: `model`, `projector`, `draft`, `other`; "" when the header
+    /// What its header says it is for: `model`, `projector`, `draft`, `adapter`, `other`; "" when the header
     /// could not be read (`FileRole`).
     public let role: String
+    /// A companion file: the models listed that it goes with; nil from a server that does not say.
+    public let goesWith: [String]?
+    /// The models a projector fits that no load pairs it with by itself: chosen in Settings.
+    public let fits: [String]?
+    /// A companion used only where it is chosen: the setting that names it, "" for the others.
+    public let settingKey: String
+    public let chosen: Bool
     public var id: String { path }
 
     public init(_ j: JSON) {
@@ -33,6 +40,10 @@ public struct LocalModel: Equatable, Sendable, Identifiable {
         streamable = j["streamable"].bool(or: false)
         complete = j["complete"].bool(or: true)
         role = j["role"].string(or: "")
+        goesWith = j["goes_with"].array?.map { $0.string(or: "") }
+        fits = j["fits"].array?.map { $0.string(or: "") }
+        settingKey = j["setting"]["key"].string(or: "")
+        chosen = j["setting"]["chosen"].bool(or: false)
     }
 }
 
@@ -47,11 +58,29 @@ public enum FileRole {
 
     public static func label(_ role: String) -> String {
         switch role {
-        case "projector": return "projector"
-        case "draft": return "draft head"
-        case "model": return "model"
-        default: return "not a model"
+        case "projector": return Words.t("role.projector")
+        case "draft": return Words.t("role.draft")
+        case "adapter": return Words.t("role.adapter")
+        case "model": return Words.t("role.model")
+        default: return Words.t("role.other")
         }
+    }
+
+    /// Which of the models listed a companion file goes with, in words; "" where the server does not say.
+    /// Two are named and the rest counted. One it goes with by none of them but `fits` (a projector no
+    /// load takes by itself) says so, and where a person chooses it.
+    public static func goesWith(_ models: [String]?, fits: [String]? = nil) -> String {
+        guard let models else { return "" }
+        if !models.isEmpty { return naming(models, "models.companion.for", "models.companion.forMore") }
+        if let fits, !fits.isEmpty { return naming(fits, "models.companion.fits", "models.companion.fitsMore") }
+        return Words.t("models.companion.forNone")
+    }
+
+    /// The first models named in `one`, the rest counted in `more`. words-family: models.companion.
+    private static func naming(_ models: [String], _ one: String, _ more: String) -> String {
+        let named = 2
+        let names = models.prefix(named).joined(separator: ", "), n = models.count - named
+        return n > 0 ? Words.t(more, ["names": names, "n": n]) : Words.t(one, ["names": names])
     }
 
     /// The models first, the companion files after them, each in the order given.

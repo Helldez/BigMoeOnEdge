@@ -430,7 +430,9 @@ std::string params_json(const RunConfig & defaults, const ParamMachine & machine
         // No value of the person's: what the plan or the default says, in the words a form lists first.
         if (!param_group_read_only(d.group) && d.type != ParamType::Path) {
             o += ",\"automatic_label\":";
-            json_str(o, std::string(param_group_place(d.group)) == "machine" ? "Automatic" : "Default");
+            json_str(o, !d.automatic_label.empty()                             ? d.automatic_label
+                        : std::string(param_group_place(d.group)) == "machine" ? "Automatic"
+                                                                               : "Default");
         }
         o += ",\"default\":";
         json_value(o, d, d.get(defaults));

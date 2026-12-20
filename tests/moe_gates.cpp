@@ -90,7 +90,7 @@
 //       each side of the device tier timed for a decision across loads (e), with its rate in the
 //       record; and warmed at load with more experts than it holds (w), == the resident placement.
 //       G25h: the same on a device whose memory the host writes in place, read ahead, with host
-//       calls, lent to a prompt, and warmed at load (d).
+//       calls, lent to a prompt, and warmed at load (d), each == the same cache filled by copies.
 //   G26 the real-layer probe fills every device's facts and agrees with the host on the layer's
 //       matmuls; it is timed, not gated, on the tiny models.
 //   G28 the answer check of a model held whole on a device (KnobTrialConfig::answer_device): answers
@@ -131,6 +131,7 @@
 
 #include "ggml-backend.h"
 #include "gguf.h"
+#include "../core/src/util/backend_procs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -235,8 +236,8 @@ static std::string loopback_rpc_device() {
     if (!rpc || !cpu) return "";
     using start_fn = void (*)(const char *, const char *, size_t, size_t, ggml_backend_dev_t *);
     using add_fn = ggml_backend_reg_t (*)(const char *);
-    auto start = (start_fn) ggml_backend_reg_get_proc_address(rpc, "ggml_backend_rpc_start_server");
-    auto add = (add_fn) ggml_backend_reg_get_proc_address(rpc, "ggml_backend_rpc_add_server");
+    auto start = (start_fn) ggml_backend_reg_get_proc_address(rpc, bmoe::procs::k_rpc_start_server);
+    auto add = (add_fn) ggml_backend_reg_get_proc_address(rpc, bmoe::procs::k_rpc_add_server);
     if (!start || !add) return "";
     // One port per process: a second call meets the server the first one started, as it always has.
     static const int port = free_loopback_port();
@@ -289,12 +290,28 @@ static RunConfig base(const std::string & model) {
     return c;
 }
 
+// A run with a device expert cache computes from the cache it was asked for, or it proves nothing: with
+// a smaller one, down to none, the experts' bytes still come out right.
+static bool cache_as_asked(const RunConfig & c, const RunResult & r, std::string & err) {
+    if (r.summary.device_cache_mb == c.moe.device_cache_mb) return true;
+    err = "the device expert cache opened at " + std::to_string(r.summary.device_cache_mb) + " MiB of the " +
+          std::to_string(c.moe.device_cache_mb) + " asked";
+    return false;
+}
+
+// The session takes what left the device's free memory since its first context off the cache
+// (MoeStreamConfig::device_cache_headroom_mb). The loopback device is the processor, whose free memory
+// on Windows is the system's, moved by any other process: a few MiB, and a gate's few MiB of cache were
+// gone. A headroom no such drift reaches keeps the cache the gate asks for.
+constexpr int k_gate_cache_headroom_mb = 1 << 20;
+
 static bool gen(const RunConfig & c, std::string & out, std::string & err) {
     RunResult r = run(c);
     if (!r) {
         err = r.error;
         return false;
     }
+    if (!cache_as_asked(c, r, err)) return false;
     out = r.generated_text;
     return true;
 }
@@ -318,6 +335,7 @@ static bool gen_warm(const RunConfig & c, std::string & out, bool & warmed, std:
         err = r.error;
         return false;
     }
+    if (!cache_as_asked(c, r, err)) return false;
     out = r.generated_text;
     warmed = r.knobs.warm_experts > 0;
     return true;
@@ -509,7 +527,7 @@ static int check_close(const char * name, const std::vector<double> & a, const s
     return 1;
 }
 
-// G25h's reference: the model held whole on one device, every block there.
+// G25h's placement: the model held whole on one device, every block there.
 static RunConfig held_whole_on(const std::string & model, const std::string & dev_name) {
     RunConfig whole = base(model);
     whole.moe.enabled = false;
@@ -534,8 +552,7 @@ static std::string host_writable_device() {
         // exporting the function is not enough: the device's own buffers must have a host address (a
         // virtual machine's GPU keeps Metal buffers in private storage, which the host cannot write)
         using host_base_fn = void * (*) (ggml_backend_buffer_t);
-        const auto host_base =
-            (host_base_fn) ggml_backend_reg_get_proc_address(reg, "ggml_backend_buffer_get_host_base");
+        const auto host_base = (host_base_fn) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_buffer_host_base);
         if (host_base == nullptr) {
             continue;
         }
@@ -548,6 +565,23 @@ static std::string host_writable_device() {
     return dev_name;
 }
 
+// G25h's reference for a run on that device: the same cache, its misses copied from the host experts
+// as they always were, nothing read ahead, lent or warmed. It computes through the same cached matmuls,
+// so a byte a fill, a read-ahead, the lend or the warm put wrong is the only thing that can differ.
+// The model held whole is not the reference: there the device computes the experts with other kernels
+// (no slot lookup, routing fused differently), equal to the cache's in the tokens they pick only until
+// two candidates come close, which a longer answer reaches (measured on Metal: the log-probabilities
+// differ from the first decoded token, while this reference matches the cache bit for bit).
+static RunConfig copied_ref(RunConfig c) {
+    c.moe.device_cache_fill_lanes = 0;
+    c.moe.device_cache_read_ahead = 0;
+    c.moe.device_cache_fill_delay_us = 0;
+    c.moe.device_cache_lend = false;
+    c.moe.device_cache_warm = false;
+    c.moe.device_cache_warm_experts = nullptr;
+    return c;
+}
+
 // G25h's comparisons on that device, the number that failed.
 static int g25h_compare(const std::string & model, const std::string & dev_name) {
     int fails = 0;
@@ -557,13 +591,10 @@ static int g25h_compare(const std::string & model, const std::string & dev_name)
     for (int i = 0; i < 24; ++i) {
         wide_prompt += "the streamed experts fill the slots again ";
     }
-    RunConfig whole_w = whole;
-    whole_w.prompt = wide_prompt;
-    whole_w.n_ubatch = 128;
-
     RunConfig filled = whole;
     filled.buft_overrides = {"\\.ffn_(up|down|gate|gate_up)_(ch|)exps"};
     filled.moe.device_cache_mb = 3; // a part of the experts, so that slots are evicted and read ahead
+    filled.moe.device_cache_headroom_mb = k_gate_cache_headroom_mb;
     filled.moe.device_cache_fill_lanes = 2;
     filled.moe.device_cache_read_ahead = 2;
     filled.moe.device_cache_fill_delay_us = 5000;
@@ -572,14 +603,14 @@ static int g25h_compare(const std::string & model, const std::string & dev_name)
     filled_lend.n_ubatch = 128;
     filled_lend.moe.device_cache_lend = true;
 
-    std::string s_whole, s_whole_w, s_a, s_c;
-    if (!gen(whole, s_whole, err) || !gen(whole_w, s_whole_w, err) || !gen(filled, s_a, err) ||
+    std::string s_ref, s_ref_w, s_a, s_c;
+    if (!gen(copied_ref(filled), s_ref, err) || !gen(copied_ref(filled_lend), s_ref_w, err) || !gen(filled, s_a, err) ||
         !gen(filled_lend, s_c, err)) {
         std::printf("[FAIL] G25h a run on %s failed: %s\n", dev_name.c_str(), err.c_str());
         ++fails;
     } else {
-        fails += check("G25h a) device cache filled in place, read ahead == model held whole", s_whole, s_a);
-        fails += check("G25h c) the same lent to a wide prompt == model held whole", s_whole_w, s_c);
+        fails += check("G25h a) device cache filled in place, read ahead == filled by copies", s_ref, s_a);
+        fails += check("G25h c) the same lent to a wide prompt == filled by copies", s_ref_w, s_c);
         // d) warmed at load, in place, with more experts than it holds, then read ahead as in a).
         RunConfig filled_warm = filled;
         filled_warm.moe.device_cache_warm = true;
@@ -590,7 +621,7 @@ static int g25h_compare(const std::string & model, const std::string & dev_name)
             std::printf("[FAIL] G25h d) a warmed run on %s failed: %s\n", dev_name.c_str(), err.c_str());
             ++fails;
         } else {
-            fails += check("G25h d) the same warmed at load == model held whole", s_whole, s_d);
+            fails += check("G25h d) the same warmed at load == filled by copies", s_ref, s_d);
             if (!warmed) {
                 std::printf("[FAIL] G25h d) the warm filled no slot\n");
                 ++fails;
@@ -2206,7 +2237,7 @@ int main(int argc, char ** argv) {
     // path the RPC gate device cannot take: misses read from the file into the slots on fill lanes, the
     // next layer read ahead in the background. Every background fill first sets its slot to ones and is
     // held back (device_cache_fill_delay_us), so a lookup that reads a slot before its fill lands
-    // computes garbage; each run must give the bytes of the model held whole on that device.
+    // computes garbage; each run must give the bytes of the same cache filled by copies (copied_ref).
     // a) the cache filled in place and read ahead, c) the same lent to a wide prompt.
     {
         // The runs go in a process of their own: on the CI runner's virtual GPU llama.cpp's own path for a
@@ -2286,8 +2317,10 @@ int main(int argc, char ** argv) {
             {
                 RunConfig cached = placed;
                 cached.moe.device_cache_mb = 4;
+                cached.moe.device_cache_headroom_mb = k_gate_cache_headroom_mb;
                 RunConfig cached_s = placed_s;
                 cached_s.moe.device_cache_mb = 4;
+                cached_s.moe.device_cache_headroom_mb = k_gate_cache_headroom_mb;
                 std::string s_cached, s_cached_s;
                 if (!gen(cached, s_cached, err) || !gen(cached_s, s_cached_s, err)) {
                     std::printf("[FAIL] G25 a device cache run failed: %s\n", err.c_str());
@@ -2420,8 +2453,9 @@ int main(int argc, char ** argv) {
                             const double tps = side ? rt.knobs.device_cache_tps : rt.knobs.no_device_cache_tps;
                             const std::string what =
                                 std::string("G25e ") + (side ? "with" : "without") + " a device cache, timed";
-                            if (!rt) {
-                                std::printf("[FAIL] %s: the run failed: %s\n", what.c_str(), rt.error.c_str());
+                            std::string why = rt.error;
+                            if (!rt || !cache_as_asked(timed, rt, why)) {
+                                std::printf("[FAIL] %s: the run failed: %s\n", what.c_str(), why.c_str());
                                 ++fails;
                                 continue;
                             }
@@ -2441,9 +2475,9 @@ int main(int argc, char ** argv) {
                         drafting.trial.device_tier = 1;
                         drafting.trial.window_tokens = 2;
                         const RunResult rd = run(drafting);
-                        if (!rd) {
-                            std::printf("[FAIL] G25e a timed side under a draft: the run failed: %s\n",
-                                        rd.error.c_str());
+                        std::string why_d = rd.error;
+                        if (!rd || !cache_as_asked(drafting, rd, why_d)) {
+                            std::printf("[FAIL] G25e a timed side under a draft: the run failed: %s\n", why_d.c_str());
                             ++fails;
                         } else {
                             fails += check("G25e a side under an n-gram draft == resident experts", s_ref_t,

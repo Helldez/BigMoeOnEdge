@@ -13,7 +13,8 @@ a single ~25-line hook on a fork branch with an explicit sunset (see below and
 frontend/       what every front-end does the same way: user_dirs (the per-user data, config and
                 home folders, and the folder each model's measurements are kept in), so what one measured is
                 the others', and backend_env (what the compute backends read from their environment,
-                one table set before any loads); linked by bmoe-cli, bmoe-server and the desktop app
+                one table set before any loads). The CLI and server also share backend_start,
+                which checks modules in a child and remembers each result in the data folder
 cli/            bmoe-cli: main.cpp runs a command line and reports the run, over the bmoe_cli_lib
                 library (cli.h): cli_args (the flags, the parameter table's and its own, and the
                 usage), cli_env (the engine's env overrides, the only place they are read),
@@ -32,9 +33,11 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 adapter_util (what the protocol adapters read the same way: a string field, a
                 tool_choice), param_keys (the parameter keys the server names, written once),
                 model_files (which gguf names make one model, the one-level folder scan, and what a
-                file is for by its header: model, projector, draft), plan_view (the plan as the Wizard draws it, every word included, and a tried change's effects in words),
+                file is for by its header: model, projector, LoRA adapter, draft; and which go together), hf_cache (the Hugging Face
+                cache's layout: where its models are and where its links may lead), plan_view (the plan as the Wizard draws it, every word included, and a tried change's effects in words),
                 device_pictures (which picture shows a device: rules read from catalog/devices.json),
-                run_log (the last runs, expected against measured), download_policy (which download failures
+                run_log (the last runs, expected against measured, kept in the data folder), load_notice (the last load
+                that did not open the model, a failure or one that ended the process), download_policy (which download failures
                 are retried and when, what a resume needs on disk, where a .part may be deleted,
                 what a catalog file's name, URL and digest may be, the protocols curl may use),
                 sha256 (the digest a finished download is checked against),
@@ -91,8 +94,8 @@ desktop/        bmoe-desktop (docs/desktop-app.md): the native window over the s
                 update file), and os.h with one file per system (os_macos.mm, os_windows.cpp,
                 os_linux.cpp): tray, notifications, folder dialog, close-to-tray, one instance
 ui/             the web UI (Svelte + TypeScript); settings rendered from the parameter table
-design/         the look, once: palettes.json, logo.json, fonts.json and the font files; scripts/
-                design.py writes every UI's palettes, mark and faces from it (docs/design.md)
+design/         the look, once: palettes.json, logo.json, fonts.json, mat.json and the font files;
+                scripts/design.py writes every UI's palettes, mark, faces and mat from it (docs/design.md)
 catalog/        models.json: the curated model catalog, as data; clients.json: the apps the server can
                 serve and their settings (GET /api/connect); devices.json: the pictures a device is
                 shown with, a drawing of its kind (ui/public/devices/)
@@ -202,8 +205,8 @@ core/
                   the cache's own pages are being taken back, and never grows it again (pressure.md)
                 context_fallback - what a refused context is asked for again with (a smaller device
                   cache, an unquantized V cache, a narrower graph), one remedy at a time
-                image_probe - an encoded image's size from its header alone, so an image too large
-                  to decode is refused before any pixel is allocated
+                image_probe - an encoded image's size from its header alone (mtmd's own reader),
+                  so an image too large to decode is refused before any pixel is allocated
                 kv_cache_type - the KV cache type to the ggml type llama.cpp's context takes
                 prefill_device - moves layer weights and model state onto a device per graph
                 prefill_path - the prefill device for one session: setup, placement, device decode
@@ -217,6 +220,7 @@ core/
                 chat_messages — bmoe/chat.h to and from llama.cpp's chat types, in one place
                 prompt_stream — the prompt as the KV sees it: tokens, with an image as a span of
                   placeholders over fewer positions than tokens (prefix reuse, cuts, positions)
+                lora_adapter — a LoRA adapter loaded beside the model and applied to its contexts
                 media_input — the one adapter over llama.cpp's projector library (mtmd): the
                   projector beside the model, images into chunks, an image's embeddings as batches
                 chat_parse — reasoning-parser wiring (llama.cpp `common`, see seam.md)
@@ -274,7 +278,7 @@ core/
                   process's memory on each token's row, and diagnostics in the log that never move a
                   budget)
 third_party/
-  llama.cpp     upstream submodule; public-API consumer, plus one optional overlap hook
+  llama.cpp     upstream submodule; public-API consumer, plus the fork commits docs/seam.md lists
 tests/          byte-identity gates
 examples/android the Android app: bmoe-server from the APK as a child process, five screens over its API
 examples/ios    app/: the iOS app, bmoe_server linked and run on a thread, five SwiftUI screens over

@@ -19,6 +19,8 @@ data class HfModel(
     val complete: Boolean,
     /** What the file name suggests it is for: a hint that only orders the listing; inspect reads the header. */
     val role: String = "model",
+    /** The size of the projector the repository has for it, downloaded with it unless left out; 0 without one. */
+    val projectorBytes: Long = 0,
 ) {
     companion object {
         fun of(o: JSONObject): HfModel = HfModel(
@@ -28,6 +30,7 @@ data class HfModel(
             count = o.optInt("count", 1),
             complete = o.optBoolean("complete", true),
             role = o.optString("role", "model"),
+            projectorBytes = o.optJSONObject("projector")?.optLong("bytes", 0) ?: 0,
         )
     }
 }
@@ -58,7 +61,7 @@ data class HfFacts(
     val complete: Boolean,
     val readable: Boolean,
     val arch: String,
-    /** What the header says the file is for: "model", "projector", "draft", "other". */
+    /** What the header says the file is for: "model", "projector", "draft", "adapter", "other". */
     val role: String,
     val isMoe: Boolean,
     val nExpert: Int,
@@ -148,8 +151,12 @@ fun hfSearchBody(query: String, token: String? = null): JSONObject = JSONObject(
     if (!token.isNullOrBlank()) put("token", token.trim())
 }
 
-/** The body of the three requests: the repository as typed, the model's name where one is meant, a token where given. */
-fun hfRequestBody(repo: String, name: String? = null, token: String? = null): JSONObject = JSONObject().apply {
+/**
+ * The body of the three requests: the repository as typed, the model's name where one is meant, a token
+ * where given, and [projector] false to leave the repository's projector out.
+ */
+fun hfRequestBody(repo: String, name: String? = null, token: String? = null, projector: Boolean = true): JSONObject = JSONObject().apply {
+    if (!projector) put("projector", false)
     put("repo", repo.trim())
     if (!name.isNullOrEmpty()) put("name", name)
     if (!token.isNullOrBlank()) put("token", token.trim())

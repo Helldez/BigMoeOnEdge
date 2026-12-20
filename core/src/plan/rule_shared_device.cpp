@@ -61,6 +61,7 @@ constexpr const char * k_out_failed = "it failed its check on this machine";
 constexpr const char * k_out_differs = "its results for this model did not match the CPU's";
 constexpr const char * k_out_unchecked = "it has not been shown to give the CPU's results for this model";
 constexpr const char * k_out_format = "it cannot compute this model in the format of this file";
+constexpr const char * k_out_cached = "it cannot compute this model's experts from a cache in its memory";
 constexpr const char * k_out_layout =
     "it needs the model's weights in a layout of its own, which this file does not have";
 constexpr const char * k_out_untimed = "its speed at writing this model's answer could not be measured";
@@ -439,7 +440,7 @@ void back_with_cores(Plan & p, bool whole_on_shared_device) {
 // The streaming plan's lines, said again for the plan that computes every layer on `device` from the
 // cache in its memory: the stream, its cache, what only acts on them, and who computes the prompt and
 // the experts. What sized the cache (its floor, its hits, the ledger) stands: the memory is the same.
-static void move_stream_account(Plan & q, const std::string & device, uint64_t cache_bytes) {
+static void move_stream_account(Plan & q, const std::string & device, uint64_t cache_bytes, uint64_t host_bytes) {
     const std::string moved = "every layer is computed on " + device + " from a " + mib_text(cache_bytes) +
                               " expert cache in this same memory (device-cache-mb says why)";
     const auto said = [&](const char * knob, const std::string & value, const std::string & brief,
@@ -456,6 +457,28 @@ static void move_stream_account(Plan & q, const std::string & device, uint64_t c
          "a miss is brought into the cache and computed there");
     overlap_yields_to_device_cache(q, device);
     drop_decisions(q, "extra-offload"); // "nothing more moves to the device": everything did
+
+    // The ledger follows the cache. It is a device buffer now, which no reclaim can take back, so it is
+    // charged as locked memory; and the prefill device it was sized beside is gone (the device holds
+    // every layer and reads the prompt itself), so that device's rows go with it. Left as it was, the
+    // plan printed the stream's account under a run that no longer had it. What the cache took of the
+    // device's own memory (device_private_share) is not this pool's, and is not charged here.
+    Ledger & l = q.allocation.ledger;
+    l.rows.erase(std::remove_if(l.rows.begin(), l.rows.end(),
+                                [](const LedgerRow & r) {
+                                    return r.kind == LedgerKind::ExpertCache || r.kind == LedgerKind::Device ||
+                                           r.kind == LedgerKind::DeviceSlots;
+                                }),
+                 l.rows.end());
+    if (host_bytes > 0)
+        l.rows.push_back({LedgerKind::ExpertCache, ledger_kind_name(LedgerKind::ExpertCache), host_bytes, true});
+    l.held = l.locked = 0;
+    for (const LedgerRow & r : l.rows) {
+        if (r.in_turn) continue;
+        l.held += r.bytes;
+        if (r.locked) l.locked += r.bytes;
+    }
+    restate(q, "memory-ledger", mib_text(l.held), Source::Derived, ledger_brief(l), ledger_reason(l));
 }
 
 // ── a model the plan streams, its experts computed on a device that reads this same memory ──
@@ -471,6 +494,7 @@ static void move_stream_account(Plan & q, const std::string & device, uint64_t c
 // machine), and a side measured stands until the other is priced or measured past it by the margin.
 // The stream stays behind it (RunConfig::fallback) where the device cannot open the model.
 Plan shared_device_cache(Plan p,
+                         const RunConfig & base,
                          const HardwareProfile & hw,
                          const ModelProfile & m,
                          const Placement & projected,
@@ -496,26 +520,54 @@ Plan shared_device_cache(Plan p,
     }
     const KnobTrialConfig & pending = p.config.trial;
     if (pending.device_tier >= 0 || pending.shared_device_side >= 0 || pending.width_side >= 0) return p;
+    // The stream stays on the cores for a reason the plan shows on the cache's own setting.
+    const auto keep_stream = [&p](std::string brief, std::string reason) {
+        Decision d;
+        d.knob = "device-cache-mb";
+        d.value = "0";
+        d.source = Source::Derived;
+        d.brief = "Streamed on the cores: " + std::move(brief);
+        d.reason = std::move(reason);
+        p.decisions.push_back(std::move(d));
+    };
     const ComputeDevice * dev = nullptr;
+    const ComputeDevice * no_cached_op = nullptr; // refuses only the cache's form of the matmul
     for (const ComputeDevice & d : hw.devices) {
         if (d.is_cpu || !d.reads_host_memory() || !may_answer(req, p.config, d)) continue;
         // a device whose answers for this model differed from the cores' here is no candidate
         const char * out = d.usable == Tri::No                                                     ? k_out_failed
                            : d.identity_ok == Tri::No || m.knobs.device_answer(d.name) < 0         ? k_out_differs
                            : d.runs_expert_op != Tri::Yes                                          ? k_out_format
+                           : !d.computes_cached_experts()                                          ? k_out_cached
                            : expert_rates(hw, d).device <= 0.0 || dense_rates(hw, d).device <= 0.0 ? k_out_untimed
                                                                                                    : nullptr;
         if (out) {
             p.kept_out.emplace_back(d.name, out);
+            if (out == k_out_cached) no_cached_op = &d;
             continue;
         }
         if (!dev || expert_rates(hw, d).device > expert_rates(hw, *dev).device) dev = &d;
+    }
+    if (!dev && no_cached_op) {
+        keep_stream(no_cached_op->name + " cannot compute the experts from a cache in its memory.",
+                    no_cached_op->name +
+                        "'s backend runs this model's expert matmul on a weight of its own and refuses it on a view of "
+                        "a larger tensor, which is how the cache binds its slots: the cache would be allocated and "
+                        "never read, the experts computed on the cores from the model's mapping");
+        return p;
     }
     // The stream's cache becomes the device's, and the device's own memory, which the host never
     // counted, is room beside it: the cache is a buffer of the device's own, so it can grow by all of
     // what is free there without taking a byte more of this pool (device_private_share). 0 on a device
     // with none, which leaves the cache the stream's. A size given by hand is taken as given.
-    const uint64_t stream_cache = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    //
+    // The stream's cache was sized as memory offered to the kernel, which drops an offered entry
+    // under pressure, so the margin left beside it was sized without it (Ledger::offered_raise). A
+    // device buffer is never offered: the kernel can neither drop nor compress it, so the cache
+    // gives that raise back and the margin stands whole. Kept, it took the margin on a 12 GB phone:
+    // the plan held 5066 of 5066 MiB with 2554 MiB of them a cache on the NPU (#927).
+    const uint64_t offered = (uint64_t) std::max(0, p.config.moe.cache_mb) << 20;
+    const uint64_t stream_cache = offered - std::min(offered, p.allocation.ledger.offered_raise);
     const uint64_t own =
         dev && !sized_by_caller ? device_private_share(*dev, stream_cache + dev->private_memory_free) : 0;
     // Every layer computes on the device, so it holds the weights the experts leave, the context and its
@@ -531,16 +583,11 @@ Plan shared_device_cache(Plan p,
                                                  : wanted;
     const bool held_to_bound = !sized_by_caller && cache_bytes < wanted;
     if (dev && held_to_bound && cache_bytes < m.token_cycle_bytes) {
-        Decision d;
-        d.knob = "device-cache-mb";
-        d.value = "0";
-        d.source = Source::Derived;
-        d.brief = "Streamed on the cores: " + dev->name + " cannot hold a cache beside the rest of the model.";
-        d.reason = dev->name + "'s backend says it can take " + mib_text(*bound) +
-                   " less the fitter's margin, and every layer there holds " + mib_text(beside) +
-                   " beside a cache (the weights the experts leave, the context and the compute buffer): " +
-                   "what is left is short of the " + mib_text(m.token_cycle_bytes) + " one token's experts take";
-        p.decisions.push_back(d);
+        keep_stream(dev->name + " cannot hold a cache beside the rest of the model.",
+                    dev->name + "'s backend says it can take " + mib_text(*bound) +
+                        " less the fitter's margin, and every layer there holds " + mib_text(beside) +
+                        " beside a cache (the weights the experts leave, the context and the compute buffer): " +
+                        "what is left is short of the " + mib_text(m.token_cycle_bytes) + " one token's experts take");
         p.kept_out.emplace_back(dev->name, k_out_room);
         return p;
     }
@@ -564,59 +611,8 @@ Plan shared_device_cache(Plan p,
     const double hit = std::clamp(expert_share_at(m, cache_bytes), 0.0, 1.0);
     const double cache_s = cost.seconds(routed, hit);
     const MeasuredKnobs & mk = m.knobs;
-    // The margin keeps a measured incumbent from flipping on noise. Between two prices there is no
-    // incumbent: the stream's price ran 1.7x optimistic on a 16 GB unified-memory laptop (its reads
-    // contend with the cores' compute) against 1.3x for the device's, so a margin there only hands
-    // the first load to the stream. The faster price serves, and the load's own timing corrects it.
-    const bool any_measured = mk.device_cache_tps > 0.0 || mk.no_device_cache_tps > 0.0;
-    const double win = any_measured ? 1.0 + (double) pol.min_backend_win : 1.0;
-    const double cache_at = mk.device_cache_tps > 0.0 ? mk.device_cache_tps : 1.0 / cache_s;
-    const double stream_at = mk.no_device_cache_tps > 0.0 ? mk.no_device_cache_tps : 1.0 / stream_s;
-    char sides[768];
-    std::snprintf(sides, sizeof(sides),
-                  "%.2f tok/s with every layer on %s from a %s cache %s (%s; %.0f%% of a token's "
-                  "routed bytes served, %s; misses %s%s) against %.2f streamed on the cores (%s)",
-                  cache_at, dev->name.c_str(), size_brief(cache_bytes).c_str(), miss.path_words(),
-                  mk.device_cache_tps > 0.0 ? "measured on a load here" : "priced from the probed rates", 100.0 * hit,
-                  expert_share_source(m), miss.words().c_str(),
-                  staged ? ", since its backend does not let the host write its buffers in place" : "", stream_at,
-                  mk.no_device_cache_tps > 0.0 ? "measured on a load here" : "the stream's own price");
-    const std::string margin = any_measured ? "the " + pct_text(pol.min_backend_win) + " margin" : "the other price";
-    // A request is its decoded tokens and its prompt, and the two sides do not rank the same on both: on
-    // a 16 GB unified-memory laptop the device cache decoded a 35B MoE model 40% faster than the stream and
-    // computed a 1505-token prompt at 255 tok/s against 470. Where both sides served prompts here
-    // (MeasuredKnobs::device_cache_prompt_tps), a request's time on each decides, its prompt as this
-    // machine's requests bring one (request_mix), where both prompts were measured at lengths alike
-    // (prompt_lengths_alike); otherwise the decode decides.
-    const RequestMix mix = request_mix(mk, pol, 0);
-    const double on_prompt = mk.device_cache_prompt_tps, off_prompt = mk.no_device_cache_prompt_tps;
-    const RequestCosts rc =
-        request_costs(side_rates(stream_at, off_prompt, mk.no_device_cache_prompt_at),
-                      side_rates(cache_at, on_prompt, mk.device_cache_prompt_at), mix.prompt_per_token(), mix.prompt);
-    const std::string weighed = weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt);
-    // The stream is the incumbent: the device takes over only past it by the margin, or where the
-    // stream failed to open here; a device that failed to open stays out.
-    // A device the caller named to write the answer is not weighed, only kept out where its loads failed.
-    const bool named = answer_devices_named(req, p.config) && !lost(mk.device_cache_unviable);
-    const bool device_wins = sized_by_caller || named ||
-                             challenger_wins({rc.in_force_s, lost(mk.no_device_cache_unviable)},
-                                             {rc.challenger_s, lost(mk.device_cache_unviable)}, win - 1.0);
-    Decision d;
-    d.knob = "device-cache-mb";
-    if (!device_wins) {
-        d.value = "0";
-        d.source = mk.no_device_cache_tps > 0.0 || mk.device_cache_tps > 0.0 ? Source::Measured : Source::Derived;
-        d.brief = "Streamed on the cores: on this machine that serves a request at least as fast as " + dev->name +
-                  " from a cache in this memory.";
-        d.reason = std::string(sides) + weighed +
-                   (lost(mk.device_cache_unviable) ? std::string("; loads with the device cache failed on this machine")
-                                                   : ", not past " + margin);
-        // The stream serving here is timed, so the next plan reads it against the cache's price.
-        if (mk.no_device_cache_tps <= 0.0) p.config.trial.device_tier = 0;
-        if (lost(mk.device_cache_unviable)) p.kept_out.emplace_back(dev->name, k_out_loads);
-        p.decisions.push_back(d);
-        return p;
-    }
+    // This side, whole, before the two are weighed: the draft's rule is asked on it, and a draft priced on a part
+    // of it is priced on another configuration (without the fill's lanes every miss is a copy, and none pays).
     Plan q = p;
     RunConfig & c = q.config;
     const int layers = (int) layer_slots(-1, m).count(); // every slot
@@ -627,19 +623,17 @@ Plan shared_device_cache(Plan p,
     c.moe.cache_mb = 0;    // its memory is the device cache's now
     c.moe.cache_auto = false;
     c.prefill = RunConfig().prefill; // the device holds every layer: a prompt computes there too
+    c.moe.device_cache_mb = (int) mib(cache_bytes);
+    if (!req.is_pinned("force-cache")) // it allowed the size of a cache that is off now
+        c.moe.force_cache = RunConfig().moe.force_cache;
     // The stream left no weight on a device, so the devices rule may have kept them all out (a cache size given by
     // hand also turns off the prefill device that otherwise keeps them in): every layer is on one now.
     if (c.device_use == DeviceUse::CpuOnly && !req.is_pinned("devices")) {
         c.device_use = DeviceUse::Auto;
         drop_decisions(q, "devices");
     }
-    q.allocation.seconds_per_token = cache_at > 0.0 ? 1.0 / cache_at : cache_s; // what this side is predicted at
-    c.moe.device_cache_mb = (int) mib(cache_bytes);
-    move_stream_account(q, dev->name, cache_bytes);
-    if (!req.is_pinned("force-cache")) { // it allowed the size of a cache that is off now
-        c.moe.force_cache = RunConfig().moe.force_cache;
-        drop_decisions(q, "force-cache");
-    }
+    move_stream_account(q, dev->name, cache_bytes, cache_bytes - std::min(cache_bytes, own));
+    if (!req.is_pinned("force-cache")) drop_decisions(q, "force-cache");
     // A prompt's wide passes borrow the cache's memory while they run (the cache empties before each and refills from
     // the misses after), so a pass as wide as the cache and the small batches' buffers hold together costs the answer
     // nothing; and on this side every pass re-reads each expert the cache does not hold, so a pass fewer is that read
@@ -706,8 +700,97 @@ Plan shared_device_cache(Plan p,
                           : "Off: only a cache the CPU can write in place reads ahead.",
                 "the next layer's router, applied to this layer's input, names them; it changes no output");
     }
+    // Each side as this run would serve it: where the caller typed a draft, at what drafting loads measured
+    // (tier_side_tps), and the cache priced with that draft's verify.
+    const double cache_timed = tier_side_tps(p.config, req, mk, true);
+    const double stream_timed = tier_side_tps(p.config, req, mk, false);
+    const bool typed = req.is_pinned("spec");
+    const double drafting_at = drafting_rate(c, hw, m, pol); // 0 where nothing drafts, or without a price
+    const double alone_at = cache_timed > 0.0 ? cache_timed : typed && drafting_at > 0.0 ? drafting_at : 1.0 / cache_s;
+    // A draft the plan itself would arm there (choose_spec, asked on this side) is part of what this side
+    // decodes at, and the stream has none: its verify widens the reads from the file. Weighed without it, the
+    // pair that decodes fastest is never served, since the draft's rule is asked only on the side that won:
+    // on a 16 GB laptop a 35B model's cache without a draft was timed at 13 tok/s, the stream at 20 stood for
+    // good, and the cache drafting with the model's own head, never tried, decodes at 33.
+    // A plan made again with such a draft armed (price_draft_options) reads it the same way.
+    Plan drafting = q;
+    double with_draft = 0.0;
+    // dt:plan.shared-cache.draft
+    if (!typed && !sized_by_caller) {
+        if (c.spec.uses_driver()) {
+            const double timed = c.spec.is_mtp() ? mk.spec_tps : mk.drafter_tps;
+            with_draft = timed > 0.0 ? timed : drafting_at;
+        } else {
+            with_draft = choose_spec(drafting, base, hw, m, projected, req, pol);
+        }
+    }
+    const bool draft_counts = with_draft > alone_at;
+    // The margin keeps a measured incumbent from flipping on noise. Between two prices there is no
+    // incumbent: the stream's price ran 1.7x optimistic on a 16 GB unified-memory laptop (its reads
+    // contend with the cores' compute) against 1.3x for the device's, so a margin there only hands
+    // the first load to the stream. The faster price serves, and the load's own timing corrects it.
+    const bool any_measured = cache_timed > 0.0 || stream_timed > 0.0;
+    const double win = any_measured ? 1.0 + (double) pol.min_backend_win : 1.0;
+    const double cache_at = draft_counts ? with_draft : alone_at;
+    const double stream_at = stream_timed > 0.0 ? stream_timed : 1.0 / stream_s;
+    char sides[768];
+    std::snprintf(sides, sizeof(sides),
+                  "%.2f tok/s with every layer on %s from a %s cache %s (%s; %.0f%% of a token's "
+                  "routed bytes served, %s; misses %s%s) against %.2f streamed on the cores (%s)",
+                  alone_at, dev->name.c_str(), size_brief(cache_bytes).c_str(), miss.path_words(),
+                  cache_timed > 0.0 ? "measured on a load here" : "priced from the probed rates", 100.0 * hit,
+                  expert_share_source(m), miss.words().c_str(),
+                  staged ? ", since its backend does not let the host write its buffers in place" : "", stream_at,
+                  stream_timed > 0.0 ? "measured on a load here" : "the stream's own price");
+    std::string drafted;
+    if (draft_counts) {
+        char b[160];
+        const bool timed = drafting.config.spec.is_mtp() ? mk.spec_tps > 0.0 : mk.drafter_tps > 0.0;
+        std::snprintf(b, sizeof(b),
+                      "; drafting there with %s it decodes at %.2f tok/s (%s), which is what it is weighed at",
+                      drafting.config.spec.is_mtp() ? "the model's own head" : "its draft model", with_draft,
+                      timed ? "measured on a load here" : "priced, and timed by the load that serves it");
+        drafted = b;
+    }
+    const std::string margin = any_measured ? "the " + pct_text(pol.min_backend_win) + " margin" : "the other price";
+    // A request is its decoded tokens and its prompt, and the two sides do not rank the same on both: on
+    // a 16 GB unified-memory laptop the device cache decoded a 35B MoE model 40% faster than the stream and
+    // computed a 1505-token prompt at 255 tok/s against 470. Where both sides served prompts here
+    // (MeasuredKnobs::device_cache_prompt_tps), a request's time on each decides, its prompt as this
+    // machine's requests bring one (request_mix), where both prompts were measured at lengths alike
+    // (prompt_lengths_alike); otherwise the decode decides.
+    const RequestMix mix = request_mix(mk, pol, 0);
+    const double on_prompt = mk.device_cache_prompt_tps, off_prompt = mk.no_device_cache_prompt_tps;
+    const RequestCosts rc =
+        request_costs(side_rates(stream_at, off_prompt, mk.no_device_cache_prompt_at),
+                      side_rates(cache_at, on_prompt, mk.device_cache_prompt_at), mix.prompt_per_token(), mix.prompt);
+    const std::string weighed = drafted + weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt);
+    // The stream is the incumbent: the device takes over only past it by the margin, or where the
+    // stream failed to open here; a device that failed to open stays out.
+    // A device the caller named to write the answer is not weighed, only kept out where its loads failed.
+    const bool named = answer_devices_named(req, p.config) && !lost(mk.device_cache_unviable);
+    const bool device_wins = sized_by_caller || named ||
+                             challenger_wins({rc.in_force_s, lost(mk.no_device_cache_unviable)},
+                                             {rc.challenger_s, lost(mk.device_cache_unviable)}, win - 1.0);
+    Decision d;
+    d.knob = "device-cache-mb";
+    if (!device_wins) {
+        d.value = "0";
+        d.source = stream_timed > 0.0 || cache_timed > 0.0 ? Source::Measured : Source::Derived;
+        d.brief = "Streamed on the cores: on this machine that serves a request at least as fast as " + dev->name +
+                  " from a cache in this memory.";
+        d.reason = std::string(sides) + weighed +
+                   (lost(mk.device_cache_unviable) ? std::string("; loads with the device cache failed on this machine")
+                                                   : ", not past " + margin);
+        // The stream serving here is timed, so the next plan reads it against the cache's price.
+        if (stream_timed <= 0.0) p.config.trial.device_tier = 0;
+        if (lost(mk.device_cache_unviable)) p.kept_out.emplace_back(dev->name, k_out_loads);
+        p.decisions.push_back(d);
+        return p;
+    }
+    q.allocation.seconds_per_token = alone_at > 0.0 ? 1.0 / alone_at : cache_s; // what this side is predicted at
     // served, and timed as it serves; a size given by hand is not the plan's, so its rate is not recorded as one
-    if (mk.device_cache_tps <= 0.0 && !sized_by_caller) c.trial.device_tier = 1;
+    if (cache_timed <= 0.0 && !sized_by_caller) c.trial.device_tier = 1;
     // The device computes this model whole now: its answers are compared with the cores' before it serves,
     // as for a model held whole there (KnobTrialConfig::answer_device), and where they differ the session
     // reopens as the stream. A device the record already confirmed for this model is not asked again.
@@ -715,9 +798,7 @@ Plan shared_device_cache(Plan p,
     if (!confirmed) c.trial.answer_device = dev->name;
     c.fallback = std::make_shared<const RunConfig>(p.config);
     d.value = u64s(mib(cache_bytes));
-    d.source = sized_by_caller || named    ? Source::Operator
-               : mk.device_cache_tps > 0.0 ? Source::Measured
-                                           : Source::Derived;
+    d.source = sized_by_caller || named ? Source::Operator : cache_timed > 0.0 ? Source::Measured : Source::Derived;
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +
               " cache in this memory filled from the file.";
     d.reason = (sized_by_caller ? "the cache's size was given by hand; "
@@ -741,7 +822,7 @@ Plan shared_device_cache(Plan p,
                                   : std::string("copied out of the model's mapping (no fill lanes)")) +
                           ", with no read-ahead (only a cache filled in place reads ahead)") +
                "; where the device cannot open the model the session reopens as the stream" +
-               (mk.device_cache_tps > 0.0 ? "" : "; this load times its own decode as it serves") +
+               (cache_timed > 0.0 ? "" : "; this load times its own decode as it serves") +
                (!c.moe.device_cache_lend && !lend_fits
                     ? "; a prompt does not borrow the cache's memory: the cache and the small batches' buffers (" +
                           mib_text(cache_bytes + small_bytes) + ") are not one buffer " + dev->name + " allocates (" +

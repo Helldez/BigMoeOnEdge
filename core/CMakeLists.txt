@@ -117,6 +117,7 @@ if(BMOE_HAVE_LLAMA)
         src/engine/draft_driver.cpp
         src/engine/prompt_stream.cpp
         src/engine/media_input.cpp
+        src/engine/lora_adapter.cpp
         src/engine/image_probe.cpp
         src/engine/llama_log.cpp
         src/engine/device_answer.cpp
@@ -140,8 +141,8 @@ if(BMOE_HAVE_LLAMA)
     # and encodes images into the embeddings the model decodes (media_input.cpp). Public API of the
     # tool, built standalone through upstream's own LLAMA_BUILD_MTMD hook; not patched.
     target_link_libraries(bmoe_core PUBLIC llama llama-common mtmd)
-    # The image header probe (image_probe.cpp) reads with the same stb_image the library decodes with.
-    target_link_libraries(bmoe_core PRIVATE vendor::stb)
+    # The variant probe opens a module through the platform's loader.
+    target_link_libraries(bmoe_core PRIVATE ${CMAKE_DL_LIBS})
     target_compile_definitions(bmoe_core PUBLIC BMOE_HAVE_LLAMA=1)
     find_package(Threads REQUIRED)
     target_link_libraries(bmoe_core PUBLIC Threads::Threads)
@@ -155,9 +156,6 @@ if(BMOE_HAVE_LLAMA)
             target_sources(bmoe_core PRIVATE src/plan/opencl_memory_probe.cpp)
             target_include_directories(bmoe_core PRIVATE ${BMOE_OPENCL_INCLUDE})
             target_compile_definitions(bmoe_core PRIVATE BMOE_HAVE_OPENCL_MEMORY_PROBE=1)
-            if(NOT WIN32)
-                target_link_libraries(bmoe_core PRIVATE ${CMAKE_DL_LIBS})
-            endif()
         else()
             message(STATUS "bmoe: OpenCL headers not found; the OpenCL memory-topology answer is left out")
         endif()
@@ -171,9 +169,6 @@ if(BMOE_HAVE_LLAMA)
             target_sources(bmoe_core PRIVATE src/plan/vulkan_memory_probe.cpp)
             target_include_directories(bmoe_core PRIVATE ${BMOE_VULKAN_INCLUDE})
             target_compile_definitions(bmoe_core PRIVATE BMOE_HAVE_VULKAN_MEMORY_PROBE=1)
-            if(NOT WIN32)
-                target_link_libraries(bmoe_core PRIVATE ${CMAKE_DL_LIBS})
-            endif()
         else()
             message(STATUS "bmoe: Vulkan headers not found; the Vulkan device-local memory answer is left out")
         endif()

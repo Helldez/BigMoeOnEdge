@@ -5,6 +5,10 @@
 #include "http_reply.h"
 #include "plan_view.h"
 
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
 namespace bmoe::server {
 
 void register_plan_routes(httplib::Server & svr, App & app) {
@@ -125,10 +129,46 @@ void register_plan_routes(httplib::Server & svr, App & app) {
         send_json(res, out);
     });
 
-    // The runs this server made, newest first (run_log.h), the running one with its last turn.
+    // The runs this server made, newest first (run_log.h), the running one with its last turn. Each says
+    // whether it is the run the loaded model is (`current`) and whether it can be loaded again
+    // (`loadable`: its model's file is still there), so every UI offers the same runs to load.
     svr.Get("/api/runs", [&](const httplib::Request &, httplib::Response & res) {
-        app.runs.measured(app.host.model_path(), app.host.last_turn());
-        send_json(res, json{{"runs", app.runs.list()}});
+        const std::string loaded = app.host.model_path();
+        app.runs.measured(loaded, app.host.last_turn(), RunLog::Keep::when_read);
+        json runs = app.runs.list();
+        for (size_t i = 0; i < runs.size(); ++i) {
+            const json kept = app.runs.find(runs[i].value("id", ""));
+            const std::string path = kept.is_object() ? kept.value("path", "") : "";
+            std::error_code ec;
+            runs[i]["current"] = i == 0 && !loaded.empty() && path == loaded;
+            runs[i]["loadable"] = !path.empty() && fs::is_regular_file(fs::u8path(path), ec);
+        }
+        send_json(res, json{{"runs", runs}});
+    });
+
+    // Load a run again as it was (App::load_run): its settings and the plan it opened on, measuring
+    // nothing. `{"id": "..."}` from GET /api/runs. 202 with /api/info once the load is under way.
+    svr.Post("/api/runs/load", [&](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.contains("id") || !body["id"].is_string()) return send_error(res, 400, "id must be a string");
+        const json run = app.runs.find(body["id"].get<std::string>());
+        if (!run.is_object()) return send_error(res, 404, "no such run");
+        json model;
+        std::string why;
+        // A client on the network loads a run only of a model in a folder models are listed from.
+        if (!app.model_path_for(req, run.value("path", ""), model, why))
+            return send_error(res, 403, why, "outside_models_dir");
+        std::error_code ec;
+        if (!fs::is_regular_file(fs::u8path(model.get<std::string>()), ec))
+            return send_error(res, 409, "the run's model file is gone");
+        json chosen = run;
+        chosen["path"] = model;
+        const std::string err = app.load_run(chosen);
+        // dt:srv.runs.load-stopped
+        if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);
+        if (!err.empty()) return send_error(res, 400, err);
+        send_json(res, app.host.info(), 202);
     });
 
     svr.Post("/api/plan/apply", [&](const httplib::Request & req, httplib::Response & res) {
@@ -147,7 +187,11 @@ void register_plan_routes(httplib::Server & svr, App & app) {
         }
         if (!p.ok || p.body.value("model", "") != app.store.config().model_path)
             return send_error(res, 409, "compute a plan for the current model first (GET /api/plan)");
-        app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+        {
+            std::lock_guard<std::mutex> lk(app.plan_m);
+            app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+            app.applied_plan = p;
+        }
         json cfg = app.config_object();
         app.publish_config();
         if (load && (app.host.model_path() != app.store.config().model_path || cfg.value("reload_required", false))) {

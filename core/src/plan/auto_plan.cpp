@@ -405,6 +405,11 @@ void probe_paired_files(const RunConfig & cfg, ModelProfile & model) {
         const auto proj_size = std::filesystem::file_size(cfg.mmproj, ec);
         if (!ec) model.projector_bytes = (uint64_t) proj_size;
     }
+    if (cfg.lora.enabled()) {
+        std::error_code ec;
+        const auto lora_size = std::filesystem::file_size(cfg.lora.file, ec);
+        if (!ec) model.adapter_bytes = (uint64_t) lora_size;
+    }
 }
 
 // The machine and the model, stage by stage: devices, the model, compute, storage and memory. False

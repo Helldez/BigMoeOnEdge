@@ -423,7 +423,7 @@ anyone looked at all, so the plan keeps three answers apart: *this machine has n
 
 None of this writes a backend or forks one. Every backend comes from ggml; the planning rules ask
 about **properties** — `shares_host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
-`runs_expert_op`, `identity_ok` — and never infer hardware from a name. An adapter may match a
+`runs_expert_op`, `runs_expert_view`, `identity_ok` — and never infer hardware from a name. An adapter may match a
 backend's public device description to a native API's device identity before recording a property,
 as the Metal memory-topology probe does above. That is how an NPU with two native quant formats
 excludes itself without a line in the rules written for it.
@@ -683,6 +683,7 @@ alone is how a plan comes to ask for locks the machine stops granting part way.
 |---|---|---|
 | context and compute buffers | llama.cpp's own projection for this model and context | holdable |
 | projector (a run with an `mmproj` file) | the file's size: llama.cpp's library holds it whole to read images, on a device where the run uses one and on the host otherwise. On a device with memory of its own the capacity fitter is told to leave that room before it places a layer, so the layer count and the spare it reports already account for it (a placement with no such reservation charges it off the device cache instead); on a device whose memory is the host's it is the host's row | holdable |
+| LoRA adapter (a run with `--lora`) | the file's size: its weights are held whole beside the weights they change, so it is charged where the projector is, the same way | holdable |
 | context checkpoints (a chat run) | `--ctx-checkpoints` copies of the context's fixed part: llama.cpp's projection at the context and at half of it, twice the half less the whole (a recurrent state; nothing for a context that is all attention). A sliding window is the window's cells, from the file, at what a cell costs, read off the projections at two graph widths: the fixed part would also count the ubatch of cells the window's cache holds beyond itself, which a checkpoint does not copy (106 MiB measured on Gemma 4 26B-A4B, where the fixed part at an 8192-wide graph was 744) | holdable |
 | a device armed for prefill | two of the model's largest expert layer, plus the compute buffer llama.cpp projects for that device, or, for one it never places layers on (such as an NPU), the host's own at the same width, since the session hands it the same graph (charged nothing, a phone's NPU reserved 450 MiB the plan never saw and the load did not finish) | holdable; lockable too where its buffers are |
 | dense set | the gguf | holdable; lockable if it is pinned |
@@ -1546,7 +1547,7 @@ phone. A size not read is not one the lend can be shown to fit, so it stays off 
 writes the device's memory and uploaded on the backend's queue elsewhere (gate G25g runs it on a device
 of the second kind, G25h on one of the first where the build has one: misses filled in place, read ahead
 in the background, every background fill held back so that a lookup that reads a slot before its fill
-lands fails the gate).
+lands fails the gate, each run against the same cache filled by copies).
 
 How the misses reach the slots is a fact of the device, `miss_fill`, asked of its backend where the
 devices are listed: the function the backend's registry exports for it
@@ -2108,7 +2109,7 @@ The logical flow, as implemented. Diamonds are decisions.
  +--------------------------------+-------------------------------+
                                   v
  +----------------------------------------------------------------+
- | llama.cpp + ggml (upstream + one commit, the expert-ready hook) |
+ | llama.cpp + ggml (upstream + the fork commits of docs/seam.md)  |
  | CPU . CUDA . Metal . Vulkan . ROCm . SYCL . OpenCL             |
  +----------------------------------------------------------------+
 

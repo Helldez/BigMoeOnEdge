@@ -85,6 +85,9 @@ class HfRepoTest {
         assertEquals("x.gguf", full.getString("name"))
         assertEquals("tok", full.getString("token"))
         assertFalse(hfRequestBody("a/b", "", "  ").has("token"))
+        // The projector comes with the model unless the person leaves it out.
+        assertFalse(full.has("projector"))
+        assertFalse(hfRequestBody("a/b", "x.gguf", projector = false).getBoolean("projector"))
     }
 
     @Test
@@ -110,5 +113,17 @@ class HfRepoTest {
         assertEquals("projector", f.role)
         assertEquals("not a model", f.mode)
         assertFalse(f.downloadable)
+    }
+
+    @Test
+    fun aCompanionSaysWhichModelsItGoesWith() {
+        assertEquals("LoRA adapter", FileRole.label("adapter"))
+        assertEquals("", FileRole.goesWith(null)) // an older server does not say
+        assertEquals("for no model you have", FileRole.goesWith(emptyList()))
+        assertEquals("for a, b", FileRole.goesWith(listOf("a", "b")))
+        assertEquals("for a, b and 2 more", FileRole.goesWith(listOf("a", "b", "c", "d")))
+        // A projector that only fits says where it is chosen.
+        assertEquals("fits a: choose it in Settings", FileRole.goesWith(emptyList(), listOf("a")))
+        assertEquals("for a", FileRole.goesWith(listOf("a"), listOf("b")))
     }
 }

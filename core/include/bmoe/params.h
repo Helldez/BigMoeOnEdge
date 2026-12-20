@@ -43,6 +43,7 @@ enum class ParamType { Bool, Int, Float, Choice, Path, Text };
 // devices, what memory holds, the prompt and the cache sharing what is left, the reads, the drafts.
 enum class ParamGroup {
     Model,
+    Companions, // the files used beside the model: its projector, a LoRA adapter
     Generation,
     Devices,
     Sampling,
@@ -88,7 +89,12 @@ enum class CompanionKind {
     None,
     Drafter,   // a draft model trained for it
     DraftHead, // its prediction head, in a file of its own
+    Projector, // what gives it image input
+    Adapter,   // a LoRA adapter made for it
 };
+// Every kind a file can be, so a front-end that looks for files walks one list.
+inline constexpr CompanionKind k_companion_kinds[] = {CompanionKind::Drafter, CompanionKind::DraftHead,
+                                                      CompanionKind::Projector, CompanionKind::Adapter};
 
 // A compute device as a settings form names it: what the backend calls it and what it says it is.
 // Built by its constructor, positionally, never as a partial aggregate: the fields after `is_cpu` are
@@ -203,6 +209,8 @@ struct ParamDesc {
     DeviceChoices device_choices = DeviceChoices::None;
     // The row names a file of this kind: a form lists the ones found and opens a file picker for another.
     CompanionKind companion = CompanionKind::None;
+    // What no value of the person's is called on a form; empty: "Automatic" or "Default", by its group.
+    std::string automatic_label;
     // Its help on a form that lists the machine's devices, where `help` names the flag's values.
     std::string device_help;
     // What no device means on a Backends or One row, in a form's words ("" is its value).

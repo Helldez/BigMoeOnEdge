@@ -158,11 +158,14 @@ MachineNow machine_now(const std::string & models_dir) {
 }
 
 bool read_remote_header(HttpFetch & net,
-                        const std::vector<RemoteFile> & files,
+                        const std::vector<RemoteFile> & listed,
                         const std::string & token,
                         const std::string & scratch_dir,
                         RemoteHeader & out,
                         std::string & error) {
+    std::vector<RemoteFile> files; // the model's own
+    std::copy_if(listed.begin(), listed.end(), std::back_inserter(files),
+                 [](const RemoteFile & f) { return !f.beside; });
     if (files.empty()) {
         error = "the model has no files";
         return false;
@@ -222,16 +225,23 @@ void judge_remote_files(const RemoteHeader & h,
     const ModelProfile & m = h.model;
     const HardwareProfile & hw = machine.hw;
     const uint64_t disk_free = machine.disk_free;
-    uint64_t bytes = 0, present = 0;
+    uint64_t bytes = 0, present = 0, beside = 0, beside_needed = 0;
     for (const RemoteFile & f : files) {
-        bytes += f.bytes;
         const fs::path p = fs::u8path(models_dir) / fs::u8path(f.name);
-        if (f.bytes > 0 && file_size_or_zero(p) == f.bytes) present += f.bytes;
+        const bool here = f.bytes > 0 && file_size_or_zero(p) == f.bytes;
+        if (f.beside) {
+            beside += f.bytes;
+            if (!here) beside_needed += f.bytes;
+            continue;
+        }
+        bytes += f.bytes;
+        if (here) present += f.bytes;
     }
 
     FitInputs in;
     in.file_bytes = bytes;
     in.present_bytes = present;
+    in.beside_bytes = beside_needed;
     in.disk_free = disk_free;
     in.dense_bytes = m.dense_bytes;
     {
@@ -288,8 +298,11 @@ void judge_remote_files(const RemoteHeader & h,
     // neither runs nor is good here for the lists, whatever its fit says.
     const Offer offer = offer_here(weight_bits(m), bits_floor, header.ok && header.n_expert <= 1, bytes, v.budget);
     if (!offer.ok) pick.runs = false;
-    if (estimate && m.ok && in.readable && v.fit != "not_a_model") {
-        json e = estimate(m);
+    if (estimate && m.ok && in.readable && in.role == file_role_name(FileRole::Model)) {
+        // As it would be loaded: with the projector that comes with it.
+        ModelProfile whole = m;
+        whole.projector_bytes = beside;
+        json e = estimate(whole);
         if (!e.is_null()) {
             if (e.contains("tok_s") && e["tok_s"].is_number()) {
                 pick.priced = true;
@@ -341,13 +354,26 @@ bool inspect_catalog_entry(HttpFetch & net,
     std::vector<RemoteFile> files;
     uint64_t bytes = 0;
     for (const CatalogFile & f : entry.files) {
-        files.push_back({f.name, f.url, f.bytes});
-        bytes += f.bytes;
+        files.push_back({f.name, f.url, f.bytes, f.beside});
+        if (!f.beside) bytes += f.bytes;
     }
     out = json{
-        {"id", entry.id}, {"title", entry.title}, {"quant", entry.quant}, {"bytes", bytes}, {"files", files.size()}};
+        {"id", entry.id}, {"title", entry.title}, {"quant", entry.quant}, {"bytes", bytes}, {"files", entry.shards()}};
     return inspect_remote_files(net, files, "", scratch_dir, models_dir, loaded, out, error, estimate);
 }
+
+namespace {
+
+std::vector<RemoteFile> remote_files(const std::string & endpoint, const HfRef & ref, const HfModel & model) {
+    std::vector<RemoteFile> files;
+    for (const HfFile & f : model.files)
+        files.push_back({hf_file_name(f), hf_resolve_url(endpoint, ref, f.path), f.bytes});
+    if (const HfFile & p = model.projector; !p.path.empty())
+        files.push_back({hf_file_name(p), hf_resolve_url(endpoint, ref, p.path), p.bytes, true});
+    return files;
+}
+
+} // namespace
 
 bool inspect_remote_model(HttpFetch & net,
                           const std::string & endpoint,
@@ -360,23 +386,16 @@ bool inspect_remote_model(HttpFetch & net,
                           json & out,
                           std::string & error,
                           const ModelEstimate & estimate) {
-    std::vector<RemoteFile> files;
-    for (const HfFile & f : model.files)
-        files.push_back({hf_file_name(f), hf_resolve_url(endpoint, ref, f.path), f.bytes});
     out = json{
         {"repo", ref.repo},     {"revision", ref.revision},    {"name", model.name},          {"quant", model.quant},
         {"bytes", model.bytes}, {"files", model.files.size()}, {"complete", model.complete()}};
-    return inspect_remote_files(net, files, token, scratch_dir, models_dir, loaded, out, error, estimate);
+    if (!model.projector.path.empty())
+        out["projector"] = json{{"path", model.projector.path}, {"bytes", model.projector.bytes}};
+    return inspect_remote_files(net, remote_files(endpoint, ref, model), token, scratch_dir, models_dir, loaded, out,
+                                error, estimate);
 }
 
 namespace {
-
-std::vector<RemoteFile> remote_files(const std::string & endpoint, const HfRef & ref, const HfModel & model) {
-    std::vector<RemoteFile> files;
-    for (const HfFile & f : model.files)
-        files.push_back({hf_file_name(f), hf_resolve_url(endpoint, ref, f.path), f.bytes});
-    return files;
-}
 
 VariantCheck variant_check(const json & out, uint64_t bytes) {
     VariantCheck c;

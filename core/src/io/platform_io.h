@@ -186,6 +186,16 @@ ChildResult run_self(const std::vector<std::string> & args, double timeout_secon
 // folder (install.sh puts one on PATH) still finds them (#605).
 std::string self_path();
 
+// Open a variant briefly to read its exports without calling its registry initializer.
+// If the loader refuses it, keep the system error for the diagnostic.
+struct ModuleFacts {
+    bool loaded = false;
+    bool backend_init = false;
+    int score = 0;
+    std::string load_error;
+};
+ModuleFacts probe_module(const std::string & path);
+
 // Reserved (address-only) region; physical pages appear on commit, vanish on evict.
 size_t vm_page();
 // Readable bytes every buffer we allocate to hold tensor data keeps past the tensor's last byte.

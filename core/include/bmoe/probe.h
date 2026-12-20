@@ -66,7 +66,9 @@ struct GgufHeaderFacts {
     bool reads_target = false;
     int n_target_layers = 0;   // how many of the target's layers it reads (`<arch>.target_layers`)
     int target_layer_max = -1; // the deepest of them, -1 where it names none
-    int n_embd = 0;            // `<arch>.embedding_length`
+    int first_block = -1;      // the lowest block its tensors belong to, -1 where none does
+    int n_embd = 0;            // `<arch>.embedding_length`; a projector's `<arch>.<modality>.projection_dim`
+    bool reads_media = false;  // a projector with an encoder for an input this engine reads (images)
     int n_vocab = 0;           // the tokenizer's token count, 0 without one
     uint64_t vocab_hash = 0;   // its model and every token's text, hashed (gguf_offsets.h)
     std::string name;          // `general.name`: the base model, shared by the files of one conversion
@@ -78,6 +80,11 @@ struct GgufHeaderFacts {
     bool ok = false;
 };
 GgufHeaderFacts probe_gguf_header(const char * model_path);
+
+// Whether the LoRA adapter at `adapter_path` was made for a model of this shape: every weight it
+// changes is one the model has, at the same width. Headers only, every shard of a split model read.
+// The two files' architectures are the caller's to compare (GgufHeaderFacts::arch).
+bool probe_lora_fits(const char * model_path, const char * adapter_path);
 
 // What a front-end keys the model's own measurements by (its routing trace, bmoe/routing.h): a
 // 64-bit hash of the file's size and of bytes sampled from its content - the header and metadata at
@@ -106,13 +113,22 @@ void probe_device_memory(HardwareProfile & hw);
 // asked (no devices registered yet, or an unknown expert type) — which every rule declines on.
 void probe_device_support(HardwareProfile & hw, const ModelProfile & model);
 
+// A front-end may decline a module before even looking at its exports. The pair brackets
+// just one synchronous loader call. No policy, process or file state is kept by the registry.
+enum class BackendStep { Inspect, Load, Pack };
+struct BackendLoadGuard {
+    virtual ~BackendLoadGuard() = default;
+    virtual bool begin(const std::string & path, BackendStep step) = 0;
+    virtual void finish() = 0;
+};
+
 // Make every backend this machine has available for enumeration: the ones linked in, and the ones
 // that ship as modules beside the executable, which is how every release of this project is built
 // (docs/backends.md). llama.cpp's own tools do this before they look at devices, and the reason to
 // do it here is the same: a device nobody enumerated is a device no rule can consider, and "there
 // is no accelerator" and "nobody went to look" are different answers.
 //
-// Modules are looked for beside the executable and nowhere else - not in the working directory,
+// Automatic module discovery starts beside the executable, not in the working directory,
 // which llama.cpp's own loader would also search. Idempotent; a front-end calls it once, before
 // anything asks ggml about devices, and before llama_backend_init() (which would otherwise load
 // from both places). A statically linked build finds nothing and loses nothing.
@@ -120,8 +136,20 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model);
 // `extra_dirs` are more folders to load modules from, after the executable's, in order: where a
 // front-end keeps backends installed after the program (the server's backend packs,
 // docs/backends.md). The library does not know where those are; the front-end that installed them
-// does. Only the first call's folders count.
-void register_backends(const std::vector<std::string> & extra_dirs = {});
+// does. An explicit module path loads after the bundled modules and before the pack folders.
+// The front-end supplies that path. Only the first call's paths count.
+void register_backends(const std::vector<std::string> & extra_dirs = {},
+                       const std::string & explicit_module = {},
+                       BackendLoadGuard * guard = nullptr);
+
+struct BackendVariant {
+    std::string file;
+    int score = 0;
+};
+
+// Choose the first highest positive score, or the base file (empty when it does not exist).
+// The caller supplies variants in directory order.
+BackendVariant choose_backend_module(const std::vector<BackendVariant> & variants, const std::string & base);
 
 // The module files register_backends() loads from `extra_dirs`, given the executable's folder
 // `exe_dir`: in each folder, in order, each file named as ggml names a backend module

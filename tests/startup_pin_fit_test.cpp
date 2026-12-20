@@ -5,6 +5,7 @@
 #include "bmoe/probe.h"
 #include "bmoe/session.h"
 #include "ggml-backend.h"
+#include "../core/src/util/backend_procs.h"
 
 #include <arpa/inet.h>
 #include <sys/mman.h>
@@ -90,8 +91,8 @@ std::string rpc_device() {
     if (!reg || !cpu) return {};
     using Start = void (*)(const char *, const char *, size_t, size_t, ggml_backend_dev_t *);
     using Add = ggml_backend_reg_t (*)(const char *);
-    auto start = (Start) ggml_backend_reg_get_proc_address(reg, "ggml_backend_rpc_start_server");
-    auto add = (Add) ggml_backend_reg_get_proc_address(reg, "ggml_backend_rpc_add_server");
+    auto start = (Start) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_rpc_start_server);
+    auto add = (Add) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_rpc_add_server);
     const int port = free_port();
     if (!start || !add || !port) return {};
     const std::string endpoint = "127.0.0.1:" + std::to_string(port);

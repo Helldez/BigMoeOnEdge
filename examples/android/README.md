@@ -46,13 +46,20 @@ and opens its page.
    fetches what Vulkan and OpenCL need), then stages the same way:
 
    ```bash
-   docker run --rm -v <repo>:/workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.7 \
+   docker run --rm -v <repo>:/workspace "$(python3 <repo>/scripts/llama-targets.py snapdragon-image)" \
        bash /workspace/scripts/build-hexagon-android.sh
    powershell -File ../../scripts/stage-hexagon-jnilibs.ps1
    ```
 
-   The release APK is built this way by CI, with a skel for every NPU generation the backend
-   supports (v73 to v81) and with both GPU backends, so one APK fits every phone and the planner
+   The image is the one llama.cpp's own Android Snapdragon release builds in, and the skels are one
+   per NPU generation ggml-hexagon declares: the build takes the skels from llama.cpp's own CMake
+   (`cmake/llama_targets.cmake`) and the image from its release workflow (`scripts/llama-targets.py`,
+   which needs PyYAML), so neither is written down here. The OpenCL backend also downloads Qualcomm's
+   binary kernels for Adreno at configure (`libadreno-opencl-kernels.so`, prefill on Adreno 840/850);
+   the staging script puts its licence and the build's `bundled-libs.txt` in `app/bundled/` (ignored),
+   and the APK ships that library unstripped, as published, with the licence among its assets.
+   The release APK is built this way by CI, with every
+   one of those skels and with both GPU backends, so one APK fits every phone and the planner
    measures whichever devices the phone has. A local APK built with `build-android.ps1` has the
    CPU alone.
 
@@ -74,7 +81,8 @@ and opens its page.
    Published sideload builds are signed with a stable key instead, so an update installs over
    the previous one rather than being refused. That needs a `keystore.properties` next to `app/`
    (gitignored); without it, builds fall back to debug signing. The APKs attached to a GitHub
-   release are built by the `release-apk` workflow from a clean checkout of the tag.
+   release are built by the `release-apk` workflow from a clean checkout of the tag, when the tag
+   is pushed (`docs/releasing.md`).
 
 ## Flavors
 
@@ -111,8 +119,8 @@ Chat), Shards missing (Download, where an entry has the rest). Delete removes a 
 split set as a unit, after asking (the server deletes in its models directory, the app elsewhere
 where it may write); Forget takes an entry added from a repository or a link off the list and
 leaves its files. Catalog entries with nothing on the phone are offered in For this phone, and
-files that are not models (a projector, a draft head, by their headers) are listed apart with no
-Load. With nothing on the phone the screen is three steps (find, check it fits, download then
+files that are not models (a projector, a LoRA adapter, a draft head, by their headers) are listed apart with
+the models they go with and no Load; an adapter has Use and Stop using. With nothing on the phone the screen is three steps (find, check it fits, download then
 load).
 
 **First run.** When the first listing of a launch finds no model on the phone and none coming, the
@@ -216,7 +224,10 @@ when an answer ends, whichever screen is open, so the figures are there when you
 (where it runs, memory, prefill, the cache, streaming, prefetch, speculative decoding), each with its
 part's picture, Back and Next. A step lists its settings as the Settings screen draws them, the
 plan's reason for a value behind its "?", and the deeper ones folded at its foot. **Last runs** (`GET /api/runs`) lists the runs this server made,
-the speed each was expected at against the one it wrote at. Settings keeps what the answer is
+the speed each was expected at against the one it wrote at, with Load again; the same list is on
+Models, after your models. Load again opens a run with the settings and the plan it ran with, measuring
+nothing. The status line at the bottom names the model loaded, with Unload, and says a load that did
+not open the model (its error, or that the engine stopped while it loaded) until it is dismissed. Settings keeps what the answer is
 (length, thinking, context, sampling) and a card that opens the Wizard. At the foot, for developers,
 the folded **Command** with Copy, and Copy diagnostic, which puts the command and the planner's
 whole account on the clipboard for a bug report: the one place a run is copied as a command, on
@@ -255,9 +266,10 @@ being answered, under a search that filters them by title; a row's menu renames 
   chat" before it has one), the system prompt and New chat. While the conversation is being
   answered, the model writing it is named under the title in small words; no line of what the
   engine is doing.
-- **Before the first word.** Where the answer will be, the logo breathing beside "Reading your
-  message…" (after 10 s "Still reading: a long message takes a while…", then "Thinking…"), with a
-  thin bar that fills as the engine reads the prompt; no figure, no bar for a short prompt.
+- **Moe at the end of the conversation.** While it is answered, Moe in the mood of the stage beside
+  its words: "Reading your message…" (after 10 s "Still reading: a long message takes a while…"),
+  "Thinking…", "Writing an answer", then "Done." for a moment; a thin bar fills as the engine reads
+  the prompt; no figure, no bar for a short prompt.
 - **The welcome.** An empty conversation shows the mascot, its face the engine's mood, the same
   status words under it ("Private: everything stays on this phone." when all is ready), and "What
   shall we do?".
@@ -295,17 +307,17 @@ teal, compute blue); sheets framed by a hairline, 14 dp corners (9 dp on small p
 round-ended buttons, and one primary button per screen (Send, Load, Apply plan), in ink. Two palettes, Mist (light) and Ink (dark),
 chosen in Settings, or System, the default, which follows the phone. The colours, the mark, the
 mascot and the fonts come from one source, `design/` at the repository root, through
-`scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, the fonts in
+`scripts/design.py`, which generates this app's `ui/Palettes.kt`, `ui/Fonts.kt`, `ui/MatSpec.kt` (the cutting mat's measures), the fonts in
 `res/font`, their licences in `app/licenses/`, the mark's drawables (`ic_logo` in black for a light
 palette, `ic_logo_ink` for a dark one; `ic_launcher_foreground` and the themed icon's
-`ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's four moods
+`ic_launcher_monochrome` on the flat ink of `ic_launcher_background`) and Moe's moods
 (`drawable/mascot_*.xml`, each with its `_ink` twin for a dark palette), and the drawings of the
 machine's parts from the web UI's `ui/public/devices` (`drawable/device_*.xml`, named in
 `ui/DevicePictures.kt`); edit there, never the generated files. `ui/Theme.kt` maps the
 palette's tokens onto Material's colour roles and writes no colour value of its own. Words, labels,
 titles, figures and the wordmark are set in Onest, code and paths in JetBrains Mono, both bundled under
 the SIL Open Font License; the APK carries each font's licence from `app/licenses/`, beside
-`LICENSE` and `THIRD_PARTY_LICENSES`.
+`LICENSE`, `THIRD_PARTY_LICENSES` and the licence of each vendor library the build bundles (`app/bundled/`).
 
 ## Settings
 

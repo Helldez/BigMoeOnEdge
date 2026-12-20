@@ -40,7 +40,7 @@ app/
     Metrics/    the live card, the recorded runs with their Record switch, the engine's log:
                 opened from Settings, where it always is
     Design/     the visual language (docs/design.md): the tokens over the palettes, the faces,
-                the sheets, the mark (Palettes, Fonts, LogoMark and DevicePictures are generated
+                the sheets, the mark (Palettes, Fonts, LogoMark, MatSpec and DevicePictures are generated
                 by scripts/design.py from design/ and ui/public/devices; never edited by hand)
   MarkdownUI/   the image providers that load nothing, compiled into the vendored MarkdownUI
                 in place of its network ones
@@ -149,9 +149,10 @@ settings and its conversations in the app's private Application Support.
 One look every UI shares ([docs/design.md](../../docs/design.md)): a cool neutral ground with ink
 as the accent, and colour only where it carries meaning, above all the machine's three roles
 (storage amber, memory teal, compute blue). Two palettes, Mist (light) and Ink (dark), chosen in
-Settings, or System, which follows the device. Every colour, face, the mark and Moe's four moods
+Settings, or System, which follows the device. Every colour, face, the mark and Moe's moods
 come from `design/` at the repository's root through `scripts/design.py`, which writes
-`Sources/Design/Palettes.swift`, `Fonts.swift` and `LogoMark.swift` (the mark and Moe's moods),
+`Sources/Design/Palettes.swift`, `Fonts.swift`, `LogoMark.swift` (the mark and Moe's moods) and
+`MatSpec.swift` (the cutting mat's measures),
 and the drawings of the machine's parts from the web UI's (`DevicePictures.swift`);
 `Theme.swift` names tokens and roles, never a colour or a family. Onest for every word, titles and
 the name in its heavier cuts, labels, the tab bar and badges in sentence case; JetBrains Mono for
@@ -164,11 +165,15 @@ them, is filled in ink.
 
 The status line over every screen shows only while there is something to know or act on (the
 engine unreachable, measuring or loading (with Stop, and once stopped what was stopped, not as an
-error), failed or without a model, a download, an answer the screen does not show, with Stop), in a
-few plain words, never a figure. An empty chat is the welcome: Moe, in the
+error), without a model, a model ready (named, with Unload), a download, an answer the screen does not
+show, with Stop), in a few plain words, never a figure. A load that did not open the model (its error,
+or that the engine stopped while it loaded, `last_load` from the server) is said there with Dismiss,
+across restarts, until the next load. Models lists the last runs after your models, each with Load
+again, which opens the run with the settings and the plan it ran with, measuring nothing. An empty chat is the welcome: Moe, in the
 engine's mood, over the name, the engine's state ("Private: everything stays on this
 phone." with a model ready), "What shall we do?"; Moe breathes while the engine works,
-unless the system asks for less motion. Under each
+unless the system asks for less motion. While an answer is on its way Moe stands at the end of the
+conversation too, in the mood of its stage (`RoundStage`) beside the words for it. Under each
 answer this app saw finish is one quiet line, `tg 12.4 tok/s · pp 140 tok/s` (the answer speed and
 the speed the message was read at), which opens to each figure with what it measures (the answer speed against
 what the plan expected; where each token's time went, in whole shares that add up to 100; what

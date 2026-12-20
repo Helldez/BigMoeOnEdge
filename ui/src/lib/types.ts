@@ -97,6 +97,8 @@ export interface ModelInfo {
   vision?: boolean;
   /** The projector file's name, "" without one. */
   projector?: string;
+  /** The LoRA adapter file that changes its answers, "" without one. */
+  lora?: string;
   /** What a CPU figure is read against: compute threads, and every thread busy in a decode. */
   compute_threads: number;
   busy_threads: number;
@@ -110,7 +112,7 @@ export interface Info {
   version: string;
   overlap_available: boolean;
   planner_available: boolean;
-  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number };
+  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number; backend_warnings?: string[] };
   state: ServerState;
   error: string;
   model: ModelInfo | null;
@@ -119,6 +121,18 @@ export interface Info {
   load_elapsed_s?: number;
   /** The model a load would open now (the settings' model), "" for none. */
   load_model: string;
+  /** What came of the last load that did not open the model, until the next load or a dismissal
+   * (`POST /api/last-load/dismiss`); null for none, absent from an older server. */
+  last_load?: LastLoad | null;
+}
+
+/** A load that did not open the model: it failed (`failed`, `message` says why), or the engine itself
+ * stopped while it ran (`ended_engine`, said by the next start). `model` is the file name, `at` unix seconds. */
+export interface LastLoad {
+  model: string;
+  outcome: 'failed' | 'ended_engine' | (string & {});
+  message: string;
+  at: number;
 }
 
 export type PlanSource = 'measured' | 'derived' | 'policy' | 'operator' | 'unprobed';
@@ -245,6 +259,8 @@ export interface ModelFacts {
 
 /** One run this server made (`GET /api/runs`). */
 export interface RunEntry {
+  /** What `POST /api/runs/load` takes (absent from an older server). */
+  id?: string;
   model: string;
   started: number;
   auto: boolean;
@@ -253,6 +269,10 @@ export interface RunEntry {
   measured_tok_s: number;
   tokens: number;
   changed: { key: string; label: string; value_text: string }[];
+  /** The run the loaded model is. */
+  current?: boolean;
+  /** Its model's file is still there, so it can be loaded again. */
+  loadable?: boolean;
 }
 
 /** One per-token metrics record the server keeps (`GET /api/metrics/records`). */
@@ -403,7 +423,9 @@ export interface LocalModel {
   dir: string;
   /** The folder directly inside `dir` it sits in, "" when it is in `dir` itself. */
   folder?: string;
-  /** What the header says it is for: "model", "projector", "draft", "other"; "" when unreadable. */
+  /** The Hugging Face repository it was downloaded from, when it is in that cache; "" otherwise. */
+  repo?: string;
+  /** What the header says it is for: "model", "projector", "draft", "adapter", "other"; "" when unreadable. */
   role?: string;
   /** Every file of the model that is present, in shard order. */
   files: string[];
@@ -413,6 +435,12 @@ export interface LocalModel {
   streamable: boolean;
   /** The projector file beside it that goes with it, by header; "" when there is none. */
   projector?: string;
+  /** A companion file: the names of the models listed that it goes with. */
+  goes_with?: string[];
+  /** The models a projector fits that no load pairs it with by itself: chosen in Settings. */
+  fits?: string[];
+  /** A companion used only where the person chooses it: the setting that names it, and whether it does. */
+  setting?: { key: string; chosen: boolean };
   complete: boolean;
 }
 
@@ -452,6 +480,8 @@ export interface HfModel {
   count: number;
   complete: boolean;
   files: HfFile[];
+  /** The projector the repository has for it, downloaded with it unless the request says not to. */
+  projector?: { path: string; bytes: number };
 }
 
 export interface HfModelsResponse {
@@ -460,6 +490,16 @@ export interface HfModelsResponse {
   /** The file the request's URL named, "" when it named none. */
   file: string;
   models: HfModel[];
+}
+
+/** One model of a repository, as a request names it. */
+export interface HfPick {
+  repo: string;
+  name: string;
+  /** A gated repository's token, used for the request and kept nowhere. */
+  token?: string;
+  /** False leaves the repository's projector out. */
+  projector?: boolean;
 }
 
 /** What a model is before a byte of it is downloaded (`POST /api/hf/inspect`). */
@@ -474,7 +514,7 @@ export interface HfFacts {
   model: {
     readable: boolean;
     arch: string;
-    /** What the header says the file is for: "model", "projector", "draft", "other". */
+    /** What the header says the file is for: "model", "projector", "draft", "adapter", "other". */
     role?: string;
     is_moe: boolean;
     n_expert: number;
@@ -511,7 +551,7 @@ export interface HfFacts {
     downloadable: boolean;
     mode: string;
     /** The verdict as a code to colour by ("fits", "no_streaming", "will_not_fit", "no_disk",
-     *  "not_a_model", "unknown") and the server's line for it; absent from an older server. */
+     *  "companion", "not_a_model", "unknown") and the server's line for it; absent from an older server. */
     fit?: string;
     headline?: string;
     /** The answer in one sentence with no engine term, and the tone it is said in ("ok", "warn",
@@ -623,6 +663,8 @@ export interface ModelFolders {
   models_dir_at_launch: boolean;
   launch_scan_dirs: string[];
   chosen_scan_dirs: string[];
+  /** This computer's Hugging Face cache, when it holds models and is not listed yet; "" otherwise. */
+  hf_cache?: string;
 }
 
 export interface ModelsResponse {

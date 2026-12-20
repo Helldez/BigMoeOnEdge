@@ -397,6 +397,19 @@ final class Engine: ObservableObject {
     func unload() async throws { try await api.unload() }
     func cancel() async { try? await api.cancel() }
 
+    /// A run loaded again as it was (`POST /api/runs/load`): its settings and its plan, measuring
+    /// nothing. A load the person stopped is no failure, as with `load`.
+    func loadRun(_ id: String) async throws {
+        do {
+            try await api.loadRun(id: id)
+        } catch let e as APIError where e.code == APIError.stopped {
+            return
+        }
+    }
+
+    /// The person read what came of the last load: the server's next state has it gone.
+    func dismissLastLoad() async { try? await api.dismissLastLoad() }
+
     @discardableResult
     func setConfig(_ values: [String: JSON] = [:], reset: [String] = []) async throws -> ConfigState {
         let c = try await api.updateConfig(values: values, reset: reset)
@@ -497,8 +510,14 @@ final class Engine: ObservableObject {
 
     func hfSearch(_ query: String, token: String) async throws -> HFSearch { try await api.hfSearch(query: query, token: token) }
     func hfModels(_ repo: String, token: String) async throws -> HFModels { try await api.hfModels(repo: repo, token: token) }
-    func hfInspect(_ repo: String, name: String, token: String) async throws -> HFFacts {
-        try await api.hfInspect(repo: repo, name: name, token: token)
+    /// Uses a companion file that is used only where it is chosen, or stops using it: the next load reads it.
+    func toggleCompanion(_ m: LocalModel) async throws {
+        try await setConfig(m.chosen ? [:] : [m.settingKey: .string(m.path)], reset: m.chosen ? [m.settingKey] : [])
+        await refreshModels()
+    }
+
+    func hfInspect(_ repo: String, name: String, token: String, projector: Bool = true) async throws -> HFFacts {
+        try await api.hfInspect(repo: repo, name: name, token: token, projector: projector)
     }
     func inspectEntry(_ id: String) async throws -> ModelCheck { try await api.inspectEntry(id: id) }
     func discover() async throws -> [Advisor.Found] { try await api.discover() }
@@ -506,8 +525,8 @@ final class Engine: ObservableObject {
     /// Adds the model to the catalog and starts its download, as the other entries download;
     /// answers the entry's id, whose row the screen scrolls to.
     @discardableResult
-    func hfAdd(_ repo: String, name: String, token: String) async throws -> String {
-        try await startAdded(try await api.hfAdd(repo: repo, name: name, token: token))
+    func hfAdd(_ repo: String, name: String, token: String, projector: Bool = true) async throws -> String {
+        try await startAdded(try await api.hfAdd(repo: repo, name: name, token: token, projector: projector))
     }
 
     /// A direct https link to a gguf, made a catalog entry by the server (which checks the link

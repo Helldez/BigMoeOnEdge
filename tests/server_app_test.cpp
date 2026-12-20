@@ -23,6 +23,7 @@
 // Every wait is for an event (a state, a count, bytes read), never for time to pass.
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
+#include "bmoe/log.h"
 #include "listen_port.h"
 #include "server.h"
 #include "server_seams.h"
@@ -30,6 +31,7 @@
 
 #include <cpp-httplib/httplib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -291,6 +293,11 @@ struct Script {
     int held_plan = 0;
     int released_plan = 0;
     int plan_gate_timeouts = 0;
+    // The device-cache warm the last session opened with: the list's length (-1 for none), its first
+    // expert, and the switch.
+    long opened_warm = -2;
+    uint32_t opened_warm_first = 0;
+    bool opened_warm_on = false;
 
     int hold_next_plan() {
         std::lock_guard<std::mutex> lk(m);
@@ -449,8 +456,11 @@ int main() {
     Script sc;
     Turns turns;
     ServerSeams seams;
-    seams.open_session = [&](const SessionConfig &, std::string & error) -> std::unique_ptr<HostedSession> {
+    seams.open_session = [&](const SessionConfig & cfg, std::string & error) -> std::unique_ptr<HostedSession> {
         std::lock_guard<std::mutex> lk(sc.m);
+        sc.opened_warm = cfg.moe.device_cache_warm_experts ? (long) cfg.moe.device_cache_warm_experts->size() : -1;
+        sc.opened_warm_first = sc.opened_warm > 0 ? (*cfg.moe.device_cache_warm_experts)[0] : 0;
+        sc.opened_warm_on = cfg.moe.device_cache_warm;
         if (sc.fail_next_opens > 0) {
             --sc.fail_next_opens;
             ++sc.open_failures;
@@ -477,7 +487,8 @@ int main() {
         p.ok = true;
         p.hardware = "0123456789abcdef";
         p.body = json{{"available", true}, {"model", cfg.model_path}, {"script_plan", serial}};
-        p.values = {{"trial-device-cache", "1"}};
+        // And a device-cache warm it turned on: which experts it reads is the plan's, from the record, in no value.
+        p.values = {{"trial-device-cache", "1"}, {"device-cache-warm", "true"}};
         p.decisions =
             json::array({{{"knob", "devices"}, {"value", "NPU0"}, {"unmet", true}, {"brief", "NPU0 cannot hold it."}}});
         if (held) {
@@ -490,6 +501,8 @@ int main() {
         basis->cfg = cfg;
         basis->facts.plan.config = cfg;
         basis->facts.plan.config.trial.device_tier = 1;
+        basis->facts.plan.config.moe.device_cache_warm_experts =
+            std::make_shared<const std::vector<uint32_t>>(std::vector<uint32_t>{(3u << 16) | 7u, 5u, (1u << 16) | 2u});
         p.basis = basis;
         return p;
     };
@@ -593,6 +606,9 @@ int main() {
     check(wait_info(cli, ready) && opened() == 1 && plans() == 1,
           "the model named at launch is planned once and opened once");
     check(config_value(cli, "trial-device-cache") == "1", "it runs the plan as made, the side it names included");
+    check(
+        sc.wait([&] { return sc.opened_warm == 3 && sc.opened_warm_first == ((3u << 16) | 7u) && sc.opened_warm_on; }),
+        "the device-cache warm the plan turned on opens with the plan's experts, which no setting carries");
     check(chat(cli) == 200 && chat(cli) == 200 && opened() == 1 && plans() == 1 &&
               get_json(cli, "/api/info").value("state", "") == "ready",
           "the first answers come from that load: no model is opened to try a side, none reopened");
@@ -656,6 +672,20 @@ int main() {
               "side's");
     }
 
+    // ── a load that failed is said until a person dismisses it, and kept for a restart ──
+    {
+        const json ll = get_json(cli, "/api/info").value("last_load", json());
+        check(ll.value("outcome", "") == "failed" && ll.value("model", "") == "fake.gguf" &&
+                  !ll.value("message", "").empty() && !ll.contains("path"),
+              "the failed load is in /api/info, by file name, with why");
+        check(fs::exists(dir / "last-load.json"), "and kept in the data folder for the next start");
+        check(post(cli, "/api/last-load/dismiss", json::object()) == 200 &&
+                  get_json(cli, "/api/info")["last_load"].is_null() && !fs::exists(dir / "last-load.json"),
+              "dismissed, it is said no more");
+        check(get_json(cli, "/api/info").value("state", "") == "empty",
+              "and the host is no longer in error: no client says the same failure again in other words");
+    }
+
     // ── a second failure reaches the count a plan drops the side at ──
     {
         load_failing(1);
@@ -665,6 +695,29 @@ int main() {
               "the other side is loaded again");
         check(knobs().find("unviable=device_cache:" + std::to_string(MeasuredKnobs::unviable_max)) != std::string::npos,
               "the second failure is counted on the first: the side has reached the limit");
+    }
+
+    // ── a run loaded again opens as it was, measuring nothing ──
+    {
+        check(get_json(cli, "/api/info")["last_load"].is_null() && !fs::exists(dir / "last-load.json"),
+              "a load that opened leaves no notice");
+        const json runs = get_json(cli, "/api/runs").value("runs", json::array());
+        check(runs.size() >= 2 && runs[0].value("current", false) && runs[0].value("loadable", false) &&
+                  !runs[1].value("current", true) && !runs[0].contains("path") && !runs[0].contains("plan"),
+              "the runs say which is loaded and which can load again, by name only");
+        check(fs::exists(dir / "runs.json"), "the runs are kept in the data folder");
+        // A setting changed since that run: loading the run again sets its own back.
+        check(post(cli, "/api/config", {{"values", {{"ctx-size", 4096}}}}, "PUT") == 200 &&
+                  config_value(cli, "ctx-size") == "4096",
+              "a setting is changed after the run");
+        const int planned = plans(), before = opened();
+        check(post(cli, "/api/runs/load", {{"id", runs[1].value("id", "")}}) == 202, "an earlier run is loaded again");
+        check(sc.wait([&] { return sc.opened > before; }) && wait_info(cli, ready) && plans() == planned,
+              "it opens on the plan it ran with: nothing is measured");
+        const json user = get_json(cli, "/api/config").value("user_keys", json::array());
+        check(std::find(user.begin(), user.end(), json("ctx-size")) == user.end(),
+              "with the settings it ran with: the one changed since is dropped");
+        check(post(cli, "/api/runs/load", {{"id", "no-such-run"}}) == 404, "a run the server never made is refused");
     }
 
     // ── a streaming client that leaves stops its own turn, in the prefill, on every streaming endpoint ──
@@ -904,6 +957,83 @@ int main() {
     {
         std::lock_guard<std::mutex> lk(sc.m);
         check(sc.plan_gate_timeouts == 0, "every held measurement was released by an event, never by its watchdog");
+    }
+
+    // A plan applied by hand, then loaded without auto planning: its values turn the device warm on, and
+    // the experts it reads must still be that plan's.
+    {
+        check(post(cli, "/api/config", {{"values", json::object()}, {"auto_plan", false}}, "PUT") == 200 &&
+                  get_json(cli, "/api/config").value("auto_plan", true) == false,
+              "auto planning turned off");
+        check(request(port, "GET", "/api/plan?measure=1").status == 200 &&
+                  request(port, "POST", "/api/plan/apply").status == 200,
+              "a plan measured and applied by hand");
+        const auto forget_warm = [&] {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.opened_warm = -2;
+            sc.opened_warm_first = 0;
+            sc.opened_warm_on = false;
+        };
+        forget_warm();
+        const int loaded = request(port, "POST", "/api/session/load").status;
+        check(
+            loaded == 202 && wait_info(cli, ready) && sc.wait([&] { return sc.opened_warm != -2; }) &&
+                [&] {
+                    std::lock_guard<std::mutex> lk(sc.m);
+                    return sc.opened_warm == 3 && sc.opened_warm_first == ((3u << 16) | 7u) && sc.opened_warm_on;
+                }(),
+            "a load on the applied plan opens the device warm with that plan's experts");
+
+        // The applied plan stays this model's. Another model, with the warm pinned on, opens it with no
+        // list: a plan's experts are indices into its own model's layers and never go to another's. With a
+        // device cache as well, the session's warm would run with nothing to read, and the log says so.
+        const fs::path second = dir / "models" / "second.gguf";
+        {
+            std::ofstream f(second, std::ios::binary);
+            f << "not a real model, a second one";
+        }
+        check(post(cli, "/api/config", {{"values", {{"device-cache-warm", true}, {"device-cache-mb", 64}}}}, "PUT") ==
+                  200,
+              "the device warm pinned on, with a device cache");
+        // The log, read for this load. The engine host's sink goes back to the plain stderr one after it: this
+        // block is the last, and nothing after it reads the log.
+        struct Logged {
+            std::mutex m;
+            std::vector<std::string> lines;
+        } logged;
+        set_log_sink(
+            [](LogLevel, const char * message, void * user) {
+                Logged & l = *static_cast<Logged *>(user);
+                std::lock_guard<std::mutex> lk(l.m);
+                l.lines.push_back(message);
+            },
+            &logged);
+        forget_warm();
+        check(
+            post(cli, "/api/session/load", {{"model", second.u8string()}}) == 202 &&
+                wait_info(cli,
+                          [](const json & i) {
+                              return ready(i) && i.value("model", json::object()).value("name", "") == "second.gguf";
+                          }) &&
+                sc.wait([&] { return sc.opened_warm != -2; }) &&
+                [&] {
+                    std::lock_guard<std::mutex> lk(sc.m);
+                    return sc.opened_warm == -1 && sc.opened_warm_on;
+                }(),
+            "another model's load, its warm pinned on, opens with no list: the applied plan's stays with its model");
+        set_log_sink(nullptr);
+        {
+            std::lock_guard<std::mutex> lk(logged.m);
+            const auto warned = std::count_if(logged.lines.begin(), logged.lines.end(), [](const std::string & l) {
+                return l.rfind("device-cache-warm is on, but no plan of this model lists the experts", 0) == 0;
+            });
+            check(warned == 1, "and the log says once that the warm has nothing to read");
+        }
+        post(cli, "/api/config",
+             {{"values", json::object()},
+              {"reset", json::array({"device-cache-warm", "device-cache-mb"})},
+              {"auto_plan", true}},
+             "PUT");
     }
 
     const bool listening = stop_future.wait_for(k_ceiling) == std::future_status::ready;

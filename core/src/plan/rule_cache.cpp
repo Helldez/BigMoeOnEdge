@@ -6,10 +6,53 @@
 namespace bmoe {
 namespace plan_rules {
 
+namespace {
+
+// The allocation as it reads with the dense set held as ordinary memory: the same bytes, the same
+// compute, no longer locked. The ranking priced a pinned lane and a resident one alike per token.
+void unpin_dense(Allocation & a) {
+    a.dense_pinned = false;
+    for (int i = 0; i < (int) WeightGroup::count; ++i) {
+        GroupPlacement & g = a.at((WeightGroup) i);
+        if (g.lane != Lane::Pinned) continue;
+        g.lane = Lane::Resident;
+        const std::string pinned = "pinned";
+        if (g.reason.compare(0, pinned.size(), pinned) == 0) g.reason = "resident" + g.reason.substr(pinned.size());
+    }
+    Ledger & l = a.ledger;
+    l.locked = 0;
+    for (LedgerRow & r : l.rows) {
+        if (r.kind == LedgerKind::Dense) r.locked = false;
+        if (r.locked && !r.in_turn) l.locked += r.bytes;
+    }
+}
+
+} // namespace
+
 // The dense candidate, settled by the ledger.
 void settle_dense_pin(Planning & s, bool pin_candidate, const Allocation & alloc, const AllocationInputs & ai) {
     if (!pin_candidate) return;
     const uint64_t dense_pending = s.p.dense_pending_bytes;
+    // A plan that holds more than it may has to find the difference somewhere. Ordinary memory can be
+    // compressed or reclaimed from this run; pinned memory cannot, so the system takes it from
+    // everything else, down to what keeps the phone itself running. On a 12 GB phone a plan held
+    // 5.6 GiB with 5.5 free, the dense set pinned among it, and the phone restarted while the model
+    // loaded (#927). Past the ceiling, the dense set is held as ordinary memory: slower under pressure,
+    // and never a weight the machine cannot give back.
+    const Ledger & ledger = s.p.allocation.ledger;
+    // dt:plan.dense.over
+    if (alloc.dense_pinned && ledger.held > ledger.holdable_cap && !s.req.is_pinned("dense-weights")) {
+        unpin_dense(s.p.allocation);
+        s.p.config.moe.dense_weights = DenseWeightsMode::Anonymous;
+        s.note("dense-weights", dense_weights_mode_name(DenseWeightsMode::Anonymous), Source::Derived,
+               "Dense weights are copied into RAM, not pinned: this run is over the memory it may use.",
+               "the " + mib_text(dense_pending) + " dense set fits in the " + mib_text(ai.lockable_bytes) +
+                   " this process may hold reclaim-exempt, but the run holds " + mib_text(ledger.held) + " of " +
+                   mib_text(ledger.holdable_cap) +
+                   ": pinned, the difference could only come from the rest of the system, so the set is held as "
+                   "ordinary memory the machine can still take back");
+        return;
+    }
     // dt:plan.dense.settle
     if (alloc.dense_pinned) {
         s.note("dense-weights", dense_weights_mode_name(DenseWeightsMode::Pinned), Source::Derived,
@@ -157,17 +200,27 @@ void price_caller_cache(Planning & s, const AllocationInputs & ai) {
     a.cache_bytes = priced.cache_bytes;
 }
 
+// The ledger's line, the one wording of it: a plan over its ceiling says so in the line a person reads,
+// not only in figures they would have to compare.
+std::string ledger_brief(const Ledger & l) {
+    if (l.held > l.holdable_cap)
+        return "This run holds " + size_brief(l.held) + ", over the " + size_brief(l.holdable_cap) + " it may use.";
+    return "This run holds " + size_brief(l.held) + " of the " + size_brief(l.holdable_cap) + " it may use.";
+}
+
+std::string ledger_reason(const Ledger & l) {
+    std::string lines;
+    for (const LedgerRow & r : l.rows)
+        lines += (lines.empty() ? "" : ", ") + r.name + " " + u64s(mib(r.bytes)) + (r.locked ? " locked" : "");
+    const std::string lock_cap = l.lockable_cap_known ? mib_text(l.lockable_cap) : "unmeasured";
+    return "held " + u64s(mib(l.held)) + " of " + mib_text(l.holdable_cap) + " holdable, of which locked " +
+           mib_text(l.locked) + " of " + lock_cap + " lockable: " + lines;
+}
+
 // The ledger as charged, a row at a time, and the cost model's own notes.
 void note_ledger(Planning & s, const Allocation & alloc) {
     const Ledger & ledger = s.p.allocation.ledger;
-    std::string lines;
-    for (const LedgerRow & r : ledger.rows)
-        lines += (lines.empty() ? "" : ", ") + r.name + " " + u64s(mib(r.bytes)) + (r.locked ? " locked" : "");
-    const std::string lock_cap = ledger.lockable_cap_known ? mib_text(ledger.lockable_cap) : "unmeasured";
-    s.note("memory-ledger", mib_text(ledger.held), Source::Derived,
-           "This run holds " + size_brief(ledger.held) + " of the " + size_brief(ledger.holdable_cap) + " it may use.",
-           "held " + u64s(mib(ledger.held)) + " of " + mib_text(ledger.holdable_cap) + " holdable, of which locked " +
-               mib_text(ledger.locked) + " of " + lock_cap + " lockable: " + lines);
+    s.note("memory-ledger", mib_text(ledger.held), Source::Derived, ledger_brief(ledger), ledger_reason(ledger));
 
     // Each of the cost model's notes under its own name: a column of identical "cost" rows is a list
     // nobody can tell apart.

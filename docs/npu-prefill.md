@@ -274,6 +274,13 @@ Per-decision numbers: `bench-data/2026-09-29-prefill-routed/`.
   Such a weight is carried to the device in the nearest type it takes (Q8_0 for a quantised grid,
   F16 or F32 for a float one), converted once at load. The file and the CPU decode are untouched.
   Which type is asked of the device with a probe matmul, not read off a list.
+  is the expert tensors: those are 3-D and routed through `MUL_MAT_ID`, which the 2-D conversion above
+  does not cover, so a type the matmul refuses leaves them on the CPU. That is not free. Qwen3.6-35B-A3B
+  IQ2_M (375 `IQ2_S` + 16 `IQ3_S` of 733 tensors, 53%) prefilled at 16.0 tok/s on the NPU against 8.8 on
+  the CPU and 70.0 on the Adreno GPU, on the same 316-token prompt, because half of every graph was
+  split back to the CPU. The tensor table at the head of the file says which types a gguf carries, so
+  the question is settled before the weights are taken: `scripts/gguf-npu-coverage.py` reads that table
+  alone, over a partial file if that is all there is, and reports what the matmul refuses.
 - **Compute buffers.** llama.cpp reserves compute memory at load for the widest graph with every
   weight on the CPU, a graph this session never runs there, and it reserves a logit row per token of
   the ubatch, each the width of the vocabulary: 2.2 GB at ubatch 2048, which pushed decode into
@@ -287,9 +294,11 @@ Per-decision numbers: `bench-data/2026-09-29-prefill-routed/`.
   A dense weight in any other type is converted for the device (see above); Q3_K and below are not
   taken for experts. gpt-oss is natively MXFP4.
 - The Hexagon backend in the build: `scripts/build-hexagon-android.sh` builds the CLI, the backend and
-  one DSP-side skel per NPU generation (v73 to v81) inside upstream's Snapdragon toolchain container,
+  one DSP-side skel per NPU generation ggml-hexagon declares (`bmoe-htp-skels`,
+  `cmake/llama_targets.cmake`), inside the Snapdragon toolchain container llama.cpp's own release
+  uses (`scripts/llama-targets.py`),
   and `scripts/stage-hexagon-jnilibs.ps1` stages them into the app. The release APK is built the same
-  way by CI, so it carries all of them.
+  way by CI, so it carries all of them, and a llama.cpp bump that adds a generation adds its skel.
 - The GPU backends ride in the same APK, as modules ([backends.md](backends.md)). Vulkan needs
   nothing set. The OpenCL module imports `libOpenCL.so`, the phone's own, and the Hexagon backend
   opens `libcdsprpc.so`; both live in `/vendor/lib64`. A process the app starts links in the

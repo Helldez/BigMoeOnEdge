@@ -625,7 +625,8 @@ hardware=<16 hex> engine=<version> threads=<n> threads_tried=<incumbent,candidat
 `threads=0` and `overlap=-1` mean not measured, and so does a rate of 0 or a missing one. The rates
 of the decisions fixed at load are written only once measured, each side's decode rate and, where the
 decision weighs a prompt, its prompt rate: `device_cache_tps`, `no_device_cache_tps` and their
-`*_prompt_tps`; `wide_decode_tps`, `narrow_decode_tps`, `wide_prefill_tps`, `narrow_prefill_tps`;
+`*_prompt_tps`, with `device_cache_draft_tps`, `no_device_cache_draft_tps` from loads whose caller typed
+a draft; `wide_decode_tps`, `narrow_decode_tps`, `wide_prefill_tps`, `narrow_prefill_tps`;
 `shared_device_tps`, `no_shared_device_tps` and their `*_prompt_tps`; `staging_tps`, `no_staging_tps`;
 `spec_tps`, `no_spec_tps`, `drafter_tps` and their `*_prompt_tps`. The device tier's and the draft's
 prompt rates keep the prompt length they were measured at beside them (`*_prompt_at`, the

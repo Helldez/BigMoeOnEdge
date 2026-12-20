@@ -6,7 +6,7 @@ add_library(bmoe_cli_lib STATIC
     cli_ppl.cpp
     cli_plan.cpp
 )
-target_link_libraries(bmoe_cli_lib PUBLIC bmoe_core)
+target_link_libraries(bmoe_cli_lib PUBLIC bmoe_core bmoe_backend_start)
 target_include_directories(bmoe_cli_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # nlohmann/json reads the session's request lines: upstream's code, upstream's warnings.
 target_include_directories(bmoe_cli_lib SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor)

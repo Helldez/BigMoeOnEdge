@@ -1,12 +1,12 @@
 <script lang="ts">
   // The Models screen's own models: a row a file on this computer (lib/library), each in one state
   // with its actions, folded to the ones in use lately when the list is long, and the companions
-  // (projectors, draft heads) apart, after the models.
+  // (projectors, LoRA adapters, draft heads) apart, after the models.
   import ProgressBar from '../ProgressBar.svelte';
   import { formatBytes, resumeLabel } from '../../lib/format';
   import { companionRow, foldedRows, type LibraryRow, type RowState } from '../../lib/library';
   import { href } from '../../lib/route';
-  import { roleLabel } from '../../lib/roles';
+  import { goesWith, roleLabel } from '../../lib/roles';
   import type { LocalModel, ModelsResponse } from '../../lib/types';
   import type { LibraryActions } from '../../stores/library.svelte';
   import { server } from '../../stores/server.svelte';
@@ -80,11 +80,14 @@
           {#if m.projector}
             <span class="badge" title={t('models.vision.title', { file: m.projector })}>{t('models.vision')}</span>
           {/if}
+          {#if r.state === 'loaded' && server.info?.model?.lora}
+            <span class="badge" title={t('models.lora.title', { file: server.info.model.lora })}>{t('models.lora')}</span>
+          {/if}
         {/if}
         {#if e?.added}<span class="badge" title={t('models.added.title')}>{t('models.added')}</span>{/if}
       </div>
       <p class="muted meta">
-        {formatBytes(size)}{#if m?.arch}, {m.arch}{/if}{#if m && m.shards > 1}, {t('models.shards', { n: m.shards })}{:else if e?.note}, {e.note}{/if}{#if m && m.name !== r.title}, <code>{m.name}</code>{:else if !m && e}, <code>{e.file}</code>{/if}{#if m?.folder}, {t('models.in')} <code>{m.folder}</code>{/if}{#if m && m.dir !== data.models_dir}, {t('models.in')} <code>{m.dir}</code>{/if}
+        {formatBytes(size)}{#if m?.arch}, {m.arch}{/if}{#if m && m.shards > 1}, {t('models.shards', { n: m.shards })}{:else if e?.note}, {e.note}{/if}{#if m && m.name !== r.title}, <code>{m.name}</code>{:else if !m && e}, <code>{e.file}</code>{/if}{#if m?.repo}, {t('models.inHfCache')} <code>{m.repo}</code>{:else}{#if m?.folder}, {t('models.in')} <code>{m.folder}</code>{/if}{#if m && m.dir !== data.models_dir}, {t('models.in')} <code>{m.dir}</code>{/if}{/if}
       </p>
       {#if e?.blurb && !m}<p class="blurb">{e.blurb}</p>{/if}
       {#if r.state === 'downloading'}
@@ -157,15 +160,28 @@
         {#each companions as m (m.path)}
           {@const cr = companionRow(m, data)}
           <li>
-            <span class="name">{m.name}</span>
-            <span class="badge">{roleLabel(m.role ?? '')}</span>
-            <span class="muted">{formatBytes(m.bytes)}{m.arch ? `, ${m.arch}` : ''}{m.folder ? `, ${t('models.in')} ${m.folder}` : ''}</span>
-            {#if cr.deleteName}
-              <button type="button" class="danger small" disabled={pending[`del:${m.path}`]} onclick={() => actions.deleteModel(cr)}>
-                {confirming === m.path ? t('action.delete') : t('models.deleteAsk')}<span class="visually-hidden"> {m.name}</span>
-              </button>
-              {#if confirming === m.path}<button type="button" class="small" onclick={() => (actions.confirming = '')}>{t('action.keep')}</button>{/if}
-            {/if}
+            <div class="what">
+              <div class="file">
+                <span class="name">{m.name}</span>
+                <span class="badge">{roleLabel(m.role ?? '')}</span>
+                {#if m.setting?.chosen}<span class="badge ok">{t('models.adapter.used')}</span>{/if}
+              </div>
+              <p class="muted meta">{[formatBytes(m.bytes), goesWith(m.goes_with, m.fits), m.repo ? `${t('models.inHfCache')} ${m.repo}` : m.folder ? `${t('models.in')} ${m.folder}` : ''].filter(Boolean).join(', ')}</p>
+              {#if m.setting && (m.setting.chosen || m.goes_with?.length)}<p class="muted note">{t('models.adapter.help')}</p>{/if}
+            </div>
+            <div class="actions">
+              {#if m.setting && (m.setting.chosen || m.goes_with?.length)}
+                <button type="button" class="small" disabled={pending[`use:${m.path}`]} onclick={() => actions.toggleCompanion(m)}>
+                  {m.setting.chosen ? t('models.adapter.stop') : t('models.adapter.use')}<span class="visually-hidden"> {m.name}</span>
+                </button>
+              {/if}
+              {#if cr.deleteName}
+                <button type="button" class="danger small" disabled={pending[`del:${m.path}`]} onclick={() => actions.deleteModel(cr)}>
+                  {confirming === m.path ? t('action.delete') : t('models.deleteAsk')}<span class="visually-hidden"> {m.name}</span>
+                </button>
+                {#if confirming === m.path}<button type="button" class="small" onclick={() => (actions.confirming = '')}>{t('action.keep')}</button>{/if}
+              {/if}
+            </div>
           </li>
         {/each}
       </ul>
@@ -245,9 +261,10 @@
     margin: var(--s2) 0 0;
     display: flex;
     flex-direction: column;
-    gap: var(--s1);
+    gap: var(--s3);
   }
-  .companions li {
+  .companions li,
+  .file {
     display: flex;
     flex-wrap: wrap;
     gap: var(--s2);

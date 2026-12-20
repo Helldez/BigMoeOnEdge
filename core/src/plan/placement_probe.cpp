@@ -127,8 +127,8 @@ Placement probe_placement(const char * model_path,
         o.buft = nullptr;
     }
     std::vector<size_t> margins(llama_max_devices() + 1, fitter_device_margin_bytes);
-    // The projector is memory the fitter never sees: the library loads it whole on the first device
-    // the run uses, after the fitter has filled the card in whole layers, and on a card it had
+    // The projector and a LoRA adapter are memory the fitter never sees. For the projector: the library loads it whole
+    // on the first device the run uses, after the fitter has filled the card in whole layers, and on a card it had
     // packed to the margin the load went on top. So the fitter is asked to leave the projector's
     // room on that device before it places a layer, the way the context is pre-committed: the layer
     // count and the spare it reports already account for it. Only where a device has memory of its
@@ -136,8 +136,8 @@ Placement probe_placement(const char * model_path,
     size_t n_dev_local = 0;
     for (const ComputeDevice & d : hw.devices)
         if (d.usable != Tri::No && d.has_own_memory() && d.memory_total > 0) ++n_dev_local;
-    const uint64_t projector_reserved = n_dev_local ? model.projector_bytes : 0;
-    margins[0] += (size_t) projector_reserved;
+    const uint64_t beside_reserved = n_dev_local ? model.beside_bytes() : 0;
+    margins[0] += (size_t) beside_reserved;
     // Only the devices that add capacity: one layer on an integrated GPU beside a discrete card would
     // set the whole placement aside below (capacity_devices).
     std::vector<ggml_backend_dev_t> listed;
@@ -295,7 +295,7 @@ Placement probe_placement(const char * model_path,
     // no layer placed the session opens without devices and the library loads it on the host.
     // -1 is llama.cpp's "every layer", which the fitter leaves where the whole model fits: a layer is
     // on a device for any count but zero, so the projector's room is that device's either way.
-    if (pl.n_gpu_layers != 0) pl.device_projector_bytes = projector_reserved;
+    if (pl.n_gpu_layers != 0) pl.device_beside_bytes = beside_reserved;
     // The fitter writes one layer count per device into tensor_split only when there are several;
     // with one, every placed layer is that device's. A split is a count of layers, which "every layer"
     // is not: where the fitter left -1 there is none, and the session loads every layer on the devices
@@ -402,7 +402,7 @@ Placement probe_placement(const char * model_path,
             }
         }
         // The projector's room is device memory the run takes, beside what the fitter placed.
-        pl.device_bytes += pl.device_projector_bytes;
+        pl.device_bytes += pl.device_beside_bytes;
         pl.compute_width = cparams.n_ubatch;
 
         // The same placement, half as wide: two points of a line. A compute buffer is activations,

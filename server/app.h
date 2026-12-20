@@ -12,6 +12,7 @@
 #include "engine_host.h"
 #include "event_bus.h"
 #include "http_fetch.h"
+#include "load_notice.h"
 #include "mcp.h"
 #include "metrics_records.h"
 #include "model_discover.h"
@@ -31,6 +32,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -60,11 +62,27 @@ struct App {
     // from last_plan: a plan measured by hand with that model resident is a different, pessimistic
     // measurement and must not replace it.
     PlanOutcome load_plan;
+    // The machine facts of the last plan this server measured, kept when a run loaded again from the
+    // runs' file (a plan with no basis, plan_record) takes the plan's place: the model list still
+    // prices from this machine (model_estimate). Under plan_m.
+    std::shared_ptr<const PlanBasis> machine_basis;
+    // The plan whose values the settings' plan layer holds (SettingsStore::apply_plan), whichever path
+    // applied them: the auto load's, the other side a load fell back to, or one applied by hand. Every
+    // load opens on that layer, and what the plan chose that no parameter holds (carry_plan_lists) comes
+    // from it. Changed with the layer under plan_m.
+    PlanOutcome applied_plan;
     std::atomic<uint64_t> plan_seq{0};
     // The pictures a plan's devices are shown with (catalog/devices.json), and the runs this server
     // made, for a person to set a plan beside (GET /api/runs).
     DevicePictures pictures;
     RunLog runs;
+    // The plan each run of this server's life opened on, by run id, whole: a run loaded again opens on
+    // it as made, its other side and the experts it warms included, which the copy kept in the runs'
+    // file (plan_record) cannot carry. Under plan_m; only runs the log still holds.
+    std::map<std::string, PlanOutcome> run_plans;
+    // What came of the last load that did not open the model (GET /api/info `last_load`), fed by the
+    // host's load watch (EngineHost::set_load_watch).
+    LoadNotice last_load;
     // The per-token metrics records (GET /api/metrics/records). Declared after the bus it listens to,
     // so it stops listening before the bus goes.
     std::unique_ptr<MetricsRecords> records;
@@ -88,8 +106,14 @@ struct App {
     bool kept_check(const std::string & id, json & out);
     void keep_check(const std::string & id, const json & facts);
 
-    // A run begins: what it is and how it was set up, kept for GET /api/runs.
+    // A run begins: what it is and how it was set up, kept for GET /api/runs and for loading it again.
     void log_run_start(const RunConfig & requested);
+
+    // Load the run `run` (RunLog::find) again as it was, without measuring anything: its settings set
+    // again (the operator's values it ran with, those set since dropped; what the server was launched
+    // with stays the launch's) and the plan it opened on applied as made. "" once the load is under way,
+    // else why not (k_load_stopped for a load stopped meanwhile).
+    std::string load_run(const json & run);
 
     // The network, for reading a repository (http_fetch.h), and where its bytes in flight go.
     std::unique_ptr<HttpFetch> net;
@@ -132,6 +156,9 @@ struct App {
     // chosen folder that is gone (a drive unplugged) falls back to the default with a warning, and
     // stays chosen, so it comes back when the drive does.
     ModelLibrary::FolderRefusal apply_model_folders(const SettingsStore::ModelFolders & chosen);
+    // This computer's Hugging Face cache, where it holds gguf models and is not a folder listed
+    // already: what the Models page offers to add. "" otherwise.
+    std::string unlisted_hf_cache() const;
 
     // /api/models, with which folders a person may change: those the launch named are fixed.
     json models_object();
@@ -201,8 +228,9 @@ struct App {
     // for it in the host's line. Refusing it would answer 503 for a model seconds from ready.
     std::string model_for_request();
 
-    // The caller holds load_m.
-    std::string load_current_locked();
+    // The caller holds load_m. `given`: the plan the load opens on instead of one measured now, whatever
+    // the auto mode says (a run loaded again, load_run); one that is not ok opens on the settings alone.
+    std::string load_current_locked(const PlanOutcome * given = nullptr);
 
     // A load that arms a prefill device says so in the model's record before it opens. The session
     // replaces the word once it has opened (MeasuredKnobs::prefill_verdict), and a load that never
@@ -219,17 +247,26 @@ struct App {
 
     // The config a load opens for the settings `requested`.
     RunConfig effective_config(const RunConfig & requested);
-    // The draft files this run uses, settled for its model: the one named where it fits the model,
-    // else the one found beside it (model_files.h: companion_for), and none for a source the run does
-    // not draft with. So a file named for one model never stops another from loading. `weigh`: a plan
+    // Which of a load's configs carry_plan_lists is handed: the one the load opens, or one it opens only
+    // where that one does not serve (its fallback half, RunConfig::fallback; the other side, OpenFallback).
+    enum class LoadPart { opened, fallback_half, other_side };
+    // What a plan chose that no parameter holds, onto `to`: a config a load opens, rebuilt from the values of
+    // `made` (from its fallback half's, for that part), or from settings alone where `made` is no plan. Every
+    // config a load opens passes here. The experts the device cache starts with come from the model's routing
+    // record (ModelProfile::hottest), never from a setting, so the settings cannot carry them: they go with
+    // the plan that chose them, to a load of that plan's model whose switch is still on, never to another model.
+    static void carry_plan_lists(RunConfig & to, const PlanOutcome & made, LoadPart part);
+    // The files this run uses beside its model - projector, LoRA adapter, draft - each settled for that
+    // model (model_files.h: companion_used), and no draft file for a source the run does not draft with.
+    // A setting this leaves out is said in the config's `unmet`. `weigh`: a plan
     // is being made and no source is named, so each file goes in as a side it prices and times
     // (choose_spec), in the run only where the plan arms it.
-    void pair_draft(RunConfig & cfg, bool weigh);
+    void pair_files(RunConfig & cfg, bool weigh);
     // A plan's own measurement that the person's settings no longer allow (it times a draft they have
     // since changed) is given up rather than refusing the load. One they asked for themselves stays.
     void drop_moot_trial(RunConfig & cfg);
     // The three things settled on any settings before they are opened or judged: a device named twice is
-    // one, the draft files fit the model, and a measurement they rule out is given up.
+    // one, the files beside the model fit it, and a measurement they rule out is given up.
     void settle(RunConfig & cfg);
 };
 

@@ -1,7 +1,9 @@
 import Foundation
 
 /// One run this server started (`GET /api/runs`), newest first: the model, whether the plan set it
-/// up, the speed it was expected at against the speed it wrote at.
+/// up, the speed it was expected at against the speed it wrote at, and what loading it again takes:
+/// its server id (`runID`, "" from an older server), whether it is the run the loaded model is
+/// (`current`) and whether its model's file is still there (`loadable`).
 public struct RunEntry: Equatable, Sendable, Identifiable {
     public struct Changed: Equatable, Sendable {
         public let key: String
@@ -15,8 +17,11 @@ public struct RunEntry: Equatable, Sendable, Identifiable {
     public let predictedTokS: Double?
     public let measuredTokS: Double
     public let changed: [Changed]
+    public let runID: String
+    public let current: Bool
+    public let loadable: Bool
 
-    public var id: String { "\(started.timeIntervalSince1970)/\(model)" }
+    public var id: String { runID.isEmpty ? "\(started.timeIntervalSince1970)/\(model)" : runID }
 
     init(_ j: JSON) {
         model = j["model"].string(or: "")
@@ -27,6 +32,9 @@ public struct RunEntry: Equatable, Sendable, Identifiable {
         changed = (j["changed"].array ?? []).map {
             Changed(key: $0["key"].string(or: ""), label: $0["label"].string(or: ""), valueText: $0["value_text"].string(or: ""))
         }
+        runID = j["id"].string(or: "")
+        current = j["current"].bool(or: false)
+        loadable = j["loadable"].bool(or: false)
     }
 
     public static func parse(_ j: JSON) -> [RunEntry] { (j["runs"].array ?? []).map(RunEntry.init) }
@@ -40,4 +48,15 @@ public struct RunEntry: Equatable, Sendable, Identifiable {
 
 extension APIClient {
     public func runs() async throws -> [RunEntry] { RunEntry.parse(try await get("/api/runs", timeout: Self.quick)) }
+
+    /// Load a run again as it was: its settings and the plan it opened on, measuring nothing. Answers
+    /// once the load is under way, as `load` does.
+    public func loadRun(id: String) async throws {
+        _ = try await send("POST", "/api/runs/load", ["id": .string(id)], timeout: Self.slow)
+    }
+
+    /// The person read what came of the last load (`ServerInfo.lastLoad`): it is not said again.
+    public func dismissLastLoad() async throws {
+        _ = try await send("POST", "/api/last-load/dismiss", nil, timeout: Self.quick)
+    }
 }

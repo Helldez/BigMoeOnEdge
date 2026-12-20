@@ -11,7 +11,7 @@
   import { formatBytes, formatNum } from '../../lib/format';
   import { fitTone } from '../../lib/library';
   import { isoDate, roleLabel, splitByRole } from '../../lib/roles';
-  import type { HfFacts, HfModel, HfRepoHit } from '../../lib/types';
+  import type { HfFacts, HfModel, HfPick, HfRepoHit } from '../../lib/types';
   import { t, tp } from '../../lib/text';
 
   let { onAdded }: { onAdded: (id: string) => Promise<void> | void } = $props();
@@ -27,6 +27,8 @@
   let busy = $state('');
   let error = $state('');
   let added = $state('');
+  // The model's projector, where the repository has one: downloaded with it unless the person says not.
+  let projector = $state(true);
 
   let chosen = $derived(models?.find((m) => m.name === selected) ?? null);
   // Files whose names suggest a projector or a draft head go after the models, set apart: the
@@ -73,15 +75,19 @@
     });
   }
 
+  function request(): HfPick {
+    return { repo: listed, name: selected, projector, ...(token ? { token } : {}) };
+  }
+
   function inspect() {
     run('inspect', async () => {
-      facts = await api.hfInspect(listed, selected, token || undefined);
+      facts = await api.hfInspect(request());
     });
   }
 
   function add() {
     run('add', async () => {
-      const r = await api.hfAdd(listed, selected, token || undefined);
+      const r = await api.hfAdd(request());
       // "Downloading" only once the download has started: a refusal (a full disk) throws out of
       // onAdded and shows here instead.
       await onAdded(r.id);
@@ -104,6 +110,7 @@
 
   function choose(name: string) {
     selected = name;
+    projector = true;
     facts = null;
     added = '';
   }
@@ -215,6 +222,13 @@
       {/if}
       <p class="muted">{f.verdict.memory}</p>
       <p class={f.verdict.downloadable ? 'muted' : 'err'}>{f.verdict.disk}</p>
+      {#if chosen.projector && !added}
+        <!-- Checked again on a change: what the disk must hold is the server's to say. -->
+        <label class="with">
+          <input type="checkbox" bind:checked={projector} disabled={busy !== ''} onchange={inspect} />
+          <span>{t('hf.projector', { size: formatBytes(chosen.projector.bytes) })}</span>
+        </label>
+      {/if}
       <div class="actions">
         {#if added}
           <span class="badge ok">{t('hf.downloading')}</span>
@@ -341,6 +355,13 @@
   }
   .facts p {
     margin: 0.3rem 0;
+  }
+  .with {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    margin: 0.5rem 0;
+    cursor: pointer;
   }
   .err {
     color: var(--err);

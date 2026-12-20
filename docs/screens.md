@@ -35,7 +35,9 @@ written from it by `scripts/words.py`; a key any UI names that the dictionary la
   (working, needs you, stopped with an error) instead of the time while it is not idle; rename and
   delete on each row, delete asked twice. At its foot, the engine card: Moe in the engine's mood
   ([design.md](design.md), "The mascot"), the loaded model and the engine's state in words (it leads
-  to Models). On the desktop it folds to a rail of icons, remembered.
+  to Models), and under it the engine's version, as `GET /api/info` gives it (the phone apps show the
+  same in Settings). On the desktop it folds to a rail of icons, remembered, and the version is left
+  out of the rail.
 - **The screen**, in the middle: the open conversation, or the screen picked in the sidebar, in a
   readable column.
 - **The preview pane**, on the right beside a conversation, for a file the agent produced or
@@ -55,11 +57,20 @@ written from it by `scripts/words.py`; a key any UI names that the dictionary la
 
 Present on every screen: what the engine is doing, from `GET /api/info` and the `state` events. On
 the desktop it is the engine card at the foot of the sidebar (Moe in the engine's mood and the state in words, the
-model's name, a running download; ready, "private, on this computer"; no figure), with a banner over the screen for what asks for attention: an unreachable server,
-a load under way (with its seconds, the only place a load is announced) or failed, the context
-warning below. On a phone app it is one line over the screen only while there is something to
-know or act on (the rows below); a model ready shows nothing there, and no line at the top of a
-conversation says what the engine does. An answer being written that the screen shows has its Stop
+model's name, a running download; ready, "private, on this computer"; no figure), with Unload on its corner
+while a model is loaded and Stop while one is measured for or loads, and a banner over the screen for what asks
+for attention: an unreachable server, a load under way (with its seconds, the only place a load is announced),
+a load that did not open the model (below), the context warning below. On a phone app it is one line over
+the screen while there is something to know or act on (the rows below); a model ready and quiet is named
+there with Unload, so the model in use is one tap from unloading on every screen, and no line at the top
+of a conversation says what the engine does.
+
+A load that did not open the model is said wherever the person is, in the server's words
+(`last_load` in `GET /api/info`): "Qwen3 30B A3B did not load: out of memory", or, when the engine itself
+stopped while the model loaded and was started again, "The engine stopped while Qwen3 30B A3B was
+loading, so it is not loaded". The server keeps it across restarts until the next load or a dismissal,
+so a phone that restarted its engine after a crash still says why nothing is loaded; ✕ (Dismiss on a
+phone) sends `POST /api/last-load/dismiss`. An answer being written that the screen shows has its Stop
 in the composer and nothing over the screen; one the screen does not show (a network client's, or
 the open conversation's while another screen is up) is said, with Stop, on every UI: the banner on
 the desktop, the line on a phone.
@@ -86,10 +97,11 @@ says the same and offers Load it again instead of starting by itself.
 | any, a download running | "Downloading 42%" (or "2 downloads 42%"), beside the state | the way to Models |
 | `planning`, `loading`, or a measurement asked for in the Wizard | "Loading model…" (with auto-plan: "Measuring, then loading…"; a measurement alone: "Measuring this computer for the plan") | Stop |
 | `empty` after a Stop | "The load was stopped" / "The measurement was stopped" | dismiss; the way to Models |
-| `ready` | desktop: the model's name, "ready"; phone: nothing | everything |
+| `ready` | desktop: the model's name, "ready"; phone: "Qwen3-30B-A3B-Q4_K_M is loaded" | Unload |
 | `ready`, `generating`, an answer the screen shows | desktop: the model's name, "generating"; phone: nothing | Stop, in the composer |
 | `ready`, `generating`, an answer the screen does not show | "Writing an answer" | Stop |
-| `error` | "Engine error", the message | the way to Models, to load again |
+| `last_load` set (a failed load, or one the engine ended) | "… did not load: why" / "The engine stopped while … was loading" | dismiss; the way to Models (desktop) |
+| `error` from a server that keeps no `last_load` | "Engine error", the message | the way to Models, to load again |
 
 A model that loaded with streaming off (a dense model, or a plan that declined) is marked as such
 wherever the model's name is shown: the live metrics then have no flash column, and the UI says why.
@@ -200,12 +212,19 @@ conversation with no folder.
   the drawer is closed there; on the Android and iPhone apps, while the open conversation is being
   answered, the loaded model's name (its file's, without `.gguf` or a shard suffix) sits under the
   title in small muted words.
-- **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
-  the logo breathing (still when the person asked for less motion) beside a few words on the stage,
-  "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then
-  "Thinking…", and while the prompt is read a thin bar in the `seal` colour that fills with the
-  engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
-  under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
+- **On the cutting mat.** The messages and the composer lie on the same mat as the Wizard's machine,
+  on every UI ([design.md](design.md#geometry)): it stays still while the messages scroll over it, and
+  words with no sheet of their own sit on a wash of the ground.
+- **Moe at the end of the conversation.** While a round runs, under the last message: Moe in the
+  mood of the stage ([design.md](design.md), "The mascot") beside a few words for it, "Sending…",
+  "Reading your message…" ("Still reading: a long message takes a while…" after 10 s), "Thinking…",
+  "Writing an answer" once its words show, "Waiting for you" when a tool needs a yes, and "Loading
+  the model…" before any of them while it loads. While the prompt is read a thin bar in the `seal`
+  colour fills with the engine's own count (the `prefill` event, docs/server-api.md); no figure, and
+  no bar for a prompt under 256 tokens, read in a blink. An answer not begun yet has no sheet of its
+  own. Once the answer is done Moe is glad for 2 s ("Done."), then goes, its place kept so the answer
+  being read does not jump; a stop or a failure ends on its notice instead. The same on the web UI,
+  Android and iOS.
 - **An empty conversation** on the web UI, once a local model is ready and the plan has seen the
   machine, opens on the machine itself: a strip of its parts on the cutting mat, drawn and wired as
   in the Wizard (storage, memory, every device that computes, the speed of the last answer
@@ -281,13 +300,22 @@ and processor threads in one line over them and no graphics step: they carry the
 
 What it is: which model to run on this machine, what is on the device, and how to get another.
 Under the title, one button, Add a folder of models, and one line on what the screen holds. Then,
-top to bottom: your models, the search of any model on Hugging Face (so the list after it never
-reads as all there is), the models for this computer, and where models live.
+top to bottom: your models, the last runs, the search of any model on Hugging Face (so the list after it
+never reads as all there is), the models for this computer, and where models live.
+
+- **Last runs**, after your models (on the phones, after your models and their companion files): the runs
+  this server made (`GET /api/runs`, kept in the data folder so the list outlives a restart), newest first,
+  each with the speed expected and the speed measured and one action: Load again, which opens the run as
+  it was, with its settings and the plan it ran with, without measuring the machine again
+  (`POST /api/runs/load`); "Loaded" on the run the model in use is; "File gone" when its model was deleted.
+  The same list, with the same action, stays on the Wizard's Last runs.
 
 - **Add a folder of models** opens a dialog in place: what a folder does (its models are listed and
   loaded where they are; nothing is copied or written there), the folder (the system's picker in
   the desktop app, a path typed in a browser), and then how many models the server found in it, or
-  that it found none and the folder stays listed. The same dialog answers "Already have models?"
+  that it found none and the folder stays listed. Where this computer's Hugging Face cache holds
+  models and is not listed yet, the dialog offers it first, by its path, with one button; the
+  first-model card says those models are there. The same dialog answers "Already have models?"
   on the first-model card, Add a folder under Where models live, and the link
   `#/models/add-folder`.
 
@@ -368,7 +396,10 @@ reads as all there is), the models for this computer, and where models live.
   each (a split set in a folder of its own); the server deletes nothing there, and the phone's app
   deletes what it may write. Catalog entries with nothing on the device are rows of the list
   for this computer (or phone), not a second list of suggestions. Files the server says are not models (`role`: a
-  projector, a draft head) are folded apart, after the models, with what they are and no Load.
+  projector, a LoRA adapter, a draft head) are folded apart, after the models, with what they are, the
+  models they go with (`goes_with`, two by name and the rest counted) and no Load. One used only where it
+  is chosen (`setting`: an adapter) has Use, or Stop using and an "In use" badge, and says it changes
+  the answers from the next load.
 - **Nothing here yet.** With no model on the device and none coming, "Get your first model" takes
   the place of the list: "Already have gguf files? Add the folder that holds them", which opens the
   folders on adding one (the system's folder dialog in the desktop app, a focused path field
@@ -383,13 +414,15 @@ reads as all there is), the models for this computer, and where models live.
   a repository is listed. Opening a result keeps the search: "Back to the results" returns to the
   same list, with the field still holding what was searched, so another repository is one tap away.
   Pick: every gguf it holds, split sets as one model, with quantisation, size and whether every
-  shard is there, and the files whose names suggest a projector or a draft head folded apart after
+  shard is there, and the files whose names suggest a projector, an adapter or a draft head folded apart after
   the models. Check: the model's header read through a range request before any download, and the
   verdict as a headline, the server's own line coloured by its code (`verdict.headline`,
   `verdict.fit`: fits here, runs without streaming, will not fit, not a model), then the facts:
   architecture, experts and top-k, layers, what stays resident and what streams, the disk needed
   against what is free, the resident floor against what this process may hold with the loaded model
-  given back. Download: one button, the model becomes a catalog entry and its download starts; its
+  given back. Where the repository has a projector for
+  the model, a tick (a switch on iOS), on by default, downloads it too, with its size; changing it checks
+  again, so the disk needed is right. Download: one button, the model becomes a catalog entry and its download starts; its
   row in Your models is scrolled into view, carries the progress, and turns to Load when it lands.
   A token field for a gated or private repository, used for the requests and kept nowhere.
 - **Any other model.** Folded under the search: a direct https link to a gguf (or to any shard of a
@@ -398,7 +431,8 @@ reads as all there is), the models for this computer, and where models live.
 - **Where models live**, folded at the foot: the models directory and the scan directories listed,
   and Add a folder, which opens the dialog above. Delete is offered for a model in the models
   directory and in a folder the person added; a folder the server was launched with is the
-  operator's and its models are never deleted from here.
+  operator's and its models are never deleted from here, and neither are those of the Hugging Face
+  cache, which other programs share: their row names the repository instead of the folder.
 - **Loading.** A load started here ends in the conversation once the model is ready (not after a
   failure); while it runs the screen shows the measuring stages, and the one banner over every
   screen says what is happening and for how many seconds. A model loaded from outside the listed
@@ -494,7 +528,7 @@ server beside a code a UI colours by.
     found: the notes that are no setting, each with its value and brief.
   - **Last runs.** The runs this server made (`GET /api/runs`), newest first, as a table: the model
     and when, Automatic or By hand with the settings the person changed, the speed expected and the
-    speed measured, with the difference as a share.
+    speed measured, with the difference as a share, and Load again (as on Models).
 - **Why this plan**, what it holds: the memory this machine has free, of
   its total, in the server's sentence (`host.text`); the model (`model_facts`: its file size and
   what its parameters are); what follows from the two (`summary.sentence`, with the regime's
@@ -526,7 +560,7 @@ server's, beside a code the app reads for a colour.
   yourself are never changed." and, after Apply, the settings it changed, each a link to its row
   in Settings.
 - **The machine on the mat**, top to bottom as the bytes travel: storage, memory, the devices in
-  use, the speed, on the same cutting mat as the web UI (a hairline grid with ruler ticks, in the
+  use, the speed, on the same cutting mat as the web UI (a hairline grid centred on the screen, in the
   line colour). Each part is its picture on a plate (the server's `picture`, `host.storage_picture`
   and `host.memory_picture`, drawn in the text's ink from the app's own copy of the drawing; a
   picture the app does not carry leaves the plate empty) and beside it its role's key, its name and
@@ -651,7 +685,7 @@ under the words.
   choice and what runs instead (`unmet`). A switch is a switch. Every row that lists `choices` is a menu, numbers included: Automatic first with what it
   comes to now ("Automatic (now: 4 GiB)"; Default on the rows about the answer), then the values that
   fit this machine, then Custom to type another (`custom`). A row that names a file made for the model
-  (`file`: a draft model, an MTP head) lists the ones found, by their names, then "Choose a file…", which
+  (`file`: a projector, a LoRA adapter, a draft model, an MTP head) lists the ones found, by their names, then "Choose a file…", which
   opens the system's file picker; the phones copy the picked file where the engine can open it. Only a
   browser, which cannot name a file of the machine that runs the engine, takes a path there. A row whose
   choices may hold together (`multiple`: the cards the answer is written on, the devices the engine may

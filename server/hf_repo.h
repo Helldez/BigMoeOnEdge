@@ -52,6 +52,8 @@ struct HfModel {
     // What the file NAME suggests it is for (model_files.h: file_role_hint): the listing reads no
     // header, so this only orders and groups it. /api/hf/inspect reads the header and decides.
     std::string role = "model";
+    // The projector downloaded with it, so it reads images (pair_projectors); an empty path without one.
+    HfFile projector;
     bool complete() const { return (int) files.size() == count; }
 };
 
@@ -87,6 +89,13 @@ struct HfSplitPart {
 // completes stays as it was. At most `max_ways` models per set.
 void complete_split_sets(std::vector<HfModel> & models, const std::vector<HfSplitPart> & parts, size_t max_ways);
 
+// Gives each model of the listing the projector downloaded with it, chosen by what a listing shows:
+// among the projectors in the model's folder or one above it, the one whose name holds the model's, then
+// the nearest folder, then the smallest. The headers decide the pairing once both are here
+// (model_files.h: companion_for). Every projector is saved under its repository's name as well, since
+// repositories give theirs the same few names and one folder holds them all.
+void pair_projectors(const HfRef & ref, std::vector<HfModel> & models);
+
 // The quantization a gguf file name spells, or "".
 std::string quant_from_name(const std::string & name);
 
@@ -96,7 +105,8 @@ std::string hf_tree_url(const std::string & endpoint, const HfRef & ref);
 std::string hf_resolve_url(const std::string & endpoint, const HfRef & ref, const std::string & path);
 
 // The catalog entry a model of a repository becomes: id "hf:<repo>/<first file>", one file per
-// shard named by its base name, each with its resolve URL, size and (where the listing gave it) digest.
+// shard named by its base name, each with its resolve URL, size and (where the listing gave it) digest,
+// then the projector where the model has one.
 CatalogEntry hf_catalog_entry(const std::string & endpoint, const HfRef & ref, const HfModel & model);
 
 // Whether a catalog id names an entry made here.
@@ -153,6 +163,7 @@ std::string hf_model_tags_url(const std::string & endpoint, const std::string & 
 struct FitInputs {
     uint64_t file_bytes = 0;    // the whole model
     uint64_t present_bytes = 0; // already on disk, complete files only
+    uint64_t beside_bytes = 0;  // still to download beside the model: its projector
     uint64_t disk_free = 0;     // in the models directory
     uint64_t dense_bytes = 0;   // everything but the experts
     // Of dense_bytes, the tables the graph only gathers rows from (model_probe: an embedding table
@@ -179,7 +190,7 @@ struct FitVerdict {
     std::string memory;       // the memory sentence
     uint64_t budget = 0;      // the budget the memory sentence was set against
     // The answer in one code and one line, the line a UI shows as the verdict's headline and the
-    // code what it colours by: "fits", "no_streaming", "will_not_fit", "no_disk", "not_a_model",
+    // code what it colours by: "fits", "no_streaming", "will_not_fit", "no_disk", "companion", "not_a_model",
     // "unknown". Decided here from the facts above, so no client keeps a threshold of its own.
     std::string fit;
     std::string headline;

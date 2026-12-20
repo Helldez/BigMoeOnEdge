@@ -56,7 +56,8 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   group (`routes.h`), its flags one table (`server_options.cpp`). The environment it reads: `PATH`
   (`platform.cpp`, to find the coding agents it may start and the init system's tool), and on POSIX
   the entries that name a person's data, config and home folders (`HOME`, `XDG_DATA_HOME`,
-  `XDG_CONFIG_HOME`), read in `frontend/user_dirs.cpp` alone. Its only env writes are the backend
+  `XDG_CONFIG_HOME`), and everywhere those that name the Hugging Face cache (`HF_HUB_CACHE`,
+  `HF_HOME`, `XDG_CACHE_HOME`), read in `frontend/user_dirs.cpp` alone. Its only env writes are the backend
   defaults of `frontend/backend_env.cpp`, which the CLI applies too. The programs it starts (coding
   agents, MCP servers) inherit its environment as a whole, with the entries their configuration
   adds; that is passed through, never read.
@@ -65,15 +66,17 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   `provider_protocol`, `connect` (with `config_edit`, the in-place settings editor Connect writes
   through); its bundled skills are `skills/`.
 - `ui/`: the web UI (Svelte + TypeScript). Settings are rendered from `GET /api/params`: never
-  name an engine parameter in the UI. `design/`: the look (palettes, the mark, the faces) once;
+  name an engine parameter in the UI. `design/`: the look (palettes, the mark, the faces, the mat) once;
   `scripts/design.py` writes every UI's files from it (`docs/design.md`): never hand-edit those. `catalog/models.json`: the model catalog, as data;
   `catalog/sources.json`: the publishers and rules the server discovers more models by, as data;
   `catalog/clients.json`: the apps the server can connect, as data.
 - `third_party/llama.cpp` — the pinned submodule: upstream plus the commits on the fork branch hard
   rule 1 describes (`docs/seam.md`): the expert-ready hook `--overlap` needs, the Hexagon backend's
-  weight writes the NPU prefill's streamed slots need, and, since 0.51.0 and by decision, the
-  experimental device expert cache with the RPC fix its gates need (section 3c). Everything else
-  builds against stock upstream.
+  weight writes and fused-output fix the NPU prefill's streamed slots need, the prefetch skipped for a
+  model larger than memory (section 3d), and, since 0.51.0 and by decision, the experimental device
+  expert cache with the RPC fix its gates need and a CUDA matrix-vector tuning (section 3c). Everything
+  else builds against stock upstream. The backend entry points the engine asks for by name are spelled
+  once, in `core/src/util/backend_procs.h`, and the `llama_contract` test holds the pin to them.
 - `docs/decision-tree.md` + `scripts/decision-tree.py` — every decision the code makes, as a tree
   held to the code by `// dt:<id>` markers (hard rule 8).
 - `tests/` — byte-identity gates. `examples/android/` — the Android app, a client of `bmoe-server`
@@ -161,11 +164,13 @@ Android CLI: `pwsh scripts/build-android.ps1` (needs the NDK), then build the AP
 ## Releases
 
 - **Release APKs come from CI, never from a local build.** The `release-apk` workflow runs
-  when a release is published: clean checkout of the tag, NDK build, signed with the stable
-  key from repository secrets, assets attached to the release. Do not hand-upload an APK.
-- **A person publishes the release; no workflow creates one.** A release made with a workflow's
-  `GITHUB_TOKEN` fires no `release: published`, so `release-apk` and `release-host` never run and
-  the release goes out with whatever one job attached. The tag build only builds.
+  when the tag is pushed: clean checkout of the tag, NDK build, signed with the stable
+  key from repository secrets, assets attached to the release's draft. Do not hand-upload an APK.
+- **A release is a draft until it is whole; a person drafts and publishes it.** The tag starts
+  `release-apk` and `release-host`, which attach everything at the end to the draft; the release is
+  published by hand once every asset is on it. No workflow creates or publishes one. Before tagging a
+  release that moves llama.cpp, `scripts/gpu-cache-check.sh` must find the GPU modules cached, or the
+  release waits hours for them. Steps: `docs/releasing.md`.
 - **Every released feature bumps the app version**: `versionCode` + `versionName` in the
   Android app's Gradle config, in the same PR as the change being released, matching the tag.
   The engine's own version (`project(... VERSION ...)` in the top-level `CMakeLists.txt`) moves

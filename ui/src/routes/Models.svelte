@@ -1,7 +1,8 @@
 <script lang="ts">
   // The Models screen (docs/screens.md, "Models"): the person's own models (YourModels), any model
-  // on Hugging Face or at a link, what this computer is offered (FoundModels), and where models are
-  // kept. The list is the library store's; the actions on it are this screen's (LibraryActions).
+  // on Hugging Face or at a link, the runs made here (RecentRuns, each loadable again), what this
+  // computer is offered (FoundModels), and where models are kept. The list is the library store's;
+  // the actions on it are this screen's (LibraryActions).
   import { onMount } from 'svelte';
   import HuggingFace from '../components/models/HuggingFace.svelte';
   import AddFolder from '../components/models/AddFolder.svelte';
@@ -10,6 +11,7 @@
   import UrlImport from '../components/models/UrlImport.svelte';
   import YourModels from '../components/models/YourModels.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
+  import RecentRuns from '../components/machine/RecentRuns.svelte';
   import StreamingBadge from '../components/StreamingBadge.svelte';
   import { libraryRows } from '../lib/library';
   import { router } from '../stores/router.svelte';
@@ -101,9 +103,6 @@
 {#if actions.error}
   <p class="banner error" role="alert">{actions.error}</p>
 {/if}
-{#if server.info?.state === 'error'}
-  <p class="banner error">{t('models.loadFailed')} {server.info.error}</p>
-{/if}
 
 {#if server.info?.model && !rows.some((r) => r.state === 'loaded')}
   <!-- A model opened from outside the listed folders has no row: the banner carries it. A listed
@@ -121,6 +120,11 @@
 {#if data}
   {#if !empty}
     <YourModels {data} {yours} companions={localGroups.companions} {loading} {actions} />
+    <!-- The runs made here, each loadable again as it ran: one tap, nothing measured again. -->
+    <section class="block" aria-labelledby="runs-title">
+      <h2 id="runs-title">{t('models.runs')}</h2>
+      <RecentRuns />
+    </section>
     <!-- Any model on the site, first on the page: the list below is what this computer is offered,
          never all there is. -->
     <section class="block search" aria-labelledby="another-title">
@@ -136,7 +140,7 @@
   {#if empty}
     <section class="block first">
       <h2>{t('models.first')}</h2>
-      <p class="have">{t('models.have')} <button type="button" class="link" onclick={addFolder}>{t('models.have.add')}</button></p>
+      <p class="have">{data.folders?.hf_cache ? t('models.have.hfCache') : t('models.have')} <button type="button" class="link" onclick={addFolder}>{data.folders?.hf_cache ? t('addFolder.hfCache.add') : t('models.have.add')}</button></p>
       <ol class="three">
         <li><strong>{t('models.first.find')}</strong>{t('models.first.find.how')}</li>
         <li><strong>{t('hf.check')}</strong>{t('models.first.check.how')}</li>

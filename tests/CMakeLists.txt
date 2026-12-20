@@ -55,6 +55,13 @@ target_compile_definitions(bmoe_chat_parse_test PRIVATE
     BMOE_QWEN3_TEMPLATE_PATH="${CMAKE_SOURCE_DIR}/third_party/llama.cpp/models/templates/Qwen3.5-4B.jinja")
 add_test(NAME chat_parse COMMAND bmoe_chat_parse_test)
 
+# The backend entry points the engine asks ggml's registries for by name are still in the pinned
+# llama.cpp: a renamed one returns null at run time and its feature stops without a word, so a bump
+# that renames one fails here (core/src/util/backend_procs.h, tests/llama_contract.cmake).
+add_test(NAME llama_contract
+         COMMAND ${CMAKE_COMMAND} -DHEADER=${CMAKE_SOURCE_DIR}/core/src/util/backend_procs.h
+                 -DGGML_SRC=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src -P ${CMAKE_CURRENT_SOURCE_DIR}/llama_contract.cmake)
+
 # Tool calls through the engine's chat types (bmoe/chat.h): tools into a real vendored template, a
 # call parsed back out, the template's grammar holding a call to its syntax, and the next prompt
 # extending the previous one. Needs no model: the grammar runs over llama.cpp's vendored vocab file.
@@ -97,6 +104,9 @@ add_test(NAME device_answer COMMAND bmoe_device_answer_test)
 # The drafter source over two fixtures: the tiny MoE and a tiny draft model made for it.
 add_executable(bmoe_drafter_session_test drafter_session_test.cpp)
 target_link_libraries(bmoe_drafter_session_test PRIVATE bmoe_core)
+
+add_executable(bmoe_lora_session_test lora_session_test.cpp)
+target_link_libraries(bmoe_lora_session_test PRIVATE bmoe_core)
 
 add_executable(bmoe_output_constraint_session_test output_constraint_session_test.cpp)
 target_link_libraries(bmoe_output_constraint_session_test PRIVATE bmoe_core)
@@ -147,7 +157,7 @@ endif()
 # No HTTP, no session, no model.
 if(TARGET bmoe_server_core)
     add_executable(bmoe_server_test server_test.cpp)
-    target_link_libraries(bmoe_server_test PRIVATE bmoe_server_core)
+    target_link_libraries(bmoe_server_test PRIVATE bmoe_server_core bmoe_frontend)
     target_compile_definitions(bmoe_server_test PRIVATE BMOE_CATALOG_PATH="${CMAKE_SOURCE_DIR}/catalog/models.json"
                                                         BMOE_DEVICES_PATH="${CMAKE_SOURCE_DIR}/catalog/devices.json"
                                                         BMOE_SOURCES_PATH="${CMAKE_SOURCE_DIR}/catalog/sources.json")
@@ -248,6 +258,19 @@ add_executable(bmoe_bandwidth_probe_test bandwidth_probe_test.cpp)
 target_link_libraries(bmoe_bandwidth_probe_test PRIVATE bmoe_core)
 add_test(NAME bandwidth_probe COMMAND bmoe_bandwidth_probe_test)
 
+# How the Hexagon backend lays out a weight written one expert at a time, or read through a view (#904).
+# The backend itself needs Qualcomm's SDK and a Snapdragon; its tilers are plain C++ and build here, so a
+# bump that adds a format without its slot fails on the host. Not a source MSVC is meant to compile.
+if(NOT MSVC)
+    find_package(Threads REQUIRED)
+    set(_hexagon_dir "${PROJECT_SOURCE_DIR}/third_party/llama.cpp/ggml/src/ggml-hexagon")
+    add_executable(bmoe_hexagon_repack_test hexagon_repack_test.cpp "${_hexagon_dir}/htp-repack.cpp")
+    # SYSTEM: these are llama.cpp's internal headers, held to its warnings rather than to ours
+    target_include_directories(bmoe_hexagon_repack_test SYSTEM PRIVATE "${_hexagon_dir}" "${_hexagon_dir}/..")
+    target_link_libraries(bmoe_hexagon_repack_test PRIVATE ggml-base Threads::Threads)
+    add_test(NAME hexagon_repack COMMAND bmoe_hexagon_repack_test)
+endif()
+
 # The n-gram draft matcher. Pure policy over token ids (no llama.cpp, no model), so the drafting
 # decision is covered exhaustively here; what it costs is a bench question, not a test.
 add_executable(bmoe_ngram_test ngram_test.cpp)
@@ -319,6 +342,17 @@ add_test(NAME decide_policy COMMAND bmoe_decide_test)
 
 find_program(PYTHON3 NAMES python3 python)
 
+if(PYTHON3 AND TARGET bmoe_server AND BMOE_BACKEND_MODULES AND NOT ANDROID AND NOT IOS)
+    add_library(bmoe_hung_backend MODULE hung_backend.cpp)
+    set_target_properties(bmoe_hung_backend PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixture")
+    add_executable(bmoe_backend_start_server backend_start_server.cpp)
+    target_link_libraries(bmoe_backend_start_server PRIVATE bmoe_server)
+    bmoe_utf8_process(bmoe_backend_start_server)
+    add_test(NAME backend_start COMMAND ${PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/backend_start_test.py
+             $<TARGET_FILE:bmoe_backend_start_server> $<TARGET_FILE:bmoe_hung_backend>)
+    set_tests_properties(backend_start PROPERTIES TIMEOUT 90)
+endif()
+
 # The overlap gates (G4, G5b, S2) need the fork's expert-ready hook, which a module build only finds
 # at run time, in the CPU backend it loaded. By default they skip themselves where it is absent, so a
 # build on stock upstream still passes its gates; the build whose job is to prove --overlap turns
@@ -343,6 +377,23 @@ if(PYTHON3)
 
         add_test(NAME moe_gates_${spec} COMMAND bmoe_moe_gates ${_model} ${_gate_args})
         set_tests_properties(moe_gates_${spec} PROPERTIES FIXTURES_REQUIRED ${_fixture})
+
+        # A LoRA adapter for the same model, and the session that applies it. The first layout's adapter
+        # stands in for "another model's" on the ones after it.
+        set(_lora "${CMAKE_CURRENT_BINARY_DIR}/tiny-lora-${spec}.gguf")
+        add_test(
+            NAME moe_make_tiny_lora_${spec}
+            COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/make-tiny-lora.py --model ${_model} --out ${_lora}
+        )
+        set_tests_properties(moe_make_tiny_lora_${spec} PROPERTIES
+                             FIXTURES_REQUIRED ${_fixture} FIXTURES_SETUP TINY_MOE_LORA_${spec})
+        add_test(NAME lora_session_${spec} COMMAND bmoe_lora_session_test ${_model} ${_lora} ${_other_lora})
+        set_tests_properties(lora_session_${spec} PROPERTIES
+                             FIXTURES_REQUIRED "${_fixture};TINY_MOE_LORA_${spec};${_other_lora_fixture}")
+        if(NOT _other_lora)
+            set(_other_lora ${_lora})
+            set(_other_lora_fixture "TINY_MOE_LORA_${spec}")
+        endif()
     endforeach()
 
     # The looped fixture with its experts in NVFP4, a format whose scale is a tensor of its own (#888):
