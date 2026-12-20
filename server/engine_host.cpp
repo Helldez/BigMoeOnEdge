@@ -497,6 +497,11 @@ std::string EngineHost::scrape_metrics() {
     return metrics_text(t, generating_ ? 1 : 0, (int) turns_.waiting());
 }
 
+SlotProgress EngineHost::slot_progress() const {
+    std::lock_guard<std::mutex> lk(slot_m_);
+    return slot_;
+}
+
 json EngineHost::last_turn() const {
     std::lock_guard<std::mutex> lk(m_);
     return last_turn_;
@@ -682,7 +687,21 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
     gr.json_schema = req.json_schema;
     gr.render_text = true;
     gr.stop = stop;
-    gr.on_prefill = on_prefill;
+    // /slots follows the prompt chunk by chunk, whoever asked for the turn and whether or not its
+    // client streams the progress itself.
+    {
+        std::lock_guard<std::mutex> lk(slot_m_);
+        slot_ = SlotProgress{slot_.id_task + 1};
+    }
+    gr.on_prefill = [this, &on_prefill](const PrefillProgress & p) {
+        {
+            std::lock_guard<std::mutex> lk(slot_m_);
+            slot_.n_prompt = p.total;
+            slot_.cached = p.cached;
+            slot_.processed = p.processed;
+        }
+        if (on_prefill) on_prefill(p);
+    };
     gr.sampling = req.sampling;
     gr.stop_text = req.stop_text;
     gr.grammar = req.grammar;
@@ -699,6 +718,11 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
     std::chrono::steady_clock::time_point temp_at{};
     RunResult r = engine_.run([&] {
         return s->generate(gr, [&](const TokenMetrics & tm) {
+            {
+                std::lock_guard<std::mutex> lk(slot_m_);
+                slot_.n_decoded = tm.step;
+                slot_.n_predict = tm.steps;
+            }
             json ev = token_json(tm);
             if (cpu_temp_) {
                 const auto now = std::chrono::steady_clock::now();

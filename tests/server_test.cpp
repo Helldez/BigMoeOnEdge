@@ -1362,8 +1362,30 @@ static void llama_compat_tests() {
           "detokenize: an array of non-negative ids, nothing else");
     check(token_piece_json("ab") == json("ab") && token_piece_json(std::string("\xE4", 1)) == json::array({0xE4}),
           "a piece that splits a code point goes out as its bytes");
-    check(slots_json(4096, true)[0]["is_processing"] == true && props_json(PropsFacts{})["total_slots"] == 1,
-          "one slot: the server answers one turn at a time");
+    check(slots_json(4096, true, SlotProgress{})[0]["is_processing"] == true &&
+              !slots_json(4096, true, SlotProgress{})[0].contains("n_prompt_tokens") &&
+              props_json(PropsFacts{})["total_slots"] == 1,
+          "one slot: the server answers one turn at a time, with no turn fields before its first");
+    {
+        SlotProgress p;
+        p.id_task = 3;
+        p.n_prompt = 54036;
+        p.cached = 36;
+        p.processed = 12500;
+        const json in_prompt = slots_json(131072, true, p)[0];
+        check(in_prompt["id_task"] == 3 && in_prompt["n_prompt_tokens"] == 54036 &&
+                  in_prompt["n_prompt_tokens_processed"] == 12500 && in_prompt["n_prompt_tokens_cache"] == 36 &&
+                  in_prompt["n_past"] == 12536 && in_prompt["next_token"][0]["n_decoded"] == 0 &&
+                  in_prompt["next_token"][0]["n_remain"] == -1,
+              "slot: a prompt going in reads its llama-server counters");
+        p.processed = 54000;
+        p.n_decoded = 10;
+        p.n_predict = 256;
+        const json answering = slots_json(131072, true, p)[0];
+        check(answering["n_past"] == 54046 && answering["next_token"][0]["n_remain"] == 246 &&
+                  answering["next_token"][0]["has_next_token"] == true,
+              "slot: an answer under way counts its tokens and what is left of its budget");
+    }
     PropsFacts penalized;
     penalized.presence_penalty = 1.5f;
     penalized.repeat_last_n = -1;

@@ -142,6 +142,7 @@ public:
         RunResult r;
         switch (s_.turn) {
         case Script::Turn::Ok: {
+            if (req.on_prefill) req.on_prefill(PrefillProgress{10, 4, 6, 0.01});
             TokenMetrics m;
             m.step = 1;
             m.steps = 1;
@@ -180,6 +181,8 @@ public:
             return r;
         }
         case Script::Turn::Block:
+            // Partway through its prompt, as a long prefill is when a client asks where it stands.
+            if (req.on_prefill) req.on_prefill(PrefillProgress{100, 30, 40, 0.5});
             s_.started.release();
             // As the abort callback does: a cancel ends the decode, and the turn answers cancelled.
             for (int i = 0; i < 5000 && !stopped(); ++i)
@@ -740,6 +743,36 @@ static void request_tests() {
               script.last_request.tools.empty() && script.last_request.tool_choice == ToolChoice::Auto &&
               !script.last_request.parallel_tool_calls.has_value(),
           "schema, tools and tool choice do not leak into the next ordinary request");
+}
+
+// /slots reads where the running turn stands, chunk by chunk, and keeps how the last one ended.
+static void slot_tests() {
+    auto bus_owner = std::make_unique<EventBus>();
+    EventBus & bus = *bus_owner;
+    Script script;
+    auto host_owner = std::make_unique<EngineHost>(bus, opener(script));
+    EngineHost & host = *host_owner;
+    check(host.slot_progress().id_task == -1, "slot: no turn before the first");
+    host.load(config(), config());
+    wait_state(host, "ready");
+    script.turn = Script::Turn::Block;
+    int streamed = 0;
+    auto pending = std::async(std::launch::async, [&] {
+        return host.chat(turn(), nullptr, nullptr, nullptr, [&](const PrefillProgress & p) { streamed = p.processed; });
+    });
+    check(script.started.wait(), "slot: the turn is in its prompt");
+    const SlotProgress live = host.slot_progress();
+    check(live.id_task == 0 && live.n_prompt == 100 && live.cached == 30 && live.processed == 40 && live.n_decoded == 0,
+          "slot: the prompt's progress is read while it goes in");
+    host.cancel();
+    finish(pending, "slot: the blocked turn ends");
+    check(streamed == 40, "slot: the caller's own progress callback still hears every chunk");
+    script.turn = Script::Turn::Ok;
+    check(host.chat(turn(), nullptr).status == 200, "slot: a second turn answers");
+    const SlotProgress done = host.slot_progress();
+    check(done.id_task == 1 && done.n_prompt == 10 && done.cached == 4 && done.processed == 6 && done.n_decoded == 1 &&
+              done.n_predict == 1,
+          "slot: a new turn starts its own counters and keeps them once it has ended");
 }
 
 static void cancel_tests() {
@@ -1515,6 +1548,7 @@ int main() {
     load_cancel_tests();
     planning_job_tests();
     request_tests();
+    slot_tests();
     cancel_tests();
     request_cancel_tests();
     measured_tests();
