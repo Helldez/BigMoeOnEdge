@@ -61,8 +61,22 @@ struct PropsFacts {
 };
 json props_json(const PropsFacts & f);
 
-// /slots: the one slot this server has (it answers one turn at a time).
-json slots_json(int n_ctx, bool processing);
+// Where the slot's turn stands, kept live while it runs and left as it ended once it has, as
+// llama-server keeps a slot's last task. `id_task` counts the turns since the server started; -1
+// before the first, and then /slots carries no turn fields. During the prompt `processed` grows
+// chunk by chunk out of `n_prompt` (the cached part excluded), then `n_decoded` token by token.
+struct SlotProgress {
+    long long id_task = -1;
+    int n_prompt = 0;  // the whole prompt the turn renders, the cached part included
+    int cached = 0;    // what the context already held of it
+    int processed = 0; // decoded so far this turn
+    int n_decoded = 0; // answer tokens so far
+    int n_predict = 0; // the answer's budget as the turn settled it; 0 until its first token
+};
+
+// /slots: the one slot this server has (it answers one turn at a time), with llama-server's
+// progress counters, so a client draws a bar while a long prompt goes in.
+json slots_json(int n_ctx, bool processing, const SlotProgress & p);
 
 // The bodies of /tokenize and /detokenize. False with `err` for a body llama-server would refuse,
 // or one it reads and this server does not (content as a mixed array of text and token ids).

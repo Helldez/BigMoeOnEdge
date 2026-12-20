@@ -8,7 +8,11 @@
   // Under the name, the machine as an instrument: one meter per role, in the role's colour, the
   // storage's read rate and the compute's share of each token live while the model writes, and
   // the memory the run holds; at rest the two live meters read empty, never a made-up figure.
+  // Beside it, the one action that belongs to the model in use wherever the person is: Unload when one
+  // is loaded, Stop while one is measured for or loads.
+  import Icon from './Icon.svelte';
   import Moe from './Moe.svelte';
+  import { api } from '../lib/api';
   import { prefillShare } from '../lib/agent';
   import { justEnded } from '../lib/ended.svelte';
   import { formatBytes, formatRate } from '../lib/format';
@@ -60,6 +64,27 @@
     return m ? t('model.card.private') : '';
   });
 
+  // What the button beside the card does now, if anything.
+  let action = $derived.by((): 'unload' | 'stop' | null => {
+    if (!server.connected || !info) return null;
+    if (info.state === 'planning' || info.state === 'loading') return 'stop';
+    return info.state === 'ready' ? 'unload' : null;
+  });
+  let unloading = $state(false);
+  async function act() {
+    if (action === 'stop') return server.stopLoad();
+    unloading = true;
+    try {
+      await api.unload();
+    } catch {
+      // The engine's next state says whether it unloaded; the button stays to be pressed again.
+    } finally {
+      unloading = false;
+    }
+  }
+  let actionLabel = $derived(action === 'stop' ? t('model.card.stop') : t('model.card.unload'));
+  let actionBusy = $derived(action === 'stop' ? server.stopping : unloading);
+
   interface Meter {
     role: 'storage' | 'memory' | 'compute';
     label: string;
@@ -85,11 +110,21 @@
   });
 </script>
 
+{#snippet actionButton()}
+  <button type="button" class="ghost icon small act" aria-label={actionLabel} title={actionLabel} disabled={actionBusy} onclick={act}>
+    <Icon name={action === 'stop' ? 'stop' : 'close'} size={16} />
+  </button>
+{/snippet}
+
 {#if inline}
-  <a class="inline" href={href('models')} onclick={onNavigate} aria-label="{stateText}{title ? `, ${title}` : ''}">
-    <Moe {mood} size={20} /><span class="word">{stateText}</span>
-  </a>
+  <span class="inline-wrap">
+    <a class="inline" href={href('models')} onclick={onNavigate} aria-label="{stateText}{title ? `, ${title}` : ''}">
+      <Moe {mood} size={20} /><span class="word">{stateText}</span>
+    </a>
+    {#if action}{@render actionButton()}{/if}
+  </span>
 {:else}
+<div class="card" class:compact>
 <a class="card-link" class:compact href={href('models')} onclick={onNavigate} title={compact ? `${stateText}${title ? `, ${title}` : ''}` : t('model.card.hint')}>
   <Moe {mood} size={compact ? 22 : 30} />
   {#if compact}
@@ -115,9 +150,27 @@
     </span>
   {/if}
 </a>
+{#if action && !compact}{@render actionButton()}{/if}
+</div>
 {/if}
 
 <style>
+  .card {
+    position: relative;
+  }
+  /* Over the card's corner, outside its link: a button inside a link is no button. */
+  .card .act {
+    position: absolute;
+    top: var(--s1);
+    right: var(--s1);
+  }
+  .card:has(.act) .card-link {
+    padding-right: calc(var(--s3) + 1.75rem);
+  }
+  .inline-wrap {
+    display: inline-flex;
+    align-items: center;
+  }
   .card-link {
     display: flex;
     align-items: center;

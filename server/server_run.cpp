@@ -34,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -376,6 +377,10 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     }
     app.default_models_dir = absolute((fs::u8path(data_dir) / "models").u8string());
     app.checks_path = (fs::u8path(data_dir) / "model-checks.json").u8string();
+    // The runs and the record of the last load, read back before anything loads (run_log.h, load_notice.h).
+    app.runs.keep_in((fs::u8path(data_dir) / "runs.json").u8string());
+    app.host.set_last_load(
+        app.last_load.keep_in((fs::u8path(data_dir) / "last-load.json").u8string(), (long long) std::time(nullptr)));
     {
         // What an earlier build kept: each model's raw header bytes, megabytes a model. The facts
         // read from them replace them, kilobytes a model.

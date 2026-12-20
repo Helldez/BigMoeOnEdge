@@ -58,9 +58,7 @@ struct ModelsView: View {
                 if setup {
                     SetupView(rows: rows, importFile: { importing = true })
                 } else {
-                    if engine.info?.state == .error, let why = engine.info?.error, !why.isEmpty {
-                        Banner(text: "\(Words.t("models.loadFailed")) \(why)", color: Palette.err)
-                    }
+                    // A load that did not open the model is said by the status line, on every screen.
                     LoadStages()
                     loadedElsewhere(rows)
                     if !engine.modelsListed {
@@ -77,6 +75,8 @@ struct ModelsView: View {
                         SectionTitle(Words.t("models.yours"), trailing: "\(yours.count)")
                         ForEach(yours) { r in row(r).id(r.id) }
                         if !companions.isEmpty { companionFold(companions) }
+                        // The runs made here, each loadable again as it ran: one tap, nothing measured again.
+                        RecentRuns(title: Words.t("models.runs"), onFailure: { failure = $0 })
                         otherModel
                     }
                     whereModelsLive
@@ -734,14 +734,7 @@ struct HuggingFaceSection: View {
                 if FileRole.isCompanion(f.role) { Badge(text: FileRole.label(f.role)) }
             }
             if f.readable {
-                fact(Words.t("hf.fact.arch"), f.arch.isEmpty ? "?" : f.arch)
-                fact(Words.t("hf.fact.experts"), f.isMoE ? Words.t("hf.fact.experts.value", ["n": f.nExpert, "used": f.nExpertUsed]) : Words.t("hf.fact.dense"))
-                if f.streamable {
-                    fact(Words.t("hf.fact.layers"), Words.t("hf.fact.layers.value", ["n": f.nLayer, "moe": f.nMoeLayer]))
-                    fact(Words.t("hf.fact.resident"), ByteText.format(f.denseBytes))
-                    fact(Words.t("hf.fact.flash"), Words.t("hf.fact.flash.value", ["size": ByteText.format(f.expertBytes), "token": ByteText.format(f.tokenCycleBytes)]))
-                }
-                fact(Words.t("hf.fact.disk"), f.files > 1 ? Words.t("hf.fact.disk.files", ["size": ByteText.format(f.bytes), "n": f.files]) : ByteText.format(f.bytes))
+                ModelFactRows(facts: ModelFacts(f))
             }
             if !f.refusal.isEmpty { Text(f.refusal).font(.ui(12)).foregroundStyle(Palette.warn) }
             if !f.memory.isEmpty { Text(f.memory).font(.ui(12)).foregroundStyle(Palette.muted) }
@@ -770,14 +763,6 @@ struct HuggingFaceSection: View {
         .padding(12)
         .box(fill: Palette.bg, edge: tone ?? Palette.line)
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func fact(_ k: String, _ v: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(k).font(.ui(12)).foregroundStyle(Palette.muted)
-            Spacer()
-            Text(v).font(.ui(13)).foregroundStyle(Palette.text).multilineTextAlignment(.trailing)
-        }
     }
 
     private func find() {
@@ -836,6 +821,21 @@ extension FitTone {
         case .warn: return Palette.warn
         case .err: return Palette.err
         case .none: return nil
+        }
+    }
+}
+
+/// A model's characteristics, one to a line: before its download here, and after in the Wizard.
+struct ModelFactRows: View {
+    let facts: ModelFacts
+
+    var body: some View {
+        ForEach(facts.rows { ByteText.format($0) }, id: \.name) { r in
+            HStack(alignment: .firstTextBaseline) {
+                Text(r.name).font(.ui(12)).foregroundStyle(Palette.muted)
+                Spacer()
+                Text(r.value).font(.ui(13)).foregroundStyle(Palette.text).multilineTextAlignment(.trailing)
+            }
         }
     }
 }
