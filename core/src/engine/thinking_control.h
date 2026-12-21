@@ -49,8 +49,8 @@ void add_no_think_prefill(common_chat_templates_inputs & inputs);
 //      span means the format separates reasoning structurally and the prefill places the model
 //      past it, which it cannot ignore.
 //
-// Saying "this model cannot be silenced" is better than offering a control that does nothing — and
-// far better than one that makes the output worse.
+// None means the template cannot enforce the switch. The decode budget can still close
+// a reasoning span as soon as the model opens it.
 //
 // Fails open to Template (the pre-existing behaviour: pass the flag and let the template decide),
 // because a probe that itself failed is no evidence that the flag is inert.
@@ -69,12 +69,12 @@ EffortLevels template_effort_levels(const common_chat_templates * tmpls);
 // Why `effort` cannot be passed to this template, or empty when it can: a level the template is
 // known to raise on, refused with the levels it takes, as llama-server refuses it. Asked before
 // rendering, so the caller answers a bad request instead of the template throwing mid-render.
-std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps);
+std::string effort_refusal(const std::string & effort, const EffortLevels & caps);
 
 // The same answer after the template raised on a turn that passed `effort`: a level outside the
 // analyzer's tries and outside the levels the template renders is what it refused, said as the
 // refusal above instead of the template engine's trace. Empty when the level is not to blame.
-std::string effort_raised(const std::string & effort, bool think, const EffortLevels & caps);
+std::string effort_raised(const std::string & effort, const EffortLevels & caps);
 
 // The template inputs for the assistant turn that follows `messages`, with a think=false request
 // honoured the way this model supports it (`ctl`, from probe_think_control). One definition for
@@ -82,15 +82,22 @@ std::string effort_raised(const std::string & effort, bool think, const EffortLe
 // the same prompt. Returns true when the reasoning span was closed in the prompt, i.e. the output
 // starts mid-answer and there is no reasoning to parse out of it.
 //
-// `effort` goes to the template as its `reasoning_effort` variable (GenerateRequest::reasoning_effort):
-// a level only to a turn that thinks; a value that means off only to one that does not, and only when
-// the template lists it (`caps`), since a template may raise on a level it does not know. Empty
-// passes nothing.
+// Pass only the effort selected by resolve_thinking. An empty value leaves the template default.
 bool build_turn_inputs(common_chat_templates_inputs & inputs,
                        std::vector<common_chat_msg> messages,
                        bool think,
                        ThinkControl ctl,
-                       const std::string & effort = {},
-                       const EffortLevels & caps = {});
+                       const std::string & effort = {});
+
+struct TurnThinking {
+    bool think;
+    std::string effort;
+    int budget;
+    bool fallback;
+};
+
+// Shared by generation and prompt preview. A grammar suppressing reasoning for a turn that
+// requested it is not a request for the budget fallback.
+TurnThinking resolve_thinking(const GenerateRequest & req, ThinkControl ctl, const EffortLevels & caps);
 
 } // namespace bmoe::detail

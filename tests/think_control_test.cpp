@@ -99,7 +99,11 @@ static std::string render_effort(const common_chat_templates * tmpls,
     user.role = "user";
     user.content = "hi";
     common_chat_templates_inputs inputs;
-    bmoe::detail::build_turn_inputs(inputs, {user}, think, bmoe::ThinkControl::Template, effort, caps);
+    bmoe::GenerateRequest req;
+    req.think = think;
+    req.reasoning_effort = effort;
+    const auto policy = bmoe::detail::resolve_thinking(req, bmoe::ThinkControl::Template, caps);
+    bmoe::detail::build_turn_inputs(inputs, {user}, policy.think, bmoe::ThinkControl::Template, policy.effort);
     if (out) *out = inputs;
     return common_chat_templates_apply(const_cast<common_chat_templates *>(tmpls), inputs).prompt.str();
 }
@@ -148,23 +152,19 @@ static void effort_checks() {
     // A level the template raises on is refused before rendering, with the levels it takes.
     const bool max_rejected = std::find(caps.rejected.begin(), caps.rejected.end(), "max") != caps.rejected.end();
     expect("effort: a level the template raises on is read as rejected", max_rejected);
-    const std::string refusal = bmoe::detail::effort_refusal("max", /*think*/ true, caps);
+    const std::string refusal = bmoe::detail::effort_refusal("max", caps);
     expect("effort: a rejected level is refused, naming the levels taken",
            !refusal.empty() && refusal.find(caps.levels.front()) != std::string::npos, refusal);
     expect("effort: a level the template takes is not refused",
-           bmoe::detail::effort_refusal("xhigh", true, caps).empty() &&
-               bmoe::detail::effort_refusal("max", /*think*/ false, caps).empty() &&
-               bmoe::detail::effort_refusal("", true, caps).empty());
+           bmoe::detail::effort_refusal("xhigh", caps).empty() && bmoe::detail::effort_refusal("", caps).empty());
     // A name the analyzer never tried is passed; once the template raises on it, the same refusal.
-    const std::string raised = bmoe::detail::effort_raised("bogus-level", /*think*/ true, caps);
+    const std::string raised = bmoe::detail::effort_raised("bogus-level", caps);
     expect("effort: an untried level the template raised on is refused, naming the levels taken",
            !raised.empty() && raised.find(caps.levels.front()) != std::string::npos, raised);
     expect("effort: a raise is not blamed on a level the template renders, an off value or no level",
-           bmoe::detail::effort_raised(caps.levels.front(), true, caps).empty() &&
-               bmoe::detail::effort_raised("none", true, caps).empty() &&
-               bmoe::detail::effort_raised("bogus-level", /*think*/ false, caps).empty() &&
-               bmoe::detail::effort_raised("", true, caps).empty() &&
-               bmoe::detail::effort_raised("bogus-level", true, EffortLevels{}).empty());
+           bmoe::detail::effort_raised(caps.levels.front(), caps).empty() &&
+               bmoe::detail::effort_raised("none", caps).empty() && bmoe::detail::effort_raised("", caps).empty() &&
+               bmoe::detail::effort_raised("bogus-level", EffortLevels{}).empty());
 
     // A template with no effort of its own: nothing read, and a level changes nothing it renders.
     auto plain = common_chat_templates_init(
@@ -202,6 +202,59 @@ static void expect_span_closed(const char * name, const common_chat_templates * 
     // opening of the span, which would leave the model reasoning again.
     const std::string tail = prefilled.substr(at + std::char_traits<char>::length(close_marker));
     expect(name, tail.find("<think>") == std::string::npos, "span reopens after closing:\n  " + prefilled);
+}
+
+static void fallback_checks() {
+    using namespace bmoe;
+    using detail::resolve_thinking;
+    const detail::EffortLevels levels{{"low", "high", "max"}, {"none", "minimal"}};
+    GenerateRequest req;
+    req.think = false;
+    for (const auto & effort : {"", "none", "off"}) {
+        req.reasoning_effort = effort;
+        const auto fallback = resolve_thinking(req, ThinkControl::None, levels);
+        expect("off without a supported off level uses zero and the lowest level",
+               fallback.fallback && !fallback.think && fallback.effort == "low" && fallback.budget == 0);
+    }
+    expect("off uses an advertised off level",
+           resolve_thinking(req, ThinkControl::None, {{"none", "low"}, {}}).effort == "none");
+    expect("no levels means no invented keyword", resolve_thinking(req, ThinkControl::None, {}).effort.empty());
+    req.reasoning_effort = "high";
+    for (int budget : {0, 128}) {
+        req.reasoning_budget = budget;
+        const auto out = resolve_thinking(req, ThinkControl::None, levels);
+        expect("explicit effort and budget survive the fallback",
+               !out.think && out.budget == budget && out.effort == "high");
+    }
+    req.reasoning_effort = "minimal";
+    expect("a native switch still drops an irrelevant rejected level",
+           resolve_thinking(req, ThinkControl::Template, levels).effort.empty());
+    const auto bad = resolve_thinking(req, ThinkControl::None, levels);
+    expect("a rejected explicit level is still refused", !detail::effort_refusal(bad.effort, levels).empty());
+    req = GenerateRequest{};
+    req.think = true;
+    const auto on = resolve_thinking(req, ThinkControl::None, levels);
+    expect("thinking on keeps the template default", on.think && !on.fallback && on.budget == -1 && on.effort.empty());
+    req.grammar = "root ::= \"x\"";
+    const auto grammar = resolve_thinking(req, ThinkControl::None, levels);
+    expect("grammar alone does not request a fallback", !grammar.think && !grammar.fallback && grammar.budget == -1);
+
+    for (const char * path : {BMOE_TMPL_QWEN3, BMOE_TMPL_GPTOSS}) {
+        auto t = load(path);
+        const auto ctl = detail::probe_think_control(t.get());
+        req = GenerateRequest{};
+        req.think = false;
+        const auto out = resolve_thinking(req, ctl, detail::template_effort_levels(t.get()));
+        common_chat_msg user;
+        user.role = "user";
+        user.content = "hi";
+        common_chat_templates_inputs inputs;
+        detail::build_turn_inputs(inputs, {user}, out.think, ctl, out.effort);
+        expect("template and prefill prompts stay byte-identical",
+               !out.fallback && out.budget == -1 &&
+                   common_chat_templates_apply(t.get(), inputs).prompt.str() ==
+                       render(t.get(), false, ctl == ThinkControl::Prefill));
+    }
 }
 
 int main() {
@@ -287,6 +340,7 @@ int main() {
                    std::string(bmoe::think_control_name(bmoe::ThinkControl::Template)) == "template");
 
         effort_checks();
+        fallback_checks();
     } catch (const std::exception & e) {
         std::printf("[FAIL] unexpected exception: %s\n", e.what());
         ++failures;

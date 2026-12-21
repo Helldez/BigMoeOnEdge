@@ -1058,6 +1058,7 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     // when the next request extends it, and the conversation is only ever appended to.
     const std::string system = system_prompt(conv, run.remote);
     bool told_shortened = false;
+    bool told_thinking = false;
     CallGuards guards;
     std::string final_text;
     int rounds = 0;
@@ -1083,6 +1084,17 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
         ++rounds;
         RunResult & r = out.result;
         append_round(conv_id, round, r);
+        // dt:srv.request.thinking-notice
+        if (const auto & f = r.summary.thinking_fallback; f && !told_thinking && !r.cancelled) {
+            told_thinking = true;
+            std::string text = "This template cannot switch reasoning off. ";
+            if (f->budget_applied)
+                text += "Reasoning is limited to " + std::to_string(f->budget_tokens) + " tokens.";
+            else
+                text += "The reasoning budget could not be applied because the template lacks usable reasoning tags.";
+            if (!f->effort.empty()) text += " Reasoning effort: " + f->effort + ".";
+            notice(conv_id, f->budget_applied ? "info" : "warn", text);
+        }
         if (r.cancelled || run.stop.load()) {
             drop_cards(conv_id, round, 0, "denied", "Not done: the run was stopped.");
             notice(conv_id, "info", "Stopped.");

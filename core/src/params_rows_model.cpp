@@ -123,7 +123,7 @@ void generation_rows(std::vector<ParamDesc> & t) {
     {
         ParamDesc d =
             row("reasoning-budget", "Reasoning budget", G::Generation, L::Advanced,
-                "Most tokens a model may spend reasoning before it must answer. -1 is no limit, 0 no reasoning.");
+                "Most reasoning tokens before the answer. -1 is unlimited unless Off needs a zero-token budget.");
         d.value_hint = "N";
         d.scope = ParamScope::Request;
         bounds(d, RunConfig::reasoning_budget_unlimited, RunConfig::tokens_max, "tokens");

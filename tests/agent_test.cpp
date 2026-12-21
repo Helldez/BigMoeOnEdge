@@ -106,6 +106,7 @@ struct Turn {
     // The calls also travel with the tokens, half written on the first: what a model writing a
     // long call looks like to the agent (TokenMetrics::tool_calls).
     bool stream_calls = false;
+    std::optional<ThinkingFallback> fallback{};
 };
 
 struct Script {
@@ -185,6 +186,7 @@ public:
         r.generated_text = t.text;
         r.tool_calls = t.calls;
         r.summary.n_generated = 2;
+        r.summary.thinking_fallback = t.fallback;
         return r;
     }
     DecideResult decide(const DecideRequest &) override { return {}; }
@@ -636,6 +638,30 @@ static void loop_tests() {
         const GenerateRequest r2 = rig->last_request();
         check(r2.tools.empty() && r2.messages[0].role == "system" && r2.messages[0].content == "Be brief.",
               "chat only: the person's own system prompt is sent, and nothing else");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("full");
+        spit(rig->ws.path / "note.txt", "hello");
+        json item;
+        Turn first{"", {call("read_file", {{"path", "note.txt"}})}};
+        Turn last{"Done.", {}};
+        last.fallback = first.fallback = ThinkingFallback{0, "low", true};
+        rig->say({first, last});
+        check(rig->agent->send(c, "read", json::array(), false, false, item).ok() && rig->wait_done(c),
+              "thinking fallback: two rounds finish");
+        const auto notes = rig->items_of(c, "notice");
+        check(rig->requests() == 2 && notes.size() == 1 &&
+                  notes.front().value("text", "").find("0 tokens") != std::string::npos &&
+                  notes.front().value("text", "").find("low") != std::string::npos,
+              "thinking fallback: just one notice per message");
+        last.fallback = ThinkingFallback{0, "", false};
+        rig->say({last});
+        check(rig->agent->send(c, "hi", json::array(), false, false, item).ok() && rig->wait_done(c),
+              "thinking fallback: the next message finishes");
+        const auto next = rig->items_of(c, "notice");
+        check(next.size() == 2 && next.back().value("level", "") == "warn",
+              "thinking fallback: an unavailable budget warns on the next message");
     }
     {
         // #721: a message that does not say whether to think follows the Thinking setting, which the

@@ -161,40 +161,54 @@ std::string effort_message(const std::string & effort, const EffortLevels & caps
 
 } // namespace
 
-std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps) {
+std::string effort_refusal(const std::string & effort, const EffortLevels & caps) {
     // Only a level that would be passed can be refused: an off value is dropped where it is not listed.
-    if (effort.empty() || !think || reasoning_effort_off(effort) || !listed(caps.rejected, effort)) return {};
+    // dt:req.render.effort-refusal
+    if (effort.empty() || reasoning_effort_off(effort) || !listed(caps.rejected, effort)) return {};
     return effort_message(effort, caps);
 }
 
-std::string effort_raised(const std::string & effort, bool think, const EffortLevels & caps) {
+std::string effort_raised(const std::string & effort, const EffortLevels & caps) {
     // The analyzer tries a fixed set of levels, so a name outside it is passed untried; when the
     // template then raises and the level is not one it renders, the level is what it refused.
-    if (effort.empty() || !think || reasoning_effort_off(effort) || caps.levels.empty() || listed(caps.levels, effort))
-        return {};
+    // dt:req.render.effort-raised
+    if (effort.empty() || reasoning_effort_off(effort) || caps.levels.empty() || listed(caps.levels, effort)) return {};
     return effort_message(effort, caps);
+}
+
+TurnThinking resolve_thinking(const GenerateRequest & req, ThinkControl ctl, const EffortLevels & caps) {
+    const auto & effort = req.reasoning_effort;
+    const bool off = reasoning_effort_off(effort);
+    TurnThinking out{req.think && req.grammar.empty(), {}, req.reasoning_budget, false};
+    // dt:req.render.fallback
+    if (!req.think && ctl == ThinkControl::None) {
+        out.fallback = true;
+        if (out.budget == RunConfig::reasoning_budget_unlimited) out.budget = 0;
+        // A caller can ask for a particular level even when the switch is off. An unsupported
+        // off word, though, is intent, not a value to send to a template that may reject it.
+        if (!effort.empty() && (!off || listed(caps.levels, effort))) {
+            out.effort = effort;
+        } else if (!caps.levels.empty()) {
+            const auto it = std::find_if(caps.levels.begin(), caps.levels.end(), reasoning_effort_off);
+            out.effort = it == caps.levels.end() ? caps.levels.front() : *it;
+        }
+    } else if (off ? (!out.think && listed(caps.levels, effort)) : out.think) {
+        out.effort = effort;
+    }
+    return out;
 }
 
 bool build_turn_inputs(common_chat_templates_inputs & inputs,
                        std::vector<common_chat_msg> messages,
                        bool think,
                        ThinkControl ctl,
-                       const std::string & effort,
-                       const EffortLevels & caps) {
+                       const std::string & effort) {
     inputs.messages = std::move(messages);
     inputs.add_generation_prompt = true;
     inputs.use_jinja = true;
     inputs.enable_thinking = think;
-    // The level is the template's word and is passed as given; the switch above stays `think`, so a
-    // level never turns on reasoning the request turned off, nor an off value silence one that thinks.
-    // An off value is passed only where the template renders it as a level of its own (llama-server's
-    // rule: some templates take "none", others raise on it).
     // dt:req.render.effort
-    if (!effort.empty()) {
-        const bool off = reasoning_effort_off(effort);
-        if (off ? (!think && listed(caps.levels, effort)) : think)
-            inputs.chat_template_kwargs["reasoning_effort"] = nlohmann::ordered_json(effort).dump();
-    }
+    if (!effort.empty()) inputs.chat_template_kwargs["reasoning_effort"] = nlohmann::ordered_json(effort).dump();
     // AUTO is what bakes reasoning-stripping into the generated parser grammar. It is set here,
     // before apply — the field defaults to NONE, which produces a content-only grammar that leaves
     // <think> markers in the answer no matter how the parse is wired.

@@ -547,6 +547,9 @@ text), without the machine's devices.
 }
 ```
 
+`agent_think` is the default Thinking switch for the built-in agent after applying the configured
+effort. Its presence tells the web composer that the server supports the thinking-off budget fallback.
+
 `values` holds every parameter. `user_keys` are the operator's keys (the launch flags and the
 values a client set); `launch_keys` are the ones of them the server was launched with, which a
 client's "reset all my values" leaves alone. A launch flag outranks the value an earlier run saved
@@ -592,7 +595,7 @@ Request fields that are read:
 | `return_progress` | llama-server's field: while the prompt is prefilled, streamed chunks with an empty assistant delta and `prompt_progress: {total, cache, processed, time_ms}`, one before the first piece and one after each. `cache` is the part the context already held; `processed` reaches `total - cache`. |
 | `max_tokens` / `max_completion_tokens` | default: the `n-predict` parameter (also for `null` and `0`), whose server default `0` means no ceiling but the context. Clamped to that parameter's upper bound; a negative or non-integer value is refused with `400`. It is a ceiling, not a reservation: the answer gets at most what the context has left after the prompt and then stops with `finish_reason: "length"`. Only a conversation that leaves no room at all is refused, with `400`. |
 | `think`, `chat_template_kwargs.enable_thinking`, `reasoning_effort` | thinking on or off, most specific first: this server's own `think` (bool), the template argument llama.cpp clients send, then `reasoning_effort` (or `chat_template_kwargs.reasoning_effort`), where `"none"` or `"off"` turns it off and any other level turns it on. Default: on, unless the person set the `think` parameter (a launch flag or a saved setting), which then holds; a `reasoning-effort` parameter the person set decides it the same way. A client that never asks gets the model's own reasoning, as from a llama.cpp server. |
-| `reasoning_effort` (the level) | passed to the chat template as `reasoning_effort`, as typed: templates that read it use it, others ignore it. Absent, the `reasoning-effort` parameter; empty passes nothing and the template's default holds. A level goes only to a turn that thinks; `"none"` and `"off"` go only to one that does not, and only where the template lists them among its own levels, as llama-server does. A level the template is known to raise on is a `400` naming the levels it takes, and so is a level the template's analyzer never tried that the template then raises on (in a stream, the same words as its `error` event). |
+| `reasoning_effort` (the level) | passed to the chat template as `reasoning_effort`, as typed: templates that read it use it, others ignore it. Absent, the `reasoning-effort` parameter; outside the fallback below, empty leaves the template default. Normally a level goes only to a turn that thinks; `"none"` and `"off"` go only to one that does not, and only where the template lists them among its own levels, as llama-server does. A level the template is known to raise on is a `400` naming the levels it takes, and so is a level the template's analyzer never tried that the template then raises on (in a stream, the same words as its `error` event). |
 | `reasoning_budget_tokens` (or `thinking_budget_tokens`) | llama-server's field: the most tokens the reasoning span may take before the server closes it with the template's own close and the model answers. `0`: no reasoning tokens; `-1` or absent: the `reasoning-budget` parameter (no limit by default). Below `-1` or not an integer is a `400`. A model whose template declares no reasoning span is unaffected. |
 | `response_format` | `{"type":"json_object"}` requests JSON object output; `{"type":"json_schema","json_schema":{"schema":{...}}}` supplies a schema. Omitted, `null` or `{"type":"text"}` leaves the top-level `json_schema` unchanged; without one, output is ordinary text. See the support boundary below. |
 | `json_schema` | llama.cpp-compatible top-level schema for this request. A JSON object supplies schema keywords; `null` or omission adds no constraint. An empty object defaults to `{"type":"object"}`. |
@@ -608,6 +611,15 @@ Request fields that are read:
 a request's sampling applies as without it: a draft is checked against a draw from the request's
 chain, one draw per emitted token ([mtp.md](mtp.md#under-a-sampling-chain)). An audio or file content
 part is refused with `400` rather than dropped.
+
+**Thinking off with `think_ctl: "none"`.** If the template cannot disable reasoning, the engine
+defaults to a zero-token reasoning budget. It keeps an explicit budget and effort level. Otherwise
+it passes a supported off value or the lowest listed effort, omitting the keyword if there are no levels.
+Chat Completions, Responses and Messages report this in the regular response or final stream summary,
+for example `bmoe.summary.thinking_fallback` is
+`{"budget_tokens":0,"effort":"low","budget_applied":true}`. An empty effort means no keyword was
+sent. A false `budget_applied` means the sampler could not enforce the limit because the turn lacked
+usable reasoning tags. Other turns omit this field.
 
 **Images.** A model loaded with its projector reads them (`GET /api/info` says so: `model.vision`,
 and `model.projector` names the file). The projector is the `mmproj` GGUF the model's own conversion

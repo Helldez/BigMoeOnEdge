@@ -193,7 +193,7 @@ const PARAMS = [
   { key: 'cache-mib', label: 'Expert cache', type: 'int', group: 'memory', group_label: 'Memory', group_help: 'What stays in memory.', group_order: 2, level: 'advanced', scope: 'session', help: 'Memory kept for experts.', flag: '--cache-mib', default: 0, accepts_auto: true, unit: 'MiB', special: [{ value: 0, label: 'off' }] },
 ];
 
-const CONFIG = { values: { 'ctx-size': 16384, 'n-predict': 2048, think: true, 'cache-mib': 'auto' }, user_keys: ['ctx-size'], launch_keys: [], args: ['--ctx-size', '16384'], valid: true, error: '', reload_required: false, reload_keys: [], plan: null, auto_plan: true };
+const CONFIG = { agent_think: true, values: { 'ctx-size': 16384, 'n-predict': 2048, think: true, 'cache-mib': 'auto' }, user_keys: ['ctx-size'], launch_keys: [], args: ['--ctx-size', '16384'], valid: true, error: '', reload_required: false, reload_keys: [], plan: null, auto_plan: true };
 
 const MODELS = {
   models_dir: '/home/me/models',
