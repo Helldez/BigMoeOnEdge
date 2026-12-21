@@ -194,12 +194,17 @@ std::string iso_time(long long t) {
     return buf;
 }
 
-// `f` with the date this agent was first connected: the record's, or now for a first Connect.
-ConnectFacts dated(const ConnectFacts & f, const json & rec) {
+// `f` with the date this agent was first connected.
+ConnectFacts dated_at(const ConnectFacts & f, long long at) {
     ConnectFacts out = f;
-    out.connected_at = iso_time(rec.is_object() ? rec.value("connected", (long long) std::time(nullptr))
-                                                : (long long) std::time(nullptr));
+    out.connected_at = iso_time(at);
     return out;
+}
+
+// The date this agent was first connected: the record's, or now for a first Connect.
+ConnectFacts dated(const ConnectFacts & f, const json & rec) {
+    return dated_at(f, rec.is_object() ? rec.value("connected", (long long) std::time(nullptr))
+                                       : (long long) std::time(nullptr));
 }
 
 // A catalog file's path on this computer, unexpanded: its `path_windows` where one is given and the
@@ -637,8 +642,12 @@ bool connect_locked(const json & catalog,
         return false;
     }
     const json prev = record["clients"].value(id, json());
+    // One timestamp for both the {{connected_at}} written and what the record keeps: two calls could
+    // straddle a second and leave a fresh Connect looking out of date to refresh().
+    const long long connected =
+        prev.is_object() ? prev.value("connected", (long long) std::time(nullptr)) : (long long) std::time(nullptr);
     std::vector<WantedFile> plan;
-    if (!plan_client(*c, dated(facts, prev), plan, err)) {
+    if (!plan_client(*c, dated_at(facts, connected), plan, err)) {
         status = 400;
         return false;
     }
@@ -708,9 +717,7 @@ bool connect_locked(const json & catalog,
         status = 500;
         return false;
     }
-    record["clients"][id] = {{"connected", prev.is_object() ? prev.value("connected", (long long) std::time(nullptr))
-                                                            : (long long) std::time(nullptr)},
-                             {"files", rec_files}};
+    record["clients"][id] = {{"connected", connected}, {"files", rec_files}};
     result = {{"state", k_state_connected}, {"files", written}, {"skipped", skipped}};
     return true;
 }
