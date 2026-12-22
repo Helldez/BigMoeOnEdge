@@ -317,6 +317,8 @@ flowchart TD
     srv_chat_error["<b>srv.chat.error</b><br/>A failed turn: keep the session or drop it"]
     srv_request_budget["<b>srv.request.budget</b><br/>A request's answer budget"]
     srv_request_think["<b>srv.request.think</b><br/>A chat request's thinking switch"]
+    srv_request_thinking_summary["<b>srv.request.thinking-summary</b><br/>Report the reasoning budget fallback"]
+    srv_request_thinking_notice["<b>srv.request.thinking-notice</b><br/>Explain the fallback once per message"]
     srv_request_sampling["<b>srv.request.sampling</b><br/>A request's own sampling, when it sends any"]
     srv_stream_closed["<b>srv.stream.closed</b><br/>A streamed turn's connection reads closed: a keep-alive at once"]
     srv_watch_closed["<b>srv.watch.closed</b><br/>A turn without a stream: its connection reads closed, its stop goes up"]
@@ -362,6 +364,8 @@ flowchart TD
     srv_load_other_side -->|"names a side"| srv_plan_other_same
     srv_load_with_other -->|"other side"| srv_loader_fallback
     srv_loader_fallback -->|"other side opened"| srv_loader_taken
+    srv_request_think -->|"response"| srv_request_thinking_summary
+    srv_request_think -->|"built-in agent"| srv_request_thinking_notice
     srv_plan_admit --> srv_plan_end_current
     srv_plan_admit --> srv_plan_accept
     srv_plan_admit --> srv_plan_scope
@@ -715,6 +719,21 @@ flowchart TD
 - Otherwise → `api_config().think` with the `reasoning-effort` parameter over it (`srv.api-think`).
   The effort sent, or else the parameter, goes to the template (`req.render.effort`). The Anthropic
   dialect reads `thinking.type`; the Responses dialect reads `reasoning.effort`.
+
+#### `srv.request.thinking-summary` — Report the reasoning budget fallback
+- parent: `srv.request.think`
+- when: response
+- code: `server/json_util.cpp` · `summary_json`
+- condition: `if (const auto & f = s.thinking_fallback) {`
+- Only a fallback turn adds its budget, level and whether the sampler was armed to the summary.
+
+#### `srv.request.thinking-notice` — Explain the fallback once per message
+- parent: `srv.request.think`
+- when: built-in agent
+- code: `server/agent.cpp` · `Agent::run_rounds`
+- condition: `if (const auto & f = r.summary.thinking_fallback; f && !told_thinking && !r.cancelled) {`
+- condition: `if (f->budget_applied)`
+- The first completed fallback round reports the limit and any level. Warn if no limit could be applied.
 
 #### `srv.request.sampling` — A request's own sampling, when it sends any
 - parent: —
@@ -2881,7 +2900,11 @@ flowchart TD
     req_new_chat["<b>req.new-chat</b><br/>A new chat forgets the conversation"]
     req_render["<b>req.render</b><br/>Messages or a raw prompt"]
     req_render_no_think["<b>req.render.no-think</b><br/>Thinking off on a template that cannot switch it: prefill an empty reasoning"]
+    req_render_fallback["<b>req.render.fallback</b><br/>Thinking off when neither the flag nor a prefill works"]
+    req_render_thinking_summary["<b>req.render.thinking-summary</b><br/>Record how the fallback was applied"]
     req_render_effort["<b>req.render.effort</b><br/>The reasoning effort passed to the template, or not"]
+    req_render_effort_refusal["<b>req.render.effort-refusal</b><br/>Reject an unsupported level before rendering"]
+    req_render_effort_raised["<b>req.render.effort-raised</b><br/>Identify a level the analyzer did not try"]
     req_render_grammar["<b>req.render.grammar</b><br/>The request's grammar, or the template's tool grammar"]
     req_render_parallel["<b>req.render.parallel</b><br/>Several tool calls in one turn: the request's, or the template's"]
     req_tokenize["<b>req.tokenize</b><br/>Text or images"]
@@ -2920,7 +2943,11 @@ flowchart TD
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
     req_decide_prefix_cache["<b>req.decide.prefix-cache</b><br/>decide(): keep the shared prefix's state"]
     req_render -->|"chat"| req_render_no_think
+    req_render -->|"chat"| req_render_fallback
+    req_render_fallback -->|"rendered"| req_render_thinking_summary
     req_render -->|"chat"| req_render_effort
+    req_render_effort -->|"before render"| req_render_effort_refusal
+    req_render_effort -->|"render failed"| req_render_effort_raised
     req_render -->|"chat"| req_render_grammar
     req_render -->|"tools"| req_render_parallel
     req_tokenize -->|"tokenized"| req_budget
@@ -2990,15 +3017,45 @@ flowchart TD
 - condition: `if (!think && ctl == ThinkControl::Prefill) {`
 - The answer then starts after an empty reasoning block.
 
+#### `req.render.fallback` — Thinking off when neither the flag nor a prefill works
+- parent: `req.render`
+- when: chat
+- code: `core/src/engine/thinking_control.cpp` · `resolve_thinking`
+- condition: `if (!req.think && ctl == ThinkControl::None) {`
+- condition: `if (out.budget == RunConfig::reasoning_budget_unlimited) out.budget = 0;`
+- condition: `if (!effort.empty() && (!off || listed(caps.levels, effort))) {`
+- Keep an explicit budget and level. Otherwise close the span immediately and pass a supported
+  off level or the lowest listed effort. A grammar alone does not request this fallback.
+
+#### `req.render.thinking-summary` — Record how the fallback was applied
+- parent: `req.render.fallback`
+- when: rendered
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::render_prompt`
+- condition: `if (thinking.fallback)`
+- Record the resolved budget and level and whether the turn's reasoning sampler is active.
+
 #### `req.render.effort` — The reasoning effort passed to the template, or not
 - parent: `req.render`
 - when: chat
 - code: `core/src/engine/thinking_control.cpp` · `build_turn_inputs`
-- condition: `if (off ? (!think && listed(caps.levels, effort)) : think)`
-- A level (`reasoning_effort`, any value but `none`/`off`) → passed as given, to a turn that thinks.
-- `none` or `off` → passed only to a turn that does not think, and only when the template lists it
-  among its own levels (read at open from llama.cpp's template caps), as llama-server does.
+- condition: `if (!effort.empty())`
+- Pass the resolved level to the template. Outside `req.render.fallback`, only a thinking turn
+  gets a non-off level and only a non-thinking turn gets a supported off level.
 - A level the template is known to raise on → refused before rendering, with the levels it takes.
+
+#### `req.render.effort-refusal` — Reject an unsupported level before rendering
+- parent: `req.render.effort`
+- when: before render
+- code: `core/src/engine/thinking_control.cpp` · `effort_refusal`
+- condition: `if (effort.empty() || reasoning_effort_off(effort) || !listed(caps.rejected, effort)) return {};`
+- Validate only the resolved effort. A rejected level is an invalid request even during fallback.
+
+#### `req.render.effort-raised` — Identify a level the analyzer did not try
+- parent: `req.render.effort`
+- when: render failed
+- code: `core/src/engine/thinking_control.cpp` · `effort_raised`
+- condition: `if (effort.empty() || reasoning_effort_off(effort) || caps.levels.empty() || listed(caps.levels, effort)) return {};`
+- Attribute a render error to the resolved non-off effort only when the template lists other levels.
 
 #### `req.render.grammar` — The request's grammar, or the template's tool grammar
 - parent: `req.render`

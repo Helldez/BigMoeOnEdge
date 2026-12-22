@@ -363,6 +363,11 @@ suggestion it can decline (LFM2.5 does), while a model that declares none separa
 structurally and cannot. Both facts come from the loaded model, never from its name.
 `tests/think_control_test.cpp` pins all of it against the vendored templates, again with no model.
 
+When neither the flag nor the continuation works, Thinking off uses the existing reasoning-budget
+sampler with the first close the handler declares. It keeps an explicit budget or defaults to zero.
+The template caps give levels in ascending order, so the engine can prefer a supported off value
+or the lowest level without keeping a table. `tests/chat_messages_test.cpp` checks the forced close.
+
 How *hard* a model reasons crosses the same two places. A reasoning effort (`--reasoning-effort`, a
 request's `reasoning_effort`) is handed to the template as its `reasoning_effort` variable through
 `common_chat_templates_inputs::chat_template_kwargs`, as llama-server hands it; what the engine knows of

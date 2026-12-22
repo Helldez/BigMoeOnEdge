@@ -71,18 +71,19 @@ bool Session::render_chat(const GenerateRequest & req, std::string & prompt, std
         error = "this session was opened without chat turns: there is no template to render";
         return false;
     }
+    const auto thinking = detail::resolve_thinking(req, im.think_ctl, im.effort_levels);
     try {
         // The same inputs a turn builds (Turn::render_prompt), from the request's messages alone.
-        error = detail::effort_refusal(req.reasoning_effort, req.think, im.effort_levels);
+        error = detail::effort_refusal(thinking.effort, im.effort_levels);
         if (!error.empty()) return false;
         common_chat_templates_inputs inputs;
-        detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), req.think, im.think_ctl,
-                                  req.reasoning_effort, im.effort_levels);
+        detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), thinking.think, im.think_ctl,
+                                  thinking.effort);
         detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
         inputs.json_schema = req.json_schema;
         prompt = common_chat_templates_apply(im.chat_tmpls.get(), inputs).prompt.str();
     } catch (const std::exception & e) {
-        error = detail::effort_raised(req.reasoning_effort, req.think, im.effort_levels);
+        error = detail::effort_raised(thinking.effort, im.effort_levels);
         if (error.empty()) error = std::string("the chat template rejected the conversation: ") + e.what();
         return false;
     }

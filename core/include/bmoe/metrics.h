@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -130,6 +131,14 @@ struct TokenMetrics {
     bool has_logprobs = false;
     float logprob = 0.0f;
     std::vector<TokenLogprob> top_logprobs;
+};
+
+// A template that cannot turn reasoning off. The budget is applied only when the
+// rendered turn supplies usable delimiters for the sampler.
+struct ThinkingFallback {
+    int budget_tokens;
+    std::string effort;
+    bool budget_applied;
 };
 
 struct RunSummary {
@@ -346,6 +355,8 @@ struct RunSummary {
     long long route_ahead_gemv_jobs = 0;
     long long route_ahead_issue_ns = 0; // eval-thread cost of issuing the early reads
     long long route_ahead_wd_ns = 0;    // eval-thread cost of the sampled fresh-gate watchdog
+
+    std::optional<ThinkingFallback> thinking_fallback;
 };
 
 // What this run IS: the model and the configuration every row below it was produced under.

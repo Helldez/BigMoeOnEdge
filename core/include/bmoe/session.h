@@ -102,13 +102,13 @@ SessionConfig session_config_from(const RunConfig & cfg);
 // Turning thinking off is a request to the template, and a template is free to ignore it: the
 // flag reaches the jinja context either way, so a model whose template never reads it reasons on
 // regardless and nothing reports that the setting was dropped. Probing says which case a model is
-// in, so a caller can stop offering a control that does nothing.
+// in, so a caller can explain when a reasoning budget is needed instead.
 enum class ThinkControl {
     // Passing the flag is all there is to do — either the template reads it, or the model does not
     // reason at all and there is nothing to suppress. Both leave the engine with nothing to add.
     Template,
     Prefill, // the template ignores it; the turn starts past the reasoning section instead
-    None,    // the model reasons on every turn and cannot be asked not to
+    None,    // the template cannot switch reasoning off; use the span budget
 };
 
 // Stable lowercase name ("template", "prefill", "none") for logs and the telemetry protocol.
@@ -207,15 +207,12 @@ struct GenerateRequest {
     // Unset: what the chat template supports, as llama-server decides it. It shapes the tool grammar
     // and the parser, not the rendered prompt.
     std::optional<bool> parallel_tool_calls{};
-    // Passed to the chat template as `reasoning_effort` (RunConfig::reasoning_effort); empty passes
-    // nothing. `think` stays the switch: a level is passed only to a turn that thinks, and a value
-    // that means off (reasoning_effort_off) only to one that does not, and then only when the
-    // template lists it among its own levels, as llama-server does. A value the template is known
-    // to raise on is refused with the levels it takes. A front-end resolves `think` from the value
-    // with think_with_effort.
+    // Front-ends resolve think with think_with_effort. If the template cannot switch reasoning
+    // off, keep an explicit level or prefer a supported off value, then the lowest listed level.
+    // Otherwise pass levels only when thinking, and supported off values only when not thinking.
     std::string reasoning_effort{};
     // Most tokens the reasoning span may take before the engine closes it with the template's own
-    // close (RunConfig::reasoning_budget). -1: no limit; 0: closed as soon as it opens.
+    // close (RunConfig::reasoning_budget). -1: unlimited except for the thinking-off fallback (0).
     int reasoning_budget = RunConfig::reasoning_budget_unlimited;
 };
 

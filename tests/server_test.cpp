@@ -4564,7 +4564,15 @@ static void chat_stream_tests() {
     RunResult r;
     r.generated_text = "Hi";
     r.reasoning_text = "Hello";
+    r.summary.thinking_fallback = ThinkingFallback{0, "low", true};
     c = chunks(s.finish(r, "stop"));
+    check(c.size() >= 2 && c[1]["bmoe"]["summary"]["thinking_fallback"] ==
+                               json{{"budget_tokens", 0}, {"effort", "low"}, {"budget_applied", true}},
+          "chat stream: the final summary reports how thinking was limited");
+    check(completion_json(meta, r, "stop")["bmoe"]["summary"] == c.at(1)["bmoe"]["summary"],
+          "chat: regular and streaming responses report the same fallback");
+    r.summary.thinking_fallback.reset();
+    check(!summary_json(r.summary, false).contains("thinking_fallback"), "no fallback leaves the summary unchanged");
     check(c.size() == 3 && c[0]["choices"][0]["delta"].value("content", "") == "Hi" && !c[0].contains("bmoe") &&
               c[1]["choices"][0].value("finish_reason", "") == "stop" && c[1]["bmoe"].contains("summary") &&
               c[2] == json("[DONE]"),

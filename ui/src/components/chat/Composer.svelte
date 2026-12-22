@@ -39,11 +39,12 @@
 
   let local = $derived(agent.route === 'local');
   let model = $derived(server.info?.model ?? null);
-  let canThink = $derived(local && !!model && model.think_ctl !== 'none');
+  let budgetFallback = $derived(model?.think_ctl === 'none');
+  let canThink = $derived(local && !!model && (!budgetFallback || (!external && server.config?.agent_think !== undefined)));
   // The model reads images: a projector is loaded beside it (GET /api/info, model.vision). A saved
   // provider is asked as text only here.
   let canImage = $derived(local && !!model && !!model.vision && !choose);
-  let thinkDefault = $derived(server.config?.values?.think === false ? false : true);
+  let thinkDefault = $derived(budgetFallback ? server.config?.agent_think !== false : server.config?.values?.think !== false);
   let thinking = $derived(think ?? thinkDefault);
   let localReady = $derived(server.ready);
   // Why not, in one line under the button's title: the same three reasons the phone apps give.
@@ -53,7 +54,14 @@
   let blocked = $derived(!external && local && !localReady);
   // The extras of one message, as switches and an action in the "+" menu.
   let extras = $derived<MenuItem[]>([
-    ...(canThink ? [{ value: 'think', label: t('composer.think'), description: t('composer.think.hint'), on: thinking }] : []),
+    ...(canThink
+      ? [{
+          value: 'think',
+          label: t('composer.think'),
+          description: budgetFallback ? t('composer.think.budget') : t('composer.think.hint'),
+          on: thinking,
+        }]
+      : []),
     ...(local
       ? [{ value: 'image', label: t('composer.image.add'), description: canImage ? t('composer.image.hint') : imageWhyNot, disabled: !canImage }]
       : []),

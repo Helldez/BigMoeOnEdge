@@ -808,7 +808,7 @@ model's own chat template, not from a list of model names:
 |---|---|---|
 | `template` | passing the flag is all there is to do: either the template reads it (Qwen3, Gemma 4), or the model does not reason and there is nothing to suppress | offer the toggle |
 | `prefill` | the template ignores it, but reasoning is a structural section the turn can start past (harmony/gpt-oss) | offer the toggle |
-| `none` | the model reasons on every turn and cannot be asked not to (LFM2.5) | show the control disabled, and say why |
+| `none` | neither the flag nor a prefill can switch reasoning off | explain that Off uses the span budget (default 0) and requires usable reasoning tags |
 
 Which one a model gets is decided from data the model supplies, never from its name.
 
