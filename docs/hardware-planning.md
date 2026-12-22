@@ -693,7 +693,8 @@ The order is the order of what a byte is worth. The fixed rows come off the top 
 chooses them. The dense set is next because it is read whole on every token, and it is pinned
 **whole or not at all**: a set pinned part way is reclaimed from the part that was refused, on
 every token. Where it does not fit the lockable total it is held as ordinary memory and the plan
-says how far short it fell. The cache takes the rest, and where it can be locked in place it is
+says how far short it fell. A platform that publishes no total can still refuse during the load; the
+engine then gives back what it had pinned and copies the set whole. The cache takes the rest, and where it can be locked in place it is
 sized to what can be locked rather than to what can be held — a byte past that is one the machine
 is free to take back.
 

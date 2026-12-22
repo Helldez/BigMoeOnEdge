@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **A refused pin copies the whole dense set** (#949). When the system would not pin one of the dense
+  weights, those already pinned stayed so and the rest became ordinary memory; a 12 GB phone stopped
+  loading there. Now every pinned buffer is given back and the whole set is read again as ordinary memory,
+  the "copied into memory" setting that loads on that phone. The run's metadata reports
+  `dense_weights=anon` for such a load, where it used to say `pinned`. The load takes longer by one more
+  read of the dense set.
+
 ### Changed
 - **The engine log says why pinned memory was refused, and how the engine ended** (#949). A dense weight
   the system will not pin is named with its size, the call that refused it, its error and the memory

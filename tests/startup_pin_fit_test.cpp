@@ -5,6 +5,7 @@
 #include "bmoe/probe.h"
 #include "bmoe/session.h"
 #include "ggml-backend.h"
+#include "../core/src/io/platform_io.h"
 #include "../core/src/util/backend_procs.h"
 
 #include <arpa/inet.h>
@@ -173,10 +174,69 @@ int startup_test_munmap(void * p, size_t size) {
     return rc;
 }
 
+// A dense set whose last weight the system will not pin (#949). It is pinned whole or not at all: what
+// had been pinned is given back, the set is copied, the run says so, and the answer does not change.
+int refused_dense_pin(const std::string & model) {
+    if (!bmoe::pio::pinned_max_bytes()) {
+        std::printf("[SKIP] dense pin refusal: no pinned memory on this platform\n");
+        return 0;
+    }
+    struct Run {
+        bool ok = false;
+        size_t held = 0, refusals = 0;
+        std::string dense, text;
+    };
+    const auto run = [&](bmoe::DenseWeightsMode mode, size_t limit) {
+        reset_lock_limit(limit);
+        bmoe::SessionConfig cfg;
+        cfg.model_path = model;
+        cfg.n_threads = 2;
+        cfg.n_ctx = 256;
+        cfg.device_use = bmoe::DeviceUse::CpuOnly;
+        cfg.moe.enabled = true;
+        cfg.moe.cache_pin = false; // the dense set is the only thing this run locks
+        cfg.moe.dense_weights = mode;
+        Run r;
+        std::string error;
+        auto session = bmoe::Session::open(cfg, error);
+        if (!session) {
+            std::fprintf(stderr, "open failed: %s\n", error.c_str());
+            return r;
+        }
+        r.held = locked().pages.size() * page_size();
+        r.refusals = locked().refusals;
+        bmoe::GenerateRequest request;
+        request.prompt = "Hello";
+        request.n_predict = 16;
+        Metrics metrics;
+        const auto result = session->generate(request, {}, &metrics);
+        r.ok = result.ok;
+        r.text = result.generated_text;
+        r.dense = metrics.info.dense_weights;
+        return r;
+    };
+    const Run whole = run(bmoe::DenseWeightsMode::Pinned, std::numeric_limits<size_t>::max());
+    const Run copied = run(bmoe::DenseWeightsMode::Anonymous, std::numeric_limits<size_t>::max());
+    const Run refused = run(bmoe::DenseWeightsMode::Pinned, whole.held - page_size());
+    int failures = 0;
+    failures += check(whole.ok && whole.held > 0 && !whole.refusals && whole.dense == "pinned",
+                      "a dense set the system grants is pinned whole");
+    failures += check(copied.ok && !copied.held && copied.dense == "anon", "a copied dense set pins nothing");
+    failures += check(refused.ok && refused.refusals == 1, "one weight refused: the load finishes, and asks no more");
+    failures += check(refused.held == 0, "a refused dense set keeps none of it pinned");
+    failures += check(refused.dense == "anon", "the run's metadata says the dense set was copied");
+    failures +=
+        check(refused.text == whole.text && refused.text == copied.text, "the answer is the same all three ways");
+    return failures;
+}
+
 int main(int argc, char ** argv) {
     if (argc != 2) return 2;
     bmoe::register_backends();
     const std::string model = argv[1];
+    // Before the device is asked for: this part needs none, and a failure here is not to be skipped.
+    const int dense_failures = refused_dense_pin(model);
+    if (dense_failures) return 1;
     const bmoe::ModelProfile profile = bmoe::probe_model(model.c_str());
     if (!profile.ok || !profile.token_cycle_bytes || !profile.n_expert_used) return 2;
     const std::string device = rpc_device();
