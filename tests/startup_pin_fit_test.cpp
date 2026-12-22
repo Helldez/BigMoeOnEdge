@@ -213,6 +213,7 @@ int refused_dense_pin(const std::string & model) {
         r.ok = result.ok;
         r.text = result.generated_text;
         r.dense = metrics.info.dense_weights;
+        r.ok = r.ok && result.summary.dense_weights == r.dense; // what the command line's report prints
         return r;
     };
     const Run whole = run(bmoe::DenseWeightsMode::Pinned, std::numeric_limits<size_t>::max());

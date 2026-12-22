@@ -51,6 +51,7 @@ void Session::Impl::Turn::summarize(IMetricsSink * sink) {
             dec_lookups > 0 ? 100.0 * (double) (st.cache_hits - prev_cache_hits) / (double) dec_lookups : -1.0;
         s.cache_resident_mib = units::to_mib(st.cache_resident_bytes);
         s.cache_budget_mib = units::to_mib(st.cache_budget_bytes);
+        s.dense_weights = dense_weights_mode_name(im.source.dense_weights_mode());
         s.cache_resizes = st.cache_resizes;
         s.cache_evictions = st.evictions;
         s.cache_rereads = st.rereads;
