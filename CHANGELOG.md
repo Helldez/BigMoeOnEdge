@@ -6,6 +6,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+- **The engine log says why pinned memory was refused, and how the engine ended** (#949). A dense weight
+  the system will not pin is named with its size, the call that refused it, its error and the memory
+  available at that moment. The line used to print the engine's own per-buffer maximum, which was not
+  the limit that had been hit. On Android the log's last line is now the engine's exit code.
+
 ## [0.59.0] - 2026-12-20
 
 ### Added

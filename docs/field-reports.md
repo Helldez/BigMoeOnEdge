@@ -16,6 +16,23 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Android: a large model stops loading right after "pinned dense buffer ... refused" (#949)
+
+- **Seen on** 0.59.0, a 12 GB phone with a Snapdragon 8s Gen 4 on Android 17, a Qwen4-35B-A3B Q4_K_M in two
+  files whose output head is Q8_0 (515 MiB), every setting on automatic. Qwen3.6-35B-A3B Q4_K_M loads there.
+- **How to recognise it.** The engine log ends at `pinned dense buffer 515 MiB refused after 1922 MiB`, with
+  no `dense-weights=pinned — ... MiB in ... buffers` after it, and the next start says the last load did
+  not finish.
+- **Cause.** Not known. Read in the file's header: the refused weight is `output.weight`, the last one, after
+  every other dense weight was pinned. What limit it met is open: one on a single buffer (the others are
+  26 MiB at most), one on the total, or memory running out. The refusal alone does not end the engine: with
+  the same weight of a similar file refused on a Mac, the model loads and answers as it does fully pinned.
+  Android's allocator is another one, so that does not cover the phone.
+- **Changed in** the next release: the log names the call that refused and its error, the memory available
+  then, and the engine's exit code.
+- **To try.** Dense weights on "copied into memory" (`--dense-weights anon`) pins none of them. Not yet
+  confirmed by the reporter.
+
 ### Android: the phone restarts while a large model loads (#927, #830)
 
 - **Seen on** 0.52.0 to 0.57.1, 12 GB and 16 GB phones with Snapdragon 8 Elite and 8s Gen 4, models

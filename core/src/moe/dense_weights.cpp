@@ -279,10 +279,11 @@ bool DenseWeights::read_anonymous() {
         bool pin_this = pinned && !too_big;
         if (pin_this && !pio::pinned_alloc(held, &pa)) {
             log_printf(LogLevel::Warn,
-                       "pinned dense buffer %llu MiB refused after %llu MiB (per-buffer ceiling %llu MiB); "
-                       "the rest of the dense set is ordinary memory",
-                       (unsigned long long) (d.size >> 20), (unsigned long long) (total >> 20),
-                       (unsigned long long) (pio::pinned_max_bytes() >> 20));
+                       "pinned dense buffer of %llu MiB for %s refused after %llu MiB in %zu buffers (%s: error %d, "
+                       "%llu MiB available); the rest of the dense set is ordinary memory",
+                       (unsigned long long) (d.size >> 20), d.tensor->name, (unsigned long long) (total >> 20),
+                       pinned_.size(), pa.refused_by ? pa.refused_by : "no store", pa.error,
+                       (unsigned long long) (pio::mem_available_bytes() >> 20));
             pinned = false;
             pin_this = false;
         }
