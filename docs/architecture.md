@@ -63,7 +63,7 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 engine_host: the one Session, loads, the turn line, over the HostedSession seam
                 (hosted_session.h) its test drives with a scripted session; model_library: files, catalog,
                 downloads; planner_adapter: /api/plan, a change tried against it (/api/plan/try), a
-                model priced before download;
+                model priced before download; storage_memo: the storage measurements an auto load takes again;
                 hf_repo (a Hugging Face repository as a source of models, pure rules),
                 model_discover (models found at the publishers catalog/sources.json names, kept
                 and refreshed in the background: GET /api/discover),

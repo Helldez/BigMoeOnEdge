@@ -37,6 +37,10 @@ Semantic Versioning.
   machine without a GPU, with a long context, that can take hours. Now it pauses and asks, in every mode;
   Keep going goes on in the same run with nothing read again. The count is a setting, Agent rounds before
   asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
+- **Loading a model again no longer measures the storage again.** The server keeps what the storage probe
+  measured on a model file while it runs, and an auto load of the same file (same size and modification
+  time) plans from it. A plan asked for (`GET /api/plan`) still measures every time, and `bmoe-cli` is
+  unchanged.
 
 ### Fixed
 - **A GPU slow at reading prompts is no longer tried for a streamed model on its answer speed alone.** On a

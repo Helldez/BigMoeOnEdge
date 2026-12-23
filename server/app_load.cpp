@@ -28,7 +28,7 @@ App::Planning::~Planning() {
     if (job) host.end_planning(job);
 }
 
-PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
+PlanOutcome App::measure_plan(const EngineHost::LoadJob & job, bool measure_storage) {
     RunConfig cfg = store.planning_config();
     // The files the load pairs (settle, below) are priced by the plan, so they are paired here first: a
     // plan made without the projector would size the cache into its bytes.
@@ -53,7 +53,8 @@ PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
                 bus.publish("plan_progress",
                             json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
             },
-            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get(), opt.data_dir);
+            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get(), opt.data_dir,
+            &storage_memo, measure_storage);
     });
     bus.publish("plan_progress", json{{"step", "done"}});
     p.seq = ++plan_seq;
@@ -125,7 +126,7 @@ std::string App::load_current_locked(const PlanOutcome * given) {
         planning.job = host.begin_planning(store.config().model_path);
         // dt:srv.load.plan-admitted
         if (!planning.job) return "a model is already loading or being measured";
-        PlanOutcome p = measure_plan(planning.job);
+        PlanOutcome p = measure_plan(planning.job, /*measure_storage*/ false);
         // dt:srv.load.plan-stopped
         if (planning.job->load()) return k_load_stopped;
         // Rule evaluation can re-fit a placement: do it outside the acceptance lock, so a
