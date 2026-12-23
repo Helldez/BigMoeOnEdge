@@ -33,6 +33,8 @@ struct PlanBasis {
     PlanRequest req;
 };
 
+struct PlanApplyStamp;
+
 struct PlanOutcome {
     bool ok = false;
     std::string error;                         // why there is no plan (no planner, no model)
@@ -54,6 +56,8 @@ struct PlanOutcome {
     uint64_t seq = 0;
     // What it was made from; null without a planner.
     std::shared_ptr<const PlanBasis> basis;
+    // The live conditions under which a new measurement was made. Not persisted with runs.
+    std::shared_ptr<const PlanApplyStamp> apply_stamp;
 
     // Whether it names a side of a decision across loads (bmoe/measured_knobs.h, names_side): the side
     // its load serves and times, with the other to open if this one does not.

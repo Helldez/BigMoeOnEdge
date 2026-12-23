@@ -26,6 +26,9 @@ Semantic Versioning.
   list; `GET /api/plan`'s `model_facts` carries `arch`, `n_layer`, `n_moe_layer` and `resident_bytes`.
 
 ### Fixed
+- **Apply plan opens the measured plan in Auto mode** (#899; fix pending the next release). When its
+  model, operator settings and available memory still match, Apply skips the second measurement;
+  otherwise every UI is told why a fresh plan is needed.
 - **The NVIDIA and AMD GPU packs are on the release again.** v0.58.0 and the first v0.59.0 build went out
   without them: since the llama.cpp of 0.58.0 the AMD module's device code, for every GPU llama.cpp
   builds it for, is about 2 GB, too large to link, and a pack waited on both modules, so the NVIDIA

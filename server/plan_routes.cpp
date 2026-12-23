@@ -185,20 +185,25 @@ void register_plan_routes(httplib::Server & svr, App & app) {
             std::lock_guard<std::mutex> lk(app.plan_m);
             p = app.last_plan;
         }
-        if (!p.ok || p.body.value("model", "") != app.store.config().model_path)
+        const bool same_model = p.ok && p.body.value("model", "") == app.store.config().model_path;
+        // dt:srv.plan.apply-model
+        if (!p.ok || (!same_model && !(load && app.auto_plan())))
             return send_error(res, 409, "compute a plan for the current model first (GET /api/plan)");
-        {
+        if (same_model) {
             std::lock_guard<std::mutex> lk(app.plan_m);
             app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
             app.applied_plan = p;
         }
         json cfg = app.config_object();
         app.publish_config();
-        if (load && (app.host.model_path() != app.store.config().model_path || cfg.value("reload_required", false))) {
-            const std::string err = app.load_current();
+        if (load && (!same_model || app.host.model_path() != app.store.config().model_path ||
+                     cfg.value("reload_required", false))) {
+            std::string replan_reason;
+            const std::string err = app.load_applied_plan(p, replan_reason);
             if (err == k_load_stopped) return send_error(res, 400, err, error_code::stopped);
             if (!err.empty()) return send_error(res, 400, err);
             cfg = app.config_object();
+            if (!replan_reason.empty()) cfg["replan_reason"] = replan_reason;
         }
         send_json(res, cfg);
     });

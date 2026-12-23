@@ -256,6 +256,7 @@ App::App(Options o,
     static const ServerSeams none;
     const ServerSeams & seams = embedding.seams ? *embedding.seams : none;
     plan_fn = seams.plan;
+    plan_hardware_fn = seams.plan_hardware;
     // Every admitted load is told to the record of the last load (load_notice.h): kept while it runs, so a
     // load that ends the process is found by the next start, and dropped or turned into a notice at its end.
     host.set_load_watch(

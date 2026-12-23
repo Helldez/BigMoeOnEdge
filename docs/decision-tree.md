@@ -293,7 +293,11 @@ flowchart TD
     srv_forget_missing["<b>srv.forget-missing</b><br/>A saved model that is gone is forgotten"]
     srv_autoload["<b>srv.autoload</b><br/>Load at start"]
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
-    srv_load_given["<b>srv.load.given</b><br/>A run loaded again opens on its own plan"]
+    srv_load_apply["<b>srv.load.apply</b><br/>Apply verifies the measured plan before opening it"]
+    srv_load_apply_files["<b>srv.load.apply-files</b><br/>Record the actual weight files"]
+    srv_load_apply_budget["<b>srv.load.apply-budget</b><br/>Ignore ordinary bookkeeping noise, not an unknown budget"]
+    srv_load_apply_valid["<b>srv.load.apply-valid</b><br/>Compare a measurement to the current conditions"]
+    srv_load_given["<b>srv.load.given</b><br/>A given plan opens as measured"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
     srv_load_projector["<b>srv.load.projector</b><br/>A vision model plans with its projector"]
     srv_load_lora["<b>srv.load.lora</b><br/>A LoRA adapter is used with the model it was made for"]
@@ -327,6 +331,7 @@ flowchart TD
     srv_plan_stopped["<b>srv.plan.stopped</b><br/>Do not render a cancelled probe as an applicable plan"]
     srv_plan_measure_admitted["<b>srv.plan.measure-admitted</b><br/>A standalone measurement gets its own job"]
     srv_plan_cache["<b>srv.plan.cache</b><br/>Cache only a successful accepted measurement"]
+    srv_plan_apply_model["<b>srv.plan.apply-model</b><br/>Do not apply another model's settings"]
     srv_plan_measure_current["<b>srv.plan.measure-current</b><br/>A stopped standalone measurement is not cached"]
     srv_load_plan_admitted["<b>srv.load.plan-admitted</b><br/>An auto-load requires an admitted measurement"]
     srv_load_plan_stopped["<b>srv.load.plan-stopped</b><br/>A cancelled measurement does not continue the auto-load"]
@@ -350,6 +355,9 @@ flowchart TD
     srv_cancel_job["<b>srv.cancel.job</b><br/>Cancellation reaches work that has no session yet"]
     srv_layers -->|"API requests"| srv_api_think
     srv_config_unmet --> srv_config_unmet_file
+    srv_load_apply --> srv_load_apply_files
+    srv_load_apply --> srv_load_apply_budget
+    srv_load_apply --> srv_load_apply_valid
     srv_load_auto -->|"planning, and again as the load opens"| srv_load_projector
     srv_load_auto -->|"planning, and again as the load opens"| srv_load_lora
     srv_load_projector -->|"a file was named"| srv_load_companion_named
@@ -368,6 +376,7 @@ flowchart TD
     srv_plan_admit --> srv_plan_stopped
     srv_plan_admit --> srv_plan_measure_admitted
     srv_plan_accept --> srv_plan_cache
+    srv_load_apply --> srv_plan_apply_model
     srv_plan_accept --> srv_plan_measure_current
     srv_load_auto --> srv_load_plan_admitted
     srv_load_auto --> srv_load_plan_stopped
@@ -386,7 +395,8 @@ flowchart TD
     srv_config_unmet -.-> srv_forget_missing
     srv_forget_missing -.-> srv_autoload
     srv_autoload -.-> srv_config_paths
-    srv_config_paths -.-> srv_load_given
+    srv_config_paths -.-> srv_load_apply
+    srv_load_apply -.-> srv_load_given
     srv_load_given -.-> srv_load_auto
     srv_load_auto -.-> srv_load_streamable
     srv_load_streamable -.-> srv_load_warm_lists
@@ -487,12 +497,61 @@ flowchart TD
   model roots unless the request comes from loopback.
 - Accepted values go to the person's layer. They neither load nor re-plan.
 
-#### `srv.load.given` — A run loaded again opens on its own plan
+#### `srv.load.apply` — Apply verifies the measured plan before opening it
+- parent: —
+- code: `server/app_load.cpp` · `load_current_locked`
+- condition: `if (given && replan_reason) {`
+- condition: `if (!host.loaded_or_loading()) {`
+- condition: `if (planning.job && planning.job->load()) return k_load_stopped;`
+- condition: `if (!replan_reason->empty()) {`
+- An Auto Apply that needs a load uses the shown plan only when its measurement was unloaded and its
+  settings, pinned keys, file stamps and inexpensive memory facts still match. On an empty host
+  the check and either subsequent load or remeasurement share one admitted job, so Stop is honoured.
+- When stale or unverifiable, record why, drop the given plan and let the Auto load measure again.
+  The first progress label says why, as does the Apply response.
+- A run loaded again deliberately bypasses the live check; it opens on the run's own settings.
+
+#### `srv.load.apply-files` — Record the actual weight files
+- parent: `srv.load.apply`
+- code: `server/app_load.cpp` · `planning_files`
+- condition: `if (f->empty()) continue;`
+- The model and every paired file get a size and modification-time stamp; split sets get every shard.
+  A single file needs no directory scan.
+
+#### `srv.load.apply-budget` — Ignore ordinary bookkeeping noise, not an unknown budget
+- parent: `srv.load.apply`
+- code: `server/app_load.cpp` · `free_changed`
+- condition: `return before == 0 || now == 0 || total == 0 ||`
+- condition: `if (before == now) return false;`
+- A change in available memory greater than the smaller of 64 MiB or 0.5% invalidates the measurement.
+  Finite locked-memory grants use their own size, not the size of all RAM. Unknown free memory
+  invalidates; identical zero or unlimited locked-memory grants are unchanged, transitions are not.
+
+#### `srv.load.apply-valid` — Compare a measurement to the current conditions
+- parent: `srv.load.apply`
+- code: `server/app_load.cpp` · `why_remeasure`
+- condition: `if (!p.apply_stamp || !p.basis) return "the plan has no live measurement to reuse";`
+- condition: `if (old.model_resident)`
+- condition: `if (host.loaded_or_loading())`
+- condition: `if (planning_values(p.basis->cfg) != planning_values(cfg) || old.pinned != store.operator_keys())`
+- condition: `if (old.files != files)`
+- condition: `if (f.size == 0 || f.mtime == 0)`
+- condition: `if (measured.devices.size() != now.devices.size() || hardware_fingerprint(measured) != hardware_fingerprint(now))`
+- condition: `if (free_changed(measured.residency_budget, now.residency_budget, now.memory_total) ||`
+- condition: `if (before.private_memory_total > 0)`
+- condition: `if (!dev.is_cpu && free_changed(before.memory_free, dev.memory_free, dev.memory_total))`
+- Any changed or unreadable input yields a reason to measure again; no reason means the measured
+  plan can open. The cheap device-memory properties do not include a firmware carve-out on their
+  own, so a measurement that credited private memory must re-probe it.
+
+#### `srv.load.given` — A given plan opens as measured
 - parent: —
 - code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (given) {`
-- yes (`POST /api/runs/load`, `App::load_run`) → nothing is measured, whatever `auto_plan()` says: the
-  run's plan becomes the plan layer in one step with the plan that made it, as an auto load's does
+- condition: `if (planning.job) {`
+- condition: `if (!host.accept_plan(planning.job, accept)) return k_load_stopped;`
+- yes (a verified `POST /api/plan/apply` or `POST /api/runs/load`, `App::load_run`) → no full
+  measurement is run, whatever `auto_plan()` says: the run's plan becomes the plan layer in one step with the plan that made it, as an auto load's does
   (`load_plan` and `last_plan` too in auto mode). A plan of this server's life is whole, so the side it
   names gets its other side as a planned load's does; one read back from `runs.json` has no basis and
   names none. A run with no plan clears the plan layer and opens on its settings alone.
@@ -502,8 +561,10 @@ flowchart TD
 - parent: —
 - code: `server/app_load.cpp` · `load_current_locked`
 - condition: `} else if (auto_plan()) {`
+- condition: `if (!planning.job) {`
 - `auto_plan()` is on unless it was turned off, from the UI or with `--no-auto`.
-- yes → the current model is unloaded first, so the probes measure a quiet machine. Then
+- yes → the current model is unloaded first, unless an Apply on an empty host already admitted the
+  job, so the probes measure a quiet machine. Then
   `measure_plan` plans on `planning_config()`, with the operator's keys pinned and
   `measure_knobs` on (`plan.*`).
 - no → no plan, but the plan layer an earlier load or `/api/plan/apply` left is NOT cleared. It
@@ -794,6 +855,14 @@ flowchart TD
 - condition: `if (p.ok) {`
 - `last_plan` changes only inside acceptance; this never applies settings or starts a loader.
 
+#### `srv.plan.apply-model` — Do not apply another model's settings
+- parent: `srv.load.apply`
+- code: `server/plan_routes.cpp` · `register_plan_routes`
+- condition: `if (!p.ok || (!same_model && !(load && app.auto_plan())))`
+- condition: `if (same_model) {`
+- A matching measured model can apply its placement. Auto Apply with load requested on another
+  model measures that model instead; all other model mismatches and a missing plan are refused.
+
 #### `srv.plan.measure-current` — A stopped standalone measurement is not cached
 - parent: `srv.plan.accept`
 - code: `server/plan_routes.cpp` · `register_plan_routes`
@@ -804,7 +873,8 @@ flowchart TD
 - parent: `srv.load.auto`
 - code: `server/app_load.cpp` · `load_current_locked`
 - condition: `if (!planning.job) return "a model is already loading or being measured";`
-- Hold `measure_m` through plan-to-load handoff; internal unload precedes fresh job admission.
+- Hold `measure_m` through plan-to-load handoff; internal unload precedes fresh job admission
+  (or an already admitted Apply reuses its empty host and job).
 
 #### `srv.load.plan-stopped` — A cancelled measurement does not continue the auto-load
 - parent: `srv.load.auto`

@@ -16,6 +16,8 @@ struct ServerSeams {
     SessionOpener open_session;
     // Makes an auto load's plan of a config (make_plan).
     std::function<PlanOutcome(const RunConfig & cfg)> plan;
+    // The cheap free-memory facts used to decide whether Apply can reuse a measurement.
+    std::function<HardwareProfile()> plan_hardware;
     // Hears the port the server listens on as soon as it is bound, before any slow start-up work (with
     // --port 0, the one the system chose).
     std::function<void(int port)> bound;
