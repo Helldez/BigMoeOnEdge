@@ -238,7 +238,11 @@ private:
                              const std::string & route,
                              const ChatRequest & req,
                              const std::function<bool(const TokenMetrics &)> & on_token);
-    ChatRequest build_request(const json & conv, const std::string & system, bool remote, bool think) const;
+    ChatRequest build_request(const json & conv,
+                              const std::string & system,
+                              bool remote,
+                              bool think,
+                              std::vector<std::string> & user_ids) const;
     // The server's settings as they stand now (AgentDeps::config), or the engine defaults without it.
     RunConfig settings() const;
     // The tools a round offers; `mcp` gets the MCP tools among them, by the name the model calls.

@@ -384,7 +384,26 @@ static void reasoning_budget_checks(common_chat_templates * tmpls,
     }
 }
 
+// A cut uses a message boundary, never part of an image or half of a tool exchange.
+static void window_messages() {
+    ChatMessage old{"user", image_marker()}, kept{"user", image_marker()};
+    old.images = {{"old image"}};
+    kept.images = {{"kept image"}};
+    ChatMessage a{"assistant", ""};
+    a.tool_calls = {{"id", "lookup", "{}"}};
+    ChatMessage t{"tool", "found"};
+    t.tool_call_id = "id";
+    const std::vector<ChatMessage> messages{{"system", "keep"}, old, a, t, kept, a, t};
+    std::vector<ChatImage> images;
+    const auto out = detail::to_common_messages(messages, 4, &images);
+    check(out.size() == 4 && out[0].content == "keep" && out[1].role == "user" && out[1].content == image_marker() &&
+              out[2].tool_calls.size() == 1 && out[3].tool_call_id == out[2].tool_calls[0].id && images.size() == 1 &&
+              images.front().bytes == "kept image",
+          "the kept system, latest user, call, result and image all belong to the new window");
+}
+
 int main() {
+    window_messages();
     completed_json_checks();
     const std::string tmpl = read_file(BMOE_QWEN3_TEMPLATE_PATH);
     check(!tmpl.empty(), "the vendored template is readable");

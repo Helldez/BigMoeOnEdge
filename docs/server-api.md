@@ -758,7 +758,11 @@ and prefills only the rest: resending a conversation with one more message costs
 edited or regenerated history prefills from its first differing token, and a different conversation
 prefills in full. `usage.prompt_tokens_details.cached_tokens` says how much was reused. There is one
 KV, so two conversations taking turns (an agent's session title beside its main thread) evict each
-other.
+other. This endpoint, Responses and Anthropic Messages still return a context error when a prompt
+does not fit. Only the built-in local plain [conversation](agent.md#the-run) trims its history;
+its persisted `notice` item includes `dropped_messages` and `context_start` (the first retained
+user item id). A partial answer stopped after generation began can also report the count, but does
+not commit a new window. Nothing is removed from the transcript.
 
 **One generation at a time, in order.** A request that arrives while another runs waits its turn;
 while it waits, a streaming response receives SSE comment lines (`: waiting for a turn`) so the

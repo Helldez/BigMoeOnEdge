@@ -410,6 +410,14 @@ if(PYTHON3)
     set_tests_properties(moe_gates_inkling2_loop_nvfp4 PROPERTIES
                          FIXTURES_REQUIRED TINY_MOE_MODEL_inkling2_loop_nvfp4)
 
+    add_executable(bmoe_chat_window_test chat_window_test.cpp)
+    target_link_libraries(bmoe_chat_window_test PRIVATE bmoe_core)
+    foreach(spec "qwen3moe" "nemotron_h_moe")
+        add_test(NAME chat_window_${spec} COMMAND bmoe_chat_window_test
+                 "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-${spec}.gguf")
+        set_tests_properties(chat_window_${spec} PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_${spec})
+    endforeach()
+
     add_test(NAME output_constraint_session COMMAND bmoe_output_constraint_session_test
              "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf")
     set_tests_properties(output_constraint_session PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_qwen3moe)

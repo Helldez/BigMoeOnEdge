@@ -34,6 +34,8 @@ struct ChatRequest {
     // template and no messages, reusing what the context already holds (GenerateRequest::raw).
     bool raw = false;
     std::string prompt;
+    // Private to the built-in local plain-chat conversation. External API requests do not set it.
+    bool trim_chat_history = false;
 };
 
 } // namespace bmoe::server

@@ -669,6 +669,7 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
     // of it the KV already holds, so there is nothing here to compare, replay or drop.
     GenerateRequest gr;
     gr.messages = req.messages;
+    gr.trim_chat_history = req.trim_chat_history;
     gr.tools = req.tools;
     gr.tool_choice = req.tool_choice;
     gr.parallel_tool_calls = req.parallel_tool_calls;

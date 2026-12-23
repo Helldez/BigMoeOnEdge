@@ -207,12 +207,8 @@ void Session::Impl::begin_generate(const GenerateRequest & req, IMetricsSink * s
     // continues the conversation, reusing the KV prefix already decoded from earlier turns.
     // dt:req.new-chat
     if (req.clear_kv) {
-        clear_memory(ctx.get());
-        // The draft context tracks the target's positions and must be dropped with it, or the first
-        // draft of the new conversation is conditioned on the previous one.
-        if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), true);
+        clear_chat_memory();
         chat_history.clear();
-        forget_kv_tokens();
         // A new chat resets the sampler RNG, so a fixed seed reproduces the same transcript from a
         // fresh conversation. A continued turn (clear_kv=false) keeps the stream going, matching the
         // KV it decodes against.
@@ -225,7 +221,6 @@ RunResult Session::generate(const GenerateRequest & req,
                             IMetricsSink * sink) {
     Impl & im = *impl_;
     RunResult res;
-    Impl::Turn turn(im, req, res);
     if (!req.json_schema.empty() && !im.chat_on) {
         res.error_kind = RunError::NeedsChatMode;
         res.error = "a response schema needs a session opened with the chat template on";
@@ -258,8 +253,9 @@ RunResult Session::generate(const GenerateRequest & req,
         ~CancelQuiet() { im.end_cancel_quiet(); }
     } cancel_quiet{im};
 
-    if (!turn.render_prompt()) return res;
-    if (!turn.tokenize_prompt()) return res;
+    std::optional<Impl::Turn> prepared;
+    if (!Impl::Turn::prepare(prepared, im, req, res)) return res;
+    Impl::Turn & turn = *prepared;
     turn.reuse_kv_prefix();
     // Every exit from here on leaves the weights on the host (see PlacementGuard), and a knob trial
     // in progress on its incumbent: the next prefill is not part of the trial.

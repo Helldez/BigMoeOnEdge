@@ -472,27 +472,54 @@ std::vector<ChatTool> Agent::tools_for(const json & conv, bool remote, std::map<
     return out;
 }
 
+static bool local_plain_chat(const json & conv) {
+    // dt:srv.chat.window
+    return !conversation_reaches(conv) && conv.value("task", json(nullptr)).is_null();
+}
+
 RunConfig Agent::settings() const {
     return d_.config ? d_.config() : RunConfig{};
 }
 
-ChatRequest Agent::build_request(const json & conv, const std::string & system, bool remote, bool think) const {
+ChatRequest Agent::build_request(
+    const json & conv, const std::string & system, bool remote, bool think, std::vector<std::string> & user_ids) const {
     ChatRequest req;
     const bool provider_route = conv.value("route", "local") != "local";
     if (!system.empty()) req.messages.push_back({"system", system});
     const json & items = conv["items"];
+    // A folder, a provider or an external agent owns a different context policy. The common
+    // conversation route is the human chat on web, desktop and phones; protocol requests do not
+    // come through here. A notice holds the window's first user id, so editing from before it
+    // also removes that boundary, without deleting a single item from the visible transcript.
+    req.trim_chat_history = local_plain_chat(conv);
+    auto first = items.begin();
+    if (req.trim_chat_history) {
+        for (auto it = items.rbegin(); it != items.rend(); ++it) {
+            if (it->value("kind", "") != "notice") continue;
+            const std::string id = it->value("context_start", "");
+            if (id.empty()) continue;
+            const auto user = std::find_if(items.begin(), it.base(), [&](const json & item) {
+                return item.value("kind", "") == "user" && item.value("id", "") == id;
+            });
+            if (user != it.base()) first = user;
+            break;
+        }
+    }
     // What each call got back, by its id.
     std::map<std::string, std::string> answers;
-    for (const json & it : items) {
+    for (auto i = first; i != items.end(); ++i) {
+        const json & it = *i;
         const std::string call = it.value("call_id", "");
         if (call.empty()) continue;
         std::string r = it.value("result", "");
         if (it.value("shortened", false)) r = cap_text(r, k_shortened_result_bytes);
         answers[call] = r;
     }
-    for (const json & it : items) {
+    for (auto i = first; i != items.end(); ++i) {
+        const json & it = *i;
         const std::string kind = it.value("kind", "");
         if (kind == "user") {
+            if (req.trim_chat_history) user_ids.push_back(it.value("id", ""));
             ChatMessage m{"user", it.value("text", "")};
             // The images the person attached, placed after the text; one the store holds that no
             // longer decodes is skipped rather than failing the whole conversation. A provider
@@ -959,6 +986,14 @@ bool Agent::retry_failed_round(
         return false;
     }
     if (out.code == "context_full") {
+        json conv;
+        if (d_.store->conversation(conv_id, conv) && local_plain_chat(conv)) {
+            notice(conv_id, "error",
+                   "The latest turn and system prompt do not fit the model's context. "
+                   "Shorten the message or system prompt, or load a larger context.");
+            run.failed = true;
+            return false;
+        }
         // The oldest long tool result is cut to a few lines, for good: the next request is
         // the same prefix again from there on, so the engine still reuses what it can.
         bool cut = false;
@@ -1073,7 +1108,8 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
             return final_text;
         }
         d_.store->conversation(conv_id, conv);
-        const ChatRequest req = build_request(conv, system, run.remote, run.think);
+        std::vector<std::string> user_ids;
+        const ChatRequest req = build_request(conv, system, run.remote, run.think, user_ids);
         Round round;
         ChatOutcome out = stream_round(run, conv_id, conv, req, round);
         if (out.status != 200) {
@@ -1083,7 +1119,20 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
         ++rounds;
         RunResult & r = out.result;
         append_round(conv_id, round, r);
-        if (r.cancelled || run.stop.load()) {
+        const bool stopped = r.cancelled || run.stop.load();
+        if (r.dropped_messages && r.dropped_turns < user_ids.size() && (!stopped || round.shown)) {
+            json n{{"id", new_id("i")},
+                   {"kind", "notice"},
+                   {"level", "info"},
+                   {"dropped_messages", r.dropped_messages},
+                   {"text", "To make room, the model set aside " + std::to_string(r.dropped_messages) +
+                                (r.dropped_messages == 1 ? " older message." : " older messages.") +
+                                " Your chat history is unchanged."}};
+            // A partial answer also deserves a notice, but a stopped turn does not commit a window.
+            if (!stopped) n["context_start"] = user_ids[r.dropped_turns];
+            publish_item(conv_id, n);
+        }
+        if (stopped) {
             drop_cards(conv_id, round, 0, "denied", "Not done: the run was stopped.");
             notice(conv_id, "info", "Stopped.");
             return final_text.empty() ? r.generated_text : final_text;

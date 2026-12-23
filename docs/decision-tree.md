@@ -314,6 +314,7 @@ flowchart TD
     srv_loader_fallback["<b>srv.loader.fallback</b><br/>The plan's side would not open: open the other side"]
     srv_loader_taken["<b>srv.loader.taken</b><br/>Count the side that would not open"]
     srv_request_model["<b>srv.request.model</b><br/>A request with no model loaded"]
+    srv_chat_window["<b>srv.chat.window</b><br/>A local human conversation may trim its model history"]
     srv_chat_error["<b>srv.chat.error</b><br/>A failed turn: keep the session or drop it"]
     srv_request_budget["<b>srv.request.budget</b><br/>A request's answer budget"]
     srv_request_think["<b>srv.request.think</b><br/>A chat request's thinking switch"]
@@ -395,7 +396,8 @@ flowchart TD
     srv_load_fallback -.-> srv_load_prefill_unconfirmed
     srv_load_prefill_unconfirmed -.-> srv_load_with_other
     srv_load_with_other -.-> srv_request_model
-    srv_request_model -.-> srv_chat_error
+    srv_request_model -.-> srv_chat_window
+    srv_chat_window -.-> srv_chat_error
     srv_chat_error -.-> srv_request_budget
     srv_request_budget -.-> srv_request_think
     srv_request_think -.-> srv_request_sampling
@@ -684,6 +686,13 @@ flowchart TD
 - A model that is loaded, loading or planning → the request waits its turn.
 - With `--autoload` → the selected model is loaded now.
 - Otherwise → refused.
+
+#### `srv.chat.window` — A local human conversation may trim its model history
+- parent: —
+- code: `server/agent.cpp` · `local_plain_chat`
+- condition: `return !conversation_reaches(conv) && conv.value("task", json(nullptr)).is_null();`
+- Only the built-in local conversation without a workspace or scheduled task opts in. The public
+  protocol endpoints do not go through this path and continue reporting context errors.
 
 #### `srv.chat.error` — A failed turn: keep the session or drop it
 - parent: —
@@ -2886,6 +2895,7 @@ flowchart TD
     req_render_parallel["<b>req.render.parallel</b><br/>Several tool calls in one turn: the request's, or the template's"]
     req_tokenize["<b>req.tokenize</b><br/>Text or images"]
     req_budget["<b>req.budget</b><br/>The answer budget"]
+    req_trim_history["<b>req.trim-history</b><br/>Keep a window of complete turns for human chat"]
     req_reuse["<b>req.reuse</b><br/>Reuse the KV prefix this conversation already holds"]
     req_reuse_cut["<b>req.reuse.cut</b><br/>Cut the KV, or restore a checkpoint"]
     req_checkpoint_restore["<b>req.checkpoint.restore</b><br/>Which checkpoint can be restored"]
@@ -2924,6 +2934,7 @@ flowchart TD
     req_render -->|"chat"| req_render_grammar
     req_render -->|"tools"| req_render_parallel
     req_tokenize -->|"tokenized"| req_budget
+    req_tokenize -->|"prompt does not fit"| req_trim_history
     req_reuse -->|"prefix shorter than the KV"| req_reuse_cut
     req_reuse_cut -->|"cannot cut"| req_checkpoint_restore
     req_prefill_chunk -->|"each piece"| req_checkpoint_create
@@ -3035,6 +3046,15 @@ flowchart TD
 - condition: `n_predict = req.n_predict > 0 ? std::min(req.n_predict, ctx_room) : ctx_room;`
 - No room left (8 tokens are kept for the turn's end) → ContextFull.
 - Otherwise → the request's budget, capped at the room, or the whole room.
+
+#### `req.trim-history` — Keep a window of complete turns for human chat
+- parent: `req.tokenize`
+- when: prompt does not fit
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prepare`
+- condition: `if (!req.trim_chat_history || res.error_kind != RunError::ContextFull) return false;`
+- A protocol request returns its original error. A local plain chat tries suffixes beginning at a user
+  message with all system messages retained. After a successful trim, forget every old checkpoint
+  and prefill the selected prompt once from an empty memory.
 
 #### `req.reuse` — Reuse the KV prefix this conversation already holds
 - parent: —

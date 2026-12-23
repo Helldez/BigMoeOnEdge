@@ -106,6 +106,7 @@ struct Turn {
     // The calls also travel with the tokens, half written on the first: what a model writing a
     // long call looks like to the agent (TokenMetrics::tool_calls).
     bool stream_calls = false;
+    bool trimmed = false; // the real session reported dropping the oldest user/assistant pair
 };
 
 struct Script {
@@ -184,6 +185,10 @@ public:
         r.cancelled = cancelled_.exchange(false) || (req.stop && req.stop->load());
         r.generated_text = t.text;
         r.tool_calls = t.calls;
+        if (t.trimmed && req.trim_chat_history) {
+            r.dropped_messages = 2;
+            r.dropped_turns = 1;
+        }
         r.summary.n_generated = 2;
         return r;
     }
@@ -544,6 +549,30 @@ static void loop_tests() {
         check(rig->items_of(c, "assistant").back().value("text", "") == "Read it.",
               "and the run goes on to its answer");
         check(rig->items_of(c, "notice").size() == 1, "a notice says the results were shortened");
+        check(!rig->last_request().trim_chat_history, "workspace agents still own their compaction");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("ask", false);
+        Turn trimmed{"second reply", {}};
+        trimmed.trimmed = true;
+        rig->say({{"first reply", {}}, trimmed, {"third reply", {}}, {"edited", {}}});
+        json item;
+        for (const char * text : {"first", "second", "third"}) {
+            rig->agent->send(c, text, json::array(), false, false, item);
+            check(rig->wait_done(c), "the plain-chat turn finished");
+        }
+        const json notes = rig->items_of(c, "notice");
+        const json users = rig->items_of(c, "user");
+        check(notes.size() == 1 && notes[0].value("dropped_messages", 0) == 2 && users.size() == 3 &&
+                  notes[0].value("context_start", "") == users[1].value("id", ""),
+              "the visible transcript and exact trim notice survive the follow-up");
+        const auto req = rig->last_request();
+        check(req.trim_chat_history && req.messages.size() == 3 && req.messages.front().content == "second",
+              "the next turn reuses the saved window instead of resending discarded history");
+        rig->agent->edit(c, users[0].value("id", ""), "changed", json::array(), false, false, item);
+        check(rig->wait_done(c) && rig->last_request().messages.size() == 1 && rig->items_of(c, "notice").empty(),
+              "editing from before the saved window removes its marker");
     }
     {
         // A file written over another: the model is told what it replaced, in counts.

@@ -217,6 +217,9 @@ struct GenerateRequest {
     // Most tokens the reasoning span may take before the engine closes it with the template's own
     // close (RunConfig::reasoning_budget). -1: no limit; 0: closed as soon as it opens.
     int reasoning_budget = RunConfig::reasoning_budget_unlimited;
+    // An explicit message list owned by a human-chat client may drop whole old turns on overflow.
+    // Off for protocols whose clients handle ContextFull themselves. The system and last turn stay.
+    bool trim_chat_history = false;
 };
 
 // Teacher-forced quality measurement. The text is fixed, so every cell scores the SAME token

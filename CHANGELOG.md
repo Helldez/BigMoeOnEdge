@@ -6,6 +6,11 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- Local plain chat keeps answering when a conversation fills the context (#797). A notice says
+  how many older messages the model can no longer see; the transcript is kept. The system
+  prompt and latest turn stay, and coding clients still receive their usual context error.
+
 ## [0.59.0] - 2026-12-20
 
 ### Added
