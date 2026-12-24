@@ -6,7 +6,7 @@
 # Hexagon DSP skeleton ELFs under assets/hexagon for extraction via ADSP_LIBRARY_PATH at runtime.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${OUT:-$ROOT/build-hexagon-onedge}"
 # ggml's parent Hexagon CMake integration needs the Android prebuilt-library selector.
 # Without this cache variable, the SDK's hexagon_fun.cmake gets empty string arguments.
@@ -89,7 +89,7 @@ done
 cp "$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
 
 # Fail closed on both ELF machine classes and the runtime-probe marker in the actual app JNI binary.
-bash "$ROOT/scripts/verify-npu-payload.sh" "$JNI" "$DSP_ASSETS"
+bash "$ROOT/verify-npu-payload.sh" "$JNI" "$DSP_ASSETS"
 printf '\nStaged Android JNI libraries:\n'
 ls -lh "$JNI"
 printf '\nStaged Hexagon DSP skeleton assets:\n'
