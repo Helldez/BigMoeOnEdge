@@ -271,6 +271,8 @@ public:
     // flight — call it between generations (e.g. from an app's memory-pressure callback). A no-op
     // when the cache is off. The only way the budget moves after init sizes it.
     void set_cache_budget_mb(int mib);
+    // Current LRU expert-cache capacity in MiB; 0 means the cache is off.
+    int cache_budget_mb() const;
 
     // Score a fixed text under teacher forcing. Clears the KV; leaves no conversation state behind.
     PplResult perplexity(const PplRequest & req);
