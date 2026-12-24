@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LLAMA="$ROOT/app/src/main/cpp/third_party/llama.cpp"
 CORE="$ROOT/app/src/main/cpp/core"
 check() { grep -Fq -- "$2" "$1" || { echo "FAIL: expected '$2' in $1" >&2; exit 1; }; echo "PASS: $3"; }
