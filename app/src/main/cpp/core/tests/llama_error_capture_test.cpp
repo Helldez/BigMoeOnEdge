@@ -30,8 +30,8 @@ int main() {
         check(capture.first().empty(), "non-error messages are ignored");
 
         capture.add(CapturedLogLevel::Error, "llama_model_load: error loading model: tensor is truncated\n");
-        capture.add(CapturedLogLevel::Continue, "at byte 1234");
-        check(capture.first() == "error loading model: tensor is truncatedat byte 1234",
+        capture.add(CapturedLogLevel::Continue, " at byte 1234");
+        check(capture.first() == "error loading model: tensor is truncated at byte 1234",
               "first error and continuation are preserved without logger prefix");
     }
     check(bmoe::detail::current_llama_error_capture() == nullptr, "capture is cleared after scope");
