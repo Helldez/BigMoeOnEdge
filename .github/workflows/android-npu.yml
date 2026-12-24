@@ -14,18 +14,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build libonedge-engine.so with Hexagon support
+      - name: Build app JNI engine and DSP payloads
         run: |
           docker run --rm \
             -e OUT=/workspace/build-hexagon-onedge \
             -v "$PWD:/workspace" \
             ghcr.io/snapdragon-toolchain/arm64-android@sha256:91714433626f0d94a926538a1e46ec43756c5b8e3262b91b95df1e812940aed1 \
-            bash /workspace/scripts/build-hexagon-onedge-engine.sh
+            bash /workspace/build-hexagon-onedge-engine.sh
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload JNI and DSP payloads
+        uses: actions/upload-artifact@v4
         with:
-          name: onedge-hexagon-jni
-          path: app/src/main/jniLibs/arm64-v8a
+          name: onedge-hexagon-payload
+          path: |
+            app/src/main/jniLibs/arm64-v8a/
+            app/src/main/assets/hexagon/
           if-no-files-found: error
           retention-days: 1
 
@@ -40,36 +43,41 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
+          cache: gradle
 
-      - name: Install Android NDK 27.2.12479018
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+      - uses: android-actions/setup-android@v3
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: onedge-hexagon-jni
-          path: app/src/main/jniLibs/arm64-v8a
-
-      - name: Verify native NPU payload
+      - name: Install Android SDK, NDK and CMake
         run: |
-          cd app/src/main/jniLibs/arm64-v8a
-          for f in libonedge-engine.so libc++_shared.so libggml-htp-v73.so libggml-htp-v75.so libggml-htp-v79.so libggml-htp-v81.so; do
-            test -s "$f" || { echo "Missing NPU library: $f"; exit 1; }
-          done
-          file libonedge-engine.so
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Download JNI and DSP payloads
+        uses: actions/download-artifact@v4
+        with:
+          name: onedge-hexagon-payload
+          path: app/src/main
+
+      - name: Verify split NPU payload
+        run: |
+          bash ./verify-npu-payload.sh app/src/main/jniLibs/arm64-v8a app/src/main/assets/hexagon
+          file app/src/main/jniLibs/arm64-v8a/libonedge-engine.so
 
       - name: Build NPU-enabled debug APK
-        working-directory: app
-        run: |
-          chmod +x ../gradlew
-          ../gradlew --no-daemon assembleDebug -PbmoePrebuiltNative=true
+        run: ./gradlew --no-daemon :app:assembleDebug -PbmoePrebuiltNative=true
 
-      - name: Verify APK contains the real NPU backend payload
+      - name: Verify the packaged APK payload
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libonedge-engine.so'
+          unzip -l "$APK" | grep -Fq 'lib/arm64-v8a/libonedge-engine.so'
           for f in libggml-htp-v73.so libggml-htp-v75.so libggml-htp-v79.so libggml-htp-v81.so; do
-            unzip -l "$APK" | grep -q "lib/arm64-v8a/$f" || { echo "Missing $f in APK"; exit 1; }
+            unzip -l "$APK" | grep -Fq "assets/hexagon/$f" || { echo "Missing assets/hexagon/$f in APK"; exit 1; }
           done
 
       - uses: actions/upload-artifact@v4
