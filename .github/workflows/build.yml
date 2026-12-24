@@ -1,49 +1,90 @@
-name: Update Release
+name: Build and test
 
 on:
   push:
-    paths:
-      - '*.zip'
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  update:
+  source-checks:
+    name: Source integration checks
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    env:
-      # Set repo secret PUSH_TOKEN (PAT with `repo` + `workflow` scopes) to let
-      # the zip update .github/workflows. Without it, workflows are preserved.
-      HAS_PUSH_TOKEN: ${{ secrets.PUSH_TOKEN != '' }}
-
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check shell and Python syntax
+        run: |
+          bash -n ./build-hexagon-onedge-engine.sh
+          bash -n ./verify-npu-payload.sh
+          bash -n ./verify-requested-features.sh
+          bash -n ./validate-npu-source.sh
+          python3 -m py_compile ./kt_lint.py
+
+      - name: Verify requested app features
+        run: bash ./verify-requested-features.sh
+
+      - name: Verify NPU source wiring and packaging paths
+        run: bash ./validate-npu-source.sh
+
+  host-core:
+    name: Host core tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure host core tests
+        run: cmake -S ci/core-host -B build/core-host -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build host core tests
+        run: cmake --build build/core-host --config Release --parallel 2
+
+      - name: Run host core tests
+        run: ctest --test-dir build/core-host -C Release --output-on-failure
+
+  android-cpu:
+    name: Android CPU APK and JVM tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
         with:
-          token: ${{ secrets.PUSH_TOKEN || github.token }}
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
 
-      - name: Extract and clean
-        run: |
-          ZIP=$(ls *.zip | head -1)
-          find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.github' ! -name "$ZIP" -exec rm -rf {} +
-          unzip -o "$ZIP"
-          SUBDIR=$(unzip -Z1 "$ZIP" | head -1 | cut -d/ -f1)
-          if [ -d "$SUBDIR" ] && [ "$SUBDIR" != "." ]; then
-            cp -a "$SUBDIR"/. . && rm -rf "$SUBDIR"
-          fi
-          rm -f "$ZIP"
+      - uses: android-actions/setup-android@v3
 
-      - name: Keep existing workflows (no PAT)
-        if: env.HAS_PUSH_TOKEN != 'true'
+      - name: Install Android SDK, NDK and CMake
         run: |
-          rm -rf .github
-          git checkout HEAD -- .github
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
 
-      - name: Commit and push
-        run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          git add -A
-          git diff --cached --quiet && echo "No changes" && exit 0
-          git commit -m "Update release from zip"
-          git push
-          
+      - name: Run Android JVM unit tests and build CPU APK
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Upload CPU debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: onedge-cpu-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
