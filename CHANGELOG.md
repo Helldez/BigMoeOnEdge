@@ -1,5 +1,22 @@
 # BigMoeOnEdge+ Changelog
 
+## Unreleased — Android adaptive expert-cache memory governor
+
+**Status:** implemented on PR #2; not a release and not included in the published 0.7.1 APK. The Android app version remains 0.7.1 (versionCode 21).
+
+### Added
+- **Adaptive expert-cache memory governor:** Android ActivityManager.MemoryInfo and memory-trim callbacks drive a budget policy for eligible AUTO, non-mmap expert-streaming sessions. It reserves memory for Android, shrinks the cache during pressure, and allows gradual recovery when memory headroom returns.
+- Cache-budget changes are coalesced and applied only while generation is idle. FIXED/OFF modes and mmap-baseline sessions are not overridden. The policy respects the configured free-RAM floor and cache ceiling.
+- JNI/native cache-budget getter and setter, plus focused Kotlin tests for the budget policy and EngineController scheduling.
+- Design, scope and evidence are documented in [docs/ADAPTIVE_MEMORY_GOVERNOR.md](docs/ADAPTIVE_MEMORY_GOVERNOR.md).
+
+### Validation
+- Focused tests and CPU debug APK build passed in GitHub Actions run [51586094876](https://github.com/aboud512/Big-Mixture-of-Experts-on-Edge-plus/actions/runs/51586094876); the APK was uploaded as a temporary workflow artifact.
+- The broader run [51586094866](https://github.com/aboud512/Big-Mixture-of-Experts-on-Edge-plus/actions/runs/51586094866) still failed in the Android JVM suite (48 of 602 tests failed); Linux and Windows host-core tests and source-integration checks passed, while macOS was cancelled.
+- No physical-device validation or performance benchmark has been completed. This entry does not claim a measured speed or stability improvement.
+
+---
+
 ## Unreleased — experimental llama.cpp upgrade (not a release)
 
 **Status: compile-checked on a host only. Not built with the NDK, not linked, not run. The Kotlin code (including the new
