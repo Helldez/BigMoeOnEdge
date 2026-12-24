@@ -2,6 +2,14 @@
 
 BigMoeOnEdge+ 0.7.0 · upstream BigMoeOnEdge 0.39.0 · 2026-11-04
 
+> **Historical snapshot (2026-11-04).** This report describes the integration boundary at the time it was
+> written; it is not a current inventory of the `upstream/` directory. On 2026-12-24, commit
+> `4598e03fd0639c8339cb376d28a782e827fe084b` changed 82 files under `upstream/` (plus the root
+> `.gitignore`). Those later changes remain in the separate `upstream/` tree and were not copied into
+> `app/src/main/cpp/`; they are therefore not part of Android app version 0.7.1. Current state and evidence
+> boundaries are recorded in [STATUS.md](STATUS.md).
+
+
 Read this before building. Nothing here was run on a device, and no Gradle/NDK build was available while it was
 written.
 
@@ -86,8 +94,9 @@ Still not done, and each is a way this could fail: the NDK/CMake build of the ap
 sources, loading a model, quantized V on Hexagon and Adreno backends, checkpoints on a real hybrid model. If the
 Android build fails, start with the Kotlin settings screen and `native-bridge.cpp`.
 
-## Next merge
+## Current boundary
 
-`upstream/` holds the pristine 0.39.0 tree. For the next release:
-`diff -ru upstream/ <new-release>/` shows exactly what upstream changed, and the table above says where each
-file lives in the app. To do the llama.cpp bump first would let `session.cpp` take upstream's version outright.
+At the time this report was written, `upstream/` held the pristine 0.39.0 tree. That is no longer true after the
+2026-12-24 upstream-only changes listed above. Use the commit history (starting from the 2026-11-04
+snapshot) to review those changes. The Android integration boundary remains `app/src/main/cpp/`; changes
+under `upstream/` do not enter the APK unless they are deliberately ported or wired into that app tree.
