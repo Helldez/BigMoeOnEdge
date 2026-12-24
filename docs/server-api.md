@@ -1875,6 +1875,21 @@ taken only at load moved (the config's `reload_required`). The answer then comes
 is applied all the same). Without a body, or with `load` false, nothing is loaded. Every client
 asks for `load`, so this rule is written once, here.
 
+In Auto mode the load opens the plan just shown without repeating the compute, storage or placement
+probes if it was measured without a model loaded and it still fits. The model, paired files, hardware
+and planning knobs (including their pins) must still match. Request-only settings and ordinary sampler
+changes do not invalidate placement. Changing between greedy and sampled decoding can invalidate it
+when the planner can arm an automatic draft. A rise in available memory is fine; a fall matters when
+the selected footprint no longer fits the host or a particular device, including any locks the plan requires. A shared GPU also has a driver limit: its memory is not extra host RAM.
+An unknown free-memory reading never proves a fit. If conditions changed or could not be verified,
+the regular Auto load measures again after unloading, with the reason in the first
+`plan_progress.label` and in the Apply response's `replan_reason`. A normal model load still measures
+as before. Stop during an admitted Apply check stops its load. Loading a past run is unchanged.
+In Auto with `load: true`, selecting a different model since Measure triggers a fresh plan for that
+model without applying the old model's values; otherwise a mismatched model is still refused with
+409. A device's private firmware-reserved memory is re-measured when the ordinary free-memory reports
+do not expose it.
+
 The plan layer belongs to the model it was made for. Its values are placement for that one file on
 this machine: layer counts, tensor overrides, a device split, a cache budget. While the settings
 name another model, the layer is left out of the config and `plan` is `null`, with Auto on or off.

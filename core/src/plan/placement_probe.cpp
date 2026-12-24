@@ -382,6 +382,11 @@ Placement probe_placement(const char * model_path,
         for (size_t i = 0; i + 1 < dm.size(); ++i) {
             const uint64_t used = (uint64_t) dm[i].model + (uint64_t) dm[i].context + (uint64_t) dm[i].compute;
             pl.device_bytes += used;
+            if (n_dev_local && i < devs.size()) {
+                const char * name = ggml_backend_dev_name(devs[i]);
+                const uint64_t here = used + (i == 0 ? pl.device_beside_bytes : 0);
+                if (name && here) pl.projected_use.emplace_back(name, here);
+            }
             // The remainder of a card the fitter placed layers on: its free memory, as the fitter
             // read it, less the placement and the margin it was told to leave there (the fitter's
             // own, plus the projector's room on the first device).

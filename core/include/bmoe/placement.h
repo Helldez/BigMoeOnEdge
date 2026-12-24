@@ -15,6 +15,7 @@
 #include "bmoe/model_profile.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -169,6 +170,13 @@ struct Placement {
     // it fills by the expert rather than by the layer. Read off the same free figure the fitter
     // planned against, in the same call. Empty when nothing is placed.
     std::vector<std::pair<std::string, uint64_t>> device_spare;
+
+    // What the fitter actually projected on each separate device, including companion files.
+    // An equal share of the total is not a safe fit check on an uneven layer split.
+    std::vector<std::pair<std::string, uint64_t>> projected_use;
+    // The chosen device-tier split in expert-bearing blocks, without the output's tail slots:
+    // a cache on several cards follows those blocks, not each card's free memory.
+    std::map<std::string, uint32_t> cache_shares;
 
     // The room the fitter was told to leave free on every device it places on, beyond the
     // projector's: what a plan leaves free on a device the fitter's projection does not place for,

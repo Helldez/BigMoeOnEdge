@@ -292,6 +292,15 @@ Placement Placement::at_width(uint32_t width) const {
     q.host_resident_bytes = q.host_resident_bytes - std::min(q.host_resident_bytes, raw_host_context_bytes) + host_ctx;
     q.device_bytes = device_bytes - std::min(device_bytes, device_compute_bytes) + dev;
     q.device_bytes = q.device_bytes - std::min(q.device_bytes, device_context_bytes) + dev_ctx;
+    for (auto & [name, bytes] : q.projected_use) {
+        const uint64_t old_compute = device_compute_of(name);
+        const uint64_t new_compute =
+            device_compute_bytes ? (uint64_t) ((double) old_compute * dev / device_compute_bytes) : 0;
+        bytes = bytes - std::min(bytes, old_compute) + new_compute;
+        // Sliding-window KV was projected as an aggregate. Its growth is an upper bound per
+        // card; do not credit an unmeasured release on any particular card when narrowing.
+        if (dev_ctx > device_context_bytes) bytes += dev_ctx - device_context_bytes;
+    }
     q.raw_host_compute_bytes = host;
     q.device_compute_bytes = dev;
     q.raw_host_context_bytes = host_ctx;

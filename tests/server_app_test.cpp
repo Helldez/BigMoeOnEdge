@@ -290,6 +290,16 @@ struct Script {
     int open_failures = 0; // opens made to fail
     int fail_next_opens = 0;
     int plans = 0; // plans made
+    uint64_t host_free = 4ull << 30;
+    uint64_t device_free = 2ull << 30;
+    uint64_t other_free = 3ull << 30, private_memory = 0;
+    float opened_temp = 0;
+    bool draft_capable = false, shared_device = false, lockable_known = true;
+    uint64_t lockable = 2ull << 30;
+    uint64_t holdable = 0;
+    bool hold_hardware = false;
+    bool hardware_entered = false;
+    int hardware_gate_timeouts = 0;
     int held_plan = 0;
     int released_plan = 0;
     int plan_gate_timeouts = 0;
@@ -458,6 +468,7 @@ int main() {
     ServerSeams seams;
     seams.open_session = [&](const SessionConfig & cfg, std::string & error) -> std::unique_ptr<HostedSession> {
         std::lock_guard<std::mutex> lk(sc.m);
+        sc.opened_temp = cfg.sampling.temp;
         sc.opened_warm = cfg.moe.device_cache_warm_experts ? (long) cfg.moe.device_cache_warm_experts->size() : -1;
         sc.opened_warm_first = sc.opened_warm > 0 ? (*cfg.moe.device_cache_warm_experts)[0] : 0;
         sc.opened_warm_on = cfg.moe.device_cache_warm;
@@ -499,12 +510,56 @@ int main() {
         }
         auto basis = std::make_shared<PlanBasis>();
         basis->cfg = cfg;
+        basis->facts.hw = seams.plan_hardware();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            basis->facts.model.has_mtp = sc.draft_capable;
+            Plan & plan = basis->facts.plan;
+            plan.placement.device_bytes = 1536ull << 20;
+            plan.placement.projected_use = {{"script-device", 512ull << 20}, {"other-device", 1024ull << 20}};
+            plan.allocation.ledger.held = 1ull << 30;
+            plan.allocation.ledger.locked = 256ull << 20;
+            plan.fallback_memory.host = 1536ull << 20; // instead of the selected side, not beside it
+            if (sc.shared_device) {
+                plan.side_memory.host = 2ull << 30; // host + shared allocation in the same pool
+                plan.side_memory.devices["script-device"] = 768ull << 20;
+            }
+        }
         basis->facts.plan.config = cfg;
         basis->facts.plan.config.trial.device_tier = 1;
         basis->facts.plan.config.moe.device_cache_warm_experts =
             std::make_shared<const std::vector<uint32_t>>(std::vector<uint32_t>{(3u << 16) | 7u, 5u, (1u << 16) | 2u});
         p.basis = basis;
         return p;
+    };
+    seams.plan_hardware = [&] {
+        std::unique_lock<std::mutex> lk(sc.m);
+        if (sc.hold_hardware) {
+            sc.hardware_entered = true;
+            sc.changed();
+            if (!sc.cv.wait_for(lk, k_ceiling, [&] { return !sc.hold_hardware; })) ++sc.hardware_gate_timeouts;
+        }
+        HardwareProfile hw;
+        hw.memory_total = 8ull << 30;
+        hw.residency_budget = sc.host_free;
+        hw.holdable_bytes = sc.holdable;
+        hw.holdable_from = sc.holdable ? Headroom::Compressible : Headroom::Unknown;
+        hw.lockable_bytes = hw.lock_in_place_bytes = sc.lockable;
+        hw.lockable_bytes_known = sc.lockable_known;
+        hw.n_cores = 4;
+        ComputeDevice gpu;
+        gpu.name = "script-device";
+        gpu.memory_total = 4ull << 30;
+        gpu.memory_free = sc.device_free;
+        gpu.shares_host_memory = sc.shared_device ? Tri::Yes : Tri::No;
+        gpu.private_memory_total = sc.private_memory;
+        hw.devices.push_back(gpu);
+        gpu.name = "other-device";
+        gpu.private_memory_total = 0;
+        gpu.shares_host_memory = Tri::No;
+        gpu.memory_free = sc.other_free;
+        hw.devices.push_back(gpu);
+        return hw;
     };
     seams.load_backends = false; // nothing here computes; the start does not wait on the machine's driver
     // Connect writes into a home of the test's own, from a client catalog of its own.
@@ -957,6 +1012,222 @@ int main() {
     {
         std::lock_guard<std::mutex> lk(sc.m);
         check(sc.plan_gate_timeouts == 0, "every held measurement was released by an event, never by its watchdog");
+    }
+
+    // ── #899: Apply loads the measured plan, unless its inputs no longer match ──
+    {
+        const auto apply = [&] { return request(port, "POST", "/api/plan/apply", {{"load", true}}); };
+        const auto measure = [&] { return request(port, "GET", "/api/plan?measure=1").body.value("script_plan", 0); };
+        const auto unload = [&] {
+            check(request(port, "POST", "/api/session/unload").status == 200 && empty_host(get_json(cli, "/api/info")),
+                  "the model is unloaded for the next Apply measurement");
+        };
+        const auto expect_apply = [&](int serial, const std::string & reason) {
+            const HttpReply r = apply();
+            const int expected = reason.empty() ? serial : serial + 1;
+            check(serial > 0 && r.status == 200 && wait_info(cli, ready) && plans() == expected &&
+                      get_json(cli, "/api/plan?cached=1").value("script_plan", 0) == expected &&
+                      r.body.value("replan_reason", "") == reason,
+                  reason.empty() ? "Apply opens the exact measured plan, with no second measurement"
+                                 : "Apply measures once again: " + reason);
+        };
+
+        // Both ways a client can Stop while checking the plan must share the load's job.
+        for (const char * stop : {"/api/cancel", "/api/session/unload"}) {
+            const int serial = measure(), opened_before = open_attempts();
+            {
+                std::lock_guard<std::mutex> lk(sc.m);
+                sc.hardware_entered = false;
+                sc.hold_hardware = true;
+            }
+            auto pending = std::async(std::launch::async, apply);
+            check(sc.wait([&] { return sc.hardware_entered; }) &&
+                      get_json(cli, "/api/info").value("state", "") == "planning",
+                  std::string(stop) + ": Apply is admitted while checking its measurement");
+            check(request(port, "POST", stop).status == 200, std::string(stop) + ": Stop answers during the check");
+            {
+                std::lock_guard<std::mutex> lk(sc.m);
+                sc.hold_hardware = false;
+                sc.changed();
+            }
+            const HttpReply stopped = finish(pending, "Apply after Stop");
+            check(stopped.status == 400 && stopped.body.value("code", "") == "stopped" &&
+                      empty_host(get_json(cli, "/api/info")) && plans() == serial && open_attempts() == opened_before,
+                  "a late successful Apply check cannot open a model or remeasure after Stop");
+        }
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            check(sc.hardware_gate_timeouts == 0, "Apply checks released by Stop events, never watchdog");
+        }
+
+        // Applying without load still only changes the plan layer.
+        int serial = measure();
+        check(request(port, "POST", "/api/plan/apply", {{"load", false}}).status == 200 && plans() == serial &&
+                  empty_host(get_json(cli, "/api/info")),
+              "Apply without load neither opens the model nor measures again");
+
+        // Stable host/device memory, including ordinary read noise.
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.host_free -= 1ull << 20;
+            sc.lockable -= 1ull << 20;
+        }
+        expect_apply(serial, "");
+        unload();
+
+        serial = measure();
+        check(post(cli, "/api/config", {{"values", {{"ctx-size", 8192}}}}, "PUT") == 200,
+              "the operator changes a setting after measuring");
+        expect_apply(serial, "the settings changed since the measurement");
+        unload();
+        check(post(cli, "/api/config", {{"reset", {"ctx-size"}}}, "PUT") == 200, "restore the context choice");
+
+        const uint64_t MiB = 1ull << 20;
+        const auto move = [&](uint64_t & bytes, uint64_t next, const std::string & reason = "") {
+            const int before = measure();
+            {
+                std::lock_guard<std::mutex> lk(sc.m);
+                bytes = next;
+            }
+            expect_apply(before, reason);
+            unload();
+        };
+        const auto set_temp = [&](double temp) {
+            return post(cli, "/api/config", {{"values", {{"temp", temp}}}}, "PUT") == 200;
+        };
+        check(set_temp(0.0), "set greedy decoding on a model without a draft");
+        serial = measure();
+        check(set_temp(0.5), "switch sampling on when the model has no automatic draft");
+        expect_apply(serial, "");
+        unload();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.draft_capable = true;
+        }
+        serial = measure();
+        check(set_temp(0.9) && post(cli, "/api/config", {{"values", {{"n-predict", 80}, {"seed", 111}}}}, "PUT") == 200,
+              "change sampler and request-only settings and pins without changing planning inputs");
+        expect_apply(serial, "");
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            check(sc.opened_temp == 0.9f, "reused placement opens with the new sampler");
+        }
+        unload();
+        check(set_temp(0), "restore greedy decoding for an automatic draft");
+        serial = measure();
+        check(set_temp(0.5), "make an automatic greedy draft ineligible");
+        expect_apply(serial, "the settings changed since the measurement");
+        unload();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.draft_capable = false;
+        }
+        check(post(cli, "/api/config", {{"reset", {"temp", "n-predict", "seed"}}}, "PUT") == 200,
+              "restore the request and sampler defaults");
+
+        // The reported fluctuations on a busy host: neither a large fall that still fits,
+        // nor even larger growth on the next Apply, changes the selected side.
+        move(sc.host_free, 3 * 1024 * MiB);
+        move(sc.host_free, 5 * 1024 * MiB);
+        move(sc.lockable, 256 * MiB); // exactly enough
+        move(sc.lockable, 256 * MiB - 1, "the measured plan no longer fits in the available locked host memory");
+        move(sc.lockable, 2 * 1024 * MiB);
+        serial = measure();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.lockable_known = false;
+        }
+        expect_apply(serial, "the locked host memory needed by the plan could not be checked");
+        unload();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.lockable_known = true;
+        }
+        move(sc.holdable, 6 * 1024 * MiB);
+        move(sc.holdable, 0);           // still fits on the reported budget alone
+        move(sc.host_free, 1536 * MiB); // either the selected or the fallback side fits; not both together
+        move(sc.host_free, 1536 * MiB - 1, "the measured plan no longer fits in the available host memory");
+        move(sc.host_free, 4 * 1024 * MiB);
+        move(sc.host_free, 0, "the available host memory could not be checked");
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.host_free = 4 * 1024 * MiB;
+        }
+
+        // Uneven device split: neither the sum nor an equal division describes these two cards.
+        move(sc.device_free, 512 * MiB);
+        move(sc.other_free, 1024 * MiB);
+        move(sc.device_free, 512 * MiB - 1,
+             "the measured plan no longer fits in the available memory of script-device");
+        move(sc.device_free, 3 * 1024 * MiB);
+        move(sc.other_free, 1024 * MiB - 1, "the measured plan no longer fits in the available memory of other-device");
+        move(sc.other_free, 3 * 1024 * MiB);
+        move(sc.device_free, 0, "the available memory of script-device could not be checked");
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.device_free = 3 * 1024 * MiB;
+            sc.shared_device = true;
+        }
+        move(sc.host_free, 3 * 1024 * MiB); // not 2 GiB host + the same GPU's 768 MiB again
+        move(sc.host_free, 2 * 1024 * MiB);
+        move(sc.host_free, 2 * 1024 * MiB - 1, "the measured plan no longer fits in the available host memory");
+        move(sc.host_free, 4 * 1024 * MiB);
+        move(sc.device_free, 768 * MiB - 1,
+             "the measured plan no longer fits in the available memory of script-device");
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.device_free = 2 * 1024 * MiB;
+            sc.private_memory = 64 * MiB;
+        }
+        serial = measure();
+        expect_apply(serial, "the private device memory could not be checked without measuring again");
+        unload();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.private_memory = 0;
+            sc.shared_device = false;
+        }
+        serial = measure();
+        expect_apply(serial, "");
+
+        // A fresh measurement while resident is stale even after the resident model goes.
+        serial = measure();
+        unload();
+        expect_apply(serial, "the plan was measured with a model loaded");
+        unload();
+
+        serial = measure();
+        {
+            std::ofstream f(fs::u8path(config_value(cli, "model")), std::ios::app);
+            f << "changed";
+        }
+        expect_apply(serial, "the model or a companion file changed since the measurement");
+        unload();
+
+        // Changing model selection in the form cannot apply placement for the old model.
+        serial = measure();
+        const std::string chosen = config_value(cli, "model");
+        const fs::path replacement = dir / "models" / "apply-other.gguf";
+        {
+            std::ofstream f(replacement);
+            f << "another test model";
+        }
+        check(post(cli, "/api/config", {{"values", {{"model", replacement.u8string()}}}}, "PUT") == 200,
+              "a different model is selected after measuring");
+        expect_apply(serial, "the selected model changed since the measurement");
+        const json selected_info = get_json(cli, "/api/info").value("model", json());
+        check(selected_info.is_object() && selected_info.value("name", "") == "apply-other.gguf",
+              "Apply opens the newly selected model, never the old plan's model");
+        unload();
+        check(post(cli, "/api/config", {{"values", {{"model", chosen}}}}, "PUT") == 200,
+              "restore the original model selection");
+
+        // Normal auto loads keep measuring once, not silently reusing the Apply cache.
+        const int before = plans();
+        check(request(port, "POST", "/api/session/load").status == 202 && wait_info(cli, ready) &&
+                  plans() == before + 1,
+              "a normal auto load still measures the machine");
+        unload();
     }
 
     // A plan applied by hand, then loaded without auto planning: its values turn the device warm on, and

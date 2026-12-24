@@ -11,6 +11,11 @@ Semantic Versioning.
   memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
   system. In light and dark, in every language's README, with a link to the full video with a voice.
 
+### Fixed
+- **Apply plan opens the measured plan in Auto mode** (#899). A plan that still fits the host and
+  each device opens without another measurement. When a planning setting, model file or required
+  memory budget makes the plan stale, the server explains why it measures again.
+
 ## [0.59.0] - 2026-12-20
 
 ### Added

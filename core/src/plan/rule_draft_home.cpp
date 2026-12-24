@@ -186,6 +186,12 @@ void place_draft_file(Planning & s) {
         // One card of several is named, or llama.cpp would spread the draft over every card by free memory.
         if (n_own > 1 && !device_pinned) c.spec.draft_device = d.name;
         pl.device_bytes += bytes;
+        auto placed = std::find_if(pl.projected_use.begin(), pl.projected_use.end(),
+                                   [&](const auto & v) { return v.first == d.name; });
+        if (placed == pl.projected_use.end())
+            pl.projected_use.emplace_back(d.name, bytes);
+        else
+            placed->second += bytes;
         s.p.placement = pl;
         s.note(knob.param, "true", Source::Measured,
                "The " + what + " (" + size_brief(weights) + ") is loaded on " + d.name + ".",

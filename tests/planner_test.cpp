@@ -5608,7 +5608,20 @@ int main() {
             Placement two = half;
             two.device_split = {{"discrete", 37}, {"second", 12}};
             two.device_spare = {{"discrete", 6 * GiB}, {"second", 1 * GiB}};
+            // What the fitter had on each card, including those experts that the chosen split moves home.
+            const double hosted = (double) (9 * GiB) / 24.0;
+            two.projected_use = {{"discrete", (uint64_t) (37 * dense_layer + 13 * hosted)},
+                                 {"second", (uint64_t) (11 * dense_layer + 11 * hosted)}};
             const Plan pair = plan_on(slow_cores, two, PlanRequest{});
+            const PlanMemory need = pair.memory_to_open();
+            const auto charge = [&](size_t i) {
+                const double n = pair.config.device_split[i].second - (i == 1 ? 1 : 0);
+                return n * dense_layer + n * ((double) pair.config.moe.device_cache_mb * MiB / 48.0);
+            };
+            check(need.devices.count("discrete") && need.devices.count("second") &&
+                      std::abs((double) need.devices.at("discrete") - charge(0)) < 8.0 &&
+                      std::abs((double) need.devices.at("second") - charge(1)) < 8.0,
+                  "#899: a re-split cache charges the dense layers and the cache on the card that holds them");
             // Layers 0-36 on the first (24 with their experts home, 13 whole), 37-47 and the output on
             // the second (11 whole): the fitter's 9 GiB of experts over its 24 whole layers.
             const double per_whole = 9.0 * (double) GiB / 24.0;
@@ -7210,6 +7223,10 @@ int main() {
               "#927: the device cache is charged as locked memory, at the size the run holds",
               (row ? mibs_of(row->bytes) + (row->locked ? " locked" : " ordinary") : "no row") + " against " +
                   mibs_of(cache));
+        const PlanMemory opening = p.memory_to_open();
+        check(opening.devices.count(acc.name) && opening.devices.at(acc.name) >= cache && opening.host >= l.held &&
+                  opening.host >= p.fallback_memory.host,
+              "#899: a shared GPU and fallback constrain both the host and the driver's working set");
         check(l.held + l.offered_raise <= l.holdable_cap,
               "#927: a device cache gives back the raise an offered cache had, and the margin stands whole",
               mibs_of(l.held) + " held, raise " + mibs_of(l.offered_raise) + ", ceiling " + mibs_of(l.holdable_cap));
@@ -7247,6 +7264,33 @@ int main() {
         check(plan_run(pinned_cfg, h, model, big, asked, PlannerPolicy::defaults()).config.moe.dense_weights ==
                   DenseWeightsMode::Pinned,
               "#927: a dense policy the caller set is kept");
+    }
+
+    // Opening one measured plan: transient prefill slots take turns with the expert cache, and
+    // alternatives never add across time. Check asymmetric lock grants and device reservations too.
+    {
+        Plan p;
+        p.config.moe.enabled = true;
+        auto & a = p.allocation;
+        a.cache_bytes = 20 * MiB;
+        a.cache_locked_bytes = 10 * MiB;
+        a.ledger.held = 100 * MiB;
+        a.ledger.locked = 30 * MiB;
+        a.ledger.rows.push_back({LedgerKind::DeviceSlots, "slots", 40 * MiB, true, true});
+        auto need = p.memory_to_open();
+        check(need.host == 120 * MiB && need.locked_store == 60 * MiB && need.locked_in_place == 30 * MiB,
+              "#899: prefill releases the cache before charging the slots, keeping the peak");
+        p.config.prefill.device = "card";
+        p.side_memory.devices["card"] = 3 * MiB;
+        p.placement.projected_use.emplace_back("card", 9 * MiB);
+        need = p.memory_to_open();
+        check(need.devices.at("card") == 12 * MiB,
+              "#899: a prefill device's slots stand beside a draft already on the same card");
+        p.fallback_memory.host = 130 * MiB;
+        p.fallback_memory.devices["other"] = 7 * MiB;
+        need = p.memory_to_open();
+        check(need.host == 130 * MiB && need.devices.at("other") == 7 * MiB,
+              "#899: reserve for either the named load or the fallback, not both at once");
     }
 
     // ── every key a rule asks about is a parameter table key ──

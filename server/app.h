@@ -138,6 +138,7 @@ struct App {
 
     // The planner, the engine's own unless a test put another in (Embedding).
     std::function<PlanOutcome(const RunConfig &)> plan_fn;
+    std::function<HardwareProfile()> plan_hardware_fn;
 
     // A load's fallback (fallback_for) runs on the host's loader thread and reaches into the members
     // declared after the host (the routing store): the loader is joined while they are all alive.
@@ -192,7 +193,9 @@ struct App {
 
     // A measurement, with each stage announced as it starts (`plan_progress` events) and its end, so
     // a UI says which probe is running rather than waiting blind. The caller holds measure_m.
-    PlanOutcome measure_plan(const EngineHost::LoadJob & job);
+    PlanOutcome measure_plan(const EngineHost::LoadJob & job, const std::string & reason = {});
+    HardwareProfile plan_hardware();
+    std::string why_remeasure(const PlanOutcome & p, PlanOutcome & other);
 
     // A client on the network names a model in a folder this server lists models from (the models
     // folder, the --scan-dir ones) and nowhere else: it may not have the server open any file its
@@ -219,6 +222,9 @@ struct App {
     // follows the model unless the user set it themselves.
     std::string load_current();
 
+    // Open the measured plan on Apply, unless its planning conditions have changed.
+    std::string load_applied_plan(const PlanOutcome & given, std::string & replan_reason);
+
     // A request that needs a model: "" when one is ready, or loading (the turn then waits for it,
     // as a turn sent during a load does), or, with --autoload, when nothing was loaded and the
     // load of the model the settings name has just been asked for. Otherwise why the request is
@@ -230,7 +236,8 @@ struct App {
 
     // The caller holds load_m. `given`: the plan the load opens on instead of one measured now, whatever
     // the auto mode says (a run loaded again, load_run); one that is not ok opens on the settings alone.
-    std::string load_current_locked(const PlanOutcome * given = nullptr);
+    // A non-null replan_reason is an Apply, not a run loaded again: check the measurement first.
+    std::string load_current_locked(const PlanOutcome * given = nullptr, std::string * replan_reason = nullptr);
 
     // A load that arms a prefill device says so in the model's record before it opens. The session
     // replaces the word once it has opened (MeasuredKnobs::prefill_verdict), and a load that never

@@ -30,6 +30,8 @@ namespace {
 struct TierSplit {
     std::vector<std::pair<std::string, uint32_t>> split; // the split to load with; the fitter's when kept
     uint64_t budget = 0;
+    std::map<std::string, double> placement_change;
+    std::map<std::string, uint32_t> cache_shares;
     bool resplit = false; // the split differs from the fitter's
 };
 
@@ -40,6 +42,10 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
     for (const auto & sp : pl.device_spare)
         spare_sum += sp.second;
     if (pl.device_split.size() <= 1 || m.n_layer == 0) {
+        if (pl.device_split.size() == 1) {
+            out.placement_change[pl.device_split.front().first] = -(double) on_devices;
+            out.cache_shares[pl.device_split.front().first] = 1;
+        }
         out.budget = on_devices + spare_sum;
         return out;
     }
@@ -107,7 +113,7 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         c.room = (double) c.spare + (n_whole ? (double) on_devices * c.whole / n_whole : 0.0);
     // The budget a split of the layers lets every card take its share of; 0 where a card cannot hold
     // the layers it takes on.
-    const auto budget_of = [&](const std::vector<uint32_t> & n) {
+    const auto budget_of = [&](const std::vector<uint32_t> & n, bool keep_charges = false) {
         double b = -1.0;
         uint32_t was = first, now = first; // where each card's layers start, before and after
         for (size_t i = 0; i < cards.size(); ++i) {
@@ -118,6 +124,11 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
             else {
                 const double moved = (double) n[i] - (double) had;
                 charge = moved > 0 ? moved * dense_bound : moved * dense_per_layer;
+            }
+            if (keep_charges) {
+                const std::string & name = pl.device_split[i].first;
+                out.placement_change[name] = charge - (cards[i].room - (double) cards[i].spare);
+                out.cache_shares[name] = n[i];
             }
             was += had;
             now += n[i];
@@ -186,6 +197,7 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         for (size_t i = 0; i < cards.size(); ++i)
             if (even[i] + cards[i].tail > 0) out.split.emplace_back(pl.device_split[i].first, even[i] + cards[i].tail);
     }
+    budget_of(out.resplit ? even : kept, true);
     return out;
 }
 } // namespace
@@ -454,6 +466,23 @@ void arm_device_tier(Planning & s, const ComputeDevice & dev, const TierBudget &
     pl.device_bytes = pl.device_bytes > on_devices ? pl.device_bytes - on_devices : 0;
     pl.device_bytes += beside; // the part the fitter had not reserved is the device's all the same
     pl.device_bytes += draft;  // and the draft's, which opens beside the target
+    // Use the same per-card charges that sized this split. The projector and draft are not
+    // divided equally: they are beside the target, on the chosen card (the first absent a pin).
+    pl.cache_shares = tier.cache_shares;
+    for (auto & [name, used] : pl.projected_use) {
+        if (pl.projected_use.size() == 1) {
+            used = pl.device_bytes;
+        } else {
+            const auto change = tier.placement_change.find(name);
+            if (change != tier.placement_change.end())
+                used = (uint64_t) std::max(0.0, std::ceil((double) used + change->second));
+            if (name == pl.projected_use.front().first) used += beside;
+            if (name ==
+                (s.p.config.spec.draft_device.empty() ? pl.projected_use.front().first : s.p.config.spec.draft_device))
+                used += draft;
+        }
+    }
+    s.p.placement = pl;
     s.host_layers = s.n_moe_layer;
     s.host_expert_bytes = m.expert_bytes;
     // A draft file the run names (the MTP head's, or a drafter) is placed after the graph's width is
