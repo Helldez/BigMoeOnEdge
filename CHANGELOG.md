@@ -6,6 +6,21 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **A GPU slow at reading prompts is no longer tried for a streamed model on its answer speed alone.** On a
+  machine whose GPU shares the memory, `--auto` weighs the model streamed on the cores against the GPU with
+  a cache of experts. Until a load had timed a prompt on both, it compared only how fast each writes an
+  answer. On a 12 GB phone that chose a GPU the plan itself had measured 11 to 27 times slower on prompts:
+  the first answers started after 40 to 54 seconds, and on a 733-token prompt the GPU was lost.
+  The plan now counts the prompts a request brings from the first load, at the rates it already measures
+  for this model. A GPU as fast on prompts as what reads them otherwise is weighed as before.
+- **A GPU that stops answering no longer crashes the engine.** Closing the session after such a turn waited
+  for the lost device inside llama.cpp, and the error raised there ended the process on the spot. The
+  engine now asks first and leaves what cannot be closed. The server answers the request with its error,
+  then ends in order (exit code 3) to be started again by the app or the service, since the GPU and the
+  memory held on it come back only with a new process. On iOS, where the engine runs inside the app, it
+  stays up with no model loaded.
+
 ### Changed
 - **The README opens on a drawing of how the engine works**, silent and in a loop: a model larger than the
   memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and

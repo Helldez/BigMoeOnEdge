@@ -33,6 +33,7 @@
 #include "../moe/tensor_place.h"
 #include "cache_brake.h"
 #include "context_checkpoints.h"
+#include "context_close.h"
 #include "context_fallback.h"
 #include "draft_driver.h"
 #include "opening_stop.h"
@@ -539,6 +540,17 @@ struct Session::Impl {
     void begin_generate(const GenerateRequest & req, IMetricsSink * sink);
     struct Turn;
 
+    // Before the contexts are freed: where a backend lost its device they are left instead, both of them
+    // (engine/context_close.h). True where they were.
+    bool leave_lost_contexts() {
+        std::string why;
+        if (detail::contexts_can_close({ctx_dft.get(), ctx.get()}, &why)) return false;
+        detail::note_contexts_left(why);
+        (void) ctx_dft.release();
+        (void) ctx.release();
+        return true;
+    }
+
     ~Impl() {
         end_cancel_quiet(); // a window still open would demote every later llama.cpp error
         // Deterministic teardown order: stop the I/O pool (it holds fds into the mmap and its
@@ -555,6 +567,7 @@ struct Session::Impl {
         draft_driver.reset();
         if (mtp_batch_owned) llama_batch_free(mtp_batch);
         if (media_batch_owned) llama_batch_free(media_batch);
+        leave_lost_contexts();
         ctx_dft.reset();
         cache_fill.reset();
         ctx.reset();

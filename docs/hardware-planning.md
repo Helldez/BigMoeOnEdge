@@ -1516,8 +1516,16 @@ the stream stays and the plan says why.
 
 Measured on a 16 GB unified-memory laptop with Qwen3.8-Flash-Next Q2_0 (62 GB file, 32 GB of
 experts): the stream decoded at 3.6-6.3 tok/s and the device from a 5 GB cache at 13.6-13.9, the text
-identical; priced at 15.1. On a 12 GB phone the rule does not apply: its GPUs either do not
-reproduce the cores' result or do not run the model's expert matmul.
+identical; priced at 15.1.
+
+A request is its prompt too. Where loads timed a prompt on both sides, a request's whole time decides.
+Before that the decode decides, less what the device's prompt lags by: the probe applies a real layer of
+the model as wide as a prompt on every processor, and a device slower there than what computes the
+stream's prompts (the prefill device, else the cores) costs a request the difference, for the prompt
+tokens this machine's requests bring (`add_prompt_lag`). That price is of the compute alone, the least a
+prompt can take, so it only rules a device out. On a 12 GB phone one GPU was priced at 15.8 tok/s against
+10.4 on the cores and probed at 0.04x of them on a prompt. Weighed on the decode, it was served: a
+48-token prompt took 40 s, and a 733-token one lost the device.
 
 A prompt wider than the cache serves (32 tokens) reads most of a layer's experts each pass; the ones
 the cache does not hold are filled into the graph's copy on the same lanes, from the file, instead of

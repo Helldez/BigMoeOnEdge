@@ -215,6 +215,12 @@ if(TARGET bmoe_server)
     add_executable(bmoe_server_app_test server_app_test.cpp)
     target_link_libraries(bmoe_server_app_test PRIVATE bmoe_server cpp-httplib)
     add_test(NAME server_app COMMAND bmoe_server_app_test)
+
+    # A server whose compute backend lost its device: it answers the turn, then ends to be started again
+    # (k_exit_backend_lost), or stays where it runs inside an app. The engine scripted.
+    add_executable(bmoe_backend_lost_server_test backend_lost_server_test.cpp)
+    target_link_libraries(bmoe_backend_lost_server_test PRIVATE bmoe_server cpp-httplib)
+    add_test(NAME backend_lost_server COMMAND bmoe_backend_lost_server_test)
 endif()
 
 # release_file_mappings: on Windows it must find and drop this process's own view + section of a
@@ -514,6 +520,12 @@ add_test(NAME cache_brake COMMAND bmoe_cache_brake_test)
 add_executable(bmoe_context_fallback_test context_fallback_test.cpp)
 target_link_libraries(bmoe_context_fallback_test PRIVATE bmoe_core)
 add_test(NAME context_fallback COMMAND bmoe_context_fallback_test)
+
+# Which contexts a session closes, and which it leaves because their backend can no longer be waited for
+# (core/src/engine/context_close.h). No model.
+add_executable(bmoe_context_close_test context_close_test.cpp)
+target_link_libraries(bmoe_context_close_test PRIVATE bmoe_core)
+add_test(NAME context_close COMMAND bmoe_context_close_test)
 
 # Every native placement borrows the same open's cancellation flag; no model or backend needed.
 add_executable(bmoe_opening_stop_test opening_stop_test.cpp)
