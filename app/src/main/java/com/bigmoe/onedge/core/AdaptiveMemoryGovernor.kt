@@ -37,54 +37,62 @@ class AdaptiveMemoryGovernor(context: Application, private val engineController:
                         true
                     } else false
                 }
-                if (changed && path != null) sampleMemory(forceFloor = false)
+                if (changed && path != null) sampleMemory(forceMinimum = false)
             }
         }
     }
 
-    private fun sampleMemory(forceFloor: Boolean) = synchronized(lock) {
+    private fun sampleMemory(forceMinimum: Boolean) = synchronized(lock) {
         val model = engineController.loadedModel() ?: return@synchronized
         val config = model.config
         if (config.cacheMode != CacheMode.AUTO || config.mmapBaseline) return@synchronized
         val manager = activityManager ?: return@synchronized
         val memory = ActivityManager.MemoryInfo()
         manager.getMemoryInfo(memory)
-        val floor = config.cacheFloorMb
-        val ceiling = if (config.cacheCeilMb > 0) config.cacheCeilMb else config.cacheMb
+
+        // During a turn, use the last queued target. Native reads are serialized with generation and only
+        // attempted when EngineController reports the session idle.
+        val currentBudget = engineController.adaptiveCacheBudgetMb() ?: lastRequestedBudgetMb ?: return@synchronized
+        val ceiling = if (config.cacheCeilMb > 0) config.cacheCeilMb else Int.MAX_VALUE
         val target = AdaptiveCacheBudgetPolicy.targetBudgetMb(
-            totalBytes = memory.totalMem, availableBytes = memory.availMem,
-            lowMemoryThresholdBytes = memory.threshold, lowMemory = memory.lowMemory,
-            forceFloor = forceFloor, floorMb = floor, ceilingMb = ceiling
+            currentBudgetMb = currentBudget,
+            totalBytes = memory.totalMem,
+            availableBytes = memory.availMem,
+            lowMemoryThresholdBytes = memory.threshold,
+            configuredFreeFloorMb = config.cacheFloorMb,
+            lowMemory = memory.lowMemory,
+            forceMinimum = forceMinimum,
+            ceilingMb = ceiling
         ) ?: return@synchronized
 
-        val emergency = forceFloor || memory.lowMemory
-        if (!AdaptiveCacheBudgetPolicy.shouldApply(lastRequestedBudgetMb, target, emergency)) return@synchronized
+        val emergency = forceMinimum || memory.lowMemory
+        if (!AdaptiveCacheBudgetPolicy.shouldApply(currentBudget, target, emergency)) return@synchronized
         val now = SystemClock.elapsedRealtime()
-        val previous = lastRequestedBudgetMb
-        if (!emergency && previous != null && target > previous && now - lastRequestAtMs < RECOVERY_COOLDOWN_MS) return@synchronized
+        if (!emergency && target > currentBudget && now - lastRequestAtMs < RECOVERY_COOLDOWN_MS) return@synchronized
 
         if (engineController.requestAdaptiveCacheBudgetMb(target)) {
             lastRequestedBudgetMb = target
             lastRequestAtMs = now
-            Log.i(TAG, "Queued adaptive expert-cache budget: " + target + " MiB (available=" +
-                memory.availMem / MIB_BYTES + " MiB, lowMemory=" + memory.lowMemory + ", forceFloor=" + forceFloor + ")")
+            Log.i(TAG, "Queued adaptive expert-cache budget: " + target + " MiB (current=" + currentBudget +
+                " MiB, available=" + memory.availMem / MIB_BYTES + " MiB, lowMemory=" + memory.lowMemory +
+                ", forceMinimum=" + forceMinimum + ")")
         }
     }
 
     override fun onTrimMemory(level: Int) {
-        val forceFloor = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+        val forceMinimum = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
         val isPressureSignal = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        if (isPressureSignal) sampleMemory(forceFloor)
+        if (isPressureSignal) sampleMemory(forceMinimum)
     }
 
-    override fun onLowMemory() = sampleMemory(forceFloor = true)
+    override fun onLowMemory() = sampleMemory(forceMinimum = true)
     override fun onConfigurationChanged(newConfig: Configuration) = Unit
-    override fun onActivityResumed(activity: Activity) = sampleMemory(forceFloor = false)
+    override fun onActivityResumed(activity: Activity) = sampleMemory(forceMinimum = false)
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
     override fun onActivityStarted(activity: Activity) = Unit
     override fun onActivityPaused(activity: Activity) = Unit
