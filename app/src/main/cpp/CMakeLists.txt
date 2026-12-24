@@ -11,7 +11,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
 # The normal app build is CPU-only. A Hexagon-enabled native build is performed by
-# scripts/build-hexagon-onedge-engine.sh inside the upstream Snapdragon toolchain image.
+# build-hexagon-onedge-engine.sh inside the upstream Snapdragon toolchain image.
 # That build switches the vendored ggml backend on before llama.cpp is configured.
 option(BMOE_ENABLE_HEXAGON "Enable the optional Hexagon/NPU prefill path" OFF)
 if(BMOE_ENABLE_HEXAGON)
