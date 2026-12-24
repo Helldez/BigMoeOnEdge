@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PASS=0
 FAIL=0
 
@@ -27,10 +27,10 @@ reject() {
     fi
 }
 
-need app/src/main/java/com/bigmoe/onedge/ui/settings/AutoSettingsScreen.kt 'Text("Custom settings")' 'Auto Settings exposes Custom Settings'
+need app/src/main/java/com/bigmoe/onedge/ui/settings/AutoSettingsScreen.kt 'Text(tr("Custom settings"))' 'Auto Settings exposes Custom Settings'
 need app/src/main/java/com/bigmoe/onedge/ui/settings/AutoSettingsScreen.kt 'viewModel::updateCustomTemperature' 'Custom Settings edits per-request sampling'
 need app/src/main/java/com/bigmoe/onedge/ui/settings/AutoSettingsScreen.kt 'viewModel::updateCustomContext' 'Custom Settings edits context/session settings'
-need app/src/main/java/com/bigmoe/onedge/ui/settings/SettingsScreen.kt 'AppVisualStyle.LIQUID_GLASS to "Glass"' 'Appearance exposes the Glass style'
+need app/src/main/java/com/bigmoe/onedge/ui/settings/SettingsScreen.kt 'AppVisualStyle.LIQUID_GLASS to tr("Glass")' 'Appearance exposes the Glass style'
 need app/src/main/java/com/bigmoe/onedge/ui/theme/Theme.kt 'AppVisualStyle.GRADIENT -> Modifier.background' 'Gradient surfaces are implemented'
 need app/src/main/java/com/bigmoe/onedge/ui/theme/Theme.kt 'AppVisualStyle.LIQUID_GLASS -> {' 'Glass surfaces are implemented'
 need app/src/main/java/com/bigmoe/onedge/ui/settings/SettingsScreen.kt 'LaunchedEffect(reloadNeeded) { if (reloadNeeded) modelExpanded = true }' 'Model & loading opens when a reload is required'
