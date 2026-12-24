@@ -10,7 +10,7 @@
   <a href="https://github.com/hamodexd217/BigMoeOnEdge-plus/releases/latest">Latest APK</a> ·
   <a href="https://github.com/hamodexd217/BigMoeOnEdge-plus/issues">Issues</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="docs/RELEASE_NOTES_0.6.5.md">Release notes</a> ·
+  <a href="docs/RELEASE_NOTES_0.7.1.md">Release notes</a> ·
   <a href="docs/STATUS.md">Testing status</a>
 </p>
 
@@ -20,7 +20,7 @@
 
 BigMoeOnEdge+ runs local `.gguf` models on Android. It handles dense and Mixture-of-Experts (MoE) models, keeps conversations on the device, streams answers with their reasoning, and can search the web, use tools, read images through compatible `mmproj` files, edit files, and serve the loaded model over an optional local API.
 
-**Version 0.7.1** (`versionCode` 21). The native engine is upstream BigMoeOnEdge 0.39.0's streaming and I/O stack with this app's own session layer on top, built against a vendored llama.cpp. This repository is the source; build it to get an APK (see [Build from source](#build-from-source)). **0.7.0 was assembled without a build environment**: it compiles and its host tests pass, but it has not been run on a device ([merge report](docs/UPSTREAM_0.39_MERGE.md)).
+**Version 0.7.1** (`versionCode` 21). The Android app uses the native engine under `app/src/main/cpp/`, based on BigMoeOnEdge 0.39.0 with this app's session layer and vendored llama.cpp. The repository also contains a separate `upstream/` source snapshot. Experimental changes committed there on 2026-12-24 are **not integrated into the Android app and are not part of the 0.7.1 APK**. Build the Android app as described in [Build from source](#build-from-source).
 
 ## What's new in 0.7.1 and 0.7.0
 
@@ -35,7 +35,7 @@ The full list is in the [changelog](CHANGELOG.md) and the [release notes](docs/R
 | Long chats | Auto-compact: when a chat nears the context size the model summarizes its oldest messages and continues from the summary (Settings → Context), instead of silently forgetting them |
 | Languages | 16 interface languages (Settings → Language), Arabic and Persian right-to-left; English fallback per text; see docs/localization.md |
 | Engine | Upstream 0.39.0 streaming/IO stack and its fixes; expert tensors discovered from the file instead of a per-architecture table; cancel/teardown fixes |
-| Builds | New `build.yml`: APK, plus Linux / Windows / macOS desktop builds of the original project (bundled under `upstream/`) |
+| Builds | `build.yml` builds/tests the CPU Android app and host-core tests; `android-npu.yml` is a separate manual NPU build; `import-source-zip.yml` imports source ZIPs. Desktop builds are not run by repository CI. |
 
 ## Features
 
@@ -97,7 +97,7 @@ The app can expose its loaded model over a local HTTP API for other tools on the
 
 ## Download
 
-Use the [latest published APK](https://github.com/hamodexd217/BigMoeOnEdge-plus/releases/latest). An APK only contains these changes if it was built from this source after they were made — check **Settings** or the release page for version 0.6.5.
+Use the [latest published APK](https://github.com/hamodexd217/BigMoeOnEdge-plus/releases/latest). An APK only contains these changes if it was built from this source after they were made — check **Settings** or the release page for version 0.7.1.
 
 ## Build from source
 
@@ -117,11 +117,15 @@ The APK is written under `app/build/outputs/apk/debug/`. For GitHub Actions, mak
 
 The default build targets `arm64-v8a`. The optional Hexagon/NPU path needs its own toolchain and packaged runtime libraries; a Snapdragon chipset alone does not mean the NPU backend is present in a given APK. See [`docs/npu-android-build.md`](docs/npu-android-build.md).
 
-Quick static check (no Gradle needed): `bash scripts/verify-requested-features.sh`.
+Quick static source-integration check (no Gradle needed): `bash ./verify-requested-features.sh`. This is not a compiler or a device test.
 
-### CI: `.github/workflows/build.yml`
+### CI workflows
 
-One workflow builds everything the repository can build: the CPU APK and its Kotlin unit tests; the **NPU APK** (Snapdragon Hexagon backend, built in Qualcomm's toolchain image; skip it on a manual run by unticking *npu*); the engine core's host tests (`ci/core-host`) on Linux x64/arm64, macOS and Windows; and the original project's `bmoe-cli`, `bmoe-server` and `bmoe-desktop` (from `upstream/`) on Linux x64/arm64, macOS arm64/x64 and Windows x64/arm64. A `v*` tag publishes everything as one GitHub release using `docs/RELEASE_NOTES_<version>.md`. Set the three signing secrets (`docs/SIGNING.md`) for a release-signed APK; without them the APK is signed with a throwaway debug key. The two APKs share the package name, signing key and version code, so either installs over the other. The desktop builds are separate from the Android app: they do not contain this app's session layer.
+- **`.github/workflows/build.yml`** runs on pushes and pull requests to `main` (and can be started manually). It runs source-integration checks, builds and runs the host-core C++ tests from `ci/core-host/` on Linux, Windows and macOS, and runs Android JVM unit tests plus a CPU-only APK build. The host-core target is built from `app/src/main/cpp/core/`; it does not test the separate `upstream/` engine tree. The APK is uploaded as a workflow artifact.
+- **`.github/workflows/android-npu.yml`** is a separate **manual** workflow. It builds the app's Hexagon JNI engine inside the pinned Snapdragon toolchain image, keeps ARM64 JNI libraries in `app/src/main/jniLibs/arm64-v8a/`, keeps Hexagon DSP skeletons in `app/src/main/assets/hexagon/`, verifies both locations, and packages an NPU-enabled debug APK. A successful package is not proof that HTP executed on a physical phone.
+- **`.github/workflows/import-source-zip.yml`** is not a build: pushing a ZIP to the repository root triggers an import that replaces tracked root contents with that archive while preserving `.github/`. Only use it with a trusted, correctly prepared source archive.
+
+There is currently no CI job building `upstream/bmoe-cli`, `upstream/bmoe-server` or `upstream/bmoe-desktop`. The `upstream/` tree declares `llama.cpp` and `webview` as Git submodules; their contents are not stored in this repository. The Android app's build uses `app/src/main/cpp/` and its own vendored llama.cpp.
 
 ## Project layout
 
@@ -137,11 +141,11 @@ app/src/main/java/com/bigmoe/onedge/
 app/src/main/cpp/
   core/       native inference engine: upstream 0.39.0's streaming/IO stack + this app's session layer
   third_party/ vendored llama.cpp source
-upstream/     the original BigMoeOnEdge 0.39.0, unchanged: desktop builds in CI, and the base for the next merge
-ci/core-host/ host (Linux/Windows/macOS) build of the engine core's tests
+upstream/     a tracked BigMoeOnEdge 0.39.0 source snapshot plus later experimental changes; llama.cpp/webview submodules are not vendored
+ci/core-host/ host (Linux/Windows/macOS) build of the Android app's engine-core tests
 patches/      reproducible project-specific native patches
 docs/         architecture, model loading, API, tools, porting and validation notes
-scripts/      offline checks and diagnostics helpers
+Root scripts  offline source checks, validators and Android NPU build/payload helpers
 .github/workflows/  CI workflows
 ```
 
@@ -154,7 +158,7 @@ scripts/      offline checks and diagnostics helpers
 - **Prefill speed** is shown after each generation round, because the engine only reports the prompt size when a round ends.
 - Behaviour varies by architecture, quantization, context length, engine build options, Android version and thermal state. Estimated memory or speed figures are not measurements. The optional API and NPU path need more real-device testing.
 
-Run `bash scripts/verify-requested-features.sh` for a quick static check of the source; [`docs/STATUS.md`](docs/STATUS.md) lists what has been checked and how.
+Run `bash ./verify-requested-features.sh` for a quick static check of the source; [`docs/STATUS.md`](docs/STATUS.md) lists what has been checked and how.
 
 ## Credits and license
 
