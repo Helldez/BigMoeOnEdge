@@ -3,7 +3,7 @@
 # Usage: verify-npu-payload.sh <jniLibs/arm64-v8a> <assets/hexagon>
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JNI_DIR="${1:-$ROOT/app/src/main/jniLibs/arm64-v8a}"
 DSP_DIR="${2:-$ROOT/app/src/main/assets/hexagon}"
 engine_required=(libonedge-engine.so libc++_shared.so)
