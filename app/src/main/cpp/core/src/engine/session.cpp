@@ -624,6 +624,9 @@ void Session::set_reasoning_effort(const std::string & level) {
 void Session::set_cache_budget_mb(int mib) {
     impl_->source.set_cache_budget((size_t) std::max(0, mib) * 1024ull * 1024ull);
 }
+int Session::cache_budget_mb() const {
+    return static_cast<int>(impl_->source.cache_budget() / (1024ull * 1024ull));
+}
 // Teacher-forced perplexity. See PplRequest for why the batch is labelled decode.
 PplResult Session::perplexity(const PplRequest & req) {
     auto & im = *impl_;
