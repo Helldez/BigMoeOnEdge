@@ -8,6 +8,7 @@ add_library(bmoe_core STATIC
     src/config.cpp
     src/log.cpp
     src/engine/cache_brake.cpp
+    src/engine/llama_error_capture.cpp
     src/moe/expert_layout.cpp
     src/moe/tensor_names.cpp
     src/engine/ngram_draft.cpp
@@ -41,6 +42,7 @@ if(BMOE_HAVE_LLAMA)
         src/moe/gate_gemv.cpp
         src/moe/device_arena.cpp
         src/engine/session.cpp
+        src/engine/llama_log_bridge.cpp
         src/engine/context_checkpoints.cpp
         src/engine/prefill_device.cpp
         src/engine/prefill_path.cpp
