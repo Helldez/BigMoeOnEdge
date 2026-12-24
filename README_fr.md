@@ -24,6 +24,15 @@ mémoire les poids dont chaque token a besoin et les experts les plus utilisés,
 quand le modèle le demande. Il fonctionne avec le matériel que vous avez déjà, du téléphone au GPU de centre de données : le CPU seul,
 un GPU intégré, un NPU, ou une ou plusieurs cartes graphiques de n'importe quel fabricant, sur Android, iOS, macOS, Windows et Linux. Il est construit sur llama.cpp.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/how-it-works-dark.gif">
+    <img src="docs/assets/screens/how-it-works-light.gif" width="800" alt="Un dessin muet en quatre scènes. Un modèle de 36 Go et 16 Go de mémoire : les experts les plus utilisés restent en mémoire, le reste est lu depuis le disque. Le plan pour un portable de 16 Go : disque, mémoire, GPU pour le prompt, CPU pour la réponse, 20 tokens par seconde. Le même plan sur un téléphone, un PC avec une carte et plusieurs cartes. N'importe quel modèle MoE, n'importe quelle quantification, sur Android, iPhone, Mac, Windows et Linux.">
+  </picture>
+</p>
+
+<p align="center">▶ <a href="https://helldez.github.io/BigMoeOnEdge/#video">Voir la vidéo complète, avec la voix (en anglais)</a> (2:50)</p>
+
 <table align="center">
 <tr>
 <td align="center" width="25%" valign="middle">

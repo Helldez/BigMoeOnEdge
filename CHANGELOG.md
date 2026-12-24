@@ -6,6 +6,11 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+- **The README opens on a drawing of how the engine works**, silent and in a loop: a model larger than the
+  memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
+  system. In light and dark, in every language's README, with a link to the full video with a voice.
+
 ## [0.59.0] - 2026-12-20
 
 ### Added
