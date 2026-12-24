@@ -58,6 +58,15 @@ if(IOS)
     set(BMOE_BACKEND_MODULES OFF CACHE BOOL "" FORCE)
 endif()
 
+# --- Exceptions through the C API ---------------------------------------------------
+# A backend that lost its device can throw, and the throw crosses ggml's and llama.cpp's functions, which are
+# extern "C". CMake's default for MSVC, /EHsc, tells the compiler such a function never throws, so it may drop the
+# catch around a call to one and the process ends instead. /EHs keeps those catches. The whole build, llama.cpp
+# included: the throw passes through its frames too.
+if(MSVC)
+    string(REPLACE "/EHsc" "/EHs" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
 # --- Warnings and sanitizers ---------------------------------------------------------
 # The warning level is this project's, applied to its own targets only (bmoe_apply_warnings, at
 # the end of this file): llama.cpp keeps the flags upstream builds it with. Off by default so a

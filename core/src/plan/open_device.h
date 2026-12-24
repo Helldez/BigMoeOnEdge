@@ -51,6 +51,9 @@ inline bool device_computes(ggml_backend_dev_t dev) {
             float two = 0.0f;
             try {
                 buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
+                // The result starts wrong: the memory may still hold an earlier check's right answer, and
+                // a device that reports a graph it did not compute would pass on it.
+                if (buf) ggml_backend_tensor_set(sum, &two, 0, sizeof(two));
                 if (buf) ggml_backend_tensor_set(a, &one, 0, sizeof(one));
                 if (buf && ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS)
                     ggml_backend_tensor_get(sum, &two, 0, sizeof(two));

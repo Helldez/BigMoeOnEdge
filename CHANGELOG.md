@@ -33,6 +33,8 @@ Semantic Versioning.
   prompt's widest pass, since a loss shows on a later graph than the one that caused it, and a prompt of a few tokens
   keeps none. Routing read back from a device that failed ends the turn instead of the process; a device lost during its
   answer check is no longer kept as one that computes wrong answers; and one lost while it is probed is a failed probe.
+- **On Windows an error a device throws ends the turn, not the program.** The build told the compiler that llama.cpp's C
+  functions never throw, so it could leave out the code that catches what a backend throws through them.
 - **A saved reasoning level the model does not have no longer fails every turn.** More templates name the levels they take
   (gpt-oss among them) and refuse the others. A level saved in the settings is left out for such a model, with a line in
   the log, also where only the template says no; a level the request itself asks is refused as before, with the levels the model takes.
