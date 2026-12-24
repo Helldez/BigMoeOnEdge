@@ -505,6 +505,9 @@ double choose_spec(Plan & p,
                    const Placement & projected,
                    const PlanRequest & req,
                    const PlannerPolicy & pol);
+// A whole model held on a device that reads the host's own memory (a phone's NPU): arm n-gram
+// drafts, since a verify batch there reads no more of the model than one token does.
+void choose_ngram_resident(Plan & p, const HardwareProfile & hw, const ModelProfile & m, const PlanRequest & req);
 // What a configuration that drafts with the caller's draft decodes at, priced; 0 without a price.
 double
 drafting_rate(const RunConfig & c, const HardwareProfile & hw, const ModelProfile & m, const PlannerPolicy & pol);

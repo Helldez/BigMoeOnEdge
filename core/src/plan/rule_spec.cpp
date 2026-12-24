@@ -478,6 +478,43 @@ double tier_side_tps(const RunConfig & c, const PlanRequest & req, const Measure
     return cache ? mk.device_cache_tps : mk.no_device_cache_tps;
 }
 
+void choose_ngram_resident(Plan & p, const HardwareProfile & hw, const ModelProfile & m, const PlanRequest & req) {
+    // dt:plan.spec.ngram
+    RunConfig & c = p.config;
+    if (req.is_pinned("spec") || req.is_pinned("trial-spec")) return;
+    if (c.spec.enabled() || c.moe.enabled) return;
+    // Whole model on a device that reads this computer's memory (shared host memory, e.g. HTP0):
+    // the weights sit in memory the device can read, a verify batch costs no extra weight reads,
+    // and the lookup costs nothing where the text does not repeat. Held on the cores, or streamed,
+    // leave it off: there it costs on prose and widens the streamer's reads (docs/ngram.md).
+    if (c.device_split.empty() || !devices_share_host_memory(hw)) return;
+    const uint64_t budget = budget_bytes(hw);
+    if (budget == 0 || m.file_bytes > budget) return;
+    const KnobTrialConfig & t = c.trial;
+    if (t.device_tier >= 0 || t.width_side >= 0 || t.shared_device_side >= 0 || t.spec_side >= 0 || t.staging_side >= 0)
+        return; // a timed trial disables rate timing on a drafting load, so the draft waits for it
+    // An untimed answer check (answer_device alone) is not a timed trial and runs raw decodes; it
+    // is left to proceed beside the draft.
+    std::string devices;
+    for (const auto & e : c.device_split)
+        if (e.second > 0) devices += (devices.empty() ? "" : ", ") + e.first;
+    if (devices.empty()) return;
+    c.spec.source = DraftSource::ngram;
+    if (!req.is_pinned("draft") && c.spec.draft_max < 8) c.spec.draft_max = 8;
+    Decision d;
+    d.knob = "spec";
+    d.value = c.spec.source_name();
+    d.source = Source::Derived;
+    d.brief = "n-gram lookup";
+    d.reason = "the model is held whole on " + devices +
+               ", a device that reads this computer's own memory, so a verify batch reads no more of the model "
+               "than one token does; the text so far drafts up to " +
+               std::to_string(c.spec.draft_max) +
+               " tokens and the answer is unchanged (measured on a resident Qwen3-8B: 12.9 -> 43.0 tok/s, "
+               "docs/ngram.md); set --spec off to leave it off";
+    p.decisions.push_back(std::move(d));
+}
+
 } // namespace plan_rules
 
 } // namespace bmoe

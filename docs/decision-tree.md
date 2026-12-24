@@ -1045,6 +1045,7 @@ flowchart TD
     plan_spec["<b>plan.spec</b><br/>A model drafts where its verify is priced faster than no draft"]
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
+    plan_spec_ngram["<b>plan.spec.ngram</b><br/>Arm n-gram drafts for a model held on a shared-memory device"]
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
@@ -1069,6 +1070,7 @@ flowchart TD
     plan_threads -->|"unmeasured"| plan_threads_trial
     plan_spec -->|"asked"| plan_spec_sides
     plan_spec_sides -->|"every draft timed, not the decode without one"| plan_spec_off_windows
+    plan_spec -->|"the model is held whole on a device that reads the host's own memory, and no draft is armed"| plan_spec_ngram
     plan_facts_settle -.-> plan_facts_isolated
     plan_facts_isolated -.-> plan_facts_routing
     plan_facts_routing -.-> plan_facts_knobs
@@ -1967,6 +1969,17 @@ flowchart TD
   load whose answers ended before its windows did, lands here. No load is armed without a draft
   (`trial.spec_side = 0`): it would serve every answer on the side the drafts' own numbers expect to
   lose, as on a rented 32 GB card where the head decoded 341 and 279 tok/s and that load 204.
+
+#### `plan.spec.ngram` — Arm n-gram drafts for a model held on a shared-memory device
+- parent: `plan.spec`
+- when: the model is held whole on a device that reads the host's own memory, and no draft is armed
+- code: `core/src/plan/rule_spec.cpp` · `choose_ngram_resident`
+- condition: `if (req.is_pinned("spec") || req.is_pinned("trial-spec")) return;`
+- A whole model held on a device that reads the host's memory (a phone's NPU, HTP0): its weights sit
+  in memory the device can read, so a verify batch costs no extra weight reads. Arms n-gram drafts at
+  width 8 (unless `--draft` is pinned) when the model fits the budget, no timed trial is pending, and
+  `spec`/`trial-spec` are not pinned; `--spec off` opts out. Models on the cores or streamed leave it
+  off (`docs/ngram.md`).
 
 ## open — loading a model
 
