@@ -279,6 +279,8 @@ void choose_shared_device(Planning & s, uint64_t resident) {
         c.buft_overrides.clear();
         c.device_split.assign(1, {dev.name, layers});
         s.whole_on_shared_device = true;
+        s.p.side_memory.host = std::max(s.p.side_memory.host, resident + cand.compute - cand.own);
+        s.p.side_memory.devices[dev.name] = held_with_every_layer(s.placement, dev, resident);
         // The probes let the device through; what this model answers there is compared by the load
         // that moves it, once: a device the record already confirmed for it is not asked again.
         const bool confirmed = mk.device_answer(dev.name) > 0;
@@ -422,6 +424,7 @@ void choose_shared_device(Planning & s, uint64_t resident) {
 void choose_shared_device_dense(Planning & s) {
     size_budget(s);
     residency_regime(s); // the books the candidate reads: what the model holds here, the projector's side
+    s.p.side_memory.host = s.held_all();
     choose_shared_device(s, s.held_all());
 }
 
@@ -633,6 +636,9 @@ Plan shared_device_cache(Plan p,
         drop_decisions(q, "devices");
     }
     move_stream_account(q, dev->name, cache_bytes, cache_bytes - std::min(cache_bytes, own));
+    q.side_memory.devices[dev->name] = beside + cache_bytes;
+    // This pool is the host's too: the driver's working set is a second ceiling, not extra RAM.
+    q.side_memory.host = beside + cache_bytes - std::min(own, cache_bytes);
     if (!req.is_pinned("force-cache")) drop_decisions(q, "force-cache");
     // A prompt's wide passes borrow the cache's memory while they run (the cache empties before each and refills from
     // the misses after), so a pass as wide as the cache and the small batches' buffers hold together costs the answer
@@ -797,6 +803,7 @@ Plan shared_device_cache(Plan p,
     const bool confirmed = mk.device_answer(dev->name) > 0;
     if (!confirmed) c.trial.answer_device = dev->name;
     c.fallback = std::make_shared<const RunConfig>(p.config);
+    q.fallback_memory = p.memory_to_open();
     d.value = u64s(mib(cache_bytes));
     d.source = sized_by_caller || named ? Source::Operator : cache_timed > 0.0 ? Source::Measured : Source::Derived;
     d.brief = "Every layer on " + dev->name + ", its experts from a " + size_brief(cache_bytes) +

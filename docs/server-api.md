@@ -1876,11 +1876,12 @@ is applied all the same). Without a body, or with `load` false, nothing is loade
 asks for `load`, so this rule is written once, here.
 
 In Auto mode the load opens the plan just shown without repeating the compute, storage or placement
-probes if it was measured without a model loaded and its settings, pinned keys, model and paired files,
-and available host and device memory (including the estimate of compressible host memory) still match.
-Changes in available memory of at most the smaller of 64 MiB or 0.5% of total memory count as ordinary
-bookkeeping noise; finite locked-memory budgets use their own size for this tolerance. An unavailable
-free-memory reading never qualifies for reuse. If the conditions changed or could not be verified,
+probes if it was measured without a model loaded and it still fits. The model, paired files, hardware
+and planning knobs (including their pins) must still match. Request-only settings and ordinary sampler
+changes do not invalidate placement. Changing between greedy and sampled decoding can invalidate it
+when the planner can arm an automatic draft. A rise in available memory is fine; a fall matters when
+the selected footprint no longer fits the host or a particular device, including any locks the plan requires. A shared GPU also has a driver limit: its memory is not extra host RAM.
+An unknown free-memory reading never proves a fit. If conditions changed or could not be verified,
 the regular Auto load measures again after unloading, with the reason in the first
 `plan_progress.label` and in the Apply response's `replan_reason`. A normal model load still measures
 as before. Stop during an admitted Apply check stops its load. Loading a past run is unchanged.

@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+- **The README opens on a drawing of how the engine works**, silent and in a loop: a model larger than the
+  memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
+  system. In light and dark, in every language's README, with a link to the full video with a voice.
+
+### Fixed
+- **Apply plan opens the measured plan in Auto mode** (#899). A plan that still fits the host and
+  each device opens without another measurement. When a planning setting, model file or required
+  memory budget makes the plan stale, the server explains why it measures again.
+
 ## [0.59.0] - 2026-12-20
 
 ### Added
@@ -26,9 +36,6 @@ Semantic Versioning.
   list; `GET /api/plan`'s `model_facts` carries `arch`, `n_layer`, `n_moe_layer` and `resident_bytes`.
 
 ### Fixed
-- **Apply plan opens the measured plan in Auto mode** (#899; fix pending the next release). When its
-  model, operator settings and available memory still match, Apply skips the second measurement;
-  otherwise every UI is told why a fresh plan is needed.
 - **The NVIDIA and AMD GPU packs are on the release again.** v0.58.0 and the first v0.59.0 build went out
   without them: since the llama.cpp of 0.58.0 the AMD module's device code, for every GPU llama.cpp
   builds it for, is about 2 GB, too large to link, and a pack waited on both modules, so the NVIDIA

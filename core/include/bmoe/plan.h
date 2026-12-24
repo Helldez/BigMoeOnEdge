@@ -16,6 +16,7 @@
 #include "bmoe/config.h"
 #include "bmoe/placement.h"
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,6 +86,14 @@ enum class Regime {
 
 const char * regime_name(Regime r);
 
+// The footprint of a resolved load, not all the memory that was free while planning it.
+struct PlanMemory {
+    uint64_t host = 0, locked_store = 0, locked_in_place = 0;
+    std::map<std::string, uint64_t> devices;
+    // Alternatives run one at a time, so each pool needs the larger demand, not their sum.
+    void cover(const PlanMemory & other);
+};
+
 struct Plan {
     RunConfig config;    // the resolved run, ready to hand to the engine
     Placement placement; // what the first stage decided, for the session to apply at load
@@ -114,6 +123,11 @@ struct Plan {
     // wherever the engine has no way to express a per-group choice. Keeping both is what makes a
     // prediction checkable against the run it produced.
     Allocation allocation;
+
+    // Charges known only where a side is chosen: a model run whole (which has no streaming
+    // ledger), a shared GPU's working set, and any configured fallback, which runs in its place.
+    PlanMemory side_memory, fallback_memory;
+    PlanMemory memory_to_open() const;
 
     // Human-readable multi-line rationale: one line per decision, plus the regime, the allocation
     // and the decline. This is what `--plan` prints.

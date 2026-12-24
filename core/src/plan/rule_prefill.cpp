@@ -362,6 +362,7 @@ Allocation fit_prefill_device(Planning & s,
     }
     ai = with;
     p.config.prefill.device = best.name;
+    p.side_memory.devices[best.name] = prefill_need(s.model, slots) + compute_buffer_on(s.placement, &best);
     bound_prefill_width(s);
     p.config.prefill.best_effort = true;
     p.config.prefill.slots = slots;
@@ -406,6 +407,8 @@ Allocation plan_prefill(Planning & s, AllocationInputs & ai) {
             for (const ComputeDevice & d : *list)
                 if (!d.is_cpu && d.name == p.config.prefill.device) dev = &d;
         charge_prefill(s, dev, ai, p.config.prefill.slots, p.config.prefill.slots_on_demand);
+        p.side_memory.devices[p.config.prefill.device] =
+            prefill_need(s.model, p.config.prefill.slots) + compute_buffer_on(s.placement, dev);
         Allocation alloc = allocate(hw, s.host_model, ai, s.pol);
         s.note("prefill-device", p.config.prefill.device, Source::Operator,
                "Prompts run on " + p.config.prefill.device + ", as you set it; it takes " +

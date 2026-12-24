@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <limits>
 
 namespace bmoe::server {
 
@@ -26,11 +25,61 @@ struct PlanApplyStamp {
 
 namespace {
 
-std::map<std::string, std::string> planning_values(const RunConfig & cfg) {
-    std::map<std::string, std::string> out;
+// Preserve pins as well as values for knobs the planner can choose. Request-only knobs,
+// output diagnostics and sampler values are still passed to the session, not baked into placement.
+bool planning_setting(const ParamDesc & d) {
+    if (d.scope == ParamScope::Request || d.group == ParamGroup::Sampling) return false;
+    // These control the opened session's input, sampling or diagnostics, not its placement
+    // or buffers. Memory- and execution-shaping knobs (even debugging force-cache) stay in.
+    static const std::vector<std::string> runtime_only = {"lora-scale",
+                                                          "trial-window",
+                                                          "decide-probe",
+                                                          "predict-log",
+                                                          "llama-debug",
+                                                          "cache-discard-drop",
+                                                          "device-cache-fill-delay-us",
+                                                          "checkpoint-min-step",
+                                                          "prefill-verify",
+                                                          "mtp-p-min",
+                                                          "ngram-min-match",
+                                                          "ngram-max-match",
+                                                          "drop-renorm",
+                                                          "drop-in-prefill"};
+    return std::find(runtime_only.begin(), runtime_only.end(), d.key) == runtime_only.end();
+}
+
+std::map<std::string, std::pair<std::string, bool>> planning_values(const RunConfig & cfg,
+                                                                    const std::vector<std::string> & pins) {
+    std::map<std::string, std::pair<std::string, bool>> out;
     for (const ParamDesc & d : params())
-        out[d.key] = d.get(cfg);
+        if (planning_setting(d)) out[d.key] = {d.get(cfg), std::find(pins.begin(), pins.end(), d.key) != pins.end()};
     return out;
+}
+
+bool draft_sampling_changed(const PlanBasis & b, const RunConfig & cfg, const std::vector<std::string> & pins) {
+    // rule_spec arms an automatic draft only for a greedy, unpenalized session. Temperature
+    // magnitudes and sampler pins are not themselves planner inputs.
+    const auto samples = [](const RunConfig & c) { return c.sampling.temp > 0.0f || c.sampling.penalized(); };
+    const ModelProfile & m = b.facts.model;
+    return (m.has_mtp || !m.drafter.path.empty() || !m.mtp_head_file.path.empty()) &&
+           std::find(pins.begin(), pins.end(), "spec") == pins.end() &&
+           std::find(pins.begin(), pins.end(), "trial-spec") == pins.end() && samples(b.cfg) != samples(cfg);
+}
+
+// A normally irrelevant option may make a particular measured combination invalid. Check
+// that combination cheaply (for example, a runtime diagnostic versus a chosen routing mode).
+bool runtime_edits_conflict(const PlanBasis & b, const RunConfig & current) {
+    RunConfig resolved = b.facts.plan.config;
+    bool edited = false;
+    std::string error;
+    for (const ParamDesc & d : params()) {
+        if (planning_setting(d)) continue;
+        const auto next = d.get(current);
+        if (next == d.get(b.cfg)) continue;
+        if (!d.set(resolved, next, error)) return true;
+        edited = true;
+    }
+    return edited && !validate(resolved).ok && validate(b.facts.plan.config).ok;
 }
 
 std::map<std::string, std::vector<FileStamp>> planning_files(const RunConfig & cfg) {
@@ -48,23 +97,10 @@ std::map<std::string, std::vector<FileStamp>> planning_files(const RunConfig & c
     return out;
 }
 
-bool free_changed(uint64_t before, uint64_t now, uint64_t total) {
-    // Available memory fluctuates with ordinary bookkeeping. Use the same scale as the
-    // settling probe (64 MiB / 0.5%), capped to the smaller allowance for plan reuse.
-    constexpr uint64_t noise_max = 64ull << 20;
-    constexpr uint64_t noise_divisor = 200;
+// A new ceiling matters only if it fell through a charge that the chosen plan will make.
+bool lost_fit(uint64_t before, uint64_t now, uint64_t need) {
     // dt:srv.load.apply-budget
-    return before == 0 || now == 0 || total == 0 ||
-           (before > now ? before - now : now - before) > std::min(noise_max, total / noise_divisor);
-}
-
-bool lock_budget_changed(uint64_t before, uint64_t now) {
-    // A zero grant and an unbounded grant are not fluctuating counters. Positive finite
-    // wired-memory budgets can move a little, too, but compare noise to that budget, not
-    // the whole machine's RAM: a small grant must not lose most of itself under the tolerance.
-    if (before == now) return false;
-    const uint64_t unbounded = std::numeric_limits<uint64_t>::max();
-    return before == unbounded || now == unbounded || free_changed(before, now, std::min(before, now));
+    return now < before && now < need;
 }
 
 } // namespace
@@ -80,7 +116,7 @@ HardwareProfile App::plan_hardware() {
     });
 }
 
-std::string App::why_remeasure(const PlanOutcome & p) {
+std::string App::why_remeasure(const PlanOutcome & p, PlanOutcome & other) {
     // dt:srv.load.apply-valid
     if (!p.apply_stamp || !p.basis) return "the plan has no live measurement to reuse";
     const PlanApplyStamp & old = *p.apply_stamp;
@@ -89,7 +125,9 @@ std::string App::why_remeasure(const PlanOutcome & p) {
     if (host.loaded_or_loading()) return "a model has been loaded since the measurement";
     RunConfig cfg = store.planning_config();
     pair_files(cfg, /*weigh*/ true);
-    if (planning_values(p.basis->cfg) != planning_values(cfg) || old.pinned != store.operator_keys())
+    const auto pins = store.operator_keys();
+    if (planning_values(p.basis->cfg, old.pinned) != planning_values(cfg, pins) ||
+        (draft_sampling_changed(*p.basis, cfg, pins) || runtime_edits_conflict(*p.basis, cfg)))
         return "the settings changed since the measurement";
     const auto files = planning_files(cfg);
     if (old.files != files) return "the model or a companion file changed since the measurement";
@@ -101,31 +139,79 @@ std::string App::why_remeasure(const PlanOutcome & p) {
     const HardwareProfile now = plan_hardware();
     if (measured.devices.size() != now.devices.size() || hardware_fingerprint(measured) != hardware_fingerprint(now))
         return "the hardware changed since the measurement";
-    const uint64_t measured_holdable = measured.holdable_bytes ? measured.holdable_bytes : measured.residency_budget;
-    const uint64_t now_holdable = now.holdable_bytes ? now.holdable_bytes : now.residency_budget;
-    if (free_changed(measured.residency_budget, now.residency_budget, now.memory_total) ||
-        free_changed(measured_holdable, now_holdable, now.memory_total) ||
-        measured.holdable_from != now.holdable_from || measured.anon_overflow != now.anon_overflow ||
-        measured.reclaim_exempt_max != now.reclaim_exempt_max ||
-        lock_budget_changed(measured.lockable_bytes, now.lockable_bytes) ||
-        measured.lockable_bytes_known != now.lockable_bytes_known ||
-        lock_budget_changed(measured.lock_in_place_bytes, now.lock_in_place_bytes) ||
-        measured.lock_in_place_bytes_known != now.lock_in_place_bytes_known)
-        return "the available host memory changed since the measurement";
+    const Plan & plan = p.basis->facts.plan;
+    PlanMemory need = plan.memory_to_open();
+    if (p.names_side()) {
+        // The same alternate load already prepared before opening a named side; it runs in
+        // place of that side, not alongside it. Its prices come from the original probes.
+        other = plan_other_side(p);
+        if (other.ok && other.basis) need.cover(other.basis->facts.plan.memory_to_open());
+    }
+    if (!need.host && need.devices.empty()) return "the measured memory footprint could not be checked";
+    if (!measured.residency_budget || !now.residency_budget || !now.memory_total)
+        return "the available host memory could not be checked";
+    if (measured.anon_overflow != now.anon_overflow) return "the host memory policy changed since the measurement";
+    const auto holdable = [](const HardwareProfile & hw) {
+        return hw.holdable_bytes ? hw.holdable_bytes : hw.residency_budget;
+    };
+    // Converting one dense tensor is bounded by the raw residency grant even on a platform
+    // with additional compressible headroom (dense_pending_bytes).
+    const uint64_t dense =
+        std::max(plan.dense_pending_bytes, other.basis ? other.basis->facts.plan.dense_pending_bytes : 0);
+    const uint64_t single = std::min(dense, p.basis->facts.model.largest_dense_tensor);
+    if (lost_fit(holdable(measured), holdable(now), need.host) ||
+        (single <= measured.residency_budget && lost_fit(measured.residency_budget, now.residency_budget, single)))
+        return "the measured plan no longer fits in the available host memory";
+    if ((need.locked_store && (!measured.lockable_bytes_known || !now.lockable_bytes_known)) ||
+        (need.locked_in_place && (!measured.lock_in_place_bytes_known || !now.lock_in_place_bytes_known)))
+        return "the locked host memory needed by the plan could not be checked";
+    if (lost_fit(measured.lockable_bytes, now.lockable_bytes, need.locked_store) ||
+        lost_fit(measured.lock_in_place_bytes, now.lock_in_place_bytes, need.locked_in_place) ||
+        (need.locked_store && lost_fit(measured.reclaim_exempt_max, now.reclaim_exempt_max,
+                                       std::min(need.locked_store, p.basis->facts.model.largest_dense_tensor))))
+        return "the measured plan no longer fits in the available locked host memory";
     // The CPU's memory is already checked above. The fingerprint also checks device order and
     // capacity, so each remaining entry is compared with the same registered device.
-    for (size_t i = 0; i < now.devices.size(); ++i) {
-        const ComputeDevice & before = measured.devices[i];
-        const ComputeDevice & dev = now.devices[i];
+    const auto check_device = [&](const ComputeDevice & before, const ComputeDevice & dev) -> std::string {
         if (before.name != dev.name || before.backend != dev.backend || before.physical_id != dev.physical_id ||
-            before.is_cpu != dev.is_cpu || before.memory_total != dev.memory_total)
+            before.is_cpu != dev.is_cpu || before.memory_total != dev.memory_total ||
+            (before.shares_host_memory != Tri::Unknown && dev.shares_host_memory != Tri::Unknown &&
+             before.shares_host_memory != dev.shares_host_memory))
             return "the hardware changed since the measurement";
         // The backend's cheap memory property does not report a device's firmware-reserved
         // carve-out separately. Where a plan relies on that private budget it must re-measure it.
         if (before.private_memory_total > 0)
             return "the private device memory could not be checked without measuring again";
-        if (!dev.is_cpu && free_changed(before.memory_free, dev.memory_free, dev.memory_total))
-            return "the available memory of " + dev.name + " changed since the measurement";
+        if (dev.is_cpu) return {};
+        if (!before.memory_free || !dev.memory_free || !dev.memory_total)
+            return "the available memory of " + dev.name + " could not be checked";
+        const auto used = need.devices.find(dev.name);
+        if (used != need.devices.end()) {
+            if (lost_fit(before.memory_free, dev.memory_free, used->second))
+                return "the measured plan no longer fits in the available memory of " + dev.name;
+        } else if (plan.config.n_gpu_layers != 0 && plan.config.device_use != DeviceUse::CpuOnly &&
+                   plan.placement.projected_use.empty() &&
+                   lost_fit(before.memory_free, dev.memory_free, plan.placement.device_bytes)) {
+            return "the device placement could not be checked for " + dev.name;
+        }
+        return {};
+    };
+    for (size_t i = 0; i < now.devices.size(); ++i) {
+        const auto reason = check_device(measured.devices[i], now.devices[i]);
+        if (!reason.empty()) return reason;
+    }
+    const auto named_device = [](const auto & devices, const std::string & name) -> const ComputeDevice * {
+        for (const auto & d : devices)
+            if (d.name == name) return &d;
+        return nullptr;
+    };
+    for (const auto & [name, bytes] : need.devices) {
+        if (!bytes || named_device(now.devices, name)) continue;
+        const auto * previous = named_device(measured.other_backends, name);
+        const auto * current = named_device(now.other_backends, name);
+        if (!previous || !current) return "the device placement could not be checked for " + name;
+        const auto reason = check_device(*previous, *current);
+        if (!reason.empty()) return reason;
     }
     return {};
 }
@@ -206,6 +292,7 @@ std::string App::load_current_locked(const PlanOutcome * given, std::string * re
     // Cancellation/unload never takes this mutex, so it can signal the active job immediately.
     std::unique_lock<std::mutex> measuring(measure_m);
     Planning planning{host, nullptr};
+    PlanOutcome named, other;
     // Unlike Load again for an old run, Apply promises the plan still fits the machine it measured.
     // Check under the same locks as the load, and let the regular Auto path re-measure if not.
     // dt:srv.load.apply
@@ -219,24 +306,24 @@ std::string App::load_current_locked(const PlanOutcome * given, std::string * re
         }
         *replan_reason = given->body.value("model", "") != store.config().model_path
                              ? "the selected model changed since the measurement"
-                             : why_remeasure(*given);
+                             : why_remeasure(*given, other);
         if (planning.job && planning.job->load()) return k_load_stopped;
         if (!replan_reason->empty()) {
             log_printf(LogLevel::Info, "plan: measuring again on Apply: %s", replan_reason->c_str());
+            other = {};
             given = nullptr;
         }
     }
     // The plan as made is what the load opens: no load is opened to try a side first. Where the
     // plan names a side of a decision across loads (the side it priced best, which this load
     // times as it serves), the other side is what opens if that one does not (fallback_for).
-    PlanOutcome named, other;
     // dt:srv.load.given
     if (given) {
         // The plan as it was made, measured nothing again: the plan layer and the plan that made it in one
         // step, as an auto load's are. In auto mode it is the plan the loaded model runs with.
         PlanOutcome p = *given;
         if (p.ok && p.names_side()) {
-            other = plan_other_side(p);
+            if (!replan_reason) other = plan_other_side(p);
             if (other.ok) named = p;
         }
         const auto accept = [&] {

@@ -292,6 +292,9 @@ struct Script {
     int plans = 0; // plans made
     uint64_t host_free = 4ull << 30;
     uint64_t device_free = 2ull << 30;
+    uint64_t other_free = 3ull << 30, private_memory = 0;
+    float opened_temp = 0;
+    bool draft_capable = false, shared_device = false, lockable_known = true;
     uint64_t lockable = 2ull << 30;
     uint64_t holdable = 0;
     bool hold_hardware = false;
@@ -465,6 +468,7 @@ int main() {
     ServerSeams seams;
     seams.open_session = [&](const SessionConfig & cfg, std::string & error) -> std::unique_ptr<HostedSession> {
         std::lock_guard<std::mutex> lk(sc.m);
+        sc.opened_temp = cfg.sampling.temp;
         sc.opened_warm = cfg.moe.device_cache_warm_experts ? (long) cfg.moe.device_cache_warm_experts->size() : -1;
         sc.opened_warm_first = sc.opened_warm > 0 ? (*cfg.moe.device_cache_warm_experts)[0] : 0;
         sc.opened_warm_on = cfg.moe.device_cache_warm;
@@ -507,6 +511,20 @@ int main() {
         auto basis = std::make_shared<PlanBasis>();
         basis->cfg = cfg;
         basis->facts.hw = seams.plan_hardware();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            basis->facts.model.has_mtp = sc.draft_capable;
+            Plan & plan = basis->facts.plan;
+            plan.placement.device_bytes = 1536ull << 20;
+            plan.placement.projected_use = {{"script-device", 512ull << 20}, {"other-device", 1024ull << 20}};
+            plan.allocation.ledger.held = 1ull << 30;
+            plan.allocation.ledger.locked = 256ull << 20;
+            plan.fallback_memory.host = 1536ull << 20; // instead of the selected side, not beside it
+            if (sc.shared_device) {
+                plan.side_memory.host = 2ull << 30; // host + shared allocation in the same pool
+                plan.side_memory.devices["script-device"] = 768ull << 20;
+            }
+        }
         basis->facts.plan.config = cfg;
         basis->facts.plan.config.trial.device_tier = 1;
         basis->facts.plan.config.moe.device_cache_warm_experts =
@@ -527,11 +545,19 @@ int main() {
         hw.holdable_bytes = sc.holdable;
         hw.holdable_from = sc.holdable ? Headroom::Compressible : Headroom::Unknown;
         hw.lockable_bytes = hw.lock_in_place_bytes = sc.lockable;
+        hw.lockable_bytes_known = sc.lockable_known;
         hw.n_cores = 4;
         ComputeDevice gpu;
         gpu.name = "script-device";
         gpu.memory_total = 4ull << 30;
         gpu.memory_free = sc.device_free;
+        gpu.shares_host_memory = sc.shared_device ? Tri::Yes : Tri::No;
+        gpu.private_memory_total = sc.private_memory;
+        hw.devices.push_back(gpu);
+        gpu.name = "other-device";
+        gpu.private_memory_total = 0;
+        gpu.shares_host_memory = Tri::No;
+        gpu.memory_free = sc.other_free;
         hw.devices.push_back(gpu);
         return hw;
     };
@@ -1056,55 +1082,113 @@ int main() {
         unload();
         check(post(cli, "/api/config", {{"reset", {"ctx-size"}}}, "PUT") == 200, "restore the context choice");
 
+        const uint64_t MiB = 1ull << 20;
+        const auto move = [&](uint64_t & bytes, uint64_t next, const std::string & reason = "") {
+            const int before = measure();
+            {
+                std::lock_guard<std::mutex> lk(sc.m);
+                bytes = next;
+            }
+            expect_apply(before, reason);
+            unload();
+        };
+        const auto set_temp = [&](double temp) {
+            return post(cli, "/api/config", {{"values", {{"temp", temp}}}}, "PUT") == 200;
+        };
+        check(set_temp(0.0), "set greedy decoding on a model without a draft");
         serial = measure();
-        {
-            std::lock_guard<std::mutex> lk(sc.m);
-            sc.host_free -= 512ull << 20;
-        }
-        expect_apply(serial, "the available host memory changed since the measurement");
-        unload();
-
-        serial = measure();
-        {
-            std::lock_guard<std::mutex> lk(sc.m);
-            sc.lockable -= 256ull << 20;
-        }
-        expect_apply(serial, "the available host memory changed since the measurement");
-        unload();
-
-        serial = measure();
-        {
-            std::lock_guard<std::mutex> lk(sc.m);
-            sc.holdable = sc.host_free + (1ull << 30);
-        }
-        expect_apply(serial, "the available host memory changed since the measurement");
+        check(set_temp(0.5), "switch sampling on when the model has no automatic draft");
+        expect_apply(serial, "");
         unload();
         {
             std::lock_guard<std::mutex> lk(sc.m);
-            sc.holdable = 0;
+            sc.draft_capable = true;
         }
-
-        // Unknown free memory never counts as proof that the previous budget still fits.
         serial = measure();
-        uint64_t saved_free = 0;
+        check(set_temp(0.9) && post(cli, "/api/config", {{"values", {{"n-predict", 80}, {"seed", 111}}}}, "PUT") == 200,
+              "change sampler and request-only settings and pins without changing planning inputs");
+        expect_apply(serial, "");
         {
             std::lock_guard<std::mutex> lk(sc.m);
-            saved_free = sc.host_free;
-            sc.host_free = 0;
+            check(sc.opened_temp == 0.9f, "reused placement opens with the new sampler");
         }
-        expect_apply(serial, "the available host memory changed since the measurement");
+        unload();
+        check(set_temp(0), "restore greedy decoding for an automatic draft");
+        serial = measure();
+        check(set_temp(0.5), "make an automatic greedy draft ineligible");
+        expect_apply(serial, "the settings changed since the measurement");
         unload();
         {
             std::lock_guard<std::mutex> lk(sc.m);
-            sc.host_free = saved_free;
+            sc.draft_capable = false;
         }
+        check(post(cli, "/api/config", {{"reset", {"temp", "n-predict", "seed"}}}, "PUT") == 200,
+              "restore the request and sampler defaults");
 
+        // The reported fluctuations on a busy host: neither a large fall that still fits,
+        // nor even larger growth on the next Apply, changes the selected side.
+        move(sc.host_free, 3 * 1024 * MiB);
+        move(sc.host_free, 5 * 1024 * MiB);
+        move(sc.lockable, 256 * MiB); // exactly enough
+        move(sc.lockable, 256 * MiB - 1, "the measured plan no longer fits in the available locked host memory");
+        move(sc.lockable, 2 * 1024 * MiB);
         serial = measure();
         {
             std::lock_guard<std::mutex> lk(sc.m);
-            sc.device_free -= 256ull << 20;
+            sc.lockable_known = false;
         }
-        expect_apply(serial, "the available memory of script-device changed since the measurement");
+        expect_apply(serial, "the locked host memory needed by the plan could not be checked");
+        unload();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.lockable_known = true;
+        }
+        move(sc.holdable, 6 * 1024 * MiB);
+        move(sc.holdable, 0);           // still fits on the reported budget alone
+        move(sc.host_free, 1536 * MiB); // either the selected or the fallback side fits; not both together
+        move(sc.host_free, 1536 * MiB - 1, "the measured plan no longer fits in the available host memory");
+        move(sc.host_free, 4 * 1024 * MiB);
+        move(sc.host_free, 0, "the available host memory could not be checked");
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.host_free = 4 * 1024 * MiB;
+        }
+
+        // Uneven device split: neither the sum nor an equal division describes these two cards.
+        move(sc.device_free, 512 * MiB);
+        move(sc.other_free, 1024 * MiB);
+        move(sc.device_free, 512 * MiB - 1,
+             "the measured plan no longer fits in the available memory of script-device");
+        move(sc.device_free, 3 * 1024 * MiB);
+        move(sc.other_free, 1024 * MiB - 1, "the measured plan no longer fits in the available memory of other-device");
+        move(sc.other_free, 3 * 1024 * MiB);
+        move(sc.device_free, 0, "the available memory of script-device could not be checked");
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.device_free = 3 * 1024 * MiB;
+            sc.shared_device = true;
+        }
+        move(sc.host_free, 3 * 1024 * MiB); // not 2 GiB host + the same GPU's 768 MiB again
+        move(sc.host_free, 2 * 1024 * MiB);
+        move(sc.host_free, 2 * 1024 * MiB - 1, "the measured plan no longer fits in the available host memory");
+        move(sc.host_free, 4 * 1024 * MiB);
+        move(sc.device_free, 768 * MiB - 1,
+             "the measured plan no longer fits in the available memory of script-device");
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.device_free = 2 * 1024 * MiB;
+            sc.private_memory = 64 * MiB;
+        }
+        serial = measure();
+        expect_apply(serial, "the private device memory could not be checked without measuring again");
+        unload();
+        {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.private_memory = 0;
+            sc.shared_device = false;
+        }
+        serial = measure();
+        expect_apply(serial, "");
 
         // A fresh measurement while resident is stale even after the resident model goes.
         serial = measure();

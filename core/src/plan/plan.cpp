@@ -11,6 +11,59 @@
 
 namespace bmoe {
 
+void PlanMemory::cover(const PlanMemory & other) {
+    host = std::max(host, other.host);
+    locked_store = std::max(locked_store, other.locked_store);
+    locked_in_place = std::max(locked_in_place, other.locked_in_place);
+    for (const auto & [name, bytes] : other.devices)
+        devices[name] = std::max(devices[name], bytes);
+}
+
+PlanMemory Plan::memory_to_open() const {
+    PlanMemory need = side_memory;
+    const Ledger & l = allocation.ledger;
+    // When the stream moved onto a shared GPU the cache row is a device buffer, no longer
+    // host pages pinned in place (move_stream_account). The two grants need not be the same.
+    const uint64_t in_place = config.moe.enabled ? std::min(l.locked, allocation.cache_locked_bytes) : 0;
+    const uint64_t standing_store = l.locked - in_place;
+    uint64_t peak = l.held, peak_store = standing_store;
+    for (const LedgerRow & r : l.rows) {
+        if (!r.in_turn) continue;
+        // Prefill yields up to its own size from the expert cache. Its device buffers still
+        // make their full charge to the buffer store, not to the cache's page-lock grant.
+        peak = std::max(peak, l.held + (r.bytes - std::min(allocation.cache_bytes, r.bytes)));
+        if (r.locked) peak_store = std::max(peak_store, standing_store + r.bytes);
+    }
+    need.host = std::max(need.host, peak);
+    need.locked_store = std::max(need.locked_store, peak_store);
+    // allocate() charges the standing locks before it grants a lock in place. When the two
+    // grants are one pool the larger of their two peaks covers both phases.
+    if (in_place) need.locked_in_place = std::max(need.locked_in_place, l.locked);
+    const Placement & pl = placement;
+    uint64_t shares = 0;
+    for (const auto & entry : pl.cache_shares)
+        shares += entry.second;
+    const uint64_t cache = (uint64_t) std::max(0, config.moe.device_cache_mb) << 20;
+    for (const auto & [name, bytes] : pl.projected_use) {
+        uint64_t part = cache;
+        if (shares) {
+            const auto it = pl.cache_shares.find(name);
+            // Divide before multiplying to keep the arithmetic in range on large configurations.
+            const uint64_t n = it == pl.cache_shares.end() ? 0 : it->second;
+            part = (cache / shares) * n + ((cache % shares) * n + shares - 1) / shares;
+        }
+        // A separate prefill session's buffers stand beside weights already on its card,
+        // e.g. a separately placed drafter. A whole shared-device side is instead an
+        // alternative description of the same buffers, not a second allocation.
+        if (config.prefill.enabled() && config.prefill.device == name)
+            need.devices[name] += bytes + part;
+        else
+            need.devices[name] = std::max(need.devices[name], bytes + part);
+    }
+    need.cover(fallback_memory);
+    return need;
+}
+
 namespace {
 
 // One argument as a POSIX shell would need it typed. Most are plain words and stay as they are; a

@@ -295,7 +295,7 @@ flowchart TD
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
     srv_load_apply["<b>srv.load.apply</b><br/>Apply verifies the measured plan before opening it"]
     srv_load_apply_files["<b>srv.load.apply-files</b><br/>Record the actual weight files"]
-    srv_load_apply_budget["<b>srv.load.apply-budget</b><br/>Ignore ordinary bookkeeping noise, not an unknown budget"]
+    srv_load_apply_budget["<b>srv.load.apply-budget</b><br/>Check the measured footprint against the current budget"]
     srv_load_apply_valid["<b>srv.load.apply-valid</b><br/>Compare a measurement to the current conditions"]
     srv_load_given["<b>srv.load.given</b><br/>A given plan opens as measured"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
@@ -505,7 +505,7 @@ flowchart TD
 - condition: `if (planning.job && planning.job->load()) return k_load_stopped;`
 - condition: `if (!replan_reason->empty()) {`
 - An Auto Apply that needs a load uses the shown plan only when its measurement was unloaded and its
-  settings, pinned keys, file stamps and inexpensive memory facts still match. On an empty host
+  planning settings, relevant pins and file stamps still match, and its memory still fits. On an empty host
   the check and either subsequent load or remeasurement share one admitted job, so Stop is honoured.
 - When stale or unverifiable, record why, drop the given plan and let the Auto load measure again.
   The first progress label says why, as does the Apply response.
@@ -518,14 +518,13 @@ flowchart TD
 - The model and every paired file get a size and modification-time stamp; split sets get every shard.
   A single file needs no directory scan.
 
-#### `srv.load.apply-budget` — Ignore ordinary bookkeeping noise, not an unknown budget
+#### `srv.load.apply-budget` — Check the measured footprint against the current budget
 - parent: `srv.load.apply`
-- code: `server/app_load.cpp` · `free_changed`
-- condition: `return before == 0 || now == 0 || total == 0 ||`
-- condition: `if (before == now) return false;`
-- A change in available memory greater than the smaller of 64 MiB or 0.5% invalidates the measurement.
-  Finite locked-memory grants use their own size, not the size of all RAM. Unknown free memory
-  invalidates; identical zero or unlimited locked-memory grants are unchanged, transitions are not.
+- code: `server/app_load.cpp` · `lost_fit`
+- condition: `return now < before && now < need;`
+- More free memory never invalidates a placement. A smaller, known budget matters only if the
+  selected footprint no longer fits. Check the selected split
+  per device, the host ledger and its relevant locked-memory grants. Shared pools are not additive.
 
 #### `srv.load.apply-valid` — Compare a measurement to the current conditions
 - parent: `srv.load.apply`
@@ -533,13 +532,14 @@ flowchart TD
 - condition: `if (!p.apply_stamp || !p.basis) return "the plan has no live measurement to reuse";`
 - condition: `if (old.model_resident)`
 - condition: `if (host.loaded_or_loading())`
-- condition: `if (planning_values(p.basis->cfg) != planning_values(cfg) || old.pinned != store.operator_keys())`
+- condition: `planning_values(p.basis->cfg, old.pinned) != planning_values(cfg, pins)`
 - condition: `if (old.files != files)`
 - condition: `if (f.size == 0 || f.mtime == 0)`
 - condition: `if (measured.devices.size() != now.devices.size() || hardware_fingerprint(measured) != hardware_fingerprint(now))`
-- condition: `if (free_changed(measured.residency_budget, now.residency_budget, now.memory_total) ||`
+- condition: `if (!measured.residency_budget || !now.residency_budget || !now.memory_total)`
 - condition: `if (before.private_memory_total > 0)`
-- condition: `if (!dev.is_cpu && free_changed(before.memory_free, dev.memory_free, dev.memory_total))`
+- condition: `if (!before.memory_free || !dev.memory_free || !dev.memory_total)`
+- condition: `if (lost_fit(before.memory_free, dev.memory_free, used->second))`
 - Any changed or unreadable input yields a reason to measure again; no reason means the measured
   plan can open. The cheap device-memory properties do not include a firmware carve-out on their
   own, so a measurement that credited private memory must re-probe it.

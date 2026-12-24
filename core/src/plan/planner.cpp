@@ -84,6 +84,7 @@ Plan plan_once(const RunConfig & base,
                                                          "them home in, so the fitter's placement stands");
             s.p.decisions.push_back(s.home.decision);
         }
+        p.side_memory.host = s.held_all();
         choose_shared_device(s, s.held_all());
         // Resident, the cores still compute whatever the devices do not: the layers the fitter left on
         // the host, or all of them. Leaving the count at its default here ran a 24 GB card's 21 host
@@ -221,6 +222,7 @@ Plan plan_from(const RunConfig & base,
     }
     const std::string dev = whole.config.device_split.front().first;
     whole.config.fallback = std::make_shared<const RunConfig>(p.config);
+    whole.fallback_memory = p.memory_to_open();
     std::string stream_knobs;
     for (const Decision & x : p.decisions)
         if (x.knob == "moe-stream" || x.knob == "cache-mb" || x.knob == "prefill-device" || x.knob == "dense-weights")

@@ -195,7 +195,7 @@ struct App {
     // a UI says which probe is running rather than waiting blind. The caller holds measure_m.
     PlanOutcome measure_plan(const EngineHost::LoadJob & job, const std::string & reason = {});
     HardwareProfile plan_hardware();
-    std::string why_remeasure(const PlanOutcome & p);
+    std::string why_remeasure(const PlanOutcome & p, PlanOutcome & other);
 
     // A client on the network names a model in a folder this server lists models from (the models
     // folder, the --scan-dir ones) and nowhere else: it may not have the server open any file its
