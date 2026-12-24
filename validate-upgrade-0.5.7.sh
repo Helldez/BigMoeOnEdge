@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP="$ROOT/app"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 for text in   'I_N_THREADS_BATCH' 'I_BATCH_WIDTH' 'I_IO_TWO_WAVE' 'I_ROW_STREAM_MB'   'I_NPU_MIN_TOKENS' 'I_NGRAM_MIN_MATCH' 'I_DROP_RENORM' 'I_LOAD_ALL_EXPERTS'   'I_DECIDE_PREFIX_CACHE' 'I_FORCE_CACHE'; do
