@@ -1,0 +1,58 @@
+name: Upstream port - load diagnostics
+
+on:
+  push:
+    branches:
+      - feat/upstream-port-load-diagnostics-2026-12-24
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-load-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-capture-tests:
+    name: Native error-capture policy tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure host tests
+        run: cmake -S ci/core-host -B build/core-host -DCMAKE_BUILD_TYPE=Release
+      - name: Build host tests
+        run: cmake --build build/core-host --config Release --parallel 2
+      - name: Run host tests
+        run: ctest --test-dir build/core-host -C Release --output-on-failure
+
+  android-build:
+    name: Android native and Kotlin compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+      - name: Compile Android debug APK and JVM test sources
+        run: ./gradlew --no-daemon :app:assembleDebug :app:compileDebugUnitTestKotlin
+      - name: Upload CPU debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-load-diagnostics-cpu-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
