@@ -1,0 +1,58 @@
+name: Adaptive cache governor tests
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "app/src/main/cpp/**"
+      - "app/src/main/java/com/bigmoe/onedge/core/**"
+      - "app/src/test/java/com/bigmoe/onedge/core/**"
+      - ".github/workflows/adaptive-cache-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-adaptive-cache:
+    name: Android adaptive cache tests and CPU APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Run focused adaptive cache unit tests
+        run: |
+          ./gradlew --no-daemon :app:testDebugUnitTest \
+            --tests "com.bigmoe.onedge.core.AdaptiveCacheBudgetPolicyTest" \
+            --tests "com.bigmoe.onedge.core.EngineControllerTest.adaptiveCacheBudget*"
+
+      - name: Build Android CPU debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Upload CPU debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: adaptive-cache-cpu-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
