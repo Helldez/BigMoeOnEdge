@@ -20,7 +20,8 @@ object AdaptiveCacheBudgetPolicy {
         ceilingMb: Int,
         minimumCacheMb: Int = DEFAULT_MIN_CACHE_MB
     ): Int? {
-        if (currentBudgetMb <= 0 || totalBytes <= 0L || availableBytes < 0L || ceilingMb <= 0) return null
+        if (currentBudgetMb <= 0 || totalBytes <= 0L || availableBytes < 0L ||
+            lowMemoryThresholdBytes < 0L || ceilingMb <= 0) return null
         if (configuredFreeFloorMb < 0 || minimumCacheMb <= 0) return null
         val minimumBudget = minOf(minimumCacheMb, ceilingMb)
         if (forceMinimum || lowMemory) return minimumBudget
