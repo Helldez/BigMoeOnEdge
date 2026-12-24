@@ -74,7 +74,8 @@ public:
     bool init(DenseWeightsMode mode,
               const std::vector<std::string> & paths,
               std::vector<std::vector<std::pair<uint64_t, uint64_t>>> ranges,
-              std::vector<DenseTensorRef> tensors);
+              std::vector<DenseTensorRef> tensors,
+              IoBackend io = IoBackend::Auto);
 
     // Tables the graph only ever ROW-GATHERS (discovered by RouterHook, never named here): instead
     // of being made resident, they are bound to reserved address space and served from flash a row
@@ -149,6 +150,7 @@ private:
     // probes and is filled by both modes; `bufs_` and `pinned_` are the two release lists. Both
     // are populated only on a run whose pinned store ran out part way.
     std::vector<std::unique_ptr<FileReader>> readers_;
+    IoBackend io_backend_ = IoBackend::Auto; // the backend its own readers (and the row stream) ask for
     std::vector<DenseTensorRef> tensors_;
     std::vector<DenseTensorRef> mapped_; // held back by hold_back_oversized: mmap'd under every mode
     // Row-gathered tables: what was asked for, the window budget, and the policy that owns them.

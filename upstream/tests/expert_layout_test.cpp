@@ -10,6 +10,7 @@
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
 #include "bmoe/expert_layout.h"
+#include "bmoe/expert_span.h"
 
 #include <cstdio>
 #include <string>
@@ -138,6 +139,65 @@ int main() {
         const ExpertLayout L = discover_expert_layout(t, n_expert);
         check(!L.ok && L.error.find("more than") != std::string::npos,
               "refused: four expert tensors in a layer is more than the streamer holds");
+    }
+
+    // ── expert span limits (bmoe/expert_span.h) ──────────────────────────────────────
+    // The arithmetic every expert read depends on: a tensor must split evenly over its experts,
+    // and every slice must lie inside the tensor and the shard. Checked with numbers a real file
+    // cannot produce (a GGUF tensor's byte size is nb2*n_expert by construction), which is exactly
+    // why it is a separate pure check and not only an assert on the probe path.
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 8704, l.file_off = 0, l.shard_bytes = 100000, l.nb2 = 2176, l.n_expert = 4;
+        check(expert_span_problem(l).empty(), "span: a tensor that splits evenly inside its shard is accepted");
+    }
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 8705, l.nb2 = 2176, l.n_expert = 4;
+        check(expert_span_problem(l).find("remainder 1") != std::string::npos,
+              "span: a size that does not split evenly is refused, and the reason names the remainder");
+    }
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 8704, l.nb2 = 2176, l.n_expert = 0;
+        check(expert_span_problem(l).find("expert count is 0") != std::string::npos,
+              "span: zero experts is refused without dividing");
+    }
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 8704, l.nb2 = 2176, l.n_expert = 4, l.file_off = 100001, l.shard_bytes = 100000;
+        check(expert_span_problem(l).find("past the shard") != std::string::npos, "span: an offset past the shard is refused");
+    }
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 8000, l.nb2 = 2176, l.n_expert = 4;
+        check(expert_span_problem(l).find("exceeds the tensor") != std::string::npos,
+              "span: slices ending past the tensor are refused");
+    }
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 8704, l.nb2 = 400, l.n_expert = 4, l.file_off = 9000, l.shard_bytes = 10000;
+        check(expert_span_problem(l).find("exceeds the shard") != std::string::npos,
+              "span: slices ending past the shard are refused");
+    }
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 8704, l.nb2 = 2176, l.n_expert = 4, l.file_off = UINT64_MAX - 10, l.shard_bytes = UINT64_MAX;
+        check(!expert_span_problem(l).empty(), "span: an offset near the 64-bit limit is refused without wrapping");
+    }
+    {
+        ExpertSpanLimits l;
+        l.tensor_bytes = 5000, l.nb2 = 1250, l.n_expert = 4, l.file_off = 5000, l.shard_bytes = 10000;
+        check(expert_span_problem(l).empty(), "span: slices ending exactly at the tensor and shard end are accepted");
+    }
+    {
+        // The shared expert is 2-D, so it never reaches the span arithmetic: a file of only shared
+        // experts has no routed expert to validate, and it is refused as having none - not as having
+        // a bad one.
+        std::vector<TensorExtent> t = {{"blk.0.ffn_gate_shexp.weight", 0}, {"blk.0.ffn_down_shexp.weight", 0}};
+        const ExpertLayout L = discover_expert_layout(t, n_expert);
+        check(!L.ok && L.error.find("no block holds") != std::string::npos,
+              "span: shared experts are never validated as routed experts");
     }
 
     if (failures) {

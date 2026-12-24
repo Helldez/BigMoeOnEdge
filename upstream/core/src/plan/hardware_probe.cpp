@@ -349,6 +349,12 @@ BackendInventory backend_inventory() {
     return inv;
 }
 
+static std::string memory_label(const HardwareProfile & h) {
+    return std::to_string(h.n_cores) + " cores, " +
+           std::to_string((unsigned long long) (h.residency_budget >> 20)) + " MiB available of " +
+           std::to_string((unsigned long long) (h.memory_total >> 20)) + " MiB";
+}
+
 HardwareProfile probe_hardware(const char * model_path) {
     HardwareProfile h;
 
@@ -391,9 +397,36 @@ HardwareProfile probe_hardware(const char * model_path) {
     // worth more than one that assumes. See bmoe/probe.h.
     h.storage.mapping_serialises_reads = Tri::Unknown;
 
-    h.label = std::to_string(h.n_cores) + " cores, " + std::to_string((unsigned long long) (h.residency_budget >> 20)) +
-              " MiB available of " + std::to_string((unsigned long long) (h.memory_total >> 20)) + " MiB";
+    h.label = memory_label(h);
     return h;
+}
+
+AvailableSettle settle_available(HardwareProfile & hw) {
+    // A bounded settle, not a poll. Two consecutive 200 ms samples of MemAvailable on the recorded
+    // sessions differ by a median of ~10 MiB, but by up to ~2 GiB while memory is moving (a model
+    // loading, a session ending): one reading taken right after probes that allocate can catch a
+    // transition. Four readings 25 ms apart, stopping as soon as two agree within 32 MiB - at most
+    // 75 ms, usually 25 ms, and no wait at all when memory cannot be read.
+    constexpr int kMaxReadings = 4;
+    constexpr std::chrono::milliseconds kInterval(25);
+    constexpr uint64_t kTolerance = 32ull << 20;
+    uint64_t readings[kMaxReadings] = {0};
+    int n = 0;
+    uint64_t prev = pio::mem_available_bytes();
+    readings[n++] = prev;
+    while (n < kMaxReadings && prev != 0) {
+        std::this_thread::sleep_for(kInterval);
+        const uint64_t next = pio::mem_available_bytes();
+        readings[n++] = next;
+        if (next == 0) break; // a later failure keeps the last good reading in the sequence
+        const uint64_t moved = next > prev ? next - prev : prev - next;
+        prev = next;
+        if (moved <= kTolerance) break;
+    }
+    const AvailableSettle settled = settle_available(hw, readings, n);
+    // The rationale quotes the figure the plan was actually made from.
+    hw.label = memory_label(hw);
+    return settled;
 }
 
 void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {

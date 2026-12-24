@@ -17,9 +17,11 @@ add_library(bmoe_core STATIC
     src/plan/planner.cpp
     src/plan/backend_choice.cpp
     src/plan/routing.cpp
+    src/plan/placement_policy.cpp
     src/engine/logits.cpp
     src/engine/cache_brake.cpp
     src/engine/knob_trial.cpp
+    src/engine/thread_governor.cpp
     src/plan/measured_knobs.cpp
     src/engine/decide/prompt_split.cpp
     src/engine/decide/choice_scorer.cpp
@@ -40,7 +42,10 @@ if(BMOE_HAVE_LLAMA)
     target_sources(bmoe_core PRIVATE
         src/io/platform_io.cpp
         src/io/file_reader.cpp
+        src/io/quarantine_runtime.cpp
         src/io/mapping_release.cpp
+        src/io/io_uring_reader.cpp
+        src/io/posix_reader.cpp
         src/moe/dense_weights.cpp
         src/moe/row_stream.cpp
         src/moe/gguf_offsets.cpp
@@ -83,6 +88,12 @@ if(BMOE_HAVE_LLAMA)
     find_package(Threads REQUIRED)
     target_link_libraries(bmoe_core PUBLIC Threads::Threads)
 
+    if(BMOE_BUILD_TESTS)
+        # Test-only seams (FileReader's injectable async reader). PUBLIC so every test
+        # translation unit sees the same class layout; the production build never defines it.
+        target_compile_definitions(bmoe_core PUBLIC BMOE_TEST_SEAMS=1)
+    endif()
+
     if(APPLE AND GGML_METAL)
         target_sources(bmoe_core PRIVATE src/plan/metal_memory_probe.mm)
         set_source_files_properties(src/plan/metal_memory_probe.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -99,6 +110,38 @@ if(BMOE_HAVE_LLAMA)
         # QueryWorkingSetEx, behind the dense residency sensor (pio::vm_resident_sample). Newer SDKs
         # resolve it from kernel32; the import library covers the ones that do not.
         target_link_libraries(bmoe_core PUBLIC psapi)
+    endif()
+
+    # io_uring on Linux only, and only where liburing is installed: without it the
+    # portable pread reader is built and nothing changes on this or any other platform.
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        find_path(BMOE_URING_INCLUDE_DIR NAMES liburing.h)
+        # Prefer the static archive when the distribution ships both: a fully static
+        # bmoe build (musl, no runtime deps) cannot link the shared liburing.
+        set(_bmoe_saved_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
+        set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
+        find_library(BMOE_URING_LIBRARY NAMES uring)
+        set(CMAKE_FIND_LIBRARY_SUFFIXES "${_bmoe_saved_suffixes}")
+        unset(_bmoe_saved_suffixes)
+        # A cache from an earlier configure may still name the shared object; a static
+        # archive beside it wins, since the static bmoe build cannot link the .so.
+        if(BMOE_URING_LIBRARY AND BMOE_URING_LIBRARY MATCHES "\\${CMAKE_SHARED_LIBRARY_SUFFIX}$")
+            get_filename_component(_bmoe_uring_dir "${BMOE_URING_LIBRARY}" DIRECTORY)
+            set(_bmoe_uring_a "${_bmoe_uring_dir}/${CMAKE_STATIC_LIBRARY_PREFIX}uring${CMAKE_STATIC_LIBRARY_SUFFIX}")
+            if(EXISTS "${_bmoe_uring_a}")
+                set(BMOE_URING_LIBRARY "${_bmoe_uring_a}")
+            endif()
+            unset(_bmoe_uring_a)
+            unset(_bmoe_uring_dir)
+        endif()
+        if(BMOE_URING_INCLUDE_DIR AND BMOE_URING_LIBRARY)
+            target_compile_definitions(bmoe_core PRIVATE BMOE_HAVE_IO_URING=1)
+            target_include_directories(bmoe_core PRIVATE ${BMOE_URING_INCLUDE_DIR})
+            target_link_libraries(bmoe_core PUBLIC ${BMOE_URING_LIBRARY})
+            message(STATUS "bmoe: liburing found - asynchronous expert reads enabled")
+        else()
+            message(STATUS "bmoe: liburing not found - expert reads stay synchronous")
+        endif()
     endif()
 
     # Intra-layer I/O–compute overlap needs the fork's expert-ready hook in the CPU backend. It is

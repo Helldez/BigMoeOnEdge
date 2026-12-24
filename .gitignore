@@ -9,3 +9,7 @@ local.properties
 *.jks
 *.keystore
 *.p12
+
+# Upstream git submodules (not vendored in this repo; see upstream/.gitmodules)
+/upstream/third_party/llama.cpp/
+/upstream/third_party/webview/

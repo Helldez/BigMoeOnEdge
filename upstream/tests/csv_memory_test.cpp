@@ -60,7 +60,7 @@ int main() {
         "dense_resident_frac,turn,majflt_mib,cache_budget_mib,rss_mib,rss_anon_mib,"
         "rss_file_mib,swap_mib,mem_available_mib,mem_free_mib,swap_free_mib,loop_overhead_ms,"
         "mtp_batch,mtp_draft_ms,drain_ms,adopt_ms,ra_issue_ms,ra_wd_ms";
-    check(line == legacy + ",process_footprint_mib,process_headroom_mib",
+    check(line == legacy + ",process_footprint_mib,process_headroom_mib,flash_wait_ms,overlap_actual,flash_wait_from_stall,accounting_issue",
           "new process columns append to the complete existing header");
     const auto header = cells(line);
     std::vector<std::vector<std::string>> rows;
@@ -69,9 +69,11 @@ int main() {
         check(rows.back().size() == header.size(), "CSV rows and header have the same width");
     }
     check(rows.size() == 4, "all four memory states are written");
-    if (header.size() == 31 && rows.size() == 4 && rows[0].size() == 31 && rows[1].size() == 31 &&
-        rows[2].size() == 31 && rows[3].size() == 31) {
+    if (header.size() == 35 && rows.size() == 4 && rows[0].size() == 35 && rows[1].size() == 35 &&
+        rows[2].size() == 35 && rows[3].size() == 35) {
         check(rows[0][29] == "-1.000" && rows[0][30] == "-1.000", "default samples serialize as unknown");
+        check(rows[0][31] == "0.000" && rows[0][32] == "0" && rows[0][33] == "0" && rows[0][34] == "-",
+              "a row with no streamer writes a zero flash term, no overlap and no accounting issue");
         check(rows[1][29] == "123.250" && rows[1][30] == "456.750",
               "footprint and headroom preserve distinct values and units");
         check(rows[1][15] == "17.0" && rows[1][18] == "31.0", "legacy RSS and swap values retain their columns");

@@ -21,6 +21,9 @@
 #include "bmoe/expert_layout.h"
 #include "../io/platform_io.h"
 #include "../io/file_reader.h"
+#ifdef BMOE_TEST_SEAMS
+#include "../io/async_io.h" // test seam: complete type for the injected reader
+#endif
 #include "dense_weights.h" // DenseWeights + DenseTensorRef
 
 #include <atomic>
@@ -42,6 +45,7 @@ struct ExpertTensorRef {
     ggml_tensor * tensor = nullptr; // persistent weight tensor whose ->data we rebind
     uint64_t file_off = 0;          // byte offset of the tensor's data within its shard
     uint64_t nb2 = 0;               // bytes per expert (== tensor->nb[2])
+    uint64_t tensor_bytes = 0;      // ggml_nbytes of the tensor, carried so the shard check needs no ggml header
     int file_idx = 0;               // which shard file holds the bytes (0 for a single-file model)
 };
 
@@ -291,6 +295,15 @@ private:
     // them; the dense-weights loader constructs its own, so their O_DIRECT choices are independent
     // (see docs/architecture.md). FileReader is not movable, hence the unique_ptr.
     std::vector<std::unique_ptr<FileReader>> readers_;
+#ifdef BMOE_TEST_SEAMS
+public:
+    // Test only: the asynchronous reader that lane 0 will use. It must be handed over
+    // before init(); init() moves it into the reader before any I/O worker exists.
+    void set_async_io_for_test(std::unique_ptr<AsyncIOReader> r);
+private:
+    std::unique_ptr<AsyncIOReader> test_async_io_;
+#endif
+
     // Whether every shard reader actually got cache bypass (see FileReader::direct) — the AND over
     // shards, settled at init before any worker thread exists and reported verbatim by stats(). The
     // run-level o_direct fact: what the platform served, not what the flag asked for.

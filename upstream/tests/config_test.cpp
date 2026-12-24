@@ -96,9 +96,15 @@ int main() {
         expect_fail("n_predict must be positive", c);
     }
     {
+        // 0 is auto (topology and temperature decide); only a negative count is nonsense.
         RunConfig c = ok_base();
         c.n_threads = 0;
-        expect_fail("n_threads must be positive", c);
+        expect_ok("n_threads 0 = auto is valid", c);
+    }
+    {
+        RunConfig c = ok_base();
+        c.n_threads = -1;
+        expect_fail("n_threads cannot be negative", c);
     }
     {
         RunConfig c = ok_base();
@@ -118,6 +124,49 @@ int main() {
         expect_fail("overlap requires streaming", c);
     }
     expect_ok("streaming, cache off", ok_moe());
+
+    // Quarantine: off by default, and enabling it needs every limit (a zero one admits nothing).
+    expect_ok("quarantine off by default", ok_base());
+    {
+        RunConfig c = ok_base();
+        c.quarantine.max_bytes = 1u << 20;
+        expect_fail("quarantine needs every limit", c);
+    }
+    {
+        RunConfig c = ok_base();
+        c.quarantine.max_bytes = 1u << 20;
+        c.quarantine.max_rings = 4;
+        c.quarantine.max_fds = 4;
+        c.quarantine.max_entries = 4;
+        expect_ok("quarantine with all four limits", c);
+    }
+    {
+        RunConfig c = ok_base();
+        c.quarantine.max_bytes = 1u << 20;
+        c.quarantine.max_rings = 4;
+        c.quarantine.max_fds = 4;
+        c.quarantine.max_entries = 0;
+        expect_fail("quarantine with a zero entry limit", c);
+    }
+
+    // The async I/O backend: POSIX is accepted everywhere; io_uring needs streaming and the
+    // aligned direct window it reads through.
+    {
+        RunConfig c = ok_moe();
+        c.moe.io_backend = IoBackend::IoUring;
+        expect_ok("io_uring backend with streaming and direct I/O", c);
+    }
+    {
+        RunConfig c = ok_base(); // streaming off
+        c.moe.io_backend = IoBackend::IoUring;
+        expect_fail("io_uring backend needs streaming", c);
+    }
+    {
+        RunConfig c = ok_moe();
+        c.moe.io_backend = IoBackend::IoUring;
+        c.moe.o_direct = false;
+        expect_fail("io_uring backend needs direct I/O", c);
+    }
     {
         RunConfig c = ok_moe();
         c.moe.io_threads = MoeStreamConfig::io_threads_max + 1;
@@ -490,6 +539,22 @@ int main() {
         d.n_threads = 4;
         d.trial.threads = {8};
         expect_ok("trial: the thread count alone needs no streaming", d);
+    }
+
+    // KV Auto: decided once, from the devices (resolve_kv_cache_type, config.cpp).
+    {
+        auto kv = [](const char * name, KvCacheType want, KvCacheType got) {
+            if (want == got) {
+                std::printf("[PASS] %s\n", name);
+            } else {
+                std::printf("[FAIL] %s\n", name);
+                ++failures;
+            }
+        };
+        kv("KV auto on CPU is q8_0", KvCacheType::Q8_0, resolve_kv_cache_type(KvCacheType::Auto, false));
+        kv("KV auto with a GPU is f16", KvCacheType::F16, resolve_kv_cache_type(KvCacheType::Auto, true));
+        kv("an explicit KV type is kept on CPU", KvCacheType::F16, resolve_kv_cache_type(KvCacheType::F16, false));
+        kv("an explicit KV type is kept with a GPU", KvCacheType::Q4_0, resolve_kv_cache_type(KvCacheType::Q4_0, true));
     }
 
     if (failures == 0) {

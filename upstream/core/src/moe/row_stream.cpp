@@ -19,7 +19,8 @@ static uint64_t round_up(uint64_t v, uint64_t a) {
 
 bool RowStream::init(std::vector<DenseTensorRef> tensors,
                      const std::vector<std::string> & paths,
-                     uint64_t budget_bytes) {
+                     uint64_t budget_bytes,
+                     IoBackend io) {
     if (tensors.empty()) return true;
     page_ = pio::vm_page();
     slab_ = round_up(slab_min_bytes, page_);
@@ -33,7 +34,7 @@ bool RowStream::init(std::vector<DenseTensorRef> tensors,
     // other: the O_DIRECT decision belongs to the consumer, not to the file.
     for (const std::string & p : paths) {
         readers_.push_back(std::unique_ptr<FileReader>(new FileReader()));
-        if (!readers_.back()->open(p, 1, /*direct=*/true, (size_t) slab_)) {
+        if (!readers_.back()->open(p, 1, /*direct=*/true, (size_t) slab_, io)) {
             log_printf(LogLevel::Warn, "row-stream could not open %s — tables keep the dense policy", p.c_str());
             readers_.clear();
             return false;

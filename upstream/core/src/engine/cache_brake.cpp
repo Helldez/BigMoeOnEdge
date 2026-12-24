@@ -13,14 +13,20 @@ double CacheBrake::reference() const {
 
 bool CacheBrake::stalled(double compute_s) {
     ++seen_;
+    if (cooldown_ > 0) --cooldown_;
     const double ref = reference();
-    const bool stall = ref > 0.0 && compute_s >= pol_.stall_factor * ref;
+    const bool stall = cooldown_ == 0 && ref > 0.0 && compute_s >= pol_.stall_factor * ref;
     // Warm-up tokens are not kept: while the cache fills, compute is not what it will settle to.
     if (!stall && seen_ > pol_.warmup_tokens / 2) {
         recent_.push_back(compute_s);
         if ((int) recent_.size() > pol_.window) recent_.erase(recent_.begin());
     }
     return stall;
+}
+
+void CacheBrake::on_shrink() {
+    cooldown_ = pol_.cooldown_tokens;
+    recent_.clear(); // the next reference describes the post-shrink regime, not the old one
 }
 
 size_t CacheBrake::braked(size_t budget, size_t floor) {

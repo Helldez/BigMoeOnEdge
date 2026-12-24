@@ -29,6 +29,8 @@ inline ggml_type to_ggml_type(KvCacheType t) {
         return GGML_TYPE_Q4_0;
     case KvCacheType::IQ4_NL:
         return GGML_TYPE_IQ4_NL;
+    case KvCacheType::Auto:
+        break; // resolved from available memory before the context is created
     }
     return GGML_TYPE_F16;
 }

@@ -56,7 +56,8 @@ public:
     // ceiling on resident slabs across all tables (0 = a built-in default). Returns false only if a
     // table could not be taken over at all, in which case NOTHING has been rebound and the caller
     // keeps its own policy: this module never leaves a tensor half-owned.
-    bool init(std::vector<DenseTensorRef> tensors, const std::vector<std::string> & paths, uint64_t budget_bytes);
+    bool init(std::vector<DenseTensorRef> tensors, const std::vector<std::string> & paths, uint64_t budget_bytes,
+              IoBackend io = IoBackend::Auto);
 
     bool empty() const { return tables_.empty(); }
 

@@ -7,6 +7,7 @@
 //
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 #include "file_reader.h"
+#include "async_io.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -72,6 +73,30 @@ int main() {
     }
     run(path, size, false);
     run(path, size, true);
+
+    // The async backend choice (Stage: optional io_uring integration). POSIX is always available;
+    // io_uring is strict: it opens where it was built, and is refused (never silently swapped for
+    // the synchronous path) where it was not, or when the aligned direct window is missing.
+    {
+        bmoe::FileReader r;
+        check(r.open(path, 1, true, 1 << 16, bmoe::IoBackend::Posix), "the posix backend opens");
+        check(r.reopen(), "reopen keeps the posix backend");
+        r.close();
+    }
+    {
+        bmoe::FileReader r;
+        const bool built = bmoe::async_io_ring_mapping_bound(bmoe::IoBackend::IoUring) > 0;
+        const bool opened = r.open(path, 1, true, 1 << 16, bmoe::IoBackend::IoUring);
+        check(opened == built, built ? "the io_uring backend opens where it is built"
+                                     : "an io_uring request fails where it is not built");
+        r.close();
+    }
+    {
+        bmoe::FileReader r;
+        check(!r.open(path, 1, false, 1 << 16, bmoe::IoBackend::IoUring),
+              "an io_uring request with buffered I/O is refused");
+        r.close();
+    }
     std::remove(path.c_str());
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);

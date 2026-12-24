@@ -10,7 +10,7 @@ target_link_libraries(bmoe_moe_gates PRIVATE bmoe_core)
 if(WIN32)
     target_link_libraries(bmoe_moe_gates PRIVATE ws2_32)
 endif()
-target_include_directories(bmoe_moe_gates PRIVATE ${CMAKE_SOURCE_DIR}/core/src/moe)
+target_include_directories(bmoe_moe_gates PRIVATE ${CMAKE_SOURCE_DIR}/core/src/moe ${CMAKE_SOURCE_DIR}/core/src/io)
 
 # A real Session::open with the full device confirmation and a page-aware fake mlock allowance.
 # The test adapter object supplies the production platform_io symbols, so the static archive's
@@ -130,6 +130,34 @@ add_executable(bmoe_file_reader_test file_reader_test.cpp)
 target_link_libraries(bmoe_file_reader_test PRIVATE bmoe_core)
 target_include_directories(bmoe_file_reader_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
 add_test(NAME file_reader COMMAND bmoe_file_reader_test)
+
+# FileReader's async window with injected completions (short/EINTR/EIO), through the real
+# read logic. Built only in test builds, where BMOE_TEST_SEAMS exposes the injection point.
+add_executable(bmoe_short_read_test short_read_test.cpp)
+target_link_libraries(bmoe_short_read_test PRIVATE bmoe_core)
+target_include_directories(bmoe_short_read_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME short_read COMMAND bmoe_short_read_test)
+
+# Concurrent perf-counter sampling: the process-wide counters must stay consistent (no
+# interleaved read-and-delta, no unsigned underflow) when several threads sample at once.
+add_executable(bmoe_perf_isolation_test perf_isolation_test.cpp)
+target_link_libraries(bmoe_perf_isolation_test PRIVATE bmoe_core)
+target_include_directories(bmoe_perf_isolation_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME perf_isolation COMMAND bmoe_perf_isolation_test)
+
+# The runtime-path policy: mmap against streaming and the cache budget, over synthetic machines
+# (tiny/large memory, pressure, no readings, dense models).
+add_executable(bmoe_placement_policy_test placement_policy_test.cpp)
+target_link_libraries(bmoe_placement_policy_test PRIVATE bmoe_core)
+target_include_directories(bmoe_placement_policy_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/plan)
+add_test(NAME placement_policy COMMAND bmoe_placement_policy_test)
+
+# FileReader across lanes: four threads reading distinct lanes of ONE reader return the exact
+# bytes. Guards the per-lane asynchronous submission (a shared io_uring ring corrupted reads).
+add_executable(bmoe_io_lanes_test io_lanes_test.cpp)
+target_link_libraries(bmoe_io_lanes_test PRIVATE bmoe_core)
+target_include_directories(bmoe_io_lanes_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME io_lanes COMMAND bmoe_io_lanes_test)
 
 # The llama.cpp log bridge: DEBUG dropped unless asked, CONT following its message, a requested
 # cancel's decode errors demoted while it is in flight. Drives the installed callback; no model.
@@ -296,6 +324,122 @@ add_test(NAME memory_topology COMMAND bmoe_memory_topology_test)
 add_executable(bmoe_cache_brake_test cache_brake_test.cpp)
 target_link_libraries(bmoe_cache_brake_test PRIVATE bmoe_core)
 add_test(NAME cache_brake COMMAND bmoe_cache_brake_test)
+
+# Stage 1 of the process-wide quarantine budget (bmoe/quarantine_budget.h): fixed-capacity
+# reservations, all-or-nothing batches, the move-only lease state machine and concurrency.
+# Pure policy: no ring, no kernel I/O.
+add_executable(bmoe_quarantine_budget_test quarantine_budget_test.cpp)
+target_link_libraries(bmoe_quarantine_budget_test PRIVATE bmoe_core)
+add_test(NAME quarantine_budget COMMAND bmoe_quarantine_budget_test)
+
+# Stage 2B ownership: fixed-capacity storage for quarantined ring + bounce + lease bundles.
+# A fake ring counts its destruction; no kernel I/O.
+add_executable(bmoe_quarantine_manager_test quarantine_manager_test.cpp)
+target_link_libraries(bmoe_quarantine_manager_test PRIVATE bmoe_core)
+target_include_directories(bmoe_quarantine_manager_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME quarantine_manager COMMAND bmoe_quarantine_manager_test)
+
+# Stage 2B FileReader integration: atomic reservation at open, the mapping check, and the
+# ring + bounce + lease transfer at close over deterministic fakes (BMOE_TEST_SEAMS).
+add_executable(bmoe_quarantine_transfer_test quarantine_transfer_test.cpp)
+target_link_libraries(bmoe_quarantine_transfer_test PRIVATE bmoe_core)
+target_include_directories(bmoe_quarantine_transfer_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME quarantine_transfer COMMAND bmoe_quarantine_transfer_test)
+
+# Stage 2D runtime owner: limits validation, the process instance's configure rules, shared
+# lifetime and the counters. No FileReader, no kernel I/O.
+add_executable(bmoe_quarantine_runtime_test quarantine_runtime_test.cpp)
+target_link_libraries(bmoe_quarantine_runtime_test PRIVATE bmoe_core)
+target_include_directories(bmoe_quarantine_runtime_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME quarantine_runtime COMMAND bmoe_quarantine_runtime_test)
+
+# Stage 2L: the pending-request ledger as a value (identity across epochs, Original vs Cancel,
+# partial submit, fail-closed capacity, several rings in parallel). No ring, no kernel.
+add_executable(bmoe_pending_ledger_test pending_ledger_test.cpp)
+target_link_libraries(bmoe_pending_ledger_test PRIVATE bmoe_core)
+target_include_directories(bmoe_pending_ledger_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME pending_ledger COMMAND bmoe_pending_ledger_test)
+
+# Stage 2U: FileReader close/read lifecycle and runtime-setter guards (deterministic fakes).
+add_executable(bmoe_reader_lifecycle_test reader_lifecycle_test.cpp)
+target_link_libraries(bmoe_reader_lifecycle_test PRIVATE bmoe_core)
+target_include_directories(bmoe_reader_lifecycle_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME reader_lifecycle COMMAND bmoe_reader_lifecycle_test)
+
+add_executable(bmoe_runtime_config_guard_test runtime_config_guard_test.cpp)
+target_link_libraries(bmoe_runtime_config_guard_test PRIVATE bmoe_core)
+target_include_directories(bmoe_runtime_config_guard_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME runtime_config_guard COMMAND bmoe_runtime_config_guard_test)
+
+# Stage 2V: adoption failure retention (emergency store) and Lease/Owner lifetime.
+add_executable(bmoe_adoption_failure_test adoption_failure_test.cpp)
+target_link_libraries(bmoe_adoption_failure_test PRIVATE bmoe_core)
+target_include_directories(bmoe_adoption_failure_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME adoption_failure COMMAND bmoe_adoption_failure_test)
+
+add_executable(bmoe_lease_lifetime_test lease_lifetime_test.cpp)
+target_link_libraries(bmoe_lease_lifetime_test PRIVATE bmoe_core)
+target_include_directories(bmoe_lease_lifetime_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME lease_lifetime COMMAND bmoe_lease_lifetime_test)
+
+# Stage 2U: process exit with a quarantined bundle (POSIX fork; ASan-friendly).
+if(UNIX AND NOT ANDROID)
+    add_executable(bmoe_process_exit_test process_exit_test.cpp)
+    target_link_libraries(bmoe_process_exit_test PRIVATE bmoe_core)
+    target_include_directories(bmoe_process_exit_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+    add_test(NAME process_exit COMMAND bmoe_process_exit_test)
+endif()
+
+# CLI plain-text formatting rules (O-1 prompt/answer separation, O-2 length-stop notice).
+add_executable(bmoe_cli_text_format_test cli_text_format_test.cpp)
+target_link_libraries(bmoe_cli_text_format_test PRIVATE bmoe_core)
+target_include_directories(bmoe_cli_text_format_test PRIVATE ${CMAKE_SOURCE_DIR}/cli)
+add_test(NAME cli_text_format COMMAND bmoe_cli_text_format_test)
+
+# Stage 2O: RealRing + PendingLedger + QuarantineManager + tracker over a REAL io_uring ring
+# (no FakeRing). Skips itself where the build has no io_uring backend.
+add_executable(bmoe_realring_tracker_test realring_tracker_test.cpp)
+target_link_libraries(bmoe_realring_tracker_test PRIVATE bmoe_core)
+target_include_directories(bmoe_realring_tracker_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME realring_tracker COMMAND bmoe_realring_tracker_test)
+
+# Stage 2P: full poisoning path with a REAL ring and an INJECTED wait failure (the seam wrapper),
+# then ownership transfer and tracker harvest. The injected failure is not a kernel failure.
+add_executable(bmoe_poisoning_integration_test poisoning_integration_test.cpp)
+target_link_libraries(bmoe_poisoning_integration_test PRIVATE bmoe_core)
+target_include_directories(bmoe_poisoning_integration_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME poisoning_integration COMMAND bmoe_poisoning_integration_test)
+
+# Stage 2E: the storage probe (planning, before any Session) uses the process-wide owner.
+add_executable(bmoe_quarantine_probe_test quarantine_probe_test.cpp)
+target_link_libraries(bmoe_quarantine_probe_test PRIVATE bmoe_core)
+target_include_directories(bmoe_quarantine_probe_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME quarantine_probe COMMAND bmoe_quarantine_probe_test)
+
+# Stage 2Q: saturation and exhaustion of the process-wide quarantine (aggregate accounting,
+# every limit at its bound, manager capacity, concurrent poisoning, fail-closed, allocation check).
+add_executable(bmoe_quarantine_saturation_test quarantine_saturation_test.cpp)
+target_link_libraries(bmoe_quarantine_saturation_test PRIVATE bmoe_core)
+target_include_directories(bmoe_quarantine_saturation_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME quarantine_saturation COMMAND bmoe_quarantine_saturation_test)
+
+# Stage 2S: partial-submit / uncertain accepted-count contract, FakeRing only (no kernel claim).
+add_executable(bmoe_partial_submit_test partial_submit_test.cpp)
+target_link_libraries(bmoe_partial_submit_test PRIVATE bmoe_core)
+target_include_directories(bmoe_partial_submit_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+add_test(NAME partial_submit COMMAND bmoe_partial_submit_test)
+
+# Stage 2F: the quarantine runtime through real model sessions (needs a generated tiny MoE).
+add_executable(bmoe_quarantine_session_test quarantine_session_test.cpp)
+target_link_libraries(bmoe_quarantine_session_test PRIVATE bmoe_core)
+target_include_directories(bmoe_quarantine_session_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
+if(PYTHON3)
+    add_test(NAME quarantine_session COMMAND bmoe_quarantine_session_test
+             "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf"
+             "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-split-00001-of-00004.gguf")
+    set_tests_properties(quarantine_session PROPERTIES
+                         FIXTURES_REQUIRED "TINY_MOE_MODEL_qwen3moe;TINY_MOE_MODEL_split")
+endif()
 
 # The knob trial's A/B policy (core/src/engine/knob_trial.h) on synthetic decode steps - noise, a real
 # win, a tie inside the margin, drift, an outlier window, the cache settling - and the record its

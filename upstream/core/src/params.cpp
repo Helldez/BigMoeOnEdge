@@ -103,6 +103,28 @@ void bind_float(ParamDesc & d, Field<float> f) {
     };
 }
 
+// A uint32 field, shown as a non-negative Int.
+void bind_u32(ParamDesc & d, uint32_t & (*f)(RunConfig &)) {
+    d.get = [f](const RunConfig & c) { return std::to_string(at(f, c)); };
+    d.set = [f](RunConfig & c, const std::string & s, std::string & err) {
+        long long v = 0;
+        if (!parse_int(s, 0, std::numeric_limits<int>::max(), v, err)) return false;
+        f(c) = (uint32_t) v;
+        return true;
+    };
+}
+
+// A uint64 byte field, shown in whole MiB (the table's unit for sizes).
+void bind_mib(ParamDesc & d, uint64_t & (*f)(RunConfig &)) {
+    d.get = [f](const RunConfig & c) { return std::to_string(at(f, c) >> 20); };
+    d.set = [f](RunConfig & c, const std::string & s, std::string & err) {
+        long long v = 0;
+        if (!parse_int(s, 0, std::numeric_limits<long long>::max() >> 20, v, err)) return false;
+        f(c) = (uint64_t) v << 20;
+        return true;
+    };
+}
+
 void bind_bool(ParamDesc & d, Field<bool> f) {
     d.get = [f](const RunConfig & c) { return std::string(at(f, c) ? "true" : "false"); };
     d.set = [f](RunConfig & c, const std::string & s, std::string & err) {
@@ -277,11 +299,14 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
     {
-        ParamDesc d = row("threads", "Compute threads", G::Generation, L::Basic, "Compute threads.");
+        ParamDesc d = row("threads", "Compute threads", G::Generation, L::Basic,
+                          "Compute threads. 0 = auto: the physical cores minus one (one left for the system), "
+                          "capped when the part is hot and adjusted while it decodes.");
         d.short_flag = "-t";
         d.value_hint = "N";
-        bounds(d, 1, RunConfig::threads_max, "threads");
+        bounds(d, 0, RunConfig::threads_max, "threads");
         typical(d, usual::threads_lo, usual::threads_hi);
+        special(d, "0", "auto (this machine)");
         bind_int(d, [](RunConfig & c) -> int & { return c.n_threads; });
         t.push_back(d);
     }
@@ -447,6 +472,20 @@ std::vector<ParamDesc> build() {
         d.flag.clear();
         d.switches = {{"--no-odirect", "false"}};
         bind_bool(d, [](RunConfig & c) -> bool & { return c.moe.o_direct; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("io-backend", "I/O backend", G::Streaming, L::Experimental,
+                          "Which backend submits the expert reads. posix (the default) issues a positioned read on "
+                          "the calling lane and works everywhere. io_uring submits them asynchronously through "
+                          "liburing on Linux; it needs a build with liburing and a kernel that allows it, and where "
+                          "it is unavailable the run fails instead of quietly using the other path. Output is "
+                          "byte-identical either way.");
+        d.type = ParamType::Choice;
+        d.value_hint = "posix|io_uring";
+        bind_choice<IoBackend>(d, [](RunConfig & c) -> IoBackend & { return c.moe.io_backend; },
+                               {{IoBackend::Posix, {io_backend_name(IoBackend::Posix), "positioned reads"}},
+                                {IoBackend::IoUring, {io_backend_name(IoBackend::IoUring), "asynchronous ring"}}});
         t.push_back(d);
     }
     {
@@ -917,6 +956,43 @@ std::vector<ParamDesc> build() {
         t.push_back(d);
     }
 
+    // ── quarantine ──────────────────────────────────────────────────────────────────
+    {
+        ParamDesc d = row("quarantine-max-mib", "Quarantine: byte budget", G::Memory, L::Experimental,
+                          "Process-wide quarantine of ring mappings and bounce buffers the kernel may still own "
+                          "after a terminal io_uring drain failure. Byte budget (bounce + ring mapping) over all "
+                          "quarantined units. 0 disables it; enabling needs all four quarantine limits non-zero. "
+                          "No production value is chosen.");
+        d.value_hint = "N";
+        at_least(d, 0, "MiB");
+        bind_mib(d, [](RunConfig & c) -> uint64_t & { return c.quarantine.max_bytes; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("quarantine-max-rings", "Quarantine: rings", G::Memory, L::Experimental,
+                          "With quarantine: rings that may be kept for the process lifetime.");
+        d.value_hint = "N";
+        at_least(d, 0, "rings");
+        bind_u32(d, [](RunConfig & c) -> uint32_t & { return c.quarantine.max_rings; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("quarantine-max-fds", "Quarantine: fds", G::Memory, L::Experimental,
+                          "With quarantine: file descriptors that may be kept for the process lifetime.");
+        d.value_hint = "N";
+        at_least(d, 0, "fds");
+        bind_u32(d, [](RunConfig & c) -> uint32_t & { return c.quarantine.max_fds; });
+        t.push_back(d);
+    }
+    {
+        ParamDesc d = row("quarantine-max-entries", "Quarantine: entries", G::Memory, L::Experimental,
+                          "With quarantine: registry entries that may be kept for the process lifetime.");
+        d.value_hint = "N";
+        at_least(d, 0, "entries");
+        bind_u32(d, [](RunConfig & c) -> uint32_t & { return c.quarantine.max_entries; });
+        t.push_back(d);
+    }
+
     // ── prefetch ─────────────────────────────────────────────────────────────────────
     {
         ParamDesc d = row("prefetch", "Temporal prefetch", G::Prefetch, L::Advanced,
@@ -960,7 +1036,7 @@ std::vector<ParamDesc> build() {
         d.type = ParamType::Choice;
         d.flag.clear();
         d.value_hint = "mtp|ngram";
-        d.switches = {{"--mtp", "mtp"}, {"--ngram", "ngram"}};
+        d.switches = {{"--mtp", "mtp"}, {"--ngram", "ngram"}, {"--pld", "ngram"}};
         d.exclusive_switches = true;
         bind_choice<DraftSource>(d, [](RunConfig & c) -> DraftSource & { return c.spec.source; },
                                  {{DraftSource::none, {"none", "off"}},

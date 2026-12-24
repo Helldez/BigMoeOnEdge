@@ -98,7 +98,8 @@ bool DeviceExpertArena::init(ggml_backend_dev_t dev,
                              bool direct,
                              int n_slots,
                              bool on_demand,
-                             std::string & err) {
+                             std::string & err,
+                             IoBackend io) {
     if (!dev || threads < 1) {
         err = "no device or no loader thread";
         return false;
@@ -222,7 +223,7 @@ bool DeviceExpertArena::init(ggml_backend_dev_t dev,
     size_t stage_align = pio::vm_page();
     for (const std::string & sp : shard_paths) {
         readers_.push_back(std::unique_ptr<FileReader>(new FileReader()));
-        if (!readers_.back()->open(sp, threads, direct, (size_t) max_nb2)) {
+        if (!readers_.back()->open(sp, threads, direct, (size_t) max_nb2, io)) {
             err = "cannot open " + sp;
             return false;
         }

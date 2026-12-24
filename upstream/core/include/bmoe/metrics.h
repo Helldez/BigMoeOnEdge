@@ -8,6 +8,7 @@
 
 #include "bmoe/predict_stats.h"
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -28,6 +29,16 @@ struct TokenMetrics {
     // wall). The term the compute residual subtracts, so a consumer never has to know the mode to
     // pick it, and never recovers it by inverting the clamped residual. 0 when streaming is off.
     double flash_wait_ms = 0.0;
+    // The overlap state THIS sample was taken under, read from the source at the sample - never the
+    // requested config, which can disagree with it (a trial arm moves it). flash_wait_from_stall
+    // says which term flash_wait_ms is: the stall union under overlap, the blocking read time
+    // otherwise. io_ms and stall_ms stay raw for diagnostics: io is the summed lane busy time under
+    // overlap and can exceed wall_ms, so it is never the term subtracted there.
+    bool overlap_actual = false;
+    bool flash_wait_from_stall = false;
+    // Why this row is left out of the session averages, "" when it is in them. A row that does not
+    // close is never clamped into a valid one: its residual stays visible with its reason.
+    const char * accounting_issue = "";
     // Named eval-thread costs that otherwise hide inside a residual (all 0 when the feature that
     // pays them is off). drain_ms sits inside compute_ms: the async load waiting out the previous
     // layer's batch before reusing its flags. adopt_ms sits inside mgmt_ms: the route-ahead load
@@ -109,6 +120,26 @@ struct TokenMetrics {
     std::string reasoning;
 };
 
+// What the process-wide quarantine accounted at the end of this run (Stage 2D). The counters are
+// cumulative since process start; the budget fields are the current accounting. enabled=false and
+// everything zero when the feature is disabled - which is the default and says nothing about
+// whether it would have helped.
+struct QuarantineSummary {
+    bool enabled = false;
+    uint64_t total_bytes = 0;    // bounce + ring mapping accounted
+    uint64_t bounce_bytes = 0;
+    uint64_t mapped_bytes = 0;   // ring-mapping bytes reserved (an upper bound of the actual VA)
+    uint32_t rings = 0;
+    uint32_t fds = 0;
+    uint32_t active = 0;         // reservations in Active
+    uint32_t quarantined = 0;    // entries kept after poisoning
+    uint32_t retained = 0;      // entries explicitly retained
+    uint32_t stored = 0;        // bundles the manager holds
+    uint64_t rejections = 0;    // reservation batches refused (budget exhausted or invalid)
+    uint64_t poisoned_lanes = 0;
+    uint64_t actual_mapping_bytes = 0; // ring VA actually mapped by live ring-backed readers
+};
+
 struct RunSummary {
     // The loaded model's architecture, as gguf reports it. Carried here so a caller can tell what
     // the run was capable of and not only what it did: a MoE arch that ran without streaming is the
@@ -116,6 +147,9 @@ struct RunSummary {
     std::string arch;
     // The file's routed expert count, 0 for a dense model: with arch, what the run could have streamed.
     int n_expert = 0;
+    // Compute threads the run actually used (0 when the engine never resolved one): the
+    // auto-tuned count, not the flag's 0, so a report can divide by it.
+    int n_threads = 0;
 
     int n_generated = 0;
     // The answer's budget this turn: the request's n_predict, or less when the context had less
@@ -169,6 +203,14 @@ struct RunSummary {
     // Per token, the wall-additive flash term (TokenMetrics::flash_wait_ms): io in serial, stall
     // under overlap.
     double moe_flash_wait_s_per_token = 0.0;
+    // The decode rows the MoE means were taken over, those left out (each row carries its reason in
+    // accounting_issue), and how many rows ran with the overlap actually on. Mean wall of the
+    // included rows: it closes with the three terms above, which is what the printed line shows.
+    long long decode_rows = 0;
+    long long decode_rows_excluded = 0;
+    long long decode_overlap_on = 0;
+    long long decode_overlap_off = 0;
+    double moe_mean_wall_s_per_token = 0.0;
     double cache_hit_pct = -1.0; // -1 when no cache
     // The same, over this generation's decode alone: the figure a plan's credited hit rate prices
     // (a decoded token), where cache_hit_pct also counts the prompt and every earlier turn. -1 when
@@ -307,6 +349,9 @@ struct RunSummary {
     long long route_ahead_gemv_jobs = 0;
     long long route_ahead_issue_ns = 0; // eval-thread cost of issuing the early reads
     long long route_ahead_wd_ns = 0;    // eval-thread cost of the sampled fresh-gate watchdog
+
+    // Process-wide quarantine accounting (see QuarantineSummary). Cumulative since process start.
+    QuarantineSummary quarantine;
 };
 
 // What this run IS: the model and the configuration every row below it was produced under.
@@ -349,6 +394,9 @@ struct RunInfo {
     bool load_all = false; // whole-expert-set baseline: reads everything, so its bytes mean something else
     int io_threads = 0;
     bool o_direct = false;
+    // The requested async I/O backend ("posix", "io_uring", or "none" when not streaming). With
+    // an explicit io_uring request the run fails rather than falling back, so requested == actual.
+    std::string io_backend = "none";
     bool overlap = false;
     bool io_two_wave = false; // two-wave batch publish (#118): first projection published early
     int prefetch_layers = 0;
@@ -400,5 +448,53 @@ public:
 // A sink that appends one CSV row per token to `path` (header written on open).
 // Returns nullptr if the file cannot be opened.
 std::unique_ptr<IMetricsSink> make_csv_metrics_sink(const std::string & path);
+
+// ── decode row accounting ───────────────────────────────────────────────────────────────────
+// A decode row closes when its wall is the sum of three mutually exclusive terms:
+//     wall_ms = flash_wait_ms + mgmt_ms + compute_ms
+// The tolerance is one microsecond: the terms are differences of nanosecond clocks, and a wider
+// one would hide a genuine gap. A row that does not close is excluded from every session average
+// rather than clamped into one - a clamped row reads as a fast token.
+inline constexpr double decode_closure_tolerance_ms = 1e-3;
+
+inline const char * decode_row_issue(double wall_ms, double flash_wait_ms, double mgmt_ms, double compute_ms) {
+    if (!std::isfinite(wall_ms) || !std::isfinite(flash_wait_ms) || !std::isfinite(mgmt_ms) ||
+        !std::isfinite(compute_ms))
+        return "non-finite";
+    if (wall_ms <= 0.0) return "wall not positive";
+    if (flash_wait_ms < 0.0 || mgmt_ms < 0.0 || compute_ms < 0.0) return "negative component";
+    if (std::abs((flash_wait_ms + mgmt_ms + compute_ms) - wall_ms) > decode_closure_tolerance_ms)
+        return "does not close to wall";
+    return "";
+}
+
+// The per-session accumulator: every mean the summary reports comes from here, over the rows that
+// closed. Sums, not means of means, so the summary closes exactly when its rows do.
+struct DecodeAccounting {
+    long long rows = 0;
+    long long excluded = 0;
+    long long overlap_on = 0;
+    long long overlap_off = 0;
+    double sum_wall = 0.0;
+    double sum_flash = 0.0;
+    double sum_mgmt = 0.0;
+    double sum_compute = 0.0;
+    void add(const TokenMetrics & m) {
+        if (m.overlap_actual) ++overlap_on; else ++overlap_off;
+        if (m.accounting_issue[0] != '\0') {
+            ++excluded;
+            return;
+        }
+        ++rows;
+        sum_wall += m.wall_ms;
+        sum_flash += m.flash_wait_ms;
+        sum_mgmt += m.mgmt_ms;
+        sum_compute += m.compute_ms;
+    }
+    double mean_wall_ms() const { return rows ? sum_wall / rows : 0.0; }
+    double mean_flash_ms() const { return rows ? sum_flash / rows : 0.0; }
+    double mean_mgmt_ms() const { return rows ? sum_mgmt / rows : 0.0; }
+    double mean_compute_ms() const { return rows ? sum_compute / rows : 0.0; }
+};
 
 } // namespace bmoe

@@ -31,6 +31,20 @@ struct SpecConfig;
 // here, and the plan says so rather than assuming a value.
 HardwareProfile probe_hardware(const char * model_path);
 
+// Settle the memory facts in `hw` on a fresh reading of what this process may hold, taken where
+// the rules are about to read them (probe_and_plan, after every probe that touches memory).
+//
+// The reading is the same quantity probe_hardware took at the start - pio::mem_available_bytes() -
+// so it is the same unit and the same source, written into the same field. It is sampled a few
+// times over a bounded window and stops as soon as the figure stops moving: nothing is polled past
+// that, and an unreadable memory costs no wait at all. A derived headroom estimate is re-based on
+// the new figure; a measured one is left alone (hardware_profile.h).
+//
+// It frees nothing, drains nothing and changes no ownership: it only updates numbers that describe
+// memory this process may use. Returns what it did, so the caller can report the old and the new
+// figure and whether the fresh reading was used.
+AvailableSettle settle_available(HardwareProfile & hw);
+
 // The model, from its gguf metadata and tensor shapes alone: no tensor data is read and the model
 // is never loaded. Returns ok=false when the file cannot be parsed, which every planning rule then
 // declines on.

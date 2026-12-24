@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -419,6 +420,68 @@ struct HardwareProfile {
     double host_expert_rate() const { return host_expert_gibs > 0.0 ? host_expert_gibs : host_bandwidth_gibs; }
     double host_dense_rate() const { return host_dense_gibs > 0.0 ? host_dense_gibs : host_bandwidth_gibs; }
 };
+
+// What settling the memory facts on a fresh reading did to the profile.
+struct AvailableSettle {
+    uint64_t before = 0;          // residency_budget before the reading
+    uint64_t after = 0;           // residency_budget after it (== before when nothing usable came)
+    uint64_t holdable_before = 0; // holdable_bytes before
+    uint64_t holdable_after = 0;  // holdable_bytes after
+    int readings = 0;            // usable readings in the sequence
+    bool fresh = false;          // one of them was applied
+};
+
+// Settle the profile's memory facts on a sequence of readings taken immediately before the rules.
+//
+// `residency_budget` is read once, at the start of the probe sequence, and the rules run at its
+// end: between them the probes load the model, read gigabytes of storage and may hold and release
+// memory of their own, while other processes on the machine come and go. A plan made from the
+// opening reading is a plan about a moment that has passed. This writes the freshest reading into
+// the profile the rules read - the last point at which a reading can still change a decision.
+//
+// Two properties are the contract:
+//  - a failed read is not a reading. 0 means "not measured" (platform_io.h), so unusable entries
+//    are skipped: never turned into zero (a plan that thinks the machine is full) nor into
+//    unlimited (a plan that thinks nothing else is on it). With no usable reading the profile is
+//    left exactly as the probe made it - the plan the run would have had before this existed.
+//  - nothing but the memory numbers moves. They describe memory, not buffers this process holds a
+//    handle to, so settling frees, drains and transfers nothing; it allocates nothing and touches
+//    no cache, ledger or I/O state.
+//
+// A DERIVED headroom estimate (`holdable_from == Compressible`) is re-based on the new residency:
+// it is "what could be allocated now" plus an estimate of what a compressing reclaim makes
+// recoverable, and leaving it on the old base would silently outrank the fresh reading in
+// budget_bytes(). A MEASURED holdable is left alone: it is a lower bound that was actually held,
+// not a snapshot of this figure, and re-measuring it is intrusive.
+inline AvailableSettle settle_available(HardwareProfile & hw, const uint64_t * readings, int count) {
+    AvailableSettle r;
+    r.before = hw.residency_budget;
+    r.holdable_before = hw.holdable_bytes;
+    uint64_t chosen = 0;
+    for (int i = 0; i < count; ++i) {
+        const uint64_t v = readings ? readings[i] : 0;
+        if (v == 0) continue;                                // not measured, not zero
+        if (hw.memory_total && v > hw.memory_total) continue; // impossible: an overflowed read
+        chosen = v;                                          // the freshest usable one wins
+        ++r.readings;
+    }
+    if (chosen == 0) {
+        r.after = r.before;
+        r.holdable_after = r.holdable_before;
+        return r; // the probe's snapshot stands
+    }
+    if (hw.holdable_bytes && hw.holdable_from == Headroom::Compressible) {
+        const uint64_t recoverable =
+            hw.holdable_bytes > hw.residency_budget ? hw.holdable_bytes - hw.residency_budget : 0;
+        const uint64_t max = std::numeric_limits<uint64_t>::max();
+        hw.holdable_bytes = chosen > max - recoverable ? max : chosen + recoverable;
+    }
+    hw.residency_budget = chosen;
+    r.after = chosen;
+    r.holdable_after = hw.holdable_bytes;
+    r.fresh = true;
+    return r;
+}
 
 // The host's and a device's rate on the same half of the layer, from the SAME experiment: the real
 // layer where both were measured on it, the synthetic GEMV where either was not. A rule compares the

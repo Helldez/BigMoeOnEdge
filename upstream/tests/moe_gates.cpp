@@ -96,8 +96,10 @@
 #include "bmoe/probe.h"
 #include "bmoe/session.h"
 #include "gguf_offsets.h"
+#include "expert_stream_source.h"
 
 #include "ggml-backend.h"
+#include "ggml.h"
 
 #include <chrono>
 #include <cmath>
@@ -106,6 +108,17 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef BMOE_TEST_SEAMS
+#include "async_io.h" // AsyncIOReader: the injected completion ring of G27
+
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <mutex>
+#include <atomic>
+#endif
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -365,6 +378,560 @@ static int check_close(const char * name, const std::vector<double> & a, const s
     return 1;
 }
 
+#ifdef BMOE_TEST_SEAMS
+// ── G27 support: an async reader that records, validates and can fail on demand ────────────────
+// Issue #13. The production FileReader and ExpertStreamSource run unchanged; only completion ring
+// of lane 0 is this fake, handed in through Session's test-only open() overload. It serves each op
+// from the engine's own fd, checks the bytes against the model file read independently, and
+// returns EIO for every op once armed.
+struct AsyncInjection {
+    std::mutex mu;
+    std::condition_variable cv;
+    long long submits = 0; // submit() calls that reached the fake
+    long long ops = 0;     // ops served with their full length
+    long long bytes = 0;   // bytes served
+    bool armed = false;    // return EIO from now on
+    bool partial_then_fail = false; // with armed: report half of the first op, then fail the rest
+    bool failed = false;   // at least one EIO was returned
+    bool bad_fd_size = false; // the read fd was not the model file
+    bool bad_range = false;  // an op ran past the end of the model file
+    bool bad_bytes = false;  // served bytes differ from the model file's at that offset
+    std::string detail;      // first anomaly, for the verdict line
+};
+
+class InjectingAsyncReader final : public AsyncIOReader {
+public:
+    InjectingAsyncReader(std::shared_ptr<AsyncInjection> in, const std::string & path)
+        : in_(std::move(in)), ref_(pio::open_read(path.c_str(), false)),
+          size_(ref_ == pio::fd_invalid ? 0 : pio::file_size(ref_)) {}
+    ~InjectingAsyncReader() override {
+        if (ref_ != pio::fd_invalid) pio::close_fd(ref_);
+    }
+    bool available() const override { return true; }
+    bool submit(pio::fd_t fd, const AsyncReadOp * ops, int n,
+                const std::function<void(int, long long)> & done) override {
+        bool fail = false, partial = false;
+        {
+            std::lock_guard<std::mutex> lk(in_->mu);
+            ++in_->submits;
+            fail = in_->armed;
+            partial = fail && in_->partial_then_fail;
+            if (fail) in_->failed = true;
+            in_->cv.notify_all();
+        }
+        if (pio::file_size(fd) != size_) {
+            std::lock_guard<std::mutex> lk(in_->mu);
+            in_->bad_fd_size = true;
+            in_->detail = "the read fd's file size is not the model file's";
+        }
+        for (int i = 0; i < n; ++i) {
+            if (fail) {
+                if (partial && i == 0 && ops[i].len > 1) {
+                    // A short completion first: FileReader copies what arrived, then the next op
+                    // fails - the destination is left half new, half stale.
+                    const size_t half = (size_t) (ops[i].len / 2);
+                    const long long got = pio::pread_at(fd, ops[i].buf, half, ops[i].off);
+                    done(i, got == (long long) half ? (long long) half : -1);
+                } else {
+                    std::memset(ops[i].buf, 0xA5, ops[i].len); // poison: consumed bytes would be visible
+                    done(i, -1);
+                }
+                continue;
+            }
+            if (size_ && (ops[i].off > size_ || ops[i].len > size_ - ops[i].off)) {
+                std::lock_guard<std::mutex> lk(in_->mu);
+                in_->bad_range = true;
+                in_->detail = "an op runs past the end of the model file";
+                done(i, -1);
+                continue;
+            }
+            const long long got = pio::pread_at(fd, ops[i].buf, ops[i].len, ops[i].off);
+            if (got != (long long) ops[i].len) {
+                done(i, -1);
+                continue;
+            }
+            want_.resize(ops[i].len);
+            const long long ref = pio::pread_at(ref_, want_.data(), want_.size(), ops[i].off);
+            if (ref != (long long) want_.size() || std::memcmp(want_.data(), ops[i].buf, want_.size()) != 0) {
+                std::lock_guard<std::mutex> lk(in_->mu);
+                in_->bad_bytes = true;
+                in_->detail = "served bytes differ from the model file's";
+            }
+            {
+                std::lock_guard<std::mutex> lk(in_->mu);
+                ++in_->ops;
+                in_->bytes += (long long) ops[i].len;
+                in_->cv.notify_all();
+            }
+            done(i, (long long) ops[i].len);
+        }
+        return true;
+    }
+
+private:
+    std::shared_ptr<AsyncInjection> in_;
+    pio::fd_t ref_ = pio::fd_invalid;
+    uint64_t size_ = 0;
+    std::vector<unsigned char> want_;
+};
+
+// One generate on its own thread, waited for with a bound: a deadlock is a FAIL with a timeout,
+// not a hung test. On timeout the process exits, because the session cannot be torn down under a
+// thread that still uses it.
+static bool run_bounded(Session & s, const GenerateRequest & q, int seconds, RunResult & out,
+                        const std::function<void(const TokenMetrics &)> & on_token = {}) {
+    struct Fin {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        RunResult r;
+    };
+    auto fin = std::make_shared<Fin>();
+    std::thread th([&s, q, fin, on_token] {
+        RunResult r = s.generate(q, on_token);
+        {
+            std::lock_guard<std::mutex> lk(fin->mu);
+            fin->r = std::move(r);
+            fin->done = true;
+        }
+        fin->cv.notify_all();
+    });
+    bool ok = false;
+    {
+        std::unique_lock<std::mutex> lk(fin->mu);
+        ok = fin->cv.wait_for(lk, std::chrono::seconds(seconds), [&] { return fin->done; });
+        if (ok) out = fin->r;
+    }
+    if (ok) {
+        th.join();
+        return true;
+    }
+    std::printf("[FAIL] a generate did not return within %d s (deadlock)\n", seconds);
+    std::fflush(stdout);
+    std::_Exit(2);
+}
+#endif // BMOE_TEST_SEAMS
+
+// ── shard guard integration (no model) ─────────────────────────────────────────────────
+// The shard-level bound in ExpertStreamSource::init is the last thing between a gguf offset and
+// the first pread, so this drives the REAL init over a scratch shard this test writes: a shard
+// that cannot hold every expert slice is refused before any read is issued, one that holds them
+// exactly is accepted, and the ownership path (readers closed, no I/O thread, no read counter)
+// is checked on both ends. Tensors come from a ggml context - nothing is loaded from a file.
+#ifndef _WIN32
+#include <dirent.h>
+#endif
+
+static int open_fds() {
+#ifdef _WIN32
+    return -1; // NOT VERIFIED: no /proc on Windows
+#else
+    DIR * d = opendir("/proc/self/fd");
+    if (!d) return -1;
+    int n = 0;
+    while (readdir(d)) ++n;
+    closedir(d);
+    return n - 3; // ".", ".." and the directory's own fd
+#endif
+}
+
+static int thread_count() {
+    std::FILE * f = std::fopen("/proc/self/status", "rb");
+    if (!f) return -1;
+    char line[256];
+    int n = -1;
+    while (std::fgets(line, sizeof(line), f))
+        if (std::sscanf(line, "Threads: %d", &n) == 1) break;
+    std::fclose(f);
+    return n;
+}
+
+// Read syscall counter of this process: an OS-level witness that the refused init issued no
+// read at all. Reading this file is itself one read, hence the <= 1 allowance.
+static long long io_syscr() {
+    std::FILE * f = std::fopen("/proc/self/io", "rb");
+    if (!f) return -1;
+    char line[256];
+    long long n = -1;
+    while (std::fgets(line, sizeof(line), f))
+        if (std::sscanf(line, "syscr: %lld", &n) == 1) break;
+    std::fclose(f);
+    return n;
+}
+
+static bool write_scratch(const char * path, uint64_t bytes) {
+    std::FILE * f = std::fopen(path, "wb");
+    if (!f) return false;
+    char buf[4096];
+    std::memset(buf, 0x5a, sizeof(buf));
+    uint64_t left = bytes;
+    while (left) {
+        const size_t n = left < sizeof(buf) ? (size_t) left : sizeof(buf);
+        if (std::fwrite(buf, 1, n, f) != n) {
+            std::fclose(f);
+            return false;
+        }
+        left -= n;
+    }
+    std::fclose(f);
+    return true;
+}
+
+static int shard_guard_failures = 0;
+static void shard_check(bool ok, const std::string & what, const std::string & detail = "") {
+    std::printf("[%s] shard-guard: %s%s%s\n", ok ? "PASS" : "FAIL", what.c_str(), detail.empty() ? "" : " - ",
+                detail.c_str());
+    if (!ok) ++shard_guard_failures;
+}
+
+static bool shard_guard_checks() {
+    const char * path = "shard-guard-scratch.bin";
+    const ggml_init_params ip{ 8u << 20, nullptr, false };
+    ggml_context * gctx = ggml_init(ip);
+    if (!gctx) {
+        shard_check(false, "a ggml context for the fixture tensors");
+        return false;
+    }
+    const int n_expert = 4;
+    ggml_tensor * gate = ggml_new_tensor_3d(gctx, GGML_TYPE_Q8_0, 64, 32, n_expert);
+    ggml_tensor * up = ggml_new_tensor_3d(gctx, GGML_TYPE_Q8_0, 64, 32, n_expert);
+    ggml_tensor * down = ggml_new_tensor_3d(gctx, GGML_TYPE_Q8_0, 32, 64, n_expert);
+    ggml_tensor * shexp = ggml_new_tensor_2d(gctx, GGML_TYPE_Q8_0, 64, 32);
+    ggml_tensor * gate8 = ggml_new_tensor_3d(gctx, GGML_TYPE_Q8_0, 64, 32, 8);
+    ggml_set_name(gate, "blk.0.ffn_gate_exps.weight");
+    ggml_set_name(up, "blk.0.ffn_up_exps.weight");
+    ggml_set_name(down, "blk.0.ffn_down_exps.weight");
+    ggml_set_name(shexp, "blk.0.ffn_gate_shexp.weight");
+    ggml_set_name(gate8, "blk.0.ffn_gate_exps.weight");
+    const uint64_t nb2 = (uint64_t) gate->nb[2];
+    const uint64_t one = (uint64_t) ggml_nbytes(gate);
+    shard_check(nb2 * (uint64_t) n_expert == one, "the fixture tensor splits evenly over its experts",
+                std::to_string(nb2) + " x " + std::to_string(n_expert) + " == " + std::to_string(one));
+
+    MoeStreamConfig cfg;
+    cfg.enabled = true;
+    cfg.cache_mb = 0; // shared-slot path: no LRU, no pin
+    cfg.io_threads = 2;
+    cfg.o_direct = false;
+    // Auto is the engine's own decision: posix in a build without liburing, io_uring where it
+    // exists. The same test source then exercises whichever reader this build really has.
+    cfg.io_backend = IoBackend::Auto;
+    cfg.overlap = false;
+
+    // One run of the real init over a freshly written shard. `expect_ok` decides what is checked;
+    // on refusal the observables (no read, no thread, no fd, no fatal) are asserted too.
+    auto run = [&](const char * what, uint64_t shard_bytes, uint64_t off0, uint64_t nb, uint64_t tb, bool expect_ok) {
+        if (!write_scratch(path, shard_bytes)) {
+            shard_check(false, std::string(what) + ": scratch shard written");
+            return;
+        }
+        std::vector<LayerExperts> ls(1);
+        ls[0].bound = true;
+        ls[0].proj[0].tensor = gate;
+        ls[0].proj[0].file_off = off0;
+        ls[0].proj[0].nb2 = nb;
+        ls[0].proj[0].tensor_bytes = tb;
+        ls[0].proj[0].file_idx = 0;
+        const int fds0 = open_fds();
+        const int thr0 = thread_count();
+        const long long syscr0 = io_syscr();
+        bool ok = false;
+        uint64_t reads = 0;
+        long long lookups = 0;
+        bool fatal = false;
+        {
+            ExpertStreamSource src;
+            ok = src.init({path}, n_expert, ls, cfg);
+            reads = src.stats().read_bytes;
+            lookups = src.stats().cache_lookups;
+            fatal = src.fatal();
+            if (ok) src.shutdown();
+        }
+        const long long syscr1 = io_syscr();
+        const int fds1 = open_fds();
+        const int thr1 = thread_count();
+        if (expect_ok) {
+            shard_check(ok, std::string(what) + ": accepted");
+        } else {
+            shard_check(!ok, std::string(what) + ": refused");
+            shard_check(reads == 0 && lookups == 0, std::string(what) + ": zero expert reads before the refusal",
+                        "read_bytes=" + std::to_string(reads) + " lookups=" + std::to_string(lookups));
+            shard_check(syscr0 >= 0 && syscr1 >= 0 && syscr1 - syscr0 <= 1,
+                        std::string(what) + ": no read syscall issued by the refused init",
+                        "syscr delta=" + std::to_string(syscr1 - syscr0));
+            shard_check(!fatal, std::string(what) + ": no failed I/O (fatal is unset)");
+            shard_check(thr0 == thr1, std::string(what) + ": no I/O thread left behind",
+                        std::to_string(thr0) + " -> " + std::to_string(thr1));
+        }
+        shard_check(fds0 == fds1, std::string(what) + ": no fd leaked or double-closed",
+                    std::to_string(fds0) + " -> " + std::to_string(fds1));
+    };
+
+    // Test 1: a shard with slack past the last slice.
+    run("valid shard with slack", 26500, 0, nb2, one, true);
+    // Test 6: the last slice ends exactly at the end of the shard (3 x one = 26,112).
+    run("exact boundary", 3 * one, 2 * one, nb2, one, true);
+    // Test 2: one byte short of the last slice.
+    run("shard one byte too small", 3 * one - 1, 2 * one, nb2, one, false);
+    // Test 3: the tensor's offset is past the shard.
+    run("offset past the shard", 26500, 26501, nb2, one, false);
+    // Test 4: the offset is inside but the slice ends past the shard.
+    run("slice end past the shard", 26500, 24000, nb2, one, false);
+    // Test 5: values near the 64-bit limit must be refused without wrapping.
+    run("offset near UINT64_MAX", 26500, UINT64_MAX - 10, nb2, one, false);
+    run("stride near UINT64_MAX", 26500, 0, UINT64_MAX / 4, UINT64_MAX, false);
+    // Test 7: the same guard with an 8-expert layout.
+    {
+        std::vector<LayerExperts> ls(1);
+        ls[0].bound = true;
+        ls[0].proj[0].tensor = gate8;
+        ls[0].proj[0].file_off = 0;
+        ls[0].proj[0].nb2 = (uint64_t) gate8->nb[2];
+        ls[0].proj[0].tensor_bytes = (uint64_t) ggml_nbytes(gate8);
+        ls[0].proj[0].file_idx = 0;
+        if (!write_scratch(path, (uint64_t) ggml_nbytes(gate8))) {
+            shard_check(false, "multi-expert: scratch shard written");
+        } else {
+            ExpertStreamSource src;
+            const bool ok = src.init({path}, 8, ls, cfg);
+            shard_check(ok, "multi-expert layout: accepted");
+            if (ok) src.shutdown();
+        }
+    }
+    // Test 8: the shared expert is not a routed expert, by the same discovery the engine runs.
+    {
+        std::vector<TensorExtent> exts = {{"blk.0.ffn_gate_exps.weight", (uint64_t) gate->ne[2]},
+                                          {"blk.0.ffn_up_exps.weight", (uint64_t) up->ne[2]},
+                                          {"blk.0.ffn_down_exps.weight", (uint64_t) down->ne[2]},
+                                          {"blk.0.ffn_gate_shexp.weight", 0}};
+        const ExpertLayout L = discover_expert_layout(exts, n_expert);
+        int il = -1;
+        shard_check(L.ok && L.n_slots == 3, "shared expert: the routed layout still has three slots");
+        shard_check(L.slot_of("blk.0.ffn_gate_shexp.weight", il) == -1, "shared expert: never a routed slot");
+    }
+
+    std::remove(path);
+    ggml_free(gctx);
+    const bool ok = shard_guard_failures == 0;
+    std::printf("[%s] shard-guard: %d check(s) failed\n", ok ? "PASS" : "FAIL", shard_guard_failures);
+    return ok;
+}
+
+// ── aligned O_DIRECT fixture: the io_uring path, where this build has one ──────────────
+// The buffered fixture above never creates a ring: FileReader only admits asynchronous reads
+// when the open is a direct one (async_allowed = aligned_reads_). This block therefore uses a
+// tensor whose per-expert stride is a whole number of pages - Q8_0 2048 x 32 rows = 69,632 B,
+// 17 pages - and a shard whose tensor offsets are page multiples too. The ring is observed
+// through the project's own test seam: a factory wrapping the REAL io_uring reader, counting
+// submissions and completions and forwarding the reader's depth counters.
+
+struct CountingAsync final : AsyncIOReader {
+    std::unique_ptr<AsyncIOReader> inner;
+    long long submits = 0;
+    long long ops = 0;
+    long long dones = 0;
+    bool available() const override { return inner && inner->available(); }
+    bool poisoned() const override { return inner && inner->poisoned(); }
+    bool submit(pio::fd_t fd, const AsyncReadOp * o, int n,
+                const std::function<void(int, long long)> & done) override {
+        ++submits;
+        ops += n;
+        return inner->submit(fd, o, n, [this, done](int i, long long got) {
+            ++dones;
+            done(i, got);
+        });
+    }
+    size_t ring_mapping_bytes() const override { return inner ? inner->ring_mapping_bytes() : 0; }
+    std::unique_ptr<Ring> take_ring_for_quarantine() override { return inner->take_ring_for_quarantine(); }
+    bool pending_snapshot(PendingLedger & out) const override { return inner ? inner->pending_snapshot(out) : false; }
+    DepthStats test_depth() const override { return inner ? inner->test_depth() : DepthStats{}; }
+};
+
+static std::vector<CountingAsync *> g_counting;
+
+static std::unique_ptr<AsyncIOReader> counting_uring_factory() {
+    std::unique_ptr<AsyncIOReader> inner = make_async_io_reader(IoBackend::IoUring);
+    if (!inner) return nullptr; // this build has no io_uring reader
+    std::unique_ptr<CountingAsync> c(new CountingAsync());
+    c->inner = std::move(inner);
+    g_counting.push_back(c.get());
+    return c;
+}
+
+static unsigned char shard_pattern(uint64_t i) { return (unsigned char) ((i * 131u + 7u) & 0xffu); }
+
+static bool write_pattern(const char * path, uint64_t bytes) {
+    std::FILE * f = std::fopen(path, "wb");
+    if (!f) return false;
+    for (uint64_t i = 0; i < bytes; ++i) {
+        if (std::fputc(shard_pattern(i), f) == EOF) {
+            std::fclose(f);
+            return false;
+        }
+    }
+    std::fclose(f);
+    return true;
+}
+
+static bool odirect_ring_checks() {
+    const char * path = "shard-guard-odirect.bin";
+    const ggml_init_params ip{ 16u << 20, nullptr, false };
+    ggml_context * gctx = ggml_init(ip);
+    if (!gctx) {
+        shard_check(false, "a ggml context for the aligned tensors");
+        return false;
+    }
+    const int n_expert = 4;
+    ggml_tensor * gate = ggml_new_tensor_3d(gctx, GGML_TYPE_Q8_0, 2048, 32, n_expert);
+    ggml_tensor * up = ggml_new_tensor_3d(gctx, GGML_TYPE_Q8_0, 2048, 32, n_expert);
+    ggml_tensor * down = ggml_new_tensor_3d(gctx, GGML_TYPE_Q8_0, 2048, 32, n_expert);
+    ggml_set_name(gate, "blk.0.ffn_gate_exps.weight");
+    ggml_set_name(up, "blk.0.ffn_up_exps.weight");
+    ggml_set_name(down, "blk.0.ffn_down_exps.weight");
+    const uint64_t nb2 = (uint64_t) gate->nb[2];
+    const uint64_t one = (uint64_t) ggml_nbytes(gate);
+
+    if (!write_pattern(path, 3 * one)) {
+        shard_check(false, "the aligned scratch shard is written");
+        return false;
+    }
+
+    // 1. O_DIRECT is really in effect on this file, and the stride fits its alignment.
+    {
+        FileReader r;
+        const bool ok = r.open(path, 1, true, (size_t) nb2, IoBackend::Auto);
+        shard_check(ok, "the aligned scratch file opens");
+        shard_check(ok && r.direct(), "O_DIRECT is in effect on the scratch file (not just requested)");
+        shard_check(ok && nb2 % r.align() == 0, "one expert slice is a whole number of direct-alignment units",
+                    ok ? std::to_string(nb2) + " % " + std::to_string(r.align()) : "");
+        if (ok) {
+            std::vector<char> buf(one);
+            const long long got = r.read(0, buf.data(), 0, one);
+            shard_check(got >= (long long) one, "a direct read of one expert tensor returns its bytes",
+                        std::to_string(got));
+            bool same = got >= (long long) one;
+            for (uint64_t i = 0; same && i < one; ++i) same = (unsigned char) buf[i] == shard_pattern(i);
+            shard_check(same, "the direct read's bytes are the file's");
+            r.close();
+        }
+    }
+
+    MoeStreamConfig cfg;
+    cfg.enabled = true;
+    cfg.cache_mb = 0;
+    cfg.io_threads = 1; // lane 0 reads inline: one counter, deterministic
+    cfg.o_direct = true;
+    cfg.io_backend = IoBackend::Auto;
+    cfg.overlap = false;
+
+    auto make_layers = [&]() {
+        std::vector<LayerExperts> ls(1);
+        ls[0].bound = true;
+        ls[0].proj[0] = {gate, 0, nb2, one, 0};
+        ls[0].proj[1] = {up, one, nb2, one, 0};
+        ls[0].proj[2] = {down, 2 * one, nb2, one, 0};
+        return ls;
+    };
+
+    FileReader::set_async_io_factory_for_test(&counting_uring_factory);
+    g_counting.clear();
+    {
+        ExpertStreamSource src;
+        const bool ok = src.init({path}, n_expert, make_layers(), cfg);
+        shard_check(ok, "aligned shard with O_DIRECT: accepted");
+        if (ok) {
+            const CountingAsync * c = g_counting.empty() ? nullptr : g_counting[0];
+            const bool ring = c && c->ring_mapping_bytes() > 0;
+            const AsyncIOReader::DepthStats d0 = c ? c->test_depth() : AsyncIOReader::DepthStats{};
+            const long long sub0 = c ? c->submits : 0;
+            const int32_t ids[1] = {1};
+            const bool loaded = src.load_layer(0, ids, 1);
+            const AsyncIOReader::DepthStats d1 = c ? c->test_depth() : AsyncIOReader::DepthStats{};
+            shard_check(loaded, "one routed expert is loaded through the real source");
+            shard_check(src.stats().read_bytes == 3 * nb2, "the read bytes are the three projections' slices",
+                        std::to_string(src.stats().read_bytes) + " / " + std::to_string(3 * nb2));
+            shard_check(!src.fatal(), "no read error");
+            if (ring) {
+                shard_check(c->submits > sub0, "the io_uring lane received submissions", std::to_string(c->submits - sub0));
+                shard_check(d1.submitted > d0.submitted, "the ring reports submitted requests",
+                            std::to_string(d1.submitted - d0.submitted));
+                shard_check(d1.completed > d0.completed, "the ring reports completions",
+                            std::to_string(d1.completed - d0.completed));
+                shard_check(c->dones >= 4, "every submitted op completed", std::to_string(c->dones));
+            } else {
+                shard_check(true, "ring path NOT RUN in this build (no io_uring reader): valid shard still accepted");
+            }
+            // The bytes in the rebound tensor are the shard's bytes for expert 1.
+            ggml_tensor * projs[3] = {gate, up, down};
+            bool same = true;
+            for (int p = 0; p < 3 && same; ++p) {
+                const char * dst = (const char *) projs[p]->data;
+                const uint64_t off = one * (uint64_t) p + nb2; // expert 1 of projection p
+                for (uint64_t i = 0; i < nb2 && same; ++i) same = (unsigned char) dst[nb2 + i] == shard_pattern(off + i);
+            }
+            shard_check(same, "the expert slice in RAM is the shard's bytes at file_off + e*nb2");
+            src.shutdown();
+        }
+    }
+
+    // 2. Refused shards over the same O_DIRECT path: the guard must stop them before any
+    //    ring submission, and the ring fd must not leak.
+    auto refused = [&](const char * what, uint64_t shard_bytes, uint64_t off) {
+        if (!write_pattern(path, shard_bytes)) {
+            shard_check(false, std::string(what) + ": scratch shard written");
+            return;
+        }
+        std::vector<LayerExperts> ls(1);
+        ls[0].bound = true;
+        ls[0].proj[0] = {gate, off, nb2, one, 0};
+        g_counting.clear();
+        const int fds0 = open_fds();
+        bool ok = true;
+        uint64_t rb = 0;
+        bool fat = false;
+        {
+            ExpertStreamSource s;
+            ok = s.init({path}, n_expert, ls, cfg);
+            rb = s.stats().read_bytes;
+            fat = s.fatal();
+        }
+        const int fds1 = open_fds();
+        long long subs = 0;
+        for (const CountingAsync * c : g_counting) subs += c->submits;
+        shard_check(!ok, std::string(what) + ": refused");
+        shard_check(rb == 0, std::string(what) + ": zero expert reads before the refusal");
+        shard_check(subs == 0, std::string(what) + ": no ring submission for a refused shard",
+                    std::to_string(subs));
+        shard_check(!fat, std::string(what) + ": no failed I/O");
+        shard_check(fds0 == fds1, std::string(what) + ": ring and file fds all closed", std::to_string(fds0) + " -> " +
+                                                                                    std::to_string(fds1));
+    };
+    refused("O_DIRECT shard too small", 64 * 4096, 0);
+    refused("O_DIRECT offset past the shard", 3 * one, 3 * one + 4096);
+    refused("O_DIRECT slice end past the shard", 3 * one, 3 * one - 4096);
+    refused("O_DIRECT offset near UINT64_MAX", 3 * one, UINT64_MAX - 10);
+
+    // 3. Exact boundary again, now aligned: the last slice ends exactly at the shard's end.
+    {
+        std::vector<LayerExperts> ls(1);
+        ls[0].bound = true;
+        ls[0].proj[0] = {gate, 0, nb2, one, 0};
+        if (!write_pattern(path, one)) {
+            shard_check(false, "exact aligned boundary: scratch shard written");
+        } else {
+            ExpertStreamSource s;
+            const bool ok = s.init({path}, n_expert, ls, cfg);
+            shard_check(ok, "exact aligned boundary: accepted");
+            if (ok) s.shutdown();
+        }
+    }
+
+    FileReader::set_async_io_factory_for_test(nullptr);
+    std::remove(path);
+    ggml_free(gctx);
+    return true;
+}
+
 int main(int argc, char ** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // a crash must not swallow the verdicts printed before it
     if (argc < 2) {
@@ -380,6 +947,10 @@ int main(int argc, char ** argv) {
     bool require_hook = false;
     for (int i = 2; i < argc; ++i)
         if (std::string(argv[i]) == "--require-hook") require_hook = true;
+    // The self-contained shard-guard integration checks need no model and no backend, and run
+    // before the model is opened so a refused shard can never be masked by a later gate.
+    if (!shard_guard_checks()) return 1;
+    if (!odirect_ring_checks()) return 1;
     // The backends come from beside this executable, loaded the way the engine loads them, and the
     // hook is judged on what loaded: asked before any backend is registered, the registry has no
     // CPU device and the answer would be "absent" on every build.
@@ -1922,6 +2493,296 @@ int main(int argc, char ** argv) {
                         t_layer, t_all);
         }
     }
+
+#ifdef BMOE_TEST_SEAMS
+    // ── G27: failure injection through Session's test-only async-reader seam (Issue #13) ─────────
+    // The real FileReader and ExpertStreamSource run; only the completion ring of lane 0 is the
+    // fake above. a) serves every read and the answer must be the plain run's. b) returns EIO on
+    // the first read of a decode under --overlap, where a compute thread is waiting on that
+    // expert, and the decode must come back as a clear error, bounded, with no token committed.
+    {
+        const GgufOffsets off = read_gguf_offsets(model.c_str());
+        const bool qwen3moe_layout = off.ok && off.off_by_name.count("blk.0.ffn_gate_exps.weight") &&
+                                    !off.off_by_name.count("blk.0.ffn_gate_up_exps.weight");
+        // The seam hands the fake to shard 0's lane 0 (expert_stream_source.cpp init). A split
+        // model whose first shard carries no expert data would never reach it, so this gate runs
+        // on the single-file fixture only; the shard-0 limit is recorded in the delivery report.
+        const bool single_shard = off.ok && off.shard_paths.size() == 1;
+        if (!qwen3moe_layout || !single_shard) {
+            std::printf("[SKIP] G27 async-reader injection: %s\n",
+                        !qwen3moe_layout ? "this fixture is not the qwen3moe expert layout"
+                                         : "this fixture is split across shards, and the seam injects shard 0's lane 0 only");
+        } else {
+            RunConfig inj = stream0;
+            inj.moe.io_threads = 1; // every read on lane 0, the injected one
+            inj.n_predict = 8;     // the reference run and the injected request decode the same width
+            std::string ref_out;
+            if (!gen(inj, ref_out, err)) {
+                std::fprintf(stderr, "G27 reference run failed: %s\n", err.c_str());
+                return 2;
+            }
+            auto seen = std::make_shared<AsyncInjection>();
+            std::string open_err;
+            std::unique_ptr<Session> s =
+                Session::open(session_config_from(inj), open_err, nullptr, nullptr, nullptr,
+                              std::unique_ptr<AsyncIOReader>(new InjectingAsyncReader(seen, model)));
+            if (!s) {
+                std::printf("[FAIL] G27a session open with the injected reader: %s\n", open_err.c_str());
+                ++fails;
+            } else {
+                GenerateRequest q;
+                q.prompt = inj.prompt;
+                q.n_predict = inj.n_predict;
+                q.clear_kv = true;
+                RunResult r;
+                const bool bounded = run_bounded(*s, q, 120, r);
+                long long submits = 0, ops = 0, bytes = 0;
+                bool bad_fd = false, bad_range = false, bad_bytes = false;
+                std::string detail;
+                {
+                    std::lock_guard<std::mutex> lk(seen->mu);
+                    submits = seen->submits;
+                    ops = seen->ops;
+                    bytes = seen->bytes;
+                    bad_fd = seen->bad_fd_size;
+                    bad_range = seen->bad_range;
+                    bad_bytes = seen->bad_bytes;
+                    detail = seen->detail;
+                }
+                const bool used = submits > 0 && ops > 0 && bytes > 0;
+                if (!bounded || !r.ok || !used || bad_fd || bad_range || bad_bytes || r.generated_text != ref_out) {
+                    std::printf("[FAIL] G27a injected reader: run %s, fake used %s (%lld submits, %lld ops, %lld bytes), "
+                                "range %s, bytes %s, fd %s, output %s%s%s\n",
+                                r.ok ? "ok" : "failed", used ? "yes" : "NO", submits, ops, bytes,
+                                bad_range ? "BAD" : "ok", bad_bytes ? "BAD" : "ok", bad_fd ? "BAD" : "ok",
+                                r.generated_text == ref_out ? "identical" : "DIFFERS", detail.empty() ? "" : ", ",
+                                detail.c_str());
+                    if (!r.ok) std::printf("       the run's error: %s\n", r.error.c_str());
+                    ++fails;
+                } else {
+                    std::printf("[PASS] G27a injected reader served the expert reads (%lld submits, %lld ops, %lld bytes) "
+                                "and the answer is the plain run's\n",
+                                submits, ops, bytes);
+                }
+                s.reset();
+                if (seen.use_count() != 1) {
+                    std::printf("[FAIL] G27a the session did not release the injected reader (use_count %ld)\n",
+                                (long) seen.use_count());
+                    ++fails;
+                }
+            }
+
+            if (!have_hook) {
+                std::printf("[SKIP] G27b EIO injection (the CPU backend here has no expert-ready hook)\n");
+            } else {
+                RunConfig over = stream0;
+                over.moe.overlap = true;
+                over.moe.io_threads = 1; // the injected lane is the only lane
+                over.moe.cache_mb = 0;
+                auto fail_seen = std::make_shared<AsyncInjection>();
+                std::string fail_err;
+                std::unique_ptr<Session> fs =
+                    Session::open(session_config_from(over), fail_err, nullptr, nullptr, nullptr,
+                                  std::unique_ptr<AsyncIOReader>(new InjectingAsyncReader(fail_seen, model)));
+                if (!fs) {
+                    std::printf("[FAIL] G27b session open under --overlap: %s\n", fail_err.c_str());
+                    ++fails;
+                } else {
+                    GenerateRequest q;
+                    q.prompt = over.prompt;
+                    q.n_predict = 16;
+                    q.clear_kv = true;
+                    // Arm EIO from the first emitted token: the reads that follow belong to a
+                    // decode, where --overlap leaves a compute thread waiting on the expert.
+                    // Arming earlier would fail the prefill instead, a different path.
+                    auto emitted = std::make_shared<std::atomic<int>>(0);
+                    const auto arm = [fail_seen, emitted](const TokenMetrics &) {
+                        emitted->fetch_add(1);
+                        std::lock_guard<std::mutex> lk(fail_seen->mu);
+                        fail_seen->armed = true;
+                        fail_seen->cv.notify_all();
+                    };
+                    {
+                        struct Fin {
+                            std::mutex mu;
+                            std::condition_variable cv;
+                            bool done = false;
+                            RunResult r;
+                        };
+                        auto fin = std::make_shared<Fin>();
+                        std::thread th([&fs, q, fin, arm] {
+                            RunResult r = fs->generate(q, arm);
+                            {
+                                std::lock_guard<std::mutex> lk(fin->mu);
+                                fin->r = std::move(r);
+                                fin->done = true;
+                            }
+                            fin->cv.notify_all();
+                        });
+                        bool saw_failure = false;
+                        {
+                            std::unique_lock<std::mutex> lk(fail_seen->mu);
+                            saw_failure =
+                                fail_seen->cv.wait_for(lk, std::chrono::seconds(60), [&] { return fail_seen->failed; });
+                        }
+                        bool finished = false;
+                        RunResult rf;
+                        {
+                            std::unique_lock<std::mutex> lk(fin->mu);
+                            finished = fin->cv.wait_for(lk, std::chrono::seconds(60), [&] { return fin->done; });
+                            if (finished) rf = fin->r;
+                        }
+                        if (!finished) {
+                            std::printf("[FAIL] G27b the decode did not return within 60 s of the injected EIO\n");
+                            std::fflush(stdout);
+                            std::_Exit(2);
+                        }
+                        th.join();
+                        const bool named = rf.error.find("expert stream I/O failed during overlap decode") != std::string::npos;
+                        const int committed = emitted->load();
+                        const bool clean = !rf.ok && committed == 1; // only the token whose callback armed it
+                        if (!saw_failure || !named || !clean) {
+                            std::printf("[FAIL] G27b EIO: fake failed %s, decode error %s (\"%s\"), %d token(s) committed\n",
+                                        saw_failure ? "yes" : "NO", named ? "named" : "NOT named",
+                                        rf.error.c_str(), committed);
+                            ++fails;
+                        } else {
+                            std::printf("[PASS] G27b EIO reached ExpertStreamSource, the waiting decode returned \"%s\" "
+                                        "in bounded time, and no token was committed after the failure\n",
+                                        rf.error.c_str());
+                        }
+                        // fatal_ is a member of the source, not of one request: a session that hit a
+                        // fatal stream error must not serve the next generate as if nothing happened.
+                        RunResult r2;
+                        const bool second = run_bounded(*fs, q, 120, r2);
+                        if (!second || r2.ok) {
+                            std::printf("[FAIL] G27b the session served another request after a fatal stream error\n");
+                            ++fails;
+                        } else {
+                            std::printf("[PASS] G27b the next request on the same session fails too (\"%s\"): fatal_ is "
+                                        "the source's, not a request's\n",
+                                        r2.error.c_str());
+                        }
+                        // Ready State and fatal_ are internal. What the public surface shows is the
+                        // error above and the one token committed before the failure; the source
+                        // study is in the report.
+                        std::printf("[NOTE] G27b Ready State is not observable from the public API; the consumer-visible "
+                                    "result is checked instead (error + no token after the failure).\n");
+                    }
+                }
+            }
+
+            // G27c - EIO before the consumer waits: armed before the request, so the first expert
+            // read of the prefill fails. The prefill path must name it and commit no token.
+            if (!have_hook) {
+                std::printf("[SKIP] G27c EIO during prefill (the CPU backend here has no expert-ready hook)\n");
+            } else {
+                RunConfig over = stream0;
+                over.moe.overlap = true;
+                over.moe.io_threads = 1;
+                over.moe.cache_mb = 0;
+                auto in = std::make_shared<AsyncInjection>();
+                {
+                    std::lock_guard<std::mutex> lk(in->mu);
+                    in->armed = true;
+                }
+                std::string e;
+                std::unique_ptr<Session> s =
+                    Session::open(session_config_from(over), e, nullptr, nullptr, nullptr,
+                                  std::unique_ptr<AsyncIOReader>(new InjectingAsyncReader(in, model)));
+                if (!s) {
+                    std::printf("[FAIL] G27c session open: %s\n", e.c_str());
+                    ++fails;
+                } else {
+                    GenerateRequest q;
+                    q.prompt = over.prompt;
+                    q.n_predict = 8;
+                    q.clear_kv = true;
+                    std::atomic<int> emitted{0};
+                    RunResult r;
+                    const bool bounded = run_bounded(*s, q, 120, r, [&](const TokenMetrics &) { emitted.fetch_add(1); });
+                    const bool named = r.error.find("expert stream I/O failed during overlap prefill") != std::string::npos;
+                    if (!bounded || r.ok || !named || emitted.load() != 0) {
+                        std::printf("[FAIL] G27c prefill EIO: run %s, error \"%s\", %d token(s)\n", r.ok ? "ok" : "failed",
+                                    r.error.c_str(), emitted.load());
+                        ++fails;
+                    } else {
+                        std::printf("[PASS] G27c prefill EIO returned \"%s\" and committed no token\n", r.error.c_str());
+                    }
+                }
+            }
+
+            // G27d - EIO after partial data: the first op completes short (FileReader copies what
+            // arrived), the second fails. The half-written expert must not become a token.
+            if (!have_hook) {
+                std::printf("[SKIP] G27d partial-then-EIO (the CPU backend here has no expert-ready hook)\n");
+            } else {
+                RunConfig over = stream0;
+                over.moe.overlap = true;
+                over.moe.io_threads = 1;
+                over.moe.cache_mb = 0;
+                auto in = std::make_shared<AsyncInjection>();
+                in->partial_then_fail = true;
+                std::string e;
+                std::unique_ptr<Session> s =
+                    Session::open(session_config_from(over), e, nullptr, nullptr, nullptr,
+                                  std::unique_ptr<AsyncIOReader>(new InjectingAsyncReader(in, model)));
+                if (!s) {
+                    std::printf("[FAIL] G27d session open: %s\n", e.c_str());
+                    ++fails;
+                } else {
+                    GenerateRequest q;
+                    q.prompt = over.prompt;
+                    q.n_predict = 16;
+                    q.clear_kv = true;
+                    std::atomic<int> emitted{0};
+                    const auto on_token = [in, &emitted](const TokenMetrics &) {
+                        emitted.fetch_add(1);
+                        std::lock_guard<std::mutex> lk(in->mu);
+                        in->armed = true;
+                    };
+                    RunResult r;
+                    const bool bounded = run_bounded(*s, q, 120, r, on_token);
+                    const bool named = r.error.find("overlap decode") != std::string::npos;
+                    const bool clean = !r.ok && emitted.load() == 1; // only the token whose callback armed it
+                    if (!bounded || !named || !clean) {
+                        std::printf("[FAIL] G27d partial-then-EIO: run %s, error \"%s\", %d token(s)\n", r.ok ? "ok" : "failed",
+                                    r.error.c_str(), emitted.load());
+                        ++fails;
+                    } else {
+                        std::printf("[PASS] G27d a short completion followed by EIO returned \"%s\" and committed no "
+                                    "token after it\n",
+                                    r.error.c_str());
+                    }
+                }
+            }
+
+            // G27e - a new session after a failed one: fatal_ is per source, not process-global.
+            {
+                std::string e;
+                std::unique_ptr<Session> s = Session::open(session_config_from(inj), e);
+                if (!s) {
+                    std::printf("[FAIL] G27e session open after a failed one: %s\n", e.c_str());
+                    ++fails;
+                } else {
+                    GenerateRequest q;
+                    q.prompt = inj.prompt;
+                    q.n_predict = inj.n_predict;
+                    q.clear_kv = true;
+                    RunResult r;
+                    const bool bounded = run_bounded(*s, q, 120, r);
+                    if (!bounded || !r.ok || r.generated_text != ref_out) {
+                        std::printf("[FAIL] G27e a new session after a failed one: run %s%s\n", r.ok ? "ok" : "failed",
+                                    r.ok ? ", output DIFFERS" : "");
+                        ++fails;
+                    } else {
+                        std::printf("[PASS] G27e a new session after a failed one decodes normally\n");
+                    }
+                }
+            }
+        }
+    }
+#endif // BMOE_TEST_SEAMS
 
     if (fails == 0) std::printf("\nall MoE byte-identity gates passed\n");
     return fails == 0 ? 0 : 1;

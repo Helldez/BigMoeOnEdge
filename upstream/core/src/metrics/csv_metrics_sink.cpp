@@ -37,13 +37,14 @@ public:
                      r.n_ubatch, r.chatml);
         std::fprintf(f_,
                      "# moe_stream=%d cache_mb=%d cache_auto=%d cache_floor_mb=%d cache_ceil_mb=%d "
-                     "cache_cycle_mb=%d force_cache=%d load_all=%d io_threads=%d o_direct=%d "
+                     "cache_cycle_mb=%d force_cache=%d load_all=%d io_threads=%d io_backend=%s o_direct=%d "
                      "overlap=%d io_two_wave=%d prefetch=%d "
                      "route_ahead=%d predict_prefetch=%d predict_log=%d predict_spec_max=%d prefetch_sync=%d "
                      "dense_weights=%s drop_cold_frac=%.4g drop_renorm=%d drop_prefill=%d "
                      "substitute_lambda=%.4g\n",
                      r.moe_stream, r.cache_mb, r.cache_auto, r.cache_floor_mb, r.cache_ceil_mb, r.cache_cycle_mb,
-                     r.force_cache, r.load_all, r.io_threads, r.o_direct, r.overlap, r.io_two_wave, r.prefetch_layers,
+                     r.force_cache, r.load_all, r.io_threads, r.io_backend.c_str(), r.o_direct, r.overlap,
+                     r.io_two_wave, r.prefetch_layers,
                      r.route_ahead, r.predict_prefetch, r.predict_log, r.predict_spec_max, r.prefetch_sync,
                      r.dense_weights.c_str(), (double) r.drop_cold_frac, r.drop_renorm, r.drop_prefill,
                      (double) r.substitute_lambda);
@@ -59,13 +60,14 @@ public:
         write_header(); // a caller that never sent RunInfo still gets a readable file
         std::fprintf(f_,
                      "%d,%d,%.3f,%.3f,%.3f,%llu,%.2f,%.3f,%.3f,%llu,%.3f,%.3f,%d,%.2f,%.1f,%.1f,%.1f,"
-                     "%.1f,%.1f,%.1f,%.1f,%.1f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+                     "%.1f,%.1f,%.1f,%.1f,%.1f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%s\n",
                      m.step, m.steps, m.wall_ms, m.io_ms, m.compute_ms, (unsigned long long) m.read_bytes,
                      m.cache_hit_pct, m.stall_ms, m.mgmt_ms, (unsigned long long) m.majflt, m.cpu_ms,
                      m.dense_resident_frac, m.turn, m.majflt_mib, m.cache_budget_mib, m.rss_mib, m.rss_anon_mib,
                      m.rss_file_mib, m.swap_mib, m.mem_available_mib, m.mem_free_mib, m.swap_free_mib,
                      m.loop_overhead_ms, m.mtp_batch, m.mtp_draft_ms, m.drain_ms, m.adopt_ms, m.ra_issue_ms, m.ra_wd_ms,
-                     m.process_footprint_mib, m.process_headroom_mib);
+                     m.process_footprint_mib, m.process_headroom_mib, m.flash_wait_ms, m.overlap_actual ? 1 : 0,
+                     m.flash_wait_from_stall ? 1 : 0, m.accounting_issue[0] ? m.accounting_issue : "-");
         std::fflush(f_);
     }
     void on_summary(const RunSummary & s) override {
@@ -76,6 +78,8 @@ public:
             "# summary tokens=%d s/tok=%.3f tok/s=%.3f read_MiB=%.1f "
             "io_s=%.2f compute_s/tok=%.3f io_s/tok=%.3f cache_hit_pct=%.1f "
             "n_prompt=%d load_s=%.3f prefill_s=%.3f prefill_tps=%.2f stall_s/tok=%.3f mgmt_s/tok=%.3f "
+            "decode_rows=%lld decode_rows_excluded=%lld overlap_rows_on=%lld overlap_rows_off=%lld "
+            "mean_wall_s/tok=%.3f flash_wait_s/tok=%.3f "
             "cache_resident_MiB=%.1f cache_budget_MiB=%.1f cache_resizes=%lld "
             "spec_read_MiB=%.1f spec_experts=%lld spec_useful=%lld "
             "majflt/tok=%.2f cpu_s/tok=%.4f token_demand_MiB=%.1f layer_demand_MiB=%.1f "
@@ -90,11 +94,18 @@ public:
             "prefill_stall_s=%.3f prefill_mgmt_s=%.3f "
             "prefill_dev_tokens=%d prefill_dev_nodes=%lld prefill_dev_read_mib=%.1f prefill_dev_stall_s=%.3f "
             "row_table_MiB=%.1f row_resident_MiB=%.1f row_rows=%lld row_reads=%lld "
-            "row_read_MiB=%.1f row_evictions=%lld row_io_errors=%lld\n",
+            "row_read_MiB=%.1f row_evictions=%lld row_io_errors=%lld "
+            "quarantine_enabled=%d quarantine_total_MiB=%.1f quarantine_bounce_MiB=%.1f "
+            "quarantine_mapped_MiB=%.1f quarantine_rings=%u quarantine_fds=%u "
+            "quarantine_active=%u quarantine_quarantined=%u quarantine_retained=%u "
+            "quarantine_stored=%u "
+            "quarantine_rejections=%llu quarantine_poisoned=%llu quarantine_actual_MiB=%.1f\n",
             s.n_generated, s.s_per_token, s.tokens_per_second, s.moe_read_mib, s.moe_io_seconds,
             s.moe_compute_s_per_token, s.moe_io_s_per_token, s.cache_hit_pct, s.n_prompt, s.load_seconds,
             s.prefill_seconds, s.prefill_seconds > 0 ? s.n_prompt / s.prefill_seconds : 0.0, s.moe_stall_s_per_token,
-            s.moe_mgmt_s_per_token, s.cache_resident_mib, s.cache_budget_mib, s.cache_resizes, s.moe_spec_read_mib,
+            s.moe_mgmt_s_per_token, s.decode_rows, s.decode_rows_excluded, s.decode_overlap_on, s.decode_overlap_off,
+            s.moe_mean_wall_s_per_token, s.moe_flash_wait_s_per_token, s.cache_resident_mib, s.cache_budget_mib,
+            s.cache_resizes, s.moe_spec_read_mib,
             s.moe_spec_experts, s.moe_spec_useful, s.majflt_per_token, s.cpu_s_per_token, s.token_demand_mib,
             s.layer_demand_mib, s.experts_routed, s.experts_dropped, s.experts_reranked, s.experts_substituted,
             s.loop_overhead_s_per_token, s.mtp_drafted, s.mtp_accepted, s.mtp_decodes, s.mtp_draft_s_per_token,
@@ -106,7 +117,12 @@ public:
             s.moe_adopt_s_per_token, s.cache_evictions, s.cache_rereads, s.prefill_cpu_seconds, s.prefill_read_mib,
             s.prefill_io_seconds, s.prefill_stall_seconds, s.prefill_mgmt_seconds, s.prefill_device_tokens,
             s.prefill_device_nodes, s.prefill_device_read_mib, s.prefill_device_stall_seconds, s.row_table_mib,
-            s.row_resident_mib, s.row_rows, s.row_slab_reads, s.row_read_mib, s.row_evictions, s.row_io_errors);
+            s.row_resident_mib, s.row_rows, s.row_slab_reads, s.row_read_mib, s.row_evictions, s.row_io_errors,
+            (int) s.quarantine.enabled, (double) s.quarantine.total_bytes / (1024.0 * 1024.0),
+            (double) s.quarantine.bounce_bytes / (1024.0 * 1024.0), (double) s.quarantine.mapped_bytes / (1024.0 * 1024.0),
+            s.quarantine.rings, s.quarantine.fds, s.quarantine.active, s.quarantine.quarantined,
+            s.quarantine.retained, s.quarantine.stored, (unsigned long long) s.quarantine.rejections,
+            (unsigned long long) s.quarantine.poisoned_lanes, (double) s.quarantine.actual_mapping_bytes / (1024.0 * 1024.0));
         std::fflush(f_);
     }
 
@@ -128,7 +144,8 @@ private:
                          "dense_resident_frac,turn,majflt_mib,cache_budget_mib,rss_mib,rss_anon_mib,"
                          "rss_file_mib,swap_mib,mem_available_mib,mem_free_mib,swap_free_mib,loop_overhead_ms,"
                          "mtp_batch,mtp_draft_ms,drain_ms,adopt_ms,ra_issue_ms,ra_wd_ms,"
-                         "process_footprint_mib,process_headroom_mib\n");
+                         "process_footprint_mib,process_headroom_mib,"
+                         "flash_wait_ms,overlap_actual,flash_wait_from_stall,accounting_issue\n");
     }
 
     std::FILE * f_ = nullptr;

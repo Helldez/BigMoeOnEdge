@@ -5,26 +5,43 @@
 #include "bmoe/auto_plan.h"
 #include "bmoe/backend_choice.h"
 
+#include "bmoe/log.h"
 #include "bmoe/planner.h"
 #include "bmoe/probe.h"
 #include "bmoe/routing.h"
 #include "bmoe/measured_knobs.h"
 #include "bmoe/version.h"
 #include "../metrics/memory_snapshot.h"
+#include "../io/quarantine_runtime.h"
 
 #include "../engine/llama_log.h"
 
 #include "llama.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 
 namespace bmoe {
 
 AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const AutoPlanOptions & opt) {
     AutoPlan r;
+    const auto probe_begin = std::chrono::steady_clock::now();
     const char * path = cfg.model_path.c_str();
     int step = 0;
+    // The storage probe opens FileReaders before any Session exists, so the process-wide
+    // quarantine owner is configured here, before the first probe: one owner for the plan and
+    // the session that follows it, never a second budget for planning. A failure is reported
+    // and the plan goes on; Session::open refuses the run with the same reason.
+    if (opt.probe_io && cfg.quarantine.enabled()) {
+        quarantine::Limits qlim;
+        qlim.max_bytes = cfg.quarantine.max_bytes;
+        qlim.max_rings = cfg.quarantine.max_rings;
+        qlim.max_fds = cfg.quarantine.max_fds;
+        qlim.max_entries = cfg.quarantine.max_entries;
+        std::string qerr;
+        if (!QuarantineRuntime::configure(qlim, qerr)) log_printf(LogLevel::Error, "quarantine: %s", qerr.c_str());
+    }
     const auto starting = [&] {
         if (opt.on_step && step < k_plan_step_count) opt.on_step(k_plan_steps[step], step, k_plan_step_count);
         ++step;
@@ -93,7 +110,30 @@ AutoPlan probe_and_plan(const RunConfig & cfg, const PlanRequest & req, const Au
                                                 cfg.cache_type_k, cfg.cache_type_v, backends.keep, &cfg.spec);
     detail::log_memory_snapshot("auto-probe-end");
     starting(); // rules
+    // The snapshot probe_hardware took is now the oldest fact in the plan: every probe that touches
+    // memory has run since, and the rules are about to read it once. Settle it here - the last point
+    // where a fresh reading can still change a decision - and say what moved and what was used.
+    const auto settle_started = std::chrono::steady_clock::now();
+    const AvailableSettle settled = settle_available(r.hw);
+    const auto settled_at = std::chrono::steady_clock::now();
+    const double at_s = std::chrono::duration<double>(settle_started - probe_begin).count();
+    const double read_ms = std::chrono::duration<double, std::milli>(settled_at - settle_started).count();
+    if (settled.fresh)
+        log_printf(LogLevel::Info,
+                   "memory: settle available_mib=%llu->%llu holdable_mib=%llu->%llu at_s=%.1f read_ms=%.1f "
+                   "source=MemAvailable used=fresh",
+                   (unsigned long long) (settled.before >> 20), (unsigned long long) (settled.after >> 20),
+                   (unsigned long long) (settled.holdable_before >> 20),
+                   (unsigned long long) (settled.holdable_after >> 20), at_s, read_ms);
+    else
+        log_printf(LogLevel::Warn,
+                   "memory: settle available_mib=%llu unchanged at_s=%.1f read_ms=%.1f source=MemAvailable "
+                   "used=fallback (no usable reading; the probe snapshot stands)",
+                   (unsigned long long) (settled.before >> 20), at_s, read_ms);
     r.plan = plan_run(cfg, r.hw, r.model, placement, req);
+    log_printf(LogLevel::Info, "memory: plan regime=%s cache_mib=%llu budget_mib=%llu predicted_ms_per_token=%.1f",
+               regime_name(r.plan.regime), (unsigned long long) r.plan.config.moe.cache_mb,
+               (unsigned long long) (r.plan.cache_budget_bytes >> 20), r.plan.allocation.seconds_per_token * 1000.0);
     return r;
 }
 

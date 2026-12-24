@@ -35,8 +35,10 @@ DenseWeights::byte_ranges(std::vector<std::pair<uint64_t, uint64_t>> expert_rang
 bool DenseWeights::init(DenseWeightsMode mode,
                         const std::vector<std::string> & paths,
                         std::vector<std::vector<std::pair<uint64_t, uint64_t>>> ranges,
-                        std::vector<DenseTensorRef> tensors) {
+                        std::vector<DenseTensorRef> tensors,
+                        IoBackend io) {
     mode_ = mode;
+    io_backend_ = io;
     paths_ = paths;
     ranges_ = std::move(ranges);
     tensors_ = std::move(tensors);
@@ -61,7 +63,7 @@ bool DenseWeights::init(DenseWeightsMode mode,
         const size_t chunk = 8ull << 20;
         for (const std::string & p : paths_) {
             readers_.push_back(std::unique_ptr<FileReader>(new FileReader()));
-            if (!readers_.back()->open(p, 1, /*direct=*/true, chunk)) return false;
+            if (!readers_.back()->open(p, 1, /*direct=*/true, chunk, io_backend_)) return false;
         }
         if (!read_anonymous()) return false;
         // The tensors are copied and rebound; nothing reads through these again. Their fds and
@@ -194,7 +196,7 @@ void DenseWeights::take_row_gathered() {
     if (take.empty()) return;
 
     rows_.reset(new RowStream());
-    if (!rows_->init(take, paths_, row_budget_) || rows_->empty()) {
+    if (!rows_->init(take, paths_, row_budget_, io_backend_) || rows_->empty()) {
         rows_.reset();
         return; // the tables keep the mode the run asked for
     }

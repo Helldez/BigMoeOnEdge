@@ -31,6 +31,10 @@ struct CacheBrakePolicy {
     int warmup_tokens = 8;     // the first tokens fill the cache and are not this machine's steady state
     int window = 16;           // tokens the reference is the median of
     double stall_factor = 2.0; // a token this many times slower than the reference is a stall
+    // Tokens after a brake before another stall may be called. One halving already hands the
+    // system gigabytes back; deciding again on the next slow token only shrinks the cache by
+    // compounding, while the reference still describes the pre-brake regime.
+    int cooldown_tokens = 16;
 };
 
 class CacheBrake {
@@ -42,6 +46,11 @@ public:
     // keeps stalling is still compared with what it did before it started to.
     bool stalled(double compute_s);
 
+    // Called by the session when a brake actually moved the budget. The reference is rebuilt from
+    // the post-shrink regime and no stall is called for a cooldown window, so one pressure episode
+    // cannot halve the cache again and again on the same frozen reference.
+    void on_shrink();
+
     // The reference a stall is measured against, 0 until the warm-up is over.
     double reference() const;
 
@@ -52,6 +61,7 @@ public:
 private:
     CacheBrakePolicy pol_;
     int seen_ = 0;
+    int cooldown_ = 0;          // tokens left before a new stall may be called
     std::vector<double> recent_; // the last `window` steady tokens, oldest first
 };
 

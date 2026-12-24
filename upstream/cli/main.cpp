@@ -18,6 +18,7 @@
 #include "bmoe/routing.h"
 #include "bmoe/measured_knobs.h"
 #include "bmoe/decode_trace.h"
+#include "text_format.h"
 #include "bmoe/version.h"
 
 #include <atomic>
@@ -1282,6 +1283,8 @@ int main(int argc, char ** argv) {
 
     if (!progress) {
         std::printf("%s", cfg.prompt.c_str());
+        // O-1: the prompt is a question, not part of the answer. Separate the two in plain text.
+        std::printf("%s", cli::prompt_answer_separator(cfg.prompt));
         std::fflush(stdout);
     }
 
@@ -1318,6 +1321,14 @@ int main(int argc, char ** argv) {
     }
     std::printf("generation: %d tokens, %.3f s/token (%.3f tok/s)\n", s.n_generated, s.s_per_token,
                 s.tokens_per_second);
+    // O-2: say so when the budget stopped the answer, on stderr so no stdout format changes.
+    // The engine's own length-stop criterion decides it; a cancel is not a truncation.
+    if (!r.cancelled && cli::stopped_at_token_limit(s.n_generated, s.n_predict)) {
+        std::fprintf(stderr,
+                     "warning: generation stopped at the -n budget (%d tokens); the answer may be "
+                     "truncated. Raise -n for a longer answer.\n",
+                     s.n_generated);
+    }
 
     // The loop that closes. A plan predicted this run before it started; here is what it got. A cost
     // model whose error is never printed cannot be corrected, and the term the error is almost always
@@ -1338,15 +1349,16 @@ int main(int argc, char ** argv) {
     // compute-bound, well under 1 is a throttled or preempted core; major faults/token > 0 means
     // dense weights re-faulted from flash inside decode.
     if (s.cpu_s_per_token > 0.0 || s.majflt_per_token > 0.0) {
+        const int n_threads = s.n_threads > 0 ? s.n_threads : cfg.n_threads;
         const double occ =
-            s.s_per_token > 0 && cfg.n_threads > 0 ? s.cpu_s_per_token / (s.s_per_token * cfg.n_threads) : 0.0;
+            s.s_per_token > 0 && n_threads > 0 ? s.cpu_s_per_token / (s.s_per_token * n_threads) : 0.0;
         char faults[64];
         if (s.majflt_per_token < 0.0)
             std::snprintf(faults, sizeof faults, "major faults not counted here");
         else
             std::snprintf(faults, sizeof faults, "%.2f major faults/token", s.majflt_per_token);
         std::printf("compute: %.1f%% CPU occupancy (%.4f cpu-s/token over %d threads), %s\n", occ * 100.0,
-                    s.cpu_s_per_token, cfg.n_threads, faults);
+                    s.cpu_s_per_token, n_threads, faults);
     }
     // Acceptance is the number that decides whether speculation can pay at all; tokens-per-decode is
     // what it actually bought, and it is what tok/s above is a function of.
@@ -1415,9 +1427,10 @@ int main(int argc, char ** argv) {
     }
     if (cfg.moe.enabled) {
         std::printf("moe-stream: read %.1f MiB (%.2f MiB/token), decode %.3f s/token "
-                    "(compute %.3f + cache mgmt %.3f + flash I/O %.3f s/token, %.0f MiB/s)\n",
+                    "(compute %.3f + cache mgmt %.3f + flash wait %.3f = %.3f s/token over %lld/%lld rows, %.0f MiB/s)\n",
                     s.moe_read_mib, s.n_generated ? s.moe_read_mib / s.n_generated : 0.0, s.s_per_token,
-                    s.moe_compute_s_per_token, s.moe_mgmt_s_per_token, s.moe_io_s_per_token,
+                    s.moe_compute_s_per_token, s.moe_mgmt_s_per_token, s.moe_flash_wait_s_per_token,
+                    s.moe_mean_wall_s_per_token, s.decode_rows, s.decode_rows + s.decode_rows_excluded,
                     s.moe_io_seconds > 0 ? s.moe_read_mib / s.moe_io_seconds : 0.0);
         if (s.cache_hit_pct >= 0.0) {
             // The budget is worth printing only when the engine chose it: with an explicit --cache-mb

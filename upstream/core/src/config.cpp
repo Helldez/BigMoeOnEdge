@@ -36,6 +36,15 @@ const char * dense_weights_mode_name(DenseWeightsMode m) {
     return kDenseWeightsModes[0].name;
 }
 
+const char * io_backend_name(IoBackend b) {
+    switch (b) {
+    case IoBackend::IoUring: return "io_uring";
+    case IoBackend::Auto: return "auto";
+    case IoBackend::Posix: break;
+    }
+    return "posix";
+}
+
 const char * prefix_cache_mode_name(PrefixCacheMode m) {
     for (const auto & e : kPrefixCacheModes)
         if (e.mode == m) return e.name;
@@ -71,8 +80,15 @@ const char * kv_cache_type_name(KvCacheType t) {
         return "q4_0";
     case KvCacheType::IQ4_NL:
         return "iq4_nl";
+    case KvCacheType::Auto:
+        return "auto";
     }
     return "f16";
+}
+
+KvCacheType resolve_kv_cache_type(KvCacheType t, bool gpu_holds_layers) {
+    if (t != KvCacheType::Auto) return t; // the user's choice is never overridden
+    return gpu_holds_layers ? KvCacheType::F16 : KvCacheType::Q8_0;
 }
 
 ValidationResult validate(const RunConfig & cfg) {
@@ -89,8 +105,8 @@ ValidationResult validate(const RunConfig & cfg) {
     if (cfg.n_predict <= 0) {
         return fail("{n-predict} must be at least 1");
     }
-    if (cfg.n_threads <= 0) {
-        return fail("{threads} must be at least 1");
+    if (cfg.n_threads < 0) {
+        return fail("{threads} cannot be negative (0 lets the engine size it from this machine)");
     }
     if (cfg.n_ctx <= 0) {
         return fail("{ctx-size} must be at least 1 token");
@@ -257,6 +273,16 @@ ValidationResult validate(const RunConfig & cfg) {
         return fail("{overlap} needs {moe-stream}");
     }
 
+    // The io_uring reader needs the aligned direct path (it reads through aligned bounce windows),
+    // and it is only meaningful with streaming. Whether this BUILD has it is decided at open time,
+    // where a clear error is produced instead of a silent fallback.
+    if (cfg.moe.io_backend == IoBackend::IoUring && !cfg.moe.enabled) {
+        return fail("{io-backend=io_uring} needs {moe-stream}");
+    }
+    if (cfg.moe.io_backend == IoBackend::IoUring && !cfg.moe.o_direct) {
+        return fail("{io-backend=io_uring} needs {o-direct}: the ring path reads through aligned direct windows");
+    }
+
     // The probe rides on the routing nodes the streamer already isolates. Off the streaming path
     // there is nothing for it to attach to — and nothing to learn either: routing does not depend
     // on how the weights got into memory, so a dense run would only reproduce the same numbers
@@ -281,6 +307,14 @@ ValidationResult validate(const RunConfig & cfg) {
     }
     if (cfg.moe.row_stream_mb < 0) {
         return fail("{row-stream-mb} cannot be negative (0 uses the built-in window)");
+    }
+
+    if (cfg.quarantine.enabled()) {
+        const QuarantineConfig & q = cfg.quarantine;
+        if (q.max_bytes == 0 || q.max_rings == 0 || q.max_fds == 0 || q.max_entries == 0) {
+            return fail("{quarantine-max-mib}, {quarantine-max-rings}, {quarantine-max-fds} and "
+                        "{quarantine-max-entries} must all be set to enable quarantine: a zero limit admits nothing");
+        }
     }
 
     if (cfg.moe.enabled) {

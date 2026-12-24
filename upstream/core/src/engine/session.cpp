@@ -1,5 +1,6 @@
 #include "bmoe/session.h"
 #include "bmoe/expert_layout.h"
+#include "bmoe/expert_span.h"
 #include "bmoe/route_trace.h"
 #include "bmoe/decode_trace.h"
 #include "bmoe/version.h"
@@ -25,8 +26,13 @@
 #include "context_checkpoints.h"
 #include "kv_cache_type.h"
 #include "knob_trial.h"
+#include "thread_governor.h"
 #include "../io/platform_io.h"
 #include "../io/mapping_release.h"
+#include "../io/quarantine_runtime.h"
+#ifdef BMOE_TEST_SEAMS
+#include "../io/async_io.h" // the test-only open() overload's injected reader
+#endif
 #include "../metrics/memory_snapshot.h"
 
 #include "ggml-backend.h"
@@ -50,6 +56,7 @@
 #include <exception>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -124,8 +131,8 @@ llama_token argmax(const float * logits, int n_vocab) {
 // and the totals are what the summary averages over n_gen. Grouped into one object so the per-token
 // metrics block can be a method instead of ten more locals threaded through generate().
 struct GenTally {
-    // Fixed for the run; kept here so record() needs only the token's own measurements.
-    bool overlap = false;
+    // Every recorded row, accumulated: the single source of the summary's MoE means.
+    DecodeAccounting acc;
 
     long long prev_bytes = 0;
     double prev_io_s = 0.0;
@@ -150,8 +157,8 @@ struct GenTally {
     //
     // `wall` is the decode's wall time in seconds and `faults`/`cpu_s` the deltas measured around
     // that same decode; `st` is the expert source's stats, or null when streaming is off.
-    void
-    record(TokenMetrics & m, double wall, uint64_t faults, double cpu_s, int turn, const IExpertSource::Stats * st) {
+    void record(TokenMetrics & m, double wall, uint64_t faults, double cpu_s, int turn, const IExpertSource::Stats * st,
+                bool overlap_actual) {
         m.wall_ms = wall * 1000.0;
         // Fault/CPU decomposition is independent of streaming — dense-weight faults show up in the
         // mmap baseline too — so record it for every token before the moe/no-moe split below.
@@ -174,7 +181,12 @@ struct GenTally {
             m.swap_free_mib = dm.swap_free_bytes / (1024.0 * 1024.0);
         }
         if (!st) {
+            m.overlap_actual = false;
+            m.flash_wait_from_stall = false;
+            m.flash_wait_ms = 0.0;
+            m.mgmt_ms = 0.0;
             m.compute_ms = m.wall_ms;
+            m.accounting_issue = decode_row_issue(m.wall_ms, 0.0, 0.0, m.compute_ms);
             m.cache_hit_pct = -1.0;
             return;
         }
@@ -184,18 +196,26 @@ struct GenTally {
         m.read_bytes = (uint64_t) ((long long) st->read_bytes - prev_bytes);
         m.io_ms = (st->read_seconds - prev_io_s) * 1000.0;
         m.mgmt_ms = (st->mgmt_seconds - prev_mgmt_s) * 1000.0;
-        if (overlap) {
+        // The state is the source's at this sample, never the requested config: a trial arm can move
+        // it mid-session, and a row priced with the other mode's formula is not comparable.
+        m.overlap_actual = overlap_actual;
+        m.stall_ms = (st->stall_seconds - prev_stall_s) * 1000.0; // raw, diagnostic in both modes
+        if (overlap_actual) {
             // stall is already wall-additive (the union of stalled intervals), so no thread-count
             // normalization: dividing summed thread time by n_threads was a mean that understated
             // the stall whenever a minority of threads did the waiting, and the difference quietly
             // became "compute".
-            m.stall_ms = (st->stall_seconds - prev_stall_s) * 1000.0;
             m.flash_wait_ms = m.stall_ms;
+            m.flash_wait_from_stall = true;
         } else {
             m.flash_wait_ms = m.io_ms;
+            m.flash_wait_from_stall = false;
         }
+        // The residual is kept as it is, negative included: a row whose terms exceed its wall is an
+        // accounting anomaly, and it is excluded with its reason rather than clamped to a fast zero.
         m.compute_ms = m.wall_ms - m.flash_wait_ms - m.mgmt_ms;
-        if (m.compute_ms < 0) m.compute_ms = 0;
+        m.accounting_issue = decode_row_issue(m.wall_ms, m.flash_wait_ms, m.mgmt_ms, m.compute_ms);
+        acc.add(m);
         m.cache_hit_pct = st->cache_lookups > 0 ? 100.0 * st->cache_hits / st->cache_lookups : -1.0;
         m.drain_ms = (st->drain_wait_seconds - prev_drain_s) * 1000.0;
         m.adopt_ms = (st->adopt_wait_seconds - prev_adopt_s) * 1000.0;
@@ -287,6 +307,16 @@ struct Session::Impl {
     SessionConfig cfg;
     std::string arch;
     double load_seconds = 0.0;
+
+    // Hardware-aware scheduler (thread_governor.h). Armed only when the thread count was left
+    // to the engine (0); a count the user passed is theirs and is never adjusted.
+    std::unique_ptr<ThreadGovernor> governor;
+    bool threads_auto = false;
+    // One control window's accumulators: wall seconds, CPU seconds, cache misses,
+    // instructions and confirmed tokens.
+    double gov_wall = 0.0, gov_cpu = 0.0;
+    uint64_t gov_miss = 0, gov_insn = 0;
+    int gov_tokens = 0;
 
     // Ownership order matters at teardown: the source's I/O pool holds fds into the mmap'd
     // file and its buffers back the rebound expert tensors, so it must be shut down before
@@ -1129,8 +1159,15 @@ bool Session::Impl::create_contexts(Opening & o) {
     // buffers — the memory this engine is always short of. 0 keeps the historical behaviour
     // (one graph as wide as the batch); a smaller value chunks prefill to buy that memory back.
     cparams.n_ubatch = cfg.n_ubatch > 0 ? (uint32_t) cfg.n_ubatch : (uint32_t) cfg.n_batch;
-    cparams.type_k = detail::to_ggml_type(cfg.cache_type_k);
-    cparams.type_v = detail::to_ggml_type(cfg.cache_type_v);
+    // KV cache type: the ONE decision point (resolve_kv_cache_type, config.cpp). A GPU that
+    // holds layers gets f16; CPU compute gets q8_0. A type the user named is never overridden.
+    bool gpu_holds_layers = false;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i)
+        if (ggml_backend_dev_type(ggml_backend_dev_get(i)) == GGML_BACKEND_DEVICE_TYPE_GPU) gpu_holds_layers = true;
+    this->cfg.cache_type_k = resolve_kv_cache_type(cfg.cache_type_k, gpu_holds_layers);
+    this->cfg.cache_type_v = resolve_kv_cache_type(cfg.cache_type_v, gpu_holds_layers);
+    cparams.type_k = detail::to_ggml_type(this->cfg.cache_type_k);
+    cparams.type_v = detail::to_ggml_type(this->cfg.cache_type_v);
     // The streamer needs the callback to see routing; the compute trace needs it to time nodes.
     // Installing it for the trace alone is what lets a NON-streamed run be measured — the dense
     // mmap baseline the streamed numbers are argued against.
@@ -1386,6 +1423,18 @@ bool Session::Impl::bind_expert_offsets(Opening & o,
             else if (ne2 != n_expert)
                 return o.fail(std::string("inconsistent expert count: tensor ") + t->name + " has " +
                               std::to_string(ne2) + ", expected " + std::to_string(n_expert));
+            // The slice arithmetic this tensor will be read with, checked where its shape and its
+            // gguf offset meet: size / n_expert must be exact and every slice must lie inside the
+            // tensor. The shard's own size is checked when the readers open it.
+            ExpertSpanLimits lim;
+            lim.tensor_bytes = (uint64_t) ggml_nbytes(t);
+            lim.file_off = L.proj[p].file_off;
+            lim.nb2 = (uint64_t) t->nb[2];
+            lim.n_expert = n_expert;
+            const std::string problem = expert_span_problem(lim);
+            if (!problem.empty()) return o.fail("expert tensor " + std::string(t->name) + ": " + problem);
+            L.proj[p].tensor_bytes = lim.tensor_bytes;
+            L.proj[p].nb2 = lim.nb2;
         }
     }
     if (n_bound == 0) return o.fail("no MoE expert tensors captured — is this a MoE model?");
@@ -1932,6 +1981,7 @@ void Session::Impl::describe_run(Opening & o) {
         ri.force_cache = cfg.moe.force_cache;
         ri.load_all = cfg.moe.enabled && cfg.moe.load_all;
         ri.io_threads = cfg.moe.enabled ? cfg.moe.io_threads : 0;
+        ri.io_backend = cfg.moe.enabled ? io_backend_name(cfg.moe.io_backend) : "none";
         ri.overlap = cfg.moe.enabled && cfg.moe.overlap;
         ri.io_two_wave = cfg.moe.enabled && cfg.moe.io_two_wave;
         ri.prefetch_layers = cfg.moe.enabled ? cfg.moe.prefetch_layers : 0;
@@ -2145,16 +2195,81 @@ void Session::Impl::warn_about_load(const SessionConfig & cfg) {
     }
 }
 
+namespace {
+
+// The hardware-dependent defaults, resolved once on a copy of the config:
+//   * threads: 0 means auto - the physical cores minus one, halved when the part is already hot;
+//   * ubatch: a graph wider than the last-level cache thrashes it, so a small L3 gets a narrow one;
+//   * KV cache type: Auto starts at f16 and drops to q8_0 only under 4 GiB available.
+// A value the user set is never touched: it is how they turn each rule off.
+struct ResolvedDefaults {
+    bool threads_auto = false;
+};
+ResolvedDefaults resolve_hardware_defaults(SessionConfig & c) {
+    ResolvedDefaults r;
+    r.threads_auto = c.n_threads <= 0;
+    if (r.threads_auto) {
+        const uint32_t phys = pio::physical_cores();
+        int n = phys > 0 ? (int) phys : std::max(1, (int) std::thread::hardware_concurrency());
+        // Leave one core to the system only where there are enough to spare: on a 2-core
+        // laptop that core is half the machine, and the governor's floor is what keeps a
+        // short generation from ever costing parallelism.
+        if (n > 4) n -= 1;
+        const int temp = pio::cpu_temp_millicelsius();
+        if (temp >= 85000) n = std::max(1, n / 2); // critical heat at load: half the threads
+        c.n_threads = std::clamp(n, 1, RunConfig::threads_max);
+    }
+    if (c.n_ubatch == 0) {
+        const size_t l3 = pio::cache_l3_bytes();
+        if (l3 > 0 && l3 < (8ull << 20)) c.n_ubatch = 256;
+        else if (l3 > 0 && l3 < (16ull << 20)) c.n_ubatch = 512;
+    }
+    // KV Auto is decided at context creation, where the devices are known
+    // (resolve_kv_cache_type, config.cpp): one place, one answer.
+    return r;
+}
+
+} // namespace
+
+#ifdef BMOE_TEST_SEAMS
+// Test-only entry point: the plain open(), with no injected reader. It delegates so the load
+// path exists once, in the overload that carries the seam below.
 std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
                                        std::string & error,
                                        IRouteTraceSink * route_trace,
                                        IComputeTraceSink * compute_trace,
                                        IIoTraceSink * io_trace) {
+    return open(cfg, error, route_trace, compute_trace, io_trace, nullptr);
+}
+#endif
+
+std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
+                                       std::string & error,
+                                       IRouteTraceSink * route_trace,
+                                       IComputeTraceSink * compute_trace,
+                                       IIoTraceSink * io_trace
+#ifdef BMOE_TEST_SEAMS
+                                       ,
+                                       std::unique_ptr<AsyncIOReader> async_io_for_test
+#endif
+) {
     // Create the session first so its Impl destructor owns backend teardown from this point
     // on: any failure below returns nullptr, destroying `self`, which frees the backend once.
     std::unique_ptr<Session> self(new Session());
     Impl & im = *self->impl_;
-    im.cfg = cfg;
+    SessionConfig resolved = cfg;
+    const ResolvedDefaults rd = resolve_hardware_defaults(resolved);
+    im.cfg = resolved;
+    im.threads_auto = rd.threads_auto;
+    if (rd.threads_auto) {
+        ThreadGovernor::Policy p;
+        // The floor is two threads on any machine that has them: the controller may lower the
+        // count under heat or thrash, but a one-thread decode is never a good default.
+        const uint32_t phys = pio::physical_cores();
+        p.max_threads = std::max(im.cfg.n_threads, phys > 0 ? (int) phys : im.cfg.n_threads);
+        p.min_threads = p.max_threads >= 2 ? 2 : 1;
+        im.governor.reset(new ThreadGovernor(p));
+    }
 
     // Before anything reaches llama.cpp: a session opened without the planner (a gate, an embedder)
     // still gets llama.cpp's DEBUG lines dropped and a cancel not reported as a decode failure.
@@ -2165,7 +2280,23 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     im.backend_inited = true;
 
     const auto t_load0 = clock_t_::now();
-    Impl::Opening o{cfg, error, route_trace, compute_trace, io_trace};
+    Impl::Opening o{im.cfg, error, route_trace, compute_trace, io_trace};
+
+    // The process-wide quarantine is configured once, before any FileReader exists. All-zero
+    // limits leave it disabled (the default); invalid or conflicting limits fail the open with a
+    // reason rather than silently running without the budget the caller asked for.
+    {
+        quarantine::Limits qlim;
+        qlim.max_bytes = im.cfg.quarantine.max_bytes;
+        qlim.max_rings = im.cfg.quarantine.max_rings;
+        qlim.max_fds = im.cfg.quarantine.max_fds;
+        qlim.max_entries = im.cfg.quarantine.max_entries;
+        std::string qerr;
+        if (!QuarantineRuntime::configure(qlim, qerr)) {
+            o.fail(qerr);
+            return nullptr;
+        }
+    }
 
     // The order is load-bearing; each step's comment says what it needs from the ones before.
     if (!im.load_model(o)) return nullptr;
@@ -2176,6 +2307,18 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     im.build_sampler(cfg);
     im.install_abort_callback();
     if (!im.init_speculation(o)) return nullptr;
+#ifdef BMOE_TEST_SEAMS
+    // Test only: hand the injected reader over BEFORE bind_streaming. Inside it, source.init()
+    // opens the readers and starts the I/O lanes; ExpertStreamSource::init moves this reader into
+    // lane 0 before the first worker exists, and fails the load if one already does.
+    if (async_io_for_test) {
+        if (!cfg.moe.enabled) {
+            error = "an injected async reader needs expert streaming ({moe-stream})";
+            return nullptr;
+        }
+        im.source.set_async_io_for_test(std::move(async_io_for_test));
+    }
+#endif
     if (cfg.moe.enabled && !im.bind_streaming(o)) return nullptr;
     if (records_unstreamed(cfg) && !im.arm_unstreamed_record(o)) return nullptr;
     if (!cfg.moe.expert_host_buffer.empty() && !im.stage_experts_in_host_buffer(o)) return nullptr;
@@ -2305,6 +2448,8 @@ struct Session::Impl::Turn {
         clock_t_::time_point s0, s1;
         uint64_t f0 = 0, f1 = 0;
         double c0 = 0.0, c1 = 0.0;
+        // Hardware counters around the decode (0 when the kernel refuses them).
+        uint64_t p0_miss = 0, p0_insn = 0, p1_miss = 0, p1_insn = 0;
         int n_acc = 0;
         bool eog_hit = false;
     };
@@ -2602,8 +2747,10 @@ struct Session::Impl::Turn {
                     res.cancelled = true;
                     return false;
                 }
-                if (im.source.overlap() && im.source.fatal())
-                    return fail(RunError::Failed, "expert stream I/O failed during overlap prefill");
+                if (im.source.fatal())
+                    return fail(RunError::Failed, im.source.overlap()
+                                                      ? "expert stream I/O failed during overlap prefill"
+                                                      : "expert stream I/O failed during prefill");
                 return fail(RunError::Failed, "prefill decode failed");
             }
             trace_flush();
@@ -2651,7 +2798,6 @@ struct Session::Impl::Turn {
         // phases, so end()'s snapshot IS the decode baseline — one reading of the counters at the
         // boundary instead of two that could drift apart. In a warm session these counters carry the
         // prior prompts' totals; the deltas make each prompt self-relative.
-        tally.overlap = moe.enabled && im.source.overlap();
         if (moe.enabled) {
             const IExpertSource::Stats & st0 = prefill_tally.post;
             tally.prev_bytes = (long long) st0.read_bytes;
@@ -2778,8 +2924,16 @@ struct Session::Impl::Turn {
             // it finds no confident match it returns 0 and the step below is an ordinary
             // single-token decode — the property the head does not have, and the reason the
             // floor of this source is the baseline rather than a loss.
-            s.n_draft = ngram_draft(mtp_ctx, tok, std::min(im.cfg.spec.draft_max, room), im.cfg.spec.ngram_min_match,
-                                    im.cfg.spec.ngram_max_match, im.draft_buf);
+            //
+            // Smart PLD: lookup drafting only pays on a copying turn. Above 0.7 temperature the
+            // model is sampling for variety, so a proposed continuation would mostly be rejected
+            // and the widened verify batch paid for nothing. The width is capped at 4: past it a
+            // repeated segment can draft into itself and the verify spends more than it saves.
+            static constexpr int k_pld_max_draft = 4;
+            s.n_draft = im.cfg.sampling.temp >= 0.7f
+                            ? 0
+                            : ngram_draft(mtp_ctx, tok, std::min({im.cfg.spec.draft_max, room, k_pld_max_draft}),
+                                          im.cfg.spec.ngram_min_match, im.cfg.spec.ngram_max_match, im.draft_buf);
         }
         im.mtp_drafted += s.n_draft;
         if (s.n_draft > 0) ++im.drafted_steps;
@@ -2818,6 +2972,7 @@ struct Session::Impl::Turn {
         // compute residual into flash-fault stalls vs. genuine (or throttled) computation.
         s.f0 = pio::major_faults();
         s.c0 = pio::process_cpu_seconds();
+        pio::perf_counters_read(s.p0_miss, s.p0_insn);
         s.s0 = clock_t_::now();
         s.overhead = secs(loop_mark, s.s0); // everything since the previous decode returned
         loop_overhead_s += s.overhead;
@@ -2831,6 +2986,7 @@ struct Session::Impl::Turn {
         loop_mark = s.s1; // the next token's overhead is measured from here
         s.f1 = pio::major_faults();
         s.c1 = pio::process_cpu_seconds();
+        pio::perf_counters_read(s.p1_miss, s.p1_insn);
         return dec;
     }
 
@@ -2910,9 +3066,44 @@ struct Session::Impl::Turn {
     // One metrics row per confirmed token, but ONE decode produced them all: its cost goes to
     // the first row and the rest carry zeros (see TokenMetrics::mtp_batch). Splitting the wall
     // evenly would read as several equally-cheap tokens, which is not what happened.
+    // ── the thread governor ──
+    // One window is a few dozen confirmed tokens: long enough that the sample is not noise,
+    // short enough to react inside one answer. The controller moves at most one thread per
+    // window and only when its PID verdict clears the deadband (thread_governor.h).
+    static constexpr int k_govern_window = 32;
+    void govern(const Step & s, double wall) {
+        if (!im.governor) return;
+        im.gov_wall += wall;
+        im.gov_cpu += std::max(0.0, s.c1 - s.c0);
+        im.gov_miss += s.p1_miss - s.p0_miss;
+        im.gov_insn += s.p1_insn - s.p0_insn;
+        im.gov_tokens += (int) confirmed.size();
+        if (im.gov_tokens < k_govern_window) return;
+        const int cur = im.cfg.n_threads;
+        // Occupancy of the MACHINE (all cores the controller may use), not of the threads that
+        // ran: at 1 thread on a 2-core part, per-thread occupancy is ~1 and would say "no room",
+        // when half the machine is idle.
+        const int cap = std::max(1, im.governor->policy().max_threads);
+        const double occ = im.gov_wall > 0 ? im.gov_cpu / (im.gov_wall * cap) : 0.0;
+        const double mpki = im.gov_insn ? 1000.0 * (double) im.gov_miss / (double) im.gov_insn : 0.0;
+        const int t = pio::cpu_temp_millicelsius();
+        const int next = im.governor->observe(cur, occ, mpki, t >= 0 ? t / 1000.0 : -1.0);
+        im.gov_wall = im.gov_cpu = 0.0;
+        im.gov_miss = im.gov_insn = 0;
+        im.gov_tokens = 0;
+        if (next == cur) return;
+        im.cfg.n_threads = next;
+        const int nb = im.cfg.n_threads_batch > 0 ? im.cfg.n_threads_batch : next;
+        llama_set_n_threads(ctx, next, nb);
+        if (im.ctx_dft) llama_set_n_threads(im.ctx_dft.get(), next, nb);
+        log_printf(LogLevel::Info, "thread governor: %d -> %d threads (occupancy %.2f, mpki %.1f)", cur, next, occ,
+                   mpki);
+    }
+
     void emit(const Step & s, const std::function<void(const TokenMetrics &)> & on_token, IMetricsSink * sink) {
         const double wall = secs(s.s0, s.s1);
         gen_seconds += wall;
+        govern(s, wall);
         const IExpertSource::Stats st = moe.enabled ? im.source.stats() : IExpertSource::Stats{};
         // Route-ahead's eval-thread meters accumulate per DECODE, and one decode can confirm a whole
         // group, so they are read once here and charged to the group's first row like every other
@@ -2956,10 +3147,13 @@ struct Session::Impl::Turn {
                 m.reasoning = std::move(sv.reasoning);
             }
             if (e == 0) {
-                tally.record(m, wall, s.f1 - s.f0, s.c1 - s.c0, im.turn, moe.enabled ? &st : nullptr);
-                last_compute_s = m.compute_ms / 1000.0;
+                tally.record(m, wall, s.f1 - s.f0, s.c1 - s.c0, im.turn, moe.enabled ? &st : nullptr,
+                             moe.enabled && im.source.overlap());
+                // The brake's reference is a compute time: never a negative residual.
+                last_compute_s = std::max(0.0, m.compute_ms / 1000.0);
             } else
-                tally.record(m, 0.0, 0, 0.0, im.turn, moe.enabled ? &st : nullptr);
+                tally.record(m, 0.0, 0, 0.0, im.turn, moe.enabled ? &st : nullptr,
+                             moe.enabled && im.source.overlap());
             if (on_token) on_token(m);
             if (sink) sink->on_token(m);
         }
@@ -2979,6 +3173,7 @@ struct Session::Impl::Turn {
         const size_t next = CacheBrake::braked(budget, im.source.cache_floor());
         if (next >= budget) return;
         im.source.set_cache_budget(next);
+        im.brake.on_shrink(); // re-base the reference and hold the next decision for a window
         log_printf(LogLevel::Info,
                    "cache brake: a token took %.0f ms of compute against %.0f, and %.0f%% of the cache's sampled "
                    "pages were no longer in RAM; cache %zu -> %zu MiB",
@@ -2991,13 +3186,13 @@ struct Session::Impl::Turn {
     // A trial's switch of overlap changes what the streamer's read counter measures (time the eval
     // thread was blocked serially, lane time under overlap), so the cursor the next token's delta is
     // taken against moves to the new counter at the switch: no token is charged the difference
-    // between two different clocks.
+    // between two different clocks. The overlap state itself is read live at every sample, so a
+    // switch mid-run needs nothing carried over: each row records the state it ran under.
     template <typename F> void trial_guarded(F && f) {
         const bool before = moe.enabled && im.source.overlap();
         f();
         const bool after = moe.enabled && im.source.overlap();
         if (after == before) return;
-        tally.overlap = after;
         tally.prev_io_s = im.source.stats().read_seconds;
     }
 
@@ -3017,8 +3212,10 @@ struct Session::Impl::Turn {
                     res.cancelled = true;
                     break;
                 }
-                if (im.source.overlap() && im.source.fatal())
-                    return fail(RunError::Failed, "expert stream I/O failed during overlap decode");
+                if (im.source.fatal())
+                    return fail(RunError::Failed, im.source.overlap()
+                                                      ? "expert stream I/O failed during overlap decode"
+                                                      : "expert stream I/O failed during decode");
                 return fail(RunError::Failed, "decode failed during generation");
             }
             trace_flush(); // outside the s0..s1 bracket: the trace's own writes must not bill wall_ms
@@ -3071,6 +3268,7 @@ struct Session::Impl::Turn {
         RunSummary & s = res.summary;
         s.arch = im.arch;
         s.n_expert = im.info.n_expert;
+        s.n_threads = im.cfg.n_threads; // what the engine settled on, not the flag's 0 = auto
         s.n_generated = n_gen;
         s.n_predict = n_predict;
         s.gen_seconds = gen_seconds;
@@ -3101,11 +3299,17 @@ struct Session::Impl::Turn {
             s.moe_read_mib = tally.read_bytes / (1024.0 * 1024.0);
             s.moe_io_seconds = tally.io_seconds;
             s.moe_io_s_per_token = n_gen ? tally.io_seconds / n_gen : 0.0;
-            s.moe_mgmt_s_per_token = n_gen ? tally.mgmt_seconds / n_gen : 0.0;
             s.moe_stall_s_per_token = n_gen ? tally.stall_seconds / n_gen : 0.0;
-            s.moe_flash_wait_s_per_token = tally.overlap ? s.moe_stall_s_per_token : s.moe_io_s_per_token;
-            s.moe_compute_s_per_token = s.s_per_token - s.moe_flash_wait_s_per_token - s.moe_mgmt_s_per_token;
-            if (s.moe_compute_s_per_token < 0) s.moe_compute_s_per_token = 0;
+            // The MoE means come from the rows that closed, all four from that same set: a summary
+            // that mixed a mean of one term with a total of another could not close.
+            s.decode_rows = tally.acc.rows;
+            s.decode_rows_excluded = tally.acc.excluded;
+            s.decode_overlap_on = tally.acc.overlap_on;
+            s.decode_overlap_off = tally.acc.overlap_off;
+            s.moe_mean_wall_s_per_token = tally.acc.mean_wall_ms() / 1000.0;
+            s.moe_flash_wait_s_per_token = tally.acc.mean_flash_ms() / 1000.0;
+            s.moe_mgmt_s_per_token = tally.acc.mean_mgmt_ms() / 1000.0;
+            s.moe_compute_s_per_token = tally.acc.mean_compute_ms() / 1000.0;
             s.cache_hit_pct = st.cache_lookups > 0 ? 100.0 * st.cache_hits / st.cache_lookups : -1.0;
             const long long dec_lookups = st.cache_lookups - prev_cache_lookups;
             s.cache_hit_decode_pct =
@@ -3166,6 +3370,23 @@ struct Session::Impl::Turn {
             s.route_ahead_gemv_jobs = im.hook->route_ahead_gemv_jobs();
             s.route_ahead_issue_ns = im.hook->route_ahead_issue_ns();
             s.route_ahead_wd_ns = im.hook->route_ahead_wd_ns();
+        }
+        // Process-wide quarantine: cumulative since process start, zero when disabled.
+        if (const std::shared_ptr<QuarantineRuntime> q = QuarantineRuntime::process()) {
+            const QuarantineStats qs = q->stats();
+            s.quarantine.enabled = qs.enabled;
+            s.quarantine.total_bytes = qs.budget.total_bytes;
+            s.quarantine.bounce_bytes = qs.budget.bounce_bytes;
+            s.quarantine.mapped_bytes = qs.budget.mapped_bytes;
+            s.quarantine.rings = qs.budget.rings;
+            s.quarantine.fds = qs.budget.fds;
+            s.quarantine.active = qs.budget.active;
+            s.quarantine.quarantined = qs.budget.quarantined;
+            s.quarantine.retained = qs.budget.retained;
+            s.quarantine.stored = (uint32_t) qs.stored;
+            s.quarantine.rejections = qs.rejections;
+            s.quarantine.poisoned_lanes = qs.poisoned_lanes;
+            s.quarantine.actual_mapping_bytes = qs.actual_mapping_bytes;
         }
         if (sink) sink->on_summary(s);
     }

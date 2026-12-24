@@ -1,5 +1,6 @@
 #include "expert_stream_source.h"
 #include "bmoe/log.h"
+#include "bmoe/expert_span.h"
 
 #include "row_stream.h"
 
@@ -90,12 +91,44 @@ bool ExpertStreamSource::init(const std::vector<std::string> & shard_paths,
     // loader opens its own readers, so its cache-bypass choice is independent of this one. Opened
     // before any expert buffer is allocated, because the buffers are aligned to what the readers
     // learn about the files: the coarsest granule over the shards, and never less than a page.
+    if (n_expert_ <= 0) {
+        log_printf(LogLevel::Error, "expert count is %d, so no expert slice can be sized", n_expert_);
+        return false;
+    }
     const size_t max_slice = max_full_any / (size_t) n_expert_;
     buf_align_ = page_;
     for (const std::string & sp : shard_paths) {
         readers_.push_back(std::unique_ptr<FileReader>(new FileReader()));
-        if (!readers_.back()->open(sp, io_threads_, cfg.o_direct, max_slice)) return false;
+        if (!readers_.back()->open(sp, io_threads_, cfg.o_direct, max_slice, cfg.io_backend)) return false;
         buf_align_ = std::max(buf_align_, readers_.back()->buffer_align());
+    }
+
+    // The shard is the last word on where a slice may land: with the files open, every bound
+    // projection's whole expert set must fit between its offset and its shard's size. Written as
+    // subtraction (never offset + size), so a hostile offset cannot wrap the check. Runs before
+    // any read is issued; a failure here stops the run rather than reading past the file.
+    for (const LayerExperts & L : layers_) {
+        if (!L.bound) continue;
+        for (int p = 0; p < ExpertLayout::max_slots; ++p) {
+            const ExpertTensorRef & ref = L.proj[p];
+            if (!ref.tensor) continue;
+            if (ref.file_idx < 0 || (size_t) ref.file_idx >= readers_.size()) {
+                log_printf(LogLevel::Error, "expert tensor %s: shard index %d is out of range",
+                           ref.tensor->name, (int) ref.file_idx);
+                return false;
+            }
+            ExpertSpanLimits lim;
+            lim.tensor_bytes = ref.tensor_bytes;
+            lim.file_off = ref.file_off;
+            lim.shard_bytes = readers_[(size_t) ref.file_idx]->file_size();
+            lim.nb2 = ref.nb2;
+            lim.n_expert = n_expert_;
+            const std::string problem = expert_span_problem(lim);
+            if (!problem.empty()) {
+                log_printf(LogLevel::Error, "expert tensor %s: %s", ref.tensor->name, problem.c_str());
+                return false;
+            }
+        }
     }
 
     // Auto budget: size the cache to the device once, now that the full expert-set size is known.
@@ -268,7 +301,8 @@ bool ExpertStreamSource::init(const std::vector<std::string> & shard_paths,
             ranges[s] = DenseWeights::byte_ranges(std::move(exp[s]), readers_[s]->file_size());
         dense_.set_row_gathered(std::move(row_tensors_), row_budget_);
         dense_.set_mapped(cfg.dense_mapped);
-        if (!dense_.init(cfg.dense_weights, shard_paths, std::move(ranges), std::move(dense_tensors_))) {
+        if (!dense_.init(cfg.dense_weights, shard_paths, std::move(ranges), std::move(dense_tensors_),
+                         cfg.io_backend)) {
             log_printf(LogLevel::Error, "dense-weights init failed");
             return false;
         }
@@ -279,6 +313,17 @@ bool ExpertStreamSource::init(const std::vector<std::string> & shard_paths,
     // Overlap: the caller never drains — every lane 0..N-1 gets a worker so reads proceed
     // while the compute threads run the FFN and block per expert on the readiness flags.
     // Lane 0's worker is kept apart from the others, since a switch of mode starts or stops it alone.
+#ifdef BMOE_TEST_SEAMS
+    // Test only: the fake reader goes into lane 0 before ANY I/O worker exists. The
+    // check below is the assertion of that order - it fails the load if it is violated.
+    if (test_async_io_) {
+        readers_[0]->set_async_io_for_test(0, std::move(test_async_io_));
+        if (!io_pool_.empty() || lane0_worker_.joinable()) {
+            log_printf(LogLevel::Error, "test reader injected after the I/O pool started");
+            return false;
+        }
+    }
+#endif
     for (int lane = 1; lane < io_threads_; ++lane)
         io_pool_.emplace_back(&ExpertStreamSource::io_worker, this, lane);
     if (overlap_) lane0_worker_ = std::thread(&ExpertStreamSource::io_worker, this, 0);
@@ -367,6 +412,13 @@ bool ExpertStreamSource::reopen_readers() {
 // The bytes come from the reader; this wraps it with the domain the reader must not know about — the
 // per-read I/O trace that attributes a read to its (layer, expert, projection). Latency is timed here
 // so the row carries this read's own cost, not the reader's running total.
+#ifdef BMOE_TEST_SEAMS
+void ExpertStreamSource::set_async_io_for_test(std::unique_ptr<AsyncIOReader> r) {
+    if (active_) return; // the lanes may be running: never swap a reader underneath them
+    test_async_io_ = std::move(r);
+}
+#endif
+
 bool ExpertStreamSource::read_slice(int lane, const IoJob & j) {
     if (j.nbytes == 0) return true;
     const auto t0 = clock_t_::now();
@@ -405,37 +457,66 @@ void ExpertStreamSource::take_io_trace_rows(std::vector<IoTraceRow> & out) {
 }
 
 void ExpertStreamSource::io_drain(int lane, uint64_t my_gen) {
+    // Mutex batching: claim up to kBatch jobs under ONE io_mtx_ round, do the reads
+    // unlocked, then charge the completions under one more. On a 2-core host the
+    // lock traffic of a per-job dequeue is a measurable share of the lane's time.
+    // A generation can only advance once every job of the previous batch has been
+    // charged (done_cnt_ == batch_njobs_), so the copied jobs stay valid while read.
+    static constexpr int kBatch = 8;
+    IoJob batch[kBatch];
     for (;;) {
-        IoJob j;
+        int nb = 0;
         {
             std::lock_guard<std::mutex> lk(io_mtx_);
             if (batch_gen_ != my_gen || next_idx_ >= batch_njobs_) return;
-            // Copy under the lock: a two-wave publish appends to jobs_ mid-batch, and a vector
-            // that reallocates would leave a reference taken here dangling.
-            j = jobs_[next_idx_++];
+            while (nb < kBatch && next_idx_ < batch_njobs_) batch[nb++] = jobs_[next_idx_++];
         }
-        if (!read_slice(lane, j)) {
-            io_err_.store(true);
-            if (overlap_) fatal_.store(true, std::memory_order_release);
-        }
-        // Overlap: publish this expert's readiness (batch_flag_gen_ is the async_gen_ of the
-        // in-flight batch, fixed until it fully drains) and wake any compute thread blocked on
-        // it. Notify even on failure so a straggler wakes and observes fatal_ instead of hanging.
-        if (j.flag >= 0) {
-            // Publish first, then look for waiters. on_expert_ready registers itself before its own
-            // last look at the flag, and both operations are seq_cst, so the two cannot miss each
-            // other: either the compute thread sees the flag and never sleeps, or it is counted here
-            // and gets woken. With nobody waiting — the common case, since a slice usually lands
-            // inside the spin — this costs one atomic load instead of a mutex plus a notify_all that
-            // woke EVERY compute thread blocked on ANY expert to re-check its own predicate.
-            ready_[(size_t) j.flag].gen.store(batch_flag_gen_, std::memory_order_seq_cst);
-            if (ready_waiters_.load(std::memory_order_seq_cst) != 0) {
-                std::lock_guard<std::mutex> lk(ready_mtx_);
-                ready_cv_.notify_all();
+        for (int i = 0; i < nb; ++i) {
+            const IoJob & j = batch[i];
+            if (!read_slice(lane, j)) {
+                io_err_.store(true);
+                // Keep the failing job's identity next to the reader's own error line.
+                log_printf(LogLevel::Error, "expert read failed: layer %d expert %d proj %d off %llu len %llu",
+                           j.layer, j.expert, (int) j.proj, (unsigned long long) j.off,
+                           (unsigned long long) j.nbytes);
+                // The node that needs this slice cannot be stopped from inside the hook: llama.cpp
+                // polls the abort callback only between nodes. Make what it reads defined instead of
+                // a half-read window or the previous expert's bytes: zero the failed slice BEFORE
+                // fatal_ is published, so a waiter that wakes on fatal_ sees the zeros (release
+                // orders the two, acquire on the waiter's side).
+                if (j.dst && j.nbytes) std::memset(j.dst, 0, (size_t) j.nbytes);
+                // These are DEMAND slices (speculative reads go through drain_spec), so the
+                // failure is fatal in every mode, not only under overlap. The abort callback
+                // reads fatal_; without this a non-overlap run finished ok on zeroed experts.
+                fatal_.store(true, std::memory_order_release);
+                if (overlap_) {
+                    // Wake every waiter so it observes the failure; the flag is never published,
+                    // so nothing can mistake the slice for resident.
+                    std::lock_guard<std::mutex> lk(ready_mtx_);
+                    ready_cv_.notify_all();
+                }
+                continue; // a slice that was not read is never marked ready
+            }
+            // Overlap: publish this expert's readiness (batch_flag_gen_ is the async_gen_ of the
+            // in-flight batch, fixed until it fully drains) and wake any compute thread blocked on
+            // it.
+            if (j.flag >= 0) {
+                // Publish first, then look for waiters. on_expert_ready registers itself before its own
+                // last look at the flag, and both operations are seq_cst, so the two cannot miss each
+                // other: either the compute thread sees the flag and never sleeps, or it is counted here
+                // and gets woken. With nobody waiting — the common case, since a slice usually lands
+                // inside the spin — this costs one atomic load instead of a mutex plus a notify_all that
+                // woke EVERY compute thread blocked on ANY expert to re-check its own predicate.
+                ready_[(size_t) j.flag].gen.store(batch_flag_gen_, std::memory_order_seq_cst);
+                if (ready_waiters_.load(std::memory_order_seq_cst) != 0) {
+                    std::lock_guard<std::mutex> lk(ready_mtx_);
+                    ready_cv_.notify_all();
+                }
             }
         }
         std::lock_guard<std::mutex> lk(io_mtx_);
-        if (++done_cnt_ == batch_njobs_) io_cv_done_.notify_all();
+        done_cnt_ += (size_t) nb;
+        if (done_cnt_ == batch_njobs_) io_cv_done_.notify_all();
     }
 }
 
@@ -1145,7 +1226,12 @@ bool ExpertStreamSource::touch_entry(int il, int e, bool & hit, bool promote, in
     // entry lives and is evicted as a unit either way.)
     for (int p = 0; p < ExpertLayout::max_slots; ++p) {
         if (commit_only_proj >= 0 && p != commit_only_proj) continue;
-        if (!commit_proj_pages(il, e, p)) return false;
+        if (!commit_proj_pages(il, e, p)) {
+            // Roll back whatever this entry already committed: no accounting was added yet,
+            // so releasing every projection's pages leaves the cache exactly as it was found.
+            release_entry_pages(id);
+            return false;
+        }
     }
     if (ever_evicted_[id]) ++rereads_; // this entry was resident once; the cache is buying it again
     cvalid_[id] = 1;
@@ -1239,7 +1325,17 @@ bool ExpertStreamSource::load_layer(int il, const int32_t * ids, int n_ids) {
     if (io_threads_ <= 1 || njobs <= 1) {
         for (size_t i = 0; i < njobs; ++i) {
             const IoJob & j = jobs_[i];
-            if (!read_slice(0, j)) return false;
+            if (!read_slice(0, j)) {
+                // Same policy as the worker path: never let the matmul read a half window or the
+                // previous expert's bytes, and make the failure stop the run. Without this the
+                // hook's caller ignored the false return and the graph finished on stale slots.
+                log_printf(LogLevel::Error, "expert read failed: layer %d expert %d proj %d off %llu len %llu",
+                           j.layer, j.expert, (int) j.proj, (unsigned long long) j.off,
+                           (unsigned long long) j.nbytes);
+                if (j.dst && j.nbytes) std::memset(j.dst, 0, (size_t) j.nbytes);
+                fatal_.store(true, std::memory_order_release);
+                return false;
+            }
         }
     } else {
         uint64_t my_gen;
@@ -1393,12 +1489,21 @@ bool ExpertStreamSource::load_layer_async(int il, const int32_t * ids, int n_ids
                                  e, (int16_t) il, (int8_t) p, 0});
             }
         };
+        // Reads are independent and every job carries its own readiness flag, so a batch may be
+        // ordered for the drive: ascending (shard, offset) keeps neighbouring slices adjacent,
+        // where the block layer can merge them and the filesystem's extents stay hot. Ordering
+        // changes latency only, never which bytes a flag certifies.
+        const auto by_offset = [](const IoJob & a, const IoJob & b) {
+            return a.file != b.file ? a.file < b.file : a.off < b.off;
+        };
         if (!two_wave) {
             for (int p = 0; p < ExpertLayout::max_slots; ++p)
                 emit_proj(p);
+            std::sort(jobs_.begin(), jobs_.end(), by_offset);
         } else {
             // Wave one: the first projection's jobs, published before anything else is committed.
             emit_proj(p0);
+            std::sort(jobs_.begin(), jobs_.end(), by_offset);
             {
                 std::lock_guard<std::mutex> lk(io_mtx_);
                 batch_njobs_ = jobs_.size();
@@ -1429,8 +1534,11 @@ bool ExpertStreamSource::load_layer_async(int il, const int32_t * ids, int n_ids
             }
             {
                 std::lock_guard<std::mutex> lk(io_mtx_);
+                const size_t first = jobs_.size(); // wave one, already being read by the lanes
                 for (int p = 0; p < ExpertLayout::max_slots; ++p)
                     if (p != p0) emit_proj(p);
+                // Order wave two for the drive; indices below `first` are the lanes' and are not touched.
+                std::sort(jobs_.begin() + (std::ptrdiff_t) first, jobs_.end(), by_offset);
                 batch_njobs_ = jobs_.size();
             }
             io_cv_.notify_all();

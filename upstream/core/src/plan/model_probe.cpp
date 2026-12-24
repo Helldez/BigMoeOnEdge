@@ -16,6 +16,7 @@
 #include "../moe/gguf_offsets.h"
 #include "../moe/tensor_names.h"
 #include "bmoe/expert_layout.h"
+#include "bmoe/expert_span.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -83,6 +84,31 @@ ModelProfile probe_model(const char * model_path) {
         return m;
     }
     m.ok = true;
+
+    // Every routed expert tensor must split evenly over the experts it indexes: the streamer
+    // reads one expert as size / n_expert bytes, and a remainder would silently truncate every
+    // slice (the last expert reading short). Checked in name order, so a bad file reports the
+    // same tensor on every run. This is the tensor-level half of expert_span_problem; the
+    // shard-level half runs when the expert readers open the file.
+    {
+        std::set<std::string> expert_names;
+        for (const auto & kv : meta.offsets.size_by_name) {
+            int el = -1;
+            if (layout.slot_of(kv.first.c_str(), el) >= 0) expert_names.insert(kv.first);
+        }
+        for (const std::string & name : expert_names) {
+            ExpertSpanLimits lim;
+            lim.tensor_bytes = meta.offsets.size_by_name.at(name);
+            lim.nb2 = m.n_expert > 0 ? lim.tensor_bytes / m.n_expert : 0; // 0 is refused below, never divided
+            lim.n_expert = (int) m.n_expert;
+            const std::string problem = expert_span_problem(lim);
+            if (!problem.empty()) {
+                m.error = "expert tensor '" + name + "': " + problem;
+                m.ok = false;
+                return m;
+            }
+        }
+    }
 
     // Per MoE layer: the sum over its expert tensors of ONE expert's bytes. Accumulated from the
     // tensors the file actually carries rather than multiplied out, because the per-projection

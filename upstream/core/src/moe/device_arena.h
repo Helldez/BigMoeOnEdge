@@ -70,7 +70,8 @@ public:
               bool direct,
               int n_slots,
               bool on_demand,
-              std::string & err);
+              std::string & err,
+              IoBackend io = IoBackend::Auto);
 
     // `on_demand` (init): the expert slots are not held for the session. acquire() builds them
     // before a device graph and release() gives them back after the last one, so between prefills

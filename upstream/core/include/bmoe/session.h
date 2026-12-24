@@ -30,13 +30,16 @@ namespace bmoe {
 class IRouteTraceSink;
 class IComputeTraceSink;
 class IIoTraceSink;
+#ifdef BMOE_TEST_SEAMS
+class AsyncIOReader; // core/src/io/async_io.h: named only by the test-only open() overload
+#endif
 
 // Everything fixed for the model's lifetime — set once at open(). n_ctx and n_batch are
 // baked into the llama context at creation and cannot change per prompt, so size them for
 // the longest prompt+generation the session will serve.
 struct SessionConfig {
     std::string model_path;
-    int n_threads = 4;
+    int n_threads = 0; // 0 = auto: resolved at load from topology and temperature
     int n_threads_batch = 0; // 0 = same as n_threads. See RunConfig::n_threads_batch.
     int n_ctx = 2048;
     int n_batch = 512; // prefill chunk capacity; longer prompts are prefilled in n_batch slices
@@ -61,6 +64,7 @@ struct SessionConfig {
     DeviceUse device_use = DeviceUse::Auto;
     SamplingConfig sampling; // fixed for the session; greedy by default (temp <= 0)
     MoeStreamConfig moe;
+    QuarantineConfig quarantine; // process-wide quarantine budget; disabled by default
     // Self-speculative decoding, and which source drafts. Fixed for the session: it decides whether
     // open() builds the wider verify batch, and — for the MTP source only — the draft context.
     // See RunConfig::spec.
@@ -206,6 +210,19 @@ public:
                                          IRouteTraceSink * route_trace = nullptr,
                                          IComputeTraceSink * compute_trace = nullptr,
                                          IIoTraceSink * io_trace = nullptr);
+
+#ifdef BMOE_TEST_SEAMS
+    // Test only (BMOE_TEST_SEAMS builds): open() with an asynchronous reader handed to the
+    // expert streamer's lane 0 before its I/O pool starts. It is an overload rather than a
+    // SessionConfig field because a unique_ptr member would make SessionConfig non-copyable,
+    // and every open() copies it (`SessionConfig resolved = cfg` in session.cpp).
+    static std::unique_ptr<Session> open(const SessionConfig & cfg,
+                                         std::string & error,
+                                         IRouteTraceSink * route_trace,
+                                         IComputeTraceSink * compute_trace,
+                                         IIoTraceSink * io_trace,
+                                         std::unique_ptr<AsyncIOReader> async_io_for_test);
+#endif
 
     // Generate one response. Serialized: one generation at a time per session. `on_token`
     // and `sink` receive the same per-token metrics as run(). Cache state carries over from

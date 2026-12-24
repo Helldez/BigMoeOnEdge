@@ -35,6 +35,8 @@
 #include <chrono>
 #include <string>
 #include <ctime>
+#include <mutex>
+#include <utility>
 #ifndef O_DIRECT
 #define O_DIRECT 0
 #endif
@@ -45,7 +47,8 @@
 #define MAP_NORESERVE 0 // absent on some BSDs; the mapping is simply charged as usual there
 #endif
 #if defined(__linux__)
-#include <sys/syscall.h> // statx by number; see direct_alignment
+#include <sys/syscall.h>      // statx by number; see direct_alignment
+#include <linux/perf_event.h> // hardware counters for the thread governor
 #endif
 #if defined(__ANDROID__)
 #include <android/api-level.h>       // whether the sandbox admits statx; see direct_alignment
@@ -194,6 +197,50 @@ uint64_t mem_total_bytes() {
     MEMORYSTATUSEX ms;
     ms.dwLength = sizeof(ms);
     return GlobalMemoryStatusEx(&ms) ? (uint64_t) ms.ullTotalPhys : 0;
+}
+
+uint32_t physical_cores() {
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
+    if (len == 0) return 0;
+    std::vector<char> buf(len);
+    if (!GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) buf.data(),
+                                          &len))
+        return 0;
+    uint32_t n = 0;
+    for (DWORD off = 0; off < len;) {
+        auto * info = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) (buf.data() + off);
+        if (info->Relationship == RelationProcessorCore) ++n;
+        off += info->Size;
+    }
+    return n;
+}
+
+size_t cache_l3_bytes() {
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationCache, nullptr, &len);
+    if (len == 0) return 0;
+    std::vector<char> buf(len);
+    if (!GetLogicalProcessorInformationEx(RelationCache, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) buf.data(), &len))
+        return 0;
+    size_t total = 0;
+    for (DWORD off = 0; off < len;) {
+        auto * info = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) (buf.data() + off);
+        if (info->Relationship == RelationCache && info->Cache.Level == 3) total += info->Cache.CacheSize;
+        off += info->Size;
+    }
+    return total;
+}
+
+int cpu_temp_millicelsius() {
+    return -1; // no portable temperature source here
+}
+
+bool perf_counters_available() {
+    return false;
+}
+bool perf_counters_read(uint64_t &, uint64_t &) {
+    return false;
 }
 
 // No per-process count of HARD faults is published here: PageFaultCount adds the soft ones, which
@@ -437,6 +484,180 @@ uint64_t mem_total_bytes() {
     if (total > 0 && psz > 0) return (uint64_t) total * (uint64_t) psz;
 #endif
     return 0;
+}
+
+uint32_t physical_cores() {
+#if defined(__APPLE__)
+    int n = 0;
+    size_t sz = sizeof(n);
+    if (sysctlbyname("hw.physicalcpu", &n, &sz, nullptr, 0) == 0 && n > 0) return (uint32_t) n;
+    return 0;
+#else
+    // Linux/Android: distinct (package, core) pairs over the online CPUs. core_id alone is not
+    // unique across sockets, and the logical count is double on an SMT part.
+    const long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    if (ncpu <= 0) return 0;
+    std::vector<std::pair<int, int>> seen;
+    char path[160], buf[64];
+    for (long c = 0; c < ncpu; ++c) {
+        int pkg = -1, core = -1;
+        std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%ld/topology/physical_package_id", c);
+        if (FILE * f = std::fopen(path, "re")) {
+            if (std::fgets(buf, sizeof buf, f)) pkg = std::atoi(buf);
+            std::fclose(f);
+        }
+        std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%ld/topology/core_id", c);
+        if (FILE * f = std::fopen(path, "re")) {
+            if (std::fgets(buf, sizeof buf, f)) core = std::atoi(buf);
+            std::fclose(f);
+        }
+        if (pkg < 0 || core < 0) continue;
+        const std::pair<int, int> key{pkg, core};
+        bool dup = false;
+        for (const auto & s : seen)
+            if (s == key) {
+                dup = true;
+                break;
+            }
+        if (!dup) seen.push_back(key);
+    }
+    return (uint32_t) seen.size();
+#endif
+}
+
+size_t cache_l3_bytes() {
+#if defined(__APPLE__)
+    uint64_t v = 0;
+    size_t sz = sizeof(v);
+    if (sysctlbyname("hw.l3cachesize", &v, &sz, nullptr, 0) == 0 && v) return (size_t) v;
+    return 0;
+#else
+    for (int idx = 0; idx < 16; ++idx) {
+        char path[160], buf[64];
+        std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu0/cache/index%d/level", idx);
+        FILE * f = std::fopen(path, "re");
+        if (!f) break;
+        int level = 0;
+        if (std::fgets(buf, sizeof buf, f)) level = std::atoi(buf);
+        std::fclose(f);
+        if (level != 3) continue;
+        std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu0/cache/index%d/size", idx);
+        f = std::fopen(path, "re");
+        if (!f) continue;
+        size_t bytes = 0;
+        if (std::fgets(buf, sizeof buf, f)) {
+            unsigned long long val = 0;
+            char unit = 0;
+            if (std::sscanf(buf, "%llu%c", &val, &unit) >= 1) {
+                bytes = (size_t) val;
+                if (unit == 'K' || unit == 'k') bytes *= 1024;
+                else if (unit == 'M' || unit == 'm') bytes *= 1024 * 1024;
+            }
+        }
+        std::fclose(f);
+        if (bytes) return bytes;
+    }
+    return 0;
+#endif
+}
+
+int cpu_temp_millicelsius() {
+#if defined(__linux__) || defined(__ANDROID__)
+    for (int z = 0; z < 8; ++z) {
+        char path[96];
+        std::snprintf(path, sizeof path, "/sys/class/thermal/thermal_zone%d/temp", z);
+        FILE * f = std::fopen(path, "re");
+        if (!f) continue;
+        long v = -1;
+        const bool got = std::fscanf(f, "%ld", &v) == 1;
+        std::fclose(f);
+        if (got && v > 0) return (int) v;
+    }
+#endif
+    return -1;
+}
+
+#if defined(__linux__)
+namespace {
+// One pair of counters for the process, opened once. read(2) returns the running total,
+// so the delta since the previous call is what a governor wants.
+struct PerfState {
+    int fd_miss = -1;
+    int fd_insn = -1;
+    uint64_t last_miss = 0;
+    uint64_t last_insn = 0;
+    bool tried = false;
+    bool ok = false;
+    // Sampling can come from more than one session/thread in the process; the
+    // read-and-delta must be one critical section or deltas interleave and the
+    // unsigned subtraction can underflow.
+    std::mutex m;
+};
+PerfState & perf_state() {
+    static PerfState s;
+    return s;
+}
+int perf_open_counter(uint32_t type, uint64_t config) {
+    struct perf_event_attr pe;
+    std::memset(&pe, 0, sizeof pe);
+    pe.type = type;
+    pe.size = sizeof pe;
+    pe.config = config;
+    pe.exclude_kernel = 1; // user-space only, which perf_event_paranoid=2 still permits
+    pe.exclude_hv = 1;
+    pe.inherit = 1; // every thread of this process, not just the caller
+    return (int) syscall(SYS_perf_event_open, &pe, 0, -1, -1, 0);
+}
+} // namespace
+#endif
+
+bool perf_counters_available() {
+#if defined(__linux__)
+    PerfState & s = perf_state();
+    std::lock_guard<std::mutex> lk(s.m);
+    if (!s.tried) {
+        s.tried = true;
+        s.fd_miss = perf_open_counter(PERF_TYPE_HARDWARE, PERF_COUNT_HW_CACHE_MISSES);
+        s.fd_insn = perf_open_counter(PERF_TYPE_HARDWARE, PERF_COUNT_HW_INSTRUCTIONS);
+        if (s.fd_miss >= 0 && s.fd_insn >= 0) {
+            uint64_t m = 0, i = 0;
+            if (::read(s.fd_miss, &m, sizeof m) == (ssize_t) sizeof m &&
+                ::read(s.fd_insn, &i, sizeof i) == (ssize_t) sizeof i) {
+                s.last_miss = m;
+                s.last_insn = i;
+                s.ok = true;
+            }
+        }
+        if (!s.ok) {
+            if (s.fd_miss >= 0) ::close(s.fd_miss);
+            if (s.fd_insn >= 0) ::close(s.fd_insn);
+            s.fd_miss = s.fd_insn = -1;
+        }
+    }
+    return s.ok;
+#else
+    return false;
+#endif
+}
+
+bool perf_counters_read(uint64_t & cache_misses, uint64_t & instructions) {
+#if defined(__linux__)
+    PerfState & s = perf_state();
+    std::lock_guard<std::mutex> lk(s.m);
+    if (!s.ok) return false;
+    uint64_t m = 0, i = 0;
+    if (::read(s.fd_miss, &m, sizeof m) != (ssize_t) sizeof m) return false;
+    if (::read(s.fd_insn, &i, sizeof i) != (ssize_t) sizeof i) return false;
+    cache_misses = m - s.last_miss;
+    instructions = i - s.last_insn;
+    s.last_miss = m;
+    s.last_insn = i;
+    return true;
+#else
+    (void) cache_misses;
+    (void) instructions;
+    return false;
+#endif
 }
 
 uint64_t mem_available_bytes() {

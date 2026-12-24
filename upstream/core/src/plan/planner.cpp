@@ -12,6 +12,7 @@
 
 #include "bmoe/planner.h"
 #include "bmoe/backend_choice.h"
+#include "placement_policy.h"
 
 #include "bmoe/params.h"
 
@@ -270,6 +271,9 @@ struct Planning {
     // host: the policy's margin over the host's own figure, computed once so the lines quoting it
     // cannot drift apart.
     double host_bandwidth_win = 0.0;
+
+    // The most cache the runtime-path policy allows (placement_policy.h); 0 = no cap.
+    uint64_t policy_cache_bytes = 0;
 
     // What the first stage left for the second (share_of_host).
     uint32_t n_moe_layer = 0;
@@ -922,8 +926,35 @@ void classify_regime(Planning & s) {
     // residency on a model that does not is 0.1 tok/s against 5.0. Until the headroom probe exists,
     // the cheap side of that asymmetry is the right default, and a caller who disagrees drops --auto.
     s.air = s.usable > s.host_all ? s.usable - s.host_all : 0;
-    const uint64_t air_needed = (uint64_t) ((double) s.host_all * (double) s.pol.fits_air_ratio);
-    s.air_short = s.p.regime == Regime::Fits && reclaim_is_cheap(s.hw.anon_overflow) && s.air < air_needed;
+    // The runtime path, decided by memory facts rather than by a ratio of the model to its
+    // own spare room (placement_policy.h): mmap when the whole model, its context and a real
+    // headroom fit; streaming when they do not. MemAvailable is capped at four fifths of the
+    // machine there because Linux counts reclaimable page cache - our own model's pages
+    // among it - as free.
+    PlacementFacts pf;
+    pf.mmap_bytes = s.host_all;
+    pf.stream_resident = s.host_dense;
+    pf.expert_bytes = s.host_expert_bytes;
+    pf.token_cycle = s.model.token_cycle_bytes;
+    pf.mem_available = s.hw.residency_budget;
+    pf.mem_total = s.hw.memory_total;
+    pf.avail_measured = s.hw.holdable_from == Headroom::Measured;
+    pf.moe = true;
+    const PlacementDecision pd = choose_runtime_path(pf);
+    s.policy_cache_bytes = pd.cache_bytes;
+    s.note("runtime-path", pd.path == RuntimePath::Mmap ? "mmap"
+                                : pd.path == RuntimePath::StreamWithCache ? "stream+cache" : "stream",
+           Source::Derived,
+           "Runtime path: " + std::string(pd.path == RuntimePath::Mmap ? "whole-model mmap"
+                                            : pd.path == RuntimePath::StreamWithCache ? "experts streamed into a cache"
+                                                                                     : "experts streamed, no cache") +
+               ".",
+           pd.reason + " (effective " + u64s(mib(pd.effective_bytes)) + " MiB of " + u64s(mib(s.hw.residency_budget)) +
+               " MiB available, headroom " + u64s(mib(pd.headroom_bytes)) + " MiB)");
+    // Only where taking pages back is cheap: on a machine that cannot reclaim (or kills), a
+    // resident model is safe even when it fits tightly, and the old rule left it resident too.
+    s.air_short =
+        s.p.regime == Regime::Fits && reclaim_is_cheap(s.hw.anon_overflow) && pd.path != RuntimePath::Mmap;
     if (s.air_short) s.p.regime = s.host_dense <= s.usable ? Regime::ExpertsStream : Regime::DenseOversized;
 }
 
@@ -1041,6 +1072,14 @@ bool declines_residency(Planning & s) {
         return true;
     }
     if (s.p.regime == Regime::Fits) {
+        // An explicit --moe-stream is the caller's choice, not the planner's: residency being
+        // possible does not take it away. Everything downstream still sizes the streaming run.
+        if (s.req.is_pinned("moe-stream")) {
+            s.note("moe-stream", "on", Source::Operator, "Streamed, as you set it.",
+                   "the whole model fits in memory, but the caller pinned expert streaming; the expert cache is "
+                   "sized below what the machine can hold");
+            return false;
+        }
         s.decline("what is left on the host fits in this machine's residency budget; streaming it from flash "
                   "would only add reads that resident weights do not need");
         s.note("moe-stream", "off", Source::Derived, "Not streamed: the whole model fits in memory.",
@@ -1829,7 +1868,7 @@ bool size_cache(Planning & s, const Allocation & alloc) {
     const uint64_t cycle = s.host_model.token_cycle_bytes;
     p.token_cycle_bytes = cycle;
 
-    const uint64_t budget = alloc.cache_bytes;
+    uint64_t budget = alloc.cache_bytes; // capped below by the runtime-path policy
     p.cache_budget_bytes = budget;
 
     if (cycle == 0) {
@@ -1903,6 +1942,12 @@ bool size_cache(Planning & s, const Allocation & alloc) {
                    : "neither set fits, so the experts stream and the dense policy degrades with them "
                      "(a tensor larger than this budget is left mapped rather than made resident)");
     }
+
+    // The runtime-path policy's ceiling on top of the ranking's own: never more cache than the
+    // memory left after the resident set and the headroom (placement_policy.h). A headroom the
+    // probe MEASURED already contains the system's share, so it is not second-guessed here.
+    if (s.policy_cache_bytes && s.hw.holdable_from != Headroom::Measured)
+        budget = std::min(budget, s.policy_cache_bytes);
 
     if (cache_off) {
         // Off outright, never left to size itself at load: an automatic budget would land in the band

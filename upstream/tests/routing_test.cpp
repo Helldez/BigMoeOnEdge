@@ -29,11 +29,15 @@ static void check(bool cond, const std::string & name, const std::string & detai
     }
 }
 
-static std::string slurp(const std::string & path) {
+// Reads a file whole. Returns false (leaving out untouched) when it cannot be opened, so a missing
+// fixture is reported as such instead of looking like an empty trace.
+static bool slurp(const std::string & path, std::string & out) {
     std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
     std::ostringstream s;
     s << f.rdbuf();
-    return s.str();
+    out = s.str();
+    return true;
 }
 
 static const double MiB = 1024.0 * 1024.0;
@@ -48,8 +52,10 @@ static void replay_matches_script(const char * tag,
                                   double recorded_pct) {
     const std::string path = std::string(BMOE_ROUTE_TRACE_DIR) + "/" + tag + ".route.csv";
     RoutingTrace t;
-    std::string err;
-    const bool ok = parse_routing_trace(slurp(path), t, err);
+    std::string text, err;
+    const bool opened = slurp(path, text);
+    if (!opened) err = "cannot open " + path;
+    const bool ok = opened && parse_routing_trace(text, t, err);
     check(ok, std::string(tag) + ": the archived --route-trace parses", err);
     if (!ok) return;
     for (const Expected & e : rows) {

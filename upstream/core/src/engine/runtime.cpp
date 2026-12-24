@@ -49,6 +49,7 @@ SessionConfig session_config_from(const RunConfig & cfg) {
     sc.n_threads_batch = cfg.n_threads_batch;
     sc.sampling = cfg.sampling; // greedy by default; opt-in stochastic decoding
     sc.moe = cfg.moe;
+    sc.quarantine = cfg.quarantine; // process-wide quarantine budget; disabled by default
     sc.spec = cfg.spec;       // self-speculation (MTP head or n-gram lookup); off by default
     sc.prefill = cfg.prefill; // prefill on an accelerator; off by default
     sc.decide = cfg.decide;

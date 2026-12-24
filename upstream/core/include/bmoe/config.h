@@ -49,6 +49,15 @@ enum class DenseWeightsMode {
 // telemetry.
 const char * dense_weights_mode_name(DenseWeightsMode m);
 
+// Which backend submits the expert reads (MoeStreamConfig::io_backend). Posix is the portable
+// positioned-read path and the default; IoUring is the asynchronous ring, available only in a build
+// that found liburing on Linux. Auto is the API-level "whatever this build has" used by direct
+// FileReader callers (tests, tools) - the run configuration never defaults to it.
+enum class IoBackend : uint8_t { Auto, Posix, IoUring };
+
+// Stable spelling ("auto", "posix", "io_uring"), shared by the flag, the log and the telemetry.
+const char * io_backend_name(IoBackend b);
+
 // Whether route-ahead's prediction scores against an int8 mirror of the router gates or their own
 // float weights (MoeStreamConfig::gate_mirror). Both rank the same experts to within an int8 step;
 // they differ in cost, and which is cheaper is a property of the machine, so neither is a default.
@@ -89,7 +98,7 @@ struct MoeStreamConfig {
     // ggml_backend_dev_name gives it), empty for off: the planner names the device it measured the
     // gain on, where the host holds the copy.
     std::string expert_host_buffer;
-    int cache_floor_mb = 1536; // RAM to leave free for the rest of the system when auto-sizing
+    int cache_floor_mb = 2048; // RAM to leave free for the rest of the system when auto-sizing
     int cache_ceil_mb = 0;     // upper bound on the auto budget in MiB (0 = cap only at the full
                                // expert-set size); useful to keep the cache from taking all the
                                // headroom when the marginal hit-rate gain no longer justifies the RAM
@@ -99,6 +108,10 @@ struct MoeStreamConfig {
     int io_threads = 4;
 
     bool o_direct = true;     // bypass the page cache (O_DIRECT / FILE_FLAG_NO_BUFFERING)
+    // Which backend submits the expert reads. Posix (the default) is the portable positioned-read
+    // path and works everywhere. IoUring is the asynchronous ring on Linux with liburing; asking
+    // for it where it is unavailable fails the run instead of quietly using the other path.
+    IoBackend io_backend = IoBackend::Posix;
     bool load_all = false;    // debug/A-B: load ALL experts each token (full-sweep baseline)
     bool force_cache = false; // allow a cache_mb in the pathological band (tests/experiments)
 
@@ -600,18 +613,28 @@ enum class DeviceUse {
 // ones by storing the cache in fewer bits (llama.cpp rotates a quantized cache's heads first, which
 // is most of what keeps 4 bits usable). The planner never picks one; the default below is the one
 // lossy choice the engine makes for its caller.
-enum class KvCacheType { F16, BF16, F32, Q8_0, Q5_1, Q5_0, Q4_1, Q4_0, IQ4_NL };
+// Auto: f16 (the faster, lossless type) unless the machine has less than 4 GiB available,
+// where q8_0 halves the context's memory instead. Resolved once at load from mem_available_bytes().
+enum class KvCacheType { F16, BF16, F32, Q8_0, Q5_1, Q5_0, Q4_1, Q4_0, IQ4_NL, Auto };
 
-// Q8_0 by default, where llama.cpp keeps F16: on this engine the KV is memory the expert cache does
-// not get, and a long agent chat (18 turns to 60k on Qwen3.6-35B-A3B, 16 GB) decoded in 281-303 s
-// at Q8_0 against 442-490 s at F16. F16 is the lossless choice, one flag away.
+// Q8_0 by default: on CPU compute it is measured faster than F16, and it halves the context's
+// memory - which on this engine is memory the expert cache gets. (A long agent chat, 18 turns to
+// 60k on Qwen3.6-35B-A3B at 16 GB, decoded in 281-303 s at Q8_0 against 442-490 s at F16.)
+// F16 stays one flag away for a GPU that computes better in it, or for a person who wants the
+// lossless type: cache-type-k/v accept f16 explicitly. Auto resolves to Q8_0 on CPU and F16
+// when a GPU holds layers (session.cpp).
 inline constexpr KvCacheType k_default_kv_cache_type = KvCacheType::Q8_0;
 // Every value, in declaration order, and its llama.cpp name: the one list both the parameter table
 // and the telemetry read.
-inline constexpr KvCacheType k_kv_cache_types[] = {KvCacheType::F16,  KvCacheType::BF16, KvCacheType::F32,
-                                                   KvCacheType::Q8_0, KvCacheType::Q5_1, KvCacheType::Q5_0,
-                                                   KvCacheType::Q4_1, KvCacheType::Q4_0, KvCacheType::IQ4_NL};
+inline constexpr KvCacheType k_kv_cache_types[] = {KvCacheType::Auto, KvCacheType::F16, KvCacheType::BF16,
+                                                   KvCacheType::F32,  KvCacheType::Q8_0, KvCacheType::Q5_1,
+                                                   KvCacheType::Q5_0, KvCacheType::Q4_1, KvCacheType::Q4_0,
+                                                   KvCacheType::IQ4_NL};
 const char * kv_cache_type_name(KvCacheType t);
+// What KvCacheType::Auto resolves to, decided in ONE place: f16 where a GPU holds layers
+// (lossless, and the quantized path costs it more than it saves), q8_0 otherwise - measured
+// faster than f16 on CPU, and half the context's memory. An explicit type is returned as is.
+KvCacheType resolve_kv_cache_type(KvCacheType t, bool gpu_holds_layers);
 // Lossless knobs measured on the first real request (docs/measured-planning.md, Step 2). Empty by
 // default, and then nothing is measured: the plan arms it when the front-end keeps the result
 // (bmoe/measured_knobs.h), or a person does by hand. Once the cache's hit rate has settled, decode
@@ -638,12 +661,33 @@ struct KnobTrialConfig {
     static constexpr int window_tokens_max = 256;
 };
 
+// Process-wide quarantine of ring mappings and bounce buffers the kernel may still own after a
+// terminal io_uring drain failure (see core/src/io/quarantine_runtime.h). The limits bound what
+// may be kept for the process lifetime; the registry itself is a fixed compile-time capacity.
+//
+// All four zero - the default - is DISABLED: no runtime is created and FileReader behaves
+// exactly as before. To enable, all four must be non-zero: a limit left at zero admits nothing,
+// so a partially configured quarantine would only turn asynchronous reads off.
+//
+// The engine chooses no production values: a trustworthy byte budget needs a proven bound on
+// the number of concurrent FileReaders, rings and lanes, and the engine does not have one.
+struct QuarantineConfig {
+    uint64_t max_bytes = 0; // bounce + ring-mapping bytes, across quarantined units
+    uint32_t max_rings = 0;
+    uint32_t max_fds = 0;
+    uint32_t max_entries = 0; // must fit the runtime registry capacity (checked at session open)
+
+    bool enabled() const { return max_bytes || max_rings || max_fds || max_entries; }
+};
+
 // A full run: model, prompt, decoding, streaming, telemetry.
 struct RunConfig {
     std::string model_path;
     std::string prompt = "The capital of Japan is";
     int n_predict = 128;
-    int n_threads = 4;
+    // 0 = auto: physical cores minus one (one left for the system), capped by temperature at
+    // load. A positive count is the user's and disables the governor entirely.
+    int n_threads = 0;
     // Threads for prefill, which is a different question from threads for decode: prefill is
     // compute-bound and scales with cores, while a streamed decode spends most of its time waiting
     // on flash and gains nothing from more of them. 0 means "same as n_threads", the historical
@@ -749,6 +793,7 @@ struct RunConfig {
 
     SamplingConfig sampling; // greedy by default (temp <= 0); opt-in stochastic decoding
     MoeStreamConfig moe;
+    QuarantineConfig quarantine; // process-wide quarantine budget; disabled by default
     SpecConfig spec;             // self-speculative decoding (MTP head or n-gram lookup); off by default
     PrefillDeviceConfig prefill; // prefill graphs on an accelerator; off by default
     DecideConfig decide;         // decide()'s prefix-state policy; off by default

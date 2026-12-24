@@ -19,8 +19,10 @@
 #include "bmoe/probe.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 using namespace bmoe;
 
@@ -173,6 +175,70 @@ static HardwareProfile unified() {
     return h;
 }
 
+// The 35B-A3B on this desk, from its own plan text (SETTLE_AVAILABLE_STAGE_1/evidence): 40 MoE
+// blocks, 256 experts top-8, three projections, a 576 KiB slice, a 540 MiB token cycle, 19,580 MiB
+// mapped, 16.875 GiB of routed experts, and the weight groups the plan printed. The shapes are the
+// file's; the numbers are not a new measurement.
+static ModelProfile qwen36_model() {
+    ModelProfile m;
+    m.arch = "qwen35moe";
+    m.is_moe = true;
+    m.n_layer = 40;
+    m.n_moe_layer = 40;
+    m.n_expert = 256;
+    m.n_expert_used = 8;
+    m.n_expert_projections = 3;
+    m.expert_slice_bytes = 589824;                        // 576 KiB, the read the streamer issues
+    m.token_cycle_bytes = (uint64_t) 40 * 8 * 3 * 589824; // 540 MiB, matches token_demand_MiB
+    m.file_bytes = 20542732576ull;                        // 19.13 GiB
+    m.expert_bytes = 18119393280ull;                      // 16.875 GiB
+    m.dense_bytes = 2412349952ull;                        // 2.247 GiB
+    m.largest_dense_tensor = 515 * MiB;
+    m.group(WeightGroup::Attention) = {1041 * MiB, 1041 * MiB, false, false};
+    m.group(WeightGroup::DenseFfn) = {207 * MiB, 207 * MiB, false, false};
+    m.group(WeightGroup::Output) = {515 * MiB, 515 * MiB, false, false};
+    m.group(WeightGroup::Other) = {263 * MiB, 263 * MiB, false, false};
+    m.group(WeightGroup::Embedding) = {272 * MiB, 8 * KiB, true, true};
+    m.group(WeightGroup::Experts) = {17280 * MiB, m.token_cycle_bytes, false, true};
+    m.ok = true;
+    return m;
+}
+
+// This laptop as the probes describe it: 16 GB, a compressing reclaim (zram), an 8 MiB lock
+// limit, no reclaim-exempt store, four cores, one host device, and the storage curve the real
+// --plan run measured. `available` is the only thing the settle tests vary.
+static HardwareProfile this_machine(uint64_t available) {
+    HardwareProfile h;
+    h.label = "16 GB laptop, compressed reclaim";
+    h.residency_budget = available;
+    h.memory_total = 15844 * MiB;
+    h.anon_overflow = Overflow::Compress;
+    h.reclaim_exempt_max = 0;
+    h.lockable_bytes = 8 * MiB;
+    h.lockable_bytes_known = true;
+    h.n_cores = 4;
+    // The rates the real --plan run measured on this machine.
+    h.host_bandwidth_gibs = 18.0;
+    h.host_expert_gibs = 13.2;
+    h.host_dense_gibs = 18.8;
+    h.storage.align = 4096;
+    h.storage.direct_ok = Tri::Yes;
+    h.storage.mapping_serialises_reads = Tri::Unknown;
+    h.storage.rate_curve = {
+        {144 * (uint32_t) KiB, 1, 296.0},  {144 * (uint32_t) KiB, 2, 591.0},  {144 * (uint32_t) KiB, 4, 888.0},
+        {576 * (uint32_t) KiB, 1, 743.0},  {576 * (uint32_t) KiB, 2, 1316.0}, {576 * (uint32_t) KiB, 4, 1576.0},
+        {2304 * (uint32_t) KiB, 1, 1017.0}, {2304 * (uint32_t) KiB, 2, 1506.0}, {2304 * (uint32_t) KiB, 4, 1656.0},
+    };
+    h.storage.refault_mibs = 22.0;
+    ComputeDevice cpu;
+    cpu.name = "CPU";
+    cpu.is_cpu = true;
+    cpu.shares_host_memory = Tri::Yes;
+    cpu.buffers_locked = Tri::No;
+    h.devices.push_back(cpu);
+    return h;
+}
+
 static const LedgerRow * ledger_row(const Plan & p, const char * name) {
     for (const LedgerRow & r : p.allocation.ledger.rows)
         if (r.name == name) return &r;
@@ -189,6 +255,90 @@ static const Decision * find(const Plan & p, const char * knob) {
     for (const Decision & d : p.decisions)
         if (d.knob == knob) return &d;
     return nullptr;
+}
+
+// ── a synthetic GGUF for the model probe ────────────────────────────────────────────────
+// probe_model reads a file's metadata and tensor directory and never touches weights, so a test
+// can hand it a hand-written file instead of a model. These helpers spell the format's
+// little-endian layout (magic, version, counts, KV pairs, tensor infos, 32-byte aligned data) and
+// build a one-block MoE whose routed tensors are the only thing under test.
+static void put_u32(std::string & b, uint32_t v) {
+    for (int i = 0; i < 4; ++i) b.push_back((char) (v >> (8 * i)));
+}
+static void put_u64(std::string & b, uint64_t v) {
+    for (int i = 0; i < 8; ++i) b.push_back((char) (v >> (8 * i)));
+}
+static void put_str(std::string & b, const std::string & s) {
+    put_u64(b, s.size());
+    b += s;
+}
+static void put_kv_u32(std::string & b, const std::string & k, uint32_t v) {
+    put_str(b, k);
+    put_u32(b, 4); // GGUF_TYPE_UINT32
+    put_u32(b, v);
+}
+static void put_kv_str(std::string & b, const std::string & k, const std::string & v) {
+    put_str(b, k);
+    put_u32(b, 8); // GGUF_TYPE_STRING
+    put_str(b, v);
+}
+
+struct TinyTensor {
+    std::string name;
+    std::vector<uint64_t> dims;
+    uint32_t type; // ggml type id: 0 = F32, 8 = Q8_0
+};
+
+// ggml type 8 = Q8_0 (32 elements per 34-byte block), 0 = F32.
+static uint64_t tiny_tensor_bytes(const TinyTensor & t) {
+    uint64_t elems = 1;
+    for (uint64_t d : t.dims) elems *= d;
+    if (t.type == 0) return elems * 4;
+    if (t.type == 8) return (elems / 32) * 34;
+    return 0;
+}
+
+// A one-block MoE that declares `n_expert` experts while its 3-D weights carry `ne2` along their
+// third extent: ne2 == n_expert is the layout the engine streams, anything else is a file it must
+// refuse. Written to `path`; returns false if the file could not be written.
+static bool write_tiny_moe_gguf(const char * path, uint32_t n_expert, uint64_t ne2) {
+    const std::vector<TinyTensor> tensors = {
+        {"token_embd.weight", {64, 128}, 8},
+        {"blk.0.ffn_gate_inp.weight", {64, n_expert}, 0},
+        {"blk.0.ffn_gate_shexp.weight", {64, 32}, 8},
+        {"blk.0.ffn_gate_exps.weight", {64, 32, ne2}, 8},
+        {"blk.0.ffn_up_exps.weight", {64, 32, ne2}, 8},
+        {"blk.0.ffn_down_exps.weight", {32, 64, ne2}, 8},
+    };
+    std::string b = "GGUF";
+    put_u32(b, 3); // version
+    put_u64(b, tensors.size());
+    put_u64(b, 6); // KV count
+    put_kv_str(b, "general.architecture", "qwen35moe");
+    put_kv_str(b, "general.type", "model");
+    put_kv_u32(b, "qwen35moe.block_count", 1);
+    put_kv_u32(b, "qwen35moe.embedding_length", 64);
+    put_kv_u32(b, "qwen35moe.expert_count", n_expert);
+    put_kv_u32(b, "qwen35moe.expert_used_count", 2);
+    uint64_t off = 0;
+    for (const TinyTensor & t : tensors) {
+        put_str(b, t.name);
+        put_u32(b, (uint32_t) t.dims.size());
+        for (uint64_t d : t.dims) put_u64(b, d);
+        put_u32(b, t.type);
+        put_u64(b, off);
+        off += (tiny_tensor_bytes(t) + 31) / 32 * 32; // the data section is 32-byte aligned
+    }
+    while (b.size() % 32) b.push_back('\0'); // start of the data section
+    for (const TinyTensor & t : tensors) {
+        b.append((size_t) tiny_tensor_bytes(t), '\0');
+        while (b.size() % 32) b.push_back('\0');
+    }
+    std::FILE * f = std::fopen(path, "wb");
+    if (!f) return false;
+    const size_t wrote = std::fwrite(b.data(), 1, b.size(), f);
+    std::fclose(f);
+    return wrote == b.size();
 }
 
 int main() {
@@ -214,6 +364,9 @@ int main() {
 
         const Decision * d = find(p, "release-mmap");
         check(d && d->source == Source::Measured, "desktop: release-mmap is a measured decision");
+
+        const Decision * rp = find(p, "runtime-path");
+        check(rp && rp->value == "stream+cache", "desktop: runtime path is stream+cache", rp ? rp->value : "no decision");
     }
 
     // ── the embedding tables the allocation prices as left mapped reach the run ─────
@@ -288,6 +441,8 @@ int main() {
         check(p.regime == Regime::Fits, "roomy machine: regime is fits");
         check(!p.config.moe.enabled, "roomy machine: streaming off");
         check(p.streaming_declined && !p.decline_reason.empty(), "roomy machine: the refusal is explained");
+        const Decision * rp = find(p, "runtime-path");
+        check(rp && rp->value == "mmap", "roomy machine: runtime path is mmap", rp ? rp->value : "no decision");
 
         // Knobs that act only on the streamer's reads, set by the caller, are turned off with a note
         // where nothing is streamed: before, `--auto --overlap` on a model that fits refused to start
@@ -302,6 +457,38 @@ int main() {
         check(q.regime == Regime::Fits && !q.config.moe.overlap && !q.config.moe.row_stream && o && o->value == "off",
               "roomy machine, overlap asked: off with a note, not a refusal", o ? o->reason : "no decision");
         check(validate(q.config).ok, "roomy machine, overlap asked: a valid config", validate(q.config).error);
+    }
+
+    // ── an explicit --moe-stream is the caller's choice ──────────────────────────────
+    // A machine that could hold the model resident does not take it away, and the streaming
+    // run is still sized (cache included) rather than declined.
+    {
+        HardwareProfile big = desktop();
+        big.residency_budget = 64 * GiB;
+        big.memory_total = 64 * GiB;
+        RunConfig c = base_cfg();
+        c.moe.enabled = true; // what --moe-stream sets
+        PlanRequest req;
+        req.pinned = {"moe-stream"};
+        const Plan p = plan_run(c, big, model, req);
+        check(p.config.moe.enabled, "pinned moe-stream: streaming stays on when the model fits");
+        check(!p.streaming_declined, "pinned moe-stream: residency is not declined");
+        check(p.config.moe.cache_mb > 0, "pinned moe-stream: a cache is still sized",
+              std::to_string(p.config.moe.cache_mb) + " MiB");
+        check(validate(p.config).ok, "pinned moe-stream: a valid config", validate(p.config).error);
+    }
+
+    // A pinned cache size keeps its value even when the plan chooses mmap and declines streaming.
+    {
+        HardwareProfile big = desktop();
+        big.residency_budget = 64 * GiB;
+        big.memory_total = 64 * GiB;
+        RunConfig c = base_cfg();
+        c.moe.cache_mb = 2000;
+        PlanRequest req;
+        req.pinned = {"cache-mb"};
+        const Plan p = plan_run(c, big, model, req);
+        check(p.config.moe.cache_mb == 2000, "pinned cache-mb survives an mmap plan");
     }
 
     // ── the budget is what we can KEEP, not what is reported available ──────────────
@@ -2562,6 +2749,227 @@ int main() {
                   std::string("big table, ") + mc.first + ": a table left mapped keeps the mapping",
                   rel ? rel->value : "no decision");
         }
+    }
+
+    // ── settling the memory facts before the rules ─────────────────────────────────────
+    {
+        // One fresh reading replaces the opening snapshot, and the derived headroom moves with
+        // it: every sizing rule reads holdable, not residency.
+        HardwareProfile h = this_machine(10257 * MiB);
+        h.holdable_bytes = 12875 * MiB; // the real plan: 2,618 MiB above what the kernel reported
+        h.holdable_from = Headroom::Compressible;
+        const uint64_t fresh = 10215 * MiB;
+        const AvailableSettle s = settle_available(h, &fresh, 1);
+        check(s.fresh && s.before == 10257 * MiB && s.after == 10215 * MiB,
+              "settle: the fresh reading replaces the snapshot", std::to_string(s.after >> 20) + " MiB");
+        check(h.residency_budget == 10215 * MiB, "settle: residency is the fresh figure");
+        check(h.holdable_bytes == 10215 * MiB + 2618 * MiB,
+              "settle: a derived headroom is re-based on the fresh figure",
+              std::to_string(h.holdable_bytes >> 20) + " MiB");
+
+        // Repeating the same reading is idempotent. `fresh` means "a usable reading was applied",
+        // not "the figure changed": the second call must report fresh too, while every field it can
+        // write stays exactly as the first call left it - in particular the headroom is re-based
+        // once, not compounded by a second pass.
+        HardwareProfile repeat = this_machine(10257 * MiB);
+        repeat.holdable_bytes = 12875 * MiB;
+        repeat.holdable_from = Headroom::Compressible;
+        const uint64_t same = 10257 * MiB;
+        const AvailableSettle first = settle_available(repeat, &same, 1);
+        const uint64_t saved_residency = repeat.residency_budget;
+        const uint64_t saved_holdable = repeat.holdable_bytes;
+        const Headroom saved_from = repeat.holdable_from;
+        const uint64_t saved_total = repeat.memory_total;
+        const Plan before_second = plan_run(base_cfg(), repeat, qwen36_model(), PlanRequest{});
+        const AvailableSettle second = settle_available(repeat, &same, 1);
+        check(first.fresh && second.fresh, "settle: a usable reading reports fresh on every call",
+              std::string("first=") + (first.fresh ? "fresh" : "fallback") +
+                  " second=" + (second.fresh ? "fresh" : "fallback"));
+        check(repeat.residency_budget == saved_residency && repeat.holdable_bytes == saved_holdable &&
+                  repeat.holdable_from == saved_from && repeat.memory_total == saved_total,
+              "settle: repeating the same reading changes no field",
+              std::to_string(repeat.residency_budget >> 20) + "/" + std::to_string(repeat.holdable_bytes >> 20) +
+                  " MiB");
+        check(second.before == saved_residency && second.after == saved_residency &&
+                  second.holdable_before == saved_holdable && second.holdable_after == saved_holdable,
+              "settle: the second result reports the same figures, not compounded ones",
+              std::to_string(second.holdable_before >> 20) + "->" + std::to_string(second.holdable_after >> 20) +
+                  " MiB");
+        const Plan after_second = plan_run(base_cfg(), repeat, qwen36_model(), PlanRequest{});
+        check(after_second.cache_budget_bytes == before_second.cache_budget_bytes &&
+                  after_second.allocation.seconds_per_token == before_second.allocation.seconds_per_token &&
+                  after_second.to_flags() == before_second.to_flags(),
+              "settle: the plan after a repeated reading is identical",
+              std::to_string(after_second.cache_budget_bytes >> 20) + " MiB");
+
+        // A sequence: the freshest usable reading wins, an unreadable one is skipped.
+        HardwareProfile seq = this_machine(10000 * MiB);
+        const uint64_t moving[] = {9000 * MiB, 0, 8000 * MiB, 8500 * MiB};
+        const AvailableSettle ss = settle_available(seq, moving, 4);
+        check(ss.fresh && seq.residency_budget == 8500 * MiB,
+              "settle: the last usable reading wins, a zero is skipped",
+              std::to_string(seq.residency_budget >> 20) + " MiB");
+
+        // Failure is neither zero nor unlimited: the snapshot stands, a measured headroom stays.
+        HardwareProfile f = this_machine(12000 * MiB);
+        f.holdable_bytes = 14000 * MiB;
+        f.holdable_from = Headroom::Measured;
+        const uint64_t failed[] = {0};
+        const AvailableSettle sf = settle_available(f, failed, 1);
+        check(!sf.fresh && f.residency_budget == 12000 * MiB, "settle: an unreadable memory keeps the snapshot");
+        check(f.residency_budget != 0 && f.residency_budget != UINT64_MAX,
+              "settle: a failed read is neither zero nor unlimited");
+        check(f.holdable_bytes == 14000 * MiB, "settle: a measured headroom is not re-derived");
+
+        // An impossible reading (above the machine's total) is refused, not clamped.
+        HardwareProfile big = this_machine(12000 * MiB);
+        const uint64_t impossible[] = {15845 * MiB};
+        const AvailableSettle sb = settle_available(big, impossible, 1);
+        check(!sb.fresh && big.residency_budget == 12000 * MiB, "settle: a reading above MemTotal is refused");
+
+        // Overflow saturates; an inconsistent holdable below residency does not wrap.
+        HardwareProfile sat = this_machine(1024 * MiB);
+        sat.holdable_bytes = UINT64_MAX - 10;
+        sat.holdable_from = Headroom::Compressible;
+        const uint64_t two_gib = 2048 * MiB;
+        const AvailableSettle s1 = settle_available(sat, &two_gib, 1);
+        check(s1.fresh && sat.holdable_bytes == UINT64_MAX, "settle: the headroom rebase saturates");
+        HardwareProfile incoherent = this_machine(1024 * MiB);
+        incoherent.holdable_bytes = 512 * MiB;
+        incoherent.holdable_from = Headroom::Compressible;
+        const AvailableSettle s2 = settle_available(incoherent, &two_gib, 1);
+        check(s2.fresh && incoherent.holdable_bytes == two_gib, "settle: a holdable below residency does not wrap",
+              std::to_string(incoherent.holdable_bytes >> 20) + " MiB");
+    }
+
+    // ── A/B: the fresh figure against the opening snapshot ─────────────────────────────
+    // The same machine and model, planned from the opening snapshot (10,257 MiB, the real
+    // pre-change run) and from each figure the extended test actually saw. Cache is the
+    // planner's own here (no caller pin): the reading decides.
+    {
+        const ModelProfile model = qwen36_model();
+        const uint64_t stale = 10257 * MiB;
+        const uint64_t observed[] = {7698 * MiB, 10215 * MiB, 11761 * MiB, 12336 * MiB};
+        HardwareProfile base = this_machine(stale);
+        base.holdable_bytes = stale + 2618 * MiB;
+        base.holdable_from = Headroom::Compressible;
+
+        const auto signature = [](const Plan & p) {
+            return std::string(regime_name(p.regime)) + "|" + p.to_flags() + "|" +
+                   std::to_string((unsigned long long) p.cache_budget_bytes) + "|" +
+                   std::to_string((unsigned long long) p.allocation.cache_bytes) + "|" +
+                   std::to_string(p.allocation.cache_hit_credited) + "|" +
+                   std::to_string(p.allocation.seconds_per_token);
+        };
+        const Plan stale_plan = plan_run(base_cfg(), base, model, PlanRequest{});
+        const Decision * stale_rp = find(stale_plan, "runtime-path");
+        std::printf("[AB] avail_MiB  holdable_MiB  cache_budget_MiB  predicted_ms  regime  runtime_path\n");
+        std::printf("[AB] %9llu  %12llu  %16llu  %12.1f  %s  %s\n",
+                    (unsigned long long) (stale >> 20), (unsigned long long) (base.holdable_bytes >> 20),
+                    (unsigned long long) (stale_plan.cache_budget_bytes >> 20),
+                    stale_plan.allocation.seconds_per_token * 1000.0, regime_name(stale_plan.regime),
+                    stale_rp ? stale_rp->value.c_str() : "-");
+        // An explicit, reproducible matrix: for every snapshot recorded in the evidence, run the
+        // OLD calculation (plan_run on a profile built directly from that snapshot) and the NEW
+        // one (settle from the opening snapshot, then plan_run). Every input except the reading
+        // is identical; matching signatures prove the fresh value, not a different policy, made
+        // the plan.
+        std::printf("[AB2] snapshot_MiB mode     residency_MiB holdable_MiB from  reserve_MiB cache_MiB streaming regime\n");
+        uint64_t previous_cache = 0;
+        bool differs_from_stale = false;
+        for (const uint64_t v : observed) {
+            HardwareProfile baseline = this_machine(v); // no settle: the old one-shot snapshot
+            baseline.holdable_bytes = v + 2618 * MiB;
+            baseline.holdable_from = Headroom::Compressible;
+            const Plan bp = plan_run(base_cfg(), baseline, model, PlanRequest{});
+
+            HardwareProfile candidate = base; // settle the opening snapshot onto this reading
+            const AvailableSettle settled = settle_available(candidate, &v, 1);
+            const Plan p = plan_run(base_cfg(), candidate, model, PlanRequest{});
+            const Decision * rp = find(p, "runtime-path");
+            const std::string at = std::to_string((unsigned long long) (v >> 20)) + " MiB";
+            for (int mode = 0; mode < 2; ++mode) {
+                const HardwareProfile & h = mode == 0 ? baseline : candidate;
+                const Plan & q = mode == 0 ? bp : p;
+                const uint64_t reserve = h.holdable_bytes > q.allocation.ledger.holdable_cap
+                                             ? h.holdable_bytes - q.allocation.ledger.holdable_cap
+                                             : 0; // the margin left free before the ledger's cap
+                std::printf("[AB2] %11llu %-8s %13llu %11llu %-6s %10llu %8llu %-8s %s\n",
+                            (unsigned long long) (v >> 20), mode == 0 ? "baseline" : "candidate",
+                            (unsigned long long) (h.residency_budget >> 20),
+                            (unsigned long long) (h.holdable_bytes >> 20),
+                            h.holdable_from == Headroom::Compressible ? "derived" : "measured",
+                            (unsigned long long) (reserve >> 20), (unsigned long long) (q.config.moe.cache_mb),
+                            q.config.moe.enabled ? "on" : "off", regime_name(q.regime));
+            }
+            check(signature(bp) == signature(p),
+                  "settle A/B: candidate equals the old calculation on the same snapshot at " + at);
+            check(settled.fresh && p.regime == Regime::ExpertsStream, "settle A/B: experts still stream at " + at);
+            check(p.cache_budget_bytes >= previous_cache,
+                  "settle A/B: the cache never shrinks when memory grows at " + at,
+                  std::to_string(p.cache_budget_bytes >> 20) + " MiB");
+            check(rp && rp->reason.find(std::to_string((unsigned long long) (v >> 20))) != std::string::npos,
+                  "settle A/B: the runtime path prices the fresh figure at " + at);
+            check(p.allocation.ledger.held <= p.allocation.ledger.holdable_cap,
+                  "settle A/B: the plan keeps its reserve at " + at,
+                  std::to_string(p.allocation.ledger.held >> 20) + " of " +
+                      std::to_string(p.allocation.ledger.holdable_cap >> 20) + " MiB");
+            // Settling the same figure again must leave the machine and the plan unchanged.
+            HardwareProfile again = candidate;
+            const AvailableSettle repeated = settle_available(again, &v, 1);
+            const Plan rp2 = plan_run(base_cfg(), again, model, PlanRequest{});
+            check(repeated.fresh && again.residency_budget == candidate.residency_budget &&
+                      again.holdable_bytes == candidate.holdable_bytes && signature(rp2) == signature(p),
+                  "settle A/B: same reading again adds no headroom and changes no plan at " + at);
+            if (signature(p) != signature(stale_plan)) differs_from_stale = true;
+            previous_cache = p.cache_budget_bytes;
+        }
+        check(differs_from_stale, "settle A/B: a different reading produces a different plan");
+
+        // A caller's pinned cache is not resized by settling.
+        RunConfig pinned = base_cfg();
+        pinned.moe.cache_mb = 2048;
+        PlanRequest req;
+        req.pinned.push_back("cache-mb");
+        HardwareProfile ph = base;
+        const AvailableSettle ps = settle_available(ph, &observed[0], 1);
+        const Plan pp = plan_run(pinned, ph, model, req);
+        check(ps.fresh && pp.config.moe.cache_mb == 2048,
+              "settle A/B: a pinned cache is not resized by the refresh",
+              std::to_string(pp.config.moe.cache_mb) + " MiB");
+    }
+
+    // ── the model probe on a synthetic GGUF ─────────────────────────────────────────────
+    // One definition per server, read from the file: the routed experts are the three 3-D weights
+    // indexed by the declared count, and the 2-D shared expert beside them stays dense.
+    {
+        const char * path = "synthetic-expert-span.gguf";
+        check(write_tiny_moe_gguf(path, 4, 4), "probe: a synthetic GGUF is written");
+        const ModelProfile m = probe_model(path);
+        check(m.ok, "probe: a consistent expert layout is accepted", m.error);
+        check(m.n_expert == 4, "probe: the expert count is the file's", std::to_string(m.n_expert));
+        check(m.expert_bytes == 3 * 2176 * 4, "probe: expert bytes are the three routed tensors",
+              std::to_string(m.expert_bytes));
+        check(m.expert_slice_bytes == 2176, "probe: one expert slice is one projection's slice",
+              std::to_string(m.expert_slice_bytes));
+        check(m.n_moe_layer == 1, "probe: one MoE layer", std::to_string(m.n_moe_layer));
+        check(m.dense_bytes == 8704 + 2176 + 1024, "probe: dense is everything but the experts", std::to_string(m.dense_bytes));
+        check(m.largest_dense_tensor == 8704, "probe: the shared expert is priced dense",
+              std::to_string(m.largest_dense_tensor));
+        check(m.token_cycle_bytes == 3 * 2176 * 2, "probe: one token routes top-k experts per layer",
+              std::to_string(m.token_cycle_bytes));
+        std::remove(path);
+
+        check(write_tiny_moe_gguf(path, 4, 5), "probe: a mismatched synthetic GGUF is written");
+        const ModelProfile bad = probe_model(path);
+        check(!bad.ok && bad.error.find("no block holds") != std::string::npos,
+              "probe: a third extent that disagrees with the declared count is refused", bad.error);
+        std::remove(path);
+
+        check(write_tiny_moe_gguf(path, 0, 4), "probe: a zero-expert synthetic GGUF is written");
+        const ModelProfile dense = probe_model(path);
+        check(dense.ok && !dense.is_moe, "probe: zero experts is a dense model, never a division");
+        std::remove(path);
     }
 
     return failures ? 1 : 0;

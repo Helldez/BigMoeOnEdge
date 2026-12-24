@@ -293,6 +293,28 @@ uint32_t cgroup_cpu_limit(const char * fs_root = "/sys/fs/cgroup", const char * 
 // for. A phone with 12 GB total and 6 GB available is describing two different things.
 uint64_t mem_total_bytes();
 
+// Physical cores (not SMT siblings), respecting the CPUs this process may run on. 0 = unknown.
+// Read from the platform's own topology source (Linux sysfs, Windows GLPIEx, macOS sysctl), never
+// guessed from the logical count, which is double on an SMT machine and wrong on a hybrid one.
+uint32_t physical_cores();
+
+// Last-level (L3) cache size in bytes, 0 = unknown. The batch-width rule reads it: a graph wider
+// than the cache thrashes it, so a small-cache laptop gets a narrower ubatch than a server.
+size_t cache_l3_bytes();
+
+// Package temperature in millidegrees Celsius, or -1 where the platform does not publish one.
+// A scheduler reads it to stop adding threads when the part is already hot.
+int cpu_temp_millicelsius();
+
+// Hardware performance counters for this process (cache misses and retired instructions),
+// read through perf_event_open on Linux. Unavailable - false - where the kernel forbids a
+// process its own counters (perf_event_paranoid > 1 without CAP_PERFMON), on other platforms,
+// or when the events cannot be opened; callers then fall back to CPU-time occupancy.
+bool perf_counters_available();
+// Misses and instructions accumulated since the previous call (a delta, not a total);
+// false and untouched outputs when unavailable.
+bool perf_counters_read(uint64_t & cache_misses, uint64_t & instructions);
+
 // Process-wide compute-decomposition counters, cumulative since process start; the caller deltas
 // them across a single decode to split the per-token "compute" residual into its real causes.
 // Both return 0 when the platform cannot report them, which the metrics treat as "unmeasured"
