@@ -114,8 +114,9 @@ person's part (#625). A client of the chat endpoints sends its own as a `system`
 When the built-in local chat without a workspace fills the context, it leaves out the oldest
 complete user turns, keeping the system prompt and the most recent turn. A notice says how many
 messages the model no longer sees. They remain visible; editing an old message branches from the
-transcript as it stood there. The engine aims to leave half the context free, but keeps even a
-larger latest turn if it fits. Images go with their turns. Only the retained prompt is prefilled,
+transcript as it stood there. Loading a larger context tries the full transcript again; another
+trim is needed only if it still does not fit. The engine aims to leave half the context free,
+but keeps even a larger latest turn if it fits. Images go with their turns. Only the retained prompt is prefilled,
 from scratch; an answer already in flight still stops at its token limit. If the system prompt and
 latest turn alone do not fit, the run says so instead of dropping either.
 

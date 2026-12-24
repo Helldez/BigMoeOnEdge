@@ -6,10 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+- **The README opens on a drawing of how the engine works**, silent and in a loop: a model larger than the
+  memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
+  system. In light and dark, in every language's README, with a link to the full video with a voice.
+
 ### Fixed
 - Local plain chat keeps answering when a conversation fills the context (#797). A notice says
   how many older messages the model can no longer see; the transcript is kept. The system
-  prompt and latest turn stay, and coding clients still receive their usual context error.
+  prompt and latest turn stay, and loading a larger context tries the full transcript again.
+  Coding clients still receive their usual context error.
 
 ## [0.59.0] - 2026-12-20
 

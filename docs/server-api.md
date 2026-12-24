@@ -760,9 +760,11 @@ prefills in full. `usage.prompt_tokens_details.cached_tokens` says how much was 
 KV, so two conversations taking turns (an agent's session title beside its main thread) evict each
 other. This endpoint, Responses and Anthropic Messages still return a context error when a prompt
 does not fit. Only the built-in local plain [conversation](agent.md#the-run) trims its history;
-its persisted `notice` item includes `dropped_messages` and `context_start` (the first retained
-user item id). A partial answer stopped after generation began can also report the count, but does
-not commit a new window. Nothing is removed from the transcript.
+its persisted `notice` item includes `dropped_messages`, `context_start` (the first retained user
+item id) and `context_size` (the loaded session capacity in tokens). The saved start applies only
+to a session no larger than this. A larger context, or an older notice without a size, tries the
+full transcript again. A partial answer stopped after generation began can report the count but
+does not commit a new window. Nothing is removed from the transcript.
 
 **One generation at a time, in order.** A request that arrives while another runs waits its turn;
 while it waits, a streaming response receives SSE comment lines (`: waiting for a turn`) so the

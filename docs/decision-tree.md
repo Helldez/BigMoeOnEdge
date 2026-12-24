@@ -315,6 +315,7 @@ flowchart TD
     srv_loader_taken["<b>srv.loader.taken</b><br/>Count the side that would not open"]
     srv_request_model["<b>srv.request.model</b><br/>A request with no model loaded"]
     srv_chat_window["<b>srv.chat.window</b><br/>A local human conversation may trim its model history"]
+    srv_chat_window_size["<b>srv.chat.window-size</b><br/>Restore history when the serving context grows"]
     srv_chat_error["<b>srv.chat.error</b><br/>A failed turn: keep the session or drop it"]
     srv_request_budget["<b>srv.request.budget</b><br/>A request's answer budget"]
     srv_request_think["<b>srv.request.think</b><br/>A chat request's thinking switch"]
@@ -363,6 +364,7 @@ flowchart TD
     srv_load_other_side -->|"names a side"| srv_plan_other_same
     srv_load_with_other -->|"other side"| srv_loader_fallback
     srv_loader_fallback -->|"other side opened"| srv_loader_taken
+    srv_chat_window -->|"the newest trim notice has a saved start"| srv_chat_window_size
     srv_plan_admit --> srv_plan_end_current
     srv_plan_admit --> srv_plan_accept
     srv_plan_admit --> srv_plan_scope
@@ -693,6 +695,14 @@ flowchart TD
 - condition: `return !conversation_reaches(conv) && conv.value("task", json(nullptr)).is_null();`
 - Only the built-in local conversation without a workspace or scheduled task opts in. The public
   protocol endpoints do not go through this path and continue reporting context errors.
+
+#### `srv.chat.window-size` — Restore history when the serving context grows
+- parent: `srv.chat.window`
+- when: the newest trim notice has a saved start
+- code: `server/agent.cpp` · `conversation_messages`
+- condition: `if (n_ctx <= 0 || size == it->end() || !size->is_number_integer() || *size < n_ctx) break;`
+- The full transcript is tried again if the serving window grew or the notice has no known size.
+  Otherwise keep the saved start. Never fall back past this notice to an older boundary.
 
 #### `srv.chat.error` — A failed turn: keep the session or drop it
 - parent: —
