@@ -599,6 +599,13 @@ Java_com_bigmoe_onedge_core_EngineNativeBridge_nativeModelInfo(JNIEnv * env, job
 // ---------------------------------------------------------------------------------------------
 
 // Serialize cache resizing with generate(), generateChat(), decide() and model release.
+JNIEXPORT jint JNICALL
+Java_com_bigmoe_onedge_core_EngineNativeBridge_nativeCacheBudgetMb(JNIEnv *, jobject) {
+    std::lock_guard<std::mutex> gen_lk(g_generate_mu);
+    std::shared_ptr<bmoe::Session> s = current_session();
+    return s ? static_cast<jint>(s->cache_budget_mb()) : static_cast<jint>(-1);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_bigmoe_onedge_core_EngineNativeBridge_nativeSetCacheBudgetMb(JNIEnv *, jobject, jint mib) {
     if (mib < 0) return JNI_FALSE;
