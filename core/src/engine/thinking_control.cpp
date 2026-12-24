@@ -167,6 +167,14 @@ std::string effort_refusal(const std::string & effort, bool think, const EffortL
     return effort_message(effort, caps);
 }
 
+std::string settled_effort(const std::string & effort, bool from_settings, bool think, const EffortLevels & caps) {
+    if (!from_settings) return effort;
+    const std::string refused = effort_refusal(effort, think, caps);
+    if (refused.empty()) return effort;
+    log_printf(LogLevel::Warn, "%s; it is a setting, so the template's default holds", refused.c_str());
+    return {};
+}
+
 std::string effort_raised(const std::string & effort, bool think, const EffortLevels & caps) {
     // The analyzer tries a fixed set of levels, so a name outside it is passed untried; when the
     // template then raises and the level is not one it renders, the level is what it refused.

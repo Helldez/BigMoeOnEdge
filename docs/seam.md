@@ -285,6 +285,17 @@ in them (a short row of a float matrix-vector product is one warp's, 0.51.0) is 
   filled in place only where a fill function is set. The lookup inside the graph no longer stays off for
   looped layers, only where the host's lists serve the misses.
 
+At the 0.60 base (`d5805a3`) the commit moved over unchanged, and upstream's cache gained one thing the engine must
+not have:
+
+- **A cache filled when the context is created** (#35301): whole layers, the first ones, uploaded before the first
+  graph. The bytes come from where the expert tensors point, and with the streamer that is memory an expert is in
+  only once it is routed: the slots then serve bytes nobody read. The gates showed it, on every expert layout, as
+  different text and as a cache of which the engine's own warm filled no slot. A fork commit adds
+  `llama_context_params::moe_cache_warmup` (true, upstream's behaviour), the engine sets it false and warms the
+  cache itself with the experts the model's record names, once they can be read; a lending cache, whose banks are
+  not bound yet at that point, is never filled there. Sunset: a public switch upstream.
+
 bmoe drives them through `RunConfig::moe.device_cache_fill_lanes`, `device_cache_read_ahead`,
 `device_cache_lend` and `device_cache_warm`, and fills misses from the file with
 `core/src/moe/cache_fill.cpp`. Sunset: dropped with the branch if the levers do not earn a place.
@@ -616,7 +627,33 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.58.0-bump`, commit `2cde998`: nine
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.60.0-bump`, commit `2b8a2ec`: ten
+commits on upstream `ggml-org/llama.cpp` commit `d5805a3` of 2026-12-23 (b13683), 182 commits past `76559a2`. Nine
+are the previous pin's, moved over with one conflict, in the list of a context's default parameters; the tenth is the
+cache fill switch of section 3c. What moved under the engine at this base:
+
+- **A lost Vulkan device fails the graph** (#27183) where it used to throw: `llama_decode` returns -3. A lost device
+  is recorded from either ([measured-planning.md](measured-planning.md)). A loss the backend notices only as
+  it synchronizes is reported by the next graph, so what was read in between is checked before it is believed.
+- **The fitter measures a drafter that needs its target's context** (#35189). The placement probe measures it the
+  same way (`placement_probe.cpp`), so a DFlash drafter is fitted beside the model instead of being charged from its
+  file. Its measuring call takes one more argument, the one compile error of this bump.
+- **Hints about the tool choice** (#33394): a request with `tool_choice` `none` gets a sentence appended to its last
+  user message by default. The engine turns them off (`add_tools`): the sentence is not in the history the client
+  sends back, so the next turn would not match the cached prefix from there on.
+- **Reasoning levels per dialect** (#35332): more templates list the levels they take and raise on others (gpt-oss
+  among them). A level the request asks is refused as before; a saved one is left out of the turn.
+- **CUDA computes several products of one input as a group** (#34307). The planner's layer probe gives each copy of a
+  dense matrix an input of its own, so what it times is still one product.
+- **The Hexagon toolchain is a manifest** (`ggml/src/ggml-hexagon/toolchain.json`, #34965), checked at configure.
+  `scripts/llama-targets.py snapdragon-image` reads the Android image from it, pinned by digest, where it read a
+  tag from the release workflow.
+- **OpenCL programs are cached on disk** (#31484, #35535, #35699), in the folder the front-ends already give the backend. Entries are
+  written once each.
+- **Not taken**: `kv_offload_dir` (#34174) keeps the KV of sparse attention layers in a file written while the model
+  generates. It is off by default and the engine has no setting for it: nothing here writes to flash at run time.
+
+The 0.58 pin was `Helldez/llama.cpp` branch `bmoe/rc-0.58.0-bump`, commit `2cde998`: nine
 commits on upstream `ggml-org/llama.cpp` commit `76559a2` of 2026-12-19, 311 commits past `e43fe3b`. They are the
 expert-ready hook (section 3), the three Hexagon commits (section 3b), the RPC shape query, the prefetch of section
 3d, the device expert cache squashed into one (section 3c), the CUDA matrix-vector change, and a test fix. The hook,
@@ -626,7 +663,7 @@ which CI's `hexagon-stub` job runs. Its non-host MoE cache config runs where a d
 cache bank. Since the leading-slots commit, the Hexagon backend accepts that view and still refuses the fixture's
 24-wide F32 down experts, as it refuses any F32 weight whose rows are not a multiple of 32. The context then refuses
 the config and the test stopped with exit code 255; that config is now skipped, as on a device that runs no lookup.
-What else moved under the engine at this base:
+What else moved at that base:
 
 - **`llama_model_n_embd_nextn`** (#34462): the width of a model's MTP hidden row, wider than `n_embd` on a model
   with hyper-connections (Qwen 4, DeepSeek V4). The engine sizes its own MTP head's device rows from it

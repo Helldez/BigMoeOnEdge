@@ -127,6 +127,7 @@ std::string parse_session_line(const std::string & line, const RunConfig & cfg, 
         // the process's flags, resolved by the same rule.
         c.reasoning_effort = cfg.reasoning_effort;
         str("reasoning_effort", c.reasoning_effort);
+        c.effort_from_settings = j.find("reasoning_effort") == j.end();
         c.think = flag("think", think_with_effort(cfg.think, c.reasoning_effort));
         c.reasoning_budget = num("reasoning_budget", cfg.reasoning_budget);
         c.clear_kv = flag("clear_kv", true);
@@ -299,6 +300,7 @@ int run_session_loop(const RunConfig & cfg, const RunSinks & sinks, RunRecords &
         req.n_predict = cmd.n_predict;
         req.think = cmd.think;
         req.reasoning_effort = cmd.reasoning_effort;
+        req.effort_from_settings = cmd.effort_from_settings;
         req.reasoning_budget = cmd.reasoning_budget;
         req.clear_kv = cmd.clear_kv;
         req.render_text = true; // the line protocol carries the parsed answer on every token

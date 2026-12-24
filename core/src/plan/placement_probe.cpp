@@ -64,6 +64,19 @@ uint32_t probe_engine_layers(const char * model_path) {
     return n > 0 ? (uint32_t) n : 0;
 }
 
+// The fitter's own measurement of a load: what the model, its context and its compute buffers would take on
+// each device, with nothing allocated. The one place here that calls it. `keep` hands over the measured model
+// and context instead of freeing them, for a second context that only opens beside the first.
+static common_device_memory_data_vec measure_load(const std::vector<std::string> & paths,
+                                                  const llama_model_params & mparams,
+                                                  const llama_context_params & cparams,
+                                                  std::vector<ggml_backend_dev_t> & devs,
+                                                  common_fit_loaded * keep = nullptr) {
+    uint32_t n_gpu_layers = 0, n_gpu_layers_skip = 0, n_ctx_train = 0, n_expert = 0;
+    return common_get_device_memory_data(paths, &mparams, &cparams, devs, n_gpu_layers, n_gpu_layers_skip, n_ctx_train,
+                                         n_expert, keep, GGML_LOG_LEVEL_WARN);
+}
+
 Placement probe_placement(const char * model_path,
                           const ModelProfile & model,
                           const HardwareProfile & hw,
@@ -199,21 +212,29 @@ Placement probe_placement(const char * model_path,
         draft.mparams = &dmparams;
         draft.cparams = &dcparams;
         draft.shares_model = !own_file;
+        // A draft file's context is opened with the target's as its ctx_other (open_draft_context), and is
+        // measured the same way: some drafts open no other way, and the two then share compute buffers where
+        // both can, which the fitter counts once.
+        draft.shares_compute = own_file;
     }
     // A draft file the fitter cannot measure is fitted without, and the placement says so: the fitter
     // catches its own failure to measure the extra model and goes on with the main one alone, reporting
-    // success, so a placement taken as "fitted with the draft" left no room for it. A DFlash drafter is
-    // one (its context needs the target's, ctx_other, which a no_alloc measurement does not have): on a
-    // 32 GB card the fitter gave 28.9 GB to the model's layers and the drafter on the card then ran out
-    // of memory. So the file is measured first, the way the fitter would (no_alloc, the same
-    // parameters), and a measurement that fails leaves it out; the plan then charges it whole from its
-    // own file and header (draft_device_bytes). The model's own head is the target's load and is not
+    // success, so a placement taken as "fitted with the draft" left no room for it: on a 32 GB card the
+    // fitter gave 28.9 GB to the model's layers and a drafter it had not measured then ran out of memory.
+    // So the file is measured first, the way the fitter does (no_alloc, the same parameters, beside the
+    // target's context), and a measurement that fails leaves it out; the plan then charges it whole from
+    // its own file and header (draft_device_bytes). The model's own head is the target's load and is not
     // measured apart.
     bool with_draft = fit_draft;
     if (fit_draft && own_file) {
-        dcparams.n_ctx = cparams.n_ctx;
         try {
-            (void) common_fit_measure(draft.paths_model, &dmparams, &dcparams, nullptr, nullptr, GGML_LOG_LEVEL_WARN);
+            common_fit_loaded target;
+            std::vector<ggml_backend_dev_t> devs_target, devs_draft;
+            (void) measure_load(model_paths, mparams, cparams, devs_target, &target);
+            llama_context_params beside = dcparams;
+            beside.n_ctx = cparams.n_ctx;
+            beside.ctx_other = target.ctx.get();
+            (void) measure_load(draft.paths_model, dmparams, beside, devs_draft);
         } catch (const std::exception &) {
             with_draft = false;
         }
@@ -273,9 +294,7 @@ Placement probe_placement(const char * model_path,
     // "Its own" also needs a size, for the reason the prefill rule gives: a pool with no stated
     // size is not one the fitter can have budgeted against.
     std::vector<ggml_backend_dev_t> devs;
-    uint32_t hp_ngl = 0, hp_nsk = 0, hp_nct = 0, hp_nex = 0;
-    const common_device_memory_data_vec dm = common_get_device_memory_data(
-        model_paths, &mparams, &cparams, devs, hp_ngl, hp_nsk, hp_nct, hp_nex, GGML_LOG_LEVEL_WARN);
+    const common_device_memory_data_vec dm = measure_load(model_paths, mparams, cparams, devs);
     const ComputeDevice * placed_on_shared = nullptr;
     bool placed_unknown = false;
     for (size_t i = 0; i + 1 < dm.size() && i < devs.size(); ++i) {
@@ -412,9 +431,7 @@ Placement probe_placement(const char * model_path,
             llama_context_params half = cparams;
             half.n_ubatch = cparams.n_ubatch / 2;
             std::vector<ggml_backend_dev_t> devs_half;
-            uint32_t a = 0, sk = 0, b = 0, c = 0;
-            const common_device_memory_data_vec hm = common_get_device_memory_data(
-                model_paths, &mparams, &half, devs_half, a, sk, b, c, GGML_LOG_LEVEL_WARN);
+            const common_device_memory_data_vec hm = measure_load(model_paths, mparams, half, devs_half);
             if (hm.size() == dm.size()) {
                 const uint64_t span = cparams.n_ubatch - half.n_ubatch;
                 uint64_t dev_half = 0;
@@ -451,9 +468,7 @@ Placement probe_placement(const char * model_path,
             half.n_batch = half.n_ctx;
             half.n_ubatch = std::min(cparams.n_ubatch, half.n_ctx);
             std::vector<ggml_backend_dev_t> devs_half;
-            uint32_t a = 0, sk = 0, b = 0, c = 0;
-            const common_device_memory_data_vec hm = common_get_device_memory_data(
-                model_paths, &mparams, &half, devs_half, a, sk, b, c, GGML_LOG_LEVEL_WARN);
+            const common_device_memory_data_vec hm = measure_load(model_paths, mparams, half, devs_half);
             if (hm.size() == dm.size()) {
                 uint64_t whole = 0, halved = 0;
                 for (size_t i = 0; i < dm.size(); ++i) {

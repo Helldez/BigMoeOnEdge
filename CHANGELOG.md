@@ -6,6 +6,38 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-24
+
+### Added
+- **llama.cpp moved to upstream `d5805a3` of 2026-12-23** (b13683), 182 commits past the 0.58 base. The fork's
+  commits moved with it, and one is new ([docs/seam.md](docs/seam.md)). With it come, for the hardware each names:
+  IQ-quantized experts on Adreno GPUs over OpenCL, and OpenCL kernels cached on disk; fused expert kernels and
+  replayed command buffers on Vulkan, and expert matmuls on Adreno through Vulkan; grouped matrix-vector products
+  and faster prompts for Q2_K, Q3_K and IQ2 on CUDA; BF16 and ternary (TQ1_0) operators on Metal. Their speed on those
+  devices is upstream's claim, not measured here yet.
+- **A DFlash drafter is measured before it is placed.** Its context opens only beside the model's, so the plan used to
+  charge it from its file and header; now it is fitted with the model, and what the model keeps for it to read is
+  charged on top.
+
+### Changed
+- **Prompts may tokenize differently on some models**: upstream fixed how text is split before tokenizing for AFMoE,
+  Laguna, Tiny Aya, SuperBPE, GPT-4o, Tekken and DeepSeek LLM vocabularies. Answers of models whose activation is the
+  exact GELU may differ in the last digits from 0.59's.
+- **The Android NPU build takes its toolchain image from llama.cpp's Hexagon manifest**, pinned by digest, instead of a
+  tag that can move under a release.
+
+### Fixed
+- **A lost Vulkan device still narrows the next plan.** The new Vulkan backend returns an error where it threw, which
+  the record of a failed width (#775) did not see. A backend that returns the error is now recorded as one that
+  throws, on any backend. Routing read back from a device that failed ends the turn instead of the process; a device
+  lost during its answer check is no longer kept as one that computes wrong answers; and one lost while it is probed
+  is a failed probe.
+- **A saved reasoning level the model does not have no longer fails every turn.** More templates name the levels they take
+  (gpt-oss among them) and refuse the others. A level saved in the settings is left out for such a model, with a line in
+  the log; a level the request itself asks is refused as before, with the levels the model takes.
+- **`tool_choice: "none"` keeps the cached conversation.** llama.cpp now adds a sentence about it to the last user message,
+  which would have made the next turn compute the conversation again from there. It is turned off.
+
 ## [0.59.0] - 2026-12-20
 
 ### Added

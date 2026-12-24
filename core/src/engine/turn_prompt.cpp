@@ -37,9 +37,12 @@ bool Session::Impl::Turn::render_prompt() {
         prompt = req.prompt;
         return true;
     }
-    // A level the template is known to raise on is the request's to fix, said before anything changes.
-    const std::string effort_err =
-        detail::effort_refusal(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+    // A level the template is known to raise on is the request's to fix, said before anything changes; a
+    // saved one is left out instead.
+    const bool thinks = req.think && req.grammar.empty();
+    const std::string effort =
+        detail::settled_effort(req.reasoning_effort, req.effort_from_settings, thinks, im.effort_levels);
+    const std::string effort_err = detail::effort_refusal(effort, thinks, im.effort_levels);
     if (!effort_err.empty()) return fail(RunError::InvalidRequest, effort_err);
     try {
         if (replace) {
@@ -59,8 +62,8 @@ bool Session::Impl::Turn::render_prompt() {
         // template, so no marker for any family is spelled out here. See thinking_control.h.
         common_chat_templates_inputs inputs;
         // A grammar holds the answer from its first token, so the model is asked not to reason first.
-        prefilled_answer = detail::build_turn_inputs(inputs, im.chat_history, req.think && req.grammar.empty(),
-                                                     im.think_ctl, req.reasoning_effort, im.effort_levels);
+        prefilled_answer =
+            detail::build_turn_inputs(inputs, im.chat_history, thinks, im.think_ctl, effort, im.effort_levels);
         // The tools go to the template, which writes them in the syntax this model was trained
         // on, and the parser built from the same call reads the model's calls back out.
         if (replace)
@@ -106,8 +109,7 @@ bool Session::Impl::Turn::render_prompt() {
         const bool was_replace = history_replaced;
         undo_history();
         if (was_replace || structured()) {
-            const std::string level =
-                detail::effort_raised(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+            const std::string level = detail::effort_raised(effort, thinks, im.effort_levels);
             if (!level.empty()) return fail(RunError::InvalidRequest, level);
             return fail(RunError::TemplateRejected,
                         std::string("the chat template rejected the conversation: ") + e.what());
@@ -391,6 +393,7 @@ bool Session::Impl::Turn::prefill() {
                 return false;
             }
             if (im.source.fatal()) return fail(RunError::Failed, "expert stream I/O failed during prefill");
+            im.note_device_failure();
             return fail(RunError::Failed, "prefill decode failed");
         }
         trace_flush();

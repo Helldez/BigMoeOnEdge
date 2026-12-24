@@ -282,18 +282,25 @@ struct Session::Impl {
     bool place_prefill(bool on_device, bool hold_slots = false) {
         return prefill ? prefill->place(on_device, hold_slots) : false;
     }
-    // The width of the prompt pass computing now, left set by a throw from inside it and 0 otherwise:
-    // what tells a backend that failed under a prompt's graph (a lost device) from anything else a
-    // turn can throw, so only the first reaches the model's record (MeasuredKnobs::device_failed_width).
+    // What llama_decode returns where a backend failed under the graph (GGML_STATUS_FAILED), apart from
+    // an abort, an allocation refused and a batch with no slot. llama.h names it only as below -1.
+    static constexpr int decode_backend_failed = -3;
+    // The width of the prompt pass computing now, left set by a backend that failed inside it, whether it
+    // threw or returned, and 0 otherwise: what tells a backend that failed under a prompt's graph (a lost
+    // device) from anything else that ends a turn, so only the first reaches the model's record
+    // (note_device_failure).
     // A pass of a batch the API does not size is the context's width, the most it can be.
     int prompt_pass_width = 0;
     template <class F> int prompt_pass(llama_context * c, int n_tokens, F && compute) {
         const int width = (int) llama_n_ubatch(c);
         prompt_pass_width = n_tokens > 0 ? std::min(n_tokens, width) : width;
         const int rc = compute();
-        prompt_pass_width = 0;
+        if (rc != decode_backend_failed) prompt_pass_width = 0;
         return rc;
     }
+    // Keep the width of the prompt pass a backend failed under, where a device computed part of it, for
+    // the next plan, which halves it (MeasuredKnobs::device_failed_width). Nothing where no pass failed.
+    void note_device_failure();
     int decode_placed(llama_context * c, const llama_batch & b) {
         return prompt_pass(c, b.n_tokens, [&] { return prefill ? prefill->decode(c, b) : llama_decode(c, b); });
     }

@@ -71,6 +71,11 @@ EffortLevels template_effort_levels(const common_chat_templates * tmpls);
 // rendering, so the caller answers a bad request instead of the template throwing mid-render.
 std::string effort_refusal(const std::string & effort, bool think, const EffortLevels & caps);
 
+// The level a turn goes on with: `effort`, or nothing where it is the person's setting
+// (GenerateRequest::effort_from_settings) and effort_refusal would refuse it. A setting is one for every
+// model, and a template that does not take it must not fail each turn; its own default holds instead.
+std::string settled_effort(const std::string & effort, bool from_settings, bool think, const EffortLevels & caps);
+
 // The same answer after the template raised on a turn that passed `effort`: a level outside the
 // analyzer's tries and outside the levels the template renders is what it refused, said as the
 // refusal above instead of the template engine's trace. Empty when the level is not to blame.

@@ -20,6 +20,8 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
+#include <string>
 
 namespace bmoe {
 
@@ -281,6 +283,22 @@ void RouterHook::rows_failed() {
     if (source_) source_->mark_fatal();
 }
 
+// A device lost in the middle of a graph can leave its last reads undone without the scheduler hearing of
+// it: a backend's synchronize returns nothing, and the ids copied here are then whatever the staging
+// memory held. The same bytes are the input of the experts' matmul, which ends the process on an id no
+// expert has when the CPU computes it. Thrown, as backends report a lost device, it is a turn that failed
+// (Session::generate). Only a device's copy is checked: in host memory the ids are the router's own.
+void RouterHook::check_device_routing(int il) const {
+    const int n = source_ ? source_->n_experts() : 0;
+    if (n <= 0) return;
+    // dt:tok.device-ids.lost
+    for (const int32_t e : gathered_)
+        if (e < 0 || e >= n)
+            throw std::runtime_error("layer " + std::to_string(il) +
+                                     "'s routing came back from the device naming expert " + std::to_string(e) +
+                                     " of " + std::to_string(n) + ": the device failed");
+}
+
 // A routing node, observed with its selected ids materialized: rewrite them if a policy asks,
 // gather them, and drive every consumer — the trace, the drop policy, load_layer, the predictors
 // and the prefetch — in the order their comments explain.
@@ -335,6 +353,7 @@ void RouterHook::on_topk(ggml_tensor * t, int il) {
     for (int j = 0; j < nt; ++j)
         for (int k = 0; k < nu; ++k)
             gathered_.push_back(*(const int32_t *) (ids + (size_t) j * t->nb[1] + (size_t) k * t->nb[0]));
+    if (!on_host) check_device_routing(il);
 
     if (trace_on_) {
         flush_pending(); // the previous layer's whole weight chain has been offered by now

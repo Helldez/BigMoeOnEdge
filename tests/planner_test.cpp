@@ -4709,9 +4709,10 @@ int main() {
                   "draft home, the fitter's side with no room: layers' experts move to the host to make it",
                   hd ? hd->reason : "no decision");
 
-            // A draft the fitter could not measure (a DFlash drafter needs the target's context to be
-            // measured): nothing of it is in the placement, so the plan charges it whole from its file and
-            // header, and moves more experts for it than for the weights and KV alone.
+            // A draft the fitter could not measure: nothing of it is in the placement, so the plan charges it
+            // whole from its file and header, its compute too, which the placement of a measured one holds. The rows of
+            // its layers' input the target keeps for it are allocated after both contexts, so no measurement holds them
+            // and both are charged them.
             {
                 ModelProfile read = drafted;
                 read.drafter.target_layers = 5;
@@ -4732,9 +4733,15 @@ int main() {
                                       4ull * 5 * 2048 * (uint64_t) cfg.n_ctx;
                 const Decision * dw = find(whole, "drafter-on-devices");
                 check(whole.config.spec.drafter_on_devices && part.config.spec.drafter_on_devices &&
-                          whole.config.buft_overrides.size() > part.config.buft_overrides.size() && dw &&
+                          whole.config.buft_overrides.size() >= part.config.buft_overrides.size() && dw &&
                           dw->reason.find(std::to_string(want >> 20) + " MiB of room") != std::string::npos,
-                      "draft home, a draft the fitter could not measure: charged whole from its file, more moved",
+                      "draft home, a draft the fitter could not measure: charged whole from its file",
+                      dw ? dw->reason : "no decision");
+                const uint64_t want_part = read.draft_file_bytes + seen.device_context_bytes / model.n_layer +
+                                           4ull * 5 * 2048 * (uint64_t) cfg.n_ctx;
+                dw = find(part, "drafter-on-devices");
+                check(dw && dw->reason.find(std::to_string(want_part >> 20) + " MiB of room") != std::string::npos,
+                      "draft home, a measured draft: charged the target's rows it reads beside its weights and KV",
                       dw ? dw->reason : "no decision");
             }
 

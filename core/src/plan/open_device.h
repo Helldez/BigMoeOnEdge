@@ -1,6 +1,8 @@
 #pragma once
 
+#include "ggml-alloc.h"
 #include "ggml-backend.h"
+#include "ggml.h"
 
 #include <exception>
 #include <string>
@@ -25,6 +27,43 @@ inline ggml_backend_t open_device(ggml_backend_dev_t dev, std::string * why = nu
         if (why) *why = "unknown error";
     }
     return nullptr;
+}
+
+// Whether the device still computes: one addition on a backend opened anew. A lost device can fail its
+// graphs one by one and leave the process running, so work that measured nothing on it looks like work it
+// does not support. True where the addition cannot be asked of it, which says nothing against it.
+inline bool device_computes(ggml_backend_dev_t dev) {
+    ggml_backend_t backend = open_device(dev);
+    if (!backend) return false;
+    ggml_init_params ip{};
+    ip.mem_size = 4 * ggml_tensor_overhead() + ggml_graph_overhead();
+    ip.no_alloc = true;
+    ggml_context * ctx = ggml_init(ip);
+    bool ok = true;
+    if (ctx) {
+        ggml_tensor * a = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
+        ggml_tensor * sum = ggml_add(ctx, a, a);
+        ggml_cgraph * gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, sum);
+        ggml_backend_buffer_t buf =
+            ggml_backend_dev_supports_op(dev, sum) ? ggml_backend_alloc_ctx_tensors(ctx, backend) : nullptr;
+        if (buf) {
+            const float one = 1.0f;
+            float two = 0.0f;
+            try {
+                ggml_backend_tensor_set(a, &one, 0, sizeof(one));
+                ok = ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS;
+                if (ok) ggml_backend_tensor_get(sum, &two, 0, sizeof(two));
+                ok = ok && two == one + one;
+            } catch (const std::exception &) {
+                ok = false;
+            }
+            ggml_backend_buffer_free(buf);
+        }
+        ggml_free(ctx);
+    }
+    ggml_backend_free(backend);
+    return ok;
 }
 
 } // namespace bmoe::detail
