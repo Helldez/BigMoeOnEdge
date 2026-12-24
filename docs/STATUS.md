@@ -4,6 +4,34 @@ Last reviewed: 2026-12-24
 
 
 
+## Pull request implementation and CI evidence — 2026-12-24
+
+**PR #1:** open Draft, base main; repairs CI workflow naming/configuration, source checks, build documentation and NPU packaging paths. It has not been merged.
+
+**PR #2:** open Draft, based on PR #1's repair branch; adds the Android Adaptive Memory Governor. It has not been merged. The source commit validated below was f432992b41ee6ba101938713a420d767881d4859; documentation updates are being added after that code validation.
+
+| Validation | Result |
+|---|---|
+| Focused AdaptiveCacheBudgetPolicyTest | Passed |
+| Focused EngineControllerTest.adaptiveCacheBudget* | Passed |
+| CPU debug APK, :app:assembleDebug | Passed in the focused workflow |
+| APK artifact | Uploaded as adaptive-cache-cpu-debug-apk, 18,280,817 bytes; temporary artifact, not a signed release |
+| Source-integration checks in the broader workflow | Passed |
+| Host C++ tests on Linux | Passed |
+| Host C++ tests on Windows | Passed |
+| Host C++ tests on macOS | Cancelled; no pass result |
+| Android JVM suite in the broader workflow | 602 tests completed, 48 failed; the combined job stopped before its APK build completed |
+
+**Actions runs:** focused tests/build [51586094876](https://github.com/aboud512/Big-Mixture-of-Experts-on-Edge-plus/actions/runs/51586094876); broader build/test [51586094866](https://github.com/aboud512/Big-Mixture-of-Experts-on-Edge-plus/actions/runs/51586094866).
+
+The 48 broad-suite failures occurred across suites including agent compaction/controller, thinking levels, tools, config and palette tests. Their presence does not prove that the governor caused them, but this run alone also does not prove they are pre-existing. A baseline run on the unmodified target branch is needed to establish that distinction.
+
+**Not verified:** no physical Android device run, sustained memory-pressure test, performance benchmark, real NPU execution test, or desktop build of upstream/ is claimed. The focused APK is CPU Debug only.
+
+**Main branch boundary:** main remained at 4598e03fd0639c8339cb376d28a782e827fe084b during this work. Neither PR has been merged.
+
+---
+
 ## Current repository state — 2026-12-24
 
 **Android app source:** still version 0.7.1 (`versionCode` 21). The app's native implementation remains under
