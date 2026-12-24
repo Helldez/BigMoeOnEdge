@@ -161,6 +161,9 @@ class EngineNativeBridge {
     /** Lock-free snapshot, microsecond durations. Never reads a live context pointer. */
     external fun nativeTelemetry(): LongArray
 
+    /** Current expert-cache capacity in MiB, or -1 when unavailable. */
+    external fun nativeCacheBudgetMb(): Int
+
     /** Adjusts the expert-cache budget between generations. */
     external fun nativeSetCacheBudgetMb(mib: Int): Boolean
 
