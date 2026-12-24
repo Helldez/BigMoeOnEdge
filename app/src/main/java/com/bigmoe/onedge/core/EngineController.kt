@@ -67,14 +67,22 @@ class EngineController(
     /** The loaded model, or null when none is ready. */
     fun loadedModel(): ModelInfo? = (_state.value as? EngineState.Ready)?.info
 
+    /** Read the active AUTO streaming cache capacity, if the native session is currently idle. */
+    fun adaptiveCacheBudgetMb(): Int? {
+        val config = loadedModel()?.config ?: return null
+        if (config.cacheMode != CacheMode.AUTO || config.mmapBaseline || generating.get()) return null
+        val budget = try { backend.cacheBudgetMb() } catch (_: Exception) { -1 }
+        return budget.takeIf { it > 0 }
+    }
+
     /** Queue a temporary cache budget. Only AUTO MoE streaming sessions are eligible. */
     fun requestAdaptiveCacheBudgetMb(targetMb: Int): Boolean {
         val config = loadedModel()?.config ?: return false
         if (config.cacheMode != CacheMode.AUTO || config.mmapBaseline) return false
-        val floor = config.cacheFloorMb
-        val ceiling = if (config.cacheCeilMb > 0) config.cacheCeilMb else config.cacheMb
-        if (floor <= 0 || ceiling < floor) return false
-        pendingAdaptiveCacheBudgetMb.set(targetMb.coerceIn(floor, ceiling))
+        val ceiling = if (config.cacheCeilMb > 0) config.cacheCeilMb else Int.MAX_VALUE
+        val minimumBudget = minOf(MIN_ADAPTIVE_CACHE_BUDGET_MB, ceiling)
+        if (ceiling <= 0) return false
+        pendingAdaptiveCacheBudgetMb.set(targetMb.coerceIn(minimumBudget, ceiling))
         schedulePendingAdaptiveCacheBudgetUpdate()
         return true
     }
@@ -88,10 +96,10 @@ class EngineController(
                     if (requested == NO_PENDING_CACHE_BUDGET) break
                     val config = loadedModel()?.config ?: continue
                     if (config.cacheMode != CacheMode.AUTO || config.mmapBaseline) continue
-                    val floor = config.cacheFloorMb
-                    val ceiling = if (config.cacheCeilMb > 0) config.cacheCeilMb else config.cacheMb
-                    if (floor <= 0 || ceiling < floor) continue
-                    val budget = requested.coerceIn(floor, ceiling)
+                    val ceiling = if (config.cacheCeilMb > 0) config.cacheCeilMb else Int.MAX_VALUE
+                    if (ceiling <= 0) continue
+                    val minimumBudget = minOf(MIN_ADAPTIVE_CACHE_BUDGET_MB, ceiling)
+                    val budget = requested.coerceIn(minimumBudget, ceiling)
                     if (appliedAdaptiveCacheBudgetMb == budget) continue
                     // A concurrent Kotlin caller may have claimed the engine; JNI also serializes on g_generate_mu.
                     if (generating.get()) {
@@ -230,6 +238,7 @@ class EngineController(
 
     companion object {
         private const val NO_PENDING_CACHE_BUDGET = -1
+        private const val MIN_ADAPTIVE_CACHE_BUDGET_MB = 1500
 
         /** How long an in-app generation waits for a cancelled API generation to unwind. */
         const val PREEMPT_WAIT_MS = 30_000L
