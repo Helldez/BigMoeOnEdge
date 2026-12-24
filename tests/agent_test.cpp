@@ -517,7 +517,7 @@ static void loop_tests() {
         // #947: after its rounds the run pauses on a keep-going card; yes goes on in the same run,
         // no stops it. Each call new (another pattern each round), so only the round limit stops it,
         // not the repeat rule.
-        constexpr int limit = 4;
+        static constexpr int limit = 4; // static: MSVC wants a local captured, even a constant one
         auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
             d.config = [] {
                 RunConfig c;
@@ -560,7 +560,7 @@ static void loop_tests() {
     }
     {
         // A scheduled task has nobody to ask: it stops at the limit, with a warning, as before #947.
-        constexpr int limit = 3;
+        static constexpr int limit = 3;
         auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
             d.config = [] {
                 RunConfig c;
