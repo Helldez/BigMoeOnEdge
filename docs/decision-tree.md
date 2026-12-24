@@ -1474,8 +1474,9 @@ flowchart TD
 - condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return false;`
 - It applies to a device with memory of its own, once every layer's dense part is on it. The
   device's spare memory then holds experts (`device_cache_mb`, llama.cpp's MoE cache), less a typed
-  draft's bytes and what the device kept after a context on an earlier load
-  (`MeasuredKnobs::device_pool_residue_mb`, left as `device_cache_headroom_mb`).
+  draft's bytes and what the backend takes for itself: what a pass as wide as the graph takes while it is
+  computed (`ComputeDevice::pass_work_bytes`, probed), and what the device kept after a context on an
+  earlier load (`MeasuredKnobs::device_pool_residue_mb`, left as `device_cache_headroom_mb`).
 - It returns early in any of these cases:
   - `device-cache-mb`, `gpu-layers` or `tensor-overrides` is pinned;
   - overlap is pinned on;

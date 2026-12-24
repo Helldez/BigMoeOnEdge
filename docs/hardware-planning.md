@@ -1770,8 +1770,21 @@ first context (the device answer check's) left ~300 MiB missing, and a cache siz
 memory then left a draft's 17 MiB of KV short. The session reads the device's free memory before its
 first context and again once that context is freed, and keeps the difference
 (`MeasuredKnobs::device_pool_residue_mb`, the most any load found). The plan leaves that much free beside
-the cache (`device-cache-headroom-mb`). On the load that measures it first, the cache it opens leaves the
-part of it the plan did not. The compute
+the cache (`device-cache-headroom-mb`), and on top of it what a pass takes while it is computed.
+On the load that measures it first, the cache it opens leaves the part of it the plan did not.
+
+**What a pass takes while it is computed.** A backend allocates memory of its own in the middle of a
+graph: the input converted to the weights' format, the rows sorted by expert. It grows to the widest
+pass run, no context accounts for it, and llama.cpp has no failure to return there, so a device without
+the room ends the process. How much is a property of the backend, the model's shapes and formats and the
+width, so it is measured: the device probe multiplies the matrices of one of the model's own layers at the
+widest pass a plan gives a device and at half of it, and reads the device's free memory each time with its
+own buffers freed (`ComputeDevice::pass_work_bytes`, `pass_work_half_bytes`). The plan takes it at the
+graph's width, for each card that holds layers. Only a device with memory of its own is charged; elsewhere
+the host's ledger holds it. On a rented 12 GB card with a 35B-A3B model at Q4 the probe read 190 MiB at
+8192 tokens and 118 at 4096. A cache that left only the 60 MiB kept after a context, with the model's MTP
+head beside it, ended the process on the first 11.8k-token prompt.
+The compute
   is the slope times the width, without the target's intercept: that intercept belongs to the target's
   graph of every layer. On that card the target reserved 3035 MiB at 8192 positions and its DFlash
   drafter 32 MiB at 32.

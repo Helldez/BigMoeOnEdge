@@ -3076,6 +3076,9 @@ int main() {
         src.private_memory_total = 1ull << 30;
         src.private_memory_free = 768ull << 20;
         src.buffer_max_bytes = 512ull << 20;
+        src.pass_work_bytes = 300ull << 20;
+        src.pass_work_half_bytes = 100ull << 20;
+        src.pass_work_width = 8192;
         ComputeDevice dst;
         dst.name = "accel";
         const std::string line = device_facts_to_text(src);
@@ -3087,7 +3090,9 @@ int main() {
                   dst.graph_splits == 96 && dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
                   dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
-                  dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20),
+                  dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20) &&
+                  dst.pass_work_bytes == (300ull << 20) && dst.pass_work_half_bytes == (100ull << 20) &&
+                  dst.pass_work_width == 8192,
               "isolated: and every one of them is what was sent");
         // A line cut short - a child that died while printing - is applied not at all.
         ComputeDevice untouched;
@@ -3096,7 +3101,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=6"), 3, "v=5");
+        old_line.replace(old_line.find("v=7"), 3, "v=6");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");
@@ -6920,6 +6925,31 @@ int main() {
                       std::to_string(q.config.moe.device_cache_headroom_mb));
             const Plan none = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
             check(none.config.moe.device_cache_headroom_mb == 0, "device cache: nothing measured, no headroom");
+            // What a pass takes there while it is computed is left free beside it, at the width of the
+            // graph, from the first load on.
+            HardwareProfile working = card;
+            for (ComputeDevice & d : working.devices)
+                if (!d.is_cpu) {
+                    d.pass_work_width = 2 * PlannerPolicy::defaults().ubatch_max_device; // the graph is the half
+                    d.pass_work_half_bytes = 500ull << 20;
+                    d.pass_work_bytes = 900ull << 20;
+                }
+            const Plan first = plan_run(base_cfg(), working, no_head, busy, keep, PlannerPolicy::defaults());
+            const Plan both = plan_run(base_cfg(), working, kept, busy, keep, PlannerPolicy::defaults());
+            check(
+                first.config.moe.device_cache_mb == whole - 500 && first.config.moe.device_cache_headroom_mb == 0 &&
+                    both.config.moe.device_cache_mb == whole - 800 && both.config.moe.device_cache_headroom_mb == 300,
+                "device cache: what a pass takes on the device is left free on the first load, beside what a load kept",
+                std::to_string(first.config.moe.device_cache_mb) + " and " +
+                    std::to_string(both.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole));
+            ComputeDevice line;
+            check(line.pass_work_at(8192) == 0, "pass work: 0 where it was not measured");
+            line.pass_work_width = 8192;
+            line.pass_work_half_bytes = 100;
+            line.pass_work_bytes = 300;
+            check(line.pass_work_at(512) == 100 && line.pass_work_at(4096) == 100 && line.pass_work_at(6144) == 200 &&
+                      line.pass_work_at(8192) == 300 && line.pass_work_at(12288) == 500,
+                  "pass work: on the line of the two widths measured, never under the narrower's");
         }
         // A device that failed under the graph on an earlier load (MeasuredKnobs::device_failed_width): the next
         // plan hands it half that width, and says why; a width typed by hand stands, and nothing changes where

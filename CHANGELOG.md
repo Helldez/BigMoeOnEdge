@@ -11,6 +11,12 @@ Semantic Versioning.
   memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
   system. In light and dark, in every language's README, with a link to the full video with a voice.
 
+### Fixed
+- **A long prompt no longer runs a small card out of memory.** The device expert cache was sized without the memory
+  the backend takes for itself while it computes a wide pass, and on a 12 GB card with the model's own MTP head on
+  the first long prompt ended the engine. The device probe now measures it on the model's own matrices, and the plan
+  leaves it free from the first load on.
+
 ## [0.59.0] - 2026-12-20
 
 ### Added
