@@ -598,6 +598,18 @@ Java_com_bigmoe_onedge_core_EngineNativeBridge_nativeModelInfo(JNIEnv * env, job
 // Generation
 // ---------------------------------------------------------------------------------------------
 
+// Serialize cache resizing with generate(), generateChat(), decide() and model release.
+JNIEXPORT jboolean JNICALL
+Java_com_bigmoe_onedge_core_EngineNativeBridge_nativeSetCacheBudgetMb(JNIEnv *, jobject, jint mib) {
+    if (mib < 0) return JNI_FALSE;
+    std::lock_guard<std::mutex> gen_lk(g_generate_mu);
+    std::shared_ptr<bmoe::Session> s = current_session();
+    if (!s) return JNI_FALSE;
+    s->set_cache_budget_mb(static_cast<int>(mib));
+    LOGI("Adaptive expert-cache budget set to %d MiB", static_cast<int>(mib));
+    return JNI_TRUE;
+}
+
 // The reasoning effort for the following turns (see Session::set_reasoning_effort). Empty or unknown = model default.
 JNIEXPORT void JNICALL
 Java_com_bigmoe_onedge_core_EngineNativeBridge_nativeSetReasoningEffort(JNIEnv * env, jobject, jstring j_effort) {

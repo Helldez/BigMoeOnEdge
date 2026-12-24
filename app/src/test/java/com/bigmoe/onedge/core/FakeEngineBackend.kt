@@ -59,6 +59,11 @@ class FakeEngineBackend(
 
     var lastCsvPath: String? = null
     var lastConfig: LoadConfig? = null
+    val cacheBudgetUpdates = ArrayList<Int>()
+    override fun setCacheBudgetMb(mib: Int): Boolean {
+        cacheBudgetUpdates.add(mib)
+        return true
+    }
     override fun setReasoningEffort(effort: String) {
         efforts.add(effort)
     }

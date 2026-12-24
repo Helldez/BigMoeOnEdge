@@ -208,4 +208,29 @@ class EngineControllerTest {
         assertTrue(fake.freed)
         assertTrue(c.state.value is EngineState.Unloaded)
     }
+    @Test
+    fun adaptiveCacheBudgetIsClampedAndWaitsUntilApiLeaseReleasesEngine() = runTest {
+        val fake = FakeEngineBackend()
+        val autoCfg = cfg.copy(cacheMode = CacheMode.AUTO, mmapBaseline = false,
+            cacheMb = 2048, cacheFloorMb = 1536, cacheCeilMb = 3072)
+        val c = EngineController({ fake }, UnconfinedTestDispatcher(testScheduler))
+        assertNull(c.loadModel(modelFile().path, autoCfg))
+        val lease = c.acquireForApi(1000)
+        assertNotNull(lease)
+        assertTrue(c.requestAdaptiveCacheBudgetMb(9000))
+        assertTrue("cache budget must not change while an API generation owns the engine", fake.cacheBudgetUpdates.isEmpty())
+        lease!!.release()
+        assertEquals(listOf(3072), fake.cacheBudgetUpdates)
+    }
+
+    @Test
+    fun adaptiveCacheBudgetDoesNotOverrideFixedCacheMode() = runTest {
+        val fake = FakeEngineBackend()
+        val fixedCfg = cfg.copy(cacheMode = CacheMode.FIXED, mmapBaseline = false)
+        val c = EngineController({ fake }, UnconfinedTestDispatcher(testScheduler))
+        assertNull(c.loadModel(modelFile().path, fixedCfg))
+        assertFalse(c.requestAdaptiveCacheBudgetMb(1800))
+        assertTrue(fake.cacheBudgetUpdates.isEmpty())
+    }
+
 }
