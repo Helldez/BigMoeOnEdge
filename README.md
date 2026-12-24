@@ -20,7 +20,7 @@
 
 BigMoeOnEdge+ runs local `.gguf` models on Android. It handles dense and Mixture-of-Experts (MoE) models, keeps conversations on the device, streams answers with their reasoning, and can search the web, use tools, read images through compatible `mmproj` files, edit files, and serve the loaded model over an optional local API.
 
-**Version 0.7.1** (`versionCode` 21). The Android app uses the native engine under `app/src/main/cpp/`, based on BigMoeOnEdge 0.39.0 with this app's session layer and vendored llama.cpp. The repository also contains a separate `upstream/` source snapshot. Experimental changes committed there on 2026-12-24 are **not integrated into the Android app and are not part of the 0.7.1 APK**. Build the Android app as described in [Build from source](#build-from-source).
+**Version 0.7.1** (`versionCode` 21). The Android app uses the native engine under `app/src/main/cpp/`, based on BigMoeOnEdge 0.39.0 with this app's session layer and vendored llama.cpp. The repository also contains a separate `upstream/` source snapshot. Experimental changes committed there on 2026-12-24 are **not integrated into the Android app and are not part of the 0.7.1 APK**. Build the Android app as described in [Build from source](#build-from-source). The adaptive expert-cache memory governor described in [docs/ADAPTIVE_MEMORY_GOVERNOR.md](docs/ADAPTIVE_MEMORY_GOVERNOR.md) is another unreleased change on PR #2; it is not part of the published 0.7.1 APK.
 
 ## What's new in 0.7.1 and 0.7.0
 
@@ -31,6 +31,7 @@ The full list is in the [changelog](CHANGELOG.md) and the [release notes](docs/R
 | Area | Highlights |
 |---|---|
 | Memory | Quantized KV cache (f16 / q8_0 / q5_0 / q4_0, default q8_0, NPU prefill keeps f16) |
+| Adaptive memory (unreleased) | PR #2 adds an Android memory-pressure governor for AUTO expert-cache sessions; it queues cache-budget changes until generation is idle. See [the design and validation notes](docs/ADAPTIVE_MEMORY_GOVERNOR.md). |
 | Chat speed | Prompt checkpoints: hybrid and recurrent models (Qwen3.5, Nemotron-H, LFM...) no longer re-read the whole prompt when a chat edits earlier text |
 | Long chats | Auto-compact: when a chat nears the context size the model summarizes its oldest messages and continues from the summary (Settings → Context), instead of silently forgetting them |
 | Languages | 16 interface languages (Settings → Language), Arabic and Persian right-to-left; English fallback per text; see docs/localization.md |
@@ -49,6 +50,10 @@ The full list is in the [changelog](CHANGELOG.md) and the [release notes](docs/R
 - Messages sent while a model is loading are queued and sent in order once it is ready.
 - A centered chat composer with a maximum width, designed for tablets. On wide screens the menu button in the chat toolbar hides or shows the chat-history pane.
 - Links and image previews open in an **in-app browser** instead of leaving the app.
+
+### Adaptive expert-cache memory (unreleased)
+
+PR #2 adds an Android memory governor for eligible AUTO expert-cache sessions. It reacts to Android memory-pressure callbacks, keeps a reserve for the operating system, reduces the cache under pressure and grows it gradually when headroom returns. FIXED/OFF modes and mmap-baseline sessions are not overridden. Budget changes are queued until generation is idle. This work is not included in the published 0.7.1 APK and has not yet been validated on a physical device. See [docs/ADAPTIVE_MEMORY_GOVERNOR.md](docs/ADAPTIVE_MEMORY_GOVERNOR.md).
 
 ### Sampling and settings
 
