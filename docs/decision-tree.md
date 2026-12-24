@@ -2903,6 +2903,7 @@ flowchart TD
     req_render["<b>req.render</b><br/>Messages or a raw prompt"]
     req_render_no_think["<b>req.render.no-think</b><br/>Thinking off on a template that cannot switch it: prefill an empty reasoning"]
     req_render_effort["<b>req.render.effort</b><br/>The reasoning effort passed to the template, or not"]
+    req_render_effort_saved["<b>req.render.effort.saved</b><br/>A saved level the template raised on"]
     req_render_grammar["<b>req.render.grammar</b><br/>The request's grammar, or the template's tool grammar"]
     req_render_parallel["<b>req.render.parallel</b><br/>Several tool calls in one turn: the request's, or the template's"]
     req_tokenize["<b>req.tokenize</b><br/>Text or images"]
@@ -2937,12 +2938,14 @@ flowchart TD
     req_trim["<b>req.trim</b><br/>Trim the KV past what was emitted"]
     req_backend_failed["<b>req.backend-failed</b><br/>A compute backend fails in the middle of a turn"]
     req_backend_failed_width["<b>req.backend-failed.width</b><br/>Keep the width the device failed at"]
+    req_backend_failed_lost["<b>req.backend-failed.lost</b><br/>A graph that failed, or a device lost?"]
     req_finish["<b>req.finish</b><br/>Keep the turn, or roll it back"]
     req_abort["<b>req.abort</b><br/>Abort a graph"]
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
     req_decide_prefix_cache["<b>req.decide.prefix-cache</b><br/>decide(): keep the shared prefix's state"]
     req_render -->|"chat"| req_render_no_think
     req_render -->|"chat"| req_render_effort
+    req_render_effort -->|"the template raised"| req_render_effort_saved
     req_render -->|"chat"| req_render_grammar
     req_render -->|"tools"| req_render_parallel
     req_tokenize -->|"tokenized"| req_budget
@@ -2960,6 +2963,7 @@ flowchart TD
     req_trial -->|"trial running"| req_trial_window
     req_trial -->|"overlap stage"| req_trial_overlap_flip
     req_backend_failed -->|"failed"| req_backend_failed_width
+    req_backend_failed_width -->|"the error was returned"| req_backend_failed_lost
     req_new_chat -.-> req_render
     req_render -.-> req_tokenize
     req_tokenize -.-> req_reuse
@@ -3024,6 +3028,15 @@ flowchart TD
 - A level the template is known to raise on → refused before rendering, with the levels it takes; one
   that is the person's setting and not the request's (`effort_from_settings`) is left out instead, with
   a line in the log (`settled_effort`).
+
+#### `req.render.effort.saved` — A saved level the template raised on
+- parent: `req.render.effort`
+- when: the template raised
+- code: `core/src/engine/thinking_control.cpp` · `render_with_effort`
+- condition: `if (raised.empty()) throw;`
+- llama.cpp tries the levels it knows, and a setting is free text. The level is the setting's and is what the
+  template refused (`effort_raised`) → the turn is rendered again without it.
+- The request's own level, or another cause → the turn is refused.
 
 #### `req.render.grammar` — The request's grammar, or the template's tool grammar
 - parent: `req.render`
@@ -3210,7 +3223,7 @@ flowchart TD
 - parent: `req.verify`
 - when: failed
 - code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
-- condition: `if (verify_decode(s) != 0) {`
+- condition: `if (rc != 0) {`
 - Cancelled → the loop ends, and `finish` rolls back.
 - The stream failed → an I/O error. Otherwise → a decode error.
 
@@ -3312,12 +3325,26 @@ flowchart TD
 #### `req.backend-failed.width` — Keep the width the device failed at
 - parent: `req.backend-failed`
 - when: failed
-- code: `core/src/engine/session_turn.cpp` · `Impl::note_device_failure`
-- condition: `if (width <= 1 || (cfg.n_gpu_layers == 0 && !prefill && !device_cache_armed)) return;`
-- It failed under a prompt pass (`Impl::prompt_pass`, around every prefill decode) and a device
-  computes part of the graph → that pass's width is recorded (`MeasuredKnobs::device_failed_width`, the
-  narrowest of the record's), and `plan.failed-width` halves it on the next plan.
-- Anything else (a decode step, a host allocation, an encoder) → nothing recorded.
+- code: `core/src/engine/session_turn.cpp` · `Impl::keep_failed_width`
+- condition: `if (!trials.result.keep_failed_width(prompt_widest_pass, (int) llama_n_ubatch(ctx.get()))) return;`
+- It failed under a prompt pass (`Impl::prompt_pass`, around every prefill decode), or on the first
+  graph after the prompt, and a device computes part of the graph → the width of the prompt's widest
+  pass is recorded (`MeasuredKnobs::device_failed_width`, the narrowest of the record's), and
+  `plan.failed-width` halves it on the next plan. The widest, not the one that reported it: a device's
+  graph is queued, so a loss shows on a later one.
+- A widest pass narrower than both the run's graph and the narrowest a plan chooses → nothing recorded:
+  a loss under a few tokens says nothing about the width.
+- Anything else (a later decode step, a host allocation, an encoder) → nothing recorded.
+
+#### `req.backend-failed.lost` — A graph that failed, or a device lost?
+- parent: `req.backend-failed.width`
+- when: the error was returned
+- code: `core/src/engine/session_turn.cpp` · `Impl::keep_failed_width_if_lost`
+- condition: `if (rc == decode_backend_failed && device_lost()) keep_failed_width();`
+- A device of the run cannot compute one addition on a backend opened anew → it is lost, and the width is
+  recorded.
+- They all can → the graph failed for the moment (Metal, out of memory another program held): the turn
+  failed, and nothing is recorded, since the record narrows every later plan.
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —

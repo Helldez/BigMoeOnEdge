@@ -414,8 +414,8 @@ int main() {
     check(has(p1, "read_file") && has(p1, "Read a file from disk") && has(p1, "You fix code."),
           "the template describes the tool and keeps the system message");
 
-    // A turn that may not call: the grammar holds it to that, and the prompt is the one the next turn renders
-    // for the same history, which a sentence of the turn's own in the user's message would not be.
+    // A turn that may not call: the prompt is the one the next turn renders for the same history, which a
+    // sentence of the turn's own in the user's message would not be.
     common_chat_templates_inputs no_call;
     detail::build_turn_inputs(no_call, detail::to_common_messages(convo), false, ThinkControl::Template);
     detail::add_tools(no_call, tools, ToolChoice::None, std::nullopt, parallel);

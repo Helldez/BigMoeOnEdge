@@ -28,13 +28,17 @@ Semantic Versioning.
 
 ### Fixed
 - **A lost Vulkan device still narrows the next plan.** The new Vulkan backend returns an error where it threw, which
-  the record of a failed width (#775) did not see. A backend that returns the error is now recorded as one that
-  throws, on any backend. Routing read back from a device that failed ends the turn instead of the process; a device
-  lost during its answer check is no longer kept as one that computes wrong answers; and one lost while it is probed
-  is a failed probe.
+  the record of a failed width (#775) did not see. The error is now recorded too, on any backend, where the device
+  is really lost: a graph that failed because the memory was taken for a moment narrows nothing. The width kept is the
+  prompt's widest pass, since a loss shows on a later graph than the one that caused it, and a prompt of a few tokens
+  keeps none. Routing read back from a device that failed ends the turn instead of the process; a device lost during its
+  answer check is no longer kept as one that computes wrong answers; and one lost while it is probed is a failed probe.
 - **A saved reasoning level the model does not have no longer fails every turn.** More templates name the levels they take
   (gpt-oss among them) and refuse the others. A level saved in the settings is left out for such a model, with a line in
-  the log; a level the request itself asks is refused as before, with the levels the model takes.
+  the log, also where only the template says no; a level the request itself asks is refused as before, with the levels the model takes.
+- **The plan counts all of what an MTP head reads on models with several residual streams** (Qwen 4, DeepSeek V4). It
+  priced those rows at the model's width, a fraction of what llama.cpp allocates for them, so a card could be planned
+  too full.
 - **`tool_choice: "none"` keeps the cached conversation.** llama.cpp now adds a sentence about it to the last user message,
   which would have made the next turn compute the conversation again from there. It is turned off.
 

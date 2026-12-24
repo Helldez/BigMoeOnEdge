@@ -288,8 +288,10 @@ void RouterHook::rows_failed() {
 // memory held. The same bytes are the input of the experts' matmul, which ends the process on an id no
 // expert has when the CPU computes it. Thrown, as backends report a lost device, it is a turn that failed
 // (Session::generate). Only a device's copy is checked: in host memory the ids are the router's own.
-void RouterHook::check_device_routing(int il) const {
-    const int n = source_ ? source_->n_experts() : 0;
+void RouterHook::check_device_routing(const ggml_tensor * t, int il) const {
+    // Without a source (nothing streams, the routing is only recorded) the count is the full ranking's the
+    // selected ids are a view of.
+    const int n = source_ ? source_->n_experts() : t->view_src ? (int) t->view_src->ne[0] : 0;
     if (n <= 0) return;
     // dt:tok.device-ids.lost
     for (const int32_t e : gathered_)
@@ -353,7 +355,7 @@ void RouterHook::on_topk(ggml_tensor * t, int il) {
     for (int j = 0; j < nt; ++j)
         for (int k = 0; k < nu; ++k)
             gathered_.push_back(*(const int32_t *) (ids + (size_t) j * t->nb[1] + (size_t) k * t->nb[0]));
-    if (!on_host) check_device_routing(il);
+    if (!on_host) check_device_routing(t, il);
 
     if (trace_on_) {
         flush_pending(); // the previous layer's whole weight chain has been offered by now

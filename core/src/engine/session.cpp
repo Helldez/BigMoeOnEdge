@@ -71,20 +71,24 @@ bool Session::render_chat(const GenerateRequest & req, std::string & prompt, std
         error = "this session was opened without chat turns: there is no template to render";
         return false;
     }
-    const std::string effort =
-        detail::settled_effort(req.reasoning_effort, req.effort_from_settings, req.think, im.effort_levels);
+    const std::string asked_effort = req.effort_from_settings ? std::string() : req.reasoning_effort;
     try {
         // The same inputs a turn builds (Turn::render_prompt), from the request's messages alone.
-        error = detail::effort_refusal(effort, req.think, im.effort_levels);
+        error = detail::effort_refusal(asked_effort, req.think, im.effort_levels);
         if (!error.empty()) return false;
-        common_chat_templates_inputs inputs;
-        detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), req.think, im.think_ctl, effort,
-                                  im.effort_levels);
-        detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
-        inputs.json_schema = req.json_schema;
-        prompt = common_chat_templates_apply(im.chat_tmpls.get(), inputs).prompt.str();
+        const auto render = [&](const std::string & effort) {
+            common_chat_templates_inputs inputs;
+            detail::build_turn_inputs(inputs, detail::to_common_messages(req.messages), req.think, im.think_ctl, effort,
+                                      im.effort_levels);
+            detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
+            inputs.json_schema = req.json_schema;
+            return common_chat_templates_apply(im.chat_tmpls.get(), inputs);
+        };
+        prompt = detail::render_with_effort(req.reasoning_effort, req.effort_from_settings, req.think, im.effort_levels,
+                                            render)
+                     .prompt.str();
     } catch (const std::exception & e) {
-        error = detail::effort_raised(effort, req.think, im.effort_levels);
+        error = detail::effort_raised(asked_effort, req.think, im.effort_levels);
         if (error.empty()) error = std::string("the chat template rejected the conversation: ") + e.what();
         return false;
     }

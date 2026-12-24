@@ -752,14 +752,22 @@ second, and a load that finished wrote `MTL0:kept`.
 A compute backend that loses its device in the middle of a graph fails the graph, and `llama_decode`
 returns an error (ggml's Vulkan backend since the 0.60 base), or throws from inside it. The session catches
 a throw around a turn's prefill and decode, and either way fails the turn: not recoverable, so the server
-closes the session and says why rather than counting a turn that will never end (#775). Where a prompt pass
-failed and a device computes part of the graph, the width that pass ran at is written to the model's record
+closes the session and says why rather than counting a turn that will never end (#775). Where a prompt pass,
+or the first graph after the prompt, failed and a device computes part of the graph, the width of the prompt's
+widest pass is written to the model's record: a device's graph is queued, so a loss shows on a later one, and the
+last pass of a prompt is a few tokens wide. A prompt of a few tokens records nothing
 (`device_failed_width=<n>`, the narrowest any load failed at, scoped to this machine and engine like
 every other measurement), and the next plan hands the device half of it (`cap_failed_width`, a
 Measured `ubatch` decision that names the failure, and a width trial armed against the wider width
 is dropped). A failure at that width halves it again. A failure of anything else in a turn (a decode
 step, a host allocation, an image encoder) fails the turn the same way and records nothing: the width
 the plan narrows is the prompt's, and only a prompt pass can say it was too wide.
+
+An error a backend returned is not yet a lost device. Metal answers the same way where another program holds
+the memory for a moment, and the record is never forgotten: one bad minute would narrow every later prompt of
+the model. So where the error was returned, each device of the run computes one addition on a backend opened
+anew, and the width is kept only where one cannot (`Impl::device_lost`). A throw from inside a prompt
+pass needs no such check.
 
 A loss that a backend reports only on its next graph must not be read as something else. Routing ids copied
 from a device that name no expert end the turn as a device that failed (`RouterHook::check_device_routing`),

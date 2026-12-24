@@ -294,7 +294,11 @@ Placement probe_placement(const char * model_path,
     // "Its own" also needs a size, for the reason the prefill rule gives: a pool with no stated
     // size is not one the fitter can have budgeted against.
     std::vector<ggml_backend_dev_t> devs;
-    const common_device_memory_data_vec dm = measure_load(model_paths, mparams, cparams, devs);
+    common_fit_loaded measured;
+    const common_device_memory_data_vec dm = measure_load(model_paths, mparams, cparams, devs, &measured);
+    if (measured.model) pl.head_row_width = (uint32_t) std::max(0, llama_model_n_embd_nextn(measured.model.get()));
+    measured.ctx.reset(); // before the model it reads
+    measured.model.reset();
     const ComputeDevice * placed_on_shared = nullptr;
     bool placed_unknown = false;
     for (size_t i = 0; i + 1 < dm.size() && i < devs.size(); ++i) {

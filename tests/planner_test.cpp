@@ -6843,6 +6843,21 @@ int main() {
               "draft on a card, armed by the plan: the cache shrinks by the draft's bytes",
               std::to_string(armed.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole) + ", charge " +
                   std::to_string(charge >> 20) + " MiB");
+        // The rows of the target's hidden states the head reads are as wide as llama.cpp says: a model with
+        // several residual streams hands its head all of them.
+        {
+            ModelProfile rows = block;
+            rows.n_embd = 2048;
+            Placement streams = busy;
+            streams.head_row_width = 4 * rows.n_embd;
+            const Plan one = plan_run(base_cfg(), card, rows, busy, keep, PlannerPolicy::defaults());
+            const Plan four = plan_run(base_cfg(), card, rows, streams, keep, PlannerPolicy::defaults());
+            const uint64_t row_bytes = 4ull * rows.n_embd * (uint64_t) (one.config.n_ctx + 1);
+            check(one.config.spec.is_mtp() && four.config.spec.is_mtp() && near(shrunk_by(one), charge + row_bytes) &&
+                      near(shrunk_by(four), charge + 4 * row_bytes),
+                  "draft on a card: the head's rows are charged at the width llama.cpp gives them",
+                  std::to_string(shrunk_by(one) >> 20) + " and " + std::to_string(shrunk_by(four) >> 20) + " MiB");
+        }
         // The draft decided off on its measurements keeps the whole cache.
         {
             ModelProfile timed = block;

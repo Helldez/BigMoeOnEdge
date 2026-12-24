@@ -633,7 +633,7 @@ are the previous pin's, moved over with one conflict, in the list of a context's
 cache fill switch of section 3c. What moved under the engine at this base:
 
 - **A lost Vulkan device fails the graph** (#27183) where it used to throw: `llama_decode` returns -3. A lost device
-  is recorded from either ([measured-planning.md](measured-planning.md)). A loss the backend notices only as
+  is recorded from either, a returned error only once the device cannot compute an addition ([measured-planning.md](measured-planning.md)). A loss the backend notices only as
   it synchronizes is reported by the next graph, so what was read in between is checked before it is believed.
 - **The fitter measures a drafter that needs its target's context** (#35189). The placement probe measures it the
   same way (`placement_probe.cpp`), so a DFlash drafter is fitted beside the model instead of being charged from its
@@ -641,8 +641,9 @@ cache fill switch of section 3c. What moved under the engine at this base:
 - **Hints about the tool choice** (#33394): a request with `tool_choice` `none` gets a sentence appended to its last
   user message by default. The engine turns them off (`add_tools`): the sentence is not in the history the client
   sends back, so the next turn would not match the cached prefix from there on.
-- **Reasoning levels per dialect** (#35332): more templates list the levels they take and raise on others (gpt-oss
-  among them). A level the request asks is refused as before; a saved one is left out of the turn.
+- **Reasoning levels per dialect** (#35332): llama.cpp states the levels more families take, from their dialect or from
+  what their template raises on (gpt-oss among them). A level the request asks is refused as before; a saved one is left
+  out of the turn, also where the template raises on a level llama.cpp did not try (`render_with_effort`).
 - **CUDA computes several products of one input as a group** (#34307). The planner's layer probe gives each copy of a
   dense matrix an input of its own, so what it times is still one product.
 - **The Hexagon toolchain is a manifest** (`ggml/src/ggml-hexagon/toolchain.json`, #34965), checked at configure.
@@ -667,8 +668,8 @@ What else moved at that base:
 
 - **`llama_model_n_embd_nextn`** (#34462): the width of a model's MTP hidden row, wider than `n_embd` on a model
   with hyper-connections (Qwen 4, DeepSeek V4). The engine sizes its own MTP head's device rows from it
-  (`draft_driver_device_bytes`). The planner still prices them at `n_embd`, an underestimate on those models that
-  it owes a fix for.
+  (`draft_driver_device_bytes`), and since the 0.60 base the planner prices them from it too: the placement
+  probe asks the model it measures (`Placement::head_row_width`).
 - **Images are decoded by Wuffs**, not stb, which upstream no longer vendors. The engine reads an image's size
   through mtmd's own `mtmd_helper_get_media_meta`, the decoder the encoder runs, so what is refused before
   decoding and what is encoded agree.

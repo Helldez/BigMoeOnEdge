@@ -157,6 +157,39 @@ static void effort_checks() {
            bmoe::detail::settled_effort("max", /*from_settings*/ false, /*think*/ true, caps) == "max");
     expect("effort: a saved level the template takes is passed",
            bmoe::detail::settled_effort("xhigh", /*from_settings*/ true, /*think*/ true, caps) == "xhigh");
+    // A level llama.cpp does not try: the template is the first to say it takes no such thing.
+    {
+        const auto strict = common_chat_templates_init(
+            nullptr,
+            "{%- for m in messages %}{{ m.role }}:{{ m.content }}\n{% endfor %}"
+            "{%- if reasoning_effort is defined %}"
+            "{%- if reasoning_effort not in ['low', 'high'] %}{{ raise_exception('no such effort') }}{% endif %}"
+            "effort={{ reasoning_effort }}\n{% endif %}assistant:");
+        const EffortLevels known = bmoe::detail::template_effort_levels(strict.get());
+        const auto turn = [&](const char * level, bool saved) {
+            const auto render_at = [&](const std::string & effort) {
+                common_chat_templates_inputs in;
+                common_chat_msg user;
+                user.role = "user";
+                user.content = "hi";
+                bmoe::detail::build_turn_inputs(in, {user}, true, bmoe::ThinkControl::Template, effort, known);
+                return common_chat_templates_apply(strict.get(), in);
+            };
+            return bmoe::detail::render_with_effort(level, saved, /*think*/ true, known, render_at).prompt.str();
+        };
+        const std::string without = turn("ultra", /*saved*/ true);
+        expect("effort: a saved level only the template refuses is left out of the turn",
+               without.find("effort=") == std::string::npos && without.find("hi") != std::string::npos, without);
+        expect("effort: a saved level the template takes stays",
+               turn("high", /*saved*/ true).find("effort=high") != std::string::npos);
+        bool threw = false;
+        try {
+            turn("ultra", /*saved*/ false);
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        expect("effort: the request's own level is refused, not left out", threw);
+    }
     expect("effort: a level the template takes is not refused",
            bmoe::detail::effort_refusal("xhigh", true, caps).empty() &&
                bmoe::detail::effort_refusal("max", /*think*/ false, caps).empty() &&

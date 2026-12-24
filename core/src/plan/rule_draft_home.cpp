@@ -24,15 +24,15 @@ std::vector<DraftOption> draft_options(const ModelProfile & m) {
 // - a drafter that reads the target's layers: their input, F32, one row of the model's width per layer read
 //   and per token of a batch (llama.cpp's layer_inp_dev). The target's batch is its context
 //   (session_config_from: a prompt that fits prefills in one batch), so the buffer grows with the context;
-// - an MTP head: the target's hidden states, F32, one row of the model's width per batch row and per
-//   sequence (llama.cpp's h_nextn_dev_alloc, n_embd_out x (n_batch + n_seq_max)). On a rented 16 GB card a
+// - an MTP head: the target's hidden states, F32, one row (Placement::head_row_width) per batch row and per
+//   sequence (llama.cpp's h_nextn_dev_alloc, n_embd_nextn x (n_batch + n_seq_max)). On a rented 16 GB card a
 //   9842 MiB cache left no room for its 128 MiB beside a 35B MoE model at a 16k context: llama.cpp fell back to
 //   host rows, and the next allocation on the card aborted the decode.
-static uint64_t target_rows_bytes(const RunConfig & c, const ModelProfile & m) {
+static uint64_t target_rows_bytes(const RunConfig & c, const ModelProfile & m, const Placement & pl) {
     const uint64_t row = (uint64_t) sizeof(float) * m.n_embd;
     const uint64_t batch = (uint64_t) std::max(1, c.n_ctx);
     if (c.spec.is_drafter()) return row * m.drafter.target_layers * batch;
-    if (c.spec.is_mtp()) return row * (batch + 1);
+    if (c.spec.is_mtp()) return (pl.head_row_width ? (uint64_t) sizeof(float) * pl.head_row_width : row) * (batch + 1);
     return 0;
 }
 
@@ -80,7 +80,7 @@ uint64_t draft_device_bytes(
     const double measured_mb = c.spec.is_mtp() ? m.knobs.head_context_mb : m.knobs.drafter_context_mb;
     const uint64_t context =
         blocks_on_device && measured_mb > 0.0 ? (uint64_t) (measured_mb * units::kMiBf) : kv + compute;
-    return weights + context + target_rows_bytes(c, m);
+    return weights + context + target_rows_bytes(c, m, pl);
 }
 
 // What the whole device expert cache gives up for `bytes` to come off one card: llama.cpp hands each card
@@ -239,7 +239,7 @@ void place_draft_file(Planning & s) {
     // fitter never saw the draft.
     RunConfig on_card = c;
     *draft_file_knob(on_card.spec).on_devices = true;
-    const uint64_t need = pl.fitted_with_draft ? weights + kv + target_rows_bytes(on_card, m)
+    const uint64_t need = pl.fitted_with_draft ? weights + kv + target_rows_bytes(on_card, m, pl)
                                                : draft_device_bytes(on_card, m, pl, draft, weights);
     const double routed = (double) m.group(WeightGroup::Experts).bytes_per_token;
     double step_bytes = routed * width; // no record: a verify reads at most its positions' tokens

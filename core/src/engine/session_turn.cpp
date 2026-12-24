@@ -2,6 +2,8 @@
 // which runs a turn's steps in order.
 #include "session_turn.h"
 
+#include "../plan/open_device.h"
+
 namespace bmoe {
 
 // ── summary ──
@@ -220,19 +222,26 @@ void Session::Impl::begin_generate(const GenerateRequest & req, IMetricsSink * s
     }
 }
 
-// Only a prompt pass can say it was too wide, and the prompt's width is what the plan narrows: a decode step,
-// a host allocation or an encoder that failed leaves the record alone.
-void Session::Impl::note_device_failure() {
-    const int width = prompt_pass_width;
-    prompt_pass_width = 0;
+// Whether a device this run computes on has stopped computing: the layers' devices, or the prompt's.
+bool Session::Impl::device_lost() const {
+    std::vector<ggml_backend_dev_t> devs = layer_devices;
+    if (prefill) devs.push_back(ggml_backend_dev_by_name(cfg.prefill.device.c_str()));
+    return std::any_of(devs.begin(), devs.end(), [](ggml_backend_dev_t d) { return d && !detail::device_computes(d); });
+}
+
+void Session::Impl::keep_failed_width() {
+    if (cfg.n_gpu_layers == 0 && !prefill && !device_cache_armed) return;
     // dt:req.backend-failed.width
-    if (width <= 1 || (cfg.n_gpu_layers == 0 && !prefill && !device_cache_armed)) return;
-    int & failed = trials.result.device_failed_width;
-    failed = failed > 0 ? std::min(failed, width) : width;
+    if (!trials.result.keep_failed_width(prompt_widest_pass, (int) llama_n_ubatch(ctx.get()))) return;
     log_printf(LogLevel::Warn,
                "a device failed under a %d-token graph: the next plan of this model on this machine "
                "computes a prompt in narrower graphs",
-               width);
+               prompt_widest_pass);
+}
+
+void Session::Impl::keep_failed_width_if_lost(int rc) {
+    // dt:req.backend-failed.lost
+    if (rc == decode_backend_failed && device_lost()) keep_failed_width();
 }
 
 RunResult Session::generate(const GenerateRequest & req,
@@ -291,6 +300,7 @@ RunResult Session::generate(const GenerateRequest & req,
     // the turn fails (RunError::Failed, not recoverable) and the caller closes the session.
     // dt:req.backend-failed
     im.prompt_pass_width = 0;
+    im.prompt_widest_pass = 0;
     try {
         if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
         if (!turn.decode(on_token, sink)) return res;
@@ -299,7 +309,9 @@ RunResult Session::generate(const GenerateRequest & req,
         res.error_kind = RunError::Failed;
         res.error = std::string("the compute backend failed while computing this turn: ") + e.what();
         log_printf(LogLevel::Error, "%s", res.error.c_str());
-        im.note_device_failure();
+        // Thrown from inside a prompt pass. A decode step, a host allocation or an encoder that threw leaves the
+        // record alone: the width the plan narrows is the prompt's.
+        if (im.prompt_pass_width > 0) im.keep_failed_width();
         return res;
     }
     if (!turn.parse_result()) return res;
