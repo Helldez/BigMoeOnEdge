@@ -29,7 +29,7 @@ int main() {
         capture.add(CapturedLogLevel::Debug, "debug detail\n");
         check(capture.first().empty(), "non-error messages are ignored");
 
-        capture.add(CapturedLogLevel::Error, "llama_model_load: error loading model: tensor is truncated\n");
+        capture.add(CapturedLogLevel::Error, "llama_model_load: error loading model: tensor is truncated");
         capture.add(CapturedLogLevel::Continue, " at byte 1234");
         check(capture.first() == "error loading model: tensor is truncated at byte 1234",
               "first error and continuation are preserved without logger prefix");
