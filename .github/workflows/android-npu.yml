@@ -50,7 +50,9 @@ jobs:
 
       - name: Install Android SDK, NDK and CMake
         run: |
+          set +o pipefail
           yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-35" \
