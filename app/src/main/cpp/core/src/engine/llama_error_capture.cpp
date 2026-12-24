@@ -1,5 +1,7 @@
 #include "bmoe/llama_error_capture.h"
 
+#include <utility>
+
 namespace bmoe::detail {
 
 namespace {
