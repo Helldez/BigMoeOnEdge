@@ -1,6 +1,35 @@
 # Source and build status
 
-Date: 2026-11-24
+Last reviewed: 2026-12-24
+
+
+
+## Current repository state — 2026-12-24
+
+**Android app source:** still version 0.7.1 (`versionCode` 21). The app's native implementation remains under
+`app/src/main/cpp/`; no Android source or version bump was included in the latest upstream-only commit.
+
+**Latest repository commit reviewed:** `4598e03fd0639c8339cb376d28a782e827fe084b`
+(`Prepare upstream I/O and memory guard improvements`, 2026-12-24). It changes 83 tracked files: the root
+`.gitignore` plus 82 files under `upstream/` (CLI, core, docs, scripts and tests). It does **not** change
+`app/` or `ci/core-host/`. Therefore the new `io_uring`, quarantine, placement and thread-governor work in
+that commit is not automatically compiled into the Android APK.
+
+**Submodule boundary:** `upstream/.gitmodules` declares `third_party/llama.cpp` and `third_party/webview`.
+Their contents are excluded by the root `.gitignore` and are not present in the checked-in `upstream/third_party/`
+tree. A full upstream CLI/server/desktop build needs those submodules; the Android app CI does not claim to build
+those desktop targets.
+
+**Evidence boundary for the 2026-12-24 commit:** its source includes extensive new and modified C++ tests, but no
+GitHub Actions run or commit-status result was attached to that SHA when reviewed. The presence of test source files
+is not evidence that they compiled or passed. The commit was reviewed statically; no native build, Android Gradle
+build, real io_uring run, sanitizer run or device test was performed as part of that review.
+
+**CI configuration added on the repair branch:** `.github/workflows/build.yml` is intended to run source checks,
+the `ci/core-host/` C++ suite against the Android app's engine core on Linux/Windows/macOS, and Android JVM unit
+tests plus a CPU APK build. `.github/workflows/android-npu.yml` is manual and handles the app's NPU payload
+separately. The ZIP import workflow is named `.github/workflows/import-source-zip.yml`; it is not a build or
+test workflow.
 
 # Experimental snapshot: 0.7.1 + llama.cpp upgrade + tool routing + update check + DSpark
 
@@ -17,7 +46,7 @@ available in this session; the vendored copy inside this ZIP was used as it is.
 | `session.cpp`, `chat_parse.cpp`, `ggml-cpu.cpp` after the edits | compile / syntax-check clean on the host |
 | Host C++ tests, built with g++ directly (no CMake) and **run**: `expert_layout`, `tensor_names`, `ngram`, `cache_brake`, `stall_union`, `file_reader`, `mapping_release`, `csv_memory`, `csv_summary`, new `dspark_guard` (18 checks) | all pass |
 | Patch 0007 with its new `ggml-cpu.cpp` hunk | the new hunk applies (dry run) to the reconstructed original file |
-| `python3 scripts/kt_lint.py` | 43 problems, the same 43 as the 0.7.1 stable source (nothing new) |
+| `python3 kt_lint.py` | 43 problems, the same 43 as the 0.7.1 stable source (nothing new) |
 | i18n: 15 tables rewritten in the existing format (round trip checked first); 21 new keys present in all 15, placeholders match, every key found in the Kotlin sources by a script that mirrors `LocalizationTablesTest` | passes in that script; the JUnit test itself was **not run** |
 | New Kotlin tests: `ToolRoutingTest` (rewritten), `UpdateCheckerTest`, `DsparkWiringTest`, `CompactionTest` + `AgentCompactionTest` (extended), `AgentThinkingLevelTest`, `ReasoningEffortTest` (extended), `NativeUiVariantsParseTest`, `NativeUiGuideTest`, `ChatListFilterTest` | written, **never compiled or run**; expected results were reasoned by hand. Checked by script instead: every Native UI example is valid JSON of its own type; the Native UI index is 870 characters; the summarizer budget arithmetic (Python port); the i18n tables (all 46 new keys in all 15, no key lost) |
 | Smart tool routing (manage_tools), hidden tools, thinking levels, Native UI v2 and streaming, chat list search/filter, compaction rework, draft fix, Check for updates, DSpark settings/UI | **never compiled or run**; the Compose code was never drawn |
@@ -49,7 +78,7 @@ been compile-checked on a host only: not built with the NDK, not loaded, not run
 | Every changed/new llama.cpp, mtmd and engine source (`g++ -std=c++17 -fsyntax-only`, vendored headers) | 0 errors |
 | Patched Jinja engine on Inkling's real template (tools, tool call round trip, image, effort none/high) | renders as expected; the original engine fails on `sort_keys` |
 | `core/tests/tensor_names_test.cpp` (slot-to-stored-layer map, 9 new checks) | passes on the host |
-| `bash scripts/verify-requested-features.sh` | 25 passed, 2 failed; the same 2 fail on the unmodified ZIP (stale "Custom settings" / "Glass" patterns) |
+| `bash ./verify-requested-features.sh` | 25 passed, 2 failed; the same 2 fail on the unmodified ZIP (stale "Custom settings" / "Glass" patterns) |
 | Planner arithmetic for the looped-model tests | mirrored in a script; matches the test expectations |
 | Kotlin edits | bracket-balance check only |
 | First device run (reported by the user): model loaded, abort in the first decode; cause found in source and fixed (unexpanded logits) | the fix itself is not re-tested on a device |
@@ -74,7 +103,7 @@ over any of the intermediate test builds.
 
 | Check | Result |
 |---|---|
-| `bash scripts/verify-requested-features.sh` | 27 static integration checks passed (three stale source patterns were corrected in the script) |
+| `bash ./verify-requested-features.sh` | 27 static integration checks passed (three stale source patterns were corrected in the script) |
 | Host `g++ -fsyntax-only` | passed for `lfm3.cpp`, `lfm3vl.cpp`, `clip.cpp`, `mtmd.cpp`, `mtmd-image.cpp`, `llama-arch.cpp`, `llama-model.cpp`, `llama-quant.cpp`, `session.cpp`, `config.cpp`, `prefill_path.cpp` |
 | LFM3 chat template | rendered correctly by the vendored Jinja engine (image placeholder, reasoning, tools, tool results, thinking on/off) |
 | Kotlin edits | bracket-balance check |
