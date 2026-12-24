@@ -1,4 +1,5 @@
 #include "bmoe/session.h"
+#include "bmoe/llama_error_capture.h"
 #include "cache_brake.h"
 #include "bmoe/expert_layout.h"
 #include "kv_cache_type.h"
@@ -872,6 +873,9 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     Impl & im = *self->impl_;
     im.cfg = cfg;
 
+    // Capture llama.cpp's detailed load errors while preserving its existing log destination.
+    detail::install_llama_log();
+
     // llama_backend_init/free is process-global and reference counted; init here, free in ~Impl.
     llama_backend_init();
     im.backend_inited = true;
@@ -956,8 +960,12 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
         mparams.kv_overrides = kv_overrides;
     }
 
+    detail::LlamaErrorCapture model_load_errors;
     llama_model * model = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
-    if (!model) return fail("failed to load model: " + cfg.model_path);
+    if (!model) {
+        const std::string why = model_load_errors.first();
+        return fail("failed to load model: " + cfg.model_path + (why.empty() ? "" : "\n" + why));
+    }
     im.model.reset(model);
 
     im.vocab = llama_model_get_vocab(model);
@@ -1141,8 +1149,13 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
             // llama.cpp's default, which would open the same HTP device a second time.
             static ggml_backend_dev_t cpu_only_devices[1] = {nullptr};
             if (im.prefill) draft_mparams.devices = cpu_only_devices;
+            detail::LlamaErrorCapture mtp_load_errors;
             draft_model = llama_model_load_from_file(cfg.spec.mtp_head.c_str(), draft_mparams);
-            if (!draft_model) return fail("failed to load separate MTP draft GGUF: " + cfg.spec.mtp_head);
+            if (!draft_model) {
+                const std::string why = mtp_load_errors.first();
+                return fail("failed to load separate MTP draft GGUF: " + cfg.spec.mtp_head +
+                            (why.empty() ? "" : "\n" + why));
+            }
             im.model_dft.reset(draft_model);
             char draft_arch[128] = {0};
             llama_model_meta_val_str(draft_model, "general.architecture", draft_arch, sizeof(draft_arch));
@@ -1181,8 +1194,13 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
         draft_mparams.load_mode = LLAMA_LOAD_MODE_MMAP;
         draft_mparams.use_extra_bufts = false;
         draft_mparams.n_gpu_layers = 0;
+        detail::LlamaErrorCapture dspark_load_errors;
         llama_model * draft_model = llama_model_load_from_file(cfg.spec.mtp_head.c_str(), draft_mparams);
-        if (!draft_model) return fail("failed to load the DSpark drafter GGUF: " + cfg.spec.mtp_head);
+        if (!draft_model) {
+            const std::string why = dspark_load_errors.first();
+            return fail("failed to load the DSpark drafter GGUF: " + cfg.spec.mtp_head +
+                        (why.empty() ? "" : "\n" + why));
+        }
         im.model_dft.reset(draft_model);
         char draft_arch[128] = {0};
         llama_model_meta_val_str(draft_model, "general.architecture", draft_arch, sizeof(draft_arch));
