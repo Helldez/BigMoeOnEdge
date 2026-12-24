@@ -53,8 +53,8 @@ class AdaptiveCacheBudgetPolicyTest {
     fun invalidSamplesAreIgnored() {
         assertNull(AdaptiveCacheBudgetPolicy.targetBudgetMb(0, 0, 0, 0, 0, false, false, 3000))
         assertNull(AdaptiveCacheBudgetPolicy.targetBudgetMb(1000, 1024, -1, 0, 0, false, false, 3000))
-        assertNull(AdaptiveCacheBudgetPolicy.targetBudgetMb(1000, 1024, 512, -1, false, false, 3000))
-        assertNull(AdaptiveCacheBudgetPolicy.targetBudgetMb(1000, 1024, 512, 0, false, false, 0))
+        assertNull(AdaptiveCacheBudgetPolicy.targetBudgetMb(1000, 1024, 512, -1, 0, false, false, 3000))
+        assertNull(AdaptiveCacheBudgetPolicy.targetBudgetMb(1000, 1024, 512, 0, 0, false, false, 0))
     }
 
     @Test
