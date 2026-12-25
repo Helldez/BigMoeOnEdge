@@ -665,10 +665,12 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
         return out;
     }
 
-    // The client's conversation is the conversation: the session takes it whole and reuses whatever
-    // of it the KV already holds, so there is nothing here to compare, replay or drop.
+    // A reload (including autoload) may have finished while the request waited for this session.
+    // Only the built-in plain chat has a window to select; protocol clients send their own history.
+    out.n_ctx = s->n_ctx();
     GenerateRequest gr;
-    gr.messages = req.messages;
+    gr.messages = req.local_history ? req.local_history(out.n_ctx) : req.messages;
+    gr.trim_chat_history = static_cast<bool>(req.local_history);
     gr.tools = req.tools;
     gr.tool_choice = req.tool_choice;
     gr.parallel_tool_calls = req.parallel_tool_calls;

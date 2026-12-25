@@ -7,7 +7,7 @@ namespace bmoe {
 // Format the prompt. With chat on, render the model's OWN chat template (real Jinja) over the
 // WHOLE conversation so far, and set up reasoning parsing so a thinking model's internal
 // reasoning is stripped from the shown answer. req.think drives enable_thinking, per prompt.
-bool Session::Impl::Turn::render_prompt() {
+bool Session::Impl::Turn::render_prompt(size_t first_kept) {
     // A message list replaces the engine-held conversation instead of adding one user turn to it.
     const bool replace = !req.messages.empty();
     // A raw turn is fed as text; anything that speaks through the template is refused. Its tokens
@@ -18,12 +18,11 @@ bool Session::Impl::Turn::render_prompt() {
         return fail(RunError::NeedsChatMode, "a message list needs chat turns: open the session with {chatml} on");
     // The images, in the order the rendered prompt places their markers: a message list renders
     // its messages in order, so their images concatenate.
-    if (replace) {
-        for (const ChatMessage & m : req.messages)
-            images.insert(images.end(), m.images.begin(), m.images.end());
-    } else {
+    std::vector<common_chat_msg> replacement;
+    if (replace)
+        replacement = detail::to_common_messages(req.messages, first_kept, &images);
+    else
         images = req.images;
-    }
     if (!images.empty() && !im.media)
         return fail(RunError::NoVision, "the request carries " + std::to_string(images.size()) +
                                             " image(s) and this model was loaded without a projector: load it "
@@ -46,7 +45,7 @@ bool Session::Impl::Turn::render_prompt() {
     try {
         if (replace) {
             history_before = std::move(im.chat_history);
-            im.chat_history = detail::to_common_messages(req.messages);
+            im.chat_history = std::move(replacement);
             history_replaced = true;
         } else {
             common_chat_msg user_msg;
@@ -178,6 +177,56 @@ bool Session::Impl::Turn::tokenize_prompt() {
         for (const common_chat_msg_span & sp : message_delimiters.split(tokens, skips).spans)
             if (sp.role == COMMON_CHAT_ROLE_USER) user_starts.push_back(sp.pos);
     }
+    return true;
+}
+
+// Probe candidate prompts without decoding: template overhead, the retained system messages and
+// the projector's actual image spans all count. Only the selected suffix is ever prefilled.
+bool Session::Impl::Turn::prepare(std::optional<Turn> & out, Impl & im, const GenerateRequest & req, RunResult & res) {
+    const auto try_from = [&](size_t first) {
+        res = {};
+        Turn & t = out.emplace(im, req, res);
+        return t.render_prompt(first) && t.tokenize_prompt();
+    };
+    if (try_from(0)) return true;
+    // dt:req.trim-history
+    if (!req.trim_chat_history || res.error_kind != RunError::ContextFull) return false;
+
+    // A boundary is a USER message: every assistant call and every result of a turn is kept or
+    // dropped together, including the replies after the latest user. System messages always stay.
+    std::vector<size_t> users;
+    for (size_t i = 0; i < req.messages.size(); ++i)
+        if (req.messages[i].role == "user") users.push_back(i);
+    if (users.empty()) return false;
+    // An imported transcript may open with an assistant greeting, without a preceding user.
+    const bool preface = std::any_of(req.messages.begin(), req.messages.begin() + users.front(),
+                                     [](const ChatMessage & m) { return m.role != "system"; });
+    size_t lo = preface ? 0 : 1, hi = users.size() - 1;
+    if (lo > hi) return false;
+    while (lo < hi) {
+        if (im.cancelled()) {
+            res = {};
+            res.ok = res.cancelled = true;
+            return false;
+        }
+        const size_t mid = lo + (hi - lo) / 2;
+        const bool fits = try_from(users[mid]);
+        // A template may reject a particular suffix. It need not reject a shorter one.
+        if (!fits && res.error_kind != RunError::ContextFull && res.error_kind != RunError::TemplateRejected)
+            return false;
+        const bool headroom = fits && out->n_prompt <= im.cfg.n_ctx / 2;
+        if (fits) out->undo_history(); // a sizing probe does not commit a history
+        if (headroom)
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    // The latest turn alone may take more than half: keep it if it fits the actual window.
+    if (!try_from(users[lo])) return false;
+    im.clear_chat_memory();
+    res.dropped_turns = lo;
+    for (size_t i = 0; i < users[lo]; ++i)
+        if (req.messages[i].role != "system") ++res.dropped_messages;
     return true;
 }
 

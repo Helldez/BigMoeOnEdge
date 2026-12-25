@@ -434,6 +434,12 @@ struct Session::Impl {
         checkpoints.clear();
         media_in_conversation = false;
     }
+    // Target and draft positions, the token/media record and every checkpoint share a prefix.
+    void clear_chat_memory() {
+        clear_memory(ctx.get());
+        if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), true);
+        forget_kv_tokens();
+    }
     // Keep the first n tokens of the KV and drop the rest. Where the memory refuses the cut, or a
     // sliding window has already let go of what the cut would read (memory_covers), the
     // newest checkpoint at or before n stands in for it; returns how many tokens are still held,

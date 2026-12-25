@@ -15,7 +15,11 @@
 
 namespace bmoe::detail {
 
-std::vector<common_chat_msg> to_common_messages(const std::vector<ChatMessage> & messages);
+// Keep every system message and the suffix from first_kept (a user boundary). When supplied,
+// images gets exactly the bytes for these messages' markers, in the same order.
+std::vector<common_chat_msg> to_common_messages(const std::vector<ChatMessage> & messages,
+                                                size_t first_kept = 0,
+                                                std::vector<ChatImage> * images = nullptr);
 
 // Whether the template takes several tool calls in one turn (its supports_parallel_tool_calls): what
 // a request that does not say gets. A property of the model, so the session reads it once at open().

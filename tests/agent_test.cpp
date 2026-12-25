@@ -106,6 +106,7 @@ struct Turn {
     // The calls also travel with the tokens, half written on the first: what a model writing a
     // long call looks like to the agent (TokenMetrics::tool_calls).
     bool stream_calls = false;
+    bool trimmed = false; // the real session reported dropping the oldest user/assistant pair
 };
 
 struct Script {
@@ -113,7 +114,7 @@ struct Script {
     std::deque<Turn> turns;
     Turn fallback{"(the script ran out)", {}, false};
     std::vector<GenerateRequest> requests;
-    int n_ctx = 32768;
+    std::atomic<int> n_ctx{32768};
     std::condition_variable before_token_cv;
     bool before_token_started = false;
     bool before_token_release = false;
@@ -184,6 +185,10 @@ public:
         r.cancelled = cancelled_.exchange(false) || (req.stop && req.stop->load());
         r.generated_text = t.text;
         r.tool_calls = t.calls;
+        if (t.trimmed && req.trim_chat_history) {
+            r.dropped_messages = 2;
+            r.dropped_turns = 1;
+        }
         r.summary.n_generated = 2;
         return r;
     }
@@ -614,6 +619,72 @@ static void loop_tests() {
         check(rig->items_of(c, "assistant").back().value("text", "") == "Read it.",
               "and the run goes on to its answer");
         check(rig->items_of(c, "notice").size() == 1, "a notice says the results were shortened");
+        check(!rig->last_request().trim_chat_history, "workspace agents still own their compaction");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("ask", false);
+        Turn trimmed{"second reply", {}};
+        trimmed.trimmed = true;
+        rig->say({{"first reply", {}},
+                  trimmed,
+                  {"third reply", {}},
+                  {"fourth reply", {}},
+                  {"restored", {}},
+                  trimmed,
+                  {"restored again", {}},
+                  {"legacy", {}},
+                  {"edited", {}}});
+        rig->script.n_ctx = 1024;
+        json item;
+        const auto send = [&](const char * text) {
+            rig->agent->send(c, text, json::array(), false, false, item);
+            check(rig->wait_done(c), "the plain-chat turn finished");
+        };
+        for (const char * text : {"first", "second", "third"})
+            send(text);
+        const json notes = rig->items_of(c, "notice");
+        const json users = rig->items_of(c, "user");
+        check(notes.size() == 1 && notes[0].value("dropped_messages", 0) == 2 && users.size() == 3 &&
+                  notes[0].value("context_start", "") == users[1].value("id", ""),
+              "the visible transcript and exact trim notice survive the follow-up");
+        check(notes[0].value("context_size", 0) == 1024, "the boundary records the actual session size at trim");
+        auto req = rig->last_request();
+        check(req.trim_chat_history && req.messages.size() == 3 && req.messages.front().content == "second",
+              "the next turn reuses the saved window instead of resending discarded history");
+        rig->script.n_ctx = 512;
+        send("fourth");
+        req = rig->last_request();
+        check(req.messages.size() == 5 && req.messages.front().content == "second",
+              "a smaller context still uses the last window as a starting point");
+        rig->script.n_ctx = 8192;
+        send("fifth");
+        req = rig->last_request();
+        check(req.messages.size() == 9 && req.messages.front().content == "first" &&
+                  rig->items_of(c, "notice").size() == 1,
+              "enlarging the session restores the full transcript without a new trim notice");
+        rig->script.n_ctx = 512;
+        send("sixth");
+        json latest = rig->items_of(c, "notice").back();
+        check(latest.value("context_size", 0) == 512 && latest.value("context_start", "") == users[2].value("id", ""),
+              "a second trim records the boundary relative to the already retained turns");
+        rig->script.n_ctx = 768;
+        send("seventh");
+        req = rig->last_request();
+        check(req.messages.size() == 13 && req.messages.front().content == "first",
+              "outgrowing the newest boundary never falls back to an older larger boundary");
+        // Older on-disk notices have a boundary but no size. Try the full transcript rather than
+        // hiding those turns indefinitely; if it no longer fits, the engine can trim it again.
+        latest.erase("context_size");
+        rig->store->upsert_item(c, latest);
+        rig->script.n_ctx = 512;
+        send("eighth");
+        req = rig->last_request();
+        check(req.messages.size() == 15 && req.messages.front().content == "first",
+              "a legacy notice without its window size cannot pin an old boundary");
+        rig->agent->edit(c, users[0].value("id", ""), "changed", json::array(), false, false, item);
+        check(rig->wait_done(c) && rig->last_request().messages.size() == 1 && rig->items_of(c, "notice").empty(),
+              "editing from before the saved window removes its marker");
     }
     {
         // A file written over another: the model is told what it replaced, in counts.

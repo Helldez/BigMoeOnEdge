@@ -2,10 +2,15 @@
 
 namespace bmoe::detail {
 
-std::vector<common_chat_msg> to_common_messages(const std::vector<ChatMessage> & messages) {
+std::vector<common_chat_msg>
+to_common_messages(const std::vector<ChatMessage> & messages, size_t first_kept, std::vector<ChatImage> * images) {
     std::vector<common_chat_msg> out;
+    if (images) images->clear();
     out.reserve(messages.size());
-    for (const ChatMessage & m : messages) {
+    for (size_t i = 0; i < messages.size(); ++i) {
+        const ChatMessage & m = messages[i];
+        if (i < first_kept && m.role != "system") continue;
+        if (images) images->insert(images->end(), m.images.begin(), m.images.end());
         common_chat_msg c;
         c.role = m.role;
         c.content = m.content;

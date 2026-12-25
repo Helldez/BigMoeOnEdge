@@ -61,6 +61,10 @@ Semantic Versioning.
   the "copied into memory" setting that loads on that phone. The run's metadata and the command line's
   report say `anon` for such a load, where they used to say `pinned`. The load takes longer by one more read
   of the dense set.
+- **Local plain chat keeps answering when a conversation fills the context** (#797). A notice says
+  how many older messages the model can no longer see; the transcript is kept. The system
+  prompt and latest turn stay, and loading a larger context tries the full transcript again.
+  Coding clients still receive their usual context error. By @GotinhaAzul (#955).
 
 ## [0.59.0] - 2026-12-20
 

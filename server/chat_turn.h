@@ -5,6 +5,7 @@
 #include "bmoe/chat.h"
 #include "bmoe/session.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,9 @@ struct ChatRequest {
     // template and no messages, reusing what the context already holds (GenerateRequest::raw).
     bool raw = false;
     std::string prompt;
+    // The built-in plain chat builds its message window from the serving session's context size,
+    // once after admission. All other requests supply messages directly and never ask to trim.
+    std::function<std::vector<ChatMessage>(int n_ctx)> local_history;
 };
 
 } // namespace bmoe::server
