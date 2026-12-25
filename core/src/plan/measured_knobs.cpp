@@ -1,4 +1,5 @@
 #include "bmoe/measured_knobs.h"
+#include "bmoe/planner.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -759,6 +760,12 @@ bool parse_measured_knobs(const std::string & text, std::vector<MeasuredKnobs> &
         }
         out.push_back(std::move(r));
     }
+    return true;
+}
+
+bool MeasuredKnobs::keep_failed_width(int pass, int graph_width) {
+    if (pass <= 1 || pass < std::min(graph_width, (int) PlannerPolicy::ubatch_min_default)) return false;
+    device_failed_width = device_failed_width > 0 ? std::min(device_failed_width, pass) : pass;
     return true;
 }
 

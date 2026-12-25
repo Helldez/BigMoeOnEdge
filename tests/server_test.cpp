@@ -283,13 +283,15 @@ static void protocol_tests() {
         OpenAiChatRequest r;
         std::string e;
         check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}]})j"), cfg, r, e) &&
-                  !r.turn.think && r.turn.reasoning_effort == "off" && r.turn.reasoning_budget == 512,
+                  !r.turn.think && r.turn.reasoning_effort == "off" && r.turn.effort_from_settings &&
+                  r.turn.reasoning_budget == 512,
               "the configured effort decides the default switch, and the configured budget holds");
         r = {};
         check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}],
                 "reasoning_effort":"high","reasoning_budget_tokens":64})j"),
                                  cfg, r, e) &&
-                  r.turn.think && r.turn.reasoning_effort == "high" && r.turn.reasoning_budget == 64,
+                  r.turn.think && r.turn.reasoning_effort == "high" && !r.turn.effort_from_settings &&
+                  r.turn.reasoning_budget == 64,
               "a request's effort and reasoning_budget_tokens beat the session's");
         r = {};
         check(parse_chat_request(json::parse(R"j({"messages":[{"role":"user","content":"hi"}],

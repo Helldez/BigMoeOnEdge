@@ -41,6 +41,11 @@ void add_tools(common_chat_templates_inputs & inputs,
                std::optional<bool> parallel,
                bool template_parallel) {
     if (tools.empty()) return;
+    // llama.cpp can tell the model about a turn's tool choice in a sentence appended to the last user
+    // message. The turn is held to its choice without it (a required call by the grammar; under none the parser
+    // reads whatever comes as text), and it is in no history the client sends back: the next request would differ from
+    // the cached one at that message, and everything after it, a whole tool loop, would be prefilled again.
+    inputs.prompt_hints = false;
     inputs.tools.reserve(tools.size());
     for (const ChatTool & t : tools)
         inputs.tools.push_back({t.name, t.description, t.parameters});

@@ -6,16 +6,65 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-25
+
+### Added
+- **llama.cpp moved to upstream `d5805a3` of 2026-12-23** (b13683), 182 commits past the 0.58 base. The fork's
+  commits moved with it, and one is new ([docs/seam.md](docs/seam.md)). With it come, for the hardware each names:
+  IQ-quantized experts on Adreno GPUs over OpenCL, and OpenCL kernels cached on disk; fused expert kernels and
+  replayed command buffers on Vulkan, and expert matmuls on Adreno through Vulkan; grouped matrix-vector products
+  and faster prompts for Q2_K, Q3_K and IQ2 on CUDA; BF16 and ternary (TQ1_0) operators on Metal. Their speed on those
+  devices is upstream's claim, not measured here yet.
+- **A DFlash drafter is measured before it is placed.** Its context opens only beside the model's, so the plan used to
+  charge it from its file and header; now it is fitted with the model, and what the model keeps for it to read is
+  charged on top.
+
 ### Changed
 - **The README opens on a drawing of how the engine works**, silent and in a loop: a model larger than the
   memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
   system. In light and dark, in every language's README, with a link to the full video with a voice.
+- **Prompts may tokenize differently on some models**: upstream fixed how text is split before tokenizing for AFMoE,
+  Laguna, Tiny Aya, SuperBPE, GPT-4o, Tekken and DeepSeek LLM vocabularies. Answers of models whose activation is the
+  exact GELU may differ in the last digits from 0.59's.
+- **The Android NPU build takes its toolchain image from llama.cpp's Hexagon manifest**, pinned by digest, instead of a
+  tag that can move under a release.
+- **The engine log says why pinned memory was refused, and how the engine ended** (#949). A dense weight
+  the system will not pin is named with its size, the call that refused it, its error and the memory
+  available at that moment. The line used to print the engine's own per-buffer maximum, which was not
+  the limit that had been hit. On Android the log's last line is now the engine's exit code.
+- **A long agent task asks before it stops** (#947). After 30 rounds of tool calls on one message the
+  agent used to stop, and going on meant another message, which reads the whole context again: on a
+  machine without a GPU, with a long context, that can take hours. Now it pauses and asks, in every mode;
+  Keep going goes on in the same run with nothing read again. The count is a setting, Agent rounds before
+  asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
 
 ### Fixed
-- Local plain chat keeps answering when a conversation fills the context (#797). A notice says
+- **A lost Vulkan device still narrows the next plan.** The new Vulkan backend returns an error where it threw, which
+  the record of a failed width (#775) did not see. The error is now recorded too, on any backend, where the device
+  is really lost: a graph that failed because the memory was taken for a moment narrows nothing. The width kept is the
+  prompt's widest pass, since a loss shows on a later graph than the one that caused it, and a prompt of a few tokens
+  keeps none. Routing read back from a device that failed ends the turn instead of the process; a device lost during its
+  answer check is no longer kept as one that computes wrong answers; and one lost while it is probed is a failed probe.
+- **On Windows an error a device throws ends the turn, not the program.** The build told the compiler that llama.cpp's C
+  functions never throw, so it could leave out the code that catches what a backend throws through them.
+- **A saved reasoning level the model does not have no longer fails every turn.** More templates name the levels they take
+  (gpt-oss among them) and refuse the others. A level saved in the settings is left out for such a model, with a line in
+  the log, also where only the template says no; a level the request itself asks is refused as before, with the levels the model takes.
+- **The plan counts all of what an MTP head reads on models with several residual streams** (Qwen 4, DeepSeek V4). It
+  priced those rows at the model's width, a fraction of what llama.cpp allocates for them, so a card could be planned
+  too full.
+- **`tool_choice: "none"` keeps the cached conversation.** llama.cpp now adds a sentence about it to the last user message,
+  which would have made the next turn compute the conversation again from there. It is turned off.
+- **A refused pin copies the whole dense set** (#949). When the system would not pin one of the dense
+  weights, those already pinned stayed so and the rest became ordinary memory; a 12 GB phone stopped
+  loading there. Now every pinned buffer is given back and the whole set is read again as ordinary memory,
+  the "copied into memory" setting that loads on that phone. The run's metadata and the command line's
+  report say `anon` for such a load, where they used to say `pinned`. The load takes longer by one more read
+  of the dense set.
+- **Local plain chat keeps answering when a conversation fills the context** (#797). A notice says
   how many older messages the model can no longer see; the transcript is kept. The system
   prompt and latest turn stay, and loading a larger context tries the full transcript again.
-  Coding clients still receive their usual context error.
+  Coding clients still receive their usual context error. By @GotinhaAzul (#955).
 
 ## [0.59.0] - 2026-12-20
 

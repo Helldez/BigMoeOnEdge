@@ -248,16 +248,17 @@ void DenseWeights::advise_random_mapped() {
 //
 // Pinned allocates PER TENSOR, so the 2047 MiB ceiling on a single dma-buf is not a constraint in
 // practice: the largest dense tensor here is an embedding or lm_head, far below it. A tensor that
-// exceeds it, or that arrives after the store has run out, takes an ordinary buffer - and the run
-// says how many MiB did, on stderr, because a SILENT mix would make an
-// A/B against anon meaningless in exactly the direction that flatters the feature.
+// exceeds it takes an ordinary buffer - and the run says how many MiB did, on stderr, because a
+// SILENT mix would make an A/B against anon meaningless in exactly the direction that flatters the
+// feature.
+//
+// A refusal is another matter: the store has run out, and the set is pinned whole or not at all, as
+// the plan settles it (settle_dense_pin). Every pinned buffer is given back and the set is read again
+// as ordinary memory, so a refusal ends in a state other runs are in every day. It used to keep what had
+// been pinned: a 12 GB phone that refused the last 515 MiB after 1922 stopped during that load, and it
+// loads and answers with the same set copied whole (#949).
 bool DenseWeights::read_anonymous() {
-    // Not const: the store can run out part way. A plan sizes the pinned set against a total that
-    // is read once and then moves, so a refusal here is something that happens rather than a bug,
-    // and a run that stopped loading for it would be worse than one a little slower. From the
-    // first refusal on, the remaining tensors are ordinary buffers - the mode every other
-    // platform already runs in - and the amount is logged.
-    bool pinned = mode_ == DenseWeightsMode::Pinned;
+    const bool pinned = mode_ == DenseWeightsMode::Pinned;
     const uint64_t chunk = 8ull << 20;
     uint64_t total = 0;
     bufs_.reserve(tensors_.size());
@@ -276,21 +277,26 @@ bool DenseWeights::read_anonymous() {
         // the store's total: it takes an ordinary buffer alone, and the tensors after it still pin.
         // dt:open.stream.dense.pin-fit
         const bool too_big = pinned && held > pio::pinned_max_bytes();
-        bool pin_this = pinned && !too_big;
+        const bool pin_this = pinned && !too_big;
         if (pin_this && !pio::pinned_alloc(held, &pa)) {
             log_printf(LogLevel::Warn,
-                       "pinned dense buffer %llu MiB refused after %llu MiB (per-buffer ceiling %llu MiB); "
-                       "the rest of the dense set is ordinary memory",
-                       (unsigned long long) (d.size >> 20), (unsigned long long) (total >> 20),
-                       (unsigned long long) (pio::pinned_max_bytes() >> 20));
-            pinned = false;
-            pin_this = false;
+                       "pinned dense buffer of %llu MiB for %s refused after %llu MiB in %zu buffers (%s: error %d, "
+                       "%llu MiB available); the whole dense set is copied into ordinary memory instead",
+                       (unsigned long long) (d.size >> 20), d.tensor->name, (unsigned long long) (total >> 20),
+                       pinned_.size(), pa.refused_by ? pa.refused_by : "no store", pa.error,
+                       (unsigned long long) (pio::mem_available_bytes() >> 20));
+            // The mode in force from here on, for the logs, the sensor and the run's metadata. The tensors
+            // already rebound point at freed buffers until the read below reaches them; nothing computes
+            // during a load.
+            free_buffers();
+            mode_ = DenseWeightsMode::Anonymous;
+            return read_anonymous();
         }
         if (pin_this) {
             pinned_.push_back(pa); // tracked for shutdown even if a chunk read below fails
             buf = pa.base;
         } else {
-            if (mode_ == DenseWeightsMode::Pinned) pin_refused_bytes_ += d.size;
+            if (pinned) unpinned_bytes_ += d.size;
             // Aligned for the reader that fills it, and to a page for the sensor and the drop that
             // later clip this buffer to pages.
             buf = pio::alloc_aligned(readers_[(size_t) d.file_idx]->buffer_align(), held);
@@ -312,13 +318,12 @@ bool DenseWeights::read_anonymous() {
             alias->data = buf; // and every twin over the same bytes, onto the same copy
         total += d.size;
     }
-    if (pin_refused_bytes_)
+    if (unpinned_bytes_)
         log_printf(LogLevel::Info, "dense-weights=pinned — %llu MiB in %zu buffers, %llu MiB of it pinned",
                    (unsigned long long) (total >> 20), buf_sz_.size(),
-                   (unsigned long long) ((total - pin_refused_bytes_) >> 20));
+                   (unsigned long long) ((total - unpinned_bytes_) >> 20));
     else
-        log_printf(LogLevel::Info, "dense-weights=%s — %llu MiB in %zu %s buffers",
-                   dense_weights_mode_name(pinned ? DenseWeightsMode::Pinned : DenseWeightsMode::Anonymous),
+        log_printf(LogLevel::Info, "dense-weights=%s — %llu MiB in %zu %s buffers", dense_weights_mode_name(mode_),
                    (unsigned long long) (total >> 20), buf_sz_.size(), pinned ? "pinned" : "anon");
     return true;
 }
@@ -488,9 +493,7 @@ void DenseWeights::sample_mmap(size_t page) {
     resident_frac_ = sampled ? (double) resident / (double) sampled : -1.0;
 }
 
-void DenseWeights::shutdown() {
-    if (rows_) rows_->shutdown();
-    rows_.reset();
+void DenseWeights::free_buffers() {
     for (void * b : bufs_)
         if (b) pio::aligned_free(b);
     for (pio::PinnedAlloc & p : pinned_)
@@ -499,6 +502,13 @@ void DenseWeights::shutdown() {
     pinned_.clear();
     bases_.clear();
     buf_sz_.clear();
+    unpinned_bytes_ = 0;
+}
+
+void DenseWeights::shutdown() {
+    if (rows_) rows_->shutdown();
+    rows_.reset();
+    free_buffers();
     tensors_.clear();
     readers_.clear();
 }

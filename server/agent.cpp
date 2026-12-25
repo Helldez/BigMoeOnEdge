@@ -583,6 +583,7 @@ ChatRequest Agent::build_request(
     // The person's reasoning settings, as for every other round: the level goes to the template and
     // the budget bounds each round's reasoning.
     req.reasoning_effort = cfg.reasoning_effort;
+    req.effort_from_settings = true;
     req.reasoning_budget = cfg.reasoning_budget;
     return req;
 }
@@ -1101,6 +1102,30 @@ bool Agent::settle_calls(Run & run, const std::string & conv_id, Round & round, 
     return true;
 }
 
+bool Agent::keep_going(Run & run, const std::string & conv_id, int rounds) {
+    const std::string done = std::to_string(rounds) + " rounds of tool calls on this message";
+    // A scheduled task has nobody to ask: it stops as before, and that is no denial.
+    if (run.auto_deny) {
+        notice(conv_id, "warn", "Stopped after " + done + ". Send another message to let it go on.");
+        return false;
+    }
+    json item{{"id", new_id("i")},
+              {"kind", "tool"},
+              {"tool", k_keep_going_tool},
+              {"title", "It has made " + done + ". Keep going?"},
+              {"args", json::object()},
+              {"state", "waiting"},
+              {"result", ""}};
+    const bool yes = wait_approval(run, conv_id, item);
+    item["state"] = yes ? "done" : "denied";
+    item["result"] = yes ? "Kept going." : "Stopped here.";
+    publish_item(conv_id, item);
+    if (!yes)
+        notice(conv_id, "info",
+               run.stop.load() ? "Stopped." : "Stopped after " + done + ". Send another message to let it go on.");
+    return yes;
+}
+
 std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     json conv;
     if (!d_.store->conversation(conv_id, conv)) return "";
@@ -1116,11 +1141,11 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
             notice(conv_id, "info", "Stopped.");
             return final_text;
         }
-        if (rounds >= k_max_rounds_per_message) {
-            notice(conv_id, "warn",
-                   "Stopped after " + std::to_string(k_max_rounds_per_message) +
-                       " rounds of tool calls in one message. Send another message to let it go on.");
-            return final_text;
+        // Read each round, so a change in Settings reaches a run that is already going.
+        const int limit = settings().agent_rounds;
+        if (limit != RunConfig::agent_rounds_never_ask && rounds >= limit) {
+            if (!keep_going(run, conv_id, limit)) return final_text;
+            rounds = 0;
         }
         d_.store->conversation(conv_id, conv);
         std::vector<std::string> user_ids;

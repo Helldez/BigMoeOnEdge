@@ -250,6 +250,8 @@ add_test(NAME llama_log COMMAND bmoe_llama_log_test)
 # of the profile by its device type, every other device is kept. No model needed.
 add_executable(bmoe_device_probe_test device_probe_test.cpp)
 target_link_libraries(bmoe_device_probe_test PRIVATE bmoe_core)
+# ggml's backend interfaces, for a device that fails its graphs: the test's own, never the engine's.
+target_include_directories(bmoe_device_probe_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
 add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 
 # probe_bandwidth on the expert formats ggml cannot encode without importance weights (#321): the

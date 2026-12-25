@@ -43,9 +43,11 @@
 
 namespace bmoe::server::agent {
 
-// Rounds one message may take: model answer, tool calls, results, again. A task that needs more is
-// stopped with a notice and can be continued with another message.
-inline constexpr int k_max_rounds_per_message = 30;
+// A round is a model answer, its tool calls and their results. After RunConfig::agent_rounds of them
+// on one message the run pauses on a card of this tool name, and goes on only if the person says so
+// (#947): stopping and sending another message would make a long run read its context again, which
+// on a machine without a GPU can take hours. The card is never a call: no model sees it.
+inline constexpr const char * k_keep_going_tool = "keep_going";
 // The same tool call failing the same way this many times in a row stops the run: a model that
 // repeats a refused call is not going to get a different answer.
 inline constexpr int k_max_same_failed_calls = 3;
@@ -229,6 +231,8 @@ private:
     // `item_id`: the card the call already has from while it was written; empty for a new one.
     json run_tool(Run & run, const json & conv, const ChatToolCall & call, const std::string & item_id = "");
     bool wait_approval(Run & run, const std::string & conv_id, json & item);
+    // `rounds` made on this message: asks the person whether to go on. False stops the run.
+    bool keep_going(Run & run, const std::string & conv_id, int rounds);
     ChatOutcome ask_model(Run & run,
                           const json & conv,
                           const ChatRequest & req,

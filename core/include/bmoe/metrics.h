@@ -223,6 +223,9 @@ struct RunSummary {
     double loop_overhead_s_per_token = 0.0;
     double cache_resident_mib = 0.0;
     double cache_budget_mib = 0.0; // the fixed cache budget the run used (explicit, or auto-sized at load)
+    // How the dense weights were held (RunInfo::dense_weights): a refused pin leaves them copied. Empty
+    // when streaming is off.
+    std::string dense_weights;
     long long cache_resizes =
         0; // runtime budget changes: an app's explicit set_cache_budget, or a pin refused part way
     // Cache churn (see IExpertSource::Stats): entries the budget forced out, and reads that went

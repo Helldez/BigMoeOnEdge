@@ -201,6 +201,8 @@ export function runSummary(items: readonly Item[]): RunSummary {
   for (const it of items) {
     if (it.kind !== 'tool') continue;
     if (it.state === 'running' || it.state === 'waiting' || it.state === 'composing') s.pending++;
+    // The question whether to go on after many rounds (#947) did nothing: only its wait counts.
+    if (it.tool === 'keep_going') continue;
     // A call still being written has done nothing yet: it counts once it runs.
     if (it.state === 'composing') continue;
     if (it.state === 'error') s.failed++;
