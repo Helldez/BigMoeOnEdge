@@ -384,7 +384,26 @@ static void reasoning_budget_checks(common_chat_templates * tmpls,
     }
 }
 
+// A cut uses a message boundary, never part of an image or half of a tool exchange.
+static void window_messages() {
+    ChatMessage old{"user", image_marker()}, kept{"user", image_marker()};
+    old.images = {{"old image"}};
+    kept.images = {{"kept image"}};
+    ChatMessage a{"assistant", ""};
+    a.tool_calls = {{"id", "lookup", "{}"}};
+    ChatMessage t{"tool", "found"};
+    t.tool_call_id = "id";
+    const std::vector<ChatMessage> messages{{"system", "keep"}, old, a, t, kept, a, t};
+    std::vector<ChatImage> images;
+    const auto out = detail::to_common_messages(messages, 4, &images);
+    check(out.size() == 4 && out[0].content == "keep" && out[1].role == "user" && out[1].content == image_marker() &&
+              out[2].tool_calls.size() == 1 && out[3].tool_call_id == out[2].tool_calls[0].id && images.size() == 1 &&
+              images.front().bytes == "kept image",
+          "the kept system, latest user, call, result and image all belong to the new window");
+}
+
 int main() {
+    window_messages();
     completed_json_checks();
     const std::string tmpl = read_file(BMOE_QWEN3_TEMPLATE_PATH);
     check(!tmpl.empty(), "the vendored template is readable");
@@ -413,6 +432,17 @@ int main() {
     const std::string p1 = cp.prompt.str();
     check(has(p1, "read_file") && has(p1, "Read a file from disk") && has(p1, "You fix code."),
           "the template describes the tool and keeps the system message");
+
+    // A turn that may not call: the prompt is the one the next turn renders for the same history, which a
+    // sentence of the turn's own in the user's message would not be.
+    common_chat_templates_inputs no_call;
+    detail::build_turn_inputs(no_call, detail::to_common_messages(convo), false, ThinkControl::Template);
+    detail::add_tools(no_call, tools, ToolChoice::None, std::nullopt, parallel);
+    common_chat_templates_inputs hinted = no_call;
+    hinted.prompt_hints = true;
+    const std::string quiet = common_chat_templates_apply(tmpls.get(), no_call).prompt.str();
+    check(quiet == p1 && common_chat_templates_apply(tmpls.get(), hinted).prompt.str() != p1,
+          "tool_choice none leaves the prompt as it is, so the cached prefix holds");
 
     // No tools on offer: the same conversation renders without them.
     common_chat_templates_inputs bare;

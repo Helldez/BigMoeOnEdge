@@ -256,6 +256,8 @@ add_test(NAME llama_log COMMAND bmoe_llama_log_test)
 # of the profile by its device type, every other device is kept. No model needed.
 add_executable(bmoe_device_probe_test device_probe_test.cpp)
 target_link_libraries(bmoe_device_probe_test PRIVATE bmoe_core)
+# ggml's backend interfaces, for a device that fails its graphs: the test's own, never the engine's.
+target_include_directories(bmoe_device_probe_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
 add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 
 # probe_bandwidth on the expert formats ggml cannot encode without importance weights (#321): the
@@ -415,6 +417,14 @@ if(PYTHON3)
     add_test(NAME moe_gates_inkling2_loop_nvfp4 COMMAND bmoe_moe_gates ${_nvfp4} ${_gate_args})
     set_tests_properties(moe_gates_inkling2_loop_nvfp4 PROPERTIES
                          FIXTURES_REQUIRED TINY_MOE_MODEL_inkling2_loop_nvfp4)
+
+    add_executable(bmoe_chat_window_test chat_window_test.cpp)
+    target_link_libraries(bmoe_chat_window_test PRIVATE bmoe_core)
+    foreach(spec "qwen3moe" "nemotron_h_moe")
+        add_test(NAME chat_window_${spec} COMMAND bmoe_chat_window_test
+                 "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-${spec}.gguf")
+        set_tests_properties(chat_window_${spec} PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_${spec})
+    endforeach()
 
     add_test(NAME output_constraint_session COMMAND bmoe_output_constraint_session_test
              "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf")

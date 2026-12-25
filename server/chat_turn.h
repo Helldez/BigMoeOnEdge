@@ -5,6 +5,7 @@
 #include "bmoe/chat.h"
 #include "bmoe/session.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,8 @@ struct ChatRequest {
     bool think = false; // RunConfig::think's default
     // Passed to the template as `reasoning_effort` (GenerateRequest::reasoning_effort); empty: nothing.
     std::string reasoning_effort;
+    // The level is the configured one, not the request's (GenerateRequest::effort_from_settings).
+    bool effort_from_settings = false;
     // Most tokens the reasoning span may take (GenerateRequest::reasoning_budget); -1: no limit.
     int reasoning_budget = RunConfig::reasoning_budget_unlimited;
     std::string json_schema; // serialized schema for this request; empty means unconstrained
@@ -34,6 +37,9 @@ struct ChatRequest {
     // template and no messages, reusing what the context already holds (GenerateRequest::raw).
     bool raw = false;
     std::string prompt;
+    // The built-in plain chat builds its message window from the serving session's context size,
+    // once after admission. All other requests supply messages directly and never ask to trim.
+    std::function<std::vector<ChatMessage>(int n_ctx)> local_history;
 };
 
 } // namespace bmoe::server

@@ -91,8 +91,12 @@ tool (built-in or MCP) or the route (local model or provider), since it reads on
 the round ends the same card, by its `id`, runs the call; a card whose call will not run (the run
 stopped, the answer ended first) ends `denied` or `error` with why, live only, since the stored
 conversation keeps what a round decided. Its tool calls run under the mode, their results are appended, and the next round asks again, until an
-answer that calls no tool or the round limit (30 rounds per message; a notice says so, and another
-message lets it go on). The same call failing the same way three times in a row also stops the run,
+answer that calls no tool. After the setting Agent rounds before asking (`agent-rounds`, 30 by
+default, 0 never asks) the run pauses on a card, a `tool` item with `tool: "keep_going"` in state
+`waiting`, answered like any approval: yes runs as many rounds again in the same run, so the
+context it built is reused rather than read again, which on a machine without a GPU can take hours
+(#947); no stops it with a notice, and another message lets it go on. The card is no call and no
+model sees it. A scheduled task has nobody to ask, so it stops at the limit with a warning. The same call failing the same way three times in a row also stops the run,
 with a notice: a small model that repeats a refused call would otherwise spend every round on it.
 So does the same call, name and arguments alike, asked a fifth time in one message, whatever it
 answered: a loop that alternates a call that works with one that fails never fails twice in a row.
@@ -111,7 +115,16 @@ conversation starts without one. Nothing the model reads before the conversation
 part apart and what it takes of the context, and every UI shows it beside the field that edits the
 person's part (#625). A client of the chat endpoints sends its own as a `system` message, as before.
 
-When a request no longer fits the context (the engine refuses it with `context_full`), the oldest
+When the built-in local chat without a workspace fills the context, it leaves out the oldest
+complete user turns, keeping the system prompt and the most recent turn. A notice says how many
+messages the model no longer sees. They remain visible; editing an old message branches from the
+transcript as it stood there. Loading a larger context tries the full transcript again; another
+trim is needed only if it still does not fit. The engine aims to leave half the context free,
+but keeps even a larger latest turn if it fits. Images go with their turns. Only the retained prompt is prefilled,
+from scratch; an answer already in flight still stops at its token limit. If the system prompt and
+latest turn alone do not fit, the run says so instead of dropping either.
+
+For a workspace agent whose request no longer fits (the engine refuses it with `context_full`), the oldest
 long tool result is marked `shortened` and the round is asked again, one result at a time; a notice
 says it once. The person's messages are never dropped: when every result is short and it still does
 not fit, the run ends with an error notice that says to start a new conversation or load the model

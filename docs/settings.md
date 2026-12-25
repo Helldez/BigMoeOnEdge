@@ -101,6 +101,14 @@ request can set its own (`reasoning_effort`, `reasoning_budget_tokens`: see
 [server-api.md](server-api.md#post-v1chatcompletions)). An effort bounds nothing on a template that reads
 none; a budget works on any model that declares a reasoning span.
 
+## Agent
+
+| Setting | Flag and values | What it does |
+|---|---|---|
+| Agent rounds before asking | `--agent-rounds` &nbsp;`30` (the default), `0` (never asks) or a number of rounds | How many rounds of tool calls bmoe-server's agent makes on one message before it asks whether to go on. Going on keeps the run, so nothing is read again; a scheduled task stops there instead. The engine itself does not read it. |
+
+Per request: a change reaches a run that is already going, at its next round ([agent.md](agent.md)).
+
 ## Speed and quality
 
 | Setting | Flag and values | What it does |

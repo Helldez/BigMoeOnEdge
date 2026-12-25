@@ -324,6 +324,7 @@ bool parse_messages_request(const json & body, const RunConfig & cfg, AnthropicR
     turn.n_predict = cfg.n_predict;
     if (!read_token_budget(body, "max_tokens", cfg, given, turn.n_predict, err)) return false;
     turn.reasoning_effort = cfg.reasoning_effort;
+    turn.effort_from_settings = true;
     turn.think = think_with_effort(cfg.think, turn.reasoning_effort);
     turn.reasoning_budget = cfg.reasoning_budget;
     if (!parse_thinking(body, turn, err)) return false;
