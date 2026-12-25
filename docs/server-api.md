@@ -1101,7 +1101,8 @@ below default to on, as llama.cpp's server does). Each round passes the `reasoni
 `item`, the message it replaces. Everything after that arrives on `/api/events` (`conversation`,
 `item`, `delta`) and is in the stored conversation. A UI that reconnects reads
 `GET /api/conversations/<id>`. An approval card is a `tool` item in state `waiting`, answered with
-`POST .../approval` on its conversation.
+`POST .../approval` on its conversation. One with `tool: "keep_going"` is no call: the run has made
+its `agent-rounds` on this message and asks whether to go on (docs/agent.md).
 
 `POST /api/conversations/<id>/stop` requests cancellation for that conversation and waits up to
 30 s for its run to finish. The response is `{stopped}`: `false` when no run was found, `true`

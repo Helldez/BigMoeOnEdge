@@ -91,8 +91,12 @@ tool (built-in or MCP) or the route (local model or provider), since it reads on
 the round ends the same card, by its `id`, runs the call; a card whose call will not run (the run
 stopped, the answer ended first) ends `denied` or `error` with why, live only, since the stored
 conversation keeps what a round decided. Its tool calls run under the mode, their results are appended, and the next round asks again, until an
-answer that calls no tool or the round limit (30 rounds per message; a notice says so, and another
-message lets it go on). The same call failing the same way three times in a row also stops the run,
+answer that calls no tool. After the setting Agent rounds before asking (`agent-rounds`, 30 by
+default, 0 never asks) the run pauses on a card, a `tool` item with `tool: "keep_going"` in state
+`waiting`, answered like any approval: yes runs as many rounds again in the same run, so the
+context it built is reused rather than read again, which on a machine without a GPU can take hours
+(#947); no stops it with a notice, and another message lets it go on. The card is no call and no
+model sees it. A scheduled task has nobody to ask, so it stops at the limit with a warning. The same call failing the same way three times in a row also stops the run,
 with a notice: a small model that repeats a refused call would otherwise spend every round on it.
 So does the same call, name and arguments alike, asked a fifth time in one message, whatever it
 answered: a loop that alternates a call that works with one that fails never fails twice in a row.

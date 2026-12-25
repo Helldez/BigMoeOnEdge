@@ -514,20 +514,90 @@ static void loop_tests() {
         check(!rig->agent->stop(c), "stop with nothing running is false");
     }
     {
-        auto rig = std::make_unique<Rig>();
-        // Each call new (another pattern each round), so only the round limit stops it, not the
-        // repeat rule.
+        // #947: after its rounds the run pauses on a keep-going card; yes goes on in the same run,
+        // no stops it. Each call new (another pattern each round), so only the round limit stops it,
+        // not the repeat rule.
+        static constexpr int limit = 4; // static: MSVC wants a local captured, even a constant one
+        auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
+            d.config = [] {
+                RunConfig c;
+                c.agent_rounds = limit;
+                return c;
+            };
+        });
         std::vector<Turn> calls;
-        for (int i = 0; i < k_max_rounds_per_message + 5; ++i)
+        for (int i = 0; i < 3 * limit; ++i)
             calls.push_back({"", {call("file_glob_search", {{"path", "."}, {"include", "*." + std::to_string(i)}})}});
         rig->say(calls);
         const std::string c = rig->conversation("full");
         json item;
         rig->agent->send(c, "loop forever", json::array(), false, false, item);
-        check(rig->wait_done(c, 20s), "a model that never stops calling is stopped");
-        check(rig->requests() == (size_t) k_max_rounds_per_message, "after exactly the round limit");
+        check(rig->wait_state(c, "waiting") && rig->requests() == (size_t) limit,
+              "keep going: after its rounds the run waits, in full mode too");
+        const json card = rig->items_of(c, "tool").back();
+        check(card.value("tool", "") == "keep_going" && card.value("state", "") == "waiting" &&
+                  !card.contains("call_id"),
+              "keep going: on a card that is no call");
+        const std::string first = rig->waiting_item(c);
+        check(rig->agent->approve(c, first, true).ok(), "keep going: yes is taken");
+        // The second card, not the first one still read as waiting before the run wakes.
+        std::string second;
+        for (int i = 0; i < 2500 && (second.empty() || second == first); ++i) {
+            std::this_thread::sleep_for(2ms);
+            second = rig->waiting_item(c);
+        }
+        check(!second.empty() && second != first && rig->requests() == (size_t) (2 * limit),
+              "keep going: yes runs as many rounds again in the same run");
+        for (const ChatMessage & m : rig->last_request().messages)
+            check(m.content.find("Keep going?") == std::string::npos, "keep going: the model never sees the card");
+        check(rig->agent->approve(c, second, false).ok(), "keep going: no is taken");
+        check(rig->wait_done(c), "keep going: no ends the run");
+        check(rig->requests() == (size_t) (2 * limit), "keep going: and asks the model nothing more");
         const json notes = rig->items_of(c, "notice");
-        check(!notes.empty() && notes[0].value("level", "") == "warn", "with a warning that says so");
+        check(!notes.empty() &&
+                  notes[notes.size() - 1].value("text", "").find("Send another message") != std::string::npos,
+              "keep going: a notice says how to go on");
+    }
+    {
+        // A scheduled task has nobody to ask: it stops at the limit, with a warning, as before #947.
+        static constexpr int limit = 3;
+        auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
+            d.config = [] {
+                RunConfig c;
+                c.agent_rounds = limit;
+                return c;
+            };
+        });
+        json task{{"id", "t1"},
+                  {"title", "loop"},
+                  {"prompt", "loop forever"},
+                  {"workspace", rig->workspace_id},
+                  {"mode", "full"},
+                  {"route", "local"},
+                  {"schedule", {{"kind", "daily"}, {"at", "03:00"}}},
+                  {"enabled", true},
+                  {"created", now_s()}};
+        rig->store->put_task(task);
+        std::vector<Turn> calls;
+        for (int i = 0; i < limit + 5; ++i)
+            calls.push_back({"", {call("file_glob_search", {{"path", "."}, {"include", "*." + std::to_string(i)}})}});
+        rig->say(calls);
+        check(rig->agent->run_task("t1").ok(), "keep going, task: it runs");
+        json t;
+        for (int i = 0; i < 2500; ++i) {
+            rig->store->task("t1", t);
+            if (t["last_run"].value("outcome", "") != "running") break;
+            std::this_thread::sleep_for(2ms);
+        }
+        check(rig->requests() == (size_t) limit && t["last_run"].value("denied", 0) == 0,
+              "keep going, task: it stops at the limit, and that is no refused step");
+        const std::string cid = t["last_run"].value("conversation", "");
+        bool asked = false;
+        for (const json & it : rig->items_of(cid, "tool"))
+            asked = asked || it.value("tool", "") == "keep_going";
+        const json notes = rig->items_of(cid, "notice");
+        check(!asked && !notes.empty() && notes.back().value("level", "") == "warn",
+              "keep going, task: no card, a warning instead");
     }
     {
         auto rig = std::make_unique<Rig>();

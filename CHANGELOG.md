@@ -32,6 +32,11 @@ Semantic Versioning.
   the system will not pin is named with its size, the call that refused it, its error and the memory
   available at that moment. The line used to print the engine's own per-buffer maximum, which was not
   the limit that had been hit. On Android the log's last line is now the engine's exit code.
+- **A long agent task asks before it stops** (#947). After 30 rounds of tool calls on one message the
+  agent used to stop, and going on meant another message, which reads the whole context again: on a
+  machine without a GPU, with a long context, that can take hours. Now it pauses and asks, in every mode;
+  Keep going goes on in the same run with nothing read again. The count is a setting, Agent rounds before
+  asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
 
 ### Fixed
 - **A lost Vulkan device still narrows the next plan.** The new Vulkan backend returns an error where it threw, which
