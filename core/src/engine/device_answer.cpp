@@ -1,5 +1,6 @@
 #include "device_answer.h"
 
+#include "context_close.h"
 #include "knob_trial.h"
 #include "prefill_support.h"
 #include "../util/clock.h"
@@ -235,7 +236,7 @@ AnswerReference held_answer_reference(std::function<llama_model *()> load_model,
     AnswerReference ref;
     ref.open = [h, on_context, type_k, type_v, n_threads, n_threads_batch](int n_ctx, int width) -> llama_context * {
         if (h->ctx && (int) llama_n_ctx(h->ctx) >= n_ctx && (int) llama_n_ubatch(h->ctx) >= width) return h->ctx;
-        if (h->ctx) llama_free(h->ctx);
+        close_contexts({h->ctx});
         h->ctx = nullptr;
         if (!h->model) h->model = h->load ? h->load() : nullptr;
         if (!h->model) return nullptr;
@@ -254,7 +255,7 @@ AnswerReference held_answer_reference(std::function<llama_model *()> load_model,
         return h->ctx;
     };
     ref.close = [h] {
-        if (h->ctx) llama_free(h->ctx);
+        close_contexts({h->ctx});
         if (h->model) llama_model_free(h->model);
         h->ctx = nullptr;
         h->model = nullptr;

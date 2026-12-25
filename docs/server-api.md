@@ -162,6 +162,10 @@ other software, or other people, on that machine or on a network it was told to 
   models are kept in, and the backend-pack and update routes ([Backend packs and updates](#backend-packs-and-updates)).
 - A server started by an app with `--parent-pid PID` stops when that process ends, so an app that
   crashes leaves no server holding the port and a model's memory.
+- A server whose compute backend lost its device (a GPU reset by its driver, for one) answers the request
+  that lost it with its error, then ends with exit code 3: the device and the memory held on it come back
+  only with a new process. The desktop and Android apps and `bmoe-server service` start it again. A
+  server inside an app's own process (iOS) stays up, with no model loaded.
 - Over the API a client may name the files an engine opens, the model and those made for it (its projector, a
   LoRA adapter, a draft model, a head file), and they are only read (what it may delete is a model as the listing names it, above). Parameters that make
   the engine write a file are set at launch and are refused over `PUT /api/config`.

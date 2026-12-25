@@ -80,9 +80,10 @@ Session::Impl::AskedContexts Session::Impl::ask_contexts(Opening & o, llama_cont
     const detail::ContextOpened opened = detail::open_with_fallbacks(
         first, floors,
         [&](const detail::ContextAsk & a) {
-            if (dc) llama_free(dc); // the draft reads the target's context: it goes first
-            dc = nullptr;
-            if (c) llama_free(c); // asked again after an ask that opened: the cache climbing back
+            // Asked again after an ask that opened (the cache climbing back). The draft reads the target's
+            // context: it goes first.
+            detail::close_contexts({dc, c});
+            dc = c = nullptr;
             if (device_cache_armed) cparams.moe_cache_size = a.cache_bytes;
             cparams.type_v = a.v_quantized ? v_planned : GGML_TYPE_F16;
             cparams.n_ubatch = a.width;
@@ -113,10 +114,8 @@ Session::Impl::AskedContexts Session::Impl::ask_contexts(Opening & o, llama_cont
                              " for the " + std::to_string(driver_rows >> 20) + " MiB of the target's rows it reads")
                                 .c_str()
                           : "");
-            if (dc) llama_free(dc);
-            dc = nullptr;
-            llama_free(c);
-            c = nullptr;
+            detail::close_contexts({dc, c});
+            dc = c = nullptr;
             draft_refused = true;
             return false;
         },

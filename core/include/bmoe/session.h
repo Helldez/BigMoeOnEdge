@@ -392,4 +392,10 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Whether a session of this process closed without freeing what it had opened, because a compute backend
+// that lost its device could no longer be waited for (engine/context_close.h). The device and that memory
+// come back only with a new process, so a front-end that is one of its own ends, once it has answered, and
+// is started again; one inside an app tells the person. Never false again once true. Thread-safe.
+bool backend_lost();
+
 } // namespace bmoe

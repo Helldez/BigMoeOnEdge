@@ -425,6 +425,30 @@ std::string weighed_words(const RequestCosts & c,
     return out;
 }
 
+// The rate this configuration's prompts are computed at, in GiB of weights applied per second: the prefill
+// device's where the plan armed one, else the cores'. 0 where the probe did not measure it.
+double prompt_rate(const HardwareProfile & hw, const RunConfig & c) {
+    if (!c.prefill.enabled()) return hw.host_wide_matmul_gibs;
+    for (const ComputeDevice & d : hw.devices)
+        if (!d.is_cpu && d.name == c.prefill.device) return d.wide_matmul_gibs;
+    return 0.0;
+}
+
+// What a weighing that read the prompt's lag (add_prompt_lag) says about it, for a decision's reason. Empty
+// where it read none.
+std::string prompt_lag_words(
+    const RequestCosts & c, const RequestMix & mix, const std::string & device, double device_gibs, double other_gibs) {
+    if (!(c.prompt_lag_s > 0.0) || !(other_gibs > 0.0) || !(c.in_force_s > 0.0)) return std::string();
+    char out[480];
+    std::snprintf(out, sizeof(out),
+                  "; a request here is %.0f prompt tokens and %.0f decoded (%s), and %s computes a prompt-wide "
+                  "layer at %.2fx the rate prompts are computed at otherwise (probed), so a request there takes at "
+                  "least %.2fx as long",
+                  mix.prompt, mix.gen, mix.words().c_str(), device.c_str(), device_gibs / other_gibs,
+                  c.challenger_s / c.in_force_s);
+    return out;
+}
+
 // A side of a decision across loads that failed to open here as often as a plan lets it
 // (MeasuredKnobs::unviable_max): it loses, whatever the other side is priced or measured at.
 bool lost(int failed_opens) {

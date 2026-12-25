@@ -399,6 +399,18 @@ int main() {
         check(prompt_rate_answers({1, 1, 44.0}, 80.0) && !prompt_rate_answers({1, 1, 44.0}, 2857.0) &&
                   prompt_rate_answers({1, 1, 0.0}, 2857.0) && prompt_rate_answers({1, 1, 44.0}, 0.0),
               "request: a prompt rate answers within a doubling of the request's length, or where either is unknown");
+        // The challenger's prompt, priced from what the probe measured, where no two timed prompts are weighed.
+        const auto near_to = [](double a, double b) { return std::fabs(a - b) < 1e-9; };
+        check(near_to(prompt_lag_seconds(2.0, 40.0, 2.0), 0.95) && prompt_lag_seconds(2.0, 40.0, 80.0) == 0.0 &&
+                  prompt_lag_seconds(2.0, 0.0, 2.0) == 0.0 && prompt_lag_seconds(2.0, 40.0, 0.0) == 0.0,
+              "prompt lag: the difference where the challenger is slower, nothing where it is not or is unmeasured");
+        const RequestCosts lagged = add_prompt_lag(request_costs({10.0, 0.0}, {20.0, 0.0}, 10.0), 0.5, 10.0);
+        check(near_to(lagged.in_force_s, 0.1) && near_to(lagged.challenger_s, 5.05) &&
+                  near_to(lagged.prompt_lag_s, 5.0),
+              "prompt lag: it is the challenger's alone, for the prompt tokens a decoded token brings");
+        const RequestCosts both_timed = request_costs({10.0, 100.0}, {20.0, 100.0}, 10.0);
+        check(both_timed.prompts && add_prompt_lag(both_timed, 0.5, 10.0).challenger_s == both_timed.challenger_s,
+              "prompt lag: two timed prompts are weighed as timed");
         check(request_costs({0.0, 3208.0, 4612.0}, head, agent).in_force_s == 0.0,
               "request: a side without a decode rate costs nothing to weigh");
         const SideWeighing legacy = weigh_sides({83.0, 3208.0}, {107.0, 1390.0}, agent, 0.10);
@@ -6491,6 +6503,53 @@ int main() {
             const Plan short_prompts = plan_with(timed);
             check(on_cache(short_prompts), "shared cache, short prompts here: the cache's decode decides",
                   find(short_prompts, "device-cache-mb") ? find(short_prompts, "device-cache-mb")->reason : "");
+        }
+        // No load timed both prompts, and the probe says the device computes one far slower than the cores:
+        // the faster decode does not carry a request there. A probe can only rule a side out, so a device
+        // whose prompt is as fast or faster, or was not probed, is weighed as before.
+        {
+            const auto cache_of = [&](const HardwareProfile & h, const ModelProfile & m, const PlanRequest & r) {
+                return plan_run(long_ctx, h, m, pl, r, PlannerPolicy::defaults());
+            };
+            const auto why = [&](const Plan & p) {
+                const Decision * d = find(p, "device-cache-mb");
+                return d ? d->reason : std::string("no decision");
+            };
+            const auto on_cache = [](const Plan & p) {
+                return p.config.moe.device_cache_mb > 0 && !p.config.moe.enabled;
+            };
+            const std::string lags = "computes a prompt-wide layer at";
+            for (const bool timed : {false, true}) {
+                const std::string at = timed ? "decodes timed" : "decodes priced";
+                ModelProfile m = model;
+                if (timed) {
+                    m.knobs.device_cache_tps = 24.0;
+                    m.knobs.no_device_cache_tps = 10.0;
+                }
+                HardwareProfile h = uma;
+                h.host_wide_matmul_gibs = 40.0;
+                h.devices[1].wide_matmul_gibs = 1.5;
+                const Plan slow = cache_of(h, m, PlanRequest{});
+                check(!on_cache(slow) && why(slow).find(lags) != std::string::npos,
+                      "shared cache, " + at + ", prompts far slower on the device: the stream serves", why(slow));
+                h.devices[1].wide_matmul_gibs = 40.0;
+                const Plan even = cache_of(h, m, PlanRequest{});
+                check(on_cache(even) && why(even).find(lags) == std::string::npos,
+                      "shared cache, " + at + ", prompts as fast on the device: the decode decides", why(even));
+                h.devices[1].wide_matmul_gibs = 0.0;
+                check(on_cache(cache_of(h, m, PlanRequest{})),
+                      "shared cache, " + at + ", the device's prompt not probed: the decode decides");
+            }
+            // The device asked for by hand is not weighed, slow prompt or not.
+            HardwareProfile h = uma;
+            h.host_wide_matmul_gibs = 40.0;
+            h.devices[1].wide_matmul_gibs = 1.5;
+            RunConfig typed = long_ctx;
+            typed.moe.device_cache_mb = 512;
+            PlanRequest sized;
+            sized.pinned = {"device-cache-mb"};
+            check(plan_run(typed, h, model, pl, sized, PlannerPolicy::defaults()).config.moe.device_cache_mb == 512,
+                  "shared cache, size typed on a device slow on prompts: it stands");
         }
     }
 

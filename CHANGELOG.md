@@ -39,6 +39,19 @@ Semantic Versioning.
   asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
 
 ### Fixed
+- **A GPU slow at reading prompts is no longer tried for a streamed model on its answer speed alone.** On a
+  machine whose GPU shares the memory, `--auto` weighs the model streamed on the cores against the GPU with
+  a cache of experts. Until a load had timed a prompt on both, it compared only how fast each writes an
+  answer. On a 12 GB phone that chose a GPU the plan itself had measured 11 to 27 times slower on prompts:
+  the first answers started after 40 to 54 seconds, and on a 733-token prompt the GPU was lost.
+  The plan now counts the prompts a request brings from the first load, at the rates it already measures
+  for this model. A GPU as fast on prompts as what reads them otherwise is weighed as before.
+- **A GPU that stops answering no longer crashes the engine.** Closing the session after such a turn waited
+  for the lost device inside llama.cpp, and the error raised there ended the process on the spot. The
+  engine now asks first and leaves what cannot be closed. The server answers the request with its error,
+  then ends in order (exit code 3) to be started again by the app or the service, since the GPU and the
+  memory held on it come back only with a new process. On iOS, where the engine runs inside the app, it
+  stays up with no model loaded.
 - **A long prompt no longer runs a small card out of memory.** The device expert cache was sized without the memory
   the backend takes for itself while it computes a wide pass, and on a 12 GB card with the model's own MTP head on
   the first long prompt ended the engine. The device probe now measures it on the model's own matrices, and the plan

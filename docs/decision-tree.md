@@ -292,6 +292,7 @@ flowchart TD
     srv_config_unmet_file["<b>srv.config.unmet-file</b><br/>A file named for another model is said to be unused"]
     srv_forget_missing["<b>srv.forget-missing</b><br/>A saved model that is gone is forgotten"]
     srv_autoload["<b>srv.autoload</b><br/>Load at start"]
+    srv_backend_lost["<b>srv.backend-lost</b><br/>A compute backend lost its device: end the server?"]
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
     srv_load_given["<b>srv.load.given</b><br/>A run loaded again opens on its own plan"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
@@ -388,7 +389,8 @@ flowchart TD
     srv_layers -.-> srv_config_unmet
     srv_config_unmet -.-> srv_forget_missing
     srv_forget_missing -.-> srv_autoload
-    srv_autoload -.-> srv_config_paths
+    srv_autoload -.-> srv_backend_lost
+    srv_backend_lost -.-> srv_config_paths
     srv_config_paths -.-> srv_load_given
     srv_load_given -.-> srv_load_auto
     srv_load_auto -.-> srv_load_streamable
@@ -481,6 +483,16 @@ flowchart TD
 - condition: `if (o.launch.count(param_key::model) || o.autoload) {`
 - yes → `load_current()` at start. A failure only logs.
 - no → the server waits for `POST /api/session/load`, or for a request (`srv.request.model`).
+
+#### `srv.backend-lost` — A compute backend lost its device: end the server?
+- parent: —
+- code: `server/server_run.cpp` · `serve_until_stopped`
+- condition: `if (own_process && lost()) {`
+- A process of its own → it ends with `k_exit_backend_lost` once the turn is answered (seen on two looks,
+  a second apart). The desktop and Android apps and a service manager start it again, as after a crash,
+  and the device and the memory left on it come back with the new process.
+- Inside an app (`Embedding::listening` set, iOS) → it stays: there is no process to end but the app's. Its
+  state says why no model is loaded.
 
 #### `srv.config.paths` — Paths that write are launch-only
 - parent: —
@@ -1015,6 +1027,7 @@ flowchart TD
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
     plan_shared_cache_draft["<b>plan.shared-cache.draft</b><br/>The device side is weighed with the draft it would serve with"]
+    plan_shared_cache_prompt_lag["<b>plan.shared-cache.prompt-lag</b><br/>A device slower on prompts, before any load timed one there"]
     plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>No fill lanes: the cache's misses priced as the copy they are"]
     plan_shared_cache_staged["<b>plan.shared-cache.staged</b><br/>A device the host cannot write in place: its misses staged and uploaded"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
@@ -1069,6 +1082,7 @@ flowchart TD
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
+    plan_shared_cache -->|"no two timed prompts to weigh"| plan_shared_cache_prompt_lag
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
     plan_shared_cache -->|"the cache side is priced on fill lanes"| plan_shared_cache_staged
     plan_tier -->|"a device qualifies"| plan_tier_rates
@@ -1384,7 +1398,8 @@ flowchart TD
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
   `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
   length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling) and alike to a request's
-  (`prompt_rate_answers`); otherwise the decode decides.
+  (`prompt_rate_answers`); otherwise the decode decides, less what the device's prompt lags by
+  (`plan.shared-cache.prompt-lag`).
 - The cache is the stream's cache, less what the ceiling was raised by for offering it to the kernel
   (`Ledger::offered_raise`: a device buffer cannot be dropped, so the margin stands whole), plus the
   device's private share, held to what the device's backend
@@ -1416,6 +1431,20 @@ flowchart TD
 - No draft, one that failed to open twice, a session that samples, or a draft with no price → the side
   stands at its rate alone.
 - A plan made again with a draft file armed (`plan.draft-home`) reads that draft's rate the same way.
+
+#### `plan.shared-cache.prompt-lag` — A device slower on prompts, before any load timed one there
+- parent: `plan.shared-cache`
+- when: no two timed prompts to weigh
+- code: `core/src/plan/rule_shared_device.cpp` · `shared_device_cache`
+- condition: `const RequestCosts rc = add_prompt_lag(`
+- The device computes every prompt there. The stream's prompts are computed by the prefill device the
+  streaming plan armed, else by the cores (`prompt_rate`). Both rates are the probe's, on a real layer of
+  this model as wide as a prompt (`wide_matmul_gibs`, `host_wide_matmul_gibs`).
+- The device is slower → a request there costs the difference more, for the prompt tokens this machine's
+  requests bring with each decoded one (`prompt_lag_seconds`, `add_prompt_lag`, `bmoe/serving_side.h`).
+- As fast or faster, or a rate not probed → nothing is added: a price of the compute alone is the least a
+  prompt can take, so it rules a side out and never recommends one.
+- Two prompts timed here on alike lengths are weighed as timed, and this is not read.
 
 #### `plan.shared-cache.copied` — No fill lanes: the cache's misses priced as the copy they are
 - parent: `plan.shared-cache`
@@ -2961,6 +2990,7 @@ flowchart TD
     req_backend_failed["<b>req.backend-failed</b><br/>A compute backend fails in the middle of a turn"]
     req_backend_failed_width["<b>req.backend-failed.width</b><br/>Keep the width the device failed at"]
     req_backend_failed_lost["<b>req.backend-failed.lost</b><br/>A graph that failed, or a device lost?"]
+    req_backend_failed_close["<b>req.backend-failed.close</b><br/>Close the contexts, or leave them?"]
     req_finish["<b>req.finish</b><br/>Keep the turn, or roll it back"]
     req_abort["<b>req.abort</b><br/>Abort a graph"]
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
@@ -2987,6 +3017,7 @@ flowchart TD
     req_trial -->|"overlap stage"| req_trial_overlap_flip
     req_backend_failed -->|"failed"| req_backend_failed_width
     req_backend_failed_width -->|"the error was returned"| req_backend_failed_lost
+    req_backend_failed -->|"a context is freed"| req_backend_failed_close
     req_new_chat -.-> req_render
     req_render -.-> req_tokenize
     req_tokenize -.-> req_reuse
@@ -3377,6 +3408,18 @@ flowchart TD
   recorded.
 - They all can → the graph failed for the moment (Metal, out of memory another program held): the turn
   failed, and nothing is recorded, since the record narrows every later plan.
+
+#### `req.backend-failed.close` — Close the contexts, or leave them?
+- parent: `req.backend-failed`
+- when: a context is freed
+- code: `core/src/engine/context_close.cpp` · `contexts_can_close`
+- condition: `for (llama_context * c : contexts) {`
+- llama.cpp waits for a context's backends inside its destructor, and a backend that lost its device may
+  throw there, which ends the process. The wait is asked for first, where the throw is caught. The
+  target's context and the draft's are asked together, since one is opened on the other.
+- Every backend answers → they are freed.
+- One throws → they are left as they are, with an error in the log, and the rest of the session closes.
+  `bmoe::backend_lost` is true from then on, and a server ends (`srv.backend-lost`).
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —

@@ -23,6 +23,11 @@ inline constexpr int k_default_port = 8765;
 // long answer as well as an agent's first request.
 inline constexpr int k_chat_answer_tokens = 0;
 
+// What run() returns when it stopped because a compute backend lost its device (bmoe::backend_lost). Not
+// zero, so whatever started the server and watches it (the desktop and Android apps, a service manager)
+// starts a fresh one, as it does after a crash.
+inline constexpr int k_exit_backend_lost = 3;
+
 // What an app that hosts the server in its own process supplies beyond the command line. Every
 // field is optional: left empty, the server does what the executable does.
 struct Embedding {
