@@ -39,6 +39,10 @@ Semantic Versioning.
   asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
 
 ### Fixed
+- **A long prompt no longer runs a small card out of memory.** The device expert cache was sized without the memory
+  the backend takes for itself while it computes a wide pass, and on a 12 GB card with the model's own MTP head on
+  the first long prompt ended the engine. The device probe now measures it on the model's own matrices, and the plan
+  leaves it free from the first load on.
 - **A lost Vulkan device still narrows the next plan.** The new Vulkan backend returns an error where it threw, which
   the record of a failed width (#775) did not see. The error is now recorded too, on any backend, where the device
   is really lost: a graph that failed because the memory was taken for a moment narrows nothing. The width kept is the

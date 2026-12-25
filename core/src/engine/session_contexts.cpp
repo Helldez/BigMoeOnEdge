@@ -177,6 +177,14 @@ Session::Impl::AskedContexts Session::Impl::ask_contexts(Opening & o, llama_cont
         if (device_cache_armed) this->cfg.moe.device_cache_mb = (int) (opened.ask.cache_bytes >> 20);
         if (first.v_quantized && !opened.ask.v_quantized) this->cfg.cache_type_v = KvCacheType::F16;
         if (opened.ask.width != first.width) this->cfg.n_ubatch = (int) opened.ask.width;
+        if (device_cache_armed && cache_dev) {
+            size_t free_b = 0, total_b = 0;
+            ggml_backend_dev_memory(cache_dev, &free_b, &total_b);
+            const uint64_t rows = rows_dev == cache_dev ? driver_rows : 0; // taken next, by the draft's driver
+            log_printf(LogLevel::Info, "device memory: %llu MiB free on %s beside the cache",
+                       (unsigned long long) ((free_b > rows ? free_b - rows : 0) >> 20),
+                       ggml_backend_dev_name(cache_dev));
+        }
         if (opened.attempts > 1)
             log_printf(LogLevel::Warn,
                        "the context opened on attempt %d: %u tokens per pass, V %s, device expert cache %zu MiB",
