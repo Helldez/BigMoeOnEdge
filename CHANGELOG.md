@@ -28,6 +28,10 @@ Semantic Versioning.
   exact GELU may differ in the last digits from 0.59's.
 - **The Android NPU build takes its toolchain image from llama.cpp's Hexagon manifest**, pinned by digest, instead of a
   tag that can move under a release.
+- **The engine log says why pinned memory was refused, and how the engine ended** (#949). A dense weight
+  the system will not pin is named with its size, the call that refused it, its error and the memory
+  available at that moment. The line used to print the engine's own per-buffer maximum, which was not
+  the limit that had been hit. On Android the log's last line is now the engine's exit code.
 
 ### Fixed
 - **A lost Vulkan device still narrows the next plan.** The new Vulkan backend returns an error where it threw, which
@@ -46,6 +50,12 @@ Semantic Versioning.
   too full.
 - **`tool_choice: "none"` keeps the cached conversation.** llama.cpp now adds a sentence about it to the last user message,
   which would have made the next turn compute the conversation again from there. It is turned off.
+- **A refused pin copies the whole dense set** (#949). When the system would not pin one of the dense
+  weights, those already pinned stayed so and the rest became ordinary memory; a 12 GB phone stopped
+  loading there. Now every pinned buffer is given back and the whole set is read again as ordinary memory,
+  the "copied into memory" setting that loads on that phone. The run's metadata and the command line's
+  report say `anon` for such a load, where they used to say `pinned`. The load takes longer by one more read
+  of the dense set.
 
 ## [0.59.0] - 2026-12-20
 

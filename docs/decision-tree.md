@@ -2052,7 +2052,7 @@ flowchart TD
     open_stream_overlap_map["<b>open.stream.overlap-map</b><br/>The overlap ready map"]
     open_stream_dense["<b>open.stream.dense</b><br/>How the dense weights are held"]
     open_stream_dense_held_back["<b>open.stream.dense.held-back</b><br/>Oversized or named tensors stay mapped"]
-    open_stream_dense_pin_fit["<b>open.stream.dense.pin-fit</b><br/>Pin while it fits, then ordinary memory"]
+    open_stream_dense_pin_fit["<b>open.stream.dense.pin-fit</b><br/>Pinned whole, or copied whole"]
     open_stream_dense_rows["<b>open.stream.dense.rows</b><br/>Row tables that qualify"]
     open_stream_release["<b>open.stream.release</b><br/>Hand the model's mapping back"]
     open_stream_drop_page_cache["<b>open.stream.drop-page-cache</b><br/>Hand the page cache back"]
@@ -2593,13 +2593,14 @@ flowchart TD
 - condition: `const bool too_large = avail && d.size > avail;`
 - A tensor larger than the memory available, or named in `dense_mapped` → left mapped.
 
-#### `open.stream.dense.pin-fit` — Pin while it fits, then ordinary memory
+#### `open.stream.dense.pin-fit` — Pinned whole, or copied whole
 - parent: `open.stream.dense`
 - when: Pinned
 - code: `core/src/moe/dense_weights.cpp` · `DenseWeights::read_anonymous`
 - condition: `const bool too_big = pinned && held > pio::pinned_max_bytes();`
-- Past the platform's pinned maximum, or after a pinned allocation fails → the rest is ordinary
-  private memory.
+- A tensor past the platform's pinned maximum → ordinary private memory, that tensor alone.
+- A pinned allocation is refused → every pinned buffer is freed and the whole set is read again as
+  Anonymous.
 
 #### `open.stream.dense.rows` — Row tables that qualify
 - parent: `open.stream.dense`

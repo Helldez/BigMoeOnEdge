@@ -362,7 +362,9 @@ int main(int argc, char ** argv) {
     // that only ever describes streaming let a baseline run read as a measurement of this project
     // (#186). Naming the flag here is cheaper than a doc nobody reaches from a terminal.
     {
-        const std::string dense_name = find_param("dense-weights")->get(cfg);
+        // How the run held them, where it streamed: a refused pin leaves them copied.
+        const std::string dense_name =
+            s.dense_weights.empty() ? find_param("dense-weights")->get(cfg) : s.dense_weights;
         const char * dense = dense_name.c_str();
         if (cfg.moe.enabled) {
             char cache[64];

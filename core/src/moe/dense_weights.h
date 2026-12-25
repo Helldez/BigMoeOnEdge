@@ -105,8 +105,9 @@ public:
     void sample_residency(size_t page);
     double resident_frac() const { return resident_frac_; }
 
-    // Bytes of the dense set that asked for the reclaim-exempt store and were refused it, and so
-    // are held as ordinary memory. 0 when the store granted everything, or was never asked.
+    // How the dense set is held, once init has run: the mode asked for, or Anonymous where the
+    // reclaim-exempt store refused part of a set that was to be pinned.
+    DenseWeightsMode mode() const { return mode_; }
 
     void shutdown();
 
@@ -125,6 +126,7 @@ private:
     // readahead window the gather will never touch.
     void advise_random_mapped();
     bool read_anonymous();
+    void free_buffers();
     void warm();
     void drop_mmap_copies(size_t page);
     void sample_anon(size_t page);
@@ -141,7 +143,7 @@ private:
     // Anonymous/Pinned: our own readers (one per shard; FileReader is not movable, hence the
     // unique_ptr), the tensors we read, and the buffers backing them. `bases_` is what the sensor
     // probes and is filled by both modes; `bufs_` and `pinned_` are the two release lists. Both
-    // are populated only on a run whose pinned store ran out part way.
+    // are populated only on a pinned run with a tensor larger than one pinned buffer may be.
     std::vector<std::unique_ptr<FileReader>> readers_;
     std::vector<DenseTensorRef> tensors_;
     std::vector<DenseTensorRef> mapped_; // held back by hold_back_oversized: mmap'd under every mode
@@ -165,7 +167,7 @@ private:
     std::vector<std::vector<MappedSpan>> spans_;
 
     double resident_frac_ = -1.0; // last sampled dense residency; -1 = never/unmeasured
-    uint64_t pin_refused_bytes_ = 0;
+    uint64_t unpinned_bytes_ = 0; // of a pinned set: the tensors larger than one pinned buffer may be
 };
 
 } // namespace bmoe
