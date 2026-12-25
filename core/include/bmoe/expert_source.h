@@ -32,6 +32,10 @@ public:
     // the run as a failed load_layer does. Default: a source with no such state has nothing to end.
     virtual void mark_fatal() {}
 
+    // The experts of a routed layer, one past the highest id a routing can name; 0 where the source does
+    // not know. What tells a routing read back from a device that failed from one the router made.
+    virtual int n_experts() const { return 0; }
+
     // Hint that layer `il` is likely to route `ids` (n_ids of them) on a future token, so the
     // implementation may read them ahead on otherwise-idle lanes. Purely advisory: a correct
     // guess makes the later load_layer(il, …) a cache hit, a wrong guess wastes a read — neither

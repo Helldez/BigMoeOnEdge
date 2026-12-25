@@ -266,6 +266,11 @@ bool Session::Impl::create_contexts(Opening & o) {
         cparams.moe_cache_read_ahead = cfg.moe.device_cache_read_ahead;
         cparams.moe_cache_lend = cfg.moe.device_cache_lend;
     }
+    // llama.cpp fills a new cache with the first layers' experts, read where their tensors point. Here that
+    // is the streamer's memory, which holds an expert only once it is routed: the slots would serve bytes
+    // never read. It would also leave no free slot to the experts this model's own record names, which are
+    // what the session warms it with once the experts can be read (Session::open, dt:open.cache-warm).
+    cparams.moe_cache_warmup = false;
 
     const AskedContexts asked = ask_contexts(o, cparams);
     llama_context * c = asked.target;

@@ -37,9 +37,11 @@ bool Session::Impl::Turn::render_prompt() {
         prompt = req.prompt;
         return true;
     }
-    // A level the template is known to raise on is the request's to fix, said before anything changes.
-    const std::string effort_err =
-        detail::effort_refusal(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+    // A level the template is known to raise on is the request's to fix, said before anything changes; a
+    // saved one is left out instead (render_with_effort).
+    const bool thinks = req.think && req.grammar.empty();
+    const std::string asked_effort = req.effort_from_settings ? std::string() : req.reasoning_effort;
+    const std::string effort_err = detail::effort_refusal(asked_effort, thinks, im.effort_levels);
     if (!effort_err.empty()) return fail(RunError::InvalidRequest, effort_err);
     try {
         if (replace) {
@@ -57,17 +59,21 @@ bool Session::Impl::Turn::render_prompt() {
         // The full conversation, not just this turn. The reasoning span and the turn header a
         // prefilled turn resumes after are rendered by llama.cpp's own handler for this
         // template, so no marker for any family is spelled out here. See thinking_control.h.
-        common_chat_templates_inputs inputs;
-        // A grammar holds the answer from its first token, so the model is asked not to reason first.
-        prefilled_answer = detail::build_turn_inputs(inputs, im.chat_history, req.think && req.grammar.empty(),
-                                                     im.think_ctl, req.reasoning_effort, im.effort_levels);
-        // The tools go to the template, which writes them in the syntax this model was trained
-        // on, and the parser built from the same call reads the model's calls back out.
-        if (replace)
-            detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
+        const auto render = [&](const std::string & effort) {
+            common_chat_templates_inputs inputs;
+            // A grammar holds the answer from its first token, so the model is asked not to reason first.
+            prefilled_answer =
+                detail::build_turn_inputs(inputs, im.chat_history, thinks, im.think_ctl, effort, im.effort_levels);
+            // The tools go to the template, which writes them in the syntax this model was trained
+            // on, and the parser built from the same call reads the model's calls back out.
+            if (replace)
+                detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
 
-        inputs.json_schema = req.json_schema;
-        common_chat_params cp = common_chat_templates_apply(im.chat_tmpls.get(), inputs);
+            inputs.json_schema = req.json_schema;
+            return common_chat_templates_apply(im.chat_tmpls.get(), inputs);
+        };
+        common_chat_params cp = detail::render_with_effort(req.reasoning_effort, req.effort_from_settings, thinks,
+                                                           im.effort_levels, render);
         prompt = cp.prompt.str();
         parse_params = detail::build_parse_params(cp, im.vocab);
         message_delimiters = cp.message_delimiters;
@@ -106,8 +112,7 @@ bool Session::Impl::Turn::render_prompt() {
         const bool was_replace = history_replaced;
         undo_history();
         if (was_replace || structured()) {
-            const std::string level =
-                detail::effort_raised(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+            const std::string level = detail::effort_raised(asked_effort, thinks, im.effort_levels);
             if (!level.empty()) return fail(RunError::InvalidRequest, level);
             return fail(RunError::TemplateRejected,
                         std::string("the chat template rejected the conversation: ") + e.what());
@@ -391,6 +396,7 @@ bool Session::Impl::Turn::prefill() {
                 return false;
             }
             if (im.source.fatal()) return fail(RunError::Failed, "expert stream I/O failed during prefill");
+            im.keep_failed_width_if_lost(rc);
             return fail(RunError::Failed, "prefill decode failed");
         }
         trace_flush();
