@@ -138,6 +138,10 @@ struct PinnedAlloc {
     void * base = nullptr;   // CPU-readable pointer, or null if the allocation failed
     void * handle = nullptr; // opaque platform handle, released by pinned_free
     size_t size = 0;
+    // Where an allocation was refused: the system call that refused it and the error it gave, as the
+    // platform numbers it. The platform states no limit to compare with, so this is all a report has.
+    const char * refused_by = nullptr;
+    int error = 0;
 };
 size_t pinned_max_bytes();
 bool pinned_alloc(size_t sz, PinnedAlloc * out);

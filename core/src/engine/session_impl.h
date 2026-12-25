@@ -282,18 +282,33 @@ struct Session::Impl {
     bool place_prefill(bool on_device, bool hold_slots = false) {
         return prefill ? prefill->place(on_device, hold_slots) : false;
     }
+    // What llama_decode returns where a backend failed under the graph (GGML_STATUS_FAILED), apart from
+    // an abort, an allocation refused and a batch with no slot. llama.h names it only as below -1.
+    static constexpr int decode_backend_failed = -3;
     // The width of the prompt pass computing now, left set by a throw from inside it and 0 otherwise:
-    // what tells a backend that failed under a prompt's graph (a lost device) from anything else a
-    // turn can throw, so only the first reaches the model's record (MeasuredKnobs::device_failed_width).
-    // A pass of a batch the API does not size is the context's width, the most it can be.
+    // what tells a backend that failed under a prompt's graph (a lost device) from anything else a turn can
+    // throw, so only the first reaches the model's record (keep_failed_width). A pass of a batch the API
+    // does not size is the context's width, the most it can be.
     int prompt_pass_width = 0;
+    // The widest pass of this turn's prompt, the one a failure is laid to. A device's graph is queued, so a
+    // loss can show only on the graph after the one that caused it, and a prompt ends in a pass of a few
+    // tokens (ContextCheckpoints::next_stop): the pass that reports it says little about the width.
+    int prompt_widest_pass = 0;
     template <class F> int prompt_pass(llama_context * c, int n_tokens, F && compute) {
         const int width = (int) llama_n_ubatch(c);
         prompt_pass_width = n_tokens > 0 ? std::min(n_tokens, width) : width;
+        prompt_widest_pass = std::max(prompt_widest_pass, prompt_pass_width);
         const int rc = compute();
         prompt_pass_width = 0;
         return rc;
     }
+    // Keep the width a device failed at under this turn's prompt, for the next plan, which halves it.
+    void keep_failed_width();
+    // The same where a decode returned `rc` and nothing was thrown, which alone is no lost device: Metal
+    // answers so where another program holds the memory for a moment, and the record is never forgotten.
+    // The width is kept only where a device of this run no longer computes at all.
+    void keep_failed_width_if_lost(int rc);
+    bool device_lost() const;
     int decode_placed(llama_context * c, const llama_batch & b) {
         return prompt_pass(c, b.n_tokens, [&] { return prefill ? prefill->decode(c, b) : llama_decode(c, b); });
     }
@@ -418,6 +433,12 @@ struct Session::Impl {
         kv.clear();
         checkpoints.clear();
         media_in_conversation = false;
+    }
+    // Target and draft positions, the token/media record and every checkpoint share a prefix.
+    void clear_chat_memory() {
+        clear_memory(ctx.get());
+        if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), true);
+        forget_kv_tokens();
     }
     // Keep the first n tokens of the KV and drop the rest. Where the memory refuses the cut, or a
     // sliding window has already let go of what the cut would read (memory_covers), the

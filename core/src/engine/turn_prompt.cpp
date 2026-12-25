@@ -7,7 +7,7 @@ namespace bmoe {
 // Format the prompt. With chat on, render the model's OWN chat template (real Jinja) over the
 // WHOLE conversation so far, and set up reasoning parsing so a thinking model's internal
 // reasoning is stripped from the shown answer. req.think drives enable_thinking, per prompt.
-bool Session::Impl::Turn::render_prompt() {
+bool Session::Impl::Turn::render_prompt(size_t first_kept) {
     // A message list replaces the engine-held conversation instead of adding one user turn to it.
     const bool replace = !req.messages.empty();
     // A raw turn is fed as text; anything that speaks through the template is refused. Its tokens
@@ -18,12 +18,11 @@ bool Session::Impl::Turn::render_prompt() {
         return fail(RunError::NeedsChatMode, "a message list needs chat turns: open the session with {chatml} on");
     // The images, in the order the rendered prompt places their markers: a message list renders
     // its messages in order, so their images concatenate.
-    if (replace) {
-        for (const ChatMessage & m : req.messages)
-            images.insert(images.end(), m.images.begin(), m.images.end());
-    } else {
+    std::vector<common_chat_msg> replacement;
+    if (replace)
+        replacement = detail::to_common_messages(req.messages, first_kept, &images);
+    else
         images = req.images;
-    }
     if (!images.empty() && !im.media)
         return fail(RunError::NoVision, "the request carries " + std::to_string(images.size()) +
                                             " image(s) and this model was loaded without a projector: load it "
@@ -37,14 +36,16 @@ bool Session::Impl::Turn::render_prompt() {
         prompt = req.prompt;
         return true;
     }
-    // A level the template is known to raise on is the request's to fix, said before anything changes.
-    const std::string effort_err =
-        detail::effort_refusal(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+    // A level the template is known to raise on is the request's to fix, said before anything changes; a
+    // saved one is left out instead (render_with_effort).
+    const bool thinks = req.think && req.grammar.empty();
+    const std::string asked_effort = req.effort_from_settings ? std::string() : req.reasoning_effort;
+    const std::string effort_err = detail::effort_refusal(asked_effort, thinks, im.effort_levels);
     if (!effort_err.empty()) return fail(RunError::InvalidRequest, effort_err);
     try {
         if (replace) {
             history_before = std::move(im.chat_history);
-            im.chat_history = detail::to_common_messages(req.messages);
+            im.chat_history = std::move(replacement);
             history_replaced = true;
         } else {
             common_chat_msg user_msg;
@@ -57,17 +58,21 @@ bool Session::Impl::Turn::render_prompt() {
         // The full conversation, not just this turn. The reasoning span and the turn header a
         // prefilled turn resumes after are rendered by llama.cpp's own handler for this
         // template, so no marker for any family is spelled out here. See thinking_control.h.
-        common_chat_templates_inputs inputs;
-        // A grammar holds the answer from its first token, so the model is asked not to reason first.
-        prefilled_answer = detail::build_turn_inputs(inputs, im.chat_history, req.think && req.grammar.empty(),
-                                                     im.think_ctl, req.reasoning_effort, im.effort_levels);
-        // The tools go to the template, which writes them in the syntax this model was trained
-        // on, and the parser built from the same call reads the model's calls back out.
-        if (replace)
-            detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
+        const auto render = [&](const std::string & effort) {
+            common_chat_templates_inputs inputs;
+            // A grammar holds the answer from its first token, so the model is asked not to reason first.
+            prefilled_answer =
+                detail::build_turn_inputs(inputs, im.chat_history, thinks, im.think_ctl, effort, im.effort_levels);
+            // The tools go to the template, which writes them in the syntax this model was trained
+            // on, and the parser built from the same call reads the model's calls back out.
+            if (replace)
+                detail::add_tools(inputs, req.tools, req.tool_choice, req.parallel_tool_calls, im.parallel_tool_calls);
 
-        inputs.json_schema = req.json_schema;
-        common_chat_params cp = common_chat_templates_apply(im.chat_tmpls.get(), inputs);
+            inputs.json_schema = req.json_schema;
+            return common_chat_templates_apply(im.chat_tmpls.get(), inputs);
+        };
+        common_chat_params cp = detail::render_with_effort(req.reasoning_effort, req.effort_from_settings, thinks,
+                                                           im.effort_levels, render);
         prompt = cp.prompt.str();
         parse_params = detail::build_parse_params(cp, im.vocab);
         message_delimiters = cp.message_delimiters;
@@ -106,8 +111,7 @@ bool Session::Impl::Turn::render_prompt() {
         const bool was_replace = history_replaced;
         undo_history();
         if (was_replace || structured()) {
-            const std::string level =
-                detail::effort_raised(req.reasoning_effort, req.think && req.grammar.empty(), im.effort_levels);
+            const std::string level = detail::effort_raised(asked_effort, thinks, im.effort_levels);
             if (!level.empty()) return fail(RunError::InvalidRequest, level);
             return fail(RunError::TemplateRejected,
                         std::string("the chat template rejected the conversation: ") + e.what());
@@ -173,6 +177,56 @@ bool Session::Impl::Turn::tokenize_prompt() {
         for (const common_chat_msg_span & sp : message_delimiters.split(tokens, skips).spans)
             if (sp.role == COMMON_CHAT_ROLE_USER) user_starts.push_back(sp.pos);
     }
+    return true;
+}
+
+// Probe candidate prompts without decoding: template overhead, the retained system messages and
+// the projector's actual image spans all count. Only the selected suffix is ever prefilled.
+bool Session::Impl::Turn::prepare(std::optional<Turn> & out, Impl & im, const GenerateRequest & req, RunResult & res) {
+    const auto try_from = [&](size_t first) {
+        res = {};
+        Turn & t = out.emplace(im, req, res);
+        return t.render_prompt(first) && t.tokenize_prompt();
+    };
+    if (try_from(0)) return true;
+    // dt:req.trim-history
+    if (!req.trim_chat_history || res.error_kind != RunError::ContextFull) return false;
+
+    // A boundary is a USER message: every assistant call and every result of a turn is kept or
+    // dropped together, including the replies after the latest user. System messages always stay.
+    std::vector<size_t> users;
+    for (size_t i = 0; i < req.messages.size(); ++i)
+        if (req.messages[i].role == "user") users.push_back(i);
+    if (users.empty()) return false;
+    // An imported transcript may open with an assistant greeting, without a preceding user.
+    const bool preface = std::any_of(req.messages.begin(), req.messages.begin() + users.front(),
+                                     [](const ChatMessage & m) { return m.role != "system"; });
+    size_t lo = preface ? 0 : 1, hi = users.size() - 1;
+    if (lo > hi) return false;
+    while (lo < hi) {
+        if (im.cancelled()) {
+            res = {};
+            res.ok = res.cancelled = true;
+            return false;
+        }
+        const size_t mid = lo + (hi - lo) / 2;
+        const bool fits = try_from(users[mid]);
+        // A template may reject a particular suffix. It need not reject a shorter one.
+        if (!fits && res.error_kind != RunError::ContextFull && res.error_kind != RunError::TemplateRejected)
+            return false;
+        const bool headroom = fits && out->n_prompt <= im.cfg.n_ctx / 2;
+        if (fits) out->undo_history(); // a sizing probe does not commit a history
+        if (headroom)
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    // The latest turn alone may take more than half: keep it if it fits the actual window.
+    if (!try_from(users[lo])) return false;
+    im.clear_chat_memory();
+    res.dropped_turns = lo;
+    for (size_t i = 0; i < users[lo]; ++i)
+        if (req.messages[i].role != "system") ++res.dropped_messages;
     return true;
 }
 
@@ -391,6 +445,7 @@ bool Session::Impl::Turn::prefill() {
                 return false;
             }
             if (im.source.fatal()) return fail(RunError::Failed, "expert stream I/O failed during prefill");
+            im.keep_failed_width_if_lost(rc);
             return fail(RunError::Failed, "prefill decode failed");
         }
         trace_flush();

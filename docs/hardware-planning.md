@@ -693,7 +693,8 @@ The order is the order of what a byte is worth. The fixed rows come off the top 
 chooses them. The dense set is next because it is read whole on every token, and it is pinned
 **whole or not at all**: a set pinned part way is reclaimed from the part that was refused, on
 every token. Where it does not fit the lockable total it is held as ordinary memory and the plan
-says how far short it fell. The cache takes the rest, and where it can be locked in place it is
+says how far short it fell. A platform that publishes no total can still refuse during the load; the
+engine then gives back what it had pinned and copies the set whole. The cache takes the rest, and where it can be locked in place it is
 sized to what can be locked rather than to what can be held — a byte past that is one the machine
 is free to take back.
 
@@ -1845,13 +1846,15 @@ measured choice only, made once a load has timed it there.
   host, lowest first, never a layer's dense part, which the target reads its hidden states through. The
   price: a verify then reads that share of its experts at the host's rate, and from flash where the host
   would hold more than it may. Without a record, a verify's reads are bounded by its positions' tokens.
-  The charge is the draft's weights and its blocks' KV where the fitter measured the draft beside the
-  model, and all of it from the file and its header (`draft_device_bytes`: weights, KV, compute at its
-  width, the layer input) where the fitter never saw it or could not measure it. The fitter does not
+  The charge is the draft's weights, its blocks' KV and the target's rows it reads (`target_rows_bytes`:
+  the target allocates them after both contexts, so no measurement holds them) where the fitter measured
+  the draft beside the model, and all of it from the file and its header (`draft_device_bytes`: those and
+  the compute at its width) where the fitter never saw it or could not measure it. The fitter does not
   say when it could not: it catches its own failure to measure the extra model and fits the main one
-  alone. A DFlash drafter is one such file, since its context needs the target's. On a 32 GB card it
-  gave 28.9 GB to the model's layers, and the drafter then ran out of memory on the card. So the
-  placement probe measures a draft file first, the way the fitter would, and a measurement that fails
+  alone. On a 32 GB card it gave 28.9 GB to the model's layers, and a DFlash drafter, whose context needs
+  the target's and could not be measured then, ran out of memory on the card. So the
+  placement probe measures a draft file first, the way the fitter does since the 0.60 base (no_alloc,
+  beside the target's context), and a measurement that fails
   leaves the draft out of the fit (`Placement::fitted_with_draft` false, said in the placement's
   outcome).
 - **Several devices.** The one with the cheapest pass and room is taken, and `draft-device` names it.

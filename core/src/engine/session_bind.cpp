@@ -410,7 +410,9 @@ void Session::Impl::describe_run(Opening & o) {
         ri.drop_renorm = cfg.moe.drop_renorm;
         ri.drop_prefill = cfg.moe.drop_prefill;
         ri.substitute_lambda = cfg.moe.enabled ? cfg.moe.substitute_lambda : 0.0f;
-        ri.dense_weights = dense_weights_mode_name(cfg.moe.dense_weights);
+        // What the load ended up with, not what was asked: a refused pin leaves the set copied.
+        ri.dense_weights =
+            dense_weights_mode_name(cfg.moe.enabled ? source.dense_weights_mode() : cfg.moe.dense_weights);
         if (cfg.moe.enabled) {
             const IExpertSource::Stats st = source.stats();
             ri.cache_mb = (int) units::bytes_to_mib(st.cache_budget_bytes);

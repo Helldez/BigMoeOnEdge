@@ -314,6 +314,8 @@ flowchart TD
     srv_loader_fallback["<b>srv.loader.fallback</b><br/>The plan's side would not open: open the other side"]
     srv_loader_taken["<b>srv.loader.taken</b><br/>Count the side that would not open"]
     srv_request_model["<b>srv.request.model</b><br/>A request with no model loaded"]
+    srv_chat_window["<b>srv.chat.window</b><br/>A local human conversation may trim its model history"]
+    srv_chat_window_size["<b>srv.chat.window-size</b><br/>Restore history when the serving context grows"]
     srv_chat_error["<b>srv.chat.error</b><br/>A failed turn: keep the session or drop it"]
     srv_request_budget["<b>srv.request.budget</b><br/>A request's answer budget"]
     srv_request_think["<b>srv.request.think</b><br/>A chat request's thinking switch"]
@@ -362,6 +364,7 @@ flowchart TD
     srv_load_other_side -->|"names a side"| srv_plan_other_same
     srv_load_with_other -->|"other side"| srv_loader_fallback
     srv_loader_fallback -->|"other side opened"| srv_loader_taken
+    srv_chat_window -->|"the newest trim notice has a saved start"| srv_chat_window_size
     srv_plan_admit --> srv_plan_end_current
     srv_plan_admit --> srv_plan_accept
     srv_plan_admit --> srv_plan_scope
@@ -395,7 +398,8 @@ flowchart TD
     srv_load_fallback -.-> srv_load_prefill_unconfirmed
     srv_load_prefill_unconfirmed -.-> srv_load_with_other
     srv_load_with_other -.-> srv_request_model
-    srv_request_model -.-> srv_chat_error
+    srv_request_model -.-> srv_chat_window
+    srv_chat_window -.-> srv_chat_error
     srv_chat_error -.-> srv_request_budget
     srv_request_budget -.-> srv_request_think
     srv_request_think -.-> srv_request_sampling
@@ -685,6 +689,21 @@ flowchart TD
 - With `--autoload` → the selected model is loaded now.
 - Otherwise → refused.
 
+#### `srv.chat.window` — A local human conversation may trim its model history
+- parent: —
+- code: `server/agent.cpp` · `local_plain_chat`
+- condition: `return !conversation_reaches(conv) && conv.value("task", json(nullptr)).is_null();`
+- Only the built-in local conversation without a workspace or scheduled task opts in. The public
+  protocol endpoints do not go through this path and continue reporting context errors.
+
+#### `srv.chat.window-size` — Restore history when the serving context grows
+- parent: `srv.chat.window`
+- when: the newest trim notice has a saved start
+- code: `server/agent.cpp` · `conversation_messages`
+- condition: `if (n_ctx <= 0 || size == it->end() || !size->is_number_integer() || *size < n_ctx) break;`
+- The full transcript is tried again if the serving window grew or the notice has no known size.
+  Otherwise keep the saved start. Never fall back past this notice to an older boundary.
+
 #### `srv.chat.error` — A failed turn: keep the session or drop it
 - parent: —
 - code: `server/engine_host.cpp` · `EngineHost::chat`
@@ -973,6 +992,7 @@ check is its own pin.
 flowchart TD
     plan_facts_settle["<b>plan.facts.settle</b><br/>Read available memory once it has stopped rising"]
     plan_facts_isolated["<b>plan.facts.isolated</b><br/>Devices probed out of process"]
+    plan_facts_isolated_alive["<b>plan.facts.isolated.alive</b><br/>The device still computes after its probe"]
     plan_facts_routing["<b>plan.facts.routing</b><br/>The model's own hit curve, when a routing record fits"]
     plan_facts_knobs["<b>plan.facts.knobs</b><br/>Verdicts measured on this machine, this engine version"]
     plan_facts_drafter["<b>plan.facts.drafter</b><br/>A draft model named without --drafter is a paired one"]
@@ -1045,6 +1065,7 @@ flowchart TD
     plan_spec["<b>plan.spec</b><br/>A model drafts where its verify is priced faster than no draft"]
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
+    plan_facts_isolated -->|"in the child"| plan_facts_isolated_alive
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
@@ -1140,6 +1161,14 @@ flowchart TD
 - condition: `if (opt.isolated_probe_args)`
 - yes → each non-host device is probed in a child (`cli.auto.isolated`). A device that crashes it
   is `usable = No`.
+
+#### `plan.facts.isolated.alive` — The device still computes after its probe
+- parent: `plan.facts.isolated`
+- when: in the child
+- code: `core/src/plan/isolated_probe.cpp` · `probe_one_device`
+- condition: `if (!detail::device_computes(ggml_backend_dev_by_name(d.name.c_str()))) return false;`
+- One addition on a backend opened anew. It fails → the child fails, and the device is `usable = No`:
+  a backend can fail each graph of a lost device and leave the process running, with nothing measured.
 
 #### `plan.facts.routing` — The model's own hit curve, when a routing record fits
 - parent: —
@@ -2027,6 +2056,7 @@ flowchart TD
     open_answer_check_cache["<b>open.answer-check-cache</b><br/>The same comparison, once a device expert cache is armed"]
     open_answer_reference["<b>open.answer.reference</b><br/>The reference: held whole, or streamed"]
     open_answer_verdict["<b>open.answer.verdict</b><br/>Confirmed, differs, or could not compare"]
+    open_answer_lost["<b>open.answer.lost</b><br/>Differs, or a device lost under the check?"]
     open_answer_weigh["<b>open.answer.weigh</b><br/>Confirmed, but are the cores faster for this model's requests?"]
     open_sampler["<b>open.sampler</b><br/>The session's sampler"]
     open_spec["<b>open.spec</b><br/>Speculation and checkpoints"]
@@ -2042,7 +2072,7 @@ flowchart TD
     open_stream_overlap_map["<b>open.stream.overlap-map</b><br/>The overlap ready map"]
     open_stream_dense["<b>open.stream.dense</b><br/>How the dense weights are held"]
     open_stream_dense_held_back["<b>open.stream.dense.held-back</b><br/>Oversized or named tensors stay mapped"]
-    open_stream_dense_pin_fit["<b>open.stream.dense.pin-fit</b><br/>Pin while it fits, then ordinary memory"]
+    open_stream_dense_pin_fit["<b>open.stream.dense.pin-fit</b><br/>Pinned whole, or copied whole"]
     open_stream_dense_rows["<b>open.stream.dense.rows</b><br/>Row tables that qualify"]
     open_stream_release["<b>open.stream.release</b><br/>Hand the model's mapping back"]
     open_stream_drop_page_cache["<b>open.stream.drop-page-cache</b><br/>Hand the page cache back"]
@@ -2092,6 +2122,7 @@ flowchart TD
     open_ctx_v_f16 -->|"still no context"| open_ctx_ubatch_halve
     open_answer_check -->|"checking"| open_answer_reference
     open_answer_check -->|"checking"| open_answer_verdict
+    open_answer_verdict -->|"differs"| open_answer_lost
     open_answer_check -->|"confirmed"| open_answer_weigh
     open_stream -->|"streaming"| open_stream_bind
     open_stream_bind -->|"capturing"| open_stream_servable
@@ -2447,6 +2478,15 @@ flowchart TD
 - `matches` = the rows' next tokens agree at `verify_min_agree`.
 - The context too narrow, the probe not tokenizing, or a decode or copy failing → Unchecked.
 
+#### `open.answer.lost` — Differs, or a device lost under the check?
+- parent: `open.answer.verdict`
+- when: differs
+- code: `core/src/engine/device_answer.cpp` · `check_device_answer`
+- condition: `if (a.verdict == DeviceAnswer::Verdict::Differs && !decode_probe(placed, probe, widths, n_vocab, dev_rows)) {`
+- The sequence is decoded on the device once more. It fails → Unchecked: a device lost on its last piece
+  left rows nobody computed, and no word is kept against its answers.
+- It decodes → Differs stands.
+
 #### `open.answer.weigh` — Confirmed, but are the cores faster for this model's requests?
 - parent: `open.answer-check`
 - when: confirmed
@@ -2573,13 +2613,14 @@ flowchart TD
 - condition: `const bool too_large = avail && d.size > avail;`
 - A tensor larger than the memory available, or named in `dense_mapped` → left mapped.
 
-#### `open.stream.dense.pin-fit` — Pin while it fits, then ordinary memory
+#### `open.stream.dense.pin-fit` — Pinned whole, or copied whole
 - parent: `open.stream.dense`
 - when: Pinned
 - code: `core/src/moe/dense_weights.cpp` · `DenseWeights::read_anonymous`
 - condition: `const bool too_big = pinned && held > pio::pinned_max_bytes();`
-- Past the platform's pinned maximum, or after a pinned allocation fails → the rest is ordinary
-  private memory.
+- A tensor past the platform's pinned maximum → ordinary private memory, that tensor alone.
+- A pinned allocation is refused → every pinned buffer is freed and the whole set is read again as
+  Anonymous.
 
 #### `open.stream.dense.rows` — Row tables that qualify
 - parent: `open.stream.dense`
@@ -2883,10 +2924,12 @@ flowchart TD
     req_render["<b>req.render</b><br/>Messages or a raw prompt"]
     req_render_no_think["<b>req.render.no-think</b><br/>Thinking off on a template that cannot switch it: prefill an empty reasoning"]
     req_render_effort["<b>req.render.effort</b><br/>The reasoning effort passed to the template, or not"]
+    req_render_effort_saved["<b>req.render.effort.saved</b><br/>A saved level the template raised on"]
     req_render_grammar["<b>req.render.grammar</b><br/>The request's grammar, or the template's tool grammar"]
     req_render_parallel["<b>req.render.parallel</b><br/>Several tool calls in one turn: the request's, or the template's"]
     req_tokenize["<b>req.tokenize</b><br/>Text or images"]
     req_budget["<b>req.budget</b><br/>The answer budget"]
+    req_trim_history["<b>req.trim-history</b><br/>Keep a window of complete turns for human chat"]
     req_reuse["<b>req.reuse</b><br/>Reuse the KV prefix this conversation already holds"]
     req_reuse_cut["<b>req.reuse.cut</b><br/>Cut the KV, or restore a checkpoint"]
     req_checkpoint_restore["<b>req.checkpoint.restore</b><br/>Which checkpoint can be restored"]
@@ -2915,16 +2958,20 @@ flowchart TD
     req_end_check["<b>req.end-check</b><br/>Stop the loop"]
     req_parse["<b>req.parse</b><br/>Parse the answer"]
     req_trim["<b>req.trim</b><br/>Trim the KV past what was emitted"]
-    req_backend_failed["<b>req.backend-failed</b><br/>A compute backend throws in the middle of a turn"]
+    req_backend_failed["<b>req.backend-failed</b><br/>A compute backend fails in the middle of a turn"]
+    req_backend_failed_width["<b>req.backend-failed.width</b><br/>Keep the width the device failed at"]
+    req_backend_failed_lost["<b>req.backend-failed.lost</b><br/>A graph that failed, or a device lost?"]
     req_finish["<b>req.finish</b><br/>Keep the turn, or roll it back"]
     req_abort["<b>req.abort</b><br/>Abort a graph"]
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
     req_decide_prefix_cache["<b>req.decide.prefix-cache</b><br/>decide(): keep the shared prefix's state"]
     req_render -->|"chat"| req_render_no_think
     req_render -->|"chat"| req_render_effort
+    req_render_effort -->|"the template raised"| req_render_effort_saved
     req_render -->|"chat"| req_render_grammar
     req_render -->|"tools"| req_render_parallel
     req_tokenize -->|"tokenized"| req_budget
+    req_tokenize -->|"prompt does not fit"| req_trim_history
     req_reuse -->|"prefix shorter than the KV"| req_reuse_cut
     req_reuse_cut -->|"cannot cut"| req_checkpoint_restore
     req_prefill_chunk -->|"each piece"| req_checkpoint_create
@@ -2938,6 +2985,8 @@ flowchart TD
     req_trial -->|"draft-off windows timed"| req_trial_draft_off
     req_trial -->|"trial running"| req_trial_window
     req_trial -->|"overlap stage"| req_trial_overlap_flip
+    req_backend_failed -->|"failed"| req_backend_failed_width
+    req_backend_failed_width -->|"the error was returned"| req_backend_failed_lost
     req_new_chat -.-> req_render
     req_render -.-> req_tokenize
     req_tokenize -.-> req_reuse
@@ -2999,7 +3048,18 @@ flowchart TD
 - A level (`reasoning_effort`, any value but `none`/`off`) → passed as given, to a turn that thinks.
 - `none` or `off` → passed only to a turn that does not think, and only when the template lists it
   among its own levels (read at open from llama.cpp's template caps), as llama-server does.
-- A level the template is known to raise on → refused before rendering, with the levels it takes.
+- A level the template is known to raise on → refused before rendering, with the levels it takes; one
+  that is the person's setting and not the request's (`effort_from_settings`) is left out instead, with
+  a line in the log (`settled_effort`).
+
+#### `req.render.effort.saved` — A saved level the template raised on
+- parent: `req.render.effort`
+- when: the template raised
+- code: `core/src/engine/thinking_control.cpp` · `render_with_effort`
+- condition: `if (raised.empty()) throw;`
+- llama.cpp tries the levels it knows, and a setting is free text. The level is the setting's and is what the
+  template refused (`effort_raised`) → the turn is rendered again without it.
+- The request's own level, or another cause → the turn is refused.
 
 #### `req.render.grammar` — The request's grammar, or the template's tool grammar
 - parent: `req.render`
@@ -3036,6 +3096,15 @@ flowchart TD
 - condition: `n_predict = req.n_predict > 0 ? std::min(req.n_predict, ctx_room) : ctx_room;`
 - No room left (8 tokens are kept for the turn's end) → ContextFull.
 - Otherwise → the request's budget, capped at the room, or the whole room.
+
+#### `req.trim-history` — Keep a window of complete turns for human chat
+- parent: `req.tokenize`
+- when: prompt does not fit
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prepare`
+- condition: `if (!req.trim_chat_history || res.error_kind != RunError::ContextFull) return false;`
+- A protocol request returns its original error. A local plain chat tries suffixes beginning at a user
+  message with all system messages retained. After a successful trim, forget every old checkpoint
+  and prefill the selected prompt once from an empty memory.
 
 #### `req.reuse` — Reuse the KV prefix this conversation already holds
 - parent: —
@@ -3186,7 +3255,7 @@ flowchart TD
 - parent: `req.verify`
 - when: failed
 - code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
-- condition: `if (verify_decode(s) != 0) {`
+- condition: `if (rc != 0) {`
 - Cancelled → the loop ends, and `finish` rolls back.
 - The stream failed → an I/O error. Otherwise → a decode error.
 
@@ -3276,19 +3345,38 @@ flowchart TD
   - with chat → to the kept prefix;
   - otherwise → removed (cleared if that fails).
 
-#### `req.backend-failed` — A compute backend throws in the middle of a turn
+#### `req.backend-failed` — A compute backend fails in the middle of a turn
 - parent: —
 - code: `core/src/engine/session_turn.cpp` · `Session::generate`
 - condition: `} catch (const std::exception & e) {`
-- condition: `if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {`
-- A backend that loses its device throws from inside `llama_decode` (ggml's Vulkan backend does on a
-  device lost). Caught around the prefill and the decode → the turn fails as a failed decode does
-  (`RunError::Failed`, not recoverable: `srv.chat.error` closes the session).
-- Where the throw came from a prompt pass (`Impl::prompt_pass`, around every prefill decode) and a
-  device computes part of the graph → that pass's width is recorded
-  (`MeasuredKnobs::device_failed_width`, the narrowest of the record's), and `plan.failed-width`
-  halves it on the next plan. A throw from anything else (a decode step, a host allocation, an
-  encoder) fails the turn and records nothing.
+- A backend that loses its device fails the graph, and `llama_decode` returns an error (ggml's Vulkan
+  backend), or throws from inside it. A throw is caught around the prefill and the decode → the turn
+  fails as a failed decode does (`RunError::Failed`, not recoverable: `srv.chat.error` closes the
+  session).
+
+#### `req.backend-failed.width` — Keep the width the device failed at
+- parent: `req.backend-failed`
+- when: failed
+- code: `core/src/engine/session_turn.cpp` · `Impl::keep_failed_width`
+- condition: `if (!trials.result.keep_failed_width(prompt_widest_pass, (int) llama_n_ubatch(ctx.get()))) return;`
+- It failed under a prompt pass (`Impl::prompt_pass`, around every prefill decode), or on the first
+  graph after the prompt, and a device computes part of the graph → the width of the prompt's widest
+  pass is recorded (`MeasuredKnobs::device_failed_width`, the narrowest of the record's), and
+  `plan.failed-width` halves it on the next plan. The widest, not the one that reported it: a device's
+  graph is queued, so a loss shows on a later one.
+- A widest pass narrower than both the run's graph and the narrowest a plan chooses → nothing recorded:
+  a loss under a few tokens says nothing about the width.
+- Anything else (a later decode step, a host allocation, an encoder) → nothing recorded.
+
+#### `req.backend-failed.lost` — A graph that failed, or a device lost?
+- parent: `req.backend-failed.width`
+- when: the error was returned
+- code: `core/src/engine/session_turn.cpp` · `Impl::keep_failed_width_if_lost`
+- condition: `if (rc == decode_backend_failed && device_lost()) keep_failed_width();`
+- A device of the run cannot compute one addition on a backend opened anew → it is lost, and the width is
+  recorded.
+- They all can → the graph failed for the moment (Metal, out of memory another program held): the turn
+  failed, and nothing is recorded, since the record narrows every later plan.
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —
@@ -3337,6 +3425,7 @@ flowchart TD
     tok_topk["<b>tok.topk</b><br/>The router chose: per MoE layer"]
     tok_drop_close["<b>tok.drop.close</b><br/>The previous layer's drop never saw its last weight node: load it now"]
     tok_device_ids["<b>tok.device-ids</b><br/>Router ids on a device"]
+    tok_device_ids_lost["<b>tok.device-ids.lost</b><br/>An id no expert has"]
     tok_substitute["<b>tok.substitute</b><br/>Prefer resident experts (lossy)"]
     tok_route_ahead["<b>tok.route-ahead</b><br/>Route-ahead (lossy): predict and override a later layer's choice"]
     tok_route_ahead_watchdog["<b>tok.route-ahead.watchdog</b><br/>Route-ahead disarms itself when it drifts"]
@@ -3357,6 +3446,7 @@ flowchart TD
     tok_budget["<b>tok.budget</b><br/>Move the cache budget between tokens"]
     tok_topk -->|"streaming"| tok_drop_close
     tok_topk -->|"streaming"| tok_device_ids
+    tok_device_ids -->|"copied"| tok_device_ids_lost
     tok_topk -->|"streaming"| tok_substitute
     tok_topk -->|"streaming"| tok_route_ahead
     tok_route_ahead -->|"submitting"| tok_route_ahead_watchdog
@@ -3438,6 +3528,14 @@ flowchart TD
 - condition: `if (!on_host) {`
 - The ids are copied to the host. Such a layer skips substitution, route-ahead and drop. It still
   loads.
+
+#### `tok.device-ids.lost` — An id no expert has
+- parent: `tok.device-ids`
+- when: copied
+- code: `core/src/moe/router_hook.cpp` · `RouterHook::check_device_routing`
+- condition: `if (e < 0 || e >= n)`
+- The device failed under the graph and its copy was never made. Thrown → the turn fails
+  (`req.backend-failed`), before the experts' matmul reads the id.
 
 #### `tok.substitute` — Prefer resident experts (lossy)
 - parent: `tok.topk`

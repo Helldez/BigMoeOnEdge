@@ -139,6 +139,7 @@ GenerateRequest render_request(const ChatRequest & turn) {
     gr.tool_choice = turn.tool_choice;
     gr.think = turn.think;
     gr.reasoning_effort = turn.reasoning_effort;
+    gr.effort_from_settings = turn.effort_from_settings;
     gr.json_schema = turn.json_schema;
     return gr;
 }

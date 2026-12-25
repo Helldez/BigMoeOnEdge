@@ -214,9 +214,16 @@ struct GenerateRequest {
     // to raise on is refused with the levels it takes. A front-end resolves `think` from the value
     // with think_with_effort.
     std::string reasoning_effort{};
+    // The level above is the person's setting (RunConfig::reasoning_effort), not this request's word. The
+    // setting outlives the model it was chosen for, so one this model's template is known to raise on is
+    // left out, with a line in the log, where the same level asked by the request is refused.
+    bool effort_from_settings = false;
     // Most tokens the reasoning span may take before the engine closes it with the template's own
     // close (RunConfig::reasoning_budget). -1: no limit; 0: closed as soon as it opens.
     int reasoning_budget = RunConfig::reasoning_budget_unlimited;
+    // An explicit message list owned by a human-chat client may drop whole old turns on overflow.
+    // Off for protocols whose clients handle ContextFull themselves. The system and last turn stay.
+    bool trim_chat_history = false;
 };
 
 // Teacher-forced quality measurement. The text is fixed, so every cell scores the SAME token

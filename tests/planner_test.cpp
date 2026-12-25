@@ -4714,9 +4714,10 @@ int main() {
                   "draft home, the fitter's side with no room: layers' experts move to the host to make it",
                   hd ? hd->reason : "no decision");
 
-            // A draft the fitter could not measure (a DFlash drafter needs the target's context to be
-            // measured): nothing of it is in the placement, so the plan charges it whole from its file and
-            // header, and moves more experts for it than for the weights and KV alone.
+            // A draft the fitter could not measure: nothing of it is in the placement, so the plan charges it
+            // whole from its file and header, its compute too, which the placement of a measured one holds. The rows of
+            // its layers' input the target keeps for it are allocated after both contexts, so no measurement holds them
+            // and both are charged them.
             {
                 ModelProfile read = drafted;
                 read.drafter.target_layers = 5;
@@ -4737,9 +4738,15 @@ int main() {
                                       4ull * 5 * 2048 * (uint64_t) cfg.n_ctx;
                 const Decision * dw = find(whole, "drafter-on-devices");
                 check(whole.config.spec.drafter_on_devices && part.config.spec.drafter_on_devices &&
-                          whole.config.buft_overrides.size() > part.config.buft_overrides.size() && dw &&
+                          whole.config.buft_overrides.size() >= part.config.buft_overrides.size() && dw &&
                           dw->reason.find(std::to_string(want >> 20) + " MiB of room") != std::string::npos,
-                      "draft home, a draft the fitter could not measure: charged whole from its file, more moved",
+                      "draft home, a draft the fitter could not measure: charged whole from its file",
+                      dw ? dw->reason : "no decision");
+                const uint64_t want_part = read.draft_file_bytes + seen.device_context_bytes / model.n_layer +
+                                           4ull * 5 * 2048 * (uint64_t) cfg.n_ctx;
+                dw = find(part, "drafter-on-devices");
+                check(dw && dw->reason.find(std::to_string(want_part >> 20) + " MiB of room") != std::string::npos,
+                      "draft home, a measured draft: charged the target's rows it reads beside its weights and KV",
                       dw ? dw->reason : "no decision");
             }
 
@@ -6841,6 +6848,21 @@ int main() {
               "draft on a card, armed by the plan: the cache shrinks by the draft's bytes",
               std::to_string(armed.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole) + ", charge " +
                   std::to_string(charge >> 20) + " MiB");
+        // The rows of the target's hidden states the head reads are as wide as llama.cpp says: a model with
+        // several residual streams hands its head all of them.
+        {
+            ModelProfile rows = block;
+            rows.n_embd = 2048;
+            Placement streams = busy;
+            streams.head_row_width = 4 * rows.n_embd;
+            const Plan one = plan_run(base_cfg(), card, rows, busy, keep, PlannerPolicy::defaults());
+            const Plan four = plan_run(base_cfg(), card, rows, streams, keep, PlannerPolicy::defaults());
+            const uint64_t row_bytes = 4ull * rows.n_embd * (uint64_t) (one.config.n_ctx + 1);
+            check(one.config.spec.is_mtp() && four.config.spec.is_mtp() && near(shrunk_by(one), charge + row_bytes) &&
+                      near(shrunk_by(four), charge + 4 * row_bytes),
+                  "draft on a card: the head's rows are charged at the width llama.cpp gives them",
+                  std::to_string(shrunk_by(one) >> 20) + " and " + std::to_string(shrunk_by(four) >> 20) + " MiB");
+        }
         // The draft decided off on its measurements keeps the whole cache.
         {
             ModelProfile timed = block;
