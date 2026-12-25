@@ -22,6 +22,15 @@
 其余部分在模型需要时从闪存读取。它可运行在你已有的硬件上，从手机到数据中心 GPU：仅用 CPU、集成 GPU、NPU，或一块或多块任何厂商的显卡，支持 Android、iOS、macOS、Windows
 和 Linux 五种系统。它基于 llama.cpp 构建。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/how-it-works-dark.gif">
+    <img src="docs/assets/screens/how-it-works-light.gif" width="800" alt="四个场景的无声动画。36 GB 的模型和 16 GB 的内存：最常用的专家留在内存中，其余从硬盘读取。16 GB 笔记本的方案：存储、内存、GPU 处理提示词、CPU 生成回答，每秒 20 个 token。同样的图用于手机、单显卡电脑和多显卡电脑。任何 MoE 模型、任何量化，支持 Android、iPhone、Mac、Windows 和 Linux。">
+  </picture>
+</p>
+
+<p align="center">▶ <a href="https://helldez.github.io/BigMoeOnEdge/#video">观看带配音的完整视频（英语）</a> (2:50)</p>
+
 <table align="center">
 <tr>
 <td align="center" width="25%" valign="middle">

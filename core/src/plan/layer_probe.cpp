@@ -392,14 +392,16 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     }
     for (size_t di = 0; di < n_de; ++di) {
         const Matrix & m = L.dense[di];
-        ggml_tensor * xd = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, 1);
         ggml_tensor * xw = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, k_wide_batch);
         std::vector<float> vd, vw;
         fill_input(vd, (size_t) m.ne0, ++salt);
         fill_input(vw, (size_t) (m.ne0 * k_wide_batch), ++salt);
-        inputs.emplace_back(xd, std::move(vd));
         inputs.emplace_back(xw, std::move(vw));
         for (int rep = 0; rep < L.replicas_d; ++rep) {
+            // An input of its own for each copy, the same values: a backend may compute several products of
+            // one input as a single kernel, and copies sharing it would be timed as a group no layer has.
+            ggml_tensor * xd = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, 1);
+            inputs.emplace_back(xd, vd);
             ggml_tensor * w = ggml_new_tensor_2d(ctx, m.type, m.ne0, m.ne1);
             weights.emplace_back(w, &m);
             dec_d.push_back({weight_mul_mat(ctx, w, xd, &scales), rep == 0, (double) m.bytes.size()});
