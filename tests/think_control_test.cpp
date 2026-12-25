@@ -151,6 +151,45 @@ static void effort_checks() {
     const std::string refusal = bmoe::detail::effort_refusal("max", /*think*/ true, caps);
     expect("effort: a rejected level is refused, naming the levels taken",
            !refusal.empty() && refusal.find(caps.levels.front()) != std::string::npos, refusal);
+    expect("effort: a saved level the template raises on is left out, and the template's default holds",
+           bmoe::detail::settled_effort("max", /*from_settings*/ true, /*think*/ true, caps).empty());
+    expect("effort: a request's own level is never settled away, so it is refused",
+           bmoe::detail::settled_effort("max", /*from_settings*/ false, /*think*/ true, caps) == "max");
+    expect("effort: a saved level the template takes is passed",
+           bmoe::detail::settled_effort("xhigh", /*from_settings*/ true, /*think*/ true, caps) == "xhigh");
+    // A level llama.cpp does not try: the template is the first to say it takes no such thing.
+    {
+        const auto strict = common_chat_templates_init(
+            nullptr,
+            "{%- for m in messages %}{{ m.role }}:{{ m.content }}\n{% endfor %}"
+            "{%- if reasoning_effort is defined %}"
+            "{%- if reasoning_effort not in ['low', 'high'] %}{{ raise_exception('no such effort') }}{% endif %}"
+            "effort={{ reasoning_effort }}\n{% endif %}assistant:");
+        const EffortLevels known = bmoe::detail::template_effort_levels(strict.get());
+        const auto turn = [&](const char * level, bool saved) {
+            const auto render_at = [&](const std::string & effort) {
+                common_chat_templates_inputs in;
+                common_chat_msg user;
+                user.role = "user";
+                user.content = "hi";
+                bmoe::detail::build_turn_inputs(in, {user}, true, bmoe::ThinkControl::Template, effort, known);
+                return common_chat_templates_apply(strict.get(), in);
+            };
+            return bmoe::detail::render_with_effort(level, saved, /*think*/ true, known, render_at).prompt.str();
+        };
+        const std::string without = turn("ultra", /*saved*/ true);
+        expect("effort: a saved level only the template refuses is left out of the turn",
+               without.find("effort=") == std::string::npos && without.find("hi") != std::string::npos, without);
+        expect("effort: a saved level the template takes stays",
+               turn("high", /*saved*/ true).find("effort=high") != std::string::npos);
+        bool threw = false;
+        try {
+            turn("ultra", /*saved*/ false);
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        expect("effort: the request's own level is refused, not left out", threw);
+    }
     expect("effort: a level the template takes is not refused",
            bmoe::detail::effort_refusal("xhigh", true, caps).empty() &&
                bmoe::detail::effort_refusal("max", /*think*/ false, caps).empty() &&
@@ -179,6 +218,11 @@ static void effort_checks() {
     // A real template that reads it: gpt-oss prints its level into the system turn.
     auto oss = load(BMOE_TMPL_GPTOSS);
     const EffortLevels oss_caps = bmoe::detail::template_effort_levels(oss.get());
+    // A setting saved for another model, at a level gpt-oss does not have, costs a turn nothing.
+    expect("gpt-oss: a saved level it does not take leaves its own default",
+           render_effort(oss.get(), true,
+                         bmoe::detail::settled_effort("max", /*from_settings*/ true, /*think*/ true, oss_caps),
+                         oss_caps) == render_effort(oss.get(), true, "", oss_caps));
     const std::string oss_default = render_effort(oss.get(), true, "", oss_caps);
     const std::string oss_low = render_effort(oss.get(), true, "low", oss_caps);
     expect("gpt-oss: reads reasoning_effort", !oss_caps.levels.empty());

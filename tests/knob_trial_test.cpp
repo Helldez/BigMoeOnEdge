@@ -628,6 +628,18 @@ int main() {
             check(parse_measured_knobs(format_measured_knobs(lk), mback, err) && mback.size() == 1 &&
                       mback[0].device_failed_width == 4096,
                   "record: the narrowest width a device failed at reads back");
+            // What a failure may be laid to: a pass as wide as the narrowest graph a plan chooses, or as wide as
+            // the run's own graph; never a prompt of a few tokens, whose half would slow every later one.
+            MeasuredKnobs f;
+            check(!f.keep_failed_width(20, 2048) && f.device_failed_width == 0,
+                  "failed width: a short prompt's pass is not kept");
+            check(f.keep_failed_width(2048, 2048) && f.device_failed_width == 2048,
+                  "failed width: a full pass is kept");
+            check(f.keep_failed_width(900, 2048) && f.device_failed_width == 900 && f.keep_failed_width(1500, 2048) &&
+                      f.device_failed_width == 900,
+                  "failed width: the narrowest wide pass is kept");
+            check(f.keep_failed_width(256, 256) && f.device_failed_width == 256,
+                  "failed width: a graph already narrow is kept at its own width");
         }
         // The device tier's prompt rates, as the loads that ran each side measured them: counted and read back.
         {

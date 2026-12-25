@@ -291,8 +291,8 @@ bool parse_responses_request(const json & body, const RunConfig & cfg, Responses
     // asks for reasoning (think_with_effort); absent, the configured effort and switch.
     turn.reasoning_effort = cfg.reasoning_effort;
     const json reasoning = body.value("reasoning", json());
-    if (reasoning.is_object() && string_at(reasoning, "effort"))
-        turn.reasoning_effort = *string_at(reasoning, "effort");
+    turn.effort_from_settings = !(reasoning.is_object() && string_at(reasoning, "effort"));
+    if (!turn.effort_from_settings) turn.reasoning_effort = *string_at(reasoning, "effort");
     turn.think = think_with_effort(cfg.think, turn.reasoning_effort);
     turn.reasoning_budget = cfg.reasoning_budget;
     if (!parse_request_sampling(body, SamplingDialect::Responses, turn, err)) return false;

@@ -4,6 +4,7 @@
 #include "bmoe/probe.h"
 
 #include "../io/platform_io.h"
+#include "open_device.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -166,8 +167,14 @@ bool probe_one_device(const char * model_path, const std::string & device, std::
     probe_device_support(hw, mp);
     probe_bandwidth(hw, mp);
     probe_device_costs(hw, mp);
-    for (const ComputeDevice & d : hw.devices)
-        if (!d.is_cpu) facts = device_facts_to_text(d);
+    for (const ComputeDevice & d : hw.devices) {
+        if (d.is_cpu) continue;
+        // A device lost under the measurements above gives facts with nothing measured in them: the
+        // child fails instead, as one whose device ended it does.
+        // dt:plan.facts.isolated.alive
+        if (!detail::device_computes(ggml_backend_dev_by_name(d.name.c_str()))) return false;
+        facts = device_facts_to_text(d);
+    }
     return true;
 }
 

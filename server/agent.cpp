@@ -541,6 +541,7 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
     // The person's reasoning settings, as for every other round: the level goes to the template and
     // the budget bounds each round's reasoning.
     req.reasoning_effort = cfg.reasoning_effort;
+    req.effort_from_settings = true;
     req.reasoning_budget = cfg.reasoning_budget;
     return req;
 }
