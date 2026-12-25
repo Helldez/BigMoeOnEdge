@@ -128,6 +128,7 @@ add_library(bmoe_server_core STATIC
     log_file.cpp
     run_log.cpp
     load_notice.cpp
+    storage_memo.cpp
 )
 # The platform's calendar time (platform.h) for the schedule and the backups' stamps.
 target_link_libraries(bmoe_server_core PUBLIC bmoe_core PRIVATE bmoe_monocypher bmoe_server_platform)

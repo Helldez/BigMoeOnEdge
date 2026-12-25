@@ -80,7 +80,7 @@ void register_plan_routes(httplib::Server & svr, App & app) {
         App::Planning planning{app.host, app.host.begin_planning()};
         // dt:srv.plan.measure-admitted
         if (!planning.job) return send_error(res, 409, "busy: a model is loading or being measured");
-        PlanOutcome p = app.measure_plan(planning.job);
+        PlanOutcome p = app.measure_plan(planning.job, /*measure_storage*/ true);
         const bool accepted = app.host.accept_plan(planning.job, [&] {
             // dt:srv.plan.cache
             if (p.ok) {
