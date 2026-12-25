@@ -6,7 +6,7 @@ Semantic Versioning.
 
 ## [Unreleased]
 
-## [0.60.0] - 2026-12-24
+## [0.60.0] - 2026-12-25
 
 ### Added
 - **llama.cpp moved to upstream `d5805a3` of 2026-12-23** (b13683), 182 commits past the 0.58 base. The fork's
@@ -20,6 +20,9 @@ Semantic Versioning.
   charged on top.
 
 ### Changed
+- **The README opens on a drawing of how the engine works**, silent and in a loop: a model larger than the
+  memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
+  system. In light and dark, in every language's README, with a link to the full video with a voice.
 - **Prompts may tokenize differently on some models**: upstream fixed how text is split before tokenizing for AFMoE,
   Laguna, Tiny Aya, SuperBPE, GPT-4o, Tekken and DeepSeek LLM vocabularies. Answers of models whose activation is the
   exact GELU may differ in the last digits from 0.59's.
