@@ -7,7 +7,7 @@
 namespace bmoe::server::config_formats {
 
 namespace {
-// ─────────────────────────────── JSON (with comments, JSON5 keys) ───────────────────────────────
+// ─────────────── The braces syntax: JSON (with comments, JSON5 keys) and YAML's flow style ───────────────
 
 struct JNode;
 
@@ -26,9 +26,10 @@ struct JNode {
     json value;
 };
 
-class JsonReader {
+class FlowReader {
 public:
-    explicit JsonReader(const std::string & s) : s_(s) {}
+    explicit FlowReader(const std::string & s, FlowSyntax syntax = FlowSyntax::Json, size_t at = 0)
+        : s_(s), yaml_(syntax == FlowSyntax::Yaml), i_(at) {}
 
     // The document's one value, or none (`has` false) for a text of only blanks and comments.
     bool read(JNode & root, bool & has, std::string & err) {
@@ -44,6 +45,20 @@ public:
         return true;
     }
 
+    // The one value that starts where the reader stands, and nothing after it on its last line.
+    bool read_here(JNode & n, std::string & err) {
+        if (!value(n)) return fail(err);
+        while (i_ < s_.size() && s_[i_] != '\n') {
+            const size_t at = i_;
+            if (!skip_one()) return fail(err);
+            if (i_ == at) {
+                err_ = "unexpected text after a value in braces";
+                return fail(err);
+            }
+        }
+        return true;
+    }
+
 private:
     bool fail(std::string & err) {
         if (err_.empty()) err_ = "the settings could not be read";
@@ -51,24 +66,35 @@ private:
         return false;
     }
 
+    static bool blank(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+    // Past one blank or one comment, or nowhere where neither is next. A comment stops at its line's end.
+    bool skip_one() {
+        const char c = s_[i_];
+        const char next = i_ + 1 < s_.size() ? s_[i_ + 1] : '\0';
+        // YAML's comment is a '#' that starts a line or follows a blank; JSON's are // and /* */.
+        const bool line_comment = yaml_ ? c == '#' && (i_ == 0 || blank(s_[i_ - 1])) : c == '/' && next == '/';
+        if (blank(c)) {
+            ++i_;
+        } else if (line_comment) {
+            while (i_ < s_.size() && s_[i_] != '\n')
+                ++i_;
+        } else if (!yaml_ && c == '/' && next == '*') {
+            const size_t e = s_.find("*/", i_ + 2);
+            if (e == npos) {
+                err_ = "a comment is not closed";
+                return false;
+            }
+            i_ = e + 2;
+        }
+        return true;
+    }
+
     bool skip() {
         while (i_ < s_.size()) {
-            const char c = s_[i_];
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-                ++i_;
-            } else if (c == '/' && i_ + 1 < s_.size() && s_[i_ + 1] == '/') {
-                while (i_ < s_.size() && s_[i_] != '\n')
-                    ++i_;
-            } else if (c == '/' && i_ + 1 < s_.size() && s_[i_ + 1] == '*') {
-                const size_t e = s_.find("*/", i_ + 2);
-                if (e == npos) {
-                    err_ = "a comment is not closed";
-                    return false;
-                }
-                i_ = e + 2;
-            } else {
-                break;
-            }
+            const size_t at = i_;
+            if (!skip_one()) return false;
+            if (i_ == at) break;
         }
         return true;
     }
@@ -113,8 +139,17 @@ private:
         const char q = s_[i_++];
         while (i_ < s_.size()) {
             const char c = s_[i_++];
+            if (yaml_ && c == '\n') {
+                err_ = "a string in quotes runs over several lines";
+                return false;
+            }
+            // Between single quotes YAML has one escape, the quote written twice.
+            if (yaml_ && q == '\'' && c == q && i_ < s_.size() && s_[i_] == q) {
+                out += s_[i_++];
+                continue;
+            }
             if (c == q) return true;
-            if (c != '\\') {
+            if (c != '\\' || (yaml_ && q == '\'')) {
                 out += c;
                 continue;
             }
@@ -157,6 +192,10 @@ private:
                 break;
             }
             default:
+                if (yaml_ && e != '"' && e != '\\' && e != '/') {
+                    err_ = "a string has an escape this editor does not read";
+                    return false;
+                }
                 out += e;
                 break; // \" \\ \/ \' and JSON5's identity escapes
             }
@@ -167,8 +206,31 @@ private:
 
     static bool ident_char(char c) { return std::isalnum((unsigned char) c) || c == '_' || c == '$'; }
 
+    // YAML's text without quotes, a key or a value: up to a comma, a bracket, a ": " or a comment, on one
+    // line. What YAML gives a meaning of its own at the start (an anchor, an alias, a tag) is not read.
+    bool plain(std::string & out) {
+        const size_t b = i_;
+        const auto indicator = [&](size_t at, const char * set) {
+            return at < s_.size() && std::string(set).find(s_[at]) != npos;
+        };
+        const auto ends = [&](size_t at) { return at >= s_.size() || blank(s_[at]) || indicator(at, ",[]{}"); };
+        const bool special = indicator(b, "&*!|>%@`#:\"'") || (indicator(b, "?-") && ends(b + 1));
+        while (!special && i_ < s_.size() && s_[i_] != '\n' && !indicator(i_, ",[]{}")) {
+            if (s_[i_] == ':' && ends(i_ + 1)) break;
+            if (s_[i_] == '#' && blank(s_[i_ - 1])) break;
+            ++i_;
+        }
+        while (i_ > b && blank(s_[i_ - 1]))
+            --i_;
+        out = s_.substr(b, i_ - b);
+        if (!out.empty()) return true;
+        err_ = special ? "a value is written in a way this editor does not read" : "a key or a value was expected";
+        return false;
+    }
+
     bool key(std::string & out) {
         if (i_ < s_.size() && (s_[i_] == '"' || s_[i_] == '\'')) return string(out);
+        if (yaml_) return plain(out);
         const size_t b = i_;
         while (i_ < s_.size() && ident_char(s_[i_]))
             ++i_;
@@ -251,6 +313,10 @@ private:
             std::string str;
             if (!string(str)) return false;
             n.value = str;
+        } else if (yaml_) {
+            std::string word;
+            if (!plain(word)) return false;
+            n.value = yaml_scalar(word);
         } else {
             const size_t b = i_;
             while (i_ < s_.size() && (std::isalnum((unsigned char) s_[i_]) || s_[i_] == '.' || s_[i_] == '+' ||
@@ -279,12 +345,13 @@ private:
     }
 
     const std::string & s_;
+    const bool yaml_;
     size_t i_ = 0;
     std::string err_;
 };
 
 bool json_root(const std::string & text, JNode & root, bool & has, std::string & err) {
-    JsonReader r(text);
+    FlowReader r(text);
     if (!r.read(root, has, err)) return false;
     if (has && root.kind != 'o') {
         err = "the settings are not an object";
@@ -379,47 +446,24 @@ void json_remove(std::string & text, const JNode & obj, size_t k) {
     }
 }
 
-} // namespace
-
-bool json_literal(const std::string & text, json & out) {
-    JsonReader r(text); // keeps a reference to `text`, which outlives it here
-    JNode n;
-    bool has = false;
-    std::string err;
-    if (!r.read(n, has, err) || !has) return false;
-    out = std::move(n.value);
-    return true;
+std::optional<json> value_at(const JNode & n, const ConfigPath & path, size_t from) {
+    const json * v = &n.value;
+    for (size_t d = from; d < path.size(); ++d) {
+        if (!v->is_object() || !v->contains(path[d])) return std::nullopt;
+        v = &(*v)[path[d]];
+    }
+    return *v;
 }
 
-bool json_get(const std::string & text, const ConfigPath & path, std::optional<json> & out, std::string & err) {
-    out.reset();
-    JNode root;
-    bool has = false;
-    if (!json_root(text, root, has, err)) return false;
-    if (!has) return true;
-    const json * v = &root.value;
-    for (const std::string & k : path) {
-        if (!v->is_object() || !v->contains(k)) return true;
-        v = &(*v)[k];
-    }
-    out = *v;
-    return true;
-}
-
-bool json_set(std::string & text, const ConfigPath & path, const std::optional<json> & value, std::string & err) {
-    JNode root;
-    bool has = false;
-    if (!json_root(text, root, has, err)) return false;
-    if (!has) {
-        if (!value) return true;
-        json doc = nest(path, 0, *value);
-        // nest() wraps from path[1]; the first key is the document's own member.
-        doc = json{{path[0], doc}};
-        text = (text.find_first_not_of(" \t\r\n") == npos ? std::string() : text + "\n") + doc.dump(2) + "\n";
-        return true;
-    }
+// `path[from..]` set, replaced or removed inside the object `root` of `text`.
+bool set_member(std::string & text,
+                const JNode & root,
+                const ConfigPath & path,
+                size_t from,
+                const std::optional<json> & value,
+                std::string & err) {
     const JNode * obj = &root;
-    for (size_t d = 0; d < path.size(); ++d) {
+    for (size_t d = from; d < path.size(); ++d) {
         const JMember * m = find_member(*obj, path[d]);
         const bool last = d + 1 == path.size();
         if (m) {
@@ -447,6 +491,76 @@ bool json_set(std::string & text, const ConfigPath & path, const std::optional<j
         return true;
     }
     return true;
+}
+
+} // namespace
+
+bool flow_literal(const std::string & text, FlowSyntax syntax, json & out) {
+    FlowReader r(text, syntax); // keeps a reference to `text`, which outlives it here
+    JNode n;
+    bool has = false;
+    std::string err;
+    if (!r.read(n, has, err) || !has) return false;
+    out = std::move(n.value);
+    return true;
+}
+
+bool yaml_flow_end(const std::string & text, size_t at, size_t & end, std::string & err) {
+    JNode n;
+    if (!FlowReader(text, FlowSyntax::Yaml, at).read_here(n, err)) return false;
+    end = n.end;
+    return true;
+}
+
+bool yaml_flow_get(const std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   std::optional<json> & out,
+                   std::string & err) {
+    JNode n;
+    if (!FlowReader(text, FlowSyntax::Yaml, at).read_here(n, err)) return false;
+    out = value_at(n, path, from);
+    return true;
+}
+
+bool yaml_flow_set(std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   const std::optional<json> & value,
+                   std::string & err) {
+    JNode n;
+    if (!FlowReader(text, FlowSyntax::Yaml, at).read_here(n, err)) return false;
+    if (n.kind != 'o') {
+        err = "\"" + path[from - 1] + "\" in the settings is a list, not a mapping";
+        return false;
+    }
+    return set_member(text, n, path, from, value, err);
+}
+
+bool json_get(const std::string & text, const ConfigPath & path, std::optional<json> & out, std::string & err) {
+    out.reset();
+    JNode root;
+    bool has = false;
+    if (!json_root(text, root, has, err)) return false;
+    if (has) out = value_at(root, path, 0);
+    return true;
+}
+
+bool json_set(std::string & text, const ConfigPath & path, const std::optional<json> & value, std::string & err) {
+    JNode root;
+    bool has = false;
+    if (!json_root(text, root, has, err)) return false;
+    if (!has) {
+        if (!value) return true;
+        json doc = nest(path, 0, *value);
+        // nest() wraps from path[1]; the first key is the document's own member.
+        doc = json{{path[0], doc}};
+        text = (text.find_first_not_of(" \t\r\n") == npos ? std::string() : text + "\n") + doc.dump(2) + "\n";
+        return true;
+    }
+    return set_member(text, root, path, 0, value, err);
 }
 
 } // namespace bmoe::server::config_formats

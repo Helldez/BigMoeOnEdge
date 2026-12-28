@@ -114,7 +114,7 @@ json toml_scalar(const std::string & raw) {
         }();
         if (close != npos) {
             json v;
-            if (json_literal(t.substr(0, close + 1), v)) return v;
+            if (flow_literal(t.substr(0, close + 1), FlowSyntax::Json, v)) return v;
         }
         return json(t);
     }
@@ -190,7 +190,7 @@ bool toml_get(const std::string & text, const ConfigPath & path, std::optional<j
             if (!v.empty() && v[0] == '[') {
                 // An array of scalars, read as the JSON it nearly is.
                 json a;
-                obj[name] = json_literal(v, a) ? a : json(v);
+                obj[name] = flow_literal(v, FlowSyntax::Json, a) ? a : json(v);
             } else {
                 obj[name] = toml_scalar(v);
             }

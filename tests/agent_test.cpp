@@ -1240,7 +1240,7 @@ static void config_edit_tests() {
               t == "model = \"gpt\"\n\n[profiles.x]\nmodel = \"y\"\n",
           "toml: removing both gives back the file");
 
-    // YAML: block mappings, a flow mapping on the path refused.
+    // YAML: block mappings.
     std::string y = "# hermes\nmodel:\n  default: gpt-5 # mine\n  provider: openrouter\nagent:\n  max_turns: 3\n";
     const std::string y0 = y;
     check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, json{{"api", "u"}, {"models", {{"m", {{"n", 4}}}}}},
@@ -1251,9 +1251,46 @@ static void config_edit_tests() {
     check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, std::nullopt, err) &&
               config_set(ConfigFormat::Yaml, y, {"providers"}, std::nullopt, err) && y == y0,
           "yaml: removing it gives back the same bytes");
-    std::string yf = "providers: {a: 1}\n";
-    check(!config_set(ConfigFormat::Yaml, yf, {"providers", "b"}, json(1), err) && yf == "providers: {a: 1}\n",
-          "yaml: a flow mapping on the path is refused, not rewritten");
+    // YAML's flow style (#966), wherever the braces open: a key is added inside them, the person's still
+    // reads, and removing it gives back the same bytes.
+    const std::string theirs = "http://10.0.0.2:1234/v1";
+    const std::vector<std::string> flows = {
+        // the whole file, over several lines and on one
+        "# mine\n{\n  providers:\n    {\n      other: {\n        baseUrl: " + theirs +
+            ", # kept\n        api: openai-completions\n      }\n    }\n}\n",
+        "{\n\tproviders: {\n\t\tother: {baseUrl: '" + theirs + "', models: [{id: a-b, on: true}]},\n\t},\n}\n",
+        "---\n{providers: {other: {baseUrl: " + theirs + "}}}\n",
+        "{\"providers\":{\"other\":{\"baseUrl\":\"" + theirs + "\"}}}",
+        // one key's value: on its line, closing at the key's indent, and on the line below
+        "a: 1\nproviders: {other: {baseUrl: " + theirs + "}} # mine\nz: 2\n",
+        "providers: {\n  other: {baseUrl: " + theirs + "}\n}\nz: 2\n",
+        "providers:\n  {\n    other: {baseUrl: " + theirs + "}\n  }\nz: 2\n",
+    };
+    for (const std::string & before : flows) {
+        std::string f = before;
+        const json ours = {{"api", "u: 1"}, {"models", json::array({json{{"id", "m"}, {"n", 4}}})}};
+        check(config_set(ConfigFormat::Yaml, f, {"providers", "bmoe"}, ours, err) &&
+                  config_get(ConfigFormat::Yaml, f, {"providers", "bmoe"}, v, err) && v && *v == ours &&
+                  config_get(ConfigFormat::Yaml, f, {"providers", "other", "baseUrl"}, v, err) && v && *v == theirs &&
+                  f.find("\nproviders:\n  bmoe") == std::string::npos,
+              "yaml flow: a key is added inside the braces: " + err + "\n" + f);
+        check(config_set(ConfigFormat::Yaml, f, {"providers", "bmoe"}, std::nullopt, err) && f == before,
+              "yaml flow: removing it gives back the same bytes: " + err + "\n" + f);
+    }
+    std::string yclose = "model: {\n  default: x\n}\nz: 2\n";
+    check(config_set(ConfigFormat::Yaml, yclose, {"model"}, json("mine"), err) && yclose == "model: mine\nz: 2\n",
+          "yaml flow: a value in braces is replaced up to where they close: " + yclose);
+    check(config_get(ConfigFormat::Yaml, "p: {dir: 'C:\\it''s', n: 3, s: \"3\"}\n", {"p"}, v, err) && v &&
+              *v == json{{"dir", "C:\\it's"}, {"n", 3}, {"s", "3"}},
+          "yaml flow: quotes and numbers read as YAML's");
+    // What the reader does not know is refused, and the file left as it is.
+    for (const char * bad : {"providers: &a {x: 1}\n", "providers: {x: *a}\n", "{providers: {x: !t 1}}\n",
+                             "{providers: {x: 1}\n", "providers: {x: 1} y\n", "{providers: {x: 1}}\nmore: 1\n",
+                             "providers: [a, b]\n", "providers: {x: \"a\n  b\"}\n"}) {
+        std::string f = bad;
+        check(!config_set(ConfigFormat::Yaml, f, {"providers", "b"}, json(1), err) && f == bad && !err.empty(),
+              std::string("yaml flow: refused and left as it is: ") + bad);
+    }
     std::string ys = "list:\n- id: a\n  name: A\n- id: b\n";
     check(config_get(ConfigFormat::Yaml, ys, {"list"}, v, err) && v &&
               *v == json::array({json{{"id", "a"}, {"name", "A"}}, json{{"id", "b"}}}),
@@ -1421,6 +1458,9 @@ static void catalog_round_trip_tests() {
                  "\"version\": 1\n}\n"},
         {"toml", "model = \"gpt-5\"\nmodel_provider = \"openai\"\n\n[profiles.fast]\nmodel = \"x\"\n"},
         {"yaml", "# kept\nmodel:\n  default: gpt-5\n  provider: openrouter\nproviders:\n  other:\n    api: x\n"}};
+    // The same YAML settings in its flow style, which some agents and formatters write (#966).
+    const std::string yaml_braces = "# kept\n{\n  model: {default: gpt-5, provider: openrouter},\n  providers:\n    {\n"
+                                    "      other: {\n        api: x\n      }\n    }\n}\n";
     Connections conn(catalog, (data.path / "connections.json").u8string());
     ConnectFacts f = test_facts(home.path);
     f.vision = true;
@@ -1448,31 +1488,34 @@ static void catalog_round_trip_tests() {
     for (const json & c : catalog["clients"]) {
         if (!c.contains("files")) continue;
         ++agents;
-        const std::string id = c["id"];
-        std::map<std::string, std::string> files;
-        for (const json & file : c["files"]) {
-            const std::string path =
-                (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
-            files[path] = before.at(file["format"]);
-            spit(fs::u8path(path), files[path]);
+        for (const bool braces : {false, true}) {
+            const std::string id = c["id"];
+            std::map<std::string, std::string> files;
+            for (const json & file : c["files"]) {
+                const std::string path =
+                    (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
+                files[path] = braces && file["format"] == "yaml" ? yaml_braces : before.at(file["format"]);
+                spit(fs::u8path(path), files[path]);
+            }
+            json result;
+            int status = 0;
+            std::string err;
+            check(conn.connect(id, f, result, status, err), id + ": connects: " + err);
+            bool changed = true;
+            for (const auto & [path, text] : files)
+                changed = changed && slurp(fs::u8path(path)) != text;
+            check(changed, id + ": every file it names is changed");
+            check(conn.list(f, true)["clients"].size() > 0 && conn.refresh(f).empty(),
+                  id + ": up to date after Connect");
+            check(conn.disconnect(id, f, result, status, err), id + ": disconnects: " + err);
+            bool same = true;
+            for (const auto & [path, text] : files) {
+                const bool eq = slurp(fs::u8path(path)) == text;
+                if (!eq) std::printf("  %s:\n%s\n", path.c_str(), slurp(fs::u8path(path)).c_str());
+                same = same && eq;
+            }
+            check(same, id + ": Disconnect gives back every file byte for byte");
         }
-        json result;
-        int status = 0;
-        std::string err;
-        check(conn.connect(id, f, result, status, err), id + ": connects: " + err);
-        bool changed = true;
-        for (const auto & [path, text] : files)
-            changed = changed && slurp(fs::u8path(path)) != text;
-        check(changed, id + ": every file it names is changed");
-        check(conn.list(f, true)["clients"].size() > 0 && conn.refresh(f).empty(), id + ": up to date after Connect");
-        check(conn.disconnect(id, f, result, status, err), id + ": disconnects: " + err);
-        bool same = true;
-        for (const auto & [path, text] : files) {
-            const bool eq = slurp(fs::u8path(path)) == text;
-            if (!eq) std::printf("  %s:\n%s\n", path.c_str(), slurp(fs::u8path(path)).c_str());
-            same = same && eq;
-        }
-        check(same, id + ": Disconnect gives back every file byte for byte");
     }
     check(agents >= 8, "the catalog's agents were all tried");
 }

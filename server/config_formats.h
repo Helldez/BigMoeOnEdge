@@ -49,9 +49,33 @@ inline json nest(const ConfigPath & path, size_t from, const json & value) {
     return v;
 }
 
-// `text` read as one JSON value (the lenient reader json_get uses); false when it is not one. TOML
-// borrows it for basic strings and arrays of scalars, whose syntax is JSON's.
-bool json_literal(const std::string & text, json & out);
+// JSON and YAML's flow style ({a: 1, b: [x, y]}) are one syntax of braces and commas, read by one reader
+// (config_format_json.cpp). They differ in their comments and in what text without quotes may be.
+enum class FlowSyntax { Json, Yaml };
+
+// `text` read as one value of that syntax; false when it is not one. TOML borrows JSON's for basic
+// strings and arrays of scalars, whose syntax it is.
+bool flow_literal(const std::string & text, FlowSyntax syntax, json & out);
+
+// A value in braces or brackets that starts at `at` inside a YAML text, where it ends, and `path[from..]`
+// read and written inside it. What is written there is JSON, which YAML reads as it is. What the reader
+// does not know (an anchor, a tag, a string over several lines) is refused, and nothing is changed.
+bool yaml_flow_end(const std::string & text, size_t at, size_t & end, std::string & err);
+bool yaml_flow_get(const std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   std::optional<json> & out,
+                   std::string & err);
+bool yaml_flow_set(std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   const std::optional<json> & value,
+                   std::string & err);
+
+// The value YAML gives a scalar's text: a number, a boolean, null, or the string itself.
+json yaml_scalar(const std::string & raw);
 
 bool json_get(const std::string & text, const ConfigPath & path, std::optional<json> & out, std::string & err);
 bool json_set(std::string & text, const ConfigPath & path, const std::optional<json> & value, std::string & err);
