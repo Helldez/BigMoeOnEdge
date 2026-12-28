@@ -1277,6 +1277,10 @@ static void config_edit_tests() {
         check(config_set(ConfigFormat::Yaml, f, {"providers", "bmoe"}, std::nullopt, err) && f == before,
               "yaml flow: removing it gives back the same bytes: " + err + "\n" + f);
     }
+    std::string yempty = "---\n{}\n";
+    check(config_set(ConfigFormat::Yaml, yempty, {"p"}, json(1), err) && yempty.rfind("---\n{", 0) == 0 &&
+              config_get(ConfigFormat::Yaml, yempty, {"p"}, v, err) && v && *v == 1,
+          "yaml flow: an empty mapping below a document marker is filled in below it: " + yempty);
     std::string yclose = "model: {\n  default: x\n}\nz: 2\n";
     check(config_set(ConfigFormat::Yaml, yclose, {"model"}, json("mine"), err) && yclose == "model: mine\nz: 2\n",
           "yaml flow: a value in braces is replaced up to where they close: " + yclose);

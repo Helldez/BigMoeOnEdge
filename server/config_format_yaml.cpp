@@ -233,13 +233,16 @@ size_t yaml_flow_at(const std::vector<YLine> & L, int idx, int stop) {
 }
 
 // Where the settings start when all of them are one mapping in braces, npos when they are not. A bare `{}`
-// is an empty file, as agents write a fresh one, and is filled in as a block (yaml_doc).
+// is an empty file, as agents write a fresh one, and is filled in as a block (yaml_doc); below a `---` it is
+// filled in where it stands, since a block above the marker would be another document.
 size_t yaml_flow_root(const std::string & text) {
+    bool marked = false;
     for (size_t b = 0; b < text.size();) {
         const size_t e = std::min(text.find('\n', b), text.size());
         const std::string line = trim(text.substr(b, e - b));
         if (!line.empty() && line[0] != '#' && line != "---")
-            return line[0] == '{' && yaml_strip_comment(line) != "{}" ? text.find('{', b) : npos;
+            return line[0] == '{' && (marked || yaml_strip_comment(line) != "{}") ? text.find('{', b) : npos;
+        marked = marked || line == "---";
         b = e + 1;
     }
     return npos;
