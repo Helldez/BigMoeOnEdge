@@ -1,4 +1,4 @@
-#include "config_formats.h"
+#include "config_format_flow.h"
 
 #include <algorithm>
 #include <cctype>
@@ -216,6 +216,43 @@ int yaml_find(const std::vector<YLine> & L, int from, int to, const std::string 
         if (yaml_entry(L[k].body, kk, rest) && kk == key) return k;
     }
     return -1;
+}
+
+// A value in braces or brackets that starts at `at`: where it ends, and `path[from..]` read and written
+// inside it. What the reader does not know (an anchor, a tag, a string over several lines) is refused, and
+// nothing is changed.
+bool yaml_flow_end(const std::string & text, size_t at, size_t & end, std::string & err) {
+    FlowNode n;
+    if (!flow_read_at(text, FlowSyntax::Yaml, at, n, err)) return false;
+    end = n.end;
+    return true;
+}
+
+bool yaml_flow_get(const std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   std::optional<json> & out,
+                   std::string & err) {
+    FlowNode n;
+    if (!flow_read_at(text, FlowSyntax::Yaml, at, n, err)) return false;
+    out = flow_value(n, path, from);
+    return true;
+}
+
+bool yaml_flow_set(std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   const std::optional<json> & value,
+                   std::string & err) {
+    FlowNode n;
+    if (!flow_read_at(text, FlowSyntax::Yaml, at, n, err)) return false;
+    if (n.kind != 'o') {
+        err = "\"" + path[from - 1] + "\" in the settings is a list, not a mapping";
+        return false;
+    }
+    return flow_set(text, n, path, from, value, err);
 }
 
 // Where the value of entry line `idx` starts in the text when it is written in braces or brackets, on the
