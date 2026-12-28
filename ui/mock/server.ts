@@ -49,7 +49,7 @@ const info = () => ({
   version: '0.39.0',
   overlap_available: true,
   planner_available: true,
-  host: { ram_total_mib: 16384, ram_available_mib: 9100, cpu_threads: 10 },
+  host: { name: 'studio', ram_total_mib: 16384, ram_available_mib: 9100, cpu_threads: 10 },
   state: engine.state,
   error: '',
   model: engine.model,

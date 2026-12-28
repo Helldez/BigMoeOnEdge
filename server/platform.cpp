@@ -73,7 +73,34 @@ std::wstring widen(const std::string & s) {
 }
 #endif
 
+// This machine's network name in UTF-8, "" when the system gives none. A name with bytes outside ASCII is
+// left out on POSIX, where nothing says what encoding they are in.
+std::string host_name() {
+#if defined(_WIN32)
+    DWORD n = 0;
+    GetComputerNameExW(ComputerNameDnsHostname, nullptr, &n);
+    std::wstring w(n, L'\0');
+    if (n == 0 || !GetComputerNameExW(ComputerNameDnsHostname, w.data(), &n)) return "";
+    w.resize(n);
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int) w.size(), nullptr, 0, nullptr, nullptr);
+    std::string out(bytes, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int) w.size(), out.data(), bytes, nullptr, nullptr);
+    return out;
+#else
+    char buf[256] = {};
+    if (gethostname(buf, sizeof(buf) - 1) != 0) return "";
+    const std::string name = buf;
+    const bool ascii = std::all_of(name.begin(), name.end(), [](char c) { return c > ' ' && c <= '~'; });
+    return ascii ? name : "";
+#endif
+}
+
 } // namespace
+
+std::string computer_name(const std::string & host_name) {
+    const std::string label = host_name.substr(0, host_name.find('.'));
+    return label == "localhost" ? "" : label;
+}
 
 json host_info() {
     unsigned long long total = 0, avail = 0;
@@ -102,7 +129,8 @@ json host_info() {
         if (key == "MemAvailable:") avail = kb * 1024ull;
     }
 #endif
-    return json{{"ram_total_mib", total >> 20},
+    return json{{"name", computer_name(host_name())},
+                {"ram_total_mib", total >> 20},
                 {"ram_available_mib", avail >> 20},
                 {"cpu_threads", std::thread::hardware_concurrency()}};
 }

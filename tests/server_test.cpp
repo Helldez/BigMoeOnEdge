@@ -54,6 +54,7 @@
 #include "param_keys.h"
 #include "server_options.h"
 #include "plan_view.h"
+#include "platform.h"
 #include "request_sampling.h"
 #include "log_file.h"
 #include "service_spec.h"
@@ -4634,6 +4635,20 @@ static void image_limit_tests() {
           "image limit: one byte past it is refused");
 }
 
+// The name a person knows this computer by (#953): what tells one server's page from another's.
+static void computer_name_tests() {
+    using platform::computer_name;
+    check(computer_name("studio") == "studio" && computer_name("studio.local") == "studio" &&
+              computer_name("node-1.lab.example.org") == "node-1",
+          "computer name: the network name's first label");
+    check(computer_name("localhost").empty() && computer_name("localhost.localdomain").empty() &&
+              computer_name("").empty(),
+          "computer name: a name every machine has is none");
+    const json host = platform::host_info();
+    check(host.at("name").is_string() && host["name"].get<std::string>().find('.') == std::string::npos,
+          "computer name: served with the machine's facts");
+}
+
 int main() {
     thermal_tests();
     service_tests();
@@ -4655,6 +4670,7 @@ int main() {
     decide_tests();
     model_files_tests();
     hf_tests();
+    computer_name_tests();
     calibration_tests();
     run_log_tests();
     load_notice_tests();

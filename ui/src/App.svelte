@@ -18,6 +18,7 @@
   import Skills from './routes/Skills.svelte';
   import Tasks from './routes/Tasks.svelte';
   import { api } from './lib/api';
+  import { tabTitle } from './lib/machine';
   import { href } from './lib/route';
   import { advisor } from './stores/advisor.svelte';
   import { agent } from './stores/agent.svelte';
@@ -134,6 +135,7 @@
   let screenTitle = $derived(router.route === 'chat' ? agent.current?.title || t('conversation.new') : t(`nav.${router.route}`));
 </script>
 
+<svelte:head><title>{tabTitle(t('app.name'), server.info?.host.name)}</title></svelte:head>
 <svelte:window bind:innerWidth={width} onkeydown={globalKey} />
 
 <a class="skip" href="#main">{t('nav.skip')}</a>

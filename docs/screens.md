@@ -26,7 +26,8 @@ written from it by `scripts/words.py`; a key any UI names that the dictionary la
 
 ## Layout
 
-- **The sidebar** (on a phone, a drawer behind a menu button in the top bar): the mark and the name;
+- **The sidebar** (on a phone, a drawer behind a menu button in the top bar): the mark and the name,
+  with the computer that answers under it (and first in the browser tab's title);
   New conversation, the column's one filled button; a search over conversation titles; the way to
   every other screen, one column, the machine first: Wizard, Models, Skills, Tasks, Server & apps,
   Settings; the conversations the server holds, each

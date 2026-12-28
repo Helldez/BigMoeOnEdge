@@ -290,3 +290,8 @@ export function paramsShort(n: number): string {
   if (g >= 1) return `${Number(g.toFixed(1))}B`;
   return `${Math.round(n / 1e6)}M`;
 }
+
+/** The browser tab's title: the computer first, since a row of tabs cuts the end off (#953). */
+export function tabTitle(app: string, computer: string | undefined): string {
+  return computer ? `${computer} · ${app}` : app;
+}

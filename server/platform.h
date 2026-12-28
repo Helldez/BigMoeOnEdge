@@ -19,8 +19,12 @@ using json = nlohmann::ordered_json;
 
 namespace bmoe::server::platform {
 
-// {ram_total_mib, ram_available_mib, cpu_threads}; a field the platform cannot report is 0.
+// {name, ram_total_mib, ram_available_mib, cpu_threads}; a field the platform cannot report is "" or 0.
 json host_info();
+
+// What a person calls the computer `host_name` is the network name of: its first label ("studio" of
+// "studio.local"), "" for a name that tells no computer from another ("localhost", what a phone answers).
+std::string computer_name(const std::string & host_name);
 
 // Where the kernel publishes its thermal zones (CpuThermal reads the CPU's there), or "" on a
 // platform that publishes none a process may read: macOS, iOS and Windows give no CPU temperature

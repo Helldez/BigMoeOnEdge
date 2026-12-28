@@ -318,7 +318,7 @@ key, under the same security statement.
   "version": "0.24.0",
   "overlap_available": true,
   "planner_available": false,
-  "host": {"ram_total_mib": 15820, "ram_available_mib": 9120, "cpu_threads": 16},
+  "host": {"name": "studio", "ram_total_mib": 15820, "ram_available_mib": 9120, "cpu_threads": 16},
   "state": "ready",
   "error": "",
   "model": {"path": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf", "name": "Qwen3-30B-A3B-Q4_K_M.gguf",
@@ -334,6 +334,9 @@ key, under the same security statement.
   "last_load": null
 }
 ```
+
+`host.name` is the computer's network name up to its first dot, `""` where it has none that tells it from
+another. The web UI shows it under the app's name and in the tab's title.
 
 `host.backend_warnings`, when present, lists the backend modules skipped at startup, with the
 reason and how to try each again. The same messages go to the log.

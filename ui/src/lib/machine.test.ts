@@ -12,6 +12,7 @@ import {
   memoryBand,
   modelSpan,
   paramsShort,
+  tabTitle,
   sortAdvisor,
   type AdvisorRow,
 } from './machine';
@@ -176,5 +177,9 @@ describe('advisor', () => {
   });
   it('says parameter counts as people do', () => {
     expect([paramsShort(35e9), paramsShort(4.5e9), paramsShort(6e8), paramsShort(0)]).toEqual(['35B', '4.5B', '600M', '']);
+  });
+  it('names the computer first in the tab, and nothing where it has no name', () => {
+    expect(tabTitle('App', 'studio')).toBe('studio · App');
+    expect([tabTitle('App', ''), tabTitle('App', undefined)]).toEqual(['App', 'App']);
   });
 });
