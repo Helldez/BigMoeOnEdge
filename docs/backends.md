@@ -250,6 +250,16 @@ The rest of the backends' variables (around three hundred in the pinned llama.cp
 OpenCL's kernel choices per quantization) select kernels, debug, or turn a feature off around a
 driver's fault; they stay ggml's to decide.
 
+**Known regression: Vulkan decode on integrated GPUs since 0.60.0** (#968). The llama.cpp base of 0.60.0
+computes an expert's gate and up matrices in one fused kernel (`MOE_GATE_UP`, upstream #33745), and on
+some integrated GPUs it is slower than the two products it replaces. On a laptop with an AMD Vega (GCN)
+integrated GPU, on Windows, LFM2-8B-A1B Q4_K_M decoded at 21.0 tok/s against 25.8 with 0.59.0 (median of 4
+alternated runs); the text is correct, and decode on the CPU and prompts read on Vulkan are not slower.
+Setting `GGML_VK_DISABLE_FUSION=1` before the engine starts brought it to 28.0. It is not an entry of the
+table above: it turns off every Vulkan fusion, and upstream measured these as a gain on NVIDIA cards. The
+fix is awaited [upstream](https://github.com/ggml-org/llama.cpp/issues/35715); this note goes with the bump
+that brings it.
+
 ## How a backend reaches the planner
 
 No rule names a backend. A device that registers is enumerated, asked for its memory, and
