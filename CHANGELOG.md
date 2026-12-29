@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **Direct per-expert slice writes for OpenCL SOA tensors in the prefill arena.** The pinned
+  `Helldez/llama.cpp` fork commit (`bmoe/opencl-slice-set`, [docs/seam.md](docs/seam.md#3e-opencl-partial-expert-writes-fork-commit))
+  adds `nb[2]`-aligned partial `set_tensor` writes across OpenCL's SOA quantized paths and exports
+  `ggml_backend_buft_supports_slice_set`, which `probe_device_support` and `DeviceExpertArena` query
+  to write one expert at a time directly into the whole slot tensor (#936, #972). Host checks pass;
+  on-device Adreno validation is still owed.
+
 ### Fixed
 - **The real-layer device probe matches llama.cpp's routing-index layout.** It built routing indices
   as contiguous `[k, n_tokens]` tensors instead of 2-D views strided by the expert count as

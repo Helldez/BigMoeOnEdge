@@ -314,6 +314,41 @@ every platform: the free memory is the backend's own query, no `#ifdef`, no envi
 Linux, Android and macOS that query reports all RAM as free, so the check sees a model larger than the
 RAM, not memory other processes hold. Sunset: dropped at the bump where upstream checks the size itself.
 
+## 3e. OpenCL partial expert writes (fork commit)
+
+With `GGML_OPENCL_SOA_Q`, OpenCL splits each quantized weight tensor into separate aligned component
+subbuffers (`d`, `q`, `s`, ...), padding every tensor by up to four alignment steps. The prefill
+arena cannot place standalone single-expert tensors inside that layout, because one expert's padded
+allocation exceeds its share of the whole tensor.
+
+The fork commit on `bmoe/opencl-slice-set` (`Helldez/llama.cpp`, touching only
+`ggml/src/ggml-opencl/`) lets the arena keep one whole slot tensor per projection variant and write
+one expert at a time with `ggml_backend_tensor_set(w.t, src, e * nb[2], nb[2])`:
+
+- **Capability discovery**: the OpenCL registry's `get_proc_address` exports
+  `ggml_backend_buft_supports_slice_set`, spelled once in `core/src/util/backend_procs.h` and held
+  to the pin by `llama_contract`. It returns true for contiguous non-view tensors with `ne[2] > 1`
+  and `ne[3] == 1` in an OpenCL buffer type.
+- **Slice writes on SOA types**: all 22 SOA conversion branches in `repack.cpp` accept
+  `nb[2]`-aligned partial writes covering fewer than `ne[2]` experts. Each slice is uploaded into
+  reusable grow-only scratch buffers on the backend context (`prealloc_repack_src`,
+  `prealloc_repack_dst`, and `prealloc_repack_aux` for expanded dp4a scale/min buffers), converted
+  with the matching kernel (flat or Adreno `trans4_ns`), copied into each component subbuffer at
+  `e0 * (component_size / n_expert)`, and drained with `clFinish` before scratch subbuffers are
+  released. Existing `cl_mem` images and dp4a auxiliary buffers are created once and reused.
+- **Keying and locking**: SOA membership sets (`soa_extras`, `q4_0_soa_extras`, `q8_0_soa_extras`)
+  are keyed by `tensor->extra` instead of `const ggml_tensor *`, so rebound tensors whose `->extra`
+  mirrors their slot twin keep recognizing SOA state and repeated writes reuse their subbuffers.
+  `set_tensor_mutex` on `ggml_backend_opencl_context` serializes concurrent loader writes that share
+  the repack kernels, scratch pools, and extra pools.
+
+In the arena (`core/src/moe/device_arena.cpp`), slot tensors keep the model tensor's name so
+name-based kernel selection matches the live layer tensor, and dense loader threads copy
+`twin->extra` back onto the bound layer tensor after `set_tensor` when a backend replaces `->extra`
+on first write. On-device Adreno verification (`test-backend-ops` and `--prefill-verify`) is still
+owed (#936). Sunset: dropped when upstream OpenCL supports `nb[2]`-aligned partial `set_tensor` on
+SOA weights and exports the capability query (or an equivalent public path).
+
 A model smaller than the RAM is still prefetched, and on Linux that prefetch maps every page into the
 process (`MAP_POPULATE`), where page-cache advice cannot drop it while the mapping lives. The streamer
 does not rely on the check for that case: once it has rebound the experts it hands their pages back from

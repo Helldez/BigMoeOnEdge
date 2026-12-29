@@ -73,7 +73,8 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
 - `third_party/llama.cpp` — the pinned submodule: upstream plus the commits on the fork branch hard
   rule 1 describes (`docs/seam.md`): the expert-ready hook `--overlap` needs, the Hexagon backend's
   weight writes and fused-output fix the NPU prefill's streamed slots need, the prefetch skipped for a
-  model larger than memory (section 3d), and, since 0.51.0 and by decision, the experimental device
+  model larger than memory (section 3d), OpenCL `nb[2]`-aligned partial writes on SOA weights (section
+  3e), and, since 0.51.0 and by decision, the experimental device
   expert cache with the RPC fix its gates need and a CUDA matrix-vector tuning (section 3c). Everything
   else builds against stock upstream. The backend entry points the engine asks for by name are spelled
   once, in `core/src/util/backend_procs.h`, and the `llama_contract` test holds the pin to them.

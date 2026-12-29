@@ -28,6 +28,10 @@ inline constexpr const char * k_buffer_host_base = "ggml_backend_buffer_get_host
 inline constexpr const char * k_register_host_buffer = "ggml_backend_register_host_buffer";
 inline constexpr const char * k_unregister_host_buffer = "ggml_backend_unregister_host_buffer";
 
+// Reports whether a backend buffer type supports nb[2]-aligned partial set_tensor writes directly
+// into a contiguous 3-D expert tensor (e.g. OpenCL SOA weights in the fork, docs/seam.md section 3e).
+inline constexpr const char * k_buft_supports_slice_set = "ggml_backend_buft_supports_slice_set";
+
 // The RPC backend: its devices are added by naming a server, which is how a backend is known to be
 // remote, and the server a test fronts the CPU with.
 inline constexpr const char * k_rpc_add_server = "ggml_backend_rpc_add_server";

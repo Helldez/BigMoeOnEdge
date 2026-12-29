@@ -719,12 +719,13 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
             // Ask whether this device's buffer layout lets the prefill arena address and write one
             // routed expert at a time (the same geometric check DeviceExpertArena::size_slots runs).
             if (ggml_backend_buffer_type_t dev_buft = ggml_backend_dev_buffer_type(dev)) {
+                const SliceSetCheckFn slice_fn = device_slice_set_fn(dev);
                 bool checked = false;
                 bool all_ok = true;
                 if (!model.expert_specs.empty()) {
                     for (const ModelProfile::ExpertTensorSpec & spec : model.expert_specs) {
                         const ExpertSlotLayout sl = check_expert_slot_layout(
-                            dev_buft, (ggml_type) spec.type_id, spec.ne0, spec.ne1, (int64_t) model.n_expert);
+                            dev_buft, (ggml_type) spec.type_id, spec.ne0, spec.ne1, (int64_t) model.n_expert, slice_fn);
                         if (sl.failure == ExpertSlotLayout::Failure::BadArgs) continue;
                         checked = true;
                         if (!sl.ok) {
@@ -737,8 +738,8 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
                         const ggml_type type = (ggml_type) id;
                         const int64_t blk = ggml_blck_size(type);
                         if (blk <= 0) continue;
-                        const ExpertSlotLayout sl =
-                            check_expert_slot_layout(dev_buft, type, blk * 8, blk * 8, (int64_t) model.n_expert);
+                        const ExpertSlotLayout sl = check_expert_slot_layout(dev_buft, type, blk * 8, blk * 8,
+                                                                             (int64_t) model.n_expert, slice_fn);
                         if (sl.failure == ExpertSlotLayout::Failure::BadArgs) continue;
                         checked = true;
                         if (!sl.ok) {

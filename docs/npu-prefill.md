@@ -100,8 +100,10 @@ So the plan refuses OpenCL on correctness whatever its speed, finds Vulkan no fa
 cores, and arms the NPU where the ledger has room: it did at a 4096 context with 4.3 GB
 available, and refused it on memory at a 20000 context. Forced by hand, a 1727-token prompt
 prefilled in 85 s on Vulkan in fp32 against 65 s on four cores, and the fp16 Vulkan prefill
-produced text that was not text. OpenCL named by hand is refused by the arena: the backend pads
-every quantized tensor's allocation, so one expert does not fit its share of the slot. What the
+produced text that was not text. OpenCL used to be refused by the arena because its padded SOA
+allocations do not fit standalone single-expert tensors; the fork commit in [seam.md](seam.md#3e-opencl-partial-expert-writes-fork-commit)
+adds `nb[2]`-aligned partial `set_tensor` writes so the arena writes directly into the whole slot
+tensor (#936). On-device Adreno validation of that path is still owed. What the
 GPU buys on this phone is nothing yet; what the run bought is that the rule said so before a user
 did. The load with the NPU armed then ended in the allocator, twice, before the first token
 ([#264](https://github.com/Helldez/BigMoeOnEdge/issues/264), since fixed): the NPU figure above is
