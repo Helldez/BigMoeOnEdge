@@ -12,7 +12,9 @@ Semantic Versioning.
   the batch's `wall_ms` and fed the zeroed carry-along rows (`wall_ms = 0`) into the live EMAs and sparklines (and
   `scripts/bench-analyze.py` computed per-token percentiles without `mtp_batch`). Live consumers now compute
   `(1000 * mtp_batch) / wall_ms` on timed rows only, advance web EMAs as ratios of smoothed token/time/byte sums,
-  scale live mobile breakdowns per token, and skip carry-along rows for rates while still updating state fields.
+  scale live mobile breakdowns per token, and skip carry-along rows for rates while still updating state fields. The
+  speed under an answer being written on Android is the same ratio: it averaged each pass's rate, which read high
+  when passes confirm different numbers of tokens.
 
 ## [0.60.0] - 2026-12-25
 

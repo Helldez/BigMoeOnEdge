@@ -10,7 +10,9 @@ data class Telemetry(
     var step: Int = 0,
     var steps: Int = 0,
     var wallMs: Double = 0.0,
+    // The timed pass the figures below are of: the tokens it confirmed and the step of its first.
     var mtpBatch: Int = 1,
+    var passStep: Int = 0,
     var computeMs: Double = 0.0,
     // The measured, wall-additive flash term, as the server chose it for the run's mode: the blocking
     // read in serial, the wall time compute sat idle on a read under overlap (`flash_wait_ms`). The
@@ -192,6 +194,7 @@ fun Telemetry.applyToken(o: JSONObject): Telemetry = apply {
     val w = o.optDouble("wall_ms", 0.0)
     if (w > 0.0) {
         wallMs = w
+        passStep = step
         mtpBatch = o.optInt("mtp_batch", 1).coerceAtLeast(1)
         computeMs = o.optDouble("compute_ms", 0.0)
         flashWaitMs = o.optDouble("flash_wait_ms", 0.0)

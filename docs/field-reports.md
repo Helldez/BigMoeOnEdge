@@ -183,6 +183,19 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### The live speed reads far below the answer's average (#973)
+
+- **Seen on** 0.59.0, a machine with two 8 GB cards, Qwen4-35B-A3B: about 3.6 tok/s on the Metrics page while
+  the finished answer averages 33.6.
+- **How to recognise it.** The speed shown while an answer is written is several times lower than the one under
+  the finished answer, and the disk figures dip with it. The finished answer's figure is the right one.
+- **Cause.** Confirmed in the code, and reproduced with the page's own functions. With speculative drafts one
+  pass confirms several tokens and its first row carries the whole pass's time, the others zero. The page
+  divided one token by that time and averaged the zeros in; the phone apps ignored the group's size too. That
+  drafts were on in the reported run is likely, not confirmed.
+- **Fixed in** the next release: every app counts the tokens a pass confirmed over the time it took.
+- **Workaround.** Read the finished answer's figure. Only the display was wrong, never the speed.
+
 ### A phone's NPU is never named: the build has no skel for the arch the DSP reports (#767)
 
 - **Seen on** 0.50.1, Android, a 16 GB phone whose Hexagon reports arch v85, Qwen3.6-35B-A3B Q4_K_M:
