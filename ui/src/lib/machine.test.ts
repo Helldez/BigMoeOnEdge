@@ -182,4 +182,8 @@ describe('advisor', () => {
     expect(tabTitle('App', 'studio')).toBe('studio · App');
     expect([tabTitle('App', ''), tabTitle('App', undefined)]).toEqual(['App', 'App']);
   });
+  it('marks the tab of a computer that is answering, named or not', () => {
+    expect(tabTitle('App', 'studio', true)).toBe('● studio · App');
+    expect(tabTitle('App', undefined, true)).toBe('● App');
+  });
 });
