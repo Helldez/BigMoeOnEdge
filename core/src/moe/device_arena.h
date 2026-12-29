@@ -182,9 +182,11 @@ private:
         void * host_extra[ExpertLayout::max_slots] = {};
         int variant[ExpertLayout::max_slots] = {}; // which slot tensor of the projection this layer uses
     };
-    // A slot tensor for one (type, shape) variant of a projection, and a view per expert into it.
+    // A slot tensor for one (type, shape) variant of a projection, and either a single-expert tensor
+    // per expert or direct nb[2]-aligned slice writes into `t` when the backend supports them.
     struct Twin {
         ggml_tensor * t = nullptr;
+        bool slice_set = false;
         std::vector<ggml_tensor *> views;
     };
     struct Task {
@@ -256,6 +258,7 @@ private:
     size_t n_slot_tensors_ = 0;
     size_t region_off_[ExpertLayout::max_slots] = {};
     std::vector<const ggml_tensor *> variants_[ExpertLayout::max_slots];
+    std::vector<bool> variant_slice_set_[ExpertLayout::max_slots];
     bool build_slots(std::string & err);
     // init, in order: the layers and their variants, the slots' layout, then the loaders.
     bool collect_layers(const std::vector<LayerExperts> & layers,

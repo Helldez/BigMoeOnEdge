@@ -5,6 +5,8 @@
 #include "ggml-backend-impl.h"
 
 #include <cstdio>
+#include <cstring>
+#include <string>
 
 namespace {
 
@@ -41,6 +43,18 @@ ggml_backend_buffer_type make_buft(size_t (*fn)(ggml_backend_buffer_type_t, cons
     ggml_backend_buffer_type b{};
     b.iface.get_alloc_size = fn;
     return b;
+}
+
+std::string last_slice_tensor_name;
+
+bool slice_set_yes(ggml_backend_buffer_type_t, const ggml_tensor * t) {
+    last_slice_tensor_name = t && t->name[0] ? t->name : "";
+    return true;
+}
+
+bool slice_set_no(ggml_backend_buffer_type_t, const ggml_tensor * t) {
+    last_slice_tensor_name = t && t->name[0] ? t->name : "";
+    return false;
 }
 
 } // namespace
@@ -95,6 +109,46 @@ int main() {
         const ExpertSlotLayout sl = check_expert_slot_layout(&expanded, GGML_TYPE_Q4_K, 512, 256, 16);
         check(sl.ok && sl.share_bytes == nb2 + 256 && sl.one_bytes == nb2 + 256,
               "uniform per-expert expansion accepted");
+    }
+
+    // Slice-set capability: padded/uneven layouts are accepted when the backend accepts nb[2]-aligned
+    // partial writes on the whole tensor and whole_bytes covers ggml_nbytes(whole).
+    {
+        ggml_backend_buffer_type padded = make_buft(alloc_fixed_pad_512);
+        const size_t nb2 = ggml_row_size(GGML_TYPE_Q4_K, 512) * 512;
+
+        last_slice_tensor_name.clear();
+        const ExpertSlotLayout yes = check_expert_slot_layout(&padded, GGML_TYPE_Q4_K, 512, 512, 512, slice_set_yes,
+                                                              "blk.0.ffn_gate_exps.weight");
+        check(yes.ok && yes.slice_set && yes.failure == ExpertSlotLayout::Failure::None,
+              "fixed pad accepted with slice_set");
+        check(yes.share_bytes == nb2 && yes.one_bytes == nb2 && yes.whole_bytes == nb2 * 512 + 512,
+              "slice_set reports nb2 share and whole alloc");
+        check(last_slice_tensor_name == "blk.0.ffn_gate_exps.weight", "tensor_name forwarded to slice_set probe");
+
+        const ExpertSlotLayout no =
+            check_expert_slot_layout(&padded, GGML_TYPE_Q4_K, 512, 512, 512, slice_set_no, "blk.0.ffn_up_exps.weight");
+        check(!no.ok && !no.slice_set && no.failure == ExpertSlotLayout::Failure::SingleExceedsShare,
+              "fixed pad still rejected when slice_set returns false");
+        check(last_slice_tensor_name == "blk.0.ffn_up_exps.weight", "tensor_name forwarded when slice_set declines");
+
+        ggml_backend_buffer_type uneven = make_buft(alloc_uneven_64);
+        const size_t uneven_nb2 = ggml_row_size(GGML_TYPE_Q4_K, 512) * 256;
+        const ExpertSlotLayout uneven_yes =
+            check_expert_slot_layout(&uneven, GGML_TYPE_Q4_K, 512, 256, 24, slice_set_yes);
+        check(uneven_yes.ok && uneven_yes.slice_set && uneven_yes.share_bytes == uneven_nb2 &&
+                  uneven_yes.whole_bytes == uneven_nb2 * 24 + 64,
+              "uneven total accepted with slice_set");
+
+        ggml_backend_buffer_type small = make_buft(alloc_undersized);
+        const ExpertSlotLayout small_yes =
+            check_expert_slot_layout(&small, GGML_TYPE_Q4_K, 512, 256, 16, slice_set_yes);
+        check(!small_yes.ok && !small_yes.slice_set && small_yes.failure == ExpertSlotLayout::Failure::UnevenOrSmall,
+              "undersized total still rejected with slice_set");
+
+        const ExpertSlotLayout single_yes =
+            check_expert_slot_layout(&padded, GGML_TYPE_Q4_K, 512, 512, 1, slice_set_yes);
+        check(single_yes.ok && !single_yes.slice_set, "n_expert == 1 does not take slice_set shortcut");
     }
 
     // Invalid arguments.

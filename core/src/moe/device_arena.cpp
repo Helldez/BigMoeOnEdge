@@ -194,14 +194,17 @@ bool DeviceExpertArena::size_slots(ggml_backend_dev_t dev,
                                    const std::vector<const ggml_tensor *> (&variants)[ExpertLayout::max_slots],
                                    std::string & err) {
     ggml_backend_buffer_type_t buft = ggml_backend_dev_buffer_type(dev);
+    const SliceSetCheckFn slice_fn = device_slice_set_fn(dev);
     const size_t align = ggml_backend_buft_get_alignment(buft);
     size_t region_off[ExpertLayout::max_slots] = {};
+    std::vector<bool> variant_slice_set[ExpertLayout::max_slots];
     size_t slot_size = 0;
     size_t n_tensors = 0;
     for (int p = 0; p < n_proj_; ++p) {
         size_t biggest = 0;
         for (const ggml_tensor * v : variants[p]) {
-            const ExpertSlotLayout sl = check_expert_slot_layout(buft, v->type, v->ne[0], v->ne[1], n_expert_);
+            const ExpertSlotLayout sl =
+                check_expert_slot_layout(buft, v->type, v->ne[0], v->ne[1], n_expert_, slice_fn, v->name);
             if (!sl.ok) {
                 if (sl.failure == ExpertSlotLayout::Failure::SingleExceedsShare) {
                     err = std::string("the device pads a single expert of ") + v->name +
@@ -214,7 +217,8 @@ bool DeviceExpertArena::size_slots(ggml_backend_dev_t dev,
                 return false;
             }
             biggest = std::max(biggest, sl.whole_bytes);
-            n_tensors += 1 + (size_t) n_expert_;
+            variant_slice_set[p].push_back(sl.slice_set);
+            n_tensors += sl.slice_set ? 1 : (1 + (size_t) n_expert_);
         }
         region_off[p] = slot_size;
         slot_size += GGML_PAD(biggest, align);
@@ -223,6 +227,7 @@ bool DeviceExpertArena::size_slots(ggml_backend_dev_t dev,
 
     for (int p = 0; p < ExpertLayout::max_slots; ++p) {
         variants_[p] = variants[p];
+        variant_slice_set_[p] = std::move(variant_slice_set[p]);
         region_off_[p] = region_off[p];
     }
     slot_size_ = slot_size;
@@ -448,23 +453,28 @@ bool DeviceExpertArena::build_slots(std::string & err) {
             for (size_t v = 0; v < variants_[p].size(); ++v) {
                 Twin w;
                 w.t = ggml_dup_tensor(ctx_, variants_[p][v]);
-                ggml_format_name(w.t, "arena.s%d.p%d.v%d", s, p, (int) v);
+                // Keep the model's tensor name so backends that choose kernels by name (e.g. OpenCL
+                // MoE paths) pick the same layout for the slot tensor as for the layer tensor.
+                ggml_set_name(w.t, variants_[p][v]->name);
                 if (ggml_backend_tensor_alloc(slot_buf_[s], w.t, base + region_off_[p]) != GGML_STATUS_SUCCESS) {
                     err = std::string("cannot place an expert slot tensor for ") + variants_[p][v]->name;
                     return fail_slots();
                 }
-                // One single-expert tensor per expert, placed where the device keeps that expert. Not
-                // views: a view may not reach past the file-sized extent of its source, and on a
-                // backend whose per-expert stride is wider than the file's the last experts would.
-                const size_t stride = ggml_backend_buft_get_alloc_size(buft_, w.t) / (size_t) n_expert_;
-                for (int e = 0; e < n_expert_; ++e) {
-                    ggml_tensor * x = ggml_new_tensor_3d(ctx_, w.t->type, w.t->ne[0], w.t->ne[1], 1);
-                    if (ggml_backend_tensor_alloc(slot_buf_[s], x, base + region_off_[p] + (size_t) e * stride) !=
-                        GGML_STATUS_SUCCESS) {
-                        err = "cannot place an expert inside its slot";
-                        return fail_slots();
+                w.slice_set = variant_slice_set_[p][v];
+                if (!w.slice_set) {
+                    // One single-expert tensor per expert, placed where the device keeps that expert.
+                    // Not views: a view may not reach past the file-sized extent of its source, and on a
+                    // backend whose per-expert stride is wider than the file's the last experts would.
+                    const size_t stride = ggml_backend_buft_get_alloc_size(buft_, w.t) / (size_t) n_expert_;
+                    for (int e = 0; e < n_expert_; ++e) {
+                        ggml_tensor * x = ggml_new_tensor_3d(ctx_, w.t->type, w.t->ne[0], w.t->ne[1], 1);
+                        if (ggml_backend_tensor_alloc(slot_buf_[s], x, base + region_off_[p] + (size_t) e * stride) !=
+                            GGML_STATUS_SUCCESS) {
+                            err = "cannot place an expert inside its slot";
+                            return fail_slots();
+                        }
+                        w.views.push_back(x);
                     }
-                    w.views.push_back(x);
                 }
                 zmax = std::max(zmax, ggml_nbytes(w.t));
                 twins_[s][p].push_back(std::move(w));
@@ -812,9 +822,11 @@ void DeviceExpertArena::worker(int lane) {
             // Host-resident bytes: a copy (and the backend's repack), no flash read.
             const DenseLayer & D = dense_[(size_t) task.k];
             ggml_backend_tensor_set(D.twin[(size_t) task.p], D.src[(size_t) task.p], 0,
-                                    ggml_nbytes(D.t[(size_t) task.p]));
+                                    ggml_nbytes(D.twin[(size_t) task.p]));
             {
                 std::lock_guard<std::mutex> lk(mu_);
+                // A backend that converts on first set_tensor (e.g. OpenCL SOA) replaces twin->extra.
+                if (on_device_) D.t[(size_t) task.p]->extra = D.twin[(size_t) task.p]->extra;
                 --dense_remaining_[(size_t) task.k];
                 --in_flight_;
             }
@@ -832,7 +844,10 @@ void DeviceExpertArena::worker(int lane) {
             uint64_t cb = 0;
             const void * src = cache_->resident_slice(L.il, task.e, task.p, cb);
             if (src && cb == pr.nb2) {
-                ggml_backend_tensor_set(cw.views[(size_t) task.e], src, 0, (size_t) pr.nb2);
+                if (cw.slice_set)
+                    ggml_backend_tensor_set(cw.t, src, (size_t) task.e * (size_t) pr.nb2, (size_t) pr.nb2);
+                else
+                    ggml_backend_tensor_set(cw.views[(size_t) task.e], src, 0, (size_t) pr.nb2);
                 cache_bytes_ += pr.nb2;
                 {
                     std::lock_guard<std::mutex> lk(mu_);
@@ -850,7 +865,10 @@ void DeviceExpertArena::worker(int lane) {
             failed_ = true;
         } else {
             const Twin & w = twins_[task.k % n_slots_][task.p][(size_t) L.variant[task.p]];
-            ggml_backend_tensor_set(w.views[(size_t) task.e], stage, 0, (size_t) pr.nb2);
+            if (w.slice_set)
+                ggml_backend_tensor_set(w.t, stage, (size_t) task.e * (size_t) pr.nb2, (size_t) pr.nb2);
+            else
+                ggml_backend_tensor_set(w.views[(size_t) task.e], stage, 0, (size_t) pr.nb2);
             read_bytes_ += pr.nb2;
         }
         {
