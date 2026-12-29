@@ -286,7 +286,8 @@ A model is loaded by `load_current_locked`. A request then runs on the session t
 flowchart TD
     srv_start_waiting["<b>srv.start.waiting</b><br/>The server reports startup progress before serving the app"]
     srv_defaults_overlap["<b>srv.defaults.overlap</b><br/>The server's default overlap is what the backend can do"]
-    srv_layers["<b>srv.layers</b><br/>Settings layers: defaults #lt; plan #lt; person #lt; launch"]
+    srv_layers["<b>srv.layers</b><br/>Settings layers: defaults #lt; plan #lt; model profile #lt; launch"]
+    srv_layers_model_profile["<b>srv.layers.model-profile</b><br/>Per-model settings profile lookup"]
     srv_api_think["<b>srv.api-think</b><br/>An API client thinks unless the operator said otherwise"]
     srv_config_unmet["<b>srv.config.unmet</b><br/>Which settings the plan could not follow"]
     srv_config_unmet_file["<b>srv.config.unmet-file</b><br/>A file named for another model is said to be unused"]
@@ -351,6 +352,7 @@ flowchart TD
     srv_runs_load_settable["<b>srv.runs.load-settable</b><br/>A run sets back only what a person may set"]
     srv_runs_load_stopped["<b>srv.runs.load-stopped</b><br/>A run's load stopped meanwhile answers with its own code"]
     srv_cancel_job["<b>srv.cancel.job</b><br/>Cancellation reaches work that has no session yet"]
+    srv_layers --> srv_layers_model_profile
     srv_layers -->|"API requests"| srv_api_think
     srv_config_unmet --> srv_config_unmet_file
     srv_load_auto -->|"planning, and again as the load opens"| srv_load_projector
@@ -439,22 +441,31 @@ flowchart TD
   - `n_predict` is the chat answer budget.
 - Overlap is on only where the loaded CPU backend exposes the fork's expert-ready hook.
 
-#### `srv.layers` — Settings layers: defaults < plan < person < launch
+#### `srv.layers` — Settings layers: defaults < plan < model profile < launch
 - parent: —
 - code: `server/settings_store.cpp` · `SettingsStore::build_locked`
 - condition: `if (!plan_in_force_locked(c)) return c;`
-- condition: `for (const auto * layer : {&plan_, &user_, &launch_})`
+- condition: `for (const auto & kv : plan_)`
 - The plan layer counts only while the other layers name the model it was made for (#718).
 - Each layer sets its keys through the parameter table. A value that fails to set is dropped
   silently.
 - `planning_config` builds without the plan layer, which is what the planner is given. The keys of
-  the person and launch layers are the planner's pins (`operator_keys`).
+  the active model profile and launch layers are the planner's pins (`operator_keys`).
+
+#### `srv.layers.model-profile` — Per-model settings profile lookup
+- parent: `srv.layers`
+- code: `server/settings_store.cpp` · `SettingsStore::active_user_map_locked`
+- condition: `if (active.empty()) return &user_;`
+- When a model is selected (or passed at launch), operator overrides come from that model's saved
+  profile (`models_[key]`, keyed by content fingerprint or normalized path fallback) so switching
+  models or quantizations never leaks settings across models. When no model is active, `user_` holds
+  unselected defaults.
 
 #### `srv.api-think` — An API client thinks unless the operator said otherwise
 - parent: `srv.layers`
 - when: API requests
 - code: `server/settings_store.cpp` · `SettingsStore::api_config`
-- condition: `if (!launch_.count("think") && !user_.count("think")) c.think = true;`
+- condition: `if (!launch_.count("think") && (!u || !u->count("think"))) c.think = true;`
 
 #### `srv.config.unmet` — Which settings the plan could not follow
 - parent: —
@@ -467,15 +478,17 @@ flowchart TD
 - parent: `srv.config.unmet`
 - code: `server/app.cpp` · `App::config_object`
 - condition: `if (!named.empty() && p->get(opened) != named)`
-- The projector and the adapter a load of the current model leaves out (`srv.load.projector`,
-  `srv.load.lora`) are listed beside the settings the plan could not follow.
+- The projector, adapter, and active speculative draft file (`mtp-head` when `spec=mtp`,
+  `drafter-file` when `spec=drafter`) that a load of the current model leaves out (`pair_files`)
+  are listed beside the settings the plan could not follow.
 
 #### `srv.forget-missing` — A saved model that is gone is forgotten
 - parent: —
 - code: `server/settings_store.cpp` · `SettingsStore::forget_missing_model`
-- condition: `if (it == user_.end() || it->second.empty() || exists(it->second)) return false;`
-- A model given at launch is never forgotten. A saved one whose file no longer exists is erased
-  from the settings. An unreadable path counts as existing.
+- condition: `if (selected_model_.empty() || exists(selected_model_)) return false;`
+- A model given at launch is never forgotten. A saved one whose file no longer exists is cleared
+  from `selected_model_`, while its saved profile stays in case the file returns or moved. An
+  unreadable path counts as existing.
 
 #### `srv.autoload` — Load at start
 - parent: —
@@ -574,12 +587,13 @@ flowchart TD
 - parent: `srv.load.draft-file`
 - when: a draft file is used
 - code: `server/app_load.cpp` · `pair_files`
-- condition: `return used.empty() && drafts ? named : used;`
+- condition: `return mismatch ? "" : named;`
 - The file the person named is used where it fits the model (`companion_fits`): the same vocabulary
   (token count and hash) and hidden width, target layers within the model's blocks for a draft model,
   the same architecture for a head. Otherwise the one file of the model's folder that fits is
-  (`companion_for`); none or several is no choice, and no name decides. A named file that does not fit
-  is kept only where the run was told to draft with it, so the load says what is wrong.
+  (`companion_for`); none or several is no choice, and no name decides. A readable named file that
+  does not fit the model is dropped (and reported in `unmet`); an unreadable or missing path is kept
+  so the load reports what is wrong.
 
 #### `srv.load.moot-trial` — A measurement the person's settings rule out is given up
 - parent: `srv.load.auto`

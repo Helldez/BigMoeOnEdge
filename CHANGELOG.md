@@ -6,6 +6,23 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **Per-model saved settings and run details** (#975). `settings.json` (v2, migrating v1 automatically) now stores
+  operator settings and `auto_plan` overrides per model, keyed by content fingerprint (`model_fingerprint`, falling
+  back to normalized path when unreadable), so switching between models or quantizations keeps each model's settings
+  isolated and moving or renaming a file preserves them. `GET /api/runs` keeps the last 24 runs, records
+  `cache_hit_pct` and `model_fingerprint`, and emits `non_default` (every effective parameter differing from defaults
+  or pinned, tagged with source `user`, `plan`, `auto`, or `launch`) generated directly from the parameter table.
+  `RecentRuns` on the web, Android and iOS UIs adds an expandable **Details** panel; `EngineSettings` names the active
+  model; and `POST /api/runs/load` restores that run's `auto_plan` into its model's profile without disturbing other
+  models.
+
+### Fixed
+- **Mismatched speculative draft files are dropped cleanly on load and reported in `unmet`** (#975). Readable
+  `mtp-head` and `drafter-file` companions proven not to fit the active model (such as switching from a model with an
+  external draft head to one with a built-in head) are no longer forwarded to llama.cpp. `value_text()` now formats
+  path and companion parameters as file names only, avoiding local directory leakage in `GET /api/runs`.
+
 ## [0.60.0] - 2026-12-25
 
 ### Added

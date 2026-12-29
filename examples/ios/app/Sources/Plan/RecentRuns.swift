@@ -12,6 +12,7 @@ struct RecentRuns: View {
     var onFailure: (String) -> Void = { _ in }
     @State private var runs: [RunEntry]?
     @State private var asked = ""
+    @State private var openID = ""
 
     private var busy: Bool { !asked.isEmpty || engine.info?.busyLoading == true }
     /// What brings the list back: a finished answer, and a load begun or ended.
@@ -81,7 +82,40 @@ struct RecentRuns: View {
                 }
             }
             .font(.figure(13)).foregroundStyle(Palette.text)
-            loadButton(r)
+            HStack(spacing: Grid.s) {
+                Button(Words.t(openID == r.id ? "machine.runs.hideDetails" : "machine.runs.details")) {
+                    openID = openID == r.id ? "" : r.id
+                }
+                .buttonStyle(.appSecondary)
+                loadButton(r)
+            }
+            if openID == r.id {
+                let details = r.effectiveSettings
+                VStack(alignment: .leading, spacing: 3) {
+                    if !r.sentence.isEmpty {
+                        Text(r.sentence).font(.ui(12)).foregroundStyle(Palette.text)
+                    }
+                    let meta = [
+                        r.tokens > 0 ? Words.t("machine.runs.tokens", ["n": r.tokens]) : nil,
+                        r.cacheHitPct.map { Words.t("machine.runs.cacheHit", ["pct": Int($0.rounded())]) },
+                    ].compactMap { $0 }
+                    if !meta.isEmpty {
+                        Text(meta.joined(separator: " · ")).font(.figure(12)).foregroundStyle(Palette.muted)
+                    }
+                    if details.isEmpty {
+                        Text(Words.t("machine.runs.allDefault")).font(.ui(12)).foregroundStyle(Palette.muted)
+                    } else {
+                        // words-family: machine.runs.source.
+                        ForEach(details.indices, id: \.self) { idx in
+                            let s = details[idx]
+                            let def = s.defaultText.isEmpty ? "" : " (\(Words.t("machine.runs.defaultWas", ["value": s.defaultText])))"
+                            let src = s.source.isEmpty ? "" : " [\(Words.t("machine.runs.source.\(s.source)"))]"
+                            Text("\(s.label): \(s.valueText)\(def)\(src)").font(.figure(12)).foregroundStyle(Palette.muted)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

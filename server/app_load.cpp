@@ -183,7 +183,7 @@ std::string App::load_current_locked(const PlanOutcome * given) {
     // dt:srv.load.record-current
     const auto records = [&] {
         mark_prefill_unconfirmed(effective);
-        log_run_start(requested);
+        log_run_start(requested, effective);
     };
     if (planning.job) {
         if (!host.accept_plan(planning.job, records)) return k_load_stopped;
@@ -271,8 +271,12 @@ void App::pair_files(RunConfig & cfg, bool weigh) {
         // dt:srv.load.draft-file
         if (!drafts && !open) return "";
         const std::string used = lib.companion_used(kind, cfg.model_path, named);
+        if (!used.empty() || !drafts || named.empty()) return used;
+        // Drop a readable companion proven not to fit this model (e.g. another model's draft head
+        // or a model with its own built-in head); keep unreadable/missing paths so typos still error.
+        const bool mismatch = !lib.probe(cfg.model_path).arch.empty() && !lib.probe(named).arch.empty();
         // dt:srv.load.draft-file-kept
-        return used.empty() && drafts ? named : used;
+        return mismatch ? "" : named;
     };
     s.drafter_file = file(CompanionKind::Drafter, s.drafter_file, s.is_drafter());
     s.mtp_head = file(CompanionKind::DraftHead, s.mtp_head, s.is_mtp());

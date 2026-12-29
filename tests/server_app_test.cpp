@@ -992,9 +992,11 @@ int main() {
             std::ofstream f(second, std::ios::binary);
             f << "not a real model, a second one";
         }
-        check(post(cli, "/api/config", {{"values", {{"device-cache-warm", true}, {"device-cache-mb", 64}}}}, "PUT") ==
-                  200,
-              "the device warm pinned on, with a device cache");
+        check(post(cli, "/api/config",
+                   {{"values", {{"model", second.u8string()}, {"device-cache-warm", true}, {"device-cache-mb", 64}}},
+                    {"auto_plan", false}},
+                   "PUT") == 200,
+              "the device warm pinned on, with a device cache, on the second model");
         // The log, read for this load. The engine host's sink goes back to the plain stderr one after it: this
         // block is the last, and nothing after it reads the log.
         struct Logged {
@@ -1034,6 +1036,99 @@ int main() {
               {"reset", json::array({"device-cache-warm", "device-cache-mb"})},
               {"auto_plan", true}},
              "PUT");
+
+        // ── #975: per-model settings persist across switches, and /api/runs carries redacted non_default details ──
+        check(post(cli, "/api/config",
+                   {{"values", {{"model", model.u8string()}, {"ctx-size", 8192}, {"temp", 0.4}}}, {"auto_plan", false}},
+                   "PUT") == 200,
+              "model A configured with its own settings and auto_plan off");
+        {
+            const int before = opened();
+            check(post(cli, "/api/session/load", {{"model", model.u8string()}}) == 202 &&
+                      sc.wait([&] { return sc.opened > before; }) &&
+                      wait_info(cli,
+                                [](const json & i) {
+                                    return ready(i) &&
+                                           i.value("model", json::object()).value("name", "") == "fake.gguf";
+                                }),
+                  "model A loaded");
+        }
+        const json runs_a = get_json(cli, "/api/runs").value("runs", json::array());
+        check(!runs_a.empty() && runs_a[0].contains("non_default") && runs_a[0]["non_default"].is_array(),
+              "runs include non_default settings array");
+        const std::string run_a_id = runs_a[0].value("id", "");
+        bool saw_user_ctx = false, leaked_dir = false;
+        const std::string dir_str = dir.u8string();
+        for (const json & s : runs_a[0].value("non_default", json::array())) {
+            if (s.value("key", "") == "ctx-size" && s.value("source", "") == "user") saw_user_ctx = true;
+            if (s.dump().find(dir_str) != std::string::npos) leaked_dir = true;
+        }
+        check(saw_user_ctx && !leaked_dir, "non_default marks user ctx-size and leaks no local directory path");
+
+        // Configure model B distinctly and load it, then switch back and forth.
+        check(post(cli, "/api/config",
+                   {{"values", {{"model", second.u8string()}, {"ctx-size", 4096}, {"temp", 0.9}}}, {"auto_plan", true}},
+                   "PUT") == 200,
+              "model B configured distinctly");
+        {
+            const int before = opened();
+            check(post(cli, "/api/session/load", {{"model", second.u8string()}}) == 202 &&
+                      sc.wait([&] { return sc.opened > before; }) &&
+                      wait_info(cli,
+                                [](const json & i) {
+                                    return ready(i) &&
+                                           i.value("model", json::object()).value("name", "") == "second.gguf";
+                                }) &&
+                      config_value(cli, "ctx-size") == "4096" &&
+                      get_json(cli, "/api/config").value("auto_plan", false) == true,
+                  "loading model B keeps model B's settings and auto_plan");
+        }
+        {
+            const int before = opened();
+            check(post(cli, "/api/session/load", {{"model", model.u8string()}}) == 202 &&
+                      sc.wait([&] { return sc.opened > before; }) &&
+                      wait_info(cli,
+                                [](const json & i) {
+                                    return ready(i) &&
+                                           i.value("model", json::object()).value("name", "") == "fake.gguf";
+                                }) &&
+                      config_value(cli, "ctx-size") == "8192" &&
+                      get_json(cli, "/api/config").value("auto_plan", true) == false,
+                  "switching back to model A keeps model A's settings and auto_plan");
+        }
+        {
+            const int before = opened();
+            check(post(cli, "/api/session/load", {{"model", second.u8string()}}) == 202 &&
+                      sc.wait([&] { return sc.opened > before; }) &&
+                      wait_info(cli,
+                                [](const json & i) {
+                                    return ready(i) &&
+                                           i.value("model", json::object()).value("name", "") == "second.gguf";
+                                }) &&
+                      config_value(cli, "ctx-size") == "4096" &&
+                      get_json(cli, "/api/config").value("auto_plan", false) == true,
+                  "switching to model B keeps model B's settings and auto_plan");
+        }
+
+        // Loading run A again restores A's auto_plan and settings without touching model B's profile.
+        check(post(cli, "/api/config", {{"values", {{"model", model.u8string()}, {"ctx-size", 2048}}}}, "PUT") == 200,
+              "model A changed after its run");
+        {
+            const int before = opened();
+            check(
+                post(cli, "/api/runs/load", {{"id", run_a_id}}) == 202 && sc.wait([&] { return sc.opened > before; }) &&
+                    wait_info(cli,
+                              [](const json & i) {
+                                  return ready(i) && i.value("model", json::object()).value("name", "") == "fake.gguf";
+                              }) &&
+                    config_value(cli, "ctx-size") == "8192" &&
+                    get_json(cli, "/api/config").value("auto_plan", true) == false,
+                "loading run A again restores model A's settings and auto_plan");
+        }
+        check(post(cli, "/api/config", {{"values", {{"model", second.u8string()}}}}, "PUT") == 200 &&
+                  config_value(cli, "ctx-size") == "4096" &&
+                  get_json(cli, "/api/config").value("auto_plan", false) == true,
+              "loading run A again leaves model B's saved profile untouched");
     }
 
     const bool listening = stop_future.wait_for(k_ceiling) == std::future_status::ready;

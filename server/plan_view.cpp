@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <vector>
 
 namespace bmoe::server {
@@ -648,6 +649,9 @@ std::string value_text(const Decision & d) {
     const bool numeric = end != v.c_str();
     const std::string rest = numeric ? std::string(end) : v;
     if (const ParamDesc * p = find_param(d.knob)) {
+        // Expose only basenames for paths and companion files so local directories never leak into API views.
+        if (p->type == ParamType::Path || p->companion != CompanionKind::None)
+            return std::filesystem::u8path(v).filename().u8string();
         for (const ParamChoice & c : p->choices)
             if (c.value == v) return c.label;
         // A value with a meaning of its own reads as that meaning: "as wide as the context", not "0 tokens".

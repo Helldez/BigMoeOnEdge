@@ -11,6 +11,14 @@ public struct RunEntry: Equatable, Sendable, Identifiable {
         public let valueText: String
     }
 
+    public struct Setting: Equatable, Sendable {
+        public let key: String
+        public let label: String
+        public let valueText: String
+        public let defaultText: String
+        public let source: String
+    }
+
     public let model: String
     public let started: Date
     public let auto: Bool
@@ -20,8 +28,17 @@ public struct RunEntry: Equatable, Sendable, Identifiable {
     public let runID: String
     public let current: Bool
     public let loadable: Bool
+    public let sentence: String
+    public let tokens: Int
+    public let cacheHitPct: Double?
+    public let nonDefault: [Setting]?
 
     public var id: String { runID.isEmpty ? "\(started.timeIntervalSince1970)/\(model)" : runID }
+
+    /// Every setting to show in Details: `non_default` when sent by the server, else `changed` as user-set.
+    public var effectiveSettings: [Setting] {
+        nonDefault ?? changed.map { Setting(key: $0.key, label: $0.label, valueText: $0.valueText, defaultText: "", source: "user") }
+    }
 
     init(_ j: JSON) {
         model = j["model"].string(or: "")
@@ -35,6 +52,14 @@ public struct RunEntry: Equatable, Sendable, Identifiable {
         runID = j["id"].string(or: "")
         current = j["current"].bool(or: false)
         loadable = j["loadable"].bool(or: false)
+        sentence = j["sentence"].string(or: "")
+        tokens = j["tokens"].int(or: 0)
+        cacheHitPct = j["cache_hit_pct"].double.flatMap { $0 >= 0 ? $0 : nil }
+        nonDefault = j["non_default"].array?.map {
+            Setting(key: $0["key"].string(or: ""), label: $0["label"].string(or: ""),
+                    valueText: $0["value_text"].string(or: ""), defaultText: $0["default_text"].string(or: ""),
+                    source: $0["source"].string(or: ""))
+        }
     }
 
     public static func parse(_ j: JSON) -> [RunEntry] { (j["runs"].array ?? []).map(RunEntry.init) }

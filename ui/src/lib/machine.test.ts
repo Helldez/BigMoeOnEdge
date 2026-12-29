@@ -12,6 +12,7 @@ import {
   memoryBand,
   modelSpan,
   paramsShort,
+  runSettings,
   sortAdvisor,
   type AdvisorRow,
 } from './machine';
@@ -176,5 +177,12 @@ describe('advisor', () => {
   });
   it('says parameter counts as people do', () => {
     expect([paramsShort(35e9), paramsShort(4.5e9), paramsShort(6e8), paramsShort(0)]).toEqual(['35B', '4.5B', '600M', '']);
+  });
+  it('returns non_default run settings when present and falls back to changed', () => {
+    const base = { model: 'm.gguf', started: 1, auto: true, measured_tok_s: 10, tokens: 64, changed: [{ key: 'k', label: 'K', value_text: '1' }] };
+    expect(runSettings(base)).toEqual([{ key: 'k', label: 'K', value_text: '1', source: 'user' }]);
+    const detailed = { ...base, non_default: [{ key: 'p', label: 'P', value_text: '2', default_text: '1', source: 'plan' as const }] };
+    expect(runSettings(detailed)).toEqual(detailed.non_default);
+    expect(runSettings({ ...base, non_default: [] })).toEqual([]);
   });
 });

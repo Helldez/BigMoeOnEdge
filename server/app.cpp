@@ -127,12 +127,16 @@ void App::keep_check(const std::string & id, const json & facts) {
     agent::write_file_atomic(checks_path, json{{"version", 1}, {"checks", kept_checks}}.dump(), false, err);
 }
 
-void App::log_run_start(const RunConfig & requested) {
+void App::log_run_start(const RunConfig & requested, const RunConfig & effective) {
     json changed = json::array();
     // The operator's values as the parameter table reads them: what loading the run again sets back.
     json settings = json::object();
     const std::vector<std::string> launch = store.launch_keys();
-    for (const std::string & k : store.operator_keys()) {
+    const std::vector<std::string> ops = store.operator_keys();
+    const auto has_key = [](const std::vector<std::string> & keys, const std::string & k) {
+        return std::find(keys.begin(), keys.end(), k) != keys.end();
+    };
+    for (const std::string & k : ops) {
         const ParamDesc * d = find_param(k);
         if (!d || k == param_key::model) continue;
         Decision dec;
@@ -141,7 +145,7 @@ void App::log_run_start(const RunConfig & requested) {
         changed.push_back({{"key", k}, {"label", d->label}, {"value_text", value_text(dec)}});
         // What this process was launched with is the launch's, not the run's: a later process loading
         // the run again would otherwise make a flag of this one a person's setting.
-        if (std::find(launch.begin(), launch.end(), k) == launch.end()) settings[k] = dec.value;
+        if (!has_key(launch, k)) settings[k] = dec.value;
     }
     json e = {{"model", fs::u8path(requested.model_path).filename().u8string()},
               {"path", requested.model_path},
@@ -149,11 +153,45 @@ void App::log_run_start(const RunConfig & requested) {
               {"auto", auto_plan()},
               {"changed", changed},
               {"settings", settings}};
+    const std::string mk = store.model_key(requested.model_path);
+    if (mk.rfind("fp:", 0) == 0) e["model_fingerprint"] = mk.substr(3);
     std::lock_guard<std::mutex> lk(plan_m);
     // The plan the run opens on: the plan layer in force for its model (an auto load's, or one applied by hand).
     // dt:srv.runs.plan-kept
     const bool planned = applied_plan.ok && applied_plan.body.value("model", "") == requested.model_path &&
                          !store.plan_decisions().is_null();
+    // Every parameter whose effective value differs from defaults or was pinned by the operator,
+    // driven purely by the parameter table with filename-only path rendering.
+    json non_default = json::array();
+    const RunConfig & defaults = store.defaults();
+    for (const ParamDesc & d : params()) {
+        if (d.key == param_key::model) continue;
+        if (d.type == ParamType::Path && d.companion == CompanionKind::None) continue;
+        const std::string eff = d.get(effective);
+        const std::string req = d.get(requested);
+        const std::string def = d.get(defaults);
+        const bool in_launch = has_key(launch, d.key);
+        const bool in_op = has_key(ops, d.key);
+        const bool user_effective = in_op && eff == req;
+        if (eff == def && !user_effective) continue;
+        const auto p_it = planned ? applied_plan.values.find(d.key) : applied_plan.values.end();
+        const char * source = (in_launch && eff == req)                                               ? "launch"
+                              : user_effective                                                        ? "user"
+                              : (planned && p_it != applied_plan.values.end() && p_it->second == eff) ? "plan"
+                                                                                                      : "auto";
+        Decision dec_eff{d.key, eff, Source::Derived, "", ""};
+        Decision dec_def{d.key, def, Source::Derived, "", ""};
+        std::string default_text = value_text(dec_def);
+        if (default_text.empty() && !d.automatic_label.empty()) default_text = d.automatic_label;
+        non_default.push_back({{"key", d.key},
+                               {"label", d.label},
+                               {"group", param_group_name(d.group)},
+                               {"group_label", param_group_label(d.group)},
+                               {"value_text", value_text(dec_eff)},
+                               {"default_text", default_text},
+                               {"source", source}});
+    }
+    e["non_default"] = std::move(non_default);
     if (planned) e["plan"] = plan_record(applied_plan);
     if (load_plan.ok && load_plan.body.value("model", "") == requested.model_path) {
         const json summary = load_plan.body.value("summary", json::object());
@@ -199,15 +237,11 @@ std::string App::load_run(const json & run) {
         return d->type != ParamType::Path || d->companion != CompanionKind::None;
     };
     const json kept = run.value("settings", json::object());
-    json values = json::object();
-    for (auto it = kept.begin(); it != kept.end(); ++it)
-        if (settable(it.key())) values[it.key()] = it.value();
-    if (!launched(param_key::model)) values[param_key::model] = path;
-    std::vector<std::string> reset;
-    for (const std::string & k : store.operator_keys())
-        if (settable(k) && !kept.contains(k)) reset.push_back(k);
+    std::optional<bool> auto_opt;
+    if (run.contains("auto") && run["auto"].is_boolean()) auto_opt = run["auto"].get<bool>();
+    // Restore only this model's profile (leaving every other model's saved settings untouched).
     // A value this build no longer reads is left out: the rest of the run still loads.
-    const json rejected = store.apply(values, reset);
+    const json rejected = store.restore_model(path, kept, settable, auto_opt);
     for (auto it = rejected.begin(); it != rejected.end(); ++it)
         log_printf(LogLevel::Warn, "the run's %s is not set again: %s", it.key().c_str(),
                    it.value().get<std::string>().c_str());
@@ -356,7 +390,10 @@ json App::config_object(const json * rejected) {
     }
     // Nor does a file named for another model: the load leaves it out rather than fail (pair_files).
     // dt:srv.config.unmet-file
-    for (const char * key : {param_key::mmproj, param_key::lora}) {
+    for (const char * key : {param_key::mmproj, param_key::lora, param_key::mtp_head, param_key::drafter_file}) {
+        if ((std::string(key) == param_key::mtp_head && !cfg.spec.is_mtp()) ||
+            (std::string(key) == param_key::drafter_file && !cfg.spec.is_drafter()))
+            continue;
         const ParamDesc * p = find_param(key);
         const std::string named = p->get(cfg);
         if (!named.empty() && p->get(opened) != named)

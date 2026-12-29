@@ -258,6 +258,26 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(FileRole.isoDate(""), "")
     }
 
+    func testRunEntryParsesNonDefaultSettingsAndFallsBackToChanged() throws {
+        let runs = RunEntry.parse(try JSON(parsing: #"""
+            {"runs":[
+              {"id":"2","model":"a.gguf","started":10,"auto":true,"sentence":"Streams","tokens":64,"cache_hit_pct":81.5,
+               "changed":[{"key":"ctx-size","label":"Context","value_text":"8192"}],
+               "non_default":[{"key":"cache-mb","label":"Cache","value_text":"4.0 GiB","default_text":"0","source":"plan"}]},
+              {"id":"1","model":"b.gguf","started":5,"auto":false,
+               "changed":[{"key":"temp","label":"Temperature","value_text":"0.7"}]}
+            ]}
+            """#))
+        XCTAssertEqual(runs.count, 2)
+        XCTAssertEqual(runs[0].sentence, "Streams")
+        XCTAssertEqual(runs[0].tokens, 64)
+        XCTAssertEqual(runs[0].cacheHitPct ?? -1, 81.5, accuracy: 1e-9)
+        XCTAssertEqual(runs[0].effectiveSettings.first?.key, "cache-mb")
+        XCTAssertEqual(runs[0].effectiveSettings.first?.source, "plan")
+        XCTAssertEqual(runs[1].effectiveSettings.first?.key, "temp")
+        XCTAssertEqual(runs[1].effectiveSettings.first?.source, "user")
+    }
+
     func testPlanAndItsReproduceLine() throws {
         let p = PlanResult(try JSON(parsing: #"""
             {"available":true,"model":"/m/my model.gguf","machine":"6 cores","regime":"experts-stream",
