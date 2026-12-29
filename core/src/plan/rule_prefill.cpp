@@ -477,8 +477,10 @@ Allocation plan_prefill(Planning & s, AllocationInputs & ai) {
     } else if (!v.best && !v.wrong && !v.refused && v.n_measured == 0 && v.unaddressable) {
         prefill_note("off", Source::Measured,
                      "Prompts run on the CPU: " + v.unaddressable->name + " cannot hold one streamed expert at a time.",
-                     "a streamed prefill writes only the experts a prompt routes to, one expert at a time, and "
-                     "no device here lays out this model's expert tensors that way");
+                     "a streamed prefill writes only the experts a prompt routes to, one expert at a time, which " +
+                         v.unaddressable->name +
+                         "'s layout of this model's expert tensors does not allow, and no other device here was "
+                         "measured on a prompt");
     } else if (host_wide <= 0.0 || v.n_measured == 0) {
         prefill_note("off", Source::Unprobed, "Prompts run on the CPU: no device was measured on a prompt.",
                      "a prefill is many tokens wide and bound by compute, not by the bandwidth a one-token graph "

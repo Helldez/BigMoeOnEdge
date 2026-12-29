@@ -16,6 +16,24 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Windows ARM64 with an Adreno GPU: `--auto` leaves both GPU backends out after their checks end (#972)
+
+- **Seen on** 0.60.0, a 48 GB Windows ARM64 laptop with an Adreno GPU, MoE models: on OpenCL
+  NemoChonk-Nano-95B-A7B at UD-Q2_K_XL and UD-IQ2_XXS, on Vulkan the same model at UD-Q2_K_XL and
+  Qwen4-35B-A3B Q4_K_M. The run itself works, on the cores.
+- **How to recognise it.** `--probe-device GPUOpenCL` ends at `ggml_opencl: status error -30 at
+  .../ops/mul_mat_id.cpp:666`; `--probe-device Vulkan0` ends at `compute pipeline creation failed for
+  mul_mat_vec_bf16_f32_f32 ... ErrorUnknown`.
+- **Cause, OpenCL.** Read in the code: the check on a real layer packed the routing indices, `k` to a row,
+  where llama.cpp's graph strides them by the expert count. The kernel path for experts in an IQ format sizes
+  a buffer from that stride and then reads it for every expert, so it asked for more than it had made.
+- **Cause, Vulkan.** Not known: the driver refuses the shader for BF16 weights.
+- **Changed in** the next release: the check builds the indices as the graph does. Not yet run on the
+  reporter's machine. The prompt still runs on the cores there: OpenCL pads each expert tensor, so one expert
+  cannot be written on its own (#936), and the plan now says so instead of the load.
+- **Before that release.** With `GGML_OPENCL_MOE_GEMM_IQ=0` in the environment the OpenCL check passes; the
+  load then refuses the device for the same padding, and the speed does not change.
+
 ### Android: a large model stops loading right after "pinned dense buffer ... refused" (#949)
 
 - **Seen on** 0.59.0, a 12 GB phone with a Snapdragon 8s Gen 4 on Android 17, a Qwen4-35B-A3B Q4_K_M in two

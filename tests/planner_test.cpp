@@ -2687,6 +2687,23 @@ int main() {
                   "prefill: a device that cannot address one expert is refused at plan time",
                   d ? d->brief + " | " + d->reason : "no decision");
         }
+        // Beside a device that did not survive its probe, the reason speaks for the one whose layout was
+        // read and says of the other only that it was not measured (the report of #972).
+        {
+            HardwareProfile mixed = machine(1500.0, Tri::Yes);
+            mixed.devices[1].addresses_one_expert = Tri::No;
+            ComputeDevice broken = mixed.devices[1];
+            broken.name = "accel2";
+            broken.usable = Tri::No;
+            broken.addresses_one_expert = Tri::Unknown;
+            mixed.devices.push_back(broken);
+            const Plan rp = plan_run(base_cfg(), mixed, mm, PlanRequest{});
+            const Decision * d = find(rp, "prefill-device");
+            check(!rp.config.prefill.enabled() && d && d->reason.find("accel's layout") != std::string::npos &&
+                      d->reason.find("no other device here was measured") != std::string::npos,
+                  "prefill: a layout refusal does not speak for a device that failed its probe",
+                  d ? d->reason : "no decision");
+        }
         // When the faster device cannot address one expert, a slower device that can is still armed.
         {
             HardwareProfile two = machine(1500.0, Tri::Yes);
