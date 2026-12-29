@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **The real-layer device probe matches llama.cpp's routing-index layout.** It built routing indices
+  as contiguous `[k, n_tokens]` tensors instead of 2-D views strided by the expert count as
+  `ggml_argsort_top_k` produces, which crashed OpenCL on IQ-quantized MoE experts (#972).
+- **The planner refuses a prefill device whose buffer layout cannot address one streamed expert at a
+  time.** Using the same geometric check as the prefill arena, `--auto` leaves incompatible devices
+  out at plan time with the reason instead of arming them and falling back at load (#936, #972).
+
 ## [0.60.0] - 2026-12-25
 
 ### Added

@@ -67,7 +67,8 @@ void charge_prefill(const Planning & s, const ComputeDevice * dev, AllocationInp
 struct PrefillSurvey {
     const ComputeDevice * best = nullptr;
     const ComputeDevice * wrong = nullptr;
-    const ComputeDevice * refused = nullptr; // what an earlier load of this model here did not keep
+    const ComputeDevice * refused = nullptr;       // what an earlier load of this model here did not keep
+    const ComputeDevice * unaddressable = nullptr; // whose layout cannot hold one streamed expert at a time
     uint32_t n_accel = 0;
     uint32_t n_measured = 0;
     uint32_t n_broken = 0;
@@ -105,6 +106,13 @@ PrefillSurvey survey_prefill(const HardwareProfile & hw, const MeasuredKnobs & k
                                 ? "an earlier load of this model here handed it back, its check on this model "
                                   "refused it"
                                 : "earlier loads of this model here armed it and never kept it");
+            continue;
+        }
+        if (d.addresses_one_expert == Tri::No) {
+            if (!v.unaddressable) v.unaddressable = &d;
+            v.unweighed += "; " + d.name +
+                           " was not weighed: its buffer layout pads or re-lays out an expert tensor so the "
+                           "prefill arena cannot write one expert at a time";
             continue;
         }
         if (d.wide_matmul_gibs <= 0.0) {
@@ -466,6 +474,11 @@ Allocation plan_prefill(Planning & s, AllocationInputs & ai) {
                          " did not hold up for this model on an earlier load.",
                      "the device that could compute a wide prefill here was not kept by an earlier load of this model "
                      "on this machine and engine; a new engine version tries it again");
+    } else if (!v.best && !v.wrong && !v.refused && v.n_measured == 0 && v.unaddressable) {
+        prefill_note("off", Source::Measured,
+                     "Prompts run on the CPU: " + v.unaddressable->name + " cannot hold one streamed expert at a time.",
+                     "a streamed prefill writes only the experts a prompt routes to, one expert at a time, and "
+                     "no device here lays out this model's expert tensors that way");
     } else if (host_wide <= 0.0 || v.n_measured == 0) {
         prefill_note("off", Source::Unprobed, "Prompts run on the CPU: no device was measured on a prompt.",
                      "a prefill is many tokens wide and bound by compute, not by the bandwidth a one-token graph "

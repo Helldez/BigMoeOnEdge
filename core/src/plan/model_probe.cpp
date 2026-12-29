@@ -25,6 +25,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 
 namespace bmoe {
 
@@ -103,13 +104,14 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
     std::map<int, std::vector<std::pair<uint64_t, uint64_t>>> per_file_expert_spans; // offset, size of each
 
     std::map<int, uint32_t> projections_per_layer;
-    std::map<int, uint64_t> per_layer_dense_bytes;       // a block's non-expert tensors
-    std::map<int, uint64_t> expert_bytes_by_type;        // by ggml type id
-    std::set<int> blocks;                                // every block index the file carries, MTP excluded
-    std::set<int> mtp_layers;                            // blocks that carry a multi-token-prediction head
-    uint64_t block_bytes[(int) WeightGroup::count] = {}; // each group's bytes that sit in a block
-    uint64_t expert_params = 0;                          // the routed experts' share of n_params
-    uint64_t table_params = 0;                           // the embedding tables', which a token reads a row of
+    std::map<int, uint64_t> per_layer_dense_bytes;               // a block's non-expert tensors
+    std::map<int, uint64_t> expert_bytes_by_type;                // by ggml type id
+    std::set<std::tuple<int, int64_t, int64_t>> expert_spec_set; // distinct (type, ne0, ne1) expert shapes
+    std::set<int> blocks;                                        // every block index the file carries, MTP excluded
+    std::set<int> mtp_layers;                                    // blocks that carry a multi-token-prediction head
+    uint64_t block_bytes[(int) WeightGroup::count] = {};         // each group's bytes that sit in a block
+    uint64_t expert_params = 0;                                  // the routed experts' share of n_params
+    uint64_t table_params = 0;                                   // the embedding tables', which a token reads a row of
 
     bool saw_output_weight = false;
     bool saw_token_embd = false;
@@ -202,7 +204,14 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
             per_layer_one_expert[elayer] += one;
             projections_per_layer[elayer]++;
             const auto t = meta.offsets.type_by_name.find(name);
-            if (t != meta.offsets.type_by_name.end()) expert_bytes_by_type[t->second] += size;
+            if (t != meta.offsets.type_by_name.end()) {
+                expert_bytes_by_type[t->second] += size;
+                const auto r = meta.offsets.rows_by_name.find(name);
+                const uint64_t ne1 = r != meta.offsets.rows_by_name.end() ? r->second : 0;
+                const uint64_t ne0 =
+                    (ne1 > 0 && m.n_expert > 0 && elems % (ne1 * m.n_expert) == 0) ? elems / (ne1 * m.n_expert) : 0;
+                if (ne0 > 0 && ne1 > 0) expert_spec_set.emplace(t->second, (int64_t) ne0, (int64_t) ne1);
+            }
         } else {
             m.largest_dense_tensor = std::max(m.largest_dense_tensor, size);
             if (in_block) per_layer_dense_bytes[layer] += size;
@@ -222,6 +231,8 @@ ModelProfile probe_model(const char * model_path, uint32_t engine_layers) {
             m.expert_type_id = kv.first;
         }
     }
+    for (const auto & spec : expert_spec_set)
+        m.expert_specs.push_back({std::get<0>(spec), std::get<1>(spec), std::get<2>(spec)});
 
     uint64_t most_expert_bytes = 0;
     for (const auto & kv : per_file_expert_bytes) {

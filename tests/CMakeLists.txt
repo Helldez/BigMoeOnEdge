@@ -260,6 +260,14 @@ target_link_libraries(bmoe_device_probe_test PRIVATE bmoe_core)
 target_include_directories(bmoe_device_probe_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
 add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 
+# Shared geometric check used by DeviceExpertArena::size_slots and probe_device_support (#936, #972).
+add_executable(bmoe_expert_slot_layout_test expert_slot_layout_test.cpp)
+target_link_libraries(bmoe_expert_slot_layout_test PRIVATE bmoe_core)
+target_include_directories(bmoe_expert_slot_layout_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/src/moe
+    ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
+add_test(NAME expert_slot_layout COMMAND bmoe_expert_slot_layout_test)
+
 # probe_bandwidth on the expert formats ggml cannot encode without importance weights (#321): the
 # probe quantizes into the model's own type, and those formats used to abort `--auto`. Host only.
 add_executable(bmoe_bandwidth_probe_test bandwidth_probe_test.cpp)
