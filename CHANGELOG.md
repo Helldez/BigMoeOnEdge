@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **Live decode speed, bandwidth and wait metrics now agree with the answer average under speculative decoding** (#973).
+  When a verify decode confirmed several tokens (`mtp_batch > 1`), the web, Android and iOS UIs divided one token by
+  the batch's `wall_ms` and fed the zeroed carry-along rows (`wall_ms = 0`) into the live EMAs and sparklines (and
+  `scripts/bench-analyze.py` computed per-token percentiles without `mtp_batch`). Live consumers now compute
+  `(1000 * mtp_batch) / wall_ms` on timed rows only, advance web EMAs as ratios of smoothed token/time/byte sums,
+  scale live mobile breakdowns per token, and skip carry-along rows for rates while still updating state fields.
+
 ## [0.60.0] - 2026-12-25
 
 ### Added

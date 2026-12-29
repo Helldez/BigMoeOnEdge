@@ -10,6 +10,7 @@ data class Telemetry(
     var step: Int = 0,
     var steps: Int = 0,
     var wallMs: Double = 0.0,
+    var mtpBatch: Int = 1,
     var computeMs: Double = 0.0,
     // The measured, wall-additive flash term, as the server chose it for the run's mode: the blocking
     // read in serial, the wall time compute sat idle on a read under overlap (`flash_wait_ms`). The
@@ -76,7 +77,7 @@ data class Telemetry(
     var mtpDraftSPerTok: Double = 0.0,
     var loopOverheadSPerTok: Double = 0.0,
 ) {
-    val tokensPerSecond: Double get() = if (wallMs > 0) 1000.0 / wallMs else 0.0
+    val tokensPerSecond: Double get() = if (wallMs > 0) (1000.0 * mtpBatch.coerceAtLeast(1)) / wallMs else 0.0
 
     /** Share of drafts the model itself confirmed, or -1 when nothing was drafted. */
     val mtpAcceptancePct: Double get() =
@@ -149,22 +150,23 @@ fun breakdown(t: Telemetry): Breakdown {
     // Summary mode is gated by the summary itself, not by the legacy residual: the bars no longer
     // read avgComputeMs at all, so it must not control which branch they take either.
     val useAvg = t.avgTokensPerSecond > 0
-    val mgmt = (if (useAvg) t.avgMgmtMs else t.mgmtMs).coerceAtLeast(0.0)
-    val wall = if (useAvg) 1000.0 / t.avgTokensPerSecond else t.wallMs
+    val scale = if (useAvg) 1.0 else 1.0 / t.mtpBatch.coerceAtLeast(1)
+    val mgmt = (if (useAvg) t.avgMgmtMs else t.mgmtMs * scale).coerceAtLeast(0.0)
+    val wall = if (useAvg) 1000.0 / t.avgTokensPerSecond else t.wallMs * scale
     // Every component is measured or zero. A missing measurement is NOT reconstructed from the
     // wall — that is exactly the attribution error #98 exists to fix (the residual silently
     // absorbed zram, preemption, faults as "compute"). What is unmeasured stays unattributed.
-    val flashWait = (if (useAvg) t.avgFlashWaitMs else t.flashWaitMs).coerceAtLeast(0.0)
+    val flashWait = (if (useAvg) t.avgFlashWaitMs else t.flashWaitMs * scale).coerceAtLeast(0.0)
     val cpuMs = if (useAvg) {
         if (t.avgCpuSPerTok >= 0) t.avgCpuSPerTok * 1000.0 else 0.0
     } else {
-        t.cpuMs.coerceAtLeast(0.0)
+        (t.cpuMs * scale).coerceAtLeast(0.0)
     }
     val compute = if (computeThreads > 0) cpuMs / computeThreads else 0.0
     val unattributed = (wall - compute - flashWait - mgmt).coerceAtLeast(0.0)
 
     val useAvgCpu = useAvg && t.avgCpuSPerTok >= 0
-    val cpuSPerTok = if (useAvgCpu) t.avgCpuSPerTok else t.cpuMs / 1000.0
+    val cpuSPerTok = if (useAvgCpu) t.avgCpuSPerTok else (t.cpuMs * scale) / 1000.0
     val cpuBusy = if (cpuSPerTok > 0.0 && wall > 0.0 && busyThreads > 0) {
         cpuSPerTok / (wall / 1000.0 * busyThreads) * 100.0
     } else {
@@ -178,7 +180,7 @@ fun breakdown(t: Telemetry): Breakdown {
         unattributedMs = unattributed,
         isAverage = useAvg,
         cpuBusyPct = cpuBusy,
-        faultsPerToken = if (useAvgCpu) t.avgMajfltPerTok else t.majflt,
+        faultsPerToken = if (useAvgCpu) t.avgMajfltPerTok else t.majflt * scale,
     )
 }
 
@@ -186,13 +188,17 @@ fun breakdown(t: Telemetry): Breakdown {
 fun Telemetry.applyToken(o: JSONObject): Telemetry = apply {
     step = o.optInt("step")
     steps = o.optInt("steps")
-    wallMs = o.optDouble("wall_ms", 0.0)
-    computeMs = o.optDouble("compute_ms", 0.0)
-    flashWaitMs = o.optDouble("flash_wait_ms", 0.0)
-    mgmtMs = o.optDouble("mgmt_ms", 0.0)
     cacheHitPct = o.optDouble("cache_hit_pct", -1.0)
-    majflt = o.optDouble("majflt", 0.0)
-    cpuMs = o.optDouble("cpu_ms", 0.0)
+    val w = o.optDouble("wall_ms", 0.0)
+    if (w > 0.0) {
+        wallMs = w
+        mtpBatch = o.optInt("mtp_batch", 1).coerceAtLeast(1)
+        computeMs = o.optDouble("compute_ms", 0.0)
+        flashWaitMs = o.optDouble("flash_wait_ms", 0.0)
+        mgmtMs = o.optDouble("mgmt_ms", 0.0)
+        majflt = o.optDouble("majflt", 0.0)
+        cpuMs = o.optDouble("cpu_ms", 0.0)
+    }
 }
 
 /** The run averages of one `done` event, applied to [t]. */
