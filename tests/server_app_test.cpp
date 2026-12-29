@@ -24,6 +24,8 @@
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
 #include "bmoe/log.h"
+#include "ggml.h"
+#include "gguf.h"
 #include "listen_port.h"
 #include "server.h"
 #include "server_seams.h"
@@ -992,11 +994,9 @@ int main() {
             std::ofstream f(second, std::ios::binary);
             f << "not a real model, a second one";
         }
-        check(post(cli, "/api/config",
-                   {{"values", {{"model", second.u8string()}, {"device-cache-warm", true}, {"device-cache-mb", 64}}},
-                    {"auto_plan", false}},
-                   "PUT") == 200,
-              "the device warm pinned on, with a device cache, on the second model");
+        check(post(cli, "/api/config", {{"values", {{"device-cache-warm", true}, {"device-cache-mb", 64}}}}, "PUT") ==
+                  200,
+              "the device warm pinned on, with a device cache");
         // The log, read for this load. The engine host's sink goes back to the plain stderr one after it: this
         // block is the last, and nothing after it reads the log.
         struct Logged {
@@ -1037,98 +1037,101 @@ int main() {
               {"auto_plan", true}},
              "PUT");
 
-        // ── #975: per-model settings persist across switches, and /api/runs carries redacted non_default details ──
+        // ── a run says what it ran with and who chose each value, with no folder of this machine (#975) ──
+        const auto load_named = [&](const fs::path & file) {
+            const int before = opened();
+            return post(cli, "/api/session/load", {{"model", file.u8string()}}) == 202 &&
+                   sc.wait([&] { return sc.opened > before; }) && wait_info(cli, [&](const json & i) {
+                       return ready(i) &&
+                              i.value("model", json::object()).value("name", "") == file.filename().u8string();
+                   });
+        };
+        const fs::path projector = dir / "models" / "mmproj-of-mine.gguf";
         check(post(cli, "/api/config",
-                   {{"values", {{"model", model.u8string()}, {"ctx-size", 8192}, {"temp", 0.4}}}, {"auto_plan", false}},
-                   "PUT") == 200,
-              "model A configured with its own settings and auto_plan off");
+                   {{"values", {{"ctx-size", 8192}, {"mmproj", projector.u8string()}}}, {"auto_plan", false}},
+                   "PUT") == 200 &&
+                  load_named(second),
+              "a model loaded with settings of the person's own");
         {
-            const int before = opened();
-            check(post(cli, "/api/session/load", {{"model", model.u8string()}}) == 202 &&
-                      sc.wait([&] { return sc.opened > before; }) &&
-                      wait_info(cli,
-                                [](const json & i) {
-                                    return ready(i) &&
-                                           i.value("model", json::object()).value("name", "") == "fake.gguf";
-                                }),
-                  "model A loaded");
+            const json run = get_json(cli, "/api/runs").value("runs", json::array()).at(0);
+            const json all = run.value("non_default", json::array());
+            const auto ctx =
+                std::find_if(all.begin(), all.end(), [](const json & s) { return s.value("key", "") == "ctx-size"; });
+            check(ctx != all.end() && ctx->value("source", "") == "user" && !ctx->value("label", "").empty() &&
+                      ctx->value("value_text", "").find("8192") != std::string::npos,
+                  "a run's details name the person's setting as theirs");
+            check(run.dump().find(dir.u8string()) == std::string::npos, "and no folder of this machine");
         }
-        const json runs_a = get_json(cli, "/api/runs").value("runs", json::array());
-        check(!runs_a.empty() && runs_a[0].contains("non_default") && runs_a[0]["non_default"].is_array(),
-              "runs include non_default settings array");
-        const std::string run_a_id = runs_a[0].value("id", "");
-        bool saw_user_ctx = false, leaked_dir = false;
-        const std::string dir_str = dir.u8string();
-        for (const json & s : runs_a[0].value("non_default", json::array())) {
-            if (s.value("key", "") == "ctx-size" && s.value("source", "") == "user") saw_user_ctx = true;
-            if (s.dump().find(dir_str) != std::string::npos) leaked_dir = true;
-        }
-        check(saw_user_ctx && !leaked_dir, "non_default marks user ctx-size and leaks no local directory path");
+        // The settings are one set for every model: a change of model keeps them.
+        check(load_named(model) && config_value(cli, "ctx-size") == "8192",
+              "another model runs with the same settings");
+        post(cli, "/api/config", {{"reset", json::array({"ctx-size", "mmproj"})}}, "PUT");
 
-        // Configure model B distinctly and load it, then switch back and forth.
-        check(post(cli, "/api/config",
-                   {{"values", {{"model", second.u8string()}, {"ctx-size", 4096}, {"temp", 0.9}}}, {"auto_plan", true}},
-                   "PUT") == 200,
-              "model B configured distinctly");
-        {
-            const int before = opened();
-            check(post(cli, "/api/session/load", {{"model", second.u8string()}}) == 202 &&
-                      sc.wait([&] { return sc.opened > before; }) &&
-                      wait_info(cli,
-                                [](const json & i) {
-                                    return ready(i) &&
-                                           i.value("model", json::object()).value("name", "") == "second.gguf";
-                                }) &&
-                      config_value(cli, "ctx-size") == "4096" &&
-                      get_json(cli, "/api/config").value("auto_plan", false) == true,
-                  "loading model B keeps model B's settings and auto_plan");
+        // ── a draft file named for another model is left out, and the model runs ──
+        const auto write_gguf = [&](const char * name, int blocks, const char * token, bool drafts, int heads = 0) {
+            gguf_context * g = gguf_init_empty();
+            gguf_set_val_str(g, "general.architecture", "toy");
+            gguf_set_val_u32(g, "toy.block_count", (uint32_t) blocks);
+            gguf_set_val_u32(g, "toy.embedding_length", 64);
+            gguf_set_arr_str(g, "tokenizer.ggml.tokens", &token, 1);
+            if (heads) gguf_set_val_u32(g, "toy.nextn_predict_layers", (uint32_t) heads);
+            const int32_t layer = 1;
+            if (drafts) gguf_set_arr_data(g, "toy.target_layers", GGUF_TYPE_INT32, &layer, 1);
+            // One weight, in the first block the file holds: what tells a model from a file of its head alone.
+            ggml_context * weights = ggml_init({ggml_tensor_overhead() + 256, nullptr, false});
+            ggml_tensor * w = ggml_new_tensor_1d(weights, GGML_TYPE_F32, 1);
+            *static_cast<float *>(w->data) = 0.0f;
+            ggml_set_name(w, ("blk." + std::to_string(heads < blocks ? 0 : blocks - 1) + ".w").c_str());
+            gguf_add_tensor(g, w);
+            const fs::path path = dir / "models" / name;
+            gguf_write_to_file(g, path.u8string().c_str(), false);
+            gguf_free(g);
+            ggml_free(weights);
+            return path;
+        };
+        const fs::path target = write_gguf("target.gguf", 4, "a", false);
+        const fs::path own = write_gguf("own-draft.gguf", 1, "a", true);
+        const fs::path other = write_gguf("other-draft.gguf", 1, "b", true);
+        const auto drafting_with = [&](const fs::path & file) {
+            post(cli, "/api/config",
+                 {{"values", {{"model", target.u8string()}, {"spec", "drafter"}, {"drafter-file", file.u8string()}}}},
+                 "PUT");
+            return get_json(cli, "/api/config");
+        };
+        json c = drafting_with(own);
+        check(c.value("valid", false) && c.value("args", json()).dump().find("own-draft.gguf") != std::string::npos &&
+                  !c.value("unmet", json::object()).contains("drafter-file"),
+              "a model drafts with its own draft model");
+        fs::remove(own); // beside the model it would be found, and used, in the other's place
+        c = drafting_with(other);
+        check(c.value("valid", false) && c.value("args", json()).dump().find("drafter") == std::string::npos &&
+                  c.value("unmet", json::object()).contains("drafter-file") &&
+                  config_value(cli, "drafter-file") == other.u8string(),
+              "another model's is not used, and said so; the setting stays the person's");
+        check(load_named(target), "and the model loads without it");
+        // The same of a draft head: a model with a head of its own drafts with that, one without drafts with none.
+        const fs::path headed = write_gguf("headed.gguf", 4, "a", false, 1);
+        const fs::path other_head = write_gguf("other-head.gguf", 1, "b", false, 1);
+        for (const fs::path & file : {headed, target}) {
+            post(cli, "/api/config",
+                 {{"values", {{"model", file.u8string()}, {"spec", "mtp"}, {"mtp-head", other_head.u8string()}}}},
+                 "PUT");
+            c = get_json(cli, "/api/config");
+            const std::string args = c.value("args", json()).dump();
+            check(c.value("valid", false) && args.find("other-head") == std::string::npos &&
+                      (args.find("\"--mtp\"") != std::string::npos) == (file == headed) &&
+                      c.value("unmet", json::object()).contains("mtp-head"),
+                  file == headed ? "another model's head is not used: the model drafts with its own"
+                                 : "...and a model without one drafts with nothing");
         }
-        {
-            const int before = opened();
-            check(post(cli, "/api/session/load", {{"model", model.u8string()}}) == 202 &&
-                      sc.wait([&] { return sc.opened > before; }) &&
-                      wait_info(cli,
-                                [](const json & i) {
-                                    return ready(i) &&
-                                           i.value("model", json::object()).value("name", "") == "fake.gguf";
-                                }) &&
-                      config_value(cli, "ctx-size") == "8192" &&
-                      get_json(cli, "/api/config").value("auto_plan", true) == false,
-                  "switching back to model A keeps model A's settings and auto_plan");
-        }
-        {
-            const int before = opened();
-            check(post(cli, "/api/session/load", {{"model", second.u8string()}}) == 202 &&
-                      sc.wait([&] { return sc.opened > before; }) &&
-                      wait_info(cli,
-                                [](const json & i) {
-                                    return ready(i) &&
-                                           i.value("model", json::object()).value("name", "") == "second.gguf";
-                                }) &&
-                      config_value(cli, "ctx-size") == "4096" &&
-                      get_json(cli, "/api/config").value("auto_plan", false) == true,
-                  "switching to model B keeps model B's settings and auto_plan");
-        }
-
-        // Loading run A again restores A's auto_plan and settings without touching model B's profile.
-        check(post(cli, "/api/config", {{"values", {{"model", model.u8string()}, {"ctx-size", 2048}}}}, "PUT") == 200,
-              "model A changed after its run");
-        {
-            const int before = opened();
-            check(
-                post(cli, "/api/runs/load", {{"id", run_a_id}}) == 202 && sc.wait([&] { return sc.opened > before; }) &&
-                    wait_info(cli,
-                              [](const json & i) {
-                                  return ready(i) && i.value("model", json::object()).value("name", "") == "fake.gguf";
-                              }) &&
-                    config_value(cli, "ctx-size") == "8192" &&
-                    get_json(cli, "/api/config").value("auto_plan", true) == false,
-                "loading run A again restores model A's settings and auto_plan");
-        }
-        check(post(cli, "/api/config", {{"values", {{"model", second.u8string()}}}}, "PUT") == 200 &&
-                  config_value(cli, "ctx-size") == "4096" &&
-                  get_json(cli, "/api/config").value("auto_plan", false) == true,
-              "loading run A again leaves model B's saved profile untouched");
+        c = drafting_with(dir / "models" / "gone.gguf");
+        check(c.value("args", json()).dump().find("gone.gguf") != std::string::npos,
+              "a file that is not there is kept, for the load to say so");
+        post(cli, "/api/config",
+             {{"values", {{"model", second.u8string()}}},
+              {"reset", json::array({"spec", "drafter-file", "mtp-head"})},
+              {"auto_plan", true}},
+             "PUT");
     }
 
     const bool listening = stop_future.wait_for(k_ceiling) == std::future_status::ready;

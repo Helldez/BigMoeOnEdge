@@ -90,9 +90,10 @@ void register_system_routes(httplib::Server & svr, App & app) {
         const json reset = body.value("reset", json::array());
         if (!values.is_object() || !reset.is_array())
             return send_error(res, 400, "values must be an object and reset an array");
-        const bool has_auto_plan = body.contains("auto_plan");
-        if (has_auto_plan && !body["auto_plan"].is_boolean())
-            return send_error(res, 400, "auto_plan must be a boolean");
+        if (body.contains("auto_plan")) {
+            if (!body["auto_plan"].is_boolean()) return send_error(res, 400, "auto_plan must be a boolean");
+            app.store.set_auto_plan(body["auto_plan"].get<bool>());
+        }
         std::vector<std::string> reset_keys;
         for (const json & k : reset)
             if (k.is_string()) reset_keys.push_back(k.get<std::string>());
@@ -116,7 +117,6 @@ void register_system_routes(httplib::Server & svr, App & app) {
                 accepted[it.key()] = reads ? read : it.value();
         }
         json rejected = app.store.apply(accepted, reset_keys);
-        if (has_auto_plan) app.store.set_auto_plan(body["auto_plan"].get<bool>());
         rejected.update(refused);
         send_json(res, app.config_object(&rejected));
         app.publish_config();

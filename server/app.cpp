@@ -153,8 +153,6 @@ void App::log_run_start(const RunConfig & requested, const RunConfig & effective
               {"auto", auto_plan()},
               {"changed", changed},
               {"settings", settings}};
-    const std::string mk = store.model_key(requested.model_path);
-    if (mk.rfind("fp:", 0) == 0) e["model_fingerprint"] = mk.substr(3);
     std::lock_guard<std::mutex> lk(plan_m);
     // The plan the run opens on: the plan layer in force for its model (an auto load's, or one applied by hand).
     // dt:srv.runs.plan-kept
@@ -237,11 +235,15 @@ std::string App::load_run(const json & run) {
         return d->type != ParamType::Path || d->companion != CompanionKind::None;
     };
     const json kept = run.value("settings", json::object());
-    std::optional<bool> auto_opt;
-    if (run.contains("auto") && run["auto"].is_boolean()) auto_opt = run["auto"].get<bool>();
-    // Restore only this model's profile (leaving every other model's saved settings untouched).
+    json values = json::object();
+    for (auto it = kept.begin(); it != kept.end(); ++it)
+        if (settable(it.key())) values[it.key()] = it.value();
+    if (!launched(param_key::model)) values[param_key::model] = path;
+    std::vector<std::string> reset;
+    for (const std::string & k : store.operator_keys())
+        if (settable(k) && !kept.contains(k)) reset.push_back(k);
     // A value this build no longer reads is left out: the rest of the run still loads.
-    const json rejected = store.restore_model(path, kept, settable, auto_opt);
+    const json rejected = store.apply(values, reset);
     for (auto it = rejected.begin(); it != rejected.end(); ++it)
         log_printf(LogLevel::Warn, "the run's %s is not set again: %s", it.key().c_str(),
                    it.value().get<std::string>().c_str());

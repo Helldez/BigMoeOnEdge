@@ -15,7 +15,6 @@
   let params = $derived(server.params ?? []);
   let userKeys = $derived(new Set(config?.user_keys ?? []));
   let resettable = $derived(resettableKeys(config?.user_keys ?? [], config?.launch_keys ?? [], params));
-  let activeModelName = $derived((server.info?.load_model || server.info?.model?.path || '').split(/[\\/]/).pop() ?? '');
 
   let cards = $derived(settingsCards(params));
   // Every other row, behind one fold and cut into the same groups.
@@ -99,7 +98,6 @@
 {/snippet}
 
 <div class="head">
-  {#if activeModelName}<span class="muted small">{t('settings.forModel', { model: activeModelName })}</span>{/if}
   <span class="muted saving" aria-live="polite">{settings.saving ? t('settings.saving') : ''}</span>
 </div>
 

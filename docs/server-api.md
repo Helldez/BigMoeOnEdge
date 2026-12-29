@@ -576,13 +576,7 @@ often briefly invalid); `valid`/`error` say so, and `load` refuses it. The confi
 `args` written, as a load opens it: with streaming off, the knobs that only act on a stream (overlap,
 which the server turns on by default, among them) are dropped first, as the load drops them.
 
-Persisted to `settings.json` (`version: 2`) in the data directory, so it survives a restart. Settings
-and the `auto_plan` toggle are stored per model under `models[key]`, keyed by the file's content
-fingerprint (`fp:<16-hex>`, falling back to normalized path when unreadable), so switching between
-models or quantizations keeps each model's settings isolated and moving or renaming a file retains
-its profile. Existing `version: 1` files migrate automatically into the saved model's profile.
-Passing `model` alongside other keys in `PUT /api/config` switches the active model first so the
-other keys apply to the new model's profile.
+Persisted to `settings.json` in the data directory, so it survives a restart.
 
 ## Chat
 
@@ -1847,29 +1841,31 @@ refuses.
 
 ### `GET /api/runs`
 
-The runs this server started, newest first, the last 24: `{"runs": [{"id", "model", "model_fingerprint",
-"started", "auto", "sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens",
-"cache_hit_pct", "changed", "non_default", "current", "loadable"}]}`. They are kept in the data folder (`runs.json`), so the list outlives a restart of the
+The runs this server started, newest first, the last 24: `{"runs": [{"id", "model", "started", "auto",
+"sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens", "cache_hit_pct",
+"changed", "non_default", "current", "loadable"}]}`. They are kept in the data folder (`runs.json`), so the
+list outlives a restart of the
 engine: written when a run begins, once when it first has an answer of 32 tokens or more, and when it
 ends (the model unloaded or replaced, shutdown) if it measured more since; a few writes a run, never a
 turn's. The list always reads the latest answer.
 `id` is what `POST /api/runs/load` takes, `current` whether it is the run the loaded model is, `loadable`
-whether its model's file is still there. `model` is the file's name (`model_fingerprint` is its 16-hex content digest when readable), `started` a Unix time, `auto` whether the load was planned,
+whether its model's file is still there. `model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
 `sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `priced_tok_s` and
 `regime` what the model list priced the model at (`POST /api/models/inspect`'s estimate, the base
-of its calibration), `measured_tok_s`, `tokens`, and `cache_hit_pct` (when measured) the last complete
-answer's decode (0 until one), `changed` the person's own settings for that load (`[{"key", "label",
-"value_text"}]`), and `non_default` every parameter whose effective value differs from defaults or was
-pinned by the operator (`[{"key", "label", "group", "group_label", "value_text", "default_text",
-"source"}]` where `source` is `user`, `plan`, `auto`, or `launch`). Path and companion values in
-`value_text` and `changed` contain the file name only, never local directories. The model's path, the
-settings and the plan a run loads again with are kept by the server and never listed.
+of its calibration), `measured_tok_s` and
+`tokens` the last complete answer's decode (0 until one), `cache_hit_pct` that answer's (absent until
+measured), and `changed` the person's own settings for that load (`[{"key", "label", "value_text"}]`).
+`non_default` is every setting the model opened with that is not the server's default, and every one a
+person set: `[{"key", "label", "group", "group_label", "value_text", "default_text", "source"}]`, `source`
+one of `user` (set by the person), `plan`, `launch` (a flag the server was started with) and `auto` (the
+server's own rules for the load); absent from a run an older server kept. A setting that is a file is shown
+by its name, never its folder. The model's path, the settings and the plan a run
+loads again with are kept by the server and never listed.
 
 ### `POST /api/runs/load`
 
-Loads a run again as it was, measuring nothing: `{"id": "..."}` from `GET /api/runs`. The run's model
-profile is restored to the settings and `auto_plan` choice the run had (settings set since on that
-model are dropped; other models' saved profiles stay untouched; what the server was launched with
+Loads a run again as it was, measuring nothing: `{"id": "..."}` from `GET /api/runs`. The person's
+settings go back to the ones the run had (those set since are dropped; what the server was launched with
 stays the launch's), and the plan the run opened on is applied as made, whatever `auto_plan` says, with
 the same plan layer and records a planned load writes. A run of this server's life opens on its plan
 whole (the side it names and the experts it warms its device cache with); one read back after a restart

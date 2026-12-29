@@ -312,6 +312,13 @@ bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const Ggu
     return false;
 }
 
+bool draft_of_another(const GgufHeaderFacts & model, const GgufHeaderFacts & file) {
+    if (file_role(model) != FileRole::Model || file_role(file) != FileRole::Draft) return false;
+    if (model.n_vocab <= 0 || file.n_vocab <= 0 || model.n_embd <= 0 || file.n_embd <= 0) return false;
+    if (!shares_vocabulary(model, file)) return true;
+    return file.reads_target ? file.target_layer_max >= model.n_block : file.arch != model.arch;
+}
+
 std::string
 companion_for(CompanionKind kind, const GgufHeaderFacts & model, const std::vector<CompanionFile> & folder) {
     // dt:srv.load.companion

@@ -523,7 +523,6 @@ export const en = {
   'settings.saveFailed': 'Saving failed; your change is not applied yet. Try again:',
   'settings.advanced': 'Advanced settings',
   'settings.yours': 'Set by you',
-  'settings.forModel': 'Settings for {model}',
   'settings.onMachine': 'How this machine runs it',
   'settings.onMachine.open': 'Open the Wizard',
   'settings.invalid': 'This configuration does not validate{error}. Loading a model is refused until it is fixed.',

@@ -1253,122 +1253,8 @@ static void plan_layer_model_tests() {
     std::filesystem::remove(path);
 }
 
-// #975: settings and auto_plan persist per model (keyed by content fingerprint, fallback to path),
-// migrate cleanly from v1, isolate model switches and restores, and redact paths in value_text().
-static void per_model_settings_tests() {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path root = fs::temp_directory_path() / "bmoe_per_model_settings_test";
-    fs::remove_all(root, ec);
-    fs::create_directories(root, ec);
-    const fs::path file_a = root / "model-q4.gguf";
-    const fs::path file_a_moved = root / "renamed-q4.gguf";
-    const fs::path file_b = root / "model-q2.gguf";
-    const fs::path settings_path = root / "settings.json";
-    {
-        std::ofstream(file_a, std::ios::binary) << std::string(4096, 'A');
-        std::ofstream(file_a_moved, std::ios::binary) << std::string(4096, 'A');
-        std::ofstream(file_b, std::ios::binary) << std::string(4096, 'B');
-    }
-
-    RunConfig defaults;
-    defaults.moe.enabled = true;
-    {
-        SettingsStore s(defaults, settings_path.u8string());
-        const std::string key_a = s.model_key(file_a.u8string());
-        const std::string key_a_moved = s.model_key(file_a_moved.u8string());
-        const std::string key_b = s.model_key(file_b.u8string());
-        check(key_a.rfind("fp:", 0) == 0 && key_a == key_a_moved,
-              "per-model: copied/renamed file resolves to the same fingerprint key");
-        check(key_b.rfind("fp:", 0) == 0 && key_a != key_b,
-              "per-model: different contents/quants get distinct fingerprint keys");
-
-        // Setting model + params in one apply() writes to the new model's profile.
-        s.apply(json{{"model", file_a.u8string()}, {"ctx-size", 8192}, {"temp", 0.3}}, {});
-        s.set_auto_plan(false);
-        check(s.config().n_ctx == 8192 && std::abs(s.config().sampling.temp - 0.3f) < 1e-6f && !s.auto_plan(true),
-              "per-model: model A stores its settings and auto_plan override");
-
-        // Switch to model B: clean defaults, empty operator keys, inherits fallback auto_plan.
-        s.apply(json{{"model", file_b.u8string()}}, {});
-        check(s.config().n_ctx == defaults.n_ctx && s.config().sampling.temp == defaults.sampling.temp &&
-                  s.operator_keys().empty() && s.auto_plan(true),
-              "per-model: switching to model B does not inherit model A's pins or auto_plan");
-        s.apply(json{{"ctx-size", 4096}, {"temp", 0.9}}, {});
-        s.set_auto_plan(true);
-
-        // Reset on B does not affect A.
-        s.apply(json::object(), {"ctx-size"});
-        check(s.config().n_ctx == defaults.n_ctx, "per-model: reset clears key on active model B");
-        s.apply(json{{"model", file_a.u8string()}}, {});
-        check(s.config().n_ctx == 8192 && !s.auto_plan(true), "per-model: model A kept its profile intact");
-
-        // Moved/renamed copy of model A loads the same profile.
-        s.apply(json{{"model", file_a_moved.u8string()}}, {});
-        check(s.config().n_ctx == 8192 && std::abs(s.config().sampling.temp - 0.3f) < 1e-6f && !s.auto_plan(true),
-              "per-model: moved/renamed model A keeps its saved profile");
-
-        // Launch flags still outrank the active model's profile.
-        s.set_launch_values({{"ctx-size", "16384"}});
-        check(s.config().n_ctx == 16384, "per-model: launch flag outranks model profile");
-        s.set_launch_values({});
-
-        // restore_model replaces only the target model's settings and auto_plan.
-        const auto all_settable = [](const std::string &) { return true; };
-        check(s.restore_model(file_a.u8string(), json{{"temp", 0.1}}, all_settable, true).empty(),
-              "per-model: restore_model accepts valid values");
-        check(s.config().n_ctx == defaults.n_ctx && std::abs(s.config().sampling.temp - 0.1f) < 1e-6f &&
-                  s.auto_plan(false),
-              "per-model: restore_model resets omitted keys and restores auto_plan on model A");
-        s.apply(json{{"model", file_b.u8string()}}, {});
-        check(std::abs(s.config().sampling.temp - 0.9f) < 1e-6f && s.auto_plan(false),
-              "per-model: restore_model on A leaves model B's profile untouched");
-
-        // Launch --no-auto/--auto outranks restore_model and leaves the profile's saved auto_plan intact.
-        s.set_launch_auto_plan(false);
-        check(s.restore_model(file_a.u8string(), json{{"temp", 0.1}}, all_settable, false).empty() &&
-                  !s.auto_plan(true),
-              "per-model: launch auto_plan outranks restore_model");
-        {
-            SettingsStore check_a(defaults, settings_path.u8string());
-            check_a.load();
-            check_a.apply(json{{"model", file_a.u8string()}}, {});
-            check(check_a.auto_plan(false),
-                  "per-model: restore_model does not overwrite saved auto_plan while launch auto_plan is pinned");
-        }
-        // Restore selection to B before persistence check below.
-        s.apply(json{{"model", file_b.u8string()}}, {});
-    }
-
-    // Persistence across restart (settings.json v2).
-    {
-        SettingsStore reloaded(defaults, settings_path.u8string());
-        check(reloaded.load().empty(), "per-model: v2 settings reload without warnings");
-        check(reloaded.config().model_path == file_b.u8string() &&
-                  std::abs(reloaded.config().sampling.temp - 0.9f) < 1e-6f,
-              "per-model: selected model and its profile persist across restart");
-        reloaded.apply(json{{"model", file_a.u8string()}}, {});
-        check(std::abs(reloaded.config().sampling.temp - 0.1f) < 1e-6f,
-              "per-model: other model profile persists across restart");
-    }
-
-    // Legacy v1 migration.
-    {
-        const fs::path v1_path = root / "settings_v1.json";
-        const json v1 = {{"version", 1},
-                         {"auto_plan", false},
-                         {"values", {{"model", file_a.u8string()}, {"ctx-size", 12288}, {"temp", 0.6}}}};
-        std::ofstream(v1_path, std::ios::binary) << v1.dump();
-        SettingsStore migrated(defaults, v1_path.u8string());
-        check(migrated.load().empty(), "per-model: legacy v1 migrates without warnings");
-        check(migrated.config().model_path == file_a.u8string() && migrated.config().n_ctx == 12288 &&
-                  std::abs(migrated.config().sampling.temp - 0.6f) < 1e-6f && !migrated.auto_plan(true),
-              "per-model: v1 values migrate into the saved model's profile");
-        migrated.apply(json{{"model", file_b.u8string()}}, {});
-        check(migrated.config().n_ctx == defaults.n_ctx && !migrated.auto_plan(true),
-              "per-model: migrated model A values do not leak into model B, global auto_plan inherited");
-    }
-
+// What a kept run says of its settings (#975).
+static void run_details_tests() {
     // value_text redacts local directories on path/companion parameters.
     check(value_text(Decision{"mtp-head", "/secret/dir/head.gguf", Source::Derived, "", ""}) == "head.gguf" &&
               value_text(Decision{"mmproj", "/secret/dir/mmproj.gguf", Source::Derived, "", ""}) == "mmproj.gguf" &&
@@ -1384,8 +1270,6 @@ static void per_model_settings_tests() {
         check(std::abs(log.list()[0].value("cache_hit_pct", -1.0) - 82.5) < 1e-9,
               "runs: cache_hit_pct is recorded from last turn");
     }
-
-    fs::remove_all(root, ec);
 }
 
 static void json_tests() {
@@ -2321,6 +2205,15 @@ static void model_files_tests() {
         no_vocab.n_vocab = 0;
         check(companion_for(CompanionKind::Drafter, no_vocab, {real}).empty(),
               "drafter pairing: a model without a vocabulary to check pairs none");
+        // Another model's draft is left out of a load; what the headers cannot settle is not.
+        check(draft_of_another(target, other_vocab) && draft_of_another(target, other_width) &&
+                  draft_of_another(target, too_deep),
+              "draft of another: another vocabulary, another width, a layer the model does not have");
+        check(!draft_of_another(target, real.header) && !draft_of_another(target, head),
+              "draft of another: this model's drafter is not, nor its head, whichever setting names it");
+        check(!draft_of_another(target, GgufHeaderFacts{}) && !draft_of_another(no_vocab, real.header) &&
+                  !draft_of_another(target, target),
+              "draft of another: a file that is missing, or no draft, is left for the load to refuse");
         // A prediction head in a file of its own: the same vocabulary and width, the same architecture.
         const CompanionFile head_file{"/m/head.gguf", head};
         check(companion_for(CompanionKind::DraftHead, target, {head_file, real}) == head_file.path,
@@ -4781,7 +4674,7 @@ int main() {
     settings_tests();
     planning_config_tests();
     plan_layer_model_tests();
-    per_model_settings_tests();
+    run_details_tests();
     json_tests();
     access_tests();
     llama_compat_tests();
