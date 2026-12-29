@@ -58,6 +58,9 @@ if(WIN32)
     target_link_libraries(bmoe_server_platform PUBLIC shell32 ole32 iphlpapi ws2_32)
 elseif(NOT APPLE)
     target_link_libraries(bmoe_server_platform PUBLIC ${CMAKE_DL_LIBS})
+elseif(NOT IOS)
+    # The name a Mac's owner gave it (given_name).
+    target_link_libraries(bmoe_server_platform PUBLIC "-framework SystemConfiguration" "-framework CoreFoundation")
 endif()
 
 # Ed25519 verification for the feed's signature: Monocypher 4.0.2 (third_party/monocypher), its

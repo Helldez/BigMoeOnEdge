@@ -33,6 +33,9 @@
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <climits>
+#if TARGET_OS_OSX
+#include <SystemConfiguration/SystemConfiguration.h>
+#endif
 #else
 #include <fstream>
 #include <sstream>
@@ -95,9 +98,64 @@ std::string host_name() {
 #endif
 }
 
+// The name the computer's owner gave it, in UTF-8, "" where the system keeps none apart from the network name
+// (Windows, the phones).
+std::string given_name() {
+#if defined(__APPLE__) && TARGET_OS_OSX
+    CFStringRef name = SCDynamicStoreCopyComputerName(nullptr, nullptr);
+    if (!name) return "";
+    std::string out((size_t) CFStringGetMaximumSizeForEncoding(CFStringGetLength(name), kCFStringEncodingUTF8) + 1,
+                    '\0');
+    const bool ok = CFStringGetCString(name, out.data(), (CFIndex) out.size(), kCFStringEncodingUTF8);
+    CFRelease(name);
+    return ok ? std::string(out.c_str()) : "";
+#elif defined(__linux__)
+    std::ifstream in("/etc/machine-info");
+    std::stringstream text;
+    text << in.rdbuf();
+    return pretty_hostname(text.str());
+#else
+    return "";
+#endif
+}
+
+std::string trimmed(const std::string & s) {
+    const char * blank = " \t\r\n";
+    const size_t from = s.find_first_not_of(blank);
+    return from == std::string::npos ? "" : s.substr(from, s.find_last_not_of(blank) - from + 1);
+}
+
 } // namespace
 
-std::string computer_name(const std::string & host_name) {
+std::string pretty_hostname(const std::string & machine_info) {
+    const std::string key = "PRETTY_HOSTNAME=";
+    std::string name;
+    for (size_t at = 0; at < machine_info.size();) {
+        const size_t end = std::min(machine_info.find('\n', at), machine_info.size());
+        const std::string line = trimmed(machine_info.substr(at, end - at));
+        at = end + 1;
+        if (line.compare(0, key.size(), key) != 0) continue;
+        std::string v = line.substr(key.size());
+        const char quote = v.size() >= 2 && v.front() == v.back() && (v[0] == '"' || v[0] == '\'') ? v[0] : '\0';
+        if (quote) v = v.substr(1, v.size() - 2);
+        // The file is read as a shell would: a backslash keeps the next character, but not between single quotes.
+        name.clear();
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (v[i] == '\\' && quote != '\'' && i + 1 < v.size()) ++i;
+            name += v[i];
+        }
+    }
+    try {
+        (void) json(name).dump(); // throws on bytes that are not UTF-8, which no answer could carry
+    } catch (const json::exception &) {
+        return "";
+    }
+    return trimmed(name);
+}
+
+std::string computer_name(const std::string & given, const std::string & host_name) {
+    const std::string own = trimmed(given);
+    if (!own.empty() && own != "localhost") return own;
     const std::string label = host_name.substr(0, host_name.find('.'));
     return label == "localhost" ? "" : label;
 }
@@ -129,7 +187,7 @@ json host_info() {
         if (key == "MemAvailable:") avail = kb * 1024ull;
     }
 #endif
-    return json{{"name", computer_name(host_name())},
+    return json{{"name", computer_name(given_name(), host_name())},
                 {"ram_total_mib", total >> 20},
                 {"ram_available_mib", avail >> 20},
                 {"cpu_threads", std::thread::hardware_concurrency()}};

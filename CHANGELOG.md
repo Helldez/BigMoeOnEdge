@@ -8,7 +8,8 @@ Semantic Versioning.
 
 ### Added
 - **The web UI says which computer it is on** (#953): its name under the app's, in the sidebar, and first in the
-  browser tab's title, so several servers open side by side can be told apart. `GET /api/info` has it as `host.name`.
+  browser tab's title, so several servers open side by side can be told apart. It is the name given to the computer
+  where the system keeps one, else its network name. `GET /api/info` has it as `host.name`.
 
 ## [0.60.0] - 2026-12-25
 

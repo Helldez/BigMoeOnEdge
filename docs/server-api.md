@@ -335,8 +335,9 @@ key, under the same security statement.
 }
 ```
 
-`host.name` is the computer's network name up to its first dot, `""` where it has none that tells it from
-another. The web UI shows it under the app's name and in the tab's title.
+`host.name` is the name the computer's owner gave it, where the system keeps one (macOS's computer name,
+`PRETTY_HOSTNAME` in Linux's `/etc/machine-info`), else its network name up to the first dot. It is `""` where
+neither tells it from another. The web UI shows it under the app's name and in the tab's title.
 
 `host.backend_warnings`, when present, lists the backend modules skipped at startup, with the
 reason and how to try each again. The same messages go to the log.

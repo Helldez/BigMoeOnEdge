@@ -4638,15 +4638,23 @@ static void image_limit_tests() {
 // The name a person knows this computer by (#953): what tells one server's page from another's.
 static void computer_name_tests() {
     using platform::computer_name;
-    check(computer_name("studio") == "studio" && computer_name("studio.local") == "studio" &&
-              computer_name("node-1.lab.example.org") == "node-1",
+    using platform::pretty_hostname;
+    check(computer_name("", "studio") == "studio" && computer_name("", "studio.local") == "studio" &&
+              computer_name(" ", "node-1.lab.example.org") == "node-1",
           "computer name: the network name's first label");
-    check(computer_name("localhost").empty() && computer_name("localhost.localdomain").empty() &&
-              computer_name("").empty(),
+    check(computer_name("", "localhost").empty() && computer_name("", "localhost.localdomain").empty() &&
+              computer_name("localhost", "").empty(),
           "computer name: a name every machine has is none");
-    const json host = platform::host_info();
-    check(host.at("name").is_string() && host["name"].get<std::string>().find('.') == std::string::npos,
-          "computer name: served with the machine's facts");
+    check(computer_name("Kitchen Mac 2.0", "mac.local") == "Kitchen Mac 2.0",
+          "computer name: the name its owner gave it comes first, whole");
+    check(pretty_hostname("ICON_NAME=computer\nPRETTY_HOSTNAME=\"The \\\"big\\\" box\"\n") == "The \"big\" box" &&
+              pretty_hostname("PRETTY_HOSTNAME='Back\\room'") == "Back\\room" &&
+              pretty_hostname("PRETTY_HOSTNAME=attic\r\n") == "attic",
+          "computer name: read from machine-info as a shell reads it");
+    check(pretty_hostname("").empty() && pretty_hostname("#PRETTY_HOSTNAME=x\nPRETTY_HOSTNAME=\n").empty() &&
+              pretty_hostname("PRETTY_HOSTNAME=\"\xff\xfe\"").empty(),
+          "computer name: none in machine-info, or one that is not UTF-8, is none");
+    check(platform::host_info().at("name").is_string(), "computer name: served with the machine's facts");
 }
 
 int main() {
