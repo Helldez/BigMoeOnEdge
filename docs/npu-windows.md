@@ -16,8 +16,8 @@ devices and its result is identical to the CPU's; otherwise the NPU stays idle a
 
 ## Why there is a setup at all
 
-The NPU runs code of its own: one DSP library per NPU generation (`libggml-htp-v73.so` ...
-`libggml-htp-v85.so`), from llama.cpp's Hexagon backend. Windows' NPU driver loads that code only if
+The NPU runs code of its own: one DSP library per NPU generation (`libggml-htp-v<arch>.so`, one for
+each generation the pinned llama.cpp builds), from llama.cpp's Hexagon backend. Windows' NPU driver loads that code only if
 it is listed in a catalog (`libggml-htp.cat`) signed by a certificate the machine trusts. Code that
 every Windows machine trusts out of the box needs Microsoft's driver signing, which this project
 does not have. So the archive is signed with a project certificate, and you tell Windows to accept

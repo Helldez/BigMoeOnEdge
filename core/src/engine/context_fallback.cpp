@@ -18,7 +18,9 @@ ContextOpened
 open_with_fallbacks(const ContextAsk & first,
                     const ContextFloors & floors,
                     const std::function<bool(const ContextAsk &)> & open,
-                    const std::function<void(const ContextAsk &, const ContextAsk &, ContextRetry)> & retry) {
+                    const std::function<void(const ContextAsk &, const ContextAsk &, ContextRetry)> & retry,
+                    const std::function<ContextRefusal()> & refused_by,
+                    const std::function<bool()> & free_host) {
     ContextOpened out;
     ContextAsk last = first;
     const auto ask = [&](const ContextAsk & a, ContextRetry why) {
@@ -35,6 +37,26 @@ open_with_fallbacks(const ContextAsk & first,
         out.ok = true;
         out.ask = first;
         return out;
+    }
+    const auto host_refused = [&] { return refused_by && refused_by() == ContextRefusal::Host; };
+
+    // 0. The host refused: what frees host memory, with the cache as planned. The copy goes before
+    // the graph narrows: a context that opens at the very edge of the host's memory is the one that
+    // failed its first request, and the copy only makes a miss arrive faster.
+    // dt:open.ctx.host-refused
+    if (host_refused()) {
+        bool still_host = true;
+        if (free_host && free_host()) {
+            if (ask(first, ContextRetry::FreedHost)) return out;
+            still_host = host_refused();
+        }
+        const uint32_t floor_w = std::max<uint32_t>(floors.width, 1);
+        for (uint32_t width = first.width / 2; still_host && width >= floor_w; width /= 2) {
+            ContextAsk a = first;
+            a.width = width;
+            if (ask(a, ContextRetry::NarrowerGraph)) return out;
+            still_host = host_refused();
+        }
     }
 
     // 1. The cache alone. Whole MiB, as the session records it.

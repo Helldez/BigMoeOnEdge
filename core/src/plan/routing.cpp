@@ -3,6 +3,8 @@
 
 #include "bmoe/routing.h"
 
+#include "../util/units.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -497,11 +499,46 @@ RoutingTrace verify_trace(const RoutingTrace & t, uint32_t width, uint64_t & byt
     return out;
 }
 
+RoutingTrace per_token_trace(const RoutingTrace & t) {
+    const size_t k = t.n_expert_used;
+    const auto rows = [k](const RoutingBatch & b) {
+        return k > 0 && b.experts.size() % k == 0 ? b.experts.size() / k : 1;
+    };
+    RoutingTrace out = t;
+    out.batches.clear();
+    for (size_t i = 0; i < t.batches.size();) {
+        if (!t.batches[i].decode) {
+            out.batches.push_back(t.batches[i++]);
+            continue;
+        }
+        // One step: a run of decode batches with ascending layers (verify_trace reads it the same way).
+        size_t end = i, widest = 1;
+        for (; end < t.batches.size() && t.batches[end].decode; ++end) {
+            if (end > i && t.batches[end].layer <= t.batches[end - 1].layer) break;
+            widest = std::max(widest, rows(t.batches[end]));
+        }
+        for (size_t row = 0; row < widest; ++row)
+            for (size_t b = i; b < end; ++b) {
+                const size_t n = rows(t.batches[b]);
+                if (row >= n) continue;
+                if (n == 1) {
+                    out.batches.push_back(t.batches[b]);
+                    continue;
+                }
+                const auto first = t.batches[b].experts.begin() + (ptrdiff_t) (row * k);
+                out.batches.push_back({t.batches[b].layer, true, {first, first + (ptrdiff_t) k}});
+            }
+        i = end;
+    }
+    return out;
+}
+
 void attach_routing(ModelProfile & m,
-                    const RoutingTrace & t,
+                    const RoutingTrace & recorded,
                     uint32_t n_expert_used,
                     int half_life,
                     const std::vector<uint32_t> & verify_widths) {
+    const RoutingTrace t = per_token_trace(recorded);
     m.hit_curve = HitCurve{};
     m.verify_curves.clear();
     m.hottest = {};
@@ -526,9 +563,8 @@ void attach_routing(ModelProfile & m,
     const double set = (double) t.expert_set_bytes();
     const double file = (double) m.expert_bytes;
     if (file <= 0.0 || set < file * (1.0 - k_routing_bytes_tolerance) || set > file * (1.0 + k_routing_bytes_tolerance))
-        return reject("the trace's expert set is " + std::to_string((unsigned long long) (set / (1024.0 * 1024.0))) +
-                      " MiB and this model's is " + std::to_string((unsigned long long) (file / (1024.0 * 1024.0))) +
-                      " MiB");
+        return reject("the trace's expert set is " + std::to_string((unsigned long long) units::to_mib(set)) +
+                      " MiB and this model's is " + std::to_string((unsigned long long) units::to_mib(file)) + " MiB");
     m.hit_curve = hit_curve(t, k_hit_curve_points, half_life);
     if (!m.hit_curve.measured) return reject("the trace has no decoded tokens");
     m.hottest = hottest_experts(t);

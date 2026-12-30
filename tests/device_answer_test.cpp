@@ -56,17 +56,17 @@ int main() {
               "agreement: rounding moves the distances and no answer");
     }
     {
-        // The bar is the prefill device's: nine rows in ten.
+        // The bar is the prefill device's: eight rows in ten.
         LogitAgreement at_bar, under;
         for (int r = 0; r < 10; ++r) {
             const std::vector<float> h = row(1), other = row(2);
-            at_bar.add(h.data(), r < 9 ? h.data() : other.data(), nv);
-            under.add(h.data(), r < 8 ? h.data() : other.data(), nv);
+            at_bar.add(h.data(), r < 8 ? h.data() : other.data(), nv);
+            under.add(h.data(), r < 7 ? h.data() : other.data(), nv);
         }
-        check(at_bar.same == 9 && at_bar.matches(), "agreement: nine rows in ten is the bar, and passes");
-        check(under.same == 8 && !under.matches() && under.kld_max > 1.0 && under.kld > 0.0 &&
+        check(at_bar.same == 8 && at_bar.matches(), "agreement: eight rows in ten is the bar, and passes");
+        check(under.same == 7 && !under.matches() && under.kld_max > 1.0 && under.kld > 0.0 &&
                   under.kld < under.kld_max,
-              "agreement: eight in ten does not, and the worst row's distance is kept beside the mean");
+              "agreement: seven in ten does not, and the worst row's distance is kept beside the mean");
     }
     {
         // A row that is not a number agrees with nothing, wherever its scan happens to stop.

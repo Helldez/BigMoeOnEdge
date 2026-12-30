@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+<rect x="16" y="44" width="208" height="60" rx="2"/>
+<rect x="26" y="54" width="18" height="26"/><rect x="51" y="54" width="18" height="26"/><rect x="76" y="54" width="18" height="26"/><rect x="101" y="54" width="18" height="26"/><rect x="126" y="54" width="18" height="26"/><rect x="151" y="54" width="18" height="26"/><rect x="176" y="54" width="18" height="26"/><rect x="201" y="54" width="18" height="26"/>
+<path d="M16 96h208"/>
+<path d="M20 98v6"/><path d="M24 98v6"/><path d="M28 98v6"/><path d="M32 98v6"/><path d="M36 98v6"/><path d="M40 98v6"/><path d="M44 98v6"/><path d="M48 98v6"/><path d="M52 98v6"/><path d="M56 98v6"/><path d="M60 98v6"/><path d="M64 98v6"/><path d="M68 98v6"/><path d="M72 98v6"/><path d="M76 98v6"/><path d="M80 98v6"/><path d="M84 98v6"/><path d="M88 98v6"/><path d="M92 98v6"/><path d="M96 98v6"/><path d="M100 98v6"/><path d="M104 98v6"/><path d="M108 98v6"/><path d="M112 98v6"/>
+<path d="M128 98v6"/><path d="M132 98v6"/><path d="M136 98v6"/><path d="M140 98v6"/><path d="M144 98v6"/><path d="M148 98v6"/><path d="M152 98v6"/><path d="M156 98v6"/><path d="M160 98v6"/><path d="M164 98v6"/><path d="M168 98v6"/><path d="M172 98v6"/><path d="M176 98v6"/><path d="M180 98v6"/><path d="M184 98v6"/><path d="M188 98v6"/><path d="M192 98v6"/><path d="M196 98v6"/><path d="M200 98v6"/><path d="M204 98v6"/><path d="M208 98v6"/><path d="M212 98v6"/><path d="M216 98v6"/><path d="M220 98v6"/>
+<path d="M114 104v-8h8v8"/>
+</svg>

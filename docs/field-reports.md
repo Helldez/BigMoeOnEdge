@@ -16,6 +16,97 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Android: a large model stops loading right after "pinned dense buffer ... refused" (#949)
+
+- **Seen on** 0.59.0, a 12 GB phone with a Snapdragon 8s Gen 4 on Android 17, a Qwen4-35B-A3B Q4_K_M in two
+  files whose output head is Q8_0 (515 MiB), every setting on automatic. Qwen3.6-35B-A3B Q4_K_M loads there.
+- **How to recognise it.** The engine log ends at `pinned dense buffer 515 MiB refused after 1922 MiB`, with
+  no `dense-weights=pinned — ... MiB in ... buffers` after it, and the next start says the last load did
+  not finish.
+- **Cause.** Known in part. Read in the file's header: the refused weight is `output.weight`, the last one,
+  after every other dense weight was pinned. The engine kept those pinned and put the last one in ordinary
+  memory; with the whole set copied, the reporter's phone loads the model and answers (3.56 tok/s). Still
+  open: which limit the phone refused at (one on a single buffer, one on the total, or memory running out)
+  and what ended the engine. A similar file with the same weight refused on a Mac loads and answers.
+- **Changed in** the next release: after a refusal every pinned buffer is given back and the whole dense set
+  is copied into ordinary memory. The log names the call that refused and its error, the memory available
+  then, and the engine's exit code. Not yet run on the reporter's phone.
+- **Before that release.** Dense weights on "copied into memory" (`--dense-weights anon`).
+
+### Android: the phone restarts while a large model loads (#927, #830)
+
+- **Seen on** 0.52.0 to 0.57.1, 12 GB and 16 GB phones with Snapdragon 8 Elite and 8s Gen 4, models
+  larger than memory: Qwen4-35B-A3B at Q4_K_M and Q5_K_S from several publishers (one in two files, the
+  n-gram table in the second), and once a 26B Gemma at Q3_K_L. Smaller quantizations of the same model
+  load.
+- **How to recognise it.** The compatibility check and the measurement pass; while the model loads the
+  phone lags and the whole system restarts, sooner on 0.57 (about a minute) than on 0.56. The Wizard's
+  plan holds as much memory as is free or more (5.6 GiB with 5.5 free). A system log of the same case
+  (#830) shows the memory killer closing every background app within a second, the engine still
+  running, and then the restart.
+- **What it is not.** The n-gram table (`per_layer_token_embd`, 13 GiB at Q5_0) stays on flash: the
+  engine leaves it mapped whatever the dense policy (`exceeds the ... MiB available: left mmap'd`).
+- **Cause.** Not confirmed on the reporter's phone, which left no log. Read in the plans: the account of
+  memory reached its ceiling or passed it, and part of it was memory no reclaim can take back (dense
+  weights pinned, an expert cache in NPU or GPU memory counted as memory the kernel may drop). Our 12 GB
+  test phone, with the same model, planned 5066 of 5066 MiB on the NPU and 4158 of 3577 MiB with the
+  prompt on OpenCL, and loaded without a restart; its OpenCL refuses the expert arena for this model,
+  so that plan stops at an error there.
+- **Changed in** the next release: the plan gives back the room it counted on dropping, and a plan
+  over its ceiling pins nothing; the Android engine log is synced line by line, so the next case leaves
+  a log.
+- **Workaround.** Close other apps before loading, or pick a smaller quantization. With adb, `adb logcat
+  -v time | grep -iE "bmoe|lmkd|lowmemory|kgsl|fastrpc"` before loading keeps the system's account.
+
+### Android, Snapdragon NPU: the plan says about 22 tok/s, the answer comes at 5-8 (#876)
+
+- **Seen on** 0.53.0 to 0.55.1, a 12 GB phone with a Snapdragon NPU, a model larger than the memory
+  available (Ling-3.0-tiny Q8_0, MiniCPM5-15B-A2.5B Q4_K_M) with `--auto`.
+- **How to recognise it.** The plan puts every layer on `HTP0` with a device expert cache and prices it
+  at about 22 tok/s; the log says `device expert cache: in-place fill refused (4 lanes asked), misses
+  copied`. Decode runs at 5.5-8.4 tok/s (1.9 on MiniCPM5), the prompt at 4-7 tok/s, and the metrics CSV
+  shows `io_ms` at 0 with hundreds of major faults per token.
+- **Also seen on** 0.56.0 (#904), the same class of phone, a 12B MoE model of 384 experts at Q4_K_M: 47 tok/s
+  planned, 4-5 measured, about 700 major faults per token.
+- **Cause.** Read in the code, and what the metrics show: the cache gives each layer a view of one large
+  tensor, and the NPU's backend refuses a matmul on a quantized weight that is a view. The cache is then
+  allocated and never read, and the experts are computed on the processor from the model's mapping, one
+  page fault at a time (230-270 us each). The staged fill of 0.56.0 (#877) did not change it, since
+  nothing read the slots it would fill. The run on the phone that confirms it is owed.
+- **Fixed in** the next release (#904): the plan asks the device about the matmul over a view, and where it
+  is refused the experts stream on the processor, with the reason on the cache's setting. The NPU's
+  backend now accepts the cache's view, so the plan may choose the cache there again.
+- **Workaround.** In Settings, Writing the answer: untick Automatic and every device (Processor only).
+
+### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
+
+**Seen on** 0.50.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a 10 GB model
+with `--auto` at a 128K context. The load takes about 100 s, ends with about 500 MiB of system
+memory free, and the first request fails inside the CUDA backend.
+
+**How to recognise it.** The log says `expert host buffer: ... copied into Vulkan_Host` although
+the run computes on `CUDA0` (`ggml_vulkan: Failed to allocate pinned memory` just above), then
+`cudaMalloc failed: out of memory` for the device cache with several GB of the card free, then
+dozens of `the ... MiB device expert cache did not fit beside the context`, the later ones after
+`failed to allocate CUDA_Host buffer`.
+
+**Cause.** Three, the first two confirmed in the code:
+- The plan named the card's Vulkan view for the experts' host copy (the slower of the card's two
+  backends), which llama.cpp does not run; its pinned allocation failed and the 9.7 GB copy was made
+  in ordinary memory.
+- A context the host refused was retried with a smaller device cache, which frees nothing on the
+  host: 40 retries down to a 1 MiB cache.
+- Windows refuses an allocation it cannot commit (RAM plus the page files) however much memory is
+  free, and the copy was checked against the free memory only. Reports from others say that on
+  Windows device memory counts against the commit limit too; on the reporter's machine this is not
+  yet confirmed.
+
+**Fix.** In the release after 0.51.2: the plan sees each card once, so the copy goes to the card that computes; it is made only where it
+leaves the commit limit room for the device cache and the run, and a refusal of the host's lets go
+of the copy and narrows the graph instead of shrinking the cache. Waiting for the reporter's run.
+
+**Workaround.** A shorter context, or a larger page file.
+
 ### The CUDA pack extracted beside `bmoe-cli`: the card is never used
 
 **Seen on** 0.40.2, Linux, the release archives used by hand: a 12 GB card, 128 GB of RAM, a model
@@ -91,6 +182,165 @@ limit case is not addressed yet: the plan's margin is what covers what a backend
 lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
+
+### Connect refuses an agent's YAML settings, or leaves them unreadable (#966)
+
+- **Seen on** 0.59.0, Windows, Oh My Pi. The same code is in 0.54.0 to 0.60.0 and on every system, for the agents
+  whose settings are YAML.
+- **How to recognise it.** Connect says "the settings are not a YAML mapping. It was not changed; set it up by
+  hand", and the settings file has its keys inside `{ }`. In two layouts there is no message: with everything in
+  braces on one line, or with the braces opening on the line below `providers:`, Connect reports success and the
+  agent then fails to read the file, which has a `providers:` or `bmoe:` block after the closing brace.
+- **Cause.** Confirmed in the code. The editor read only YAML's block style. It refused braces it recognised, and
+  took the two layouts above for block entries. The reporter's file was not seen; the message and the settings that
+  worked for them, in braces, are what the first case gives.
+- **Fixed in** the next release: the key is written inside the braces.
+- **Before that release.** Add the provider by hand inside the braces, in the same style. Where Connect left the
+  file unreadable, the copy beside it, `<file>.bmoe-backup-<time>`, is the file as it was.
+
+### A phone's NPU is never named: the build has no skel for the arch the DSP reports (#767)
+
+- **Seen on** 0.50.1, Android, a 16 GB phone whose Hexagon reports arch v85, Qwen3.6-35B-A3B Q4_K_M:
+  the plan's device list has no `HTP0`, prompt processing runs at the CPU's rate, and nothing in the
+  log says the NPU was there and unused.
+- **How to recognise it.** The Hexagon backend's entry is missing from the plan and from
+  `GGML_HEXAGON_VERBOSE=1` output, while the same APK names an NPU on an older phone, and the
+  installed APK has no `libggml-htp-v<arch>.so` for the arch the phone's DSP reports.
+- **Cause.** Confirmed in the code: the backend asks FastRPC to open the skel named after the arch the
+  device reports (`libggml-htp-v<arch>.so`, capped into the range it supports), and the APK build had
+  its own list of generations, written by hand, that ended a generation before the pinned
+  llama.cpp's. No file existed under the phone's name, and a module that fails to open prints nothing
+  unless the backend is verbose, so the phone looked like one with no NPU at all.
+- **Fixed in** the next release: no build names a generation any more. A `bmoe-htp-skels` target
+  builds every skel ggml-hexagon's own CMake declares (`cmake/llama_targets.cmake`), the APK and the
+  Windows NPU archive ship and check the files that build made, and the Snapdragon toolchain image is
+  the one llama.cpp's release builds in. Found, diagnosed and checked on a v85 phone
+  by @ChristianKurz (#913): a skel built for that arch opens the session and lists `HTP0`.
+- **Workaround.** On an older version, copy the installed APK's `lib/arm64-v8a/libggml-htp-v81.so`
+  to `libggml-htp-v85.so` and install it again. The DSP sources branch no higher than
+  `__HVX_ARCH__ >= 81`, so the two run the same kernels; checked on a v85 phone, where it lists
+  `HTP0` and on a Qwen3-8B Q4_K_M prefill agrees with the CPU on the next token in 97% of 31
+  positions (#913).
+
+### Models already in the Hugging Face cache are not found (#908)
+
+- **Seen on** 0.56.0, every desktop platform, with models another program downloaded to
+  `~/.cache/huggingface/hub`.
+- **How to recognise it.** The models are not listed, and adding `hub`, or a `models--...` folder in
+  it, as a folder of models finds none.
+- **Cause.** Confirmed in the code and on a cache laid out the same way: a folder was read one level
+  deep, and the cache keeps its files three levels down (`models--<owner>--<name>/snapshots/<commit>/`).
+  From another device, or with `--models-only`, a model in an added `snapshots` folder was listed but
+  refused at load, since its file is a link to a blob outside that folder.
+- **Fixed in** the next release: the cache is read by its own layout, and the Models page offers it.
+- **Workaround.** Add the model's `snapshots` folder, or the commit's folder inside it when the files
+  are in a subfolder such as `Q4_K_M`, and load the model on the same computer.
+
+### A card's expert cache on an NVFP4 Inkling 2 Mini: the load stops on `ggml_needs_scale` (#888)
+
+- **Seen on** 0.55.1, Windows, a laptop with a 12 GB NVIDIA card and 32 GB of RAM, a Q4_K_M build of
+  Inkling 2 Mini whose experts are mostly NVFP4, with `device-cache-mb` set by hand.
+- **How to recognise it.** The log prints the size of the `CUDA0 MoE cache`, then
+  `GGML_ASSERT(!ggml_needs_scale(as->type) || scale_as != NULL) failed`, and the process ends.
+- **Cause.** Confirmed by a tiny model that stops on the same line: this model runs some blocks more than
+  once, and for the later runs the cache gave a wide pass a second tensor over the same experts, under
+  which the weight's scale was not registered. It takes experts shared between layers, a format with its
+  scale apart (NVFP4, FP8) and the device cache together.
+- **Fixed in** 0.56.0 (#888): the second tensor is gone, llama.cpp's scheduler does its job. Not yet run on
+  the reporter's card.
+- **Workaround.** A build of the model without NVFP4 or FP8 experts, or no device cache (`--auto` left it
+  off there).
+- **Not explained yet.** On the same machine `--auto` keeps the cache off and decodes at about 4 tok/s, with
+  7 GB of the card in compute buffers.
+
+### Hugging Face: every build of a repository is "incomplete", or "runs here without streaming" (#854)
+
+- **Seen on** 0.53.0, the phone app, `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`.
+- **How to recognise it.** Each model of the repository is listed as `2 shards · incomplete` with
+  Download off ("Shards are missing from the repository"), and checking one says "Runs here without
+  streaming", `plain mmap`, `cannot read gguf: .../tmp/inspect-1/...`.
+- **Cause.** Confirmed on the repository: its builds' second file is one table they all share, kept once
+  under another name (`ngram/...`) for the reader to link as the shard. The listing grouped shards by
+  name only.
+- **Fixed in** 0.53.1: the server reads the split keys of the repository's lone files and completes a
+  set with the one that declares itself its missing shard.
+- **Workaround.** Download the build and one table by hand, save the table as
+  `<build>-00002-of-00002.gguf` beside it, and open it from the models folder.
+
+### Android, Snapdragon NPU: a 35B model freezes and reboots the phone at load (0.52.0; possibly #830)
+
+- **Seen on** 0.52.0, a 12 GB phone with a Snapdragon NPU, Qwen3.6-35B-A3B Q4_K_M streamed with `--auto`,
+  about 2.7 GiB available after the load. Reproduced on our test phone; #830 (another phone with the same
+  NPU) matches the symptom but its log was not seen.
+- **How to recognise it.** The plan says the stream's cache moves onto `HTP0` and that a prompt borrows
+  its memory for 4096-token passes; the log then says `MoE cache: the HTP0 compute buffer has no room past
+  what small batches use, ... MiB of its own` and `HTP0 compute buffer size = 2852 MiB`. The phone stops
+  answering a few seconds later.
+- **Cause.** Confirmed in the log and the code: a lent cache must sit inside the device's compute buffer,
+  and the NPU's backend allocates buffers of at most 512 MiB, so the 2.2 GiB cache was allocated beside a
+  compute buffer widened for the lend: about 5 GiB on 2.7 GiB available.
+- **Fixed in** 0.52.3: the plan lends the cache only where it fits in one buffer the
+  device allocates. 0.52.2 did not move the cache to the NPU in our runs, but its rule is the same.
+- **Workaround.** Devices `cpu`, or `--no-device-cache-lend`.
+
+### Android, Snapdragon NPU: the prompt always runs on the CPU (0.52.0 to 0.52.2)
+
+- **Seen on** 0.52.0 to 0.52.2, phones with a Snapdragon NPU, any model with a device prefill.
+- **How to recognise it.** The log's check before the first prefill refuses `HTP0` (its answers match the
+  CPU's on almost no position), and every later load plans the prompt on another device or the CPU.
+- **Cause.** Confirmed on a phone (a fusion switched off by the backend's own option brought the
+  answers back) and in the code: llama.cpp's Hexagon 2.0 drops a fused-away output that only a later part
+  of a split graph reads, and the device prefill splits each layer at its routing.
+- **Fixed in** 0.52.3, by a commit on the fork's Hexagon backend ([seam.md](seam.md)).
+- **Workaround.** None in the app; the CLI can set `GGML_HEXAGON_OPFUSION` to a mask without bit 262144.
+
+### Android, Snapdragon NPU: every load ends with exit 134 when the KV cache is `q4_0` (#831, #829)
+
+- **Seen on** 0.50.1 to 0.52.1, Android phones with a Snapdragon NPU, KV cache type `q4_0` (Settings,
+  Quality trades), any model, with devices `auto` or `cpu`.
+- **How to recognise it.** The load stops at Placement; the app says "The engine stopped unexpectedly
+  (exit 134)". The server's log ends with `pre-allocated tensor (cache_k_l… (view)) in a buffer (HTP0)
+  that cannot run the operation (SET_ROWS)`.
+- **Cause.** Confirmed on a phone and in the code: the plan's capacity fitter places the KV cache with
+  its layers, on the NPU, whose backend writes cache rows in F32, F16 and Q8_0 only. With devices `cpu`
+  the fitter was handed no list, which llama.cpp reads as every device.
+- **Fixed in** 0.52.2: a run on the cores is fitted on the cores, and a device that cannot write the
+  cache's type keeps the cache on the host, in the plan and in the run.
+- **Workaround.** Keep the KV cache type at the default `q8_0`.
+
+### Windows: an uncapped `--auto` stops before the first token, memory used up (#817)
+
+- **Seen on** 0.51.2 and 0.52.0, Windows (an ARM laptop and an x86 laptop, 15-16 GB), streaming
+  with the expert cache in host memory.
+- **How to recognise it.** Available memory falls to almost nothing during the first prompt and no
+  token comes; `phase=session-ready` in the log reports less memory free than the
+  `expert streaming ON ... cache=` budget. A run with `--cache-ceil-mb` finishes.
+- **Cause.** On Windows the expert cache is ordinary memory the system cannot drop (#528 leaves the
+  offer off there). The plan sized it from what was free before the open, which then took 1.5 to
+  2.1 GB more than it priced, so the first prompt filled the cache past free memory before the
+  decode-time brake could act.
+- **Fixed in** 0.52.2: once the session is open, the cache is fitted to what is free less
+  a margin, on every platform (`cache fit` in the log). Why the open costs more than the plan
+  prices is still open.
+- **Workaround.** `--cache-ceil-mb` at what `phase=session-ready` reports free, less ~300 MiB.
+
+### Linux: the expert cache never grows, and every answer re-reads the experts from the drive (#837)
+
+- **Seen on** 0.52.0, a Linux desktop with 48 GB of RAM and a 12 GB card, Qwen4-35B-A3B UD-Q5_K_XL
+  (40.2 GiB in two files) with `--auto --mtp`: 4.0-4.5 tok/s, where llama.cpp decodes the same file at ~27.
+- **How to recognise it.** The process's `RssFile` stays near the model's size after load (33.8 GB here),
+  its `RssAnon` stops far below the planned cache (6-7 GB of 19.5), the drive reads at hundreds of MB/s
+  through every answer, and the `decode cost` line names a cache smaller than the one `expert streaming
+  ON` opened with.
+- **Cause.** Confirmed in the code and in the reporter's load log. The model is smaller than the RAM, so
+  llama.cpp reads it ahead at load (the size check of [seam.md](seam.md) §3d compares with the whole RAM on
+  Linux), and on Linux that read maps every page into the process (`MAP_POPULATE`). The mapping stays for
+  the run (here the MTP head, the Engram table left mapped and the card's layers each keep it), and the
+  page-cache advice the load gives afterwards cannot drop pages that are mapped. The experts were then in
+  memory twice, and the kernel, short of memory, dropped the copy it may drop: the cache.
+- **Fixed in** 0.52.2: once the streamer has taken the experts over, their pages leave the
+  mapping (`expert pages: N MiB of the model's mapping handed back`).
+- **Workaround.** None tested.
 
 ### Qwen4-35B-A3B fails as soon as its download starts: 404 (#826)
 

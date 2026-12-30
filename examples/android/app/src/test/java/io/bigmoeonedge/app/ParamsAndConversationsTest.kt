@@ -4,10 +4,17 @@ import io.bigmoeonedge.app.data.Conversation
 import io.bigmoeonedge.app.data.ConversationStore
 import io.bigmoeonedge.app.engine.ChatMessage
 import io.bigmoeonedge.app.engine.ParamSpec
+import io.bigmoeonedge.app.engine.PlanDecision
+import io.bigmoeonedge.app.engine.automaticNow
+import io.bigmoeonedge.app.engine.choiceOf
+import io.bigmoeonedge.app.engine.tickedIn
+import io.bigmoeonedge.app.engine.valueText
+import io.bigmoeonedge.app.engine.withTick
 import io.bigmoeonedge.app.engine.paramValueFromText
 import io.bigmoeonedge.app.engine.paramValueText
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,6 +63,60 @@ class ParamsAndConversationsTest {
     }
 
     @Test
+    fun aMenuWordsItsValuesAndWhatAutomaticComesTo() {
+        val device = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"prefill-device","label":"Reading your message","type":"choice","group":"devices",
+                    "choices":[{"value":"cpu","label":"Processor"},
+                               {"value":"NPU0","label":"The NPU","verdict":{"badge":"Wrong results","why":"It did not match."}}],
+                    "automatic_label":"Automatic","default":""}""",
+            ),
+        )
+        val cache = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"size","label":"Cache","type":"int","group":"cache","unit":"MiB","custom":true,
+                    "choices":[{"value":"0","label":"off"},{"value":"4096","label":"4 GiB"}],
+                    "effects":[{"label":"Higher","text":"Faster."},{"label":"Lower","text":"Less memory."}],"default":0}""",
+            ),
+        )
+        assertEquals("Automatic", device.automaticLabel)
+        assertFalse(device.custom)
+        assertEquals("Wrong results" to "It did not match.", device.choiceVerdicts["NPU0"])
+        assertTrue(cache.custom)
+        assertEquals(listOf("Higher" to "Faster.", "Lower" to "Less memory."), cache.effects)
+        assertEquals("4096" to "4 GiB", choiceOf(cache, 4096))
+        assertNull(choiceOf(cache, 5000))
+        assertEquals("5000 MiB", valueText(cache, 5000))
+        // Who the plan runs it on, else the value's words, else the plan's; "auto" says nothing.
+        val planned = PlanDecision(knob = "prefill-device", value = "NPU0", source = "measured", reason = "", valueText = "cpu only")
+        assertEquals("Card (1)", automaticNow(device, "cpu", planned.copy(nowText = "Card (1)")))
+        assertEquals("The NPU", automaticNow(device, "NPU0", null))
+        assertEquals("cpu only", automaticNow(device, "auto", planned))
+        assertEquals("", automaticNow(device, "auto", null))
+    }
+
+    @Test
+    fun devicesTickedTogetherReadAndStoreAsTheirNames() {
+        val row = ParamSpec.of(
+            org.json.JSONObject(
+                """{"key":"devices","label":"Writing the answer","type":"choice","group":"devices",
+                    "multiple":true,"empty_value":"cpu","empty_label":"Processor only",
+                    "choices":[{"value":"A0","label":"Card (1), One","card":"1"},{"value":"B0","label":"Card (1), Two","card":"1"},
+                               {"value":"A1","label":"Card (2), One"}],"automatic_label":"Automatic","default":"auto"}""",
+            ),
+        )
+        assertEquals(listOf("B0", "A1"), tickedIn(row, "A1,B0"))
+        assertEquals(listOf("A0", "A1"), tickedIn(row, "all"))
+        assertEquals(emptyList<String>(), tickedIn(row, "cpu"))
+        assertEquals("A0,A1", withTick(row, listOf("A1"), "A0", true))
+        assertEquals("B0,A1", withTick(row, listOf("A0", "A1"), "B0", true)) // one card, one backend
+        assertEquals("cpu", withTick(row, listOf("A1"), "A1", false))
+        assertEquals("Card (1), One + Card (2), One", valueText(row, "A0,A1"))
+        assertEquals("Processor only", automaticNow(row, "cpu", null))
+        assertEquals("", automaticNow(row, "auto", null))
+    }
+
+    @Test
     fun specialValuesTypicalRangeAndAdvancedRows() {
         val row = ParamSpec.of(
             org.json.JSONObject(
@@ -66,13 +127,9 @@ class ParamsAndConversationsTest {
             ),
         )
         assertEquals(2.0..8.0, row.typical)
-        assertEquals("usually 2 to 8", row.typicalText())
         assertEquals("off", row.specialLabel(0L))
         assertEquals("off", row.specialLabel(0.0))
         assertNull(row.specialLabel(4L))
-        assertEquals("Parallel expert-read lanes, including the calling thread." to "1 is the serial baseline.", row.helpParts())
-        val specs = ParamSpec.parse(table)
-        assertNull(specs[0].typicalText())
     }
 
     @Test

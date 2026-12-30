@@ -83,10 +83,13 @@ struct PlannerPolicy {
     // of what it would hold. Fitting and being left alone are different claims: on a machine whose
     // reclaim can take pages back, a model that fits just barely is reclaimed from underneath and
     // refaults its weights one page at a time, which is measured at 0.1 tok/s against 5.0 for the
-    // same model streamed. "Leave as much as you take" is the cheapest test that separates the two
-    // without a measurement; the headroom probe replaces it with one. It does not apply where
-    // nothing can take the memory back, nor where the limit is a hard cap the margin already sizes.
-    float fits_air_ratio = 1.0f;
+    // same model streamed. A fifth of what the model holds, on top of the margin the budget already
+    // keeps: the case it guards is a model with almost nothing beside it. It was 1.0, "leave as much
+    // as you take", and that bar grows with the model rather than with what the machine may take
+    // back: any model holding more than half of what the process may hold streamed from storage. It
+    // does not apply where nothing can take the memory back, nor where the limit is a hard cap the
+    // margin already sizes.
+    float fits_air_ratio = 0.20f;
 
     // How much of what the process may hold the compute buffers may take, as a fraction. They are
     // reserved for the widest graph a prompt is computed in, and a prompt is computed once where a
@@ -164,17 +167,16 @@ struct PlannerPolicy {
     float min_backend_win = 0.10f;
     // How much faster a model must decode with a draft before the draft is kept, as a fraction. The two
     // rates are two loads' own, so the same tenth the speed margin above gives a probe's repeatability;
-    // and a draft is not free when it does not win: its context holds memory beside the model, and a
-    // conversation that drafts decodes greedily.
+    // and a draft is not free when it does not win: its context holds memory beside the model.
     float min_draft_win = 0.10f;
     // Tokens a plan-armed draft proposes per verify (SpecConfig::draft_max), where the caller typed no
     // width. A verify computes 1 + this many positions and reads the union of their experts, so a wider
     // draft is paid in reads as well as compute. Measured on a 16 GB unified-memory laptop serving
-    // Qwen3.6-35B from a device expert cache: 3 decoded fastest with the model's own head and with a
+    // a 35B MoE model from a device expert cache: 3 decoded fastest with the model's own head and with a
     // separate drafter, and 8 was slower than 3.
     int draft_tokens = 3;
     // The wider width the plan prices beside it: a rented 24 GB card measured a draft model at 5
-    // (Qwen3.8-Flash-Next, 66 -> 110-114 tok/s on code). A verify of 1 + this reads a wider union of
+    // (a 125B MoE model, 66 -> 110-114 tok/s on code). A verify of 1 + this reads a wider union of
     // experts, so it is armed only where the price says the cache holds it (draft pricing); 8 was
     // slower than 3 on both machines measured, and is not priced.
     int draft_tokens_wide = 5;

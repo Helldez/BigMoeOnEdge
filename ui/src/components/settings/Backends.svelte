@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import Icon from '../Icon.svelte';
   import ProgressBar from '../ProgressBar.svelte';
-  import { ApiError } from '../../lib/api';
+  import { ApiError, errorText } from '../../lib/api';
   import type { Backends } from '../../lib/agent';
   import { agentApi } from '../../lib/agentApi';
   import { desktop, isDesktop } from '../../lib/desktop';
@@ -32,7 +32,7 @@
       error = '';
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) missing = true;
-      else error = e instanceof Error ? e.message : String(e);
+      else error = errorText(e);
     }
   }
   onMount(() => {
@@ -53,7 +53,7 @@
       restart = true;
       await load();
     } catch (e) {
-      installError = e instanceof Error ? e.message : String(e);
+      installError = errorText(e);
     } finally {
       installing = '';
     }
@@ -71,7 +71,7 @@
   let others = $derived((data?.packs ?? []).filter((p) => !p.applies));
 </script>
 
-<section class:card={!compact} class="section" aria-labelledby="backends-title">
+<section class="section" class:compact aria-labelledby="backends-title">
   {#if !compact}<h2 id="backends-title">{t('backends.title')}</h2>{/if}
   {#if missing}
     <p class="muted">{t('backends.unavailable')}</p>
@@ -102,7 +102,7 @@
           {#if packStale(p)}
             <span class="small warn-text" role="status">{t('backends.stale', { old: p.installed_version || '?', current: data.version || '?' })} {feedAhead ? t('backends.stale.updateFirst') : t('backends.stale.reinstall')}</span>
           {:else}
-            <span class="muted small">{p.installed ? (p.installed_version ? t('backends.installed.version', { version: p.installed_version }) : t('backends.installed')) : t('backends.applies')}{p.size ? ` · ${formatBytes(p.size)}` : ''}</span>
+            <span class="muted small">{p.installed ? (p.installed_version ? t('backends.installed.version', { version: p.installed_version }) : t('backends.installed')) : t('backends.applies')}{p.size ? `, ${formatBytes(p.size)}` : ''}</span>
           {/if}
           {#if installing === p.id}
             {#if progress && progress.total > 0}

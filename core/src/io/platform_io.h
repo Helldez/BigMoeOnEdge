@@ -138,6 +138,10 @@ struct PinnedAlloc {
     void * base = nullptr;   // CPU-readable pointer, or null if the allocation failed
     void * handle = nullptr; // opaque platform handle, released by pinned_free
     size_t size = 0;
+    // Where an allocation was refused: the system call that refused it and the error it gave, as the
+    // platform numbers it. The platform states no limit to compare with, so this is all a report has.
+    const char * refused_by = nullptr;
+    int error = 0;
 };
 size_t pinned_max_bytes();
 bool pinned_alloc(size_t sz, PinnedAlloc * out);
@@ -185,6 +189,16 @@ ChildResult run_self(const std::vector<std::string> & args, double timeout_secon
 // where a release's backend modules are looked for, so a link to the executable from another
 // folder (install.sh puts one on PATH) still finds them (#605).
 std::string self_path();
+
+// Open a variant briefly to read its exports without calling its registry initializer.
+// If the loader refuses it, keep the system error for the diagnostic.
+struct ModuleFacts {
+    bool loaded = false;
+    bool backend_init = false;
+    int score = 0;
+    std::string load_error;
+};
+ModuleFacts probe_module(const std::string & path);
 
 // Reserved (address-only) region; physical pages appear on commit, vanish on evict.
 size_t vm_page();
@@ -247,6 +261,9 @@ int vm_offered_held(const void * p, size_t sz);
 // resident until reclaim. A no-op where the platform cannot (Windows host: a file view is not
 // VirtualFree-able, and the host build never streams). The range must be page-aligned by the caller.
 void vm_drop_file_pages(void * p, size_t sz);
+// Whether vm_drop_file_pages drops anything here: false where it is the no-op above, so a measurement
+// that needs mapped pages gone can say it was not taken rather than time memory.
+bool vm_drops_file_pages();
 
 // Hand the system's cache of a FILE's pages back: the kernel keeps what was read through it (the
 // readahead llama.cpp asks for over the whole mapping at load) until pressure takes it, and under a
@@ -259,6 +276,8 @@ void drop_file_cache(const char * path);
 // unmapped (vm_drop_file_pages), this is what frees its pages now rather than when pressure finds
 // them: unmapped, they are still the cache's and still count against a container's limit.
 void drop_file_cache_range(const char * path, uint64_t offset, uint64_t size);
+// Whether drop_file_cache_range drops anything here: false where it is the no-op above.
+bool drops_file_cache();
 
 // Drop the resident pages of an ANONYMOUS range someone else allocated and still owns, keeping the
 // range valid: the next touch maps a zero page instead of faulting. For memory whose contents moved
@@ -308,6 +327,14 @@ bool file_mapped_regions(const char * basename, std::vector<MappedRegion> & out)
 // Physical memory currently allocatable without paging, in bytes. 0 = unknown. Read once at init to
 // size the expert cache to the device (--cache-mb auto); the budget is fixed for the run thereafter.
 uint64_t mem_available_bytes();
+
+// How much more memory this process may still COMMIT, in bytes, where the system refuses an
+// allocation it could not back (a commit limit: RAM plus the page files), 0 where it does not.
+// Where it does, an allocation fails when it is made, however much physical memory is free: on a
+// 32 GB laptop with 16.8 GB available an ordinary 1.15 GB allocation failed (#759). Device memory
+// may count against it too (a driver that keeps a backing store for every device allocation), which
+// is a fact measured where it is used, not assumed here.
+uint64_t mem_commit_left_bytes();
 
 // What a memory control group still lets this process take, in bytes: the tightest of its group
 // and every ancestor it can see, each as the limit less what the group holds, plus the group's own

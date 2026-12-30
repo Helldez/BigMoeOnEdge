@@ -3,18 +3,25 @@
   // and notices, the composer under them. The run belongs to the server: this screen shows it as
   // it goes and sends what the person says or decides.
   import ChipBuddy from '../components/ChipBuddy.svelte';
+  import MachineStrip from '../components/machine/MachineStrip.svelte';
   import Icon from '../components/Icon.svelte';
   import Composer from '../components/chat/Composer.svelte';
   import MessageItem from '../components/chat/MessageItem.svelte';
   import RunGroup from '../components/chat/RunGroup.svelte';
   import SystemPrompt from '../components/chat/SystemPrompt.svelte';
   import Waiting from '../components/chat/Waiting.svelte';
+  import { modelTitle } from '../lib/modelName';
   import { contextAdvice } from '../lib/context';
+  import { justEnded } from '../lib/ended.svelte';
   import { blocks, latestFile } from '../lib/items';
+  import { LOGO } from '../lib/logo';
   import { agent } from '../stores/agent.svelte';
   import { preview } from '../stores/preview.svelte';
   import { t, tp } from '../lib/text';
   import { server } from '../stores/server.svelte';
+  import { CODE_CONTEXT_FULL, CODE_NO_MODEL, errorKey } from '../lib/api';
+  import { href } from '../lib/route';
+  import { decisions } from '../stores/decisions.svelte';
 
   let log: HTMLElement | undefined = $state();
   let showSystem = $state(false);
@@ -24,31 +31,42 @@
     return '';
   });
   let file = $derived(latestFile(agent.items));
-  // The round runs and nothing of its answer shows yet: the place the answer will take says so.
-  let waiting = $derived.by(() => {
-    if (agent.sending) return true;
-    if (!agent.running || agent.current?.state === 'waiting') return false;
+  // Moe stays at the conversation's end for the whole round, and is glad a moment once it is answered
+  // (a stop or a failure ends on a notice, not on an answer).
+  let inRound = $derived(agent.sending || agent.running);
+  const ended = justEnded(() => inRound, () => agent.currentId, LOGO.motion.gladMs);
+  let answered = $derived.by(() => {
     const last = agent.items[agent.items.length - 1];
-    if (!last) return true;
-    if (last.kind === 'assistant') return !last.text && !last.reasoning;
-    return last.kind === 'user' || (last.kind === 'tool' && last.state !== 'composing');
+    return ended.since && last?.kind === 'assistant' && !!last.text && !agent.actionError;
   });
   let ctx = $derived(contextAdvice(server.info?.model, server.params));
   let ws = $derived(agent.workspaces.find((w) => w.id === agent.workspace) ?? null);
   // Questions to try on an empty conversation, once a model can answer them.
   const TRIES = ['conversation.try.1', 'conversation.try.2', 'conversation.try.3'] as const;
   let canTry = $derived(!ws && !agent.sending && (agent.route !== 'local' || server.ready));
+  // Ready, with a plan that saw the machine: the welcome is this computer, wired as the Machine
+  // screen draws it, instead of a greeting any app could make.
+  let machinePlan = $derived.by(() => {
+    const p = server.plan;
+    return !ws && agent.route === 'local' && server.ready && p?.available && !p.error && p.host ? p : null;
+  });
+  // A refusal the UI has words for says them; any other shows the server's message.
+  let actionText = $derived.by(() => {
+    const key = errorKey(agent.actionCode);
+    return key ? t(key) : agent.actionError;
+  });
   let title = $derived(agent.current?.title || (agent.currentId ? t('conversation.untitled') : t('conversation.new')));
 
-  // Keep the newest words in view while they stream, unless the person scrolled up to read.
-  let pinned = true;
+  // Keep the newest words in view while they stream, unless the person scrolled up to read: then
+  // the view stays where they are and Jump to latest pins it again (the same on every UI).
+  let pinned = $state(true);
   function onScroll() {
     if (!log) return;
     pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 96;
   }
   $effect.pre(() => {
     void agent.items;
-    void agent.decisions.length;
+    void decisions.list.length;
     if (!log || !pinned) return;
     queueMicrotask(() => log && (log.scrollTop = log.scrollHeight));
   });
@@ -56,14 +74,10 @@
     void agent.currentId;
     pinned = true;
   });
-
-  const errorKey: Record<string, string> = {
-    busy: 'error.busy',
-    no_model: 'error.noModel',
-    local_only: 'error.localOnly',
-    context_full: 'error.contextFull',
-    not_a_folder: 'error.notAFolder',
-  };
+  function jumpToLatest() {
+    pinned = true;
+    log?.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+  }
 </script>
 
 <SystemPrompt bind:open={showSystem} />
@@ -80,92 +94,105 @@
     {/if}
   </header>
 
-  <div class="log" bind:this={log} onscroll={onScroll}>
-    <div class="column">
-      {#if agent.imported > 0}
-        <p class="banner ok" role="status">
-          {tp('conversation.imported', agent.imported)}
-          <button type="button" class="ghost small" onclick={() => (agent.imported = 0)}>{t('action.dismiss')}</button>
-        </p>
-      {/if}
-      {#if agent.currentError}
-        <div class="banner error" role="alert">
-          <span>{t('conversation.openFailed')} {agent.currentError}</span>
-          <button type="button" onclick={() => agent.open(agent.currentId)}>{t('action.retry')}</button>
-        </div>
-      {:else if agent.loadingCurrent && agent.items.length === 0}
-        <div class="skel" aria-hidden="true">
-          <span class="skeleton user-skel"></span>
-          <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span>
-        </div>
-      {:else if agent.items.length === 0 && agent.decisions.length === 0}
-        <div class="welcome">
-          <ChipBuddy />
-          <h2>{t('conversation.welcome')}</h2>
-          <p class="muted">{ws ? t('conversation.welcome.folder', { name: ws.name }) : t('conversation.welcome.plain')}</p>
-          {#if canTry}
-            <!-- The first success is one click away: a question that shows what the model does,
-                 sent as it is, editable afterwards like any message. -->
-            <div class="tries" role="group" aria-label={t('conversation.try')}>
-              {#each TRIES as key (key)}
-                <button type="button" class="try" onclick={() => agent.send(t(key))}>{t(key)}</button>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      {#each view as b (b.kind === 'run' ? `run:${b.id}` : b.item.id)}
-        {#if b.kind === 'run'}
-          <RunGroup items={b.items} conversation={agent.currentId} />
-        {:else if b.item.kind === 'user' || b.item.kind === 'assistant' || b.item.kind === 'notice'}
-          <MessageItem item={b.item} last={b.item.id === lastAssistant} />
+  <!-- The conversation lies on the cutting mat, as the machine's parts do in the Wizard. The mat
+       stays where it is while the messages scroll over it. -->
+  <div class="bench mat">
+    <div class="log" bind:this={log} onscroll={onScroll}>
+      <div class="column">
+        {#if agent.imported > 0}
+          <p class="banner ok" role="status">
+            {tp('conversation.imported', agent.imported)}
+            <button type="button" class="ghost small" onclick={() => (agent.imported = 0)}>{t('action.dismiss')}</button>
+          </p>
         {/if}
-      {/each}
+        {#if agent.currentError}
+          <div class="banner error" role="alert">
+            <span>{t('conversation.openFailed')} {agent.currentError}</span>
+            <button type="button" onclick={() => agent.open(agent.currentId)}>{t('action.retry')}</button>
+          </div>
+        {:else if agent.loadingCurrent && agent.items.length === 0}
+          <div class="skel" aria-hidden="true">
+            <span class="skeleton user-skel"></span>
+            <span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span>
+          </div>
+        {:else if agent.items.length === 0 && decisions.list.length === 0}
+          <div class="welcome" class:machine={!!machinePlan}>
+            {#if machinePlan}
+              <MachineStrip plan={machinePlan} />
+              <h2 class="on-mat">{t('conversation.welcome.here')}</h2>
+              <p class="muted on-mat">{t('conversation.welcome.loaded', { name: modelTitle(server.info?.model?.name ?? '') })}</p>
+            {:else}
+              <ChipBuddy />
+              <h2 class="on-mat">{t('conversation.welcome')}</h2>
+              <p class="muted on-mat">{ws ? t('conversation.welcome.folder', { name: ws.name }) : t('conversation.welcome.plain')}</p>
+            {/if}
+            {#if canTry}
+              <!-- The first success is one click away: a question that shows what the model does,
+                   sent as it is, editable afterwards like any message. -->
+              <div class="tries on-mat" role="group" aria-label={t('conversation.try')}>
+                {#each TRIES as key (key)}
+                  <button type="button" class="try" title={t(key)} onclick={() => agent.send(t(key))}><span>{t(key)}</span></button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
 
-      {#if waiting}<Waiting />{/if}
-
-      {#each agent.decisions as d (d.id)}
-        <section class="decision card" aria-label={t('choose.result')}>
-          <p class="q"><strong>{d.question}</strong></p>
-          {#if d.pending}
-            <p class="muted">{t('choose.pending')}</p>
-          {:else if d.error}
-            <p class="err">{d.error}</p>
-          {:else if d.choices}
-            <ul>
-              {#each d.choices as c, i (c.label)}
-                <li class:picked={i === d.best}>
-                  <span class="label">{c.label}</span>
-                  <span class="text">{c.text}</span>
-                  <meter min="0" max="1" value={c.prob}></meter>
-                  <span class="figure prob">{Math.round(100 * c.prob)}%</span>
-                </li>
-              {/each}
-            </ul>
-            {#if d.metrics}<p class="muted small figure">{d.metrics}</p>{/if}
+        {#each view as b (b.kind === 'run' ? `run:${b.id}` : b.item.id)}
+          {#if b.kind === 'run'}
+            <RunGroup items={b.items} conversation={agent.currentId} />
+          {:else if b.item.kind === 'user' || b.item.kind === 'assistant' || b.item.kind === 'notice'}
+            <MessageItem item={b.item} last={b.item.id === lastAssistant} />
           {/if}
-          <button type="button" class="ghost small" onclick={() => agent.dismissDecision(d.id)}>{t('action.dismiss')}</button>
-        </section>
-      {/each}
+        {/each}
+
+        {#if inRound || answered}<Waiting done={!inRound} gone={!inRound && !ended.now} />{/if}
+
+        {#each decisions.list as d (d.id)}
+          <section class="decision card" aria-label={t('choose.result')}>
+            <p class="q"><strong>{d.question}</strong></p>
+            {#if d.pending}
+              <p class="muted">{t('choose.pending')}</p>
+            {:else if d.error}
+              <p class="err">{d.error}</p>
+            {:else if d.choices}
+              <ul>
+                {#each d.choices as c, i (c.label)}
+                  <li class:picked={i === d.best}>
+                    <span class="label">{c.label}</span>
+                    <span class="text">{c.text}</span>
+                    <meter min="0" max="1" value={c.prob}></meter>
+                    <span class="figure prob">{Math.round(100 * c.prob)}%</span>
+                  </li>
+                {/each}
+              </ul>
+              {#if d.metrics}<p class="muted small figure">{d.metrics}</p>{/if}
+            {/if}
+            <button type="button" class="ghost small" onclick={() => decisions.dismiss(d.id)}>{t('action.dismiss')}</button>
+          </section>
+        {/each}
+      </div>
     </div>
-  </div>
 
-  <div class="foot">
-    <div class="column">
-      {#if agent.actionError}
-        <div class="banner error" role="alert">
-          <span class="grow">{errorKey[agent.actionCode] ? t(errorKey[agent.actionCode]) : agent.actionError}</span>
-          {#if agent.actionCode === 'no_model'}
-            <a class="button small" href="#/models">{t('nav.models')}</a>
-          {:else if agent.actionCode === 'context_full'}
-            <a class="button small" href="#/chat" onclick={() => agent.newConversation()}>{t('conversation.new')}</a>
-            {#if ctx}<a class="button small" href={ctx.href}>{t('context.raise', { label: ctx.label })}</a>{/if}
-          {/if}
-          <button type="button" class="ghost small" onclick={() => agent.clearError()}>{t('action.dismiss')}</button>
-        </div>
-      {/if}
-      <Composer />
+    <div class="foot">
+      <div class="column">
+        {#if !pinned && agent.items.length > 0}
+          <button type="button" class="jump small" onclick={jumpToLatest}>↓ {t('conversation.jump')}</button>
+        {/if}
+        {#if agent.actionError}
+          <div class="banner error" role="alert">
+            <span class="grow">{actionText}</span>
+            {#if agent.actionCode === CODE_NO_MODEL}
+              <a class="button small" href={href('models')}>{t('nav.models')}</a>
+            {:else if agent.actionCode === CODE_CONTEXT_FULL}
+              <a class="button small" href={href('chat')} onclick={() => agent.newConversation()}>{t('conversation.new')}</a>
+              {#if ctx}<a class="button small" href={ctx.href}>{t('context.raise', { label: ctx.label })}</a>{/if}
+            {/if}
+            <button type="button" class="ghost small" onclick={() => agent.clearError()}>{t('action.dismiss')}</button>
+          </div>
+        {/if}
+        <Composer />
+      </div>
     </div>
   </div>
 </div>
@@ -186,7 +213,7 @@
   }
   .head h1 {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -203,6 +230,13 @@
     .head {
       min-height: 2.5rem;
     }
+  }
+  .bench {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    border-top: var(--edge) solid var(--line-strong);
   }
   .log {
     flex: 1;
@@ -232,42 +266,63 @@
   .foot .banner {
     margin: 0;
   }
+  .jump {
+    align-self: center;
+    border-radius: var(--pill);
+    box-shadow: var(--shadow-sm, none);
+  }
   .grow {
     flex: 1;
     min-width: 12rem;
   }
+  /* The welcome reads from the left like the answers that will follow it: who answers, the
+     question, then things to try as rows of a list, not a centred stack of buttons. */
   .welcome {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    text-align: center;
     gap: var(--s2);
-    margin: 12vh auto 0;
-    max-width: 30rem;
+    margin: 10vh 0 0;
+  }
+  /* With the machine drawn, the strip is the welcome's top: it starts close under the head. */
+  .welcome.machine {
+    margin-top: clamp(var(--s3), 4vh, var(--s6));
+  }
+  .welcome h2 {
+    margin: var(--s5) 0 0;
+    font-size: clamp(1.75rem, 1.2rem + 2vw, 2.5rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    overflow-wrap: break-word;
+    min-width: 0;
   }
   .tries {
     display: flex;
     flex-direction: column;
-    gap: var(--s2);
-    margin-top: var(--s3);
-    width: 100%;
+    margin-top: var(--s4);
+    border-top: var(--edge) solid var(--line);
   }
   .try {
     justify-content: flex-start;
     text-align: left;
     white-space: normal;
     font-weight: 500;
-    background: var(--surface);
-    border-color: var(--line);
-    box-shadow: var(--shadow-sm);
+    min-height: 3rem;
+    padding: var(--s2) 0;
+    background: transparent;
+    border: none;
+    border-bottom: var(--edge) solid var(--line);
+    border-radius: 0;
+  }
+  /* One line each: a long try ends in an ellipsis on a narrow screen; its title holds it whole. */
+  .try span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .try:hover:not(:disabled) {
-    border-color: var(--line-strong);
-  }
-  .welcome h2 {
-    margin: var(--s2) 0 0;
-    font-size: 1.375rem;
-    overflow-wrap: anywhere;
+    background: var(--hover);
   }
   .skel {
     display: flex;

@@ -1,11 +1,13 @@
 #include "hf_repo.h"
 
+#include "text_util.h"
 #include "download_policy.h"
 #include "model_files.h"
 
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <set>
 
 namespace bmoe::server {
 
@@ -43,15 +45,6 @@ bool valid_path(const std::string & path) {
     return true;
 }
 
-std::string trim(std::string s) {
-    while (!s.empty() && std::isspace((unsigned char) s.back()))
-        s.pop_back();
-    size_t i = 0;
-    while (i < s.size() && std::isspace((unsigned char) s[i]))
-        ++i;
-    return s.substr(i);
-}
-
 bool strip_prefix(std::string & s, const char * prefix) {
     const size_t n = std::char_traits<char>::length(prefix);
     if (s.compare(0, n, prefix) != 0) return false;
@@ -69,12 +62,6 @@ std::vector<std::string> split(const std::string & s, char sep) {
         i = j + 1;
     }
     return out;
-}
-
-std::string lower(std::string s) {
-    for (char & c : s)
-        c = (char) std::tolower((unsigned char) c);
-    return s;
 }
 
 std::string base_name(const std::string & path) {
@@ -252,6 +239,121 @@ bool parse_hf_tree(const json & tree, std::vector<HfModel> & out, std::string & 
     return true;
 }
 
+std::string hf_file_name(const HfFile & f) {
+    return f.save_as.empty() ? base_name(f.path) : f.save_as;
+}
+
+void pair_projectors(const HfRef & ref, std::vector<HfModel> & models) {
+    const std::string projector = file_role_name(FileRole::Projector), model = file_role_name(FileRole::Model);
+    std::string repo = ref.repo;
+    std::replace(repo.begin(), repo.end(), '/', '_');
+    std::vector<HfFile> projectors;
+    for (HfModel & m : models)
+        if (m.role == projector && m.count == 1 && m.complete()) {
+            m.files.front().save_as = repo + "-" + base_name(m.files.front().path);
+            projectors.push_back(m.files.front());
+        }
+    // What a projector's name says of its model: the name without the role and the precision.
+    const auto names_model = [](const HfFile & p, const std::string & key) {
+        std::string own = name_key(base_name(p.path));
+        for (const std::string & part : {std::string("mmproj"), std::string("gguf"), name_key(quant_from_name(p.path))})
+            if (const size_t at = part.empty() ? std::string::npos : own.find(part); at != std::string::npos)
+                own.erase(at, part.size());
+        return !own.empty() && key.find(own) != std::string::npos;
+    };
+    for (HfModel & m : models) {
+        if (m.role != model) continue;
+        const std::string dir = dir_name(m.name), key = name_key(base_name(m.name));
+        const auto rank = [&](const HfFile & p) {
+            return std::make_tuple(names_model(p, key), dir_name(p.path).size(), UINT64_MAX - p.bytes);
+        };
+        for (const HfFile & p : projectors) {
+            const std::string above = dir_name(p.path); // with its slash, "" for the repository itself
+            if (dir.compare(0, above.size(), above) != 0) continue;
+            if (m.projector.path.empty() || rank(p) > rank(m.projector)) m.projector = p;
+        }
+    }
+}
+
+std::vector<HfFile> hf_stand_in_candidates(const std::vector<HfModel> & models, size_t max) {
+    std::vector<HfFile> out;
+    const bool wanted = std::any_of(models.begin(), models.end(), [](const HfModel & m) { return !m.complete(); });
+    if (!wanted) return out;
+    for (const HfModel & m : models) {
+        if (out.size() >= max) break;
+        ShardName sh;
+        if (m.count == 1 && m.files.size() == 1 && !parse_shard_name(base_name(m.name), sh)) out.push_back(m.files[0]);
+    }
+    return out;
+}
+
+void complete_split_sets(std::vector<HfModel> & models, const std::vector<HfSplitPart> & parts, size_t max_ways) {
+    std::vector<HfModel> out;
+    std::vector<std::string> used;
+    for (const HfModel & m : models) {
+        ShardName first;
+        if (m.complete() || !parse_shard_name(base_name(m.name), first)) {
+            out.push_back(m);
+            continue;
+        }
+        // The set's files by index, and for each index it lacks, the parts that declare it.
+        std::map<int, HfFile> have;
+        for (const HfFile & f : m.files) {
+            ShardName sh;
+            if (parse_shard_name(base_name(f.path), sh)) have[sh.index] = f;
+        }
+        std::vector<std::pair<int, std::vector<const HfSplitPart *>>> missing;
+        bool completable = true;
+        for (int k = 1; k <= m.count && completable; ++k) {
+            if (have.count(k)) continue;
+            std::vector<const HfSplitPart *> by;
+            for (const HfSplitPart & p : parts)
+                if (p.split_count == m.count && p.split_no == k - 1) by.push_back(&p);
+            completable = !by.empty();
+            missing.push_back({k, by});
+        }
+        if (!completable || missing.empty()) {
+            out.push_back(m);
+            continue;
+        }
+        // Every way of completing it, in the parts' order, as an odometer over the missing shards.
+        std::vector<size_t> pick(missing.size(), 0);
+        for (size_t ways = 0; ways < max_ways; ++ways) {
+            HfModel v = m;
+            std::map<int, HfFile> files = have;
+            for (size_t i = 0; i < missing.size(); ++i) {
+                const HfSplitPart & p = *missing[i].second[pick[i]];
+                HfFile f = p.file;
+                f.save_as = shard_file_name(first.stem, missing[i].first, m.count);
+                files[missing[i].first] = f;
+                v.name += "+" + p.file.path;
+                const std::string q = quant_from_name(p.file.path);
+                if (!q.empty() && q != v.quant) v.quant += (v.quant.empty() ? "" : " + ") + q;
+                used.push_back(p.file.path);
+            }
+            v.files.clear();
+            v.bytes = 0;
+            for (auto & kv : files) {
+                v.files.push_back(kv.second);
+                v.bytes += kv.second.bytes;
+            }
+            out.push_back(std::move(v));
+            size_t i = 0;
+            while (i < pick.size() && ++pick[i] == missing[i].second.size())
+                pick[i++] = 0;
+            if (i == pick.size()) break;
+        }
+    }
+    // A part that completed a set is a shard of it, not a model of its own.
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [&](const HfModel & m) {
+                                 return m.count == 1 && m.files.size() == 1 &&
+                                        std::find(used.begin(), used.end(), m.files[0].path) != used.end();
+                             }),
+              out.end());
+    models = std::move(out);
+}
+
 namespace {
 
 // RFC 3986: the unreserved characters as they are, every other byte as %XX.
@@ -272,12 +374,63 @@ std::string percent_encode(const std::string & text) {
 
 } // namespace
 
+std::string base_model_of(const json & tags) {
+    // "base_model:quantized:owner/name" says what a gguf repository was quantized from; without it,
+    // a single "base_model:owner/name" does. Several bases (a merge) or none name no one model.
+    std::set<std::string> quantized, plain;
+    for (const json & t : tags) {
+        if (!t.is_string()) continue;
+        const std::string s = t.get<std::string>();
+        static const std::string q = "base_model:quantized:", b = "base_model:";
+        if (s.rfind(q, 0) == 0 && valid_repo(s.substr(q.size())))
+            quantized.insert(s.substr(q.size()));
+        else if (s.rfind(b, 0) == 0 && s.find(':', b.size()) == std::string::npos && valid_repo(s.substr(b.size())))
+            plain.insert(s.substr(b.size()));
+    }
+    if (quantized.size() == 1) return *quantized.begin();
+    if (quantized.empty() && plain.size() == 1) return *plain.begin();
+    return "";
+}
+
+std::vector<std::string> parents_of(const json & tags) {
+    // "base_model:owner/name" and "base_model:<relation>:owner/name" (finetune, adapter, merge): each
+    // relation but quantized names a model this one was made from.
+    std::set<std::string> out;
+    static const std::string b = "base_model:", q = "quantized:";
+    if (!tags.is_array()) return {};
+    for (const json & t : tags) {
+        if (!t.is_string()) continue;
+        const std::string s = t.get<std::string>();
+        if (s.rfind(b, 0) != 0) continue;
+        std::string rest = s.substr(b.size());
+        if (rest.rfind(q, 0) == 0) continue;
+        const size_t colon = rest.find(':');
+        if (colon != std::string::npos) rest = rest.substr(colon + 1);
+        if (valid_repo(rest)) out.insert(rest);
+    }
+    return {out.begin(), out.end()};
+}
+
+std::string hf_model_tags_url(const std::string & endpoint, const std::string & repo) {
+    return endpoint + "/api/models/" + repo + "?" + percent_encode("expand[]") + "=tags&" + percent_encode("expand[]") +
+           "=createdAt";
+}
+
 std::string hf_search_url(const std::string & endpoint, const std::string & query, int limit) {
     // `expand[]` replaces the default fields rather than adding to them, so every field read below
     // is named; the brackets are percent-encoded like the query.
     std::string url = endpoint + "/api/models?search=" + percent_encode(query) +
                       "&filter=gguf&sort=downloads&direction=-1&limit=" + std::to_string(limit);
     for (const char * field : {"downloads", "likes", "lastModified", "gated"})
+        url += "&" + percent_encode("expand[]") + "=" + field;
+    return url;
+}
+
+std::string
+hf_author_url(const std::string & endpoint, const std::string & author, const std::string & sort, int limit) {
+    std::string url = endpoint + "/api/models?author=" + percent_encode(author) +
+                      "&filter=gguf&sort=" + percent_encode(sort) + "&direction=-1&limit=" + std::to_string(limit);
+    for (const char * field : {"downloads", "likes", "lastModified", "gated", "sha", "pipeline_tag", "tags"})
         url += "&" + percent_encode("expand[]") + "=" + field;
     return url;
 }
@@ -303,6 +456,10 @@ bool parse_hf_search(const json & hits, std::vector<HfRepoHit> & out, std::strin
         // The site says "auto", "manual" or false; anything that is not false or absent gates.
         if (h.contains("gated"))
             r.gated = !(h["gated"].is_boolean() && !h["gated"].get<bool>()) && !h["gated"].is_null();
+        if (h.contains("sha") && h["sha"].is_string()) r.sha = h["sha"].get<std::string>();
+        if (h.contains("pipeline_tag") && h["pipeline_tag"].is_string())
+            r.pipeline_tag = h["pipeline_tag"].get<std::string>();
+        if (h.contains("tags") && h["tags"].is_array()) r.base_model = base_model_of(h["tags"]);
         out.push_back(std::move(r));
     }
     return true;
@@ -323,7 +480,7 @@ bool is_hf_catalog_id(const std::string & id) {
 CatalogEntry hf_catalog_entry(const std::string & endpoint, const HfRef & ref, const HfModel & model) {
     CatalogEntry e;
     e.id = "hf:" + ref.repo + "/" + model.name;
-    std::string title = base_name(model.name);
+    std::string title = base_name(model.files.empty() ? model.name : model.files.front().path);
     ShardName sh;
     if (parse_shard_name(title, sh))
         title = sh.stem;
@@ -333,7 +490,9 @@ CatalogEntry hf_catalog_entry(const std::string & endpoint, const HfRef & ref, c
     e.quant = model.quant;
     e.blurb = "From Hugging Face: " + ref.repo + (ref.revision == "main" ? "" : " at " + ref.revision);
     for (const HfFile & f : model.files)
-        e.files.push_back({base_name(f.path), hf_resolve_url(endpoint, ref, f.path), f.bytes, f.sha256});
+        e.files.push_back({hf_file_name(f), hf_resolve_url(endpoint, ref, f.path), f.bytes, f.sha256});
+    if (const HfFile & p = model.projector; !p.path.empty())
+        e.files.push_back({hf_file_name(p), hf_resolve_url(endpoint, ref, p.path), p.bytes, p.sha256, true});
     return e;
 }
 
@@ -341,7 +500,7 @@ namespace {
 
 FitVerdict verdict_parts(const FitInputs & in) {
     FitVerdict v;
-    const uint64_t needed = in.file_bytes > in.present_bytes ? in.file_bytes - in.present_bytes : 0;
+    const uint64_t needed = (in.file_bytes > in.present_bytes ? in.file_bytes - in.present_bytes : 0) + in.beside_bytes;
     if (in.disk_free == 0) {
         v.disk = "free space in the models folder could not be read";
     } else if (needed > in.disk_free) {
@@ -362,24 +521,40 @@ FitVerdict verdict_parts(const FitInputs & in) {
         return v;
     }
     if (in.role != "model") {
+        // What each companion is, for the file alone: the ones a model here uses may be downloaded.
+        struct Companion {
+            const char * role;
+            bool useful;
+            const char *headline, *summary, *memory;
+        };
+        static const Companion companions[] = {
+            {"projector", true, "Not a model on its own: a projector",
+             "Not a model on its own: it gives image input to the model it is downloaded beside.",
+             "a multimodal projector, by its header: downloaded beside the model of the same conversion, "
+             "it gives that model image input (the server pairs the two by their headers)"},
+            {"adapter", true, "Not a model on its own: a LoRA adapter",
+             "Not a model on its own: it changes how the model it was made for answers, once you choose it.",
+             "a LoRA adapter, by its header: downloaded, it is offered on the models it was made for"},
+            {"draft", true, "Not a model on its own: a draft file",
+             "Not a model on its own: downloaded beside the model it was made for, it can make that model answer "
+             "faster.",
+             "a draft file, by its header (an MTP head or a draft model): downloaded beside the model it was "
+             "trained for, it proposes tokens that model checks, and the plan drafts with it where that is "
+             "faster (the server pairs the two by their headers)"},
+            {"", false, "Not a model to chat with", "Not a model to chat with.",
+             "by its header this is no language model: it declares no transformer blocks to run, or a "
+             "file type other than a model"},
+        };
+        const Companion * c = companions;
+        while (*c->role && in.role != c->role)
+            ++c;
         v.mode = "not a model";
-        v.fit = "not_a_model";
-        v.headline = in.role == "projector" ? "Not a model on its own: a projector" : "Not a model to chat with";
-        // A projector is downloaded beside its model, which then reads images; the other companions
-        // have no use here yet.
-        v.downloadable = in.role == "projector";
-        v.summary = in.role == "projector"
-                        ? "Not a model on its own: it gives image input to the model it is downloaded beside."
-                        : "Not a model to chat with.";
-        v.tone = in.role == "projector" ? "" : "err";
-        v.memory = in.role == "projector"
-                       ? "a multimodal projector, by its header: downloaded beside the model of the same conversion, "
-                         "it gives that model image input (the server pairs the two by their headers)"
-                   : in.role == "draft"
-                       ? "a draft head, by its header: it proposes tokens for the model it was trained beside and "
-                         "cannot run on its own"
-                       : "by its header this is no language model: it declares no transformer blocks to run, or a "
-                         "file type other than a model";
+        v.fit = c->useful ? "companion" : "not_a_model";
+        v.headline = c->headline;
+        v.summary = c->summary;
+        v.memory = c->memory;
+        v.downloadable = v.downloadable && c->useful;
+        v.tone = c->useful ? "" : "err";
         return v;
     }
 

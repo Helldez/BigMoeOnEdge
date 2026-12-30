@@ -97,7 +97,7 @@ public struct ConversationSummary: Equatable, Sendable, Identifiable {
     public static func list(_ j: JSON) -> [ConversationSummary] { (j.array ?? j["conversations"].array ?? []).map(Self.init) }
 
     public var busy: Bool { state == "running" }
-    public var displayTitle: String { title.isEmpty ? "New chat" : title }
+    public var displayTitle: String { title.isEmpty ? Words.t("conversation.untitled") : title }
 }
 
 /// `GET /api/conversations/<id>`: the row's fields and the items.

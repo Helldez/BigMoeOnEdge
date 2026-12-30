@@ -1,5 +1,6 @@
 package io.bigmoeonedge.app.engine
 
+import io.bigmoeonedge.app.text.Words
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,40 +45,36 @@ data class ParamSpec(
     val groupHelp: String = "",
     /** The group is set with a control of its own (the model, from Models): shown, not edited. */
     val groupReadOnly: Boolean = false,
+    /** Where the group is shown (`group_place`): `answer` (what the reply is) in Settings, `machine` (how
+     *  this machine runs it) on the Machine screen beside the plan. An older server sends none: answer. */
+    val groupPlace: String = "answer",
+    /** The part of the machine a machine group is about (`group_part`: compute, memory, storage), whose
+     *  picture goes beside it; empty for none. */
+    val groupPart: String = "",
+    /** Another value than the listed [choices] may be typed (`custom`). */
+    val custom: Boolean = false,
+    /** What having no value of the person's is called ("Automatic", "Default"): a form offers it first,
+     *  and taking it removes theirs. Empty on a row no form edits. */
+    val automaticLabel: String = "",
+    /** What raising the value does and what lowering it does (on and off, for a switch), each under its word. */
+    val effects: List<Pair<String, String>> = emptyList(),
+    /** A plan's finding against a choice, by its value: short to the sentence. */
+    val choiceVerdicts: Map<String, Pair<String, String>> = emptyMap(),
+    /** The value is a file that goes with the model (`file`): [choices] are the ones found, and another
+     *  is picked with the system's file picker. */
+    val file: Boolean = false,
+    /** Several choices may hold at once (`multiple`): a form ticks them and stores their values joined by
+     *  ',', or [emptyValue] (named [emptyLabel]) with none ticked. */
+    val multiple: Boolean = false,
+    val emptyValue: String = "",
+    val emptyLabel: String = "",
+    /** The physical card a choice is an entry of, by its value: of one card's entries, one is ticked. */
+    val choiceCards: Map<String, String> = emptyMap(),
 ) {
     /** The name of [value] when it is a special one ("off" for 0), or null. */
     fun specialLabel(value: Any?): String? {
         val text = paramValueText(value)
         return special.firstOrNull { it.first == text }?.second
-    }
-
-    /** The typical range in words, "usually 2 to 8" (the unit is the field's suffix), or null for a row with none. */
-    fun typicalText(): String? = typical?.let { r ->
-        val lo = paramValueText(r.start)
-        val hi = paramValueText(r.endInclusive)
-        "usually " + if (lo == hi) lo else "$lo to $hi"
-    }
-
-    /** The help's first sentence, always shown, and the rest, shown on demand. Same rule as the web UI. */
-    fun helpParts(): Pair<String, String> {
-        val text = help.trim()
-        var depth = 0
-        for (i in text.indices) {
-            when (text[i]) {
-                '(' -> depth++
-                ')' -> depth--
-                '.', '!', '?' -> {
-                    val next = i + 1
-                    if (depth <= 0 && next >= 24 && next < text.length && text[next].isWhitespace()) {
-                        val start = text.indexOfFirst(next) { !it.isWhitespace() }
-                        if (start > 0 && (text[start].isUpperCase() || text[start].isDigit())) {
-                            return text.substring(0, next) to text.substring(start)
-                        }
-                    }
-                }
-            }
-        }
-        return text to ""
     }
 
     companion object {
@@ -90,6 +87,20 @@ data class ParamSpec(
                     x.optString("value") to x.optString("label").ifEmpty { x.optString("value") }
                 }
             }.orEmpty()
+            val verdicts = mutableMapOf<String, Pair<String, String>>()
+            val cards = mutableMapOf<String, String>()
+            o.optJSONArray("choices")?.let { c ->
+                for (i in 0 until c.length()) {
+                    val x = c.getJSONObject(i)
+                    x.optString("card").takeIf { it.isNotEmpty() }?.let { cards[x.optString("value")] = it }
+                    x.optJSONObject("verdict")?.let { v ->
+                        verdicts[x.optString("value")] = v.optString("badge") to v.optString("why")
+                    }
+                }
+            }
+            val effects = o.optJSONArray("effects")?.let { e ->
+                (0 until e.length()).map { i -> e.getJSONObject(i).let { it.optString("label") to it.optString("text") } }
+            }.orEmpty()
             val typical = o.optJSONObject("typical")?.let { r ->
                 if (r.has("min") && r.has("max")) r.getDouble("min")..r.getDouble("max") else null
             }
@@ -101,6 +112,7 @@ data class ParamSpec(
             }.orEmpty()
             return ParamSpec(
                 key = o.getString("key"),
+                file = o.optBoolean("file", false),
                 label = o.optString("label", o.getString("key")),
                 type = o.optString("type", "text"),
                 group = o.optString("group", ""),
@@ -110,7 +122,10 @@ data class ParamSpec(
                 scope = o.optString("scope", "session"),
                 help = o.optString("help", ""),
                 details = o.optString("details", ""),
-                flag = o.optString("flag", ""),
+                // A switch has no flag that takes a value: its own switches name it.
+                flag = o.optString("flag", "").ifEmpty {
+                    o.optJSONArray("switches")?.let { s -> (0 until s.length()).joinToString(" ") { s.getJSONObject(it).optString("flag") } }.orEmpty()
+                },
                 min = if (o.has("min") && !o.isNull("min")) o.getDouble("min") else null,
                 max = if (o.has("max") && !o.isNull("max")) o.getDouble("max") else null,
                 unit = o.optString("unit").takeIf { it.isNotEmpty() },
@@ -123,6 +138,16 @@ data class ParamSpec(
                 groupOrder = if (o.has("group_order") && !o.isNull("group_order")) o.optInt("group_order") else null,
                 groupHelp = o.optString("group_help", ""),
                 groupReadOnly = o.optBoolean("group_read_only", false),
+                groupPlace = o.optString("group_place", "").ifEmpty { "answer" },
+                groupPart = o.optString("group_part", ""),
+                custom = o.optBoolean("custom", false),
+                automaticLabel = o.optString("automatic_label", ""),
+                effects = effects,
+                choiceVerdicts = verdicts,
+                multiple = o.optBoolean("multiple", false),
+                emptyValue = o.optString("empty_value", ""),
+                emptyLabel = o.optString("empty_label", ""),
+                choiceCards = cards,
             )
         }
 
@@ -145,6 +170,19 @@ data class ParamSpec(
                 .map { g -> (by.getValue(g).first().groupLabel) to by.getValue(g) }
         }
     }
+}
+
+/** A row about how this machine runs the model: the Machine screen holds it, beside the plan. */
+fun ParamSpec.onMachine(): Boolean = groupPlace == "machine"
+
+/** The setting's default and the values it accepts, as the line under its command says them. */
+fun defaultText(spec: ParamSpec): String {
+    val range = when {
+        spec.min == null -> ""
+        spec.max == null -> Words.t("param.rangeFrom", "min" to paramValueText(spec.min))
+        else -> Words.t("param.range", "min" to paramValueText(spec.min), "max" to paramValueText(spec.max))
+    }
+    return "${Words.t("param.default")} ${paramValueText(spec.default).ifEmpty { Words.t("param.none") }}$range"
 }
 
 /** A value as the config carries it, rendered for a field: numbers plain, `auto` as is, bools as is. */

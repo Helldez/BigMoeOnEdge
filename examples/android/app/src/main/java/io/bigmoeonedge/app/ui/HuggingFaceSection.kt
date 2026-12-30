@@ -5,15 +5,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,9 +27,11 @@ import io.bigmoeonedge.app.data.fitTone
 import io.bigmoeonedge.app.data.hfStep
 import io.bigmoeonedge.app.data.HfModel
 import io.bigmoeonedge.app.data.HfRepoHit
+import io.bigmoeonedge.app.data.ModelFacts
 import io.bigmoeonedge.app.engine.ApiException
-import io.bigmoeonedge.app.data.gbLabel
+import io.bigmoeonedge.app.data.formatBytes
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.launch
 
 /**
@@ -48,6 +53,8 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
     var hits by remember { mutableStateOf<List<HfRepoHit>?>(null) } // a search's repositories, when the text was not one
     var selected by remember { mutableStateOf("") }
     var facts by remember { mutableStateOf<HfFacts?>(null) }
+    // The model's projector, where the repository has one: downloaded with it unless the person says not.
+    var projector by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var added by remember { mutableStateOf("") }
@@ -101,10 +108,10 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
         added = ""
     }
 
-    fun inspect() = run("inspect") { facts = Engine.hfInspect(listed, selected, token).getOrThrow() }
+    fun inspect() = run("inspect") { facts = Engine.hfInspect(listed, selected, token, projector).getOrThrow() }
 
     fun add() = run("add") {
-        val id = Engine.hfAdd(listed, selected, token).getOrThrow()
+        val id = Engine.hfAdd(listed, selected, token, projector).getOrThrow()
         // "Downloading" only once the download has started: a refusal (a full disk) throws out of
         // onAdded and shows here instead.
         onAdded(id)
@@ -113,7 +120,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
 
     val step = hfStep(listed = models != null || hits != null, chosen = chosen != null, checked = facts != null, added = added.isNotEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("From Hugging Face", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        // Titled by the screen that places it ("Search any model on Hugging Face", first on Models).
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             HF_STEPS.forEachIndexed { i, label ->
                 val colour = when {
@@ -181,7 +188,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                                 "${h.downloads} downloads", "${h.likes} likes",
                                 FileRole.isoDate(h.modified).takeIf { it.isNotEmpty() }?.let { "updated $it" },
                                 if (h.gated) "gated: needs a token" else null,
-                            ).joinToString(" · "),
+                            ).joinToString(", "),
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -191,9 +198,11 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
 
         models?.let { list ->
             if (hits != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The repository on a line of its own and the button under it: side by side, a long
+                // id wrapped into the button's height and ran under it on a phone.
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(listed, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     OutlinedButton(shape = Corner, onClick = { back() }) { Text("Back to the results") }
-                    Text(listed, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             }
             if (list.isEmpty()) {
@@ -208,7 +217,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .selectable(selected = m.name == selected, onClick = { selected = m.name; facts = null; added = "" }),
+                            .selectable(selected = m.name == selected, onClick = { selected = m.name; projector = true; facts = null; added = "" }),
                     ) {
                         RadioButton(selected = m.name == selected, onClick = null)
                         Column(Modifier.weight(1f)) {
@@ -216,10 +225,10 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                             Text(
                                 listOfNotNull(
                                     m.quant.takeIf { it.isNotEmpty() },
-                                    "~${gbLabel(m.bytes)}",
+                                    "~${formatBytes(m.bytes)}",
                                     if (m.count > 1) "${m.count} shards" else null,
                                     if (!m.complete) "incomplete" else null,
-                                ).joinToString(" · "),
+                                ).joinToString(", "),
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -229,8 +238,8 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                 if (companions.isNotEmpty()) {
                     TextButton(shape = Corner, onClick = { companionsOpen = !companionsOpen }, contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Text(
-                            "${companions.size} companion ${if (companions.size == 1) "file" else "files"} (projectors, draft heads, going by their names; Check reads the header)" +
-                                if (companionsOpen) "" else " · show",
+                            Words.tp("hf.companions", companions.size) +
+                                if (companionsOpen) "" else ", show",
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -256,21 +265,22 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                 Chip(f.mode, tone)
             }
             if (f.readable) {
-                val lines = buildList {
-                    add("Architecture: ${f.arch.ifEmpty { "?" }}")
-                    if (FileRole.isCompanion(f.role)) add("What it is: ${FileRole.label(f.role)}")
-                    add(if (f.isMoe) "Experts: ${f.nExpert}, ${f.nExpertUsed} per token" else "Experts: none (dense)")
-                    if (f.streamable) {
-                        add("Layers: ${f.nLayer} (${f.nMoeLayer} with experts)")
-                        add("Resident: ~${gbLabel(f.denseBytes)}")
-                        add("Experts on flash: ~${gbLabel(f.expertBytes)}, ~${f.tokenCycleBytes shr 20} MiB a token")
-                    }
-                    add("On disk: ~${gbLabel(f.bytes)}" + if (f.files > 1) " in ${f.files} files" else "")
-                }
-                lines.forEach { Text(it, fontSize = 12.sp) }
+                if (FileRole.isCompanion(f.role)) Text("What it is: ${FileRole.label(f.role)}", fontSize = 12.sp)
+                ModelFactRows(f.facts)
             }
             Text(f.memory, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(f.disk, fontSize = 12.sp, color = if (f.downloadable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            if (chosen.projectorBytes > 0 && added.isEmpty()) {
+                // Checked again on a change: what the disk must hold is the server's to say.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().toggleable(value = projector, enabled = busy.isEmpty(), role = Role.Checkbox) { projector = it; inspect() },
+                ) {
+                    Checkbox(checked = projector, onCheckedChange = null, enabled = busy.isEmpty())
+                    Text(Words.t("hf.projector", "size" to formatBytes(chosen.projectorBytes)), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                }
+            }
             if (added.isNotEmpty()) {
                 Text("Downloading: follow it in Your models; Load appears on its row when it is done.", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             } else {
@@ -281,6 +291,17 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
                 ) { Text(if (busy == "add") "Starting…" else "Download") }
                 if (!chosen.complete) Hint("Shards are missing from the repository: it cannot be downloaded whole.")
             }
+        }
+    }
+}
+
+/** A model's characteristics, one to a line: before its download here, and after in the Wizard. */
+@Composable
+fun ModelFactRows(facts: ModelFacts) {
+    facts.rows(::formatBytes).forEach { (name, value) ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
         }
     }
 }

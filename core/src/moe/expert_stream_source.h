@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -91,6 +92,9 @@ public:
     // The row policy after init, for the graph adapter that must make rows present before a gather
     // node runs; null when nothing qualified. Its accounting, for telemetry, is row_stats().
     IRowSource * row_source() const { return dense_.row_source(); }
+
+    // How the dense weights are held, which is not always as asked (DenseWeights::mode). After init.
+    DenseWeightsMode dense_weights_mode() const { return dense_.mode(); }
     // Reopen every reader that will serve decode (expert lanes and row tables). Only legal between
     // init and the first decode, when the workers are idle and nothing is queued; checked under the
     // queue lock. See FileReader::reopen.
@@ -125,6 +129,7 @@ public:
     // instead of computing on a half-read expert.
     bool fatal() const { return fatal_.load(std::memory_order_acquire); }
     void mark_fatal() override { fatal_.store(true, std::memory_order_release); }
+    int n_experts() const override { return n_expert_; }
 
     // Explicitly set the cache budget in bytes and evict down to it immediately (clamped to the
     // full expert-set size). PRECONDITION: no decode in flight — the caller must not be inside a
@@ -164,6 +169,8 @@ public:
     double cache_lost_frac(int n);
     // The budget a brake may not go under: one token's worst-case cycle (set_pin_floor).
     size_t cache_floor() const { return pin_floor_; }
+    // The bytes the cache holds now.
+    size_t cache_resident() const { return cresident_; }
 
     // The cliff from cache-sizing.md, computed at init from model shape alone: the bytes one
     // token's pass over the layer stack demands in the worst case, i.e. every bound layer's top_k
@@ -241,6 +248,19 @@ private:
 
     bool load_layer_async(int il, const int32_t * ids, int n_ids); // overlap path
     void build_ready_map();                                        // overlap's readiness cells and tensor map
+
+    // The read of projection p of expert e of layer il into its canonical offset e*nb2 of `base` (the
+    // shared slot or the layer's cache buffer). `flag` and `spec` as IoJob names them.
+    IoJob slice_job(void * base, int il, int e, int p, int32_t flag, uint8_t spec) const;
+    // The expert the i-th routed id names: under load_all every expert in turn, whatever was routed;
+    // -1 for an index past the experts.
+    int routed_expert(const int32_t * ids, int i) const { return load_all_ ? (i < n_expert_ ? i : -1) : ids[i]; }
+    // The layer's distinct routed experts (every expert under load_all) into staged_, ascending.
+    void collect_unique(const int32_t * ids, int n_ids);
+    // Hand the first `njobs` of jobs_ to the lanes as a new batch and wake them; the new batch
+    // generation is returned. `flag_gen` is the readiness generation an overlap batch's completed
+    // reads publish; a serial batch has no flags and passes none.
+    uint64_t publish_batch(size_t njobs, std::optional<uint32_t> flag_gen = std::nullopt);
 
     static void c_expert_ready(const ggml_tensor * src0, int expert, void * user_data);
     void on_expert_ready(const ggml_tensor * src0, int expert);
@@ -421,6 +441,28 @@ private:
     void shrink_for_drop(size_t bytes);
     void regrow_for_load();
     bool entry_body(int32_t id, int p, uintptr_t & b0, uintptr_t & b1) const;
+    // Where a bound expert tensor's bytes sat before init rebound it: its pages in the model's
+    // mapping, which nothing reads once the streamer serves the tensor (hand_back_mapped).
+    struct MappedExperts {
+        const char * addr = nullptr;
+        size_t size = 0;
+        int file_idx = 0;
+        uint64_t file_off = 0;
+    };
+    void hand_back_mapped(const std::vector<MappedExperts> & spans, const std::vector<std::string> & shard_paths);
+
+    // init, in order. Each returns false where init must (and has logged why).
+    std::vector<MappedExperts> mapped_experts() const;
+    void apply_config(const MoeStreamConfig & cfg);
+    size_t measure_expert_set(size_t (&max_full)[ExpertLayout::max_slots]);
+    bool open_readers(const std::vector<std::string> & shard_paths, bool o_direct, size_t max_slice);
+    void size_auto_budget(const MoeStreamConfig & cfg);
+    bool allocate_cache(const size_t (&max_full)[ExpertLayout::max_slots]);
+    bool check_readers();
+    bool start_workers(const std::vector<std::string> & shard_paths,
+                       const MoeStreamConfig & cfg,
+                       const std::vector<MappedExperts> & mapped);
+
     int32_t chead_ = -1, ctail_ = -1;
     uint32_t cgen_ = 0;
     size_t cresident_ = 0;

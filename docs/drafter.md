@@ -8,8 +8,9 @@ head to it) proposes a whole block in **one** forward pass, where a head drafts 
 Off by default.
 
 The verify half is the one every source shares: the target decodes the confirmed token and the
-drafts in one wider batch, the longest prefix that equals its own argmax is kept, and the rest is
-rolled back. So the same two statements hold as for the other sources, and
+drafts in one wider batch, the longest prefix that equals its own choice (its argmax, or a draw under
+a sampling chain, [mtp.md](mtp.md#under-a-sampling-chain)) is kept, and the rest is rolled back. So
+the same two statements hold as for the other sources, and
 [mtp.md](mtp.md#it-is-exact-but-it-is-not-bit-reproducible) is where they are argued: nothing is
 approximated (a draft is only ever accepted when it is what the model itself would have produced),
 and the run is **not** bit-reproducible against an unspeculated one, because a batched verify is not
@@ -56,9 +57,10 @@ bmoe-cli -m model.gguf --drafter --drafter-file drafter.gguf --draft 8 -p "..."
 ```
 
 With `--auto`, a `--drafter-file` typed without `--drafter` pairs the file with the model instead:
-the plan times it beside the model's own head and no draft, one a load, and arms the fastest only
-where it decodes faster than none by 10%. The server pairs the draft model of the model's folder
-the same way, from the headers ([server-api.md](server-api.md)). The engine never looks for a file
+the plan times it beside the model's own head, one draft a load, each load also timing the decode
+without a draft in windows of the same answers that skip it, and arms the fastest only where it
+decodes faster than none by 10%. The server pairs the draft model of the model's folder
+the same way, from the headers, for a plan and for a run told to use a draft model with no file named ([server-api.md](server-api.md)). The engine never looks for a file
 itself ([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
 
 A full-vocabulary drafter carries no token embeddings and no output head: it uses the target's,
@@ -73,7 +75,7 @@ reason the draft context is created with the target context as its `ctx_other`.
 | `--mtp-p-min F` | Stops a draft at the first token the drafter gives less than this probability (a DSpark drafter with a confidence head uses that head). `0`, the default, always drafts the full width. |
 | `--drafter-on-devices`, `--no-drafter-on-devices` | The draft model's weights on the devices instead of the host. With `--auto` the plan sets it. |
 | `--draft-device NAME` | With the draft on the devices, the one device that computes it. Empty spreads it over the model's devices. With `--auto` the plan names the fastest where there are several. |
-| greedy decoding | Required, as for every source: `validate()` rejects speculation with `--temp` above 0. |
+| `--temp`, penalties | Any, as for every source: under a sampling chain a draft is checked against a draw ([mtp.md](mtp.md#under-a-sampling-chain)). |
 
 `--drafter-on-devices` is the same decision as `mtp-head-on-devices`, taken by the same planner
 rule under its own name ([hardware-planning.md](hardware-planning.md#where-a-draft-file-is-computed)).

@@ -73,7 +73,7 @@ other software, or other people, on that machine or on a network it was told to 
   compatibility; the two together are refused.
 - One exception to the key, as llama-server makes it: `GET` and `HEAD` on `/health` and
   `/v1/health` answer without it, since a supervisor asks before it holds the key and the answer
-  says only whether a model is ready. The host and origin rules below still apply to them.
+  reports startup progress or whether a model is ready. The host and origin rules below still apply.
 - On loopback it answers only to loopback host names, so a DNS-rebinding page cannot reach it
   through a name of its own.
 - A browser request to `/api/*` or `/v1/*` from anywhere but the UI's own page is refused with
@@ -151,8 +151,9 @@ other software, or other people, on that machine or on a network it was told to 
   held to https on every redirect, and the link becomes a catalog entry downloaded like the others.
 - Deleting a model (`DELETE /api/models/local/<name>`) is for a local client only, and takes the
   name the listing gives (`<folder>/<file>` or `<file>`), never a path: the server deletes the files
-  its own scan of the models directory groups under that name, a split set whole. Never a file in a
-  scan directory, never the model loaded or loading (`409`), never a file a running download is
+  its own scan of the models directory groups under that name, a split set whole. A folder the
+  person added on Models (`?dir=`, one of `chosen_scan_dirs`) is theirs to delete from too; never a
+  file in a folder the server was launched with (`--scan-dir`), never the model loaded or loading (`409`), never a file a running download is
   writing (`409`); a link is removed as the link, its target kept.
 - Some routes answer only a client whose connection comes from this machine, whatever `--host`
   and the key say: they install software, read the network on the person's behalf, or change
@@ -161,12 +162,18 @@ other software, or other people, on that machine or on a network it was told to 
   models are kept in, and the backend-pack and update routes ([Backend packs and updates](#backend-packs-and-updates)).
 - A server started by an app with `--parent-pid PID` stops when that process ends, so an app that
   crashes leaves no server holding the port and a model's memory.
-- Over the API a client may name one file to open, the model, and it is only read (what it may delete is a model as the listing names it, above). Parameters that make
+- A server whose compute backend lost its device (a GPU reset by its driver, for one) answers the request
+  that lost it with its error, then ends with exit code 3: the device and the memory held on it come back
+  only with a new process. The desktop and Android apps and `bmoe-server service` start it again. A
+  server inside an app's own process (iOS) stays up, with no model loaded.
+- Over the API a client may name the files an engine opens, the model and those made for it (its projector, a
+  LoRA adapter, a draft model, a head file), and they are only read (what it may delete is a model as the listing names it, above). Parameters that make
   the engine write a file are set at launch and are refused over `PUT /api/config`.
-- A client on the network (a connection whose peer address is not loopback) may name a model only
-  in a folder the server lists models from: the models directory and each `--scan-dir`. The path is
+- A client on the network (a connection whose peer address is not loopback) may name a model, or a file
+  made for one, only in a folder the server lists models from: the models directory and each `--scan-dir`. The path is
   made canonical first, with every `..` and symbolic link resolved, a relative one taken inside the
-  models directory, and anything that resolves elsewhere
+  models directory, and anything that resolves elsewhere, but for a Hugging Face cache's link from a
+  listed snapshot to that cache's own blobs,
   is refused: `403` with `code: "outside_models_dir"` on `POST /api/session/load`, a `rejected`
   entry on `PUT /api/config`. A local client is the person at the machine and may still open a
   model anywhere (the Android app reads models from shared storage), unless `--models-only`
@@ -183,10 +190,11 @@ other software, or other people, on that machine or on a network it was told to 
   busy wait in a queue of 64; past that the server closes the next one at once.
 - The agent's routes that reach this computer's files, processes or secrets answer only to a
   connection from loopback, whatever `--host` and whatever key: listing, adding or removing a
-  workspace, listing the skills, the tasks, the providers or the clients to connect, a
+  workspace, listing the skills, the tasks or the providers, a
   message or an edit in a conversation that has a workspace or a provider route, a workspace
   file's preview, an approval, writing or switching a skill, creating, changing or running a task,
-  saving a provider, writing a client's settings. A conversation with a workspace or a provider
+  saving a provider, connecting or disconnecting a coding agent (`GET /api/connect` answers anywhere,
+  with settings to type by hand on the client's own device). A conversation with a workspace or a provider
   route is not listed, read, changed, deleted or stopped from the network, and its events (and
   every `task` event) reach loopback streams only; nor may the network give a conversation a
   workspace, a provider route or `full` access. From the network they get `403` with
@@ -289,8 +297,9 @@ key, under the same security statement.
   returns the schema; values travel as `{key: value}` objects, where a value has the JSON type the
   schema's `type` says (`bool`, `int`, `float`) or is a string (`path`, `text`, `choice`, and the literal
   `"auto"` for a parameter with `accepts_auto`).
-- **Scope.** A `request`-scoped parameter (`n-predict`, `think`) applies to the next message. A
-  `session`-scoped one is fixed while a model is loaded: changing it marks the config
+- **Scope.** A `request`-scoped parameter (`n-predict`, `think`, `reasoning-effort`,
+  `reasoning-budget`) applies to the next message. A `session`-scoped one is fixed while a model
+  is loaded: changing it marks the config
   `reload_required` and takes effect on the next `POST /api/session/load`.
 - **User-set keys.** The server remembers which keys the user set explicitly (`user_keys`).
   Everything else follows the server's defaults, so improving a default reaches existing users.
@@ -309,26 +318,54 @@ key, under the same security statement.
   "version": "0.24.0",
   "overlap_available": true,
   "planner_available": false,
-  "host": {"ram_total_mib": 15820, "ram_available_mib": 9120, "cpu_threads": 16},
+  "host": {"name": "studio", "ram_total_mib": 15820, "ram_available_mib": 9120, "cpu_threads": 16},
   "state": "ready",
   "error": "",
   "model": {"path": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf", "name": "Qwen3-30B-A3B-Q4_K_M.gguf",
             "arch": "qwen3moe", "n_ctx": 16384, "n_expert_used": 8, "think_ctl": "template",
             "load_s": 12.4, "streaming": true, "vision": true, "projector": "mmproj-Qwen3-30B-A3B-Q8_0.gguf",
+            "lora": "",
             "compute_threads": 8, "busy_threads": 12,
             "ctx_advice": {"recommended": 16384, "short": true, "param": "ctx-size", "refused": false,
                            "warn": false}},
   "generating": false,
-  "load_elapsed_s": 12.4
+  "load_elapsed_s": 12.4,
+  "load_model": "C:/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+  "last_load": null
 }
 ```
+
+`host.name` is the name the computer's owner gave it, where the system keeps one (macOS's computer name,
+`PRETTY_HOSTNAME` in Linux's `/etc/machine-info`), else its network name up to the first dot. It is `""` where
+neither tells it from another. The web UI shows it under the app's name and in the tab's title,
+with a `●` before it while `generating` is true.
+
+`host.backend_warnings`, when present, lists the backend modules skipped at startup, with the
+reason and how to try each again. The same messages go to the log.
+
+`load_model` is the model a load would open now: the configured `model` setting, `""` when none is
+set.
+
+`last_load` is what came of the last load that did not open the model, `null` for none:
+`{"model", "outcome", "message", "at"}`, `model` the file's name, `at` a Unix time. `outcome` is
+`failed` (the load ended with an error, `message` says why, naming the file but not its path) or `ended_engine` (the engine itself stopped
+while the model loaded: a crash in a driver, the system ending the process for memory, or the process
+killed outright. The server keeps a small record in its data folder (`last-load.json`) while a load runs
+and takes it away when the load ends in any way it sees, so the next start finds one that ended the
+process. A stop the process is asked for, `SIGTERM` or `SIGINT` (an app ending its engine, a service
+manager, Ctrl-C), takes it away too: that is a load stopped, not one that ended the engine).
+`last_load` is set before the `state` it goes with, so a client never reads the new state beside the
+notice of the load before. It stays across restarts until the next load begins or a person dismisses it
+(`POST /api/last-load/dismiss`), so a UI says it wherever the person is, even after the engine was
+started again. A measurement alone (`GET /api/plan?measure=1`) is no load and leaves no record.
 
 `load_elapsed_s` is present while `state` is `planning` or `loading`: the seconds since that load
 began, planning included. A UI that shows them counts on from the value and the moment it received
 it, so the count is the server's, the same on every screen and after a screen change.
 
 `state` is one of `empty` (no model), `planning` (a load in auto mode is measuring the machine
-before it loads: tens of seconds on a phone, nothing loaded meanwhile), `loading`, `ready`, `error`
+before it loads: tens of seconds on a phone, nothing loaded meanwhile; also a `GET /api/plan`
+measurement while no model is loaded), `loading`, `ready`, `error`
 (the last load failed; `error` says why). A request that needs the model while one is loading or a
 load in auto mode is measuring first, whoever started it, waits for it rather than being refused,
 and is answered with the loaded model's name.
@@ -368,12 +405,43 @@ something on a stream (overlap, prefetchers, row streaming) is turned off with i
 
 ### `POST /api/session/unload`
 
-Cancels any generation and closes the session. `state` becomes `empty`.
+Cancels any generation, signals the admitted measurement/load, and closes the session. `state`
+becomes `empty`. An in-flight loader is joined after it sees the stop at a cooperative boundary;
+even a session that finishes opening after the signal is discarded. A measurement may still be
+finishing its current stage when unload returns, but its result cannot apply settings, update the
+cached plan, or start a delayed load.
+
+### `POST /api/last-load/dismiss`
+
+The person read `last_load` (`GET /api/info`): it is dropped, here and from the data folder, and the
+next `state` event says so. A host left in `error` by that load goes back to `empty`, so no client says the
+same failure again. A load under way is not dismissed. Returns `/api/info`.
 
 ### `POST /api/cancel`
 
 Stops the running generation at the next decode boundary, or where an image's encoder is when one
 is being encoded. Always `200`.
+
+Since 0.54.0 it also signals the currently admitted model load or measurement (#746). Model weight
+loading reads the flag through llama.cpp's public `progress_callback`; native placement fallbacks
+and a separate MTP head borrow that same flag. Opening checks between its other stages. A stopped
+load ends with `state: empty`, no model and no sticky model error. Planning checks before stages
+and after the rules: cancelling an auto-plan makes the pending `POST /api/session/load` return
+`400` with `{"error": "the load was stopped", "code": "stopped"}`, without applying that result or
+starting its loader: a UI reads the code and says the load was stopped, not that it failed. A standalone
+`GET /api/plan` measurement returns `200` with `available`, `cancelled` and `declined` true and
+`decline_reason: "the measurement was stopped"`; it does not replace the cached plan.
+
+Cancellation is cooperative, not a forced interruption: an in-flight probe (including an isolated
+device probe), metadata read, driver call, context creation, warm-up or dense-weight copy can finish
+before the next check. `cancel` signals without joining that work. Cancellation and result
+acceptance are ordered, so settings/records already accepted before the signal are not rolled back.
+Each admitted job keeps its stop state through the plan-to-load handoff; the next job starts with
+a fresh flag. Requests still queued before admission are not the active job that `cancel` targets.
+
+Every UI offers this as Stop while `state` is `planning` or `loading`, or while a measurement it
+asked for runs (docs/screens.md, "The status line"); the engine is back where it was once the state
+leaves `planning`/`loading` (`empty` after a load it stopped), and a load can be asked for again at once.
 
 ## Parameters and config
 
@@ -381,18 +449,35 @@ is being encoded. Always `200`.
 
 The parameter table as a JSON array, exactly `bmoe-cli --describe-params`, except that `default`
 is the server's default (the server turns on streaming, the auto-sized cache and the chat
-template). Each element:
+template) and that the rows of the machine's devices list them (below). Each element:
 
 ```json
 {"key": "cache-mb", "label": "Expert cache", "type": "int", "group": "cache",
- "group_label": "Expert cache", "group_help": "The memory that keeps experts once read, ...",
- "group_order": 5, "level": "basic", "form": true, "scope": "session", "help": "...",
+ "group_label": "Expert cache", "group_help": "RAM that keeps experts once read, ...",
+ "group_order": 6, "group_place": "machine", "level": "basic", "form": true, "scope": "session", "help": "...",
  "flag": "--cache-mb", "min": 0, "unit": "MiB", "typical": {"min": 1500, "max": 8192},
- "special": [{"value": 0, "label": "off"}], "accepts_auto": true, "default": "auto"}
+ "special": [{"value": 0, "label": "off"}], "accepts_auto": true,
+ "choices": [{"value": "auto", "label": "Sized at load"}, {"value": "0", "label": "off"}, {"value": "2048", "label": "2 GiB"}],
+ "custom": true, "automatic_label": "Automatic",
+ "effects": [{"label": "Higher", "text": "Faster answers, less memory for other apps."},
+             {"label": "Lower", "text": "More memory for other apps, more reads from storage."}],
+ "default": "auto"}
 ```
 
 Optional fields: `details`, `short`, `switches` (`[{flag, value, deprecated?}]`), `choices`
-(`[{value, label}]`), `min` and `max`, `unit`, `typical`, `special`, `lossy`, `accepts_auto`.
+(`[{value, label, card?, verdict?}]`), `custom`, `file`, `multiple`, `empty_value`,
+`empty_label`, `effects`, `automatic_label`, `min` and `max`, `unit`, `typical`, `special`, `lossy`,
+`accepts_auto`.
+`choices` is what a form's menu offers, on numbers too: the values that fit this machine (its bounds,
+its threads, its memory), each `value` as the text a person would type. `custom: true` says another
+value may be typed. `file: true` says the row names a file made for the model in use (a draft model, an
+MTP head): its `choices` are the ones found in the model's folder and the folders models are listed
+from, as paths with the file's name for a label, absent with none found; a form offers to pick another
+with the system's file dialog. They are the model's own, so read the table again when the `model` value
+or the files change. `automatic_label` ("Automatic" on the machine's rows, "Default" on the
+answer's) is the menu's first entry and no value: it is selected while the key is not in `user_keys`,
+and choosing it sends `{"reset": [key]}`. `effects` says what raising the value does and what lowering
+it does (On and Off for a switch), a short sentence each.
 `details` is what a form folds under `help`: a sentence or two of plain words on when to change the
 setting and what it costs. Every row with `form: true` has one, and so do the rows the plan decides.
 `min` and `max` are limits: `max` is absent where the only upper limit is the type's, which is no
@@ -402,13 +487,56 @@ shows as the range. `special` names the values that mean something other than th
 label in place of the number.
 `level` is `basic | advanced | experimental | debug`. `form: true` marks a row a settings form
 offers: every basic row and the few deeper ones a person picks rather than the plan; the others are
-the command line's (a form shows one only when the person has set it). A plan decision's `value_text` names a special value the same way ("as wide as the context", not "0
+folded. A plan decision's `value_text` names a special value the same way ("as wide as the context", not "0
 tokens"). A form shows the groups in `group_order` (a
 row's place in the array is not its group's: a group's rows need not be contiguous), each under its
 short `group_label` and its one-line `group_help`. `group_read_only: true` marks a group a client
 sets with a control of its own (the model file, from the model list), which a settings form shows
-without editing; the field is absent otherwise. The prompt's device and reads are their own group,
-`prefill`.
+without editing; the field is absent otherwise. `group_place` says where a front-end shows the
+group: `answer` (what the reply is: the files used beside the model, its length, thinking, sampling, quality trades) in Settings,
+`machine` (how this machine runs it: devices and threads, streaming, cache, memory, speculation,
+diagnostics) on the Wizard beside the plan. `group_part` (`compute`, `memory` or `storage`;
+absent otherwise) names the part of the machine a `machine` group is about, whose picture a front-end
+shows beside it. The prompt's reads are their own group, `prefill`;
+the devices the prompt and the answer run on are `devices` ("Where it runs").
+
+A row whose choices are the machine's own devices (`devices`, "Writing the answer"; `prefill-device`,
+"Reading your message"; `device-list`, `draft-device` and `trial-device-answer`) is sent as
+`"type": "choice"` with `choices` built from the devices this server's backends registered (what each
+declares; none is opened to list it):
+
+```json
+{"key": "prefill-device", "label": "Reading your message", "type": "choice", "group": "devices",
+ "choices": [{"value": "cpu", "label": "Same as writing the answer"},
+             {"value": "CUDA0", "label": "NVIDIA GeForce RTX 3060 (1), CUDA"},
+             {"value": "Vulkan0", "label": "NVIDIA GeForce RTX 3060 (1), Vulkan"},
+             {"value": "CUDA1", "label": "NVIDIA GeForce RTX 3060 (2), CUDA"}],
+ "automatic_label": "Automatic", "default": "cpu", "...": "..."}
+```
+
+The labels are the words the devices declare (no table of names: a device's description from its
+backend, the backend's own registry name, the processor's brand string as ggml reads it). A card two
+backends drive is one choice per backend, and cards a person would read alike are numbered in
+registration order ("(1)", "(2)"). Where the plan in force found a device `refused` or `unusable`
+(`/api/plan` `devices`), its choice carries `"verdict": {"badge", "why"}`, the plan's own words, for a
+form to show beside it. With one card, `devices` offers `cpu` ("Processor only") and the card
+beside the processor; with two or more it is `"multiple": true`, with `"empty_value": "cpu"` and
+`"empty_label": "Processor only"`: its choices are the cards, a form ticks them, and the value is
+their names joined by `,`, or `empty_value` with none. Entries that are one card on two backends carry
+the same `card`, and ticking one clears the other. `device-list` is `multiple` over every device a
+backend registered, from two up, with `empty_value` `""` ("Every device it finds"). `prefill-device` offers `cpu`, "Same as writing the answer" (no prompt
+device: where cards hold layers they read the prompt, otherwise the processor does), and each card.
+`draft-device` and `trial-device-answer` start with a choice `""` that says what none means ("Spread
+over the model's devices", "No check"). A form adds to Automatic what it comes to now: the decision's
+`now_text` where the plan gives one (below), else the words of the value in force.
+
+The plan's decisions on these two rows (in `/api/plan` and `/api/config`'s `plan`) carry `now_text`:
+who computes that phase in this plan, the prompt's lane for `prefill-device` and the tokens' lane for
+`devices` (`summary.lanes`), named as the rows name the devices. With no prompt device on a machine
+whose cards hold layers, that is the cards, not the processor.
+`bmoe-cli --describe-params` lists the same rows as the table has them (`devices` with its
+`auto|all|cpu` choices, `prefill-device`, `device-list`, `draft-device` and `trial-device-answer` as
+text), without the machine's devices.
 
 ### `GET /api/config`
 
@@ -422,9 +550,14 @@ without editing; the field is absent otherwise. The prompt's device and reads ar
   "error": "",
   "reload_required": false,
   "reload_keys": [],
+  "flags": {"cache-mb": "--cache-mb auto", "threads": "--threads 8"},
+  "unmet": {},
   "plan": null
 }
 ```
+
+`agent_think` is the default Thinking switch for the built-in agent after applying the configured
+effort. Its presence tells the composers, web and phone, that the server supports the thinking-off budget fallback.
 
 `values` holds every parameter. `user_keys` are the operator's keys (the launch flags and the
 values a client set); `launch_keys` are the ones of them the server was launched with, which a
@@ -432,7 +565,10 @@ client's "reset all my values" leaves alone. A launch flag outranks the value an
 for its key, so `-m` and `-c` given at start are what loads; a value a client sets while the server
 runs replaces the flag's. `args` is the equivalent `bmoe-cli` command line (for "copy as
 command"). `reload_required` is true when a session-scoped value differs from the loaded
-session's, and `reload_keys` names those parameters in table order (empty with no session). `plan` is the last applied plan's decisions (see below), or `null`. `auto_plan` is
+session's, and `reload_keys` names those parameters in table order (empty with no session). `flags` is each parameter at its value
+as a person types it for `bmoe-cli`, for the ones that have a flag. `unmet` names the operator's settings
+the last plan could not follow, each with one sentence on why and on what runs instead (a device named
+to write the answer that cannot hold the layers); an entry goes once the value changes. `plan` is the last applied plan's decisions (see below), or `null`. `auto_plan` is
 whether every load plans first: on by default in a build with the planner, always false without
 one; `PUT /api/config` with `{"auto_plan": false}` turns it off, and the choice is saved. The
 server's `--auto` and `--no-auto` set it for one run, over the saved choice and without saving it,
@@ -467,7 +603,9 @@ Request fields that are read:
 | `stream`, `stream_options.include_usage` | streaming, and a last chunk with the token counts. |
 | `return_progress` | llama-server's field: while the prompt is prefilled, streamed chunks with an empty assistant delta and `prompt_progress: {total, cache, processed, time_ms}`, one before the first piece and one after each. `cache` is the part the context already held; `processed` reaches `total - cache`. |
 | `max_tokens` / `max_completion_tokens` | default: the `n-predict` parameter (also for `null` and `0`), whose server default `0` means no ceiling but the context. Clamped to that parameter's upper bound; a negative or non-integer value is refused with `400`. It is a ceiling, not a reservation: the answer gets at most what the context has left after the prompt and then stops with `finish_reason: "length"`. Only a conversation that leaves no room at all is refused, with `400`. |
-| `think`, `chat_template_kwargs.enable_thinking`, `reasoning_effort` | thinking on or off, most specific first: this server's own `think` (bool), the template argument llama.cpp clients send, then `reasoning_effort`, where `"none"` turns it off and any other level turns it on. Default: on, unless the person set the `think` parameter (a launch flag or a saved setting), which then holds. A client that never asks gets the model's own reasoning, as from a llama.cpp server. |
+| `think`, `chat_template_kwargs.enable_thinking`, `reasoning_effort` | thinking on or off, most specific first: this server's own `think` (bool), the template argument llama.cpp clients send, then `reasoning_effort` (or `chat_template_kwargs.reasoning_effort`), where `"none"` or `"off"` turns it off and any other level turns it on. Default: on, unless the person set the `think` parameter (a launch flag or a saved setting), which then holds; a `reasoning-effort` parameter the person set decides it the same way. A client that never asks gets the model's own reasoning, as from a llama.cpp server. |
+| `reasoning_effort` (the level) | passed to the chat template as `reasoning_effort`, as typed: templates that read it use it, others ignore it. Absent, the `reasoning-effort` parameter; outside the fallback below, empty leaves the template default. Normally a level goes only to a turn that thinks; `"none"` and `"off"` go only to one that does not, and only where the template lists them among its own levels, as llama-server does. A level the request sends and the template is known to raise on is a `400` naming the levels it takes (the `reasoning-effort` parameter's level is left out of the turn instead, with a line in the log: it was saved for every model), and so is a level the request sends that the template's analyzer never tried and the template then raises on (in a stream, the same words as its `error` event). |
+| `reasoning_budget_tokens` (or `thinking_budget_tokens`) | llama-server's field: the most tokens the reasoning span may take before the server closes it with the template's own close and the model answers. `0`: no reasoning tokens; `-1` or absent: the `reasoning-budget` parameter (no limit by default). Below `-1` or not an integer is a `400`. A model whose template declares no reasoning span is unaffected. |
 | `response_format` | `{"type":"json_object"}` requests JSON object output; `{"type":"json_schema","json_schema":{"schema":{...}}}` supplies a schema. Omitted, `null` or `{"type":"text"}` leaves the top-level `json_schema` unchanged; without one, output is ordinary text. See the support boundary below. |
 | `json_schema` | llama.cpp-compatible top-level schema for this request. A JSON object supplies schema keywords; `null` or omission adds no constraint. An empty object defaults to `{"type":"object"}`. |
 | `temperature`, `top_p`, `top_k`, `min_p`, `seed` | this request's sampling. A field left out keeps the session's (the `temp`, `top-k`, `top-p` and `seed` parameters); `temperature: 0` is greedy, `seed: -1` a fresh seed. A request that sets none samples exactly as the session does. Bounds: `temperature` 0 to 100, `top_p` and `min_p` 0 to 1, `top_k` a non-negative integer. |
@@ -478,33 +616,65 @@ Request fields that are read:
 | `logprobs`, `top_logprobs` (or llama-server's `n_probs`) | each token's log-probability and up to 20 candidates at its position, from the model's own distribution before sampling, in `choices[0].logprobs.content` (`token`, `logprob`, `bytes`, `top_logprobs` with `id`, `token`, `logprob`, `bytes`). Streamed, each token's chunk carries its own. |
 | `n` | must be 1 (or absent): one choice per request. |
 
-`model` is not read: the loaded model answers. With speculation armed (`mtp`, or the n-gram
-drafter) the session decodes greedily, since a draft is accepted by the model's own argmax: there,
-a request's sampling fields are read and not applied (said once in the log), while `stop`,
-`grammar` and `logprobs` still are; the penalty parameters, like `temp`, are refused together with
-it. An audio or file content part is refused with `400` rather than
-dropped.
+`model` is not read: the loaded model answers. With speculation armed (`mtp`, `ngram` or `drafter`)
+a request's sampling applies as without it: a draft is checked against a draw from the request's
+chain, one draw per emitted token ([mtp.md](mtp.md#under-a-sampling-chain)). An audio or file content
+part is refused with `400` rather than dropped.
+
+**Thinking off with `think_ctl: "none"`.** If the template cannot disable reasoning, the engine
+defaults to a zero-token reasoning budget. It keeps an explicit budget and effort level. Otherwise
+it passes a supported off value or the lowest listed effort, omitting the keyword if there are no levels.
+Chat Completions, Responses and Messages report this in the regular response or final stream summary,
+for example `bmoe.summary.thinking_fallback` is
+`{"budget_tokens":0,"effort":"low","budget_applied":true}`. An empty effort means no keyword was
+sent. A false `budget_applied` means the sampler could not enforce the limit because the turn lacked
+usable reasoning tags. Other turns omit this field.
 
 **Images.** A model loaded with its projector reads them (`GET /api/info` says so: `model.vision`,
 and `model.projector` names the file). The projector is the `mmproj` GGUF the model's own conversion
-writes; put it in the model's folder and the server pairs the two by their headers: both name the
-same base model in `general.name`, letters and digits compared. A projector that names another
-model is never paired, however alone it is in the folder; the folder's only projector goes with a
-model only when one of the two headers has no name to check. Or name it with the `mmproj`
-parameter.
+writes. A model added from a Hugging Face repository downloads its own ([below](#post-apihfmodels)); one
+put in the model's folder by hand is paired by its headers and its folder, both at once. It fits: its
+output (`clip.vision.projection_dim`) is as wide as the model's hidden state (`<arch>.embedding_length`),
+the check llama.cpp makes when it opens the pair, and it has an encoder for images, the input the engine
+reads (an audio-only projector is never paired: it would only cost its memory). And it belongs, since
+many models share one width: its `general.name` names the model (the same letters and digits, or the
+words of one starting the other, where what the longer adds is not a number carrying the version on:
+`gemma-4-26B-A4B-it` belongs to `gemma-4-26B-A4B-it-qat`, `Qwen3` not to `Qwen3.6`), or the model is
+alone in its folder (other quantizations of it aside), where whatever sits beside it was put there for
+it. Those naming the model come first; among them the smallest where they are one projector's
+precisions, and none where they are different projectors, which is the person's choice. One that only
+fits is never paired by itself: name it with the `mmproj` parameter (Settings lists every one that fits
+the model), or keep the one downloaded with the model.
 
-**Draft models.** Where no draft is set, the server pairs the model with the draft model of its folder,
-by the facts llama.cpp's speculative driver checks the pair by, read from both headers: a file that
-names layers of another model it reads (`<arch>.target_layers`), with the model's vocabulary (the same
-token count and the same hash of every token's text), the model's hidden width, and only layers the
-model has. Exactly one such file is paired; none or several is no choice. No name decides: a drafter's
-`general.name` is whatever its conversion wrote. The plan then times it beside the model's own head and
-no draft, and arms it only where it decodes faster
-([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)). Any model llama.cpp's projector library knows, in any quantization of either
+**LoRA adapters.** The `lora` parameter names one adapter (a gguf whose `general.type` is `adapter`) and
+`lora-scale` how strongly it is applied, `1` as it was trained. It is made for one model: the same
+`general.architecture`, and every weight it changes is one the model has, at its size. It changes the
+answers, so none is ever applied unasked, however alone it is in the folder. Its weights stay in memory
+beside the model and a streamed expert's delta is added after the expert is read, so the model still
+streams. An adapter that switches on at a phrase in the prompt (an activated LoRA) is refused at load.
+
+**A file named for another model** does not stop a load. The settings are shared by every model, so a
+projector, an adapter or a draft file that does not fit the model being loaded is left out, and
+`GET /api/config` says so in `unmet`; it is used again with the model it fits.
+
+**Draft models and head files.** A file drafts for a model by the facts llama.cpp's speculative driver
+checks the pair by, read from both headers: the model's vocabulary (the same token count and the same
+hash of every token's text) and its hidden width, and then, for a draft model, layers of another model it
+reads (`<arch>.target_layers`), all of them layers this model has; for an MTP head in a file of its own,
+the model's architecture and nothing but prediction blocks (its tensors start at the first one, whatever
+block count it kept from its model). No name decides: a drafter's `general.name` is
+whatever its conversion wrote. A run that drafts with one, and a plan being made with no source of
+drafts named, uses the file the person named where it fits the model, else the one such file in the
+model's folder; none or several is no choice, and a model that carries its head gets no head file. A
+file named for a source the run does not draft with is kept in the settings and not used. The plan times
+what it was given against no draft, and arms it only where it decodes faster
+([hardware-planning.md](hardware-planning.md#a-model-held-in-memory-drafting-with-its-own-head)).
+
+**Image limits.** Any model llama.cpp's projector library knows, in any quantization of either
 file: nothing here names a family. An image travels inline, as a data URL on every protocol; a URL
 to fetch is refused with `400`, since a server on a network must not be made to fetch what a client
-names. Only a user message carries images, at most 8 of them, and one declaring more than 64
-megapixels is refused with the reason before it is decoded; each is `400`. What an image costs is
+names. Only a user message carries images, at most 8 of them and each at most 16 MiB decoded
+(`GET /api/agent` says so: `image_limits`), and one declaring more than 64 megapixels is refused with the reason before it is decoded; each is `400`. What an image costs is
 its tokens, each prefilled like a prompt token: a fixed-size projector takes the same few hundred
 from any image, one whose count follows the image's size takes thousands from a photo at its own
 cap, and the `image-max-tokens` parameter lowers that cap (the projector sizes the image down to
@@ -609,7 +779,13 @@ and prefills only the rest: resending a conversation with one more message costs
 edited or regenerated history prefills from its first differing token, and a different conversation
 prefills in full. `usage.prompt_tokens_details.cached_tokens` says how much was reused. There is one
 KV, so two conversations taking turns (an agent's session title beside its main thread) evict each
-other.
+other. This endpoint, Responses and Anthropic Messages still return a context error when a prompt
+does not fit. Only the built-in local plain [conversation](agent.md#the-run) trims its history;
+its persisted `notice` item includes `dropped_messages`, `context_start` (the first retained user
+item id) and `context_size` (the loaded session capacity in tokens). The saved start applies only
+to a session no larger than this. A larger context, or an older notice without a size, tries the
+full transcript again. A partial answer stopped after generation began can report the count but
+does not commit a new window. Nothing is removed from the transcript.
 
 **One generation at a time, in order.** A request that arrives while another runs waits its turn;
 while it waits, a streaming response receives SSE comment lines (`: waiting for a turn`) so the
@@ -676,8 +852,13 @@ The prompt continued as written, with no chat template: llama-server's `/complet
 - **`/v1/completions` answers** a `text_completion` object (`choices[0].text`, `finish_reason`,
   `usage`, and llama-server's `timings`). Streamed, `text_completion` chunks, the last with the
   `finish_reason` (and `usage` with `stream_options.include_usage`), then `data: [DONE]`.
-- **The context.** A completion starts from an empty context (`GenerateRequest::raw`): it neither
-  reads nor keeps the conversation, so the chat turn after it prefills its conversation again.
+- **The context.** A completion neither reads nor keeps the conversation (`GenerateRequest::raw`),
+  but its tokens are diffed against what the context holds, as llama-server's `cache_prompt` does: a
+  prompt sent again (a regenerate) or extended prefills only what changed, and `tokens_cached` /
+  `timings.cache_n` say how much was reused. A chat turn after it keeps whatever prefix still
+  matches. Decoded greedily on the cores the answer is the one a fresh context gives; on a GPU the
+  reused part can round differently, as with llama-server's `cache_prompt`. The session's random
+  stream runs on across completions as across chat turns: for the same draw twice, send a `seed`.
 
 ### Sizing the context for a client
 
@@ -746,7 +927,7 @@ each agent at the server. What they share:
 - **Images** are read as on the chat endpoint (Images, above): inline as base64, on a model loaded
   with its projector. **Files** are refused with `400` rather than dropped.
 - **Sampling**: `temperature` and `top_p` on both, and `top_k` on Messages, are this request's, as
-  on the chat endpoint (with its bounds, and its rule under speculation).
+  on the chat endpoint (with its bounds).
 - **Ignored**: `model` (the loaded one answers), and the fields that only mean something to a hosted
   service (prompt caching, metadata, `store`, `include`, `prompt_cache_key`).
 
@@ -761,7 +942,7 @@ The Anthropic Messages API. Request fields that are read:
 | `tools` | client tools, `{name, description, input_schema}`. A tool with `defer_loading: true` is not described to the model (tool search loads it later). A server tool (one with a `type` such as `web_search_20250305`) is refused with `400`: nothing here runs it. |
 | `tool_choice` | `{type: "auto"}` (default), `"any"` or `"tool"` (both required: the engine can require a call, not choose which), `"none"`. `disable_parallel_tool_use: true` allows one call per turn; otherwise the template decides, as for `parallel_tool_calls` on the chat endpoint. |
 | `max_tokens` | the budget, read as `max_tokens` on the chat endpoint. Required by the protocol; absent, the `n-predict` parameter. |
-| `thinking` | `{type: "enabled"}` or `"adaptive"` turns thinking on, `"disabled"` off; absent, on unless the person set the `think` parameter. `budget_tokens` and `display` are not read. |
+| `thinking` | `{type: "enabled"}` or `"adaptive"` turns thinking on, `"disabled"` off; absent, on unless the person set the `think` parameter. `budget_tokens` is the turn's reasoning budget, as `reasoning_budget_tokens` on the chat endpoint; absent, the `reasoning-budget` parameter. `display` is not read. |
 | `output_config.format` | `{type: "json_schema", schema}`: the answer must match the schema, as `response_format` on the chat endpoint. |
 | `temperature`, `top_p`, `top_k` | this request's sampling, as on the chat endpoint. |
 | `stop_sequences` | the answer stops before the first that appears, as `stop` on the chat endpoint; `stop_reason` is then `stop_sequence` and `stop_sequence` names it. |
@@ -807,7 +988,7 @@ state they name; `store` itself is accepted and not read. Request fields that ar
 | `tool_choice` | `"auto"` (default), `"none"`, `"required"`, or `{type: "function", name}`, honoured as required. |
 | `parallel_tool_calls` | as on the chat endpoint. |
 | `max_output_tokens` | the budget, read as `max_tokens` on the chat endpoint. |
-| `reasoning.effort` | `"none"` turns thinking off, any other level on; absent, on unless the person set the `think` parameter. |
+| `reasoning.effort` | passed to the chat template as `reasoning_effort`, as `reasoning_effort` on the chat endpoint: `"none"` or `"off"` turns thinking off, any other level on; absent, the `reasoning-effort` parameter, and thinking on unless the person set the `think` parameter. |
 | `text.format` | `{type: "json_schema", schema}` or `{type: "json_object"}` constrains the answer, as `response_format` on the chat endpoint. |
 | `temperature`, `top_p` | this request's sampling, as on the chat endpoint. |
 | `stream` | stream the answer as events. |
@@ -839,22 +1020,28 @@ one. Each answers `503` `no_model` when it needs a model and none is ready. They
 under the same key and origin rules as `/api/*` and `/v1/*`, except that `/health` (and
 `/v1/health`) answers without the key.
 
+While a host checks backend modules, requests that pass the access checks receive HTTP 503
+with `code: "starting"`, `Retry-After: 1` and a `step` number that advances as work progresses.
+During a check, `module` is the file name and `probing` says whether the child is running.
+These two fields disappear when module loading finishes. Wait for `starting` to clear before
+opening the UI. A later `no_model` or `loading` response from `/health` concerns the model only.
+
 | route | answer |
 |---|---|
 | `GET /health` (and `/v1/health`) | answered without the API key (`GET` and `HEAD`), as llama-server does. `{"status": "ok"}` with a model ready; `503` with `code: "loading"` while one loads or the plan measures, `no_model` with none (after a load that failed, its message says why). |
 | `GET /props` | `default_generation_settings` (`n_ctx`, and `params` with `n_predict`, `temperature`, `top_k`, `top_p`, `seed`, `presence_penalty`, `frequency_penalty`, `repeat_penalty`, `repeat_last_n`: the session's sampling), `total_slots: 1`, `model_alias`, `model_path`, `modalities` (`vision`), `build_info`. |
 | `GET /metrics` | Prometheus text under llama-server's names: the counters `llamacpp:prompt_tokens_total` (decoded, the cached part excluded), `prompt_tokens_cached_total`, `prompt_seconds_total`, `tokens_predicted_total`, `tokens_predicted_seconds_total`, `n_tokens_max`, and the gauges `prompt_tokens_seconds` and `predicted_tokens_seconds` (rates over the turns since the previous scrape) and `requests_processing`, `requests_deferred`. Always on: there is no `--metrics` flag. |
-| `GET /slots` | the one slot: `[{"id": 0, "n_ctx": ..., "is_processing": ...}]`. Saving and restoring a slot is not implemented. |
+| `GET /slots` | the one slot: `[{"id": 0, "n_ctx": ..., "is_processing": ...}]`, and from the first turn on llama-server's counters for the running turn, or the last one once it has ended: `id_task` (turns since the server started), `n_prompt_tokens` (the whole prompt), `n_prompt_tokens_processed` (decoded so far this turn, updated after every prompt chunk), `n_prompt_tokens_cache` (what the context already held), `n_past`, and `next_token: [{"has_next_token", "n_decoded", "n_remain"}]` (`n_remain` is `-1` until the answer's first token). A client polls it for a progress bar while a long prompt goes in. Saving and restoring a slot is not implemented. |
 | `POST /tokenize` | `{"content": "...", "add_special": false, "parse_special": true, "with_pieces": false}` (llama-server's defaults) to `{"tokens": [ids]}`, or `[{"id", "piece"}]` with `with_pieces`; a piece that is not whole UTF-8 is its bytes. `content` must be a string. |
 | `POST /detokenize` | `{"tokens": [ids]}` to `{"content": "..."}`, special tokens spelled out. An id outside the vocabulary is a `400`. |
-| `POST /apply-template` | a chat completions body (messages, tools, `think`, `response_format`) to `{"prompt": "..."}`: what a turn would decode, by the model's own template. |
+| `POST /apply-template` | a chat completions body (messages, tools, `think`, `reasoning_effort`, `response_format`) to `{"prompt": "..."}`: what a turn would decode, by the model's own template. |
 | `POST /chat/completions/input_tokens` (and `/v1/...`) | a chat completions body to `{"input_tokens": N}`, counted as `count_tokens` counts. |
 | `POST /responses/input_tokens` (and `/v1/...`) | a Responses body to `{"object": "response.input_tokens", "input_tokens": N}`. |
 
 `/chat/completions`, `/responses` and `/models` answer as their `/v1` routes; `/completion` is
 [the text completion](#text-completion-completion-and-v1completions). Not implemented, from
 llama-server: `/infill`, embeddings and
-reranking, LoRA adapters, slot save and restore, serving several models (`/models/load`), and
+reranking, changing LoRA adapters per request (`/lora-adapters`; one is applied at load, `lora`), slot save and restore, serving several models (`/models/load`), and
 parallel slots: this server answers one turn at a time.
 
 ## Decide
@@ -905,11 +1092,13 @@ names another folder). The client catalog is `clients.json` beside the model cat
 servers the agent may use are `<data>/mcp.json` (`--mcp-servers-config PATH` names another file), in
 the `{"mcpServers": {...}}` format ([agent.md](agent.md#mcp-servers)).
 
-**What it can do.** `GET /api/agent` answers `{tools, commands, agents, mcp}`: whether conversations
+**What it can do.** `GET /api/agent` answers `{tools, commands, agents, mcp, image_limits}`: whether conversations
 here have the agent's tools at all, whether `exec_shell_command` is among them, the agents a
 conversation may use (the built-in one and the other coding agents of the client catalog, each with
 whether its program is installed; [agent.md](agent.md), "Other agents"), and the MCP servers with
-their state and tools (to a client on loopback; `[]` to one on the network). A server started with
+their state and tools (to a client on loopback; `[]` to one on the network). `image_limits` is
+`{max_images, max_bytes}`: how many images one message may carry and how large each may be, decoded.
+A server started with
 `--chat-only` (the phone apps start theirs so) answers `tools: false`: its conversations are plain
 chat, sent to the model with no system prompt and no tools, as before the agent, and adding a
 workspace or a task is `409` with `code: "chat_only"`. A UI reads this and shows only what works.
@@ -923,14 +1112,24 @@ the loaded model's tokenizer (the count [`/tokenize`](#llama-server-compatibilit
 no model ready or on a provider route). A client of `/v1/chat/completions`, `/v1/messages`
 (`system`) or `/v1/responses` (`instructions`) sends its own, which reaches the model as written.
 
+<a id="serving"></a>**What this server serves.** `GET /api/serving` answers `{origin, base_url,
+key_required, model, apis}`: where the server answers, the OpenAI-style base URL (`<origin>/v1`),
+whether a client must send the API key, the model a request gets ("" with none loaded), and each
+protocol it speaks as `{id, label, path}` (OpenAI-compatible at `/v1`, Anthropic Messages at
+`/v1/messages`, [llama-server](#llama-server-compatibility) at `/completion`). A UI shows this
+instead of a list of its own; the clients set up for it are `GET /api/connect`.
+
 **Runs.** `POST /api/conversations/<id>/messages` (`text`, optional `images` and `think`) answers
 `202 {item}` as soon as the person's item is stored. `think` turns the model's reasoning on or off for
-this message; absent, the `think` parameter decides: off unless the person turned it on (the API
-routes below default to on, as llama.cpp's server does). `POST .../edit` takes the same fields and
+this message; absent, the `think` parameter decides, with a `reasoning-effort` the person set over
+it (`none`/`off` off, any other level on): off unless the person turned it on (the API routes
+below default to on, as llama.cpp's server does). Each round passes the `reasoning-effort` and
+`reasoning-budget` parameters as they stand. `POST .../edit` takes the same fields and
 `item`, the message it replaces. Everything after that arrives on `/api/events` (`conversation`,
 `item`, `delta`) and is in the stored conversation. A UI that reconnects reads
 `GET /api/conversations/<id>`. An approval card is a `tool` item in state `waiting`, answered with
-`POST .../approval` on its conversation.
+`POST .../approval` on its conversation. One with `tool: "keep_going"` is no call: the run has made
+its `agent-rounds` on this message and asks whether to go on (docs/agent.md).
 
 `POST /api/conversations/<id>/stop` requests cancellation for that conversation and waits up to
 30 s for its run to finish. The response is `{stopped}`: `false` when no run was found, `true`
@@ -956,7 +1155,7 @@ current generation.
 | 404 | `not_found` | no such conversation, workspace, skill, task, provider or client; an approval for an item that is not waiting |
 | 409 | `busy` | a message, an edit, a delete, or a change of workspace or route while the conversation runs; a task run while it runs |
 | 409 | `exists` | `POST /api/skills` with the name of one of the person's skills |
-| 409 | `conflict` | `POST /api/connect/<id>` with no model loaded, or a settings file the server will not overwrite (JSON that does not parse, an unclosed block) |
+| 409 | `conflict` | `POST`/`DELETE /api/connect/<id>` with an agent's settings file the server cannot read (it is not touched) |
 | 413 | `too_large` | a preview of a file over 16 MiB |
 | 503 | `stopping` | a message while the server stops |
 
@@ -969,7 +1168,8 @@ that no longer fits, a provider that answered with an error) and leave the conve
 ### `GET /api/events`
 
 `text/event-stream`. Every event is `event: <name>` + `data: <json>`. A comment line (`: ping`)
-is sent every 15 s. On connect the server sends one `state` event with the current info.
+is sent every 15 s, and an empty one (`:`) 50 ms after a burst of events ends: WebKit's fetch
+stream can hold a burst's last chunk until more bytes arrive. Ignore comments, as SSE says. On connect the server sends one `state` event with the current info.
 
 At most 8 streams are open at once, since each holds one of the server's workers for as long as it
 is open: one more gets `503` with `code: "streams_full"` and should retry later, as the UI and the
@@ -988,10 +1188,11 @@ limit.
 | event | data |
 |---|---|
 | `state` | the `GET /api/info` object, on every state change |
-| `token` | per generated token: `step`, `steps`, `wall_ms`, `io_ms`, `compute_ms`, `mgmt_ms`, `stall_ms`, `flash_wait_ms`, `read_mib`, `cache_hit_pct` (-1 without a cache), `cache_budget_mib`, `rss_mib`, `mem_available_mib`, `majflt`, `cpu_ms`, `dense_resident_frac` (-1 unmeasured), `mtp_batch`, `cpu_temp_c` (the mean of the CPU's thermal sensors in °C, sampled every 1.5 s; absent where the platform publishes none a process may read: macOS, iOS, Windows) |
-| `done` | per generation, the CLI's `BMOE_DONE` keys (`docs/telemetry.md`): `cancelled`, `tokens`, `tok_s`, `load_s`, `prefill_s`, `prefill_tps`, `prefill_read_mib`, `prefill_dev_tokens`, `n_prompt`, `n_past`, `cache_hit_pct`, `read_mib`, `io_s_tok`, `compute_s_tok`, `stall_s_tok`, `flash_wait_s_tok`, `mgmt_s_tok`, `majflt_tok`, `cpu_s_tok`, `loop_overhead_s_tok`, `cache_resident_mib`, `cache_budget_mib`, `cache_evictions`, `cache_rereads`, `cache_discarded`, `token_demand_mib`, `mtp_drafted`, `mtp_accepted`, `mtp_decodes`, `drafted_steps`, `mtp_draft_s_tok`, `ttft_s` |
+| `token` | per generated token: `step`, `steps`, `wall_ms`, `io_ms`, `compute_ms`, `mgmt_ms`, `stall_ms`, `flash_wait_ms`, `read_mib`, `cache_hit_pct` (-1 without a cache), `cache_budget_mib`, `rss_mib`, `mem_available_mib`, `majflt`, `cpu_ms`, `dense_resident_frac` (-1 unmeasured), `mtp_batch`, `mtp_draft_ms` (the time a pass spent drafting beside its decode, on its first token; the server's `wall_ms` includes it, unlike the CLI's), `cpu_temp_c` (the mean of the CPU's thermal sensors in °C, sampled every 1.5 s; absent where the platform publishes none a process may read: macOS, iOS, Windows) |
+| `done` | per generation, the CLI's `BMOE_DONE` keys (`docs/telemetry.md`): `cancelled`, `tokens`, `tok_s` (the drafting included, so it is the rate a person waits at; the CLI's is the decode's alone), `load_s`, `prefill_s`, `prefill_tps`, `prefill_read_mib`, `prefill_dev_tokens`, `n_prompt`, `n_past`, `cache_hit_pct`, `read_mib`, `io_s_tok`, `compute_s_tok`, `stall_s_tok`, `flash_wait_s_tok`, `mgmt_s_tok`, `majflt_tok`, `cpu_s_tok`, `loop_overhead_s_tok`, `cache_resident_mib`, `cache_budget_mib`, `cache_evictions`, `cache_rereads`, `cache_discarded`, `token_demand_mib`, `mtp_drafted`, `mtp_accepted`, `mtp_decodes`, `drafted_steps`, `mtp_draft_s_tok`, `ttft_s` |
 | `decide` | per decision: the `POST /api/decide` answer |
 | `download` | a download's progress: `id`, `file`, `received`, `total`, `state` (`running`, `done`, `error`, `cancelled`), `error` (with `running`: why the last attempt failed while the server waits to resume) |
+| `discover` | a refresh of the discovered models ended ([`GET /api/discover`](#get-apidiscover)): ask for the list again. An empty object |
 | `backend` | a backend pack's install: `id` (the pack), `kind` (`backend`), `file`, `received`, `total`, `state` (`running`, `done`, `error`, `cancelled`), `error` (with `running`: the step, such as `unpacking`); with `done`, `restart_required` and `in_place` (false when the pack replaces one in use and takes its place at the next start) |
 | `update` | the installer's download: the same fields with `id` `update`, and with `done` its `path` and `version` |
 | `config` | the `GET /api/config` object, after any change |
@@ -1018,9 +1219,10 @@ a UI shows "flash" from them without knowing whether the session overlaps.
   "models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
   "scan_dirs": [],
   "folders": {"default_models_dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models", "chosen_models_dir": "",
-              "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": []},
+              "models_dir_at_launch": false, "launch_scan_dirs": [], "chosen_scan_dirs": [], "hf_cache": ""},
+  "recent": ["C:/Users/me/AppData/Local/BigMoeOnEdge/models/Qwen3-30B-A3B-Q4_K_M.gguf"],
   "local": [{"name": "Qwen3-30B-A3B-Q4_K_M.gguf", "path": "...", "dir": "C:/Users/me/AppData/Local/BigMoeOnEdge/models",
-             "folder": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
+             "folder": "", "repo": "", "bytes": 18556686912, "shards": 1, "files": ["..."], "arch": "qwen3moe",
              "role": "model", "streamable": true, "complete": true}],
   "catalog": [{"id": "qwen3-30b-a3b-q4_k_m", "title": "Qwen3-30B-A3B", "quant": "Q4_K_M",
                "file": "Qwen3-30B-A3B-Q4_K_M.gguf", "bytes": 18556686912,
@@ -1031,13 +1233,20 @@ a UI shows "flash" from them without knowing whether the session overlaps.
 }
 ```
 
+`recent` is the models loaded here, newest first, at most six, by path (kept in `settings.json`, one
+small write a load): what a folded list shows first.
+
 `local` lists every gguf in the models directory, then in each directory given with `--scan-dir
 PATH` (repeatable; `scan_dirs` lists them), in that order: a split set once, by its first shard, with
 `complete: false` while shards are missing. Each of these directories is read one level deep: its
 own files, then those of every folder directly inside it, which is where a split set kept in a
 folder of its own sits (`<dir>/<model>/<model>-00001-of-00003.gguf`). No deeper, and a link to a
 folder is not followed, so a scan cannot loop or leave the directory through a name inside it; what
-a client may open is still decided by the confinement above, whatever the listing shows. `dir` is
+a client may open is still decided by the confinement above, whatever the listing shows. The one
+layout read deeper is the Hugging Face cache's (`server/hf_cache.h`), whether the directory is the
+cache (`.../huggingface/hub`), one repository's folder in it or that folder's `snapshots`: the files
+of every commit, and of the folders directly inside it, are listed by name, the commit `main` is at
+first, and `repo` is the repository's id (`unsloth/...`; "" for a model anywhere else). `dir` is
 the directory a model was found in, `folder` the folder inside it ("" for the directory itself),
 and `files`
 every file of it that is present, in shard order, so a client that deletes a model deletes the set
@@ -1055,12 +1264,18 @@ says how a model runs only once `complete` and `arch` are set. `role` is what th
 architecture `clip`; a model entry's own `projector` is the name of the one in its folder that goes
 with it, by `general.name`, "" when none does); `draft` (a draft head for speculative decoding: it names another model's
 `<arch>.target_layers`, or every one of its `<arch>.block_count` blocks is a prediction head,
-`<arch>.nextn_predict_layers`); `other` (another `general.type`, or no `<arch>.block_count` at
+`<arch>.nextn_predict_layers`, or, in a file that is not part of a split, none of its tensors sits below
+the first prediction block: a head cut out of its model often keeps the model's block count); `adapter` (a LoRA adapter: `general.type` is `adapter`); `other` (another `general.type`, or no `<arch>.block_count` at
 all); `""` when the header could not be read. A UI lists anything but `model` and `""` apart from
-the models, as files that are not loaded on their own. Catalog `status`: `on_disk`, `downloading`, `available`. `files` is every file of the
+the models, as files that are not loaded on their own. A `projector`, `draft` or `adapter` carries `goes_with`, the
+names of the models listed that it fits (a projector: that a load of them uses, [Images](#chat)), a
+projector `fits` where it fits others no load pairs it with by itself (chosen in Settings), and one that is used only where the person chooses it (an
+adapter) `setting`: `{"key", "chosen"}`, the parameter that names it and whether it names this file, so a
+UI offers Use and Stop using without knowing the parameter. Catalog `status`: `on_disk`, `downloading`, `available`. `files` is every file of the
 entry with its URL, in order, for a client that downloads for itself (a phone, where the server
-has no `curl`), and its `sha256` when the catalog names one (64 lowercase hex digits; absent
-otherwise), which the Android app checks its download against as the server does, and the iOS
+has no `curl`), its `sha256` when the catalog names one (64 lowercase hex digits; absent
+otherwise), and `beside: true` on a file that is not the model's own but downloaded with it (its projector,
+last in the list). The digest is what the Android app checks its download against as the server does, and the iOS
 app too; `file` and `bytes` are the first file's name and the whole entry's size. A catalog row is held to what its fields
 become: `name` a bare file name (no separator, no `.` or `..`, no drive colon), `url` an https
 URL (plain http only under an http mirror named with `--hf-endpoint`), `sha256` a digest when present. An entry with a file that fails this is not listed, and the
@@ -1080,7 +1295,10 @@ into the server's models directory, so the same two fields describe its download
 was started with one (`models_dir_at_launch`), otherwise the one a person chose
 (`chosen_models_dir`, "" for none), otherwise `default_models_dir` (`<data dir>/models`). The scan
 directories are those of `--scan-dir` (`launch_scan_dirs`) followed by the chosen ones
-(`chosen_scan_dirs`). A chosen folder that is gone when the server starts (a drive unplugged) is set
+(`chosen_scan_dirs`). `hf_cache` is this computer's Hugging Face cache (`$HF_HUB_CACHE`,
+`$HF_HOME/hub`, or `huggingface/hub` in `$XDG_CACHE_HOME` or `~/.cache`) where it holds gguf models
+and is not listed yet, for a UI to offer as a scan directory; "" otherwise. It is never listed
+unasked. A chosen folder that is gone when the server starts (a drive unplugged) is set
 aside for that run, with a warning in the log, and comes back with the drive.
 
 ### `PUT /api/models/folders`
@@ -1103,7 +1321,8 @@ it names a folder the server writes to.
 
 ### `POST /api/models/inspect`
 
-Body `{"id": "<catalog id>"}`. What a catalog entry is on this machine before a byte of it is
+Body `{"id": "<catalog id>"}`, the id of a family [`GET /api/discover`](#get-apidiscover) found
+(`hf:<repo>`), or of one of its `variants` (the id it will have once added). What a catalog entry is on this machine before a byte of it is
 downloaded: the check [`POST /api/hf/inspect`](#post-apihfinspect) makes of a repository's model,
 asked by the entry's id and read from the entry's own files (the first tens of megabytes of each,
 through a range request), so a client never takes a URL apart to ask it.
@@ -1114,10 +1333,62 @@ through a range request), so a client never takes a URL apart to ask it.
  "verdict": {"downloadable": true, "mode": "streams", "fit": "fits",
              "headline": "Fits here: the experts stream from flash",
              "summary": "Runs here. It is larger than the memory free now, so it reads the parts it needs from storage as it answers.",
-             "tone": "ok", "disk": "...", "memory": "..."}}
+             "tone": "ok", "runs_here": true, "good_here": true, "disk": "...", "memory": "..."}}
 ```
 
-`model`, `machine` and `verdict` are those of `/api/hf/inspect`, field for field. The first run of
+`model`, `machine` and `verdict` are those of `/api/hf/inspect`, field for field. `model` also
+carries `n_params` and `n_params_active` (as in `/api/plan`'s `model_facts`) and `size_text`, the
+two and the bits each weight takes in words ("35B parameters, 3.5B of them used for each token, 4.9
+bits each"). Once this machine has been measured, `estimate` is what the plan's rules make of the
+model here before a byte is downloaded: `regime`, `s_per_token`, `tok_s`, `text` ("About 17 tokens a
+second here") and `scope`: `machine` when the price is the whole machine's, `host` when it is the
+processor's alone because a device with memory of its own could change it (`scope_text` says so).
+A model with no routed experts (`regime` `not-moe`) has no allocation to price: its token is every
+group's per-token bytes at the host's measured rate on dense weights, the same measured facts.
+`estimate.reading_tok_s` is the reader's pace the server judges by: 8 tokens a second, one constant
+(`k_reading_tok_s`, `server/model_pick.h`), the same on every machine, a phone's included, since it is a
+property of the person reading and not of the hardware or the model. `verdict.runs_here` is true when
+the model can be downloaded and its verdict is that it fits or runs whole from its file;
+`verdict.good_here` when, on top, the estimate is at that pace or faster (false before any
+measurement). A client orders and filters by these and keeps no threshold of its own.
+
+Two rules decide whether a list offers a model here at all (`verdict.offered`, with the reason in
+`verdict.offered_why`; `server/model_pick.h`, `offer_here`), and a model not offered neither runs
+nor is good here for the lists, whatever its fit says. The bits a weight it is kept at - a MoE's
+routed experts' (their tensors' bytes over their parameters), a dense model's whole file's - are no
+fewer than 2 (`k_min_bits_per_weight`), wherever the same model is offered at 2 or more: a family's
+1-bit variants go when the family has 2-bit or wider ones, and a model that exists only below 2 bits,
+made that way, stays. And a dense model is offered only where its whole file fits in what this
+process may hold (`machine.budget_if_loaded`): past that every token would read it whole from
+storage, where a MoE streams only the experts a token routes to. Every UI's list of models to get
+leaves a model not offered out entirely, not behind its "Show more".
+
+The rules' price is set right by what this machine measured: each run records what the list priced
+its model at (`priced_tok_s` in `GET /api/runs`), and once an answer of 32 tokens or more was timed,
+every estimate is multiplied by the median of measured over priced across the runs (those of the
+same `regime` where there are any, else every run; bounded to 0.25-4 so one odd turn does not
+reprice every model). Such an estimate carries `planned_tok_s` (the rules' own price) and
+`calibration` (the factor), and its `tok_s`, `s_per_token`, `text` and the verdict follow it; the
+variant a family offers is picked on it too. The factor is this machine's own, from its runs, never
+a constant. Each priced check is kept in the data folder (`model-checks.json`): after a restart,
+before anything is measured again, a model's last priced check is the answer, with `estimate.kept`
+true; a check priced again replaces it. What was read from each model's header is kept in the data
+folder too (`model-facts/`, one JSON file of the probes' facts per model, a few KB, named by its
+files' URLs and sizes and read only by the engine version that wrote it), so a model checked again,
+after a restart as well, is answered from there and not from the network.
+`/api/hf/inspect` carries the same.
+
+For a family id the answer is the check of the variant this machine should take, with `picked`
+(`id`, `name`, `quant`, `bytes`: the entry to add and download), `weighed` (the variants priced) and
+`headers_read`. The pick reads one header, the median-size variant's, scales its byte figures to each
+variant's size (its parameter count kept: a quantization changes the bytes, not the weights) and
+runs the same verdict and estimate on each. It takes the largest variant that is good here; where
+none is, the fastest that runs; where nothing is priced yet (no measured machine), the largest that
+runs and fits the disk. The picked variant is then confirmed on its own header; if that check moves
+it out of the pick, the rule answers again on what is now known, and the next is confirmed in turn,
+at most once per variant. No quantization, vendor, architecture or device is named in the rule.
+Headers are kept in memory per file at its commit, so a family is read once per run of the server.
+Where nothing runs here, the answer is the smallest variant's own check, which says why. The first run of
 every front-end asks this when a model is picked, the suggested one included, and shows
 `verdict.summary` in the colour of `verdict.tone`, with Download held while the answer is on its way
 and where `downloadable` is false. No token goes with the request, whatever the entry: an entry
@@ -1157,14 +1428,16 @@ first).
 
 ### `DELETE /api/models/local/<name>`
 
-Deletes a model from the models directory, named as `GET /api/models` lists it: `<folder>/<name>`
+Deletes a model from the models directory, or with `?dir=<folder>` from a folder the person added
+(one of `folders.chosen_scan_dirs`, matched as the same folder, never used as spelled), named as `GET /api/models` lists it: `<folder>/<name>`
 for one in a folder directly inside the directory, `<name>` otherwise, with `name` the first file
 (shard 1 of a split set). Every file the scan groups under it goes, and the folder with them once it
 is empty: `{"ok": true, "freed": <bytes>}`. A symbolic link is removed as the link. A set goes
 whole or not at all: every file is first renamed aside, and one that cannot be (a file held open on
 Windows) puts the others back, deletes nothing and answers `500` naming it. `400` for a name
-that is not one (a separator, `..`, a drive), `404` when the models directory has no such model (a
-scan directory's models are loaded in place and never deleted here), `409` with `code: "in_use"`
+that is not one (a separator, `..`, a drive), `403` for a `dir` that is not a folder the person
+added (a folder the launch named, `--scan-dir`, is the operator's and is never deleted from),
+`404` when the folder has no such model, `409` with `code: "in_use"`
 while it is loaded or loading (unload it first) or while a running download writes one of its
 files, `403` with `code: "local_only"` from a client whose connection is not loopback. When the
 deleted model was the saved `model` setting, that setting is forgotten too and a `config` event says
@@ -1180,9 +1453,9 @@ the link's last path segment (percent-escapes decoded), which must be a `.gguf` 
 letters, digits, `.`, `_`, `-`, `+`, not starting with `.` or `-`; the query is kept, the fragment
 dropped. A link to any shard of a split set (`<stem>-00002-of-00003.gguf`) names the whole set: the
 other shards are the same link with the name changed, and a link may name at most 128 of them
-(`kMaxUrlShards` in `server/url_entry.h`: the largest sets published are under 50 shards). Each
+(`k_max_url_shards` in `server/url_entry.h`: the largest sets published are under 50 shards). Each
 file's size comes from a `HEAD` request that follows redirects (on https only), asked shard by
-shard within 120 s in all (`kUrlSizeDeadline`); a host that answers no size leaves it unknown (`0`)
+shard within 120 s in all (`k_url_size_deadline`); a host that answers no size leaves it unknown (`0`)
 and the download runs without a total, and so does a server with no `curl` to ask with (a phone's,
 whose app downloads for itself and counts a file of unknown size whole once it is there). Without
 `curl` nothing checks the link here, so any https gguf link becomes an entry; on a desktop server
@@ -1194,6 +1467,70 @@ that downloads for itself does what it does for `POST /api/hf/add`: it fetches t
 `files[].url` from `GET /api/models` (the Android app, whose download ends at once, with the host's
 status on its row, when the host answers a definite `4xx`; a refusal here is shown as the server
 words it).
+
+### `GET /api/discover`
+
+Models offered beyond the shipped catalog, with nobody editing a list. `catalog/sources.json`
+(beside `models.json`, or `--sources PATH`) names the publishers trusted for gguf and the rules
+how much of the site to ask, as data: `rules.sort` (a field the site sorts by),
+`repos_per_publisher`, `max_entries`, `pipeline_tags` (a repository naming another task, an
+embedding model say, is left out; one naming none is kept) and `originals_only` (default true), and
+per publisher an optional `repos` and `sort`. With `originals_only`, a repository is kept only when
+it is a quantization of a model released by the account that made it: its `base_model` tag names the
+model it was quantized from, that model's own page (`/api/models/<repo>?expand[]=tags`, asked once
+per refresh) names what it was made from in turn (a fine-tune's, an adapter's or a merge's bases),
+and every step, up to four, must belong to one account. A fine-tune, an uncensored re-release, a
+merge or a re-upload by anyone else is left out whoever quantized it, a repository naming no base
+model is left out (no maker is known), and a new maker appears with no list to edit; a base whose
+page cannot be read is named in `error`. A model page that names no parent reads as trained by its
+own account. `max_age_days` (1-3650, absent for any age) keeps the list to what to run now: a
+repository whose base model was created on the site (its release, `createdAt` on the same page)
+longer ago than that is left out; one whose date cannot be read is kept. The same base model from
+several publishers is one family, the first publisher's in the
+file's order. The rest bound the requests and the list; none of them chooses a model. A file of an older form
+may carry `quants`, `min_gib` and `max_gib`: they are ignored. For each publisher the server lists
+its gguf repositories (`/api/models?author=…&filter=gguf&sort=…`, with each repository's commit
+`sha` and tags), skips gated ones and those `originals_only` leaves out, lists each repository's files at that commit, and keeps the repository as
+one family: every model of it that is complete, a model by its name (no projector) and named as the
+repository is once its quantization and the publisher's "-GGUF" are set aside (a draft head or
+another model kept beside them is not a variant; a repository none of whose files bear its name is
+skipped), smallest first. Publishers are merged round-robin up to `max_entries` families. Which variant a machine is
+offered is the family's check's to say ([`POST /api/models/inspect`](#post-apimodelsinspect)).
+
+```json
+{"configured": true, "fetched_at": 1796680372, "stale": false, "refreshing": false, "error": "",
+ "ttl_s": 21600,
+ "models": [{"id": "hf:ggml-org/gpt-oss-20b-GGUF", "title": "gpt-oss-20b-MXFP4",
+             "quant": "MXFP4", "bytes": 12109566624, "blurb": "Found on Hugging Face: ggml-org/gpt-oss-20b-GGUF",
+             "files": [{"name": "gpt-oss-20b-MXFP4.gguf",
+                        "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/<sha>/gpt-oss-20b-MXFP4.gguf?download=true",
+                        "bytes": 12109566624, "sha256": "…"}],
+             "publisher": "ggml-org", "repo": "ggml-org/gpt-oss-20b-GGUF", "revision": "<sha>",
+             "name": "gpt-oss-20b-MXFP4.gguf",
+             "variants": [{"id": "hf:ggml-org/gpt-oss-20b-GGUF/gpt-oss-20b-MXFP4.gguf", "name": "gpt-oss-20b-MXFP4.gguf",
+                           "quant": "MXFP4", "bytes": 12109566624}],
+             "downloads": 0, "likes": 0,
+             "modified": "…", "pipeline_tag": "text-generation"}]}
+```
+
+How it stays fresh: the answer is kept in memory and in the data folder
+(`discovered-models.json`), and a request is always answered at once from it. When it is older than
+`ttl_s` (six hours), or `?refresh=1` asks, a refresh starts in the background and `refreshing` says
+so; when it ends a `discover` event goes out on [`/api/events`](#get-apievents) and the next request
+has the new list. A refresh that finds nothing (no network) keeps the last answer, says why in
+`error`, and is not tried again for ten minutes. An answer kept for other sources is shown as
+`stale` and refreshed at once. `configured` is false when no sources file was read: nothing is
+discovered, and `models` is empty. A family the catalog already lists a variant of (by id, or by its
+first file's name) is left out. The cached record has its own version (2: variants per repository);
+a record of another version is dropped and the list asked again.
+
+`title`, `quant`, `bytes`, `name` and `files` are the shown variant's, the median one, until the
+family is checked. What a model is (MoE or dense, whether it streams, whether it fits here, its
+speed) and which variant suits this machine are not read from names: ask
+[`POST /api/models/inspect`](#post-apimodelsinspect) with the family's `id` (the web UI's advisor
+store asks two at a time). To add the picked variant, `POST /api/hf/add` with
+`{"repo": "<repo>/tree/<revision>", "name": "<picked.name>"}`: the entry is pinned to the commit the
+family was found at, and the download is then the catalog's, by `picked.id`.
 
 ### `POST /api/hf/search`
 
@@ -1214,11 +1551,32 @@ preselect it.
 ```json
 {"repo": "ggml-org/gemma-4-26B-A4B-it-GGUF", "revision": "main", "file": "",
  "models": [{"name": "gemma-4-26B-A4B-it-Q4_0.gguf", "quant": "Q4_0", "bytes": 14618145824, "role": "model",
-             "count": 1, "complete": true, "files": [{"path": "gemma-4-26B-A4B-it-Q4_0.gguf", "bytes": 14618145824}]}]}
+             "count": 1, "complete": true, "files": [{"path": "gemma-4-26B-A4B-it-Q4_0.gguf", "bytes": 14618145824}],
+             "projector": {"path": "mmproj-gemma-4-26B-A4B-it-F16.gguf", "bytes": 1194000000}}]}
 ```
 
+`projector` is the one downloaded with the model, absent where the repository has none. It is chosen from
+the listing: among the projectors in the model's folder or one above it, the one whose name holds the
+model's, then the nearest folder, then the smallest, since they differ in precision. `POST /api/hf/inspect`
+counts it in the disk and the speed it gives, and `POST /api/hf/add` downloads it after the model;
+`"projector": false` in either leaves it out. It is saved as `<owner>_<repository>-<its name>`, because
+repositories give their projectors the same few names and one folder holds every model; two
+quantizations of one repository share the file, fetched once.
+
+A set missing shards is completed from the same repository where it can be: one shard may be kept
+once under another name and shared by several sets (a table every quantization of a model reads),
+which the name cannot say and the header can. So when a set is missing shards, the server reads the
+first bytes of each lone gguf of the repository (at most 16, one range request each) for the keys
+gguf-split writes into every file of a set, `split.no` and `split.count`; a file that declares itself
+file *k* of *N* completes the sets of *N* files missing file *k*. Each way of completing a set is a
+model of its own, named `<first shard>+<stand-in path>`, with the stand-in's quantization added to
+`quant` (`"IQ3_XXS + Q8_0"`) and `complete: true`; its catalog entry (`POST /api/hf/add`) downloads the
+stand-in under the missing shard's name, so the set loads as gguf-split wrote it. A file used this way
+is no longer listed as a model of its own. A listing with no incomplete set reads no header.
+
 `role` here comes from the file NAME, because the listing reads no header: `projector` for a name
-with `mmproj` in it, `draft` for one starting `mtp-`, `dflash-` or `draft-`, `model` otherwise. Names
+with `mmproj` in it, `adapter` for one with the word `lora`, `draft` for one starting `mtp-`, `dflash-` or
+`draft-`, `model` otherwise. Names
 are a convention and not the format, so this only orders the listing (what the names suggest are
 models first, then the companion files) and lets a UI group them; `POST /api/hf/inspect` reads the
 header and decides.
@@ -1230,7 +1588,7 @@ exist or needs a token answers through it as `401`); `404` when the site answers
 
 ### `POST /api/hf/inspect`
 
-Body `{"repo", "name": "<a model's name from the listing>", "token"}`. What the model is before
+Body `{"repo", "name": "<a model's name from the listing>", "token", "projector"}`. What the model is before
 a byte of it is downloaded: its header, read through a range request (the first tens of
 megabytes of each shard) and parsed by the planner's own model probe, set against this machine.
 
@@ -1256,9 +1614,10 @@ the verdict weighs it, not `dense_bytes`. `model.readable` false means the heade
 whose experts this engine does not stream carries the reason in `refusal` and `streamable` false.
 `model.role` is what the file is for, by its header, as `GET /api/models` has it; `type` and
 `block_count` are the header's `general.type` and `<arch>.block_count` it was read from. A file
-that is not a model (a projector, a draft head, or no language model at all) is `verdict.mode`
-`not a model`, with a sentence saying what it is, and `downloadable` false: it cannot be chatted
-with. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
+that is not a model (a projector, a LoRA adapter, a draft head, or no language model at all) is
+`verdict.mode` `not a model`, with a sentence saying what it is. A projector, an adapter and a draft
+file (an MTP head or a draft model) may still be downloaded, for the models they were made for; for a
+file that is no language model `downloadable` is false. Otherwise `verdict.mode` is `streams`, `plain mmap` or `not readable`, and `downloadable` is
 false only when the disk cannot take what is still to download (`present_bytes` is what is
 already there, complete).
 
@@ -1266,7 +1625,8 @@ already there, complete).
 it, shown as the verdict's headline: `fits` (it streams and its resident floor fits what this process
 may hold), `no_streaming` (a dense model,
 or a MoE this build does not stream: it runs whole from the file), `will_not_fit` (its resident
-floor is more than this process may hold), `no_disk` (the disk cannot take it), `not_a_model`,
+floor is more than this process may hold), `no_disk` (the disk cannot take it), `companion` (a projector, a LoRA
+adapter or a draft file: no model, but a file one uses), `not_a_model`,
 `unknown` (the header did not parse, or it streams and the memory free here could not be read,
 which the headline says). A UI keeps no threshold of its own; it shows the line and
 colours by the code, and a code it does not know gets no colour.
@@ -1321,6 +1681,8 @@ and while a model loads, since the probes run on the engine's one thread it hold
 Each compute device beyond the host is first asked in a process of its own (the server started
 again with `--probe-device`), so a driver that ends the process it is used from marks the device
 unusable instead of ending the server; `--no-isolated-probes` runs them in-process.
+The storage is read every time here. An auto load instead takes what this server last measured on the
+same model file, while the file's size and modification time are unchanged; a new server measures afresh.
 
 ```json
 {"available": true, "model": "C:/models/Qwen3.6-35B-A3B-Q4_K_M.gguf",
@@ -1329,7 +1691,8 @@ unusable instead of ending the server; `--no-isolated-probes` runs them in-proce
  "decisions": [{"knob": "cache-mb", "label": "Expert cache", "group": "set", "value": "703",
                 "source": "derived", "brief": "703 MiB: what the cache earns most with, after the dense weights.",
                 "reason": "..."}],
- "values": {"cache-mb": 703, "threads": 8}, "args": ["--moe-stream", "--cache-mb", "703"],
+ "values": {"cache-mb": 703, "threads": 8}, "settled": ["threads", "cache-mb"],
+ "args": ["--moe-stream", "--cache-mb", "703"],
  "not_applicable": [],
  "summary": {"sentence": "Experts stream from flash, with a 0.7 GiB cache.",
              "lanes": [{"phase": "prompt", "label": "Prompt", "on": ["CPU"]},
@@ -1368,9 +1731,11 @@ shows is here: `label`, `badge`, `rate_text`, `why`, the sentences. A code besid
 (`phase`, `uses`, `status`, `devices_none`) is for a UI to pick a colour by, never to word itself,
 so a stage or a role the server adds reaches every UI with no UI change:
 
-- `summary.sentence` is what the plan decided, in a sentence; `summary.lanes` which device names
+- `summary.sentence` is what the plan decided, in a sentence, in the regime's words (a plan that
+  declines streaming because the model fits says so, and `decline_reason` keeps the planner's
+  reason); `summary.lanes` which device names
   compute the prompt and the tokens (a device holding layers in memory of its own is on the
-  tokens lane beside the host; a device that shares the host's memory and runs the whole model, the
+  tokens lane beside the host, and its `uses` and badge name `tokens` too; a device that shares the host's memory and runs the whole model, the
   plan's `shared-device` decision, is on both lanes alone). The prompt lane is the prefill device
   where one is armed; else that whole-model device; else the devices holding layers, where the run
   lets the backends take a wide graph's matmuls (`offloads_wide_matmuls`, the rule the session loads
@@ -1404,8 +1769,42 @@ so a stage or a role the server adds reaches every UI with no UI change:
   in words. A remote backend (RPC) and a library the host calls into (BLAS) are not counted as
   backends that could offer a device, so a build that carries only those reads `build`.
 
+- `host` is the machine itself, for a screen that starts from it: `memory_total` (what the system
+  reports usable), `memory_installed`, `holdable` (what a model may hold now: the host pool's ceiling),
+  `cores`, `storage_mibs` (the storage's measured read rate, 0 unmeasured) and `text`, the start of
+  the plan's reasoning in a sentence ("This computer has 16.0 GiB of memory; 8.6 GiB of it is free
+  for a model now."). `memory_picture` and `storage_picture` are the pictures of the machine's
+  own parts (below).
+- `model_facts` is the model the plan is for, read from its header, with the facts its check gave
+  before the download (`/api/hf/inspect`'s `model`): `file_bytes`, `arch`, `n_layer`, `n_moe_layer`,
+  `dense_bytes`, `resident_bytes` (the dense bytes less the tables read a row at a time: what stays in
+  memory while the experts stream), `expert_bytes`, `token_cycle_bytes`, `is_moe`, `n_expert`, `n_expert_used`, `n_params` (tensor
+  elements, an MTP block left out) and `n_params_active` (those one token computes with: everything
+  outside the routed experts and the embedding tables, plus the routed share of the experts).
+- Each device also carries `backend` (the backend that drives it, as the engine names it) and `kind`,
+  a code for a UI to draw it by: `cpu` (the host), `card` (memory of its own) or `shared` (it computes
+  from the host's memory). `picture` is the picture it is shown with: `{"src", "alt", "credit",
+  "source", "license"}`, `src` a path under the web UI's folder, credit and licence present for a
+  photograph. The pictures are data, `catalog/devices.json` beside `models.json`: a row matches a
+  device on its `kind`, a case-insensitive pattern on its description or name and a pattern on its
+  backend, the first row that matches wins, and a row naming a kind alone is that kind's fallback.
+  A picture for a new card is a row and a file, never a code change; a missing or broken table only
+  leaves `picture` out. The shipped rows are drawings, one per kind (`cpu`, `card`, `shared`, the
+  NPU by its backend, `memory`, `storage`), with no credit. A row may still name a photograph,
+  which a UI then shows with its credit; one comes from Wikimedia Commons, and naming the file is
+  the only hand work: `python3 scripts/device-photo.py "File:<name>" <out>.jpg --id <id> --alt "<text>"
+  --kind <kind> --description '<pattern>' --before <row>` reads its author, licence and source page,
+  refuses any licence but CC0, public domain, CC BY and CC BY-SA, strips the file's metadata, scales
+  it to the photographs' width, and writes the row's credit and the line in `THIRD_PARTY_LICENSES`.
+  Run again, it changes nothing; for a photo that already has its row, the title and name are enough.
+  `--crop LEFT,TOP,RIGHT,BOTTOM` (fractions of the original) keeps the part the device fills; the row
+  keeps it as `crop`, which the server does not read, and the next run uses it again.
+- A memory row with `weights` holds the model's weights (the dense weights, the expert cache, a
+  device's layers), so a UI can set what the run keeps in memory against the model's file.
+
 `values` are the parameters the plan changes, read
-through the parameter table; `args` are the arguments that reproduce the plan, one per element
+through the parameter table; `settled` lists the keys a UI shows in the open: those in `values`, those
+a decision sets or keeps, and those the person pinned, debug rows left out; `args` are the arguments that reproduce the plan, one per element
 and unquoted, and empty when the plan declines streaming; `not_applicable` names anything the plan
 decided that the table cannot hold (a tensor-placement pattern, say), so it is shown rather than
 silently dropped.
@@ -1441,6 +1840,63 @@ plan computed while a model is loaded carries a `warning`, because that model's 
 taken and the plan is sized for a smaller machine. Auto mode avoids this by planning with nothing
 loaded.
 
+### `POST /api/plan/try`
+
+Body `{"values": {"<key>": <value>, ...}}`: one or more parameters as a person would set them, `null`
+to give a key back to the plan. The planner's rules run again on the facts the last plan measured,
+with those keys pinned, and the answer is the plan they make: the body of `GET /api/plan`, plus
+`tried` (the values asked) and `effects`, what changes against the plan they were tried on, in
+words. Nothing is measured, nothing is stored and the settings are not touched: a UI keeps a value
+with `PUT /api/config`. Every effect is `{"code", "tone", "text"}`; `code` is `speed` (with
+`before` and `after`, tokens a second as each plan prices them; no `after`, and a text that says so,
+where the price does not read the change), `memory` (what the tried plan holds
+against what is free, and any device it overfills), `quality` (a setting that changes the answers,
+the parameter table's `lossy`) or `moved` (with `moved`: `[{"knob", "label", "before", "after"}]`,
+the settings the rules took again to fit the change). `tone` (`ok`, `warn`, `err`) only picks a
+colour. The plan it is tried against is the one the loaded model runs, else the last one measured
+for the model the settings name: `409` (`code: "no_plan"`) when there is none, `409` while a plan
+is measured, `400` (`code: "invalid_value"`) for a key the table does not have or a value it
+refuses.
+
+### `GET /api/runs`
+
+The runs this server started, newest first, the last 24: `{"runs": [{"id", "model", "started", "auto",
+"sentence", "regime", "predicted_tok_s", "priced_tok_s", "measured_tok_s", "tokens", "cache_hit_pct",
+"changed", "non_default", "current", "loadable"}]}`. They are kept in the data folder (`runs.json`), so the
+list outlives a restart of the
+engine: written when a run begins, once when it first has an answer of 32 tokens or more, and when it
+ends (the model unloaded or replaced, shutdown) if it measured more since; a few writes a run, never a
+turn's. The list always reads the latest answer.
+`id` is what `POST /api/runs/load` takes, `current` whether it is the run the loaded model is, `loadable`
+whether its model's file is still there. `model` is the file's name, `started` a Unix time, `auto` whether the load was planned,
+`sentence` and `predicted_tok_s` the plan's (absent for a run with no plan), `priced_tok_s` and
+`regime` what the model list priced the model at (`POST /api/models/inspect`'s estimate, the base
+of its calibration), `measured_tok_s` and
+`tokens` the last complete answer's decode (0 until one), `cache_hit_pct` that answer's (absent until
+measured), and `changed` the person's own settings for that load (`[{"key", "label", "value_text"}]`).
+`non_default` is every setting the model opened with that is not the server's default, and every one a
+person set: `[{"key", "label", "group", "group_label", "value_text", "default_text", "source"}]`, `source`
+one of `user` (set by the person), `plan`, `launch` (a flag the server was started with) and `auto` (the
+server's own rules for the load); absent from a run an older server kept. A setting that is a file is shown
+by its name, never its folder. The model's path, the settings and the plan a run
+loads again with are kept by the server and never listed.
+
+### `POST /api/runs/load`
+
+Loads a run again as it was, measuring nothing: `{"id": "..."}` from `GET /api/runs`. The person's
+settings go back to the ones the run had (those set since are dropped; what the server was launched with
+stays the launch's), and the plan the run opened on is applied as made, whatever `auto_plan` says, with
+the same plan layer and records a planned load writes. A run of this server's life opens on its plan
+whole (the side it names and the experts it warms its device cache with); one read back after a restart
+opens on the plan's values and decisions, without the facts it was made from: it is the plan
+`GET /api/plan` shows, the model list goes on pricing from the machine this server last measured (none
+before a first measurement), and a change to the plan waits for a measurement. A run with no plan opens on its settings alone. A run asked for while a load or
+a measurement is under way is refused before any setting changes. Returns `202`
+with `/api/info` once the load is under way; `404` for an unknown id, `409` when the model's file is
+gone, `403` (`outside_models_dir`) for a client on the network and a model outside the listed folders,
+`400` when the server was launched with another model or the load cannot start, and `400` with code
+`stopped` for a load stopped meanwhile.
+
 ### `POST /api/plan/apply`
 
 Applies the current plan's `values` to the config without adding them to `user_keys`, and records
@@ -1448,11 +1904,67 @@ the decisions so `GET /api/config` returns them under `plan`. Returns the config
 made from the configuration without the plan layer (defaults, launch flags, the person's values),
 so its `values` are complete on their own and replace the previous plan whole.
 
+With a body `{"load": true}` it also puts the plan to use, and the server decides whether that needs
+a load: the plan's model is loaded when no model or another model is open, or reloaded when a value
+taken only at load moved (the config's `reload_required`). The answer then comes after the load, as
+`POST /api/load`'s does, and a load stopped meanwhile answers `400` with code `stopped` (the plan
+is applied all the same). Without a body, or with `load` false, nothing is loaded. Every client
+asks for `load`, so this rule is written once, here.
+
 The plan layer belongs to the model it was made for. Its values are placement for that one file on
 this machine: layer counts, tensor overrides, a device split, a cache budget. While the settings
 name another model, the layer is left out of the config and `plan` is `null`, with Auto on or off.
 Returning to the plan's model brings the layer back. A load whose plan fails drops the layer, so no
 earlier plan opens in its place.
+
+## Metrics records and the engine log
+
+What the server keeps of its runs for a person to read. Every UI shows the same: the web and desktop
+UI in Settings → Metrics, the phone apps on their Metrics screen.
+
+### `GET /api/metrics/records`
+
+`{"recording": bool, "records": [{"name", "bytes", "modified", "current"}]}`, newest first.
+`modified` is unix seconds; `current` marks the record being written now. A record is one CSV per
+model loaded, written while recording is on: it starts when a model becomes ready (or when
+recording is turned on with one ready) and ends when the model stops being ready. Kept in
+`metrics/` in the data folder, named `bmoe-YYYYMMDD-HHMMSS.csv` by its start time. The shape is the
+one the phone apps wrote before the server did, read by the same parsers
+([telemetry.md](telemetry.md#server-records)): a first line
+`# bmoe_metrics v=server engine=<version> model=<file> arch=… n_ctx=… n_expert_used=… streaming=0|1
+compute_threads=… busy_threads=…`, a second line with every configuration value (`# key=value`, the
+parameter's key with `_` for `-`), the column header, one row per token with the
+[`token` event](#get-apievents)'s columns and `turn`, and a `# summary turn=… tokens=… tok/s=…
+prefill_s=… n_prompt=… n_past=… cache_hit_pct=… read_mib=… majflt_tok=… cpu_s_tok=…` line per answer
+(` cancelled=1` when it was stopped).
+
+### `POST /api/metrics/recording`
+
+`{"on": bool}` turns recording on or off and keeps the choice in the data folder
+(`metrics.json`). Off by default: a record is a write to storage per token. Answers
+`{"recording": bool}`.
+
+### `GET /api/metrics/records/<name>`
+
+The record, `text/csv`, as an attachment. The rows of the current record written so far are
+included. `404` for a name the server did not give a record: a name never reaches outside the
+records folder.
+
+### `DELETE /api/metrics/records/<name>`
+
+Deletes the record (the current one is ended first). `{"ok": true}`, or `404`.
+
+### `GET /api/log`
+
+`{"lines": [string]}`: the last lines the engine logged (`?lines=N`, default 400, at most 4000),
+oldest first, as its stderr has them (`bmoe: …`). Kept in memory for the server's life, the last
+4000, so a long-running server writes nothing for it. The same lines arrive live as
+[`log` events](#get-apievents).
+
+### `GET /api/log/text`
+
+The same lines (all that are kept) as `text/plain`, an attachment named `bmoe-engine.log`, for a
+report.
 
 ## Backend packs and updates
 

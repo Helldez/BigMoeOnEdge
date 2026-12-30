@@ -2,7 +2,12 @@ package io.bigmoeonedge.app.ui
 
 import androidx.compose.ui.text.font.FontWeight
 
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.CircleShape
 
 import androidx.compose.foundation.background
@@ -29,32 +34,65 @@ import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.PlanFigures
 import io.bigmoeonedge.app.engine.appliedChanges
 import io.bigmoeonedge.app.engine.diagnosticText
-import io.bigmoeonedge.app.engine.loadTargetChosen
+import io.bigmoeonedge.app.engine.loadTarget
 import io.bigmoeonedge.app.engine.planFigures
 import io.bigmoeonedge.app.engine.rateText
 import io.bigmoeonedge.app.engine.PlanDecision
 import io.bigmoeonedge.app.engine.PlanDevice
 import io.bigmoeonedge.app.engine.PlanPool
 import io.bigmoeonedge.app.engine.PlanProgress
+import io.bigmoeonedge.app.engine.PlanPicture
+import io.bigmoeonedge.app.engine.ConfigState
+import io.bigmoeonedge.app.engine.ParamSpec
 import io.bigmoeonedge.app.engine.PlanResult
+import io.bigmoeonedge.app.engine.groupOfKey
+import io.bigmoeonedge.app.engine.machineGroups
+import io.bigmoeonedge.app.engine.MachineGroup
+import io.bigmoeonedge.app.engine.outsideWalk
+import io.bigmoeonedge.app.engine.partPicture
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import io.bigmoeonedge.app.data.formatBytes
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.engine.planModelName
 import java.util.Locale
 
 /**
  * The plan: what the hardware planner measured on this phone and what it decided for the chosen
- * model, read top down as the web UI reads it (docs/screens.md): one sentence and how it turned
- * out, where the memory goes, what each device does, the decisions grouped, the command. One
+ * model, read top down as the web UI reads it (docs/screens.md): one sentence, Measure again and
+ * Apply, the machine on the cutting mat (storage, memory, the devices in use, each on its picture's
+ * plate, and the speed), the devices left out folded, the decisions grouped, the command. One
  * layout for every machine and the same one on every front-end: each block is a list of whatever
  * the plan holds. The plan itself lives in the engine state, which reads it again when a session
  * opens and when a turn ends, so this screen only draws it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Unit = {}, onOpenModels: () -> Unit = {}) {
+fun PlanScreen(
+    modifier: Modifier = Modifier,
+    onOpenSetting: (key: String) -> Unit = {},
+    onOpenModels: () -> Unit = {},
+    target: String = "",
+    onLanded: () -> Unit = {},
+) {
     val engine by Engine.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -73,10 +111,23 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
 
     val cfg = engine.config
     val plan = engine.plan
+    // A choice is changed where it is read, with the row Settings draws for it (from the parameter
+    // table): no trip to Settings for one value.
+    val editor = remember(engine.params, cfg) {
+        val params = engine.params
+        if (params == null || cfg == null) null
+        else DecisionEditor(
+            params, cfg,
+            set = { k, v -> scope.launch { ConfigSaves.save(mapOf(k to v)).onFailure { snackbar.showSnackbar(failed(Words.t("settings.saveFailed"), it)) } } },
+            reset = { k -> scope.launch { ConfigSaves.save(emptyMap(), listOf(k)).onFailure { snackbar.showSnackbar(failed(Words.t("settings.saveFailed"), it)) } } },
+        )
+    }
     val busy = engine.measuring
+    // Apply waits out the load it starts: a second tap meanwhile would apply and load again.
+    var applying by remember { mutableStateOf(false) }
     val planner = engine.info?.plannerAvailable ?: true
     // A plan is for the model a load opens: chosen on Models, which the table marks as a read-only group.
-    val chosen = engine.info?.model != null || loadTargetChosen(engine.params, cfg)
+    val chosen = engine.info?.model != null || loadTarget(engine.params, cfg).isNotEmpty()
     val canMeasure = planner && chosen && !busy && engine.serverUp
     val modelName = planModelName(plan, engine.params, cfg, engine.info?.model?.path)
     // One banner for whatever went wrong: the request, or a plan the server could not make.
@@ -86,7 +137,8 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("Plan") },
+                title = { Text(Words.t("nav.plan")) },
+                actions = { SavingNote(Modifier.padding(end = 16.dp)) },
                 navigationIcon = { Box(Modifier.padding(start = 16.dp)) { BrandMark(wordmark = false) } },
                 colors = shellTopBarColors(),
             )
@@ -145,13 +197,18 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                 }
                 else -> PlanBody(
                     p,
-                    canApply = !busy,
+                    canApply = !busy && !applying,
+                    applying = applying,
                     onApply = {
                         val before = engine.config?.values.orEmpty()
                         applied = null
+                        applying = true
                         scope.launch {
-                            Engine.applyPlan().onSuccess { c -> applied = appliedChanges(before, c.values, engine.params.orEmpty()) }
-                                .onFailure { snackbar.showSnackbar(it.message ?: "could not apply") }
+                            // Applying is using: the server loads the plan's model when it needs to.
+                            Engine.applyPlan(load = true).onSuccess { c ->
+                                applied = appliedChanges(before, c.values, engine.params.orEmpty())
+                            }.onFailure { snackbar.showSnackbar(failed(Words.t("plan.applyFailed"), it)) }
+                            applying = false
                         }
                     },
                     applied = applied,
@@ -161,7 +218,10 @@ fun PlanScreen(modifier: Modifier = Modifier, onOpenSetting: (key: String) -> Un
                     onMeasure = { measure() },
                     reloadNeeded = engine.ready && cfg?.reloadRequired == true,
                     onOpenSetting = onOpenSetting,
-                    onCopied = { scope.launch { snackbar.showSnackbar("Copied: the command and the planner's account") } },
+                    editor = editor,
+                    target = target,
+                    onLanded = onLanded,
+                    onCopied = { scope.launch { snackbar.showSnackbar(Words.t("plan.diagnostic.copied")) } },
                 )
             }
             // With nothing loaded and no plan to show, the decisions the configuration carries from the
@@ -205,6 +265,7 @@ private fun RetryLine(error: String, canMeasure: Boolean, onMeasure: () -> Unit)
 private fun PlanBody(
     p: PlanResult,
     canApply: Boolean,
+    applying: Boolean,
     onApply: () -> Unit,
     applied: List<AppliedChange>?,
     canMeasure: Boolean,
@@ -213,45 +274,34 @@ private fun PlanBody(
     onMeasure: () -> Unit,
     reloadNeeded: Boolean,
     onOpenSetting: (String) -> Unit,
+    editor: DecisionEditor?,
+    target: String,
+    onLanded: () -> Unit,
     onCopied: () -> Unit,
 ) {
-    if (p.warning.isNotEmpty()) Text(p.warning, fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
+    val clipboard = LocalClipboardManager.current
+    if (p.warning.isNotEmpty()) Text(p.warning, fontSize = 13.sp, color = MaterialTheme.colorScheme.tertiary)
     val f = planFigures(p)
-    Tile {
+    // The verdict in a sentence, then the way to act on it; the speed is the mat's last part.
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
             loading -> StatusBadge("From before this load", MaterialTheme.colorScheme.onSurfaceVariant)
             p.fromLastLoad -> StatusBadge("The loaded model runs this plan", okColor())
             p.cached -> StatusBadge("The last plan measured", MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(p.sentence.ifEmpty { "Regime: ${p.regime}" }, fontSize = 22.sp, lineHeight = 26.sp)
-        if (p.machine.isNotEmpty()) Text(p.machine, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (p.lanes.isNotEmpty()) {
-            Text(
-                p.lanes.joinToString("   ") { "${it.label} ${it.on.joinToString(" + ")}" },
-                fontSize = 13.sp, color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        // The three figures: decode, cache hits, memory; two to a row on a phone.
+        Text(p.sentence.ifEmpty { "Regime: ${p.regime}" }, style = MaterialTheme.typography.bodyLarge)
+        if (p.machine.isNotEmpty()) Text(p.machine, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SpeedWell(f, p.fromLastLoad, Modifier.weight(1f))
-            HitsWell(f, Modifier.weight(1f))
-        }
-        if (f.capBytes != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MemoryWell(f, Modifier.weight(1f))
-                Spacer(Modifier.weight(1f))
-            }
-        }
-        if (p.notApplicable.isNotEmpty()) {
-            Text("Decided, but not a setting this app can hold: ${p.notApplicable.joinToString("; ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Apply plan") }
             OutlinedButton(shape = Corner, onClick = onMeasure, enabled = canMeasure, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(if (measuring) "Measuring..." else "Measure again")
             }
+            Button(shape = Corner, colors = primaryButtonColors(), onClick = onApply, enabled = canApply, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(if (applying) Words.t("plan.applying") else Words.t("plan.apply"))
+            }
         }
-        Text("Values you set yourself are never changed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Words.t("plan.apply.help"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         applied?.let { changes ->
             if (changes.isEmpty()) {
                 Text("Plan applied: every setting already had the plan's value.", fontSize = 13.sp, color = okColor())
@@ -259,8 +309,11 @@ private fun PlanBody(
                 Text("Plan applied. ${if (changes.size == 1) "One setting changed" else "${changes.size} settings changed"}:", fontSize = 13.sp, color = okColor())
                 changes.forEach { c ->
                     Row(Modifier.fillMaxWidth().clickable { onOpenSetting(c.key) }.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Both sides share the row: a long value wraps in its own half instead of
+                        // squeezing the label to a letter per line.
                         Text(c.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                        Text("${c.from} → ${c.to}", style = FigureStyle, fontSize = 13.sp)
+                        Text("${c.from} → ${c.to}", style = FigureStyle, fontSize = 13.sp, textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f, fill = false))
                     }
                 }
             }
@@ -268,193 +321,649 @@ private fun PlanBody(
         }
     }
 
-    if (p.pools.isNotEmpty()) {
-        Section("Memory") { p.pools.forEach { MemoryPool(it) } }
-    }
-    if (p.devices.isNotEmpty()) {
-        Section("Devices") {
-            val scale = p.devices.maxOf { it.promptRatio }.coerceAtLeast(1.0)
-            p.devices.forEach { DeviceRow(it, scale) }
-            if (p.devicesNoneText.isNotEmpty()) Text(p.devicesNoneText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    p.modelFacts?.let { m ->
+        // What the model's check showed before its download, kept in view beside what runs.
+        Tile {
+            GroupTitle(Words.t("machine.story.model"), null)
+            if (p.modelSizeText.isNotEmpty()) Text(p.modelSizeText, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ModelFactRows(m)
         }
     }
-    Text("Decisions", style = MaterialTheme.typography.titleMedium)
-    Decisions(p.decisions, onOpenSetting)
+    // The machine as the model moves through it, top to bottom, on the mat: storage, memory, the
+    // devices that compute, the speed. The devices the run leaves out fold below it.
+    MachineMat(p, f)
+    OtherDevices(p.devices.filter { it.status != "used" })
+    WhyThisPlan(p)
 
-    if (p.args.isNotEmpty()) Folded("Command") {
-        SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = CodeFont, fontSize = 11.sp) }
+    HitsLine(f)
+    if (p.notApplicable.isNotEmpty()) {
+        Text("Decided, but not a setting this app can hold: ${p.notApplicable.joinToString("; ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
+    }
+
+    Text(Words.t("machine.tab.choices"), style = MaterialTheme.typography.titleMedium)
+    Hint(Words.t("machine.choices.hint"))
+    val groups = remember(p.decisions, p.settled, editor) {
+        editor?.let { e -> machineGroups(p.decisions, p.settled, e.params, e.cfg.userKeys) }.orEmpty()
+    }
+    if (editor != null) MachineWalk(p, groups, editor, target, onLanded)
+    // What the walk does not hold: the settings about the answer the plan decided, and its notes.
+    val others = remember(p.decisions, editor) { editor?.let { outsideWalk(p.decisions, it.params) }.orEmpty() }
+    if (editor != null && others.isNotEmpty()) Tile {
+        GroupTitle(Words.t("machine.others"), null)
+        others.forEach { spec -> key(spec.key) { SettingRow(spec, editor, p.decisions.firstOrNull { it.knob == spec.key }, landing = false, showLevel = false) } }
+    }
+    val shown = if (editor == null) emptySet() else editor.params.map { it.key }.toSet()
+    Decisions(p.decisions.filter { it.group == "notes" || it.knob !in shown }, onOpenSetting)
+
+    Folded(Words.t("machine.tab.runs")) { RecentRuns() }
+
+    // The one place a run is copied as a command, on every UI: folded, with the diagnostic beside it.
+    Text(Words.t("machine.dev"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (p.args.isNotEmpty()) Folded(Words.t("plan.section.command")) {
+        SelectionContainer { Text("bmoe-cli " + p.args.joinToString(" "), fontFamily = MonoFont, fontSize = 11.sp) }
+        OutlinedButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString("bmoe-cli " + p.args.joinToString(" "))); onCopied() }) { Text(Words.t("action.copy")) }
     }
     // The planner's whole account is not shown (every line of it has a worded twin above); it goes on
     // the clipboard with the command, for a bug report.
-    val clipboard = LocalClipboardManager.current
     val uri = LocalUriHandler.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(diagnosticText(p.args, p.explain))); onCopied() }, modifier = Modifier.weight(1f)) {
-            Text("Copy diagnostic")
+            Text(Words.t("plan.diagnostic"))
         }
-        TextButton(shape = Corner, onClick = { runCatching { uri.openUri(PLANNING_DOC) } }, modifier = Modifier.weight(1f)) { Text("How the planner decides") }
+        TextButton(shape = Corner, onClick = { runCatching { uri.openUri(PLANNING_DOC) } }, modifier = Modifier.weight(1f)) { Text(Words.t("plan.howItDecides")) }
     }
+    Text(Words.t("plan.diagnostic.help"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 private const val PLANNING_DOC = "https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/hardware-planning.md"
 
+/** The machine's three roles keep one colour each on every screen (docs/design.md): series 1 to 3. */
+private enum class Role { STORAGE, MEMORY, COMPUTE }
+
 @Composable
-private fun SpeedWell(f: PlanFigures, fromLastLoad: Boolean, modifier: Modifier) {
-    Well(modifier) {
-        Text("Tokens", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        when {
-            f.measuredTokS != null -> {
-                Figure(rateText(f.measuredTokS), "tok/s measured")
-                if (f.speedCheck != null) {
-                    Text(
-                        "${f.speedCheck.badge} ${f.speedCheck.against}",
-                        fontSize = 12.sp, color = if (f.speedCheck.ok) okColor() else warnColor(),
-                    )
-                } else if (f.predictedTokS != null) {
-                    Text("${rateText(f.predictedTokS)} tok/s expected under this plan", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun roleColour(r: Role): Color = tokens.series[r.ordinal]
+
+/** A part's picture plate on the mat: its width, and where the connectors run (down its middle). */
+private val PlateWidth = 96.dp
+private val PlateHeight = 64.dp
+private val MatCorner = RoundedCornerShape(6.dp)
+private val PlateCorner = RoundedCornerShape(3.dp)
+
+/** Storage, then memory, then every device the run uses, then the speed, joined by connectors in the colour of the part they leave. */
+@Composable
+private fun MachineMat(p: PlanResult, f: PlanFigures) {
+    Column(
+        Modifier.fillMaxWidth().clip(MatCorner).mat()
+            .border(1.dp, tokens.lineStrong, MatCorner).padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 12.dp),
+    ) {
+        MatPart(
+            Role.STORAGE, p.host?.storagePicture, "Storage",
+            figure = f.storageGbs?.let { String.format(Locale.US, "%.1f", it) }, unit = "GB/s",
+            sub = if (p.modelFileBytes > 0) "Holds the model, ${formatBytes(p.modelFileBytes)}" else "Holds the model",
+            out = Role.STORAGE,
+        )
+        MatConnector(
+            Role.STORAGE,
+            if (p.declined) "The model is read from here once, as it loads."
+            else "The parts of the model not in memory are read from here while it writes.",
+        )
+        val host = p.pools.firstOrNull { it.name == "host" } ?: p.pools.firstOrNull()
+        val used = p.devices.filter { it.status == "used" }
+        var memoryOpen by remember { mutableStateOf(false) }
+        val held = f.heldBytes?.let { formatBytes(it) }
+        MatPart(
+            Role.MEMORY, p.host?.memoryPicture,
+            host?.let { if (it.capBytes > 0) "Memory, ${formatBytes(it.capBytes)}" else it.label } ?: "Memory",
+            figure = held?.substringBefore(' '), unit = held?.let { "${it.substringAfter(' ')} held" }.orEmpty(),
+            sub = host?.takeIf { it.estimated }?.let { "An even share of the devices' sum" }.orEmpty(),
+            open = if (p.pools.isNotEmpty()) memoryOpen else null,
+            onClick = { memoryOpen = !memoryOpen },
+            // Opened, the memory's rows sit between this part and the next line, as the words say no
+            // device is used: the line starts below them.
+            out = if ((memoryOpen && p.pools.isNotEmpty()) ||
+                (used.isEmpty() && p.devicesNoneText.isNotEmpty())) null else Role.MEMORY,
+        ) {
+            if (host != null) MemoryBar(host)
+        }
+        // What the memory holds, row by row, on a tap: closed, the bar says enough.
+        if (memoryOpen && p.pools.isNotEmpty()) {
+            Column(
+                Modifier.padding(top = 8.dp).fillMaxWidth().clip(PlateCorner).background(tokens.surface.copy(alpha = 0.92f)).padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (host != null) MemoryRows(host)
+                p.pools.filter { it !== host }.forEach { pool ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(pool.label + if (pool.estimated) " (an even share of the devices' sum)" else "", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            if (pool.capBytes > 0) Text("of " + formatBytes(pool.capBytes), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        MemoryBar(pool)
+                        MemoryRows(pool)
+                    }
                 }
             }
-            f.predictedTokS != null -> {
-                Figure(rateText(f.predictedTokS), "tok/s expected")
-                Text(if (fromLastLoad) "Measured after the first answer" else "Measured after a load", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (used.isNotEmpty()) {
+            MatConnector(Role.MEMORY, p.lanes.joinToString(", ") { "${it.label} on ${it.on.joinToString(" and ")}" })
+            used.forEachIndexed { i, d ->
+                if (i > 0) MatConnector(Role.MEMORY, "")
+                MatPart(
+                    Role.COMPUTE, d.picture, d.description.ifEmpty { d.name },
+                    note = d.name.takeIf { d.description.isNotEmpty() && it != d.description }.orEmpty(),
+                    out = if (i < used.lastIndex) Role.MEMORY else Role.COMPUTE,
+                ) {
+                    if (d.badge.isNotEmpty()) JobBadge(d.badge)
+                    if (d.rateText.isNotEmpty()) MatText(d.rateText, MaterialTheme.colorScheme.onSurface)
+                    if (d.why.isNotEmpty()) MatText(d.why)
+                }
             }
-            else -> Text("No prediction", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MatConnector(Role.COMPUTE, "")
+        } else {
+            if (p.devicesNoneText.isNotEmpty()) MatText(p.devicesNoneText, modifier = Modifier.padding(top = 8.dp))
+            MatConnector(Role.MEMORY, "")
+        }
+        MatSpeed(f, p.fromLastLoad)
+    }
+}
+
+/** Words on the mat, on their wash of the ground. */
+@Composable
+private fun MatText(text: String, colour: Color = MaterialTheme.colorScheme.onSurfaceVariant, size: Int = 12, modifier: Modifier = Modifier) {
+    Text(text, fontSize = size.sp, lineHeight = (size + 4).sp, color = colour, modifier = modifier.onMat())
+}
+
+/** A part's picture on its plate: the drawing in the text's ink, or an empty plate for a picture this app does not carry. */
+@Composable
+private fun Plate(picture: PlanPicture?, width: Dp, height: Dp, faded: Boolean = false) {
+    Box(
+        Modifier.size(width, height).clip(PlateCorner).background(tokens.surface).border(1.dp, tokens.lineStrong, PlateCorner),
+        contentAlignment = Alignment.Center,
+    ) {
+        val drawing = picture?.let { DevicePictures[it.name] }
+        if (drawing != null) {
+            Image(
+                painterResource(drawing), contentDescription = picture.alt.ifEmpty { null },
+                colorFilter = ColorFilter.tint(tokens.text), contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(0.88f).alpha(if (faded) 0.6f else 1f),
+            )
+        }
+    }
+}
+
+/** A role's key: its colour with an edge, so a light one still holds its square on the paper. */
+@Composable
+private fun RoleKey(role: Role) {
+    Box(Modifier.size(10.dp).clip(RoundedCornerShape(1.dp)).background(roleColour(role)).border(1.dp, tokens.shadow.copy(alpha = 0.3f), RoundedCornerShape(1.dp)))
+}
+
+/**
+ * One part of the machine on the mat: its picture on a plate, then its role's key and name, the one
+ * figure it is known by set large with its unit small, a line, and what it holds. With [open] it
+ * opens on a tap (a chevron says so).
+ */
+@Composable
+private fun MatPart(
+    role: Role,
+    picture: PlanPicture?,
+    title: String,
+    note: String = "",
+    figure: String? = null,
+    unit: String = "",
+    sub: String = "",
+    open: Boolean? = null,
+    onClick: () -> Unit = {},
+    out: Role? = null,
+    content: @Composable ColumnScope.() -> Unit = {},
+) {
+    val tap = if (open != null) Modifier.clickable(onClick = onClick) else Modifier
+    // As tall as its words: the plate sits at the top, and the line it leaves by ([out]) runs from
+    // the plate's foot down the rest of the row, so it meets the connector below with no gap.
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(tap), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.width(PlateWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Plate(picture, PlateWidth, PlateHeight)
+            if (out != null) ConnectorBar(out, Modifier.weight(1f))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoleKey(role)
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(title) }
+                        if (note.isNotEmpty()) withStyle(SpanStyle(color = tokens.muted, fontWeight = FontWeight.Normal, fontSize = 13.sp)) { append("  $note") }
+                    },
+                    fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false).background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp),
+                )
+                if (open != null) Chevron(open)
+            }
+            if (figure != null) {
+                Row(Modifier.background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp), verticalAlignment = Alignment.Bottom) {
+                    Text(figure, fontFamily = DisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, lineHeight = 28.sp, modifier = Modifier.alignByBaseline())
+                    if (unit.isNotEmpty()) Text(" $unit", fontSize = 13.sp, color = tokens.muted, modifier = Modifier.alignByBaseline())
+                }
+            }
+            if (sub.isNotEmpty()) MatText(sub)
+            content()
+        }
+    }
+}
+
+/** The line from one part down to the next, under the plates' middle, in the colour of the part it leaves, with what moves along it. */
+@Composable
+private fun MatConnector(from: Role, caption: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(PlateWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            ConnectorBar(from, Modifier.fillMaxHeight())
+        }
+        if (caption.isNotEmpty()) {
+            Text(
+                caption, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp).background(tokens.bg.copy(alpha = 0.8f)).padding(horizontal = 2.dp),
+            )
+        }
+    }
+}
+
+/** The line itself, square at both ends: a part's rail and the connector below it read as one line. */
+@Composable
+private fun ConnectorBar(role: Role, modifier: Modifier) {
+    Box(modifier.width(4.dp).background(roleColour(role)))
+}
+
+/** A job the device does in this run: the compute key and its words in ink, not a state's colour (the web UI's `job` badge). */
+@Composable
+private fun JobBadge(text: String) {
+    Row(
+        Modifier.clip(RoundedCornerShape(4.dp)).background(tokens.surface2).padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(RoundedCornerShape(1.dp)).background(roleColour(Role.COMPUTE)))
+        Text(text, fontSize = 12.sp, color = tokens.text)
+    }
+}
+
+/** The figure the screen is about, at the mat's foot: tokens a second, measured once the model answered, else expected. */
+@Composable
+private fun MatSpeed(f: PlanFigures, fromLastLoad: Boolean) {
+    val rate = f.measuredTokS ?: f.predictedTokS
+    if (rate == null) {
+        MatText("No speed yet: it shows here once the model answers.", size = 13)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Readout(rateText(rate), 60.sp)
+            MatText(
+                if (f.measuredTokS != null) "tokens a second\non the last answer" else "tokens a second,\nexpected",
+                size = 13, modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        when {
+            f.measuredTokS != null && f.speedCheck != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusBadge(f.speedCheck.badge, if (f.speedCheck.ok) okColor() else warnColor())
+                MatText(f.speedCheck.against, size = 13)
+            }
+            f.measuredTokS != null && f.predictedTokS != null ->
+                MatText("${rateText(f.predictedTokS)} tokens a second expected under this plan", size = 13)
+            else -> MatText(if (fromLastLoad) "Measured after the first answer" else "Measured after a load", size = 13)
+        }
+    }
+}
+
+/**
+ * The one measured figure in the dot-matrix face (docs/design.md, "Type"). The face draws a point as
+ * a five-dot cross that reads as a plus, so the point is one cell of the matrix on the digits' bottom
+ * row, as the web UI's Readout draws it.
+ */
+@Composable
+private fun Readout(value: String, size: TextUnit) {
+    val style = TextStyle(fontFamily = ReadoutFont, fontWeight = FontWeight(800), fontSize = size, lineHeight = size * 0.9f, fontFeatureSettings = "tnum", color = tokens.text)
+    val cell = with(LocalDensity.current) { (size * 0.085f).toDp() }
+    val gap = with(LocalDensity.current) { (size * 0.06f).toDp() }
+    Row(Modifier.clearAndSetSemantics { contentDescription = value }) {
+        value.split('.').forEachIndexed { i, part ->
+            if (i > 0) Box(Modifier.alignBy { it.measuredHeight }.padding(horizontal = gap).size(cell).background(tokens.text))
+            Text(part, style = style, maxLines = 1, modifier = Modifier.alignByBaseline())
+        }
+    }
+}
+
+/** The devices the run leaves out, folded under the mat: each its plate, faded, its words and its badge; why on a tap. */
+@Composable
+private fun OtherDevices(devices: List<PlanDevice>) {
+    if (devices.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Surface(color = tokens.surface, shape = MatCorner, border = BorderStroke(1.dp, tokens.lineStrong), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Other devices", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${devices.size} not used", fontSize = 13.sp, color = tokens.muted)
+                Spacer(Modifier.width(4.dp))
+                Chevron(open)
+            }
+            if (open) devices.forEach { d ->
+                HorizontalDivider(color = tokens.line)
+                OtherDeviceRow(d)
+            }
         }
     }
 }
 
 @Composable
-private fun MemoryWell(f: PlanFigures, modifier: Modifier) {
-    val cap = f.capBytes
-    if (cap == null) {
-        Spacer(modifier)
-        return
-    }
-    val held = f.heldBytes ?: 0
-    Well(modifier) {
-        Text("Memory", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Figure(bytesLabel(held), "held")
-        Meter((held.toDouble() / cap).toFloat(), MaterialTheme.colorScheme.primary)
-        Text("Of the ${bytesLabel(cap)} it may hold", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun OtherDeviceRow(d: PlanDevice) {
+    var why by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable(enabled = d.why.isNotEmpty()) { why = !why }.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.alpha(0.75f)) { Plate(d.picture, 56.dp, 38.dp, faded = true) }
+            Column(Modifier.weight(1f)) {
+                Text(d.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                val line = listOf(d.description.takeIf { it != d.name }.orEmpty(), d.rateText).filter { it.isNotEmpty() }.joinToString(", ")
+                if (line.isNotEmpty()) Text(line, fontSize = 12.sp, color = tokens.muted)
+            }
+            if (d.badge.isNotEmpty()) StatusBadge(d.badge, deviceColour(d))
+        }
+        if (why) Text(d.why, fontSize = 12.sp, color = tokens.muted)
     }
 }
 
+/** The cache hit rate: measured with a mark at the credited one, or the credited one alone. */
 @Composable
-private fun HitsWell(f: PlanFigures, modifier: Modifier) {
+private fun HitsLine(f: PlanFigures) {
     val measured = f.measuredHitPct
     val credited = f.creditedHitPct
-    if (measured == null && credited == null) {
-        Spacer(modifier)
-        return
-    }
-    Well(modifier) {
-        Text("Cache hits", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Figure(String.format(Locale.US, "%.0f%%", measured ?: credited), if (measured != null) "measured" else "credited")
-        Meter(((measured ?: credited ?: 0.0) / 100).toFloat(), MaterialTheme.colorScheme.primary, mark = if (measured != null) credited?.let { (it / 100).toFloat() } else null)
+    if (measured == null && credited == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Cache hits", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(
+                String.format(Locale.US, "%.0f%%", measured ?: credited) + if (measured != null) " measured" else " credited",
+                style = FigureStyle,
+            )
+        }
+        Meter(((measured ?: credited ?: 0.0) / 100).toFloat(), roleColour(Role.MEMORY), mark = if (measured != null) credited?.let { (it / 100).toFloat() } else null)
         if (measured != null && credited != null) {
-            Text(String.format(Locale.US, "The mark is the %.0f%% credited", credited), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(String.format(Locale.US, "The mark is the %.0f%% credited", credited), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
-/** One pool as one bar: every held row, then what is free, against the larger of the cap and the sum. */
+/**
+ * One pool as one bar: every held row a run in memory's colour, parted by a gap, then what is free,
+ * against the larger of the cap and the sum. The parts are told apart by their gaps and their rows
+ * (on a tap), not by hue: memory keeps one colour.
+ */
 @Composable
-private fun MemoryPool(pool: PlanPool) {
+private fun MemoryBar(pool: PlanPool) {
     val held = pool.rows.filter { !it.inTurn }
     val sum = held.sumOf { it.bytes }
     val whole = maxOf(pool.capBytes, sum).coerceAtLeast(1)
     val free = whole - sum
-    // The categorical series, not the theme's roles: those look alike side by side, and a bar of
-    // processes is read by telling its segments apart.
-    val colours = tokens.series
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(pool.label + if (pool.estimated) " (an even share of the devices' sum)" else "", fontSize = 14.sp)
-            if (pool.capBytes > 0) Text("of " + bytesLabel(pool.capBytes), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val memory = roleColour(Role.MEMORY)
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp).height(10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        held.forEach { r ->
+            val w = r.bytes.toFloat() / whole
+            if (w > 0f) Box(Modifier.fillMaxHeight().weight(w).clip(RoundedCornerShape(1.dp)).background(memory))
         }
-        Row(Modifier.fillMaxWidth().height(24.dp).clip(Corner).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            held.forEachIndexed { i, r ->
-                val w = r.bytes.toFloat() / whole
-                if (w > 0f) Box(Modifier.fillMaxHeight().weight(w).background(colours[i % colours.size]))
-            }
-            if (free > 0) Spacer(Modifier.fillMaxHeight().weight(free.toFloat() / whole))
-        }
-        held.forEachIndexed { i, r ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(12.dp).clip(MaterialTheme.shapes.extraSmall).background(colours[i % colours.size]))
-                Text(r.label, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                if (r.locked) StatusBadge("locked", MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(bytesLabel(r.bytes), fontSize = 14.sp)
-            }
-        }
-        if (free > 0) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(12.dp).border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.extraSmall))
-                Text("Free", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Text(bytesLabel(free), fontSize = 14.sp)
-            }
-        }
-        pool.rows.filter { it.inTurn }.forEach {
-            Text("${it.label}: ${bytesLabel(it.bytes)} borrowed from the expert cache while a prompt runs, given back after.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        if (free > 0) Box(Modifier.fillMaxHeight().weight(free.toFloat() / whole).clip(RoundedCornerShape(1.dp)).background(tokens.surface2))
     }
 }
 
+/** A pool's rows: what each holds, locked or not, what stays free, and what a prompt borrows. */
 @Composable
-private fun DeviceRow(d: PlanDevice, scale: Double) {
-    val colour = deviceColour(d)
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(d.name, fontSize = 16.sp)
-                if (d.description.isNotEmpty() && d.description != d.name) Text(d.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun MemoryRows(pool: PlanPool) {
+    val held = pool.rows.filter { !it.inTurn }
+    val free = maxOf(pool.capBytes, held.sumOf { it.bytes }) - held.sumOf { it.bytes }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        held.forEachIndexed { i, r ->
+            if (i > 0) HorizontalDivider(color = tokens.line)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(r.label, fontSize = 13.sp)
+                if (r.locked) StatusBadge("locked", MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                Text(formatBytes(r.bytes), fontFamily = MonoFont, fontSize = 13.sp)
             }
-            StatusBadge(d.badge, colour)
         }
-        val used = d.status == "used"
-        Meter(if (d.promptRatio > 0) maxOf(0.02f, (d.promptRatio / scale).toFloat()) else 0f, if (used) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        if (d.rateText.isNotEmpty()) Text(d.rateText, fontSize = 12.sp)
-        Text(d.why, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (free > 0) {
+            if (held.isNotEmpty()) HorizontalDivider(color = tokens.line)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Free", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text(formatBytes(free), fontFamily = MonoFont, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        pool.rows.filter { it.inTurn }.forEach {
+            Text("${it.label}: ${formatBytes(it.bytes)} borrowed from the expert cache while a prompt runs, given back after.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
 /** The three groups: the settings the plan decided, open; the ones it left and the notes, folded. */
+/** What a choice needs to be changed in place: the table's rows, the configuration, and the two writes. */
+private class DecisionEditor(
+    val params: List<ParamSpec>,
+    val cfg: ConfigState,
+    val set: (key: String, value: Any?) -> Unit,
+    val reset: (key: String) -> Unit,
+)
+
+/**
+ * Why the plan is what it is, in the order the planner reasons (the web UI's "Why this plan"): the
+ * memory free, the model against it, and what follows. Each line is the server's own words; the
+ * speed that comes of it is the mat's last part, just above.
+ */
 @Composable
-private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit) {
-    val by = all.groupBy { it.group.ifEmpty { "set" } }
-    by["set"]?.let { rows -> Tile { Text("Set by the plan · ${rows.size}", fontSize = 16.sp); rows.forEach { DecisionRow(it, onOpenSetting) } } }
-    by["kept"]?.let { rows ->
-        Folded("Left as is · ${rows.size}", "Settings the plan looked at and left as they were.") { rows.forEach { DecisionRow(it, onOpenSetting) } }
-    }
-    by["notes"]?.let { rows ->
-        Folded("Notes · ${rows.size}", "What the plan measured and weighed. None of these is a setting.") { rows.forEach { DecisionRow(it, onOpenSetting) } }
+private fun WhyThisPlan(p: PlanResult) {
+    val host = p.host
+    val regime = p.decisions.firstOrNull { it.knob == "regime" }
+    Tile {
+        GroupTitle(Words.t("machine.why"), null)
+        if (host != null && host.memoryTotal > 0) {
+            WhyStep(Words.t("machine.story.memory"), "${formatBytes(host.holdable)} of ${formatBytes(host.memoryTotal)}", host.text)
+        }
+        if (p.modelFileBytes > 0) WhyStep(Words.t("machine.story.model"), formatBytes(p.modelFileBytes), p.modelSizeText)
+        WhyStep(Words.t("machine.story.so"), p.sentence.ifEmpty { p.regime }, regime?.brief.orEmpty(), last = true)
     }
 }
 
-/** One decision: its label and value; on a tap the one-line brief, the full reason behind Why, and the setting. */
+@Composable
+private fun WhyStep(title: String, figure: String, text: String, last: Boolean = false) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(figure, style = if (last) MaterialTheme.typography.bodyLarge else FigureStyle, fontWeight = FontWeight.SemiBold)
+        if (text.isNotEmpty()) Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (!last) Text("↓", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun Decisions(all: List<PlanDecision>, onOpenSetting: (String) -> Unit) {
+    val by = all.groupBy { it.group.ifEmpty { "set" } }
+    by["set"]?.let { rows ->
+        Tile {
+            GroupTitle("Set by the plan", rows.size)
+            rows.forEachIndexed { i, d ->
+                if (i > 0) HorizontalDivider(color = tokens.line)
+                DecisionRow(d, onOpenSetting)
+            }
+        }
+    }
+    by["kept"]?.let { rows ->
+        Folded("Left as is", "Settings the plan looked at and left as they were.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
+    }
+    by["notes"]?.let { rows ->
+        Folded("Notes", "What the plan measured and weighed. None of these is a setting.", count = rows.size) { rows.forEach { DecisionRow(it, onOpenSetting) } }
+    }
+}
+
+@Composable
+private fun GroupTitle(title: String, count: Int?) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        if (count != null) Text("$count", style = FigureStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A disclosure's chevron: down when closed, turned up when open. */
+@Composable
+private fun Chevron(open: Boolean) {
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    Icon(
+        androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown, contentDescription = if (open) "Close" else "Open",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp).rotate(turn),
+    )
+}
+
+/** One choice: its label, where its value came from, the value; on a tap the brief, the full reason behind Why, and the setting. */
 @Composable
 private fun DecisionRow(d: PlanDecision, onOpenSetting: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var why by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (open) "v" else ">", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(d.label.ifEmpty { d.knob }, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(d.label.ifEmpty { d.knob }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                SourceLabel(d.source)
+            }
             val shown = d.valueText.ifEmpty { d.value.takeIf { it != "-" }.orEmpty() }
-            if (shown.isNotEmpty()) Text(shown, fontSize = 14.sp)
-            SourceBadge(d.source)
+            if (shown.isNotEmpty()) Text(shown, style = FigureStyle, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 160.dp))
+            Chevron(open)
         }
         if (open) {
-            Column(Modifier.padding(start = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(d.brief.ifEmpty { d.reason }, fontSize = 13.sp)
                 if (d.brief.isNotEmpty() && d.brief != d.reason) {
-                    Text(if (why) "Why  v" else "Why  >", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { why = !why })
+                    Row(Modifier.clickable { why = !why }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Why", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                        Chevron(why)
+                    }
                     if (why) Text(d.reason, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (d.label.isNotEmpty() && d.group != "notes") {
                     Text("${d.label} in Settings", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onOpenSetting(d.knob) })
                 }
             }
+        }
+    }
+}
+
+/** One setting on this screen, drawn as the Settings screen draws it, the plan's reason for its value behind its "?". */
+@Composable
+private fun SettingRow(spec: ParamSpec, ed: DecisionEditor, decision: PlanDecision?, landing: Boolean, showLevel: Boolean) {
+    ParamRow(
+        spec, ed.cfg, decision, readOnly = false, landing = landing,
+        onSet = { ed.set(spec.key, it) }, onReset = { ed.reset(spec.key) }, showLevel = showLevel,
+    )
+}
+
+/**
+ * How this phone runs the model, as a walk through its parts (the web UI's Choices): one step per
+ * group the table places on the machine, in the order the plan settles them, each with its part's
+ * picture. A step lists the group's settings, the deeper ones folded, and Back and Next naming the
+ * step on either side. A link to one of its settings ([target]) opens its step and lands on the row.
+ */
+@Composable
+private fun MachineWalk(
+    p: PlanResult,
+    groups: List<MachineGroup>,
+    ed: DecisionEditor,
+    target: String,
+    onLanded: () -> Unit,
+) {
+    if (groups.isEmpty()) return
+    var at by rememberSaveable { mutableStateOf(0) }
+    var landedOn by remember { mutableStateOf("") }
+    LaunchedEffect(target, groups) {
+        if (target.isEmpty()) return@LaunchedEffect
+        val i = groupOfKey(groups, target)
+        onLanded()
+        if (i >= 0) {
+            at = i
+            landedOn = target
+        }
+    }
+    val step = at.coerceIn(0, groups.size - 1)
+    val g = groups[step]
+    val decided = remember(ed.cfg.plan, p.decisions) { (ed.cfg.plan.orEmpty() + p.decisions).associateBy { it.knob } }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).semantics { contentDescription = Words.t("machine.path") },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        groups.forEachIndexed { i, s ->
+            val on = i == step
+            Surface(
+                shape = Corner,
+                color = if (on) tokens.surface2 else tokens.surface,
+                border = BorderStroke(1.dp, if (on) tokens.accent else tokens.line),
+                modifier = Modifier.clickable { at = i },
+            ) {
+                Row(
+                    Modifier.heightIn(min = 44.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PartPlate(partPicture(p, s.part), 32.dp)
+                    Text("${i + 1}", style = FigureStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(s.label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                    if (s.yours > 0) Text(Words.t("machine.step.yours", "n" to s.yours), fontSize = 11.sp, color = tokens.accent, maxLines = 1)
+                }
+            }
+        }
+    }
+    Tile {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PartPlate(partPicture(p, g.part), 56.dp)
+            Column(Modifier.weight(1f)) {
+                Text(Words.t("machine.step.of", "n" to step + 1, "total" to groups.size), style = FigureStyle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(g.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                    if (g.help.isNotEmpty()) HelpButton(g.label) { Text(g.help, fontSize = 14.sp) }
+                }
+            }
+        }
+        g.rows.forEachIndexed { i, spec ->
+            if (i > 0) HorizontalDivider(color = tokens.line)
+            key(spec.key) { SettingRow(spec, ed, decided[spec.key], landing = spec.key == landedOn, showLevel = false) }
+        }
+        if (g.more.isNotEmpty()) {
+            var open by remember(g.group, landedOn) { mutableStateOf(g.more.any { it.key == landedOn }) }
+            Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { GroupTitle(Words.t("machine.step.more", "n" to g.more.size), null) }
+                Chevron(open)
+            }
+            if (open) g.more.forEach { spec -> key(spec.key) { SettingRow(spec, ed, decided[spec.key], landing = spec.key == landedOn, showLevel = true) } }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (step > 0) {
+                OutlinedButton(shape = Corner, onClick = { at = step - 1 }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(Words.t("machine.step.back", "label" to groups[step - 1].label), maxLines = 2, textAlign = TextAlign.Center)
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (step < groups.size - 1) {
+                Button(shape = Corner, colors = primaryButtonColors(), onClick = { at = step + 1 }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(Words.t("machine.step.next", "label" to groups[step + 1].label), maxLines = 2, textAlign = TextAlign.Center)
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** A part's picture on a small plate, or a gear for a step about no one part (diagnostics). */
+@Composable
+internal fun PartPlate(picture: PlanPicture?, size: Dp) {
+    if (picture != null && DevicePictures[picture.name] != null) {
+        Plate(picture, size, size)
+    } else {
+        Box(
+            Modifier.size(size).clip(PlateCorner).background(tokens.surface).border(1.dp, tokens.lineStrong, PlateCorner),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Settings, contentDescription = null,
+                tint = tokens.text, modifier = Modifier.size(size * 0.6f),
+            )
         }
     }
 }
@@ -498,40 +1007,15 @@ private fun Tile(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun Well(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier.background(tokens.surface2, Corner).padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        content = content,
-    )
-}
-
-@Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Tile(content)
-}
-
-@Composable
-private fun Folded(title: String, hint: String = "", content: @Composable ColumnScope.() -> Unit) {
+private fun Folded(title: String, hint: String = "", count: Int? = null, content: @Composable ColumnScope.() -> Unit) {
     var open by remember { mutableStateOf(false) }
     Tile {
-        Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (open) "v" else ">", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(10.dp))
-            Text(title, fontSize = 16.sp)
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { GroupTitle(title, count) }
+            Chevron(open)
         }
         if (hint.isNotEmpty()) Text(hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (open) content()
-    }
-}
-
-@Composable
-private fun Figure(value: String, unit: String) {
-    // The unit under the figure, not beside it: beside, a narrow tile broke it mid-word (#468).
-    Column {
-        Text(value, fontSize = 26.sp, lineHeight = 28.sp, maxLines = 1)
-        Text(unit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -551,25 +1035,24 @@ private fun Meter(fraction: Float, colour: Color, mark: Float? = null) {
 
 @Composable
 private fun StatusBadge(text: String, colour: Color) {
-    Surface(color = tintFor(colour), shape = MaterialTheme.shapes.extraSmall) {
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colour, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+    Surface(color = tintFor(colour), shape = Corner) {
+        Text(text, fontSize = 12.sp, fontFamily = CapsFont, fontWeight = FontWeight.Medium, color = colour, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
 
-/** measured | derived | policy | operator | unprobed, as a small label: where a value came from. */
+/** Where a value came from, in words under the choice's label (the web UI's Machine words). */
 @Composable
-fun SourceBadge(source: String) {
-    val color = when (source) {
-        "measured" -> MaterialTheme.colorScheme.primary
-        "operator" -> MaterialTheme.colorScheme.tertiary
-        "unprobed" -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+private fun SourceLabel(source: String) {
+    val words = when (source) {
+        "measured" -> "Measured here"
+        "derived" -> "Worked out"
+        "policy" -> "Rule"
+        "operator" -> "Your setting"
+        "unprobed" -> "Not measured yet"
+        else -> source
     }
-    Surface(color = color.copy(alpha = 0.12f), shape = MaterialTheme.shapes.extraSmall) {
-        Text(source, fontSize = 10.sp, color = color, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-    }
+    if (words.isNotEmpty()) Text(words, fontSize = 12.sp, color = if (source == "unprobed") warnColor() else MaterialTheme.colorScheme.onSurfaceVariant)
 }
-
 
 /** A badge's colour, from a device's role alone; its words come from the server. */
 @Composable
@@ -579,14 +1062,6 @@ private fun deviceColour(d: PlanDevice): Color = when (d.status) {
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-/** Binary units, as the web UI shows them, so a figure reads the same on both. */
-private fun bytesLabel(bytes: Long): String {
-    val units = listOf("B", "KiB", "MiB", "GiB", "TiB")
-    var v = bytes.toDouble()
-    var u = 0
-    while (v >= 1024 && u < units.size - 1) {
-        v /= 1024
-        u++
-    }
-    return String.format(Locale.US, if (u == 0 || v >= 100) "%.0f %s" else "%.1f %s", v, units[u])
-}
+
+/** What a failed call says: the dictionary's sentence, then the server's own message when it sent one. */
+internal fun failed(what: String, e: Throwable): String = listOfNotNull(what, e.message?.takeIf { it.isNotBlank() }).joinToString(" ")

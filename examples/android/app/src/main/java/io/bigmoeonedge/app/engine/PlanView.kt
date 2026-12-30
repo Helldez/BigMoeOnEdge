@@ -31,6 +31,8 @@ data class PlanFigures(
     /** The pool of what this process may hold, when the plan charged one. */
     val heldBytes: Long?,
     val capBytes: Long?,
+    /** The storage's measured read rate in GB/s (decimal, as a drive's rate is sold), null unmeasured. */
+    val storageGbs: Double? = null,
 )
 
 fun planFigures(p: PlanResult): PlanFigures {
@@ -45,6 +47,7 @@ fun planFigures(p: PlanResult): PlanFigures {
         measuredHitPct = p.measured?.cacheHitPct?.takeIf { it >= 0 },
         heldBytes = host?.takeIf { it.capBytes > 0 }?.heldBytes,
         capBytes = host?.capBytes?.takeIf { it > 0 },
+        storageGbs = p.host?.storageMibs?.takeIf { it > 0 }?.let { it * 1048576 / 1e9 },
     )
 }
 
@@ -53,10 +56,12 @@ data class AppliedChange(val key: String, val label: String, val from: String, v
 
 /** A value as a person reads it: a special value by its name, a choice by its label, a number with its unit. */
 fun shownValue(spec: ParamSpec?, v: Any?): String {
-    if (v == null) return ""
+    // An empty value is the setting cleared to its default: said in words, not as a blank. Same rule as the web UI.
+    if (v == null || v == "") return "not set"
     val named = spec?.specialLabel(v)
     val choice = spec?.choices?.firstOrNull { it.first == paramValueText(v) }?.second
-    val text = named ?: choice ?: paramValueText(v)
+    // A switch reads on or off, as its toggle does, never as the wire's true or false.
+    val text = named ?: choice ?: if (v is Boolean) (if (v) "on" else "off") else paramValueText(v)
     return if (spec?.unit != null && v is Number && named == null) "$text ${spec.unit}" else text
 }
 

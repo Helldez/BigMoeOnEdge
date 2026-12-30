@@ -289,7 +289,8 @@ know.
 
 Values are the **resolved** configuration, not what was typed — `cache_mb` is what the streamer
 settled on, which under `--cache-mb auto` is a number no flag mentioned, and `n_expert_used` is the
-effective top-k after any override. `dense_weights=pinned` was written `ahwb` in earlier releases; a
+effective top-k after any override, and `dense_weights` is `anon` where a pin was asked for and the
+system refused it. `dense_weights=pinned` was written `ahwb` in earlier releases; a
 parser that compares runs across that release reads both as the same mode. Fields to read carefully:
 
 - `engine` is the version that produced the rows (`bmoe-cli --version`), so a committed file still
@@ -463,6 +464,18 @@ Read it next to `wall_ms`: the two together are what a caller actually waits thr
 `loop_overhead_s/tok` is the same figure averaged, and includes the tail after the last token that
 no row can carry.
 
+### Server records
+
+`bmoe-server` writes a smaller CSV of its own, one per model loaded, while a person has recording on
+([server-api.md](server-api.md#metrics-records-and-the-engine-log)): the per-token metrics every UI
+lists, charts, compares and exports. It is written from the server's `token` and `done` events, so
+its columns are those events' fields (`step` … `mtp_batch`, then `cpu_temp_c` and `turn`), not the
+whole sink above. Its preamble is two lines: `# bmoe_metrics v=server engine=<ver> model=<file>
+arch=… n_ctx=… n_expert_used=… streaming=0|1 compute_threads=… busy_threads=…`, then every
+configuration value as `key=value` (the parameter key, `_` for `-`). Each answer ends with a
+`# summary turn=… tokens=… tok/s=…` line. The phone apps wrote the same shape themselves (with
+`v=app`) before the server did; their readers take both.
+
 ## Route trace
 
 `--route-trace PATH` writes the per-step, per-layer MoE routing trace. Everything above answers
@@ -613,12 +626,24 @@ hardware=<16 hex> engine=<version> threads=<n> threads_tried=<incumbent,candidat
 `threads=0` and `overlap=-1` mean not measured, and so does a rate of 0 or a missing one. The rates
 of the decisions fixed at load are written only once measured, each side's decode rate and, where the
 decision weighs a prompt, its prompt rate: `device_cache_tps`, `no_device_cache_tps` and their
-`*_prompt_tps`; `wide_decode_tps`, `narrow_decode_tps`, `wide_prefill_tps`, `narrow_prefill_tps`;
+`*_prompt_tps`, with `device_cache_draft_tps`, `no_device_cache_draft_tps` from loads whose caller typed
+a draft; `wide_decode_tps`, `narrow_decode_tps`, `wide_prefill_tps`, `narrow_prefill_tps`;
 `shared_device_tps`, `no_shared_device_tps` and their `*_prompt_tps`; `staging_tps`, `no_staging_tps`;
 `spec_tps`, `no_spec_tps`, `drafter_tps` and their `*_prompt_tps`. The device tier's and the draft's
 prompt rates keep the prompt length they were measured at beside them (`*_prompt_at`, the
 token-weighted mean of that load's prompts), written with the rate. Until 0.51.1 the device tier's and the width's decode rates
-were written as `0.000` when unmeasured, which reads the same. `prefill=` is what came of
+were written as `0.000` when unmeasured, which reads the same. The decode's own flash is written with
+its cost, once measured: `decode_read_mibs` and `decode_io_lanes` (the lanes' rate over the timed
+steps, and their count) and `decode_fault_s` (the seconds a step spent per major fault, fitted on the
+CSV's own `majflt`), with these lines:
+
+```
+bmoe: decode cost: flash read at <f> MiB/s on <n> lane(s), <f> MiB over the same steps
+bmoe: decode cost: <f> us per major fault, fitted over <n> steps
+bmoe: decode cost: a fault's cost unmeasured, this platform counts no major faults
+```
+
+`prefill=` is what came of
 each prefill device a load armed for this model, one word per device ([measured-planning.md](measured-planning.md#a-prefill-device-that-did-not-hold-up-for-a-model)). The two rates are the device
 tier's sides, each timed by a load that serves it (`--trial-device-cache`), with these lines:
 
@@ -680,15 +705,20 @@ extends to them naturally.
 Requests (stdin):
 
 ```
-{"cmd":"generate","id":<int>,"prompt":"<string>","n_predict":<int>,"think":<bool>,"clear_kv":<bool>}
+{"cmd":"generate","id":<int>,"prompt":"<string>","n_predict":<int>,"think":<bool>,"clear_kv":<bool>,
+ "reasoning_effort":"<string>","reasoning_budget":<int>}
 {"cmd":"decide","id":<int>,"prefix":"<string>","suffix":"<string>","choices":["<string>",...],
  "reuse_prefix":<bool>}   # needs --decide; always rendered with reasoning off; see decide.md
 {"cmd":"cancel"}          # interrupt the in-flight generation; the session stays loaded
 {"cmd":"close"}           # end the session (EOF on stdin does the same)
 ```
 
-`prompt` is JSON-escaped (newlines as `\n`); `n_predict`/`think`/`clear_kv` are optional and
-default to the process's flags / `true`. `clear_kv:true` starts a **new chat** (drops the KV and
+Each line is one JSON object, read as JSON: `prompt` is JSON-escaped (newlines as `\n`), and a
+`\uXXXX` escape, a surrogate pair included, is the character it names; a line that is not a JSON
+object is skipped. `n_predict`/`think`/`clear_kv`/`reasoning_effort`/
+`reasoning_budget` are optional and default to the process's flags / `true`. `reasoning_effort` is
+passed to the chat template as `reasoning_effort` and, unless the line also carries `think`, decides
+it (`none`/`off` off, any other level on); `reasoning_budget` is `--reasoning-budget` for this turn. `clear_kv:true` starts a **new chat** (drops the KV and
 the engine-held conversation); `clear_kv:false` **continues** the conversation — send only the new
 user message, the engine re-renders the whole history and reuses the KV prefix (see
 [session.md](session.md)). `cancel` may arrive at any time, including mid-generation.
@@ -779,7 +809,7 @@ model's own chat template, not from a list of model names:
 |---|---|---|
 | `template` | passing the flag is all there is to do: either the template reads it (Qwen3, Gemma 4), or the model does not reason and there is nothing to suppress | offer the toggle |
 | `prefill` | the template ignores it, but reasoning is a structural section the turn can start past (harmony/gpt-oss) | offer the toggle |
-| `none` | the model reasons on every turn and cannot be asked not to (LFM2.5) | show the control disabled, and say why |
+| `none` | neither the flag nor a prefill can switch reasoning off | explain that Off uses the span budget (default 0) and requires usable reasoning tags |
 
 Which one a model gets is decided from data the model supplies, never from its name.
 

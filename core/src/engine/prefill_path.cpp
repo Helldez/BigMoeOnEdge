@@ -5,6 +5,7 @@
 
 #include "../moe/router_hook.h"
 #include "../moe/tensor_names.h"
+#include "../util/units.h"
 #include "../plan/open_device.h"
 
 #include <cstdio>
@@ -133,13 +134,13 @@ bool PrefillPath::open(llama_context * ctx,
     std::string state_where;
     if (!dev_->init_state(devs_[0], hook.captured_state_objects(), state_where, perr)) return fail(": " + perr);
     log_printf(LogLevel::Info, "prefill-device model state: %.1f MiB in %s",
-               (double) dev_->state_bytes() / (1024.0 * 1024.0), state_where.c_str());
+               units::to_mib((double) dev_->state_bytes()), state_where.c_str());
     if (moe.enabled && !open_arena(cfg, moe, dense_per_layer, err)) return false;
     hook.count_device_nodes(true);
 
     if (!reserve_on_device(ctx, vocab, cfg.min_tokens)) return fail(": the device-placed reservation decode failed");
     log_printf(LogLevel::Info, "prefill-device %s: %zu layer tensors, %.1f MiB copied; graphs >= %d tokens run there",
-               cfg.device.c_str(), dev_->n_tensors(), (double) dev_->bytes() / (1024.0 * 1024.0), cfg.min_tokens);
+               cfg.device.c_str(), dev_->n_tensors(), units::to_mib((double) dev_->bytes()), cfg.min_tokens);
     return true;
 }
 
@@ -170,12 +171,12 @@ bool PrefillPath::open_arena(const PrefillDeviceConfig & cfg,
         log_printf(LogLevel::Info,
                    "prefill-device dense arena: layer matrices through 2 slots, the rest held, %.1f MiB (%.1f "
                    "held); %d converted to a type the device takes (%.1f MiB)",
-                   (double) arena_->dense_slot_bytes() / (1024.0 * 1024.0),
-                   (double) arena_->dense_resident_bytes() / (1024.0 * 1024.0), arena_->dense_converted(),
-                   (double) arena_->dense_converted_bytes() / (1024.0 * 1024.0));
+                   units::to_mib((double) arena_->dense_slot_bytes()),
+                   units::to_mib((double) arena_->dense_resident_bytes()), arena_->dense_converted(),
+                   units::to_mib((double) arena_->dense_converted_bytes()));
     log_printf(LogLevel::Info, "prefill-device expert arena: %d layers through %d slot%s of %.1f MiB, %d loaders%s",
                arena_->n_layers(), arena_->n_slots(), arena_->n_slots() == 1 ? "" : "s",
-               (double) arena_->slot_bytes() / (double) arena_->n_slots() / (1024.0 * 1024.0), cfg.load_threads,
+               units::to_mib((double) arena_->slot_bytes() / (double) arena_->n_slots()), cfg.load_threads,
                arena_->on_demand() ? ", held only during a prefill" : "");
     return true;
 }

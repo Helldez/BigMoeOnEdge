@@ -306,7 +306,142 @@ static void parallel_call_checks(common_chat_templates * tmpls,
     if (false_holds_one) check(parsed_one == 1, "with parallel_tool_calls false, the parser keeps the first");
 }
 
+// The reasoning budget over the template's own span (llama.cpp's reasoning-budget sampler, as the
+// session holds it): a span that has taken its budget is closed with the template's first close, one
+// forced token at a time, and the turn is free again after it. No marker is named here: the span's
+// open and close are read from the template the session renders.
+static void reasoning_budget_checks(common_chat_templates * tmpls,
+                                    const llama_vocab * vocab,
+                                    const std::vector<ChatMessage> & convo) {
+    std::printf("\nReasoning-budget checks\n");
+    auto rendered = [&](bool think) {
+        common_chat_templates_inputs inputs;
+        detail::build_turn_inputs(inputs, detail::to_common_messages(convo), think, ThinkControl::Template);
+        return common_chat_templates_apply(tmpls, inputs);
+    };
+    const common_chat_params thinking = rendered(true);
+    check(!thinking.thinking_start_tag.empty() && !thinking.thinking_end_tags.empty(),
+          "the template declares a reasoning span to budget");
+    const std::string close = thinking.thinking_end_tags.empty() ? "" : thinking.thinking_end_tags[0];
+    // Walks free reasoning through the budget as the decode loop does, until it forces; then takes
+    // what it forces. Returns how many free tokens went in, and the forced text in `forced_text`.
+    const std::vector<llama_token> prose =
+        common_tokenize(vocab, "Let me think about this step by step, slowly and carefully.", false, true);
+    auto walk = [&](detail::ReasoningBudget & b, std::string & forced_text) {
+        int free = 0;
+        for (const llama_token t : prose) {
+            if (b.forced() != LLAMA_TOKEN_NULL) break;
+            b.accept(t);
+            ++free;
+        }
+        for (int guard = 0; guard < 64; ++guard) {
+            const llama_token f = b.forced();
+            if (f == LLAMA_TOKEN_NULL) break;
+            if (!b.allows(f)) return -1;
+            forced_text += common_token_to_piece(vocab, f, true);
+            b.accept(f);
+        }
+        return free;
+    };
+    {
+        // #938: the flag is inert and the template rejects an off level. Exercise the
+        // handler's actual close, including a model that opens its span during generation.
+        auto t = common_chat_templates_init(nullptr, R"jinja(
+{%- set level = reasoning_effort | default('high', true) -%}
+{%- if level not in ['low', 'high', 'max'] -%}{{ raise_exception('bad level') }}{%- endif -%}
+{{- 'effort=' + level -}}
+{%- for m in messages -%}
+  {%- if m.role == 'system' -%}[SYSTEM_PROMPT]
+  {%- elif m.role == 'user' -%}[INST]{{ m.content }}[/INST]
+  {%- elif m.tool_calls -%}[TOOL_CALLS][ARGS]
+  {%- elif m.reasoning_content -%}[THINK]{{ m.reasoning_content }}[/THINK]
+  {%- endif -%}
+{%- endfor -%})jinja");
+        const auto ctl = detail::probe_think_control(t.get());
+        const auto caps = detail::template_effort_levels(t.get());
+        check(ctl == ThinkControl::None, "the template cannot switch reasoning off");
+        GenerateRequest req;
+        req.think = false;
+        common_chat_templates_inputs in;
+        common_chat_msg user;
+        user.role = "user";
+        user.content = "hi";
+        const auto policy = detail::resolve_thinking(req, ctl, caps);
+        detail::build_turn_inputs(in, {user}, policy.think, ctl, policy.effort);
+        const auto cp = common_chat_templates_apply(t.get(), in);
+        check(cp.prompt.str().find("effort=low") != std::string::npos, "off selects the lowest effort");
+        check(cp.thinking_start_tag == "[THINK]" && !cp.thinking_end_tags.empty() &&
+                  cp.thinking_end_tags.front() == "[/THINK]",
+              "the handler publishes the matching close first");
+        detail::ReasoningBudget b;
+        b.init(cp, vocab, policy.budget);
+        for (auto token : common_tokenize(vocab, cp.thinking_start_tag, false, true))
+            b.accept(token);
+        std::string forced;
+        check(walk(b, forced) == 0 && forced == "[/THINK]" && b.forced() == LLAMA_TOKEN_NULL && b.allows(prose.front()),
+              "off closes the model's own span immediately and frees the answer");
+    }
+    {
+        detail::ReasoningBudget b;
+        b.init(thinking, vocab, -1);
+        check(!b.active(), "budget -1: no limit, nothing armed");
+    }
+    {
+        detail::ReasoningBudget b;
+        b.init(thinking, vocab, 4);
+        std::string forced;
+        const int free = walk(b, forced);
+        check(b.active() && free == 4 && free < (int) prose.size(),
+              "a budget of 4 lets 4 reasoning tokens through in a turn the prompt opens thinking");
+        check(!close.empty() && forced == close, "then forces the template's own close: " + forced);
+        check(b.forced() == LLAMA_TOKEN_NULL && b.allows(prose.front()), "and the answer after it is free");
+    }
+    {
+        detail::ReasoningBudget b;
+        b.init(thinking, vocab, 0);
+        const llama_token first = b.forced();
+        check(b.active() && first != LLAMA_TOKEN_NULL && !b.allows(prose.front()),
+              "budget 0: the close is forced at the first token of a turn the prompt opens thinking");
+        std::string forced;
+        check(walk(b, forced) == 0 && forced == close, "budget 0: no reasoning token goes through");
+    }
+    {
+        // Thinking off on a template that renders the span closed: nothing left to force.
+        detail::ReasoningBudget b;
+        b.init(rendered(false), vocab, 0);
+        check(b.forced() == LLAMA_TOKEN_NULL && b.allows(prose.front()),
+              "a span the prompt already closed is not forced again");
+    }
+    {
+        common_chat_params none = thinking;
+        none.thinking_start_tag.clear();
+        none.thinking_end_tags.clear();
+        detail::ReasoningBudget b;
+        b.init(none, vocab, 0);
+        check(!b.active(), "a template that declares no span is not budgeted");
+    }
+}
+
+// A cut uses a message boundary, never part of an image or half of a tool exchange.
+static void window_messages() {
+    ChatMessage old{"user", image_marker()}, kept{"user", image_marker()};
+    old.images = {{"old image"}};
+    kept.images = {{"kept image"}};
+    ChatMessage a{"assistant", ""};
+    a.tool_calls = {{"id", "lookup", "{}"}};
+    ChatMessage t{"tool", "found"};
+    t.tool_call_id = "id";
+    const std::vector<ChatMessage> messages{{"system", "keep"}, old, a, t, kept, a, t};
+    std::vector<ChatImage> images;
+    const auto out = detail::to_common_messages(messages, 4, &images);
+    check(out.size() == 4 && out[0].content == "keep" && out[1].role == "user" && out[1].content == image_marker() &&
+              out[2].tool_calls.size() == 1 && out[3].tool_call_id == out[2].tool_calls[0].id && images.size() == 1 &&
+              images.front().bytes == "kept image",
+          "the kept system, latest user, call, result and image all belong to the new window");
+}
+
 int main() {
+    window_messages();
     completed_json_checks();
     const std::string tmpl = read_file(BMOE_QWEN3_TEMPLATE_PATH);
     check(!tmpl.empty(), "the vendored template is readable");
@@ -335,6 +470,17 @@ int main() {
     const std::string p1 = cp.prompt.str();
     check(has(p1, "read_file") && has(p1, "Read a file from disk") && has(p1, "You fix code."),
           "the template describes the tool and keeps the system message");
+
+    // A turn that may not call: the prompt is the one the next turn renders for the same history, which a
+    // sentence of the turn's own in the user's message would not be.
+    common_chat_templates_inputs no_call;
+    detail::build_turn_inputs(no_call, detail::to_common_messages(convo), false, ThinkControl::Template);
+    detail::add_tools(no_call, tools, ToolChoice::None, std::nullopt, parallel);
+    common_chat_templates_inputs hinted = no_call;
+    hinted.prompt_hints = true;
+    const std::string quiet = common_chat_templates_apply(tmpls.get(), no_call).prompt.str();
+    check(quiet == p1 && common_chat_templates_apply(tmpls.get(), hinted).prompt.str() != p1,
+          "tool_choice none leaves the prompt as it is, so the cached prefix holds");
 
     // No tools on offer: the same conversation renders without them.
     common_chat_templates_inputs bare;
@@ -448,6 +594,7 @@ int main() {
             std::string err;
             check(g.init(none, vocab, err) && !g.active(), "a turn without a grammar runs unconstrained");
         }
+        reasoning_budget_checks(tmpls.get(), vocab, convo);
         response_format_checks(tmpls.get(), vocab, convo, tools, call_text, false);
         parallel_call_checks(tmpls.get(), vocab, convo, tools, call_text, "Qwen3.5 specialized parser", true);
         const std::string auto_tmpl = read_file(BMOE_QWEN3_AUTO_TEMPLATE_PATH);

@@ -44,6 +44,7 @@ struct SessionConfig {
     // See RunConfig::mmproj.
     std::string mmproj;
     int image_max_tokens = 0; // the most tokens one image may take, 0 = the projector's own cap. See RunConfig.
+    LoraConfig lora;          // an adapter applied to the model. See RunConfig::lora.
     int n_threads = 4;
     int n_threads_batch = 0; // 0 = same as n_threads. See RunConfig::n_threads_batch.
     int n_ctx = 2048;
@@ -82,6 +83,11 @@ struct SessionConfig {
     // RunConfig::fallback; empty, the same configuration on the cores.
     std::shared_ptr<const SessionConfig> fallback;
     bool llama_debug_log = false; // See RunConfig::llama_debug_log.
+    // Optional caller-owned stop flag, as GenerateRequest::stop. A load that sees it raised aborts
+    // the open and fails with "the load was stopped" instead of reading the model through; a
+    // front-end raises it when a person cancels or unloads while a large model is still opening.
+    // Not owned: it must outlive open().
+    const std::atomic<bool> * stop = nullptr;
 };
 
 // The RunConfig → SessionConfig mapping, in one place. Both entry points that open a session from a
@@ -96,13 +102,13 @@ SessionConfig session_config_from(const RunConfig & cfg);
 // Turning thinking off is a request to the template, and a template is free to ignore it: the
 // flag reaches the jinja context either way, so a model whose template never reads it reasons on
 // regardless and nothing reports that the setting was dropped. Probing says which case a model is
-// in, so a caller can stop offering a control that does nothing.
+// in, so a caller can explain when a reasoning budget is needed instead.
 enum class ThinkControl {
     // Passing the flag is all there is to do — either the template reads it, or the model does not
     // reason at all and there is nothing to suppress. Both leave the engine with nothing to add.
     Template,
     Prefill, // the template ignores it; the turn starts past the reasoning section instead
-    None,    // the model reasons on every turn and cannot be asked not to
+    None,    // the template cannot switch reasoning off; use the span budget
 };
 
 // Stable lowercase name ("template", "prefill", "none") for logs and the telemetry protocol.
@@ -121,9 +127,8 @@ struct PrefillProgress {
 // One request's own sampling, over the session's (SamplingConfig): a field left unset keeps the
 // session's value. A request that sets nothing here samples as the session does. temp <= 0 is greedy.
 // The penalties and the bias are applied before the cutoffs, as llama.cpp's sampler chain applies
-// them; a bias of -INFINITY forbids a token. A draft is accepted by the target's argmax, so with
-// speculation armed (SpecConfig) a request that sets a temperature above 0, a penalty or a bias is
-// decoded without a draft, and its conversation goes on without one until the next new chat.
+// them; a bias of -INFINITY forbids a token. With speculation armed (SpecConfig) it applies as well: a
+// draft is checked against a draw from this chain.
 struct RequestSampling {
     std::optional<float> temp, top_p, min_p;
     std::optional<int> top_k;
@@ -193,14 +198,29 @@ struct GenerateRequest {
     int n_probs = 0;
     // Feed `prompt` as written, with no chat template, on a session opened with chat turns: a plain
     // text completion (llama-server's /completion, OpenAI's /v1/completions). The turn neither reads
-    // nor keeps the engine-held conversation, and the context's record of a conversation does not
-    // describe it, so it needs clear_kv: the next chat turn then prefills from an empty context.
+    // nor keeps the engine-held conversation. Its tokens are diffed against what the context holds
+    // like any turn's: with clear_kv=false a prompt that repeats or extends the last one prefills only
+    // what changed, and a chat turn after it keeps whatever prefix still matches.
     // Exclusive of `messages`, `tools`, `json_schema` and `grammar`, which all speak through the template.
     bool raw = false;
     // Whether the model may call more than one of `tools` in this turn (OpenAI's parallel_tool_calls).
     // Unset: what the chat template supports, as llama-server decides it. It shapes the tool grammar
     // and the parser, not the rendered prompt.
     std::optional<bool> parallel_tool_calls{};
+    // Front-ends resolve think with think_with_effort. If the template cannot switch reasoning
+    // off, keep an explicit level or prefer a supported off value, then the lowest listed level.
+    // Otherwise pass levels only when thinking, and supported off values only when not thinking.
+    std::string reasoning_effort{};
+    // The level above is the person's setting (RunConfig::reasoning_effort), not this request's word. The
+    // setting outlives the model it was chosen for, so one this model's template is known to raise on is
+    // left out, with a line in the log, where the same level asked by the request is refused.
+    bool effort_from_settings = false;
+    // Most tokens the reasoning span may take before the engine closes it with the template's own
+    // close (RunConfig::reasoning_budget). -1: unlimited except for the thinking-off fallback (0).
+    int reasoning_budget = RunConfig::reasoning_budget_unlimited;
+    // An explicit message list owned by a human-chat client may drop whole old turns on overflow.
+    // Off for protocols whose clients handle ContextFull themselves. The system and last turn stay.
+    bool trim_chat_history = false;
 };
 
 // Teacher-forced quality measurement. The text is fixed, so every cell scores the SAME token
@@ -368,5 +388,11 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Whether a session of this process closed without freeing what it had opened, because a compute backend
+// that lost its device could no longer be waited for (engine/context_close.h). The device and that memory
+// come back only with a new process, so a front-end that is one of its own ends, once it has answered, and
+// is started again; one inside an app tells the person. Never false again once true. Thread-safe.
+bool backend_lost();
 
 } // namespace bmoe

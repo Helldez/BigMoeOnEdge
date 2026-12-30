@@ -55,11 +55,11 @@
     color: var(--text);
     box-shadow: var(--shadow-lg);
     padding: 0;
-    width: min(32rem, calc(100vw - 2rem));
+    width: min(32rem, calc(100% - 2rem));
     max-height: calc(100vh - 2rem);
   }
   dialog.wide {
-    width: min(48rem, calc(100vw - 2rem));
+    width: min(48rem, calc(100% - 2rem));
   }
   dialog::backdrop {
     background: var(--scrim);
@@ -78,7 +78,7 @@
   header h2 {
     flex: 1;
     margin: 0;
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
   }
   .content {
     padding: 0 var(--s5) var(--s4);

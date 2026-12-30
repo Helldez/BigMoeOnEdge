@@ -47,6 +47,10 @@ struct RunResult {
     RoutingTrace routing;
     // What the session's knob trial settled (Session::measured_knobs). run() fills it, as above.
     MeasuredKnobs knobs;
+    // On a successful trimmed chat, how many non-system messages and complete user turns the
+    // prompt omitted. The caller can keep the transcript and continue from the same boundary.
+    size_t dropped_messages = 0;
+    size_t dropped_turns = 0;
     explicit operator bool() const { return ok; }
 };
 

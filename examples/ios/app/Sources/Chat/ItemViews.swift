@@ -18,7 +18,7 @@ struct ItemView: View {
     }
 }
 
-/// The person's words, verbatim, in a bubble of the shell's raised ink at the trailing edge, the
+/// The person's words, verbatim, in a square bubble of the bubble token at the trailing edge, the
 /// images sent with them above. Held, it offers Copy and Edit and send again.
 struct UserMessageView: View {
     @EnvironmentObject private var chat: ChatModel
@@ -33,50 +33,26 @@ struct UserMessageView: View {
                     WrapRow {
                         ForEach(Array(item.images.enumerated()), id: \.offset) { _, url in DataURLThumbnail(dataURL: url, side: 96) }
                     }
-                    .accessibilityLabel(item.images.count == 1 ? "1 image" : "\(item.images.count) images")
+                    .accessibilityLabel(Words.tp("message.images", item.images.count))
                 }
                 if !item.text.isEmpty {
                     Text(item.text)
                         .font(.ui(16))
-                        .foregroundStyle(Palette.onShell)
-                        .tint(Palette.onShell)
+                        .foregroundStyle(Palette.onBubble)
+                        .tint(Palette.onBubble)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(BubbleShape().fill(Palette.shellHi))
+                        .background(RoundedRectangle(cornerRadius: Grid.radius).fill(Palette.bubble))
                 }
             }
             .contextMenu {
                 if !item.text.isEmpty {
-                    Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    Button { UIPasteboard.general.string = item.text } label: { Label(Words.t("action.copy"), systemImage: "doc.on.doc") }
                 }
-                Button { edit(item) } label: { Label("Edit and send again", systemImage: "pencil") }
+                Button { edit(item) } label: { Label(Words.t("message.edit"), systemImage: "pencil") }
                     .disabled(chat.running)
             }
         }
-    }
-}
-
-/// The person's bubble: a 10-point corner everywhere but the bottom trailing one, 3 points, which
-/// points at the edge the words came from. Drawn here since the system's uneven rectangle needs a
-/// newer iOS than the app's oldest.
-struct BubbleShape: Shape {
-    var radius = Grid.control
-    var tail: CGFloat = 3
-
-    func path(in r: CGRect) -> Path {
-        let big = min(radius, r.width / 2, r.height / 2), small = min(tail, big)
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + big, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - big, y: r.minY))
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY + big), radius: big)
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - small))
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.maxX - small, y: r.maxY), radius: small)
-        p.addLine(to: CGPoint(x: r.minX + big, y: r.maxY))
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY - big), radius: big)
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + big))
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX + big, y: r.minY), radius: big)
-        p.closeSubpath()
-        return p
     }
 }
 
@@ -96,15 +72,13 @@ struct AssistantMessageView: View {
             if !item.reasoning.isEmpty { ThinkingView(text: item.reasoning, streaming: item.streaming && item.text.isEmpty) }
             if !item.text.isEmpty {
                 AnswerMarkdown(source: item.text).foregroundStyle(Palette.text)
-            } else if item.streaming && item.reasoning.isEmpty {
-                Text("Reading your message…").font(.ui(15)).foregroundStyle(Palette.muted)
             }
             if item.streaming {
                 // This turn's rate only: the last answer's average stays until the next token.
                 if chat.running, engine.live.step > 0, !engine.live.finished {
                     Text(TurnFigures.liveLine(rate: engine.live.rate))
                         .font(.figure(13, weight: .medium)).foregroundStyle(Palette.muted)
-                        .accessibilityLabel("Writing at \(TurnFigures.liveLine(rate: engine.live.rate))")
+                        .accessibilityLabel("\(Words.t("status.generating")), \(TurnFigures.liveLine(rate: engine.live.rate))")
                 }
             } else {
                 HStack(spacing: Grid.m) {
@@ -114,12 +88,12 @@ struct AssistantMessageView: View {
                             copied = true
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                         } label: {
-                            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            Label(copied ? Words.t("action.copied") : Words.t("action.copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         }
-                        .accessibilityLabel("Copy")
+                        .accessibilityLabel(Words.t("action.copy"))
                     }
                     if answerAgain {
-                        Button { chat.answerAgain() } label: { Label("Answer again", systemImage: "arrow.clockwise") }
+                        Button { chat.answerAgain() } label: { Label(Words.t("message.regenerate"), systemImage: "arrow.clockwise") }
                             .disabled(chat.running)
                     }
                 }
@@ -159,7 +133,7 @@ struct TurnFiguresView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("How it ran: \(TurnFigures.line(summary))")
+            .accessibilityLabel("\(Words.t("figure.open")): \(TurnFigures.line(summary))")
             .accessibilityAddTraits(open ? .isSelected : [])
             if open {
                 VStack(alignment: .leading, spacing: 12) {
@@ -184,10 +158,10 @@ struct TurnFiguresView: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .box(lifted: false, radius: Grid.radius)
+                .box(radius: Grid.radius)
                 HStack(spacing: Grid.m) {
-                    Button("See the plan") { nav.open(.plan) }
-                    Button("All figures") { showMetrics = true }
+                    Button(Words.t("figure.toPlan")) { nav.open(.plan) }
+                    Button(Words.t("figure.toMetrics")) { showMetrics = true }
                 }
                 .font(.ui(13, weight: .medium)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
             }
@@ -197,10 +171,10 @@ struct TurnFiguresView: View {
                 MetricsView()
                     .background(Palette.bg.ignoresSafeArea())
                     .tint(Palette.accent)
-                    .navigationTitle("Metrics")
+                    .navigationTitle(Words.t("settings.section.metrics"))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showMetrics = false } }
+                        ToolbarItem(placement: .confirmationAction) { Button(Words.t("action.done")) { showMetrics = false } }
                     }
                     .shellBar()
             }
@@ -215,7 +189,7 @@ struct TurnFiguresView: View {
     }
 }
 
-/// A reasoning model's thinking span: open while it streams, folded once the answer starts.
+/// A thinking model's thinking span: open while it streams, folded once the answer starts.
 struct ThinkingView: View {
     let text: String
     let streaming: Bool
@@ -227,7 +201,7 @@ struct ThinkingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
         } label: {
-            Label(streaming ? "Reasoning…" : "Reasoning", systemImage: "brain").font(.ui(13, weight: .medium)).foregroundStyle(Palette.muted)
+            Label(streaming ? Words.t("message.thinking.live") : Words.t("message.thinking"), systemImage: "brain").font(.ui(13, weight: .medium)).foregroundStyle(Palette.muted)
         }
         .tint(Palette.muted)
     }
@@ -247,6 +221,6 @@ struct NoticeRow: View {
         .foregroundStyle(color)
         .padding(.horizontal, 12).padding(.vertical, Grid.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.tint(color)))
+        .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(Palette.tint(color)))
     }
 }

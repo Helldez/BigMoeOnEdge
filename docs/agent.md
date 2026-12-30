@@ -91,9 +91,15 @@ tool (built-in or MCP) or the route (local model or provider), since it reads on
 the round ends the same card, by its `id`, runs the call; a card whose call will not run (the run
 stopped, the answer ended first) ends `denied` or `error` with why, live only, since the stored
 conversation keeps what a round decided. Its tool calls run under the mode, their results are appended, and the next round asks again, until an
-answer that calls no tool or the round limit (30 rounds per message; a notice says so, and another
-message lets it go on). The same call failing the same way three times in a row also stops the run,
+answer that calls no tool. After the setting Agent rounds before asking (`agent-rounds`, 30 by
+default, 0 never asks) the run pauses on a card, a `tool` item with `tool: "keep_going"` in state
+`waiting`, answered like any approval: yes runs as many rounds again in the same run, so the
+context it built is reused rather than read again, which on a machine without a GPU can take hours
+(#947); no stops it with a notice, and another message lets it go on. The card is no call and no
+model sees it. A scheduled task has nobody to ask, so it stops at the limit with a warning. The same call failing the same way three times in a row also stops the run,
 with a notice: a small model that repeats a refused call would otherwise spend every round on it.
+So does the same call, name and arguments alike, asked a fifth time in one message, whatever it
+answered: a loop that alternates a call that works with one that fails never fails twice in a row.
 A conversation that can reach no folder (none chosen, or a request from beyond loopback, which the
 file tools refuse) sends no system prompt and no tools at all, as llama.cpp's own web UI sends none
 until the person adds them: an agent prompt there would only spend prefill and the model's thinking
@@ -109,7 +115,16 @@ conversation starts without one. Nothing the model reads before the conversation
 part apart and what it takes of the context, and every UI shows it beside the field that edits the
 person's part (#625). A client of the chat endpoints sends its own as a `system` message, as before.
 
-When a request no longer fits the context (the engine refuses it with `context_full`), the oldest
+When the built-in local chat without a workspace fills the context, it leaves out the oldest
+complete user turns, keeping the system prompt and the most recent turn. A notice says how many
+messages the model no longer sees. They remain visible; editing an old message branches from the
+transcript as it stood there. Loading a larger context tries the full transcript again; another
+trim is needed only if it still does not fit. The engine aims to leave half the context free,
+but keeps even a larger latest turn if it fits. Images go with their turns. Only the retained prompt is prefilled,
+from scratch; an answer already in flight still stops at its token limit. If the system prompt and
+latest turn alone do not fit, the run says so instead of dropping either.
+
+For a workspace agent whose request no longer fits (the engine refuses it with `context_full`), the oldest
 long tool result is marked `shortened` and the round is asked again, one result at a time; a notice
 says it once. The person's messages are never dropped: when every result is short and it still does
 not fit, the run ends with an error notice that says to start a new conversation or load the model
@@ -230,14 +245,61 @@ for a provider on this machine or the local network.
 
 ## Connecting other apps
 
-`GET /api/connect` lists the coding agents and apps the server can serve, with the settings for
-this server (address, the loaded model, whether a key is needed: the key itself is never written
-into a snippet or a file), from `catalog/clients.json` (data, beside the model catalog). For a
-client whose settings live in a file, `POST /api/connect/<id>` writes them there, keeping a backup
-of the file it replaces (`<file>.bmoe-backup-<UTC time>`): a TOML file gets a block of its own
-between two marker lines, replaced on the next write, and a JSON file has the snippet merged into
-it key by key (one that does not parse is not touched). It needs a loaded model, whose id the
-client asks for.
+One button per coding agent: **Connect** points the agent at this server, **Disconnect** gives its
+settings back as they were. The agents and apps are data, `catalog/clients.json` (beside the model
+catalog): Claude Code, Codex CLI, OpenCode, Pi, Oh My Pi, Cline, Hermes Agent and OpenClaw, and
+apps set up by hand (an OpenAI client library, Open WebUI). A new agent is a catalog entry, not code.
+
+**What Connect writes.** Each agent entry names its settings files and, in each, the keys Connect
+owns (`set`): the provider pointing at this server, the model, its context and the most an answer
+asks for, whether it reads images and reasons. Connect changes those keys in place and nothing else
+(`server/config_edit`): comments, order and every other key stay as the person wrote them, in
+JSON (with comments, trailing commas and JSON5's bare keys), TOML (top-level keys and whole tables)
+and YAML (block mappings, and mappings in braces, of the whole file or of one key, where the new key is
+written inside them). A file it cannot read is refused with the reason and not touched; a
+change to several files is all or none. The first Connect keeps a copy of each file it changes
+(`<file>.bmoe-backup-<UTC time>`).
+
+**Never the agent's default.** Connect adds this server beside what the agent already uses and
+never makes it the agent's default: the person's other sessions, on a cloud account or another
+server, keep their model. Where an agent reads a settings file of its own, Connect writes one
+(Claude Code's `~/.claude/bmoe.json`, read with `claude --settings`; a Codex profile,
+`~/.codex/bmoe.config.toml`, read with `codex -p bmoe`; an OpenClaw profile under `~/.openclaw-bmoe`);
+elsewhere it adds a provider, `bmoe`, and nothing that picks it. Each entry's `start` is the
+command that uses this server, shown on the page once connected: `{{file}}` in it is the first file
+Connect writes, as a path on this computer, and the model it names is `local`, a fixed id, since the
+server answers with whatever model it has loaded, so the command stays right across loads.
+
+**What Disconnect gives back.** What each key held before is kept in the server's own record,
+`<data>/connections.json`. Disconnect puts that back, removes what Connect added (the levels it
+made too, and a file it created) and leaves a key the person changed since as they set it: theirs,
+reported in `kept`. Connect then Disconnect gives back each file byte for byte
+(`tests/agent_test.cpp` checks it for every agent in the catalog).
+
+**The model follows the load.** When a model finishes loading, every connected agent whose keys
+still hold what Connect wrote is written again for that model and its context, so an agent never
+asks for a model the server no longer serves. An agent the person changed by hand is left alone.
+The server answers every request with the model it has loaded, whatever model name it is sent.
+
+**Keys and logins.** The server's API key is never written into a file or shown in a snippet. An
+agent that can read it from its environment is set up to read `BMOE_API_KEY` (the catalog's
+`key_env`), and the list says so; one that cannot gets `needs_key`, and the person adds the key to
+its settings. A setting that would replace the agent's own sign-in (Claude Code with an account) is
+not written while that sign-in is there (`when: no_login`), and the result says so (`skipped`).
+
+**From another device.** Connect changes files on the computer that runs the server, so it answers
+only there (a loopback client, with a home folder: a phone has none). Any other client gets the
+same list as settings to type by hand: each `snippet` already carries the server's address as
+that client reached it (the request's `Host`), so a laptop on the network copies settings that
+work from the laptop. An agent's snippet is made from the same catalog keys Connect writes (each
+file, under a comment naming where it goes, then the command that starts it), so the two cannot
+disagree; only an app without files (an SDK, a web UI) has a snippet written in the catalog. `network` says whether other devices can reach the server at all.
+
+**From a terminal.** `bmoe-server connect` lists the agents and their state, `bmoe-server connect
+<id>` connects one and `bmoe-server connect <id> --off` disconnects it, through the running server
+on this computer (`--server URL`, or `--port-file FILE` for a server started with `--port-file`
+that may have moved off its port; `--api-key-file FILE` when it has a key): a server with no screen
+is set up over SSH the same way.
 
 ## Other agents
 
@@ -283,10 +345,11 @@ only (see below).
 Everything that reaches this computer's files, processes or secrets answers only to a client whose
 connection comes from loopback, whatever the server's `--host` and whatever key it sends: adding or
 removing a workspace (and listing them, or the skills, tasks, providers and clients: a workspace
-names a folder here, the rest carries this computer's text and settings), a message (or an edit) in
+names a folder here, the rest carries this computer's text and settings; the clients to connect
+are listed anywhere, as settings to type by hand), a message (or an edit) in
 a conversation that has a workspace or a provider
 route, a workspace file's preview, an approval, writing a skill or switching one, saving a
-provider, writing a client's settings, and creating, changing or running a task. A conversation
+provider, connecting or disconnecting an agent, and creating, changing or running a task. A conversation
 with a workspace or a provider route is this computer's alone: from the network it is not listed,
 cannot be read, changed, deleted or stopped, and its events (`conversation`, `item`, `delta`) go
 to local streams only, as do `task` events. A client on the network may not give a conversation a
@@ -307,7 +370,7 @@ model on a phone is not an agent; the agent is the desktop's. On iOS the server 
 
 A server elsewhere decides what it offers from the platform's facts, not from the app:
 `exec_shell_command` and the MCP servers are offered only where `platform::can_run_commands()`
-holds, and `GET /api/connect` lists no file to write where there is no home folder.
+holds, and `GET /api/connect` offers no agent to connect where there is no home folder.
 
 ## Routes
 
@@ -315,7 +378,7 @@ All JSON; errors are `{"error", "code"}` as everywhere in the API. Times are Uni
 
 | Route | Body / answer |
 |---|---|
-| `GET /api/agent` | `{tools, commands, agents: [{id, name, available, missing}], mcp: [{name, command, state, error?, tools: [{name, description}]}]}`: whether conversations here have tools and commands, the agents one may use (the built-in one first; none where commands cannot run), and the MCP servers with their tools as the model calls them (`state` `running`, `stopped` or `failed`; starting the ones not started; `[]` to a client on the network) |
+| `GET /api/agent` | `{tools, commands, agents: [{id, name, available, missing}], mcp: [{name, command, state, error?, tools: [{name, description}]}], image_limits: {max_images, max_bytes}}`: whether conversations here have tools and commands, the agents one may use (the built-in one first; none where commands cannot run), and the MCP servers with their tools as the model calls them (`state` `running`, `stopped` or `failed`; starting the ones not started; `[]` to a client on the network), and how many images one message may carry and how large each may be |
 | `GET /api/workspaces` | `[{id, name, path}]` |
 | `POST /api/workspaces` | `{path, name?}` → the workspace; `400 not_a_folder` |
 | `DELETE /api/workspaces/<id>` | forgets the folder, touches no file |
@@ -334,13 +397,14 @@ All JSON; errors are `{"error", "code"}` as everywhere in the API. Times are Uni
 | `POST /api/skills`, `PUT /api/skills/<name>` | `{name, description, body, title?}`: a person's own skill (a `PUT` on a bundled one writes the person's version of it); `409 exists` on a `POST` that repeats a name |
 | `PATCH /api/skills/<name>` | `{enabled}` |
 | `DELETE /api/skills/<name>` | a person's own skill only |
-| `GET /api/tasks`, `POST /api/tasks`, `PUT /api/tasks/<id>`, `DELETE /api/tasks/<id>` | `{id, title, prompt, workspace, mode, route, schedule: {kind, at, every_minutes, weekdays}, enabled, created, last_run: {at, conversation, outcome: running \| done \| error \| stopped}, next_run, running}` |
+| `GET /api/tasks`, `POST /api/tasks`, `PUT /api/tasks/<id>`, `DELETE /api/tasks/<id>` | `{id, title, prompt, workspace, mode, route, schedule: {kind, at, every_minutes, weekdays}, enabled, created, last_run: {at, conversation, outcome: running \| done \| needs_approval \| error \| stopped, denied}, next_run, running}` |
 | `POST /api/tasks/<id>/run` | runs it now → `202` the task; `409 busy` while it runs |
 | `GET /api/providers` | `[{id, name, base_url, models, has_key}]` |
 | `POST /api/providers`, `PUT /api/providers/<id>` | `{name, base_url, models, api_key?}`: `api_key` absent keeps the key, `""` removes it |
 | `DELETE /api/providers/<id>` | forgets it and its key |
-| `GET /api/connect` | `[{id, name, how, snippet, file, writable}]` |
-| `POST /api/connect/<id>` | writes the settings: `{file, backup}`; `409` with no model loaded |
+| `GET /api/connect` | `{local, home, key, model, network, clients: [{id, name, kind, about, how, snippet, start, install, writable, installed, state, outdated, needs_key, key_env, files}]}`; anywhere, a client on the network gets snippets only |
+| `POST /api/connect/<id>` | Connect: `{state, files: [{path, backup, changed}], skipped: [{file, key, why}]}`; `400` for an app set up by hand, `409` for a file that cannot be read |
+| `DELETE /api/connect/<id>` | Disconnect: `{state, files, kept: [{file, key}]}` |
 
 ## Events
 

@@ -1,37 +1,24 @@
 import SwiftUI
 
-/// A box of the language. A sheet (a card, an answer) is the surface with a 6-point corner, lifted
-/// off the desk by a soft shadow and no visible frame; an inner box (a field, a row) stays flat
-/// with a 1-point line.
+/// A box of the language. A sheet (a card, an answer) is a fill with a soft 14-point corner and a
+/// hairline edge, an inner box the same at 9 points; flat: only what floats over
+/// the page (a menu, a dialog) casts a shadow, and the system draws those.
 struct Box: ViewModifier {
     var fill = Palette.surface
     var edge: Color?
-    var lifted = true
     var radius = Grid.radius
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(edge ?? (lifted ? .clear : Palette.line), lineWidth: Grid.line))
-            .sheetShadow(lifted)
+            .overlay(shape.strokeBorder(edge ?? Palette.line, lineWidth: Grid.line))
     }
 }
 
 extension View {
-    func box(fill: Color = Palette.surface, edge: Color? = nil, lifted: Bool = true, radius: CGFloat = Grid.radius) -> some View {
-        modifier(Box(fill: fill, edge: edge, lifted: lifted, radius: radius))
-    }
-
-    /// The sheets' soft shadow: a hairline close under the edge and a wide, faint one below it.
-    @ViewBuilder
-    func sheetShadow(_ on: Bool = true) -> some View {
-        if on {
-            shadow(color: Palette.shadow.opacity(0.08), radius: 1, x: 0, y: 1)
-                .shadow(color: Palette.shadow.opacity(0.08), radius: 12, x: 0, y: 6)
-        } else {
-            self
-        }
+    func box(fill: Color = Palette.surface, edge: Color? = nil, radius: CGFloat = Grid.radius) -> some View {
+        modifier(Box(fill: fill, edge: edge, radius: radius))
     }
 
     /// A card: the padding of the grid inside the box.
@@ -40,8 +27,9 @@ extension View {
     }
 }
 
-/// A button of the language: the primary one (one a screen) filled with the ink, a secondary on the
-/// second surface, a destructive one in the error's tint. Pressed, it dims: the system's feedback.
+/// A button of the language: the primary one (one a screen) filled with the accent's fill, a
+/// secondary on the second surface, a destructive one in the error's tint. Pressed, it dims: the
+/// system's feedback.
 struct AppButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, destructive }
     var kind: Kind = .secondary
@@ -63,7 +51,7 @@ struct AppButtonStyle: ButtonStyle {
 
     private var fill: Color {
         switch kind {
-        case .primary: return Palette.primary
+        case .primary: return Palette.accentFill
         case .secondary: return Palette.surface2
         case .destructive: return Palette.errTint
         }
@@ -71,7 +59,7 @@ struct AppButtonStyle: ButtonStyle {
 
     private var foreground: Color {
         switch kind {
-        case .primary: return Palette.onPrimary
+        case .primary: return Palette.onAccent
         case .secondary: return Palette.text
         case .destructive: return Palette.err
         }
@@ -84,23 +72,24 @@ extension ButtonStyle where Self == AppButtonStyle {
     static var appDestructive: AppButtonStyle { AppButtonStyle(kind: .destructive) }
 }
 
-/// A short label in a tinted capsule: a state, a source, a level.
+/// A short label on its colour's tint, round-ended, in sentence case: a state, a source, a level.
 struct Badge: View {
     let text: String
     var color: Color = Palette.muted
 
     var body: some View {
         Text(text)
-            .font(.ui(12, weight: .medium))
+            .font(.caps(12))
             // The accent is too light for words on its tint in the light scheme: its ink says them.
             .foregroundStyle(color == Palette.accent ? Palette.accentInk : color)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(Capsule().fill(Palette.tint(color)))
+            .background(RoundedRectangle(cornerRadius: Grid.control).fill(Palette.tint(color)))
     }
 }
 
-/// A meter: the second surface as the track, the fill, rounded ends, and where there is one a
+/// A meter: the second surface as the track, the fill, rounded ends (a track is the one pill of the
+/// language beside a switch), and where there is one a
 /// mark at a second figure (what a plan credited, beside what was measured).
 struct Meter: View {
     let fraction: Double
@@ -136,7 +125,7 @@ struct SectionTitle: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(text).font(.ui(17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text(text).font(.display(18)).foregroundStyle(Palette.text)
             Spacer()
             if let trailing { Text(trailing).font(.figure(13)).foregroundStyle(Palette.muted) }
         }
@@ -156,9 +145,9 @@ struct Banner<Actions: View>: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(Palette.tint(color)))
+        .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(Palette.tint(color)))
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 3).padding(.vertical, 8)
+            Rectangle().fill(color).frame(width: 3).padding(.vertical, 8)
         }
     }
 }
@@ -179,7 +168,8 @@ struct AppField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Grid.control, style: .continuous)
+        // A one-line field is round-ended; one that grows is a small part's corner.
+        let shape = RoundedRectangle(cornerRadius: axis == .vertical ? Grid.small : Grid.control, style: .continuous)
         TextField(placeholder, text: $text, axis: axis)
             .font(mono ? .code : .ui(17))
             .foregroundStyle(Palette.text)
@@ -188,7 +178,7 @@ struct AppField: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(shape.fill(Palette.surface))
-            .overlay(shape.strokeBorder(focused ? Palette.accent : Palette.lineStrong, lineWidth: focused ? 2 : Grid.line))
+            .overlay(shape.strokeBorder(focused ? Palette.focus : Palette.lineStrong, lineWidth: focused ? 2 : Grid.line))
     }
 }
 
@@ -210,6 +200,8 @@ struct Figure: View {
 /// own, or by `isOpen` where a link has to open it.
 struct Fold<Content: View>: View {
     let title: String
+    /// How many rows it holds, said beside the title in the muted figure face.
+    var count: Int?
     var hint = ""
     var open = false
     var isOpen: Binding<Bool>?
@@ -225,12 +217,14 @@ struct Fold<Content: View>: View {
                     if let isOpen { isOpen.wrappedValue = !opened } else { shown = !opened }
                 }
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.right").font(.caption.bold())
-                        .rotationEffect(.degrees(opened ? 90 : 0))
-                        .foregroundStyle(Palette.muted).frame(width: 14)
-                    Text(title).font(.ui(16, weight: .semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                // The chevron after the words, turning when it opens (docs/design.md, "Disclosures").
+                HStack(alignment: .firstTextBaseline, spacing: Grid.s) {
+                    Text(title).font(.display(17)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                    if let count { Text("\(count)").font(.figure(14)).foregroundStyle(Palette.muted) }
                     Spacer()
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                        .rotationEffect(.degrees(opened ? 180 : 0))
+                        .foregroundStyle(Palette.muted)
                 }
                 .contentShape(Rectangle())
             }
@@ -251,10 +245,11 @@ struct Steps: View {
         HStack(spacing: 6) {
             ForEach(labels.indices, id: \.self) { i in
                 Text("\(i + 1) \(labels[i])")
-                    .font(.ui(13, weight: i == current ? .semibold : .regular))
+                    .font(.caps(13))
                     .foregroundStyle(i == current ? Palette.onAccent : i < current ? Palette.ok : Palette.muted)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(i == current ? Palette.accentInk : i < current ? Palette.okTint : Palette.surface2))
+                    .background(RoundedRectangle(cornerRadius: Grid.control)
+                        .fill(i == current ? Palette.accentFill : i < current ? Palette.okTint : Palette.surface2))
                     .accessibilityAddTraits(i == current ? .isSelected : [])
             }
         }

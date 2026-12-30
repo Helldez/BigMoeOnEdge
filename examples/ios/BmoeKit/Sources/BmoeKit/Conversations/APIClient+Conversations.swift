@@ -40,9 +40,11 @@ extension APIClient: ConversationImporting {
     /// Sends a message, with `images` as data URLs; answers the person's item at once (`202`), the
     /// answer streams on the stream. A model without a projector refuses the images (`no_vision`).
     @discardableResult
-    public func sendMessage(conversation id: String, text: String, images: [String] = []) async throws -> ConversationItem {
+    public func sendMessage(conversation id: String, text: String, images: [String] = [], think: Bool? = nil) async throws
+        -> ConversationItem
+    {
         ConversationItem(try await send("POST", "/api/conversations/\(Self.escape(id))/messages",
-                                        Transcript.messageBody(text: text, images: images), timeout: Self.quick)["item"])
+                                        Transcript.messageBody(text: text, images: images, think: think), timeout: Self.quick)["item"])
     }
 
     /// Drops `item` and everything after it, then sends `text` and `images` in its place: an edit,

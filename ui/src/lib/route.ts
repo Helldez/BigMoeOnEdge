@@ -15,6 +15,11 @@ export function href(route: Route): string {
   return `#/${route}`;
 }
 
+/** A link to one conversation the server holds; a bare `href('chat')` is a new one. */
+export function conversationHref(id: string): string {
+  return `${href('chat')}/${encodeURIComponent(id)}`;
+}
+
 /** The setting a link points at: `#/settings/<key>` names the parameter `key`; "" when none. */
 export function parseTarget(hash: string): string {
   const parts = hash.replace(/^#\/?/, '').split('?')[0].split('/');
@@ -26,7 +31,18 @@ export function parseTarget(hash: string): string {
   }
 }
 
-/** A link to the settings screen, scrolled to parameter `key` (a key the server named). */
+/** A link to `route` landing on parameter `key` (a key the server named). */
+export function keyHref(route: Route, key: string): string {
+  return `${href(route)}/${encodeURIComponent(key)}`;
+}
+
+/** A link to the settings screen, scrolled to parameter `key`; a machine row forwards to Machine. */
 export function settingHref(key: string): string {
-  return `${href('settings')}/${encodeURIComponent(key)}`;
+  return keyHref('settings', key);
+}
+
+/** A file the server serves (a device drawing), as an absolute URL: a relative `url()` given to CSS
+ *  through a custom property resolves against the stylesheet that reads it (`assets/`), not the page. */
+export function fileUrl(src: string): string {
+  return new URL(src, document.baseURI).href;
 }

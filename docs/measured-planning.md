@@ -386,7 +386,7 @@ its own, and on a shared pool there is no second tier to fill.
 plan without it, interleaved, on #321's desktop and on a single small card like #330's. On machines
 without a device of their own, an unchanged plan.
 
-**Status: built, judgement owed.** What landed (`choose_device_tier` in `core/src/plan/planner.cpp`):
+**Status: built, judgement owed.** What landed (`choose_device_tier` in `core/src/plan/rule_device_tier.cpp`):
 
 - **Correctness.** Gates G25a-c: the device cache over resident experts, over streamed experts, and
   over streamed experts under n-gram speculation, each byte-identical to the same placement with the
@@ -455,7 +455,8 @@ without a device of their own, an unchanged plan.
   a request's time decides, on a card as on shared memory (`request_costs`): on a rented 16 GB card
   with Qwen3.6-35B the cache decoded 52 tok/s against the fitter's 56.8 and computed a 4612-token
   prompt at 1252 tok/s against 1896. The two prompt rates count only where they were measured on
-  prompts alike in length, within a doubling (`prompt_lengths_alike`, `*_prompt_at`): a prompt's rate
+  prompts alike in length, within a doubling, and alike to the prompt a request brings
+  (`prompt_lengths_alike`, `prompt_rate_answers`, `*_prompt_at`): a prompt's rate
   grows with its length, and on another rented 16 GB card a cache timed on a 40-token prompt read 63
   tok/s against the fitter's 571 on 4612 tokens, where it computed those 4612 at 1890. Otherwise the
   decode decides; no load is opened only to time a prompt. On a machine whose devices read the host's memory (`shared_device_cache`),
@@ -513,7 +514,7 @@ without a device of their own, an unchanged plan.
   layer, a model held whole on its devices) and `decode_device_cache_mb`. They are keys of the same `bmoe-measured-knobs 1` line, which an older
   engine reads past and which, missing, read as not measured. A later load's figure replaces the
   whole measurement, never half of it, and it counts in `verdicts()`, so the front-end keeps it.
-- **How the plan uses it** (`planner.cpp`, `calibrate_decode_cost`). Only for the configuration it
+- **How the plan uses it** (`rule_ledger.cpp`, `calibrate_decode_cost`). Only for the configuration it
   was measured under: the plan's decode thread count (the one `choose_threads` will settle on) and the
   same placement on the devices; otherwise a `decode-cost` decision says the decode is priced from
   the probes and why. Compute: the ratio between the measured compute and what the cost model prices
@@ -532,9 +533,29 @@ without a device of their own, an unchanged plan.
   the prior and the curve, never above the replay; an empty record leaves the plan as it is);
   record round-trip checks in the `knob_trial` test; gate G24d, a streamed decode with no trial whose
   answer is the resident one and whose record carries the decode's cost.
-- **Not done.** The read rate is not calibrated: the expert lane's price stays the storage probe's,
-  so where the flash waits are what the plan got wrong this does not correct it. A load that runs the
-  plan `bmoe-server` holds keeps that plan on `GET /api/plan` until the next measurement or load.
+- **The read rate** (#876, superseding #790). The same windows sum the bytes the read lanes delivered
+  and the time they took to read them: a token's read wait where reads are serial, and under overlap
+  the lanes' busy time over their count, which is at most the time they took, so the rate can only
+  read high: `decode_read_mibs`, at `decode_io_lanes` lanes, replaced whole with the decode's cost.
+  The next plan on the same lane count scales the storage curve by the decode's rate over the probe's
+  (`StorageFacts::rate_scale`, `calibrate_storage`), so every flash price (the ranking's expert lane, a
+  side's streamed share, the device tiers' misses) reads what the decode read beside its compute.
+  Never above 1: a decode that read faster than the probe was served from the system's file cache,
+  which promises nothing for the next load.
+- **The reads no lane makes.** A device expert cache whose backend refuses the in-place fill copies
+  its misses out of the model's mapping, and the copying thread faults them in inside the step's
+  compute: no lane reads, `io_ms` is 0, and the time shows only beside the CSV's `majflt`. The same
+  windows fit a step's seconds on the major faults it took (`FaultCost`, a least-squares slope; 0 until
+  the faults varied, or where they cost nothing measurable): `decode_fault_s`. The storage probe
+  counts the faults its own copy took (`mapped_copy_fault_bytes`), so the next plan prices a copied
+  miss at the decode's bytes per second, ahead of the probe's copy and the one-lane stand-in
+  (`miss_read`). A platform that counts no faults leaves it unmeasured and says so in the log. A
+  `read-rate` decision states what was used. Checked by planner checks (scaled, clamped, another lane
+  count, the token's predicted cost moving, the copy-rate precedence), the fit's checks and a record
+  round trip; the on-device run is owed.
+- **Not done.** A load that runs the plan `bmoe-server` holds keeps that plan on `GET /api/plan`
+  until the next measurement or load. A fault's bytes are the probe's, not the decode's: a decode
+  whose faults read ahead differently from the probe's copy is priced at the probe's bytes per fault.
 - **Status:** built, host-checked; the phone run that judges it is owed.
 
 **The request mix.** The same record also keeps how the machine is used, on every load and whatever
@@ -584,10 +605,12 @@ side but the rate the next plan prices a warm at
 times, it is kept at what it decoded less the rate probe's settling window, so both sides are compared once
 their cache is warm.
 
-A load that drafts times no side but the draft's own (`spec_tps`, `drafter_tps`). Its tokens per second
+A load that drafts times the draft's own side (`spec_tps`, `drafter_tps`) or, where the caller typed the
+draft, the device tier's, in rates of their own (`device_cache_draft_tps`, `no_device_cache_draft_tps`)
+that only another drafting load's is compared with. It times no other side. Its tokens per second
 count the drafts its verifies accepted, so its rate compares with no side timed without them: on a rented
 24 GB card an n-gram load recorded 151.6 tok/s for the file's mapping against 105.3 for the experts' copy,
-and every load after turned the copy off and decoded 30-40% slower. The session does not time it
+and every load after turned the copy off and decoded 30-40% slower. The session does not time such a side
 (`record_side_rate` keeps nothing else from a drafting load), and the experts' copy's rule does not ask such a
 load to time its unmeasured side, which also waits while a load times a draft. The device tier's, the width's and the shared-memory device's rules
 never serve a side in order to time it: they serve the side measured or priced faster and time that, so a
@@ -726,18 +749,31 @@ second, and a load that finished wrote `MTL0:kept`.
 
 ### A device that failed under the graph
 
-A compute backend that loses its device in the middle of a graph throws from inside `llama_decode`
-(ggml's Vulkan backend does on a device lost). The session catches it around a turn's prefill and
-decode, and fails the turn like a decode that returned an error: not recoverable, so the server closes
-the session and says why rather than counting a turn that will never end (#775). Where the throw came
-from a prompt pass and a device computes part of the graph, the width that pass ran at is written to
-the model's record
+A compute backend that loses its device in the middle of a graph fails the graph, and `llama_decode`
+returns an error (ggml's Vulkan backend since the 0.60 base), or throws from inside it. The session catches
+a throw around a turn's prefill and decode, and either way fails the turn: not recoverable, so the server
+closes the session and says why rather than counting a turn that will never end (#775). Where a prompt pass,
+or the first graph after the prompt, failed and a device computes part of the graph, the width of the prompt's
+widest pass is written to the model's record: a device's graph is queued, so a loss shows on a later one, and the
+last pass of a prompt is a few tokens wide. A prompt of a few tokens records nothing
 (`device_failed_width=<n>`, the narrowest any load failed at, scoped to this machine and engine like
 every other measurement), and the next plan hands the device half of it (`cap_failed_width`, a
 Measured `ubatch` decision that names the failure, and a width trial armed against the wider width
-is dropped). A failure at that width halves it again. A throw from anything else in a turn (a decode
+is dropped). A failure at that width halves it again. A failure of anything else in a turn (a decode
 step, a host allocation, an image encoder) fails the turn the same way and records nothing: the width
 the plan narrows is the prompt's, and only a prompt pass can say it was too wide.
+
+An error a backend returned is not yet a lost device. Metal answers the same way where another program holds
+the memory for a moment, and the record is never forgotten: one bad minute would narrow every later prompt of
+the model. So where the error was returned, each device of the run computes one addition on a backend opened
+anew, and the width is kept only where one cannot (`Impl::device_lost`). A throw from inside a prompt
+pass needs no such check.
+
+A loss that a backend reports only on its next graph must not be read as something else. Routing ids copied
+from a device that name no expert end the turn as a device that failed (`RouterHook::check_device_routing`),
+before the CPU's matmul asserts on them. A sequence that differs from the host's is decoded on the device
+once more before "its answers differ" is kept. A device probed in a child process computes one addition at
+the end, so one lost under the measurements is a probe that failed, not a device with nothing measured.
 
 The width is the lever because it is the work one graph hands a device: a pass 8192 tokens wide over a
 32k context is one attention node of several TFLOP, a single dispatch a driver's job watchdog may end.

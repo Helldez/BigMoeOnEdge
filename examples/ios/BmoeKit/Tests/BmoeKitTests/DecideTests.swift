@@ -20,6 +20,6 @@ final class DecideTests: XCTestCase {
         XCTAssertEqual(r.scores[0].probability, 0.1, accuracy: 1e-4)
         XCTAssertEqual(r.scores[1].probability, 0.9, accuracy: 1e-4)
         XCTAssertEqual(r.scores[2].probability, 0)
-        XCTAssertEqual(r.metrics, "prefill 0.9s (32 tok, 180 reused) · context kept 48 MiB")
+        XCTAssertEqual(r.metrics, "prefill 0.9s (32 tok, 180 reused), context kept 48 MiB")
     }
 }

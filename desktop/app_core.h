@@ -53,11 +53,16 @@ std::string server_origin(int port);
 // How the app learns that the server it started is serving. It asks the one route that needs no
 // key under any access policy (the server's `/health`, check_access): serving on the network puts a
 // key on every other route, and the app asks before it holds one, so asking `/api/info` read a
-// running server as one that never started (#644). Any answer is the server's: the port is the one
-// it wrote in its port file, and the status only says whether a model is loaded yet, which is not
-// what is being asked. `http_status` is 0 where nothing answered.
+// running server as one that never started (#644). A 503 for an unloaded model is a
+// serving engine. Only the dedicated startup reply asks the supervisor to keep waiting.
 inline constexpr const char * kServerReadyPath = "/health";
-bool server_is_serving(int http_status);
+struct ServerReadiness {
+    bool serving = false;
+    int step = 0;
+    bool probing = false;
+    std::string module;
+};
+ServerReadiness server_readiness(int status, const std::string & body);
 
 // Whether `url` is a page of `origin`: the same scheme, host and port, and nothing more. A prefix
 // match would take "http://127.0.0.1:8765.evil" for the server.

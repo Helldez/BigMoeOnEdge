@@ -1,18 +1,15 @@
 #include "model_library.h"
 
 #include "download_policy.h"
+#include "fs_util.h"
+#include "hf_cache.h"
 #include "model_delete.h"
 #include "model_files.h"
 #include "sha256.h"
 
 #include "bmoe/probe.h"
 
-// The server never starts a child in a directory of its own, and the header's detection of the
-// chdir file action trusts any libc that is not glibc or Apple's to have it, which bionic does not
-// (its _np spelling arrives with API 34). Off everywhere, so the one header compiles on every libc.
-#define SUBPROCESS_HAVE_CWD 0
-#include "sheredom/subprocess.h"
-
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -24,12 +21,6 @@ namespace fs = std::filesystem;
 namespace bmoe::server {
 
 namespace {
-
-uint64_t file_size_or_zero(const fs::path & p) {
-    std::error_code ec;
-    const auto n = fs::file_size(p, ec);
-    return ec ? 0 : (uint64_t) n;
-}
 
 bool has_exact_size(const fs::path & p, uint64_t bytes) {
     std::error_code ec;
@@ -61,7 +52,7 @@ read_catalog(std::istream & in, const std::string & endpoint, std::vector<std::s
         std::string refusal;
         for (const json & f : m.at("files")) {
             CatalogFile cf{f.at("name").get<std::string>(), f.at("url").get<std::string>(),
-                           f.value("bytes", (uint64_t) 0), f.value("sha256", "")};
+                           f.value("bytes", (uint64_t) 0), f.value("sha256", ""), f.value("beside", false)};
             for (char & c : cf.sha256)
                 if (c >= 'A' && c <= 'F') c = (char) (c - 'A' + 'a');
             if (refusal.empty()) refusal = file_refusal(cf, endpoint);
@@ -83,6 +74,7 @@ json catalog_json(const std::vector<CatalogEntry> & entries) {
         for (const CatalogFile & f : e.files) {
             json jf{{"name", f.name}, {"url", f.url}, {"bytes", f.bytes}};
             if (!f.sha256.empty()) jf["sha256"] = f.sha256;
+            if (f.beside) jf["beside"] = true;
             files.push_back(std::move(jf));
         }
         models.push_back({{"id", e.id}, {"title", e.title}, {"quant", e.quant}, {"blurb", e.blurb}, {"files", files}});
@@ -208,10 +200,7 @@ ModelLibrary::~ModelLibrary() {
     }
     for (auto & kv : jobs) {
         kv.second->cancel = true;
-        {
-            std::lock_guard<std::mutex> lk(kv.second->proc_m);
-            if (kv.second->proc) subprocess_terminate(static_cast<subprocess_s *>(kv.second->proc));
-        }
+        kv.second->stop.stop();
         if (kv.second->thread.joinable()) kv.second->thread.join();
     }
 }
@@ -230,47 +219,104 @@ ModelLibrary::ModelFacts ModelLibrary::probe(const std::string & path) {
     ModelFacts facts;
     facts.arch = m.arch;
     facts.streamable = m.ok && m.is_moe;
-    const GgufHeaderFacts header = probe_gguf_header(path.c_str());
-    facts.role = file_role_name(file_role(header));
-    facts.name = header.name;
+    const GgufHeaderFacts head = header(path);
+    facts.role = file_role_name(file_role(head));
+    facts.name = head.name;
     std::lock_guard<std::mutex> lk(m_);
     facts_cache_[path] = {stamp, facts};
     return facts;
 }
 
-std::string ModelLibrary::projector_for(const std::string & path) {
-    const GgufHeaderFacts model = probe_gguf_header(path.c_str());
-    if (!model.ok || file_role(model) != FileRole::Model) return "";
-    std::error_code ec;
-    const fs::path folder = fs::u8path(path).parent_path();
-    std::vector<CompanionFile> files;
-    for (const fs::directory_entry & e : fs::directory_iterator(folder, ec)) {
-        if (ec) break;
-        if (!e.is_regular_file(ec) || e.path().extension() != ".gguf") continue;
-        const std::string p = e.path().u8string();
-        if (p == path) continue;
-        // Headers only (no tensor bytes), of files that are not this model: cheap, and the shards
-        // of a split model are not projectors and fall out at the role check.
-        files.push_back({p, probe_gguf_header(p.c_str())});
+GgufHeaderFacts ModelLibrary::header(const std::string & path) {
+    const FileStamp stamp = file_stamp(path);
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        auto it = headers_.find(path);
+        if (it != headers_.end() && it->second.first == stamp) return it->second.second;
     }
-    return bmoe::server::projector_for(model, files);
+    const GgufHeaderFacts h = probe_gguf_header(path.c_str());
+    std::lock_guard<std::mutex> lk(m_);
+    headers_[path] = {stamp, h};
+    return h;
 }
 
-std::string ModelLibrary::drafter_for(const std::string & path) {
-    const GgufHeaderFacts model = probe_gguf_header(path.c_str());
-    if (!model.ok || file_role(model) != FileRole::Model) return "";
-    std::error_code ec;
-    const fs::path folder = fs::u8path(path).parent_path();
+// Headers only (no tensor bytes), of files that are not this model; the shards of a split model fall
+// out at the role check.
+std::vector<CompanionFile> ModelLibrary::beside(const std::string & path) {
     std::vector<CompanionFile> files;
-    for (const fs::directory_entry & e : fs::directory_iterator(folder, ec)) {
-        if (ec) break;
-        if (!e.is_regular_file(ec) || e.path().extension() != ".gguf") continue;
+    std::error_code ec;
+    for (const fs::directory_entry & e : fs::directory_iterator(fs::u8path(path).parent_path(), ec)) {
+        if (!e.is_regular_file(ec) || !is_gguf_name(e.path().filename().u8string())) continue;
         const std::string p = e.path().u8string();
-        if (p == path) continue;
-        // Headers only, as above.
-        files.push_back({p, probe_gguf_header(p.c_str())});
+        if (p != path) files.push_back({p, header(p), file_size_or_zero(e.path())});
     }
-    return bmoe::server::drafter_for(model, files);
+    return files;
+}
+
+std::string ModelLibrary::companion_used(CompanionKind kind, const std::string & path, const std::string & named) {
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return named;
+    // Beyond its header, an adapter is asked of its weights (fits); a file that fails is not named.
+    CompanionFile own;
+    if (!named.empty() && (kind != CompanionKind::Adapter || fits(kind, path, named))) own = {named, header(named), 0};
+    // Nothing named: the file downloaded with the model is the publisher's word that the two go together,
+    // where several in the folder fit it.
+    if (own.path.empty() && kind == CompanionKind::Projector) {
+        const std::string with = downloaded_with(path);
+        if (!with.empty()) own = {with, header(with), 0};
+    }
+    return bmoe::server::companion_used(kind, model, own, beside(path));
+}
+
+std::string ModelLibrary::downloaded_with(const std::string & path) const {
+    const fs::path model = fs::u8path(path), dir = fs::u8path(models_dir());
+    std::error_code ec;
+    if (!fs::equivalent(model.parent_path(), dir, ec) || ec) return "";
+    const std::string name = model.filename().u8string();
+    std::lock_guard<std::mutex> lk(m_);
+    for (const std::vector<CatalogEntry> * entries : {&added_, &catalog_})
+        for (const CatalogEntry & e : *entries) {
+            if (e.files.front().name != name) continue;
+            for (const CatalogFile & f : e.files)
+                if (f.beside && has_exact_size(dir / fs::u8path(f.name), f.bytes))
+                    return (dir / fs::u8path(f.name)).u8string();
+        }
+    return "";
+}
+
+bool ModelLibrary::fits(CompanionKind kind, const std::string & path, const std::string & file) {
+    if (!companion_fits(kind, header(path), header(file))) return false;
+    if (kind != CompanionKind::Adapter) return true;
+    AdapterCheck now{model_set_stamp(path), file_stamp(file), false};
+    const std::pair<std::string, std::string> key{path, file};
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        const auto it = adapter_checks_.find(key);
+        if (it != adapter_checks_.end() && it->second.model == now.model && it->second.file == now.file)
+            return it->second.fits;
+    }
+    now.fits = probe_lora_fits(path.c_str(), file.c_str());
+    std::lock_guard<std::mutex> lk(m_);
+    adapter_checks_[key] = now;
+    return now.fits;
+}
+
+std::vector<ParamFile> ModelLibrary::companions_of(const std::string & path) {
+    std::vector<ParamFile> out;
+    const GgufHeaderFacts model = header(path);
+    if (!model.ok || file_role(model) != FileRole::Model) return out;
+    std::set<std::string> seen;
+    const auto add = [&](const std::string & file) {
+        if (!seen.insert(fs::u8path(file).lexically_normal().generic_u8string()).second) return;
+        for (const CompanionKind kind : k_companion_kinds)
+            if (fits(kind, path, file)) out.push_back({kind, file});
+    };
+    for (const CompanionFile & f : beside(path))
+        add(f.path);
+    for (const std::string & root : model_roots())
+        for (const ModelFiles & m : scan_model_files(root))
+            add((fs::u8path(root) / fs::u8path(m.folder) / fs::u8path(m.first)).u8string());
+    return out;
 }
 
 const CatalogEntry * ModelLibrary::find(const std::string & id) const {
@@ -315,15 +361,39 @@ bool ModelLibrary::running_locked(const std::string & id) const {
     return job != jobs_.end() && !job->second->finished;
 }
 
-bool ModelLibrary::wait_unless_cancelled(Job & job, std::chrono::seconds d) {
+bool ModelLibrary::wait_unless_cancelled(Job & job, std::chrono::milliseconds d) {
     // Short naps, so a cancel during the wait between attempts is answered at once, not a minute on.
-    constexpr auto kCancelPoll = std::chrono::milliseconds(200);
+    constexpr auto k_cancel_poll = std::chrono::milliseconds(200);
     const auto until = std::chrono::steady_clock::now() + d;
     while (std::chrono::steady_clock::now() < until) {
         if (job.cancel) return false;
-        std::this_thread::sleep_for(kCancelPoll);
+        std::this_thread::sleep_for(k_cancel_poll);
     }
     return !job.cancel;
+}
+
+ModelLibrary::FileClaim::FileClaim(ModelLibrary & lib, const std::string & name, Job & job) : lib_(lib), name_(name) {
+    constexpr auto k_claim_poll = std::chrono::milliseconds(200);
+    do {
+        std::lock_guard<std::mutex> lk(lib_.m_);
+        held_ = !job.cancel && lib_.writing_.insert(name_).second;
+    } while (!held_ && wait_unless_cancelled(job, k_claim_poll));
+}
+
+ModelLibrary::FileClaim::~FileClaim() {
+    if (!held_) return;
+    std::lock_guard<std::mutex> lk(lib_.m_);
+    lib_.writing_.erase(name_);
+}
+
+std::string ModelLibrary::running_file_locked(const std::vector<std::string> & names) const {
+    for (const auto & [id, job] : jobs_) {
+        const CatalogEntry * e = job->finished ? nullptr : find(id);
+        if (!e) continue;
+        for (const CatalogFile & f : e->files)
+            if (std::find(names.begin(), names.end(), f.name) != names.end()) return f.name;
+    }
+    return "";
 }
 
 void ModelLibrary::list_dir(const std::string & dir, json & out) {
@@ -341,11 +411,13 @@ void ModelLibrary::list_dir(const std::string & dir, json & out) {
         const bool has_first = !m.files.empty() && m.files.front() == m.first;
         const ModelFacts facts = has_first ? probe(first.u8string()) : ModelFacts{};
         // The projector beside it, by header: a model with one reads images once loaded.
-        const std::string projector = has_first && facts.role == "model" ? projector_for(first.u8string()) : "";
+        const std::string projector =
+            has_first && facts.role == "model" ? companion_used(CompanionKind::Projector, first.u8string()) : "";
         out.push_back({{"name", m.first},
                        {"path", first.generic_u8string()},
                        {"dir", root.generic_u8string()},
                        {"folder", m.folder},
+                       {"repo", hf_cached_repo_id(first)},
                        {"bytes", bytes},
                        {"shards", m.count},
                        {"files", files},
@@ -379,6 +451,29 @@ json ModelLibrary::list() {
         }
         local = std::move(unique);
     }
+    // A companion file says which of the models listed it goes with: its name alone seldom does.
+    for (json & c : local) {
+        const std::string role = c.value("role", "");
+        if (role.empty() || role == file_role_name(FileRole::Model) || role == file_role_name(FileRole::Other))
+            continue;
+        json models = json::array(), fit_only = json::array();
+        for (const json & m : local) {
+            if (m.value("role", "") != file_role_name(FileRole::Model)) continue;
+            // The projector a load of the model uses, or a file of another kind that fits it. A projector
+            // that only fits is no load's by itself (model_files.h: companion_for): said apart, as one
+            // a person may choose.
+            bool goes = !m.value("projector", "").empty() && m["projector"] == c["name"];
+            for (const CompanionKind kind : k_companion_kinds)
+                if (kind != CompanionKind::Projector)
+                    goes = goes || fits(kind, m.value("path", ""), c.value("path", ""));
+            if (goes)
+                models.push_back(m.value("name", ""));
+            else if (fits(CompanionKind::Projector, m.value("path", ""), c.value("path", "")))
+                fit_only.push_back(m.value("name", ""));
+        }
+        c["goes_with"] = std::move(models);
+        if (!fit_only.empty()) c["fits"] = std::move(fit_only);
+    }
 
     json catalog = json::array();
     std::lock_guard<std::mutex> lk(m_);
@@ -404,6 +499,7 @@ json ModelLibrary::list() {
         for (const CatalogFile & f : e.files) {
             json jf{{"name", f.name}, {"bytes", f.bytes}, {"url", f.url}};
             if (!f.sha256.empty()) jf["sha256"] = f.sha256;
+            if (f.beside) jf["beside"] = true;
             files.push_back(std::move(jf));
         }
         catalog.push_back({{"id", e.id},
@@ -417,7 +513,7 @@ json ModelLibrary::list() {
                            {"received", have.received},
                            {"partial", have.partial && std::string(status) == "available"},
                            {"added", added},
-                           {"note", e.files.size() > 1 ? std::to_string(e.files.size()) + " shards" : ""}});
+                           {"note", e.shards() > 1 ? std::to_string(e.shards()) + " shards" : ""}});
     }
     json scan = json::array();
     for (size_t i = 1; i < roots.size(); ++i)
@@ -479,31 +575,45 @@ ModelLibrary::DownloadRefusal ModelLibrary::delete_partial(const std::string & i
     std::vector<std::string> names;
     for (const CatalogFile & f : e->files)
         names.push_back(f.name);
+    const std::string busy = running_file_locked(names);
+    if (!busy.empty()) return {409, busy + " belongs to a download that is running: cancel it first"};
     std::string err;
     if (!delete_partial_files(models_dir(), names, freed, err)) return {500, err};
     return {};
 }
 
-ModelLibrary::DownloadRefusal
-ModelLibrary::delete_model(const std::string & rel, const std::string & loaded, uint64_t & freed) {
+ModelLibrary::DownloadRefusal ModelLibrary::delete_model(const std::string & rel,
+                                                         const std::string & root,
+                                                         const std::vector<std::string> & deletable,
+                                                         const std::string & loaded,
+                                                         uint64_t & freed) {
     freed = 0;
     ModelDeletion d;
     bool not_found = false;
     std::string err;
-    const std::string dir = models_dir();
+    const std::string models = models_dir();
+    std::string dir = models;
+    if (!root.empty()) {
+        // The root is matched against the folders allowed, by identity, never used as the client
+        // spelled it: a client names one of those folders, not a place on disk.
+        dir.clear();
+        for (const std::string & r : deletable) {
+            std::error_code ec;
+            if (fs::equivalent(fs::u8path(r), fs::u8path(root), ec) && !ec) {
+                dir = r;
+                break;
+            }
+        }
+        if (dir.empty()) return {403, "models are deleted from the models folder or a folder added here"};
+    }
     if (!find_model_to_delete(dir, rel, d, not_found, err)) return {not_found ? 404 : 400, err};
     if (deletion_touches(d, loaded)) return {409, rel + " is loaded: unload it first"};
     std::lock_guard<std::mutex> lk(m_);
     // A download writes its files at the top of the models folder, by the names its entry lists.
-    if (d.folder.empty())
-        for (const auto & [id, job] : jobs_) {
-            if (job->finished) continue;
-            const CatalogEntry * e = find(id);
-            if (!e) continue;
-            for (const CatalogFile & f : e->files)
-                for (const std::string & n : d.names)
-                    if (f.name == n) return {409, n + " belongs to a download that is running: cancel it first"};
-        }
+    if (d.folder.empty() && dir == models) {
+        const std::string busy = running_file_locked(d.names);
+        if (!busy.empty()) return {409, busy + " belongs to a download that is running: cancel it first"};
+    }
     const bool ok = delete_model_files(dir, d, freed, err);
     for (const std::string & p : d.paths)
         facts_cache_.erase(p);
@@ -516,8 +626,7 @@ bool ModelLibrary::cancel_download(const std::string & id) {
     auto it = jobs_.find(id);
     if (it == jobs_.end() || it->second->finished) return false;
     it->second->cancel = true;
-    std::lock_guard<std::mutex> plk(it->second->proc_m);
-    if (it->second->proc) subprocess_terminate(static_cast<subprocess_s *>(it->second->proc));
+    it->second->stop.stop();
     return true;
 }
 
@@ -528,6 +637,13 @@ void ModelLibrary::run_download(const CatalogEntry & e, Job & job) {
     uint64_t done = 0;
 
     for (const CatalogFile & f : e.files) {
+        // Two quantizations of one repository share its projector: the second download waits for the
+        // first to finish with that file, then finds it here.
+        const FileClaim claim(*this, f.name, job);
+        if (!claim.held()) {
+            publish(e.id, f.name, done, total, "cancelled", "");
+            return;
+        }
         std::string part_u8;
         if (!partial_file_path(job.dir, f.name, part_u8)) {
             publish(e.id, f.name, done, total, "error",
@@ -556,48 +672,26 @@ void ModelLibrary::run_download(const CatalogEntry & e, Job & job) {
         // download over flaky Wi-Fi finishes on its own instead of waiting for the user to press
         // Download again (download_policy.h says which failures and how long between them).
         for (int attempt = 1;; ++attempt) {
-            const char * cmd[] = {"curl",        "-L",      "--fail",       "--retry",       "3",
-                                  "-sS",         "--proto", protos.c_str(), "--proto-redir", protos.c_str(),
-                                  "-C",          "-",       "-o",           part_s.c_str(),  "--",
-                                  f.url.c_str(), nullptr};
-            subprocess_s proc;
-            const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                             subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
-            if (subprocess_create(cmd, opts, &proc) != 0) {
+            const CurlDownload d = curl_download(
+                f.url, protos, part_s, /*resume*/ true, /*give_up_stalled*/ false,
+                [&](uint64_t on_disk) {
+                    publish(e.id, f.name, done + on_disk, total, "running", "");
+                    return true;
+                },
+                &job.stop);
+            if (!d.started) {
                 publish(e.id, f.name, done, total, "error", "could not start curl: is it installed and on PATH?");
                 return;
             }
-            {
-                std::lock_guard<std::mutex> lk(job.proc_m);
-                job.proc = &proc;
-            }
-            while (subprocess_alive(&proc)) {
-                publish(e.id, f.name, done + file_size_or_zero(part), total, "running", "");
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            }
-            int rc = 0;
-            subprocess_join(&proc, &rc);
-            std::string output;
-            if (FILE * out = subprocess_stdout(&proc)) {
-                char buf[256];
-                while (std::fgets(buf, sizeof(buf), out))
-                    output += buf;
-            }
-            {
-                std::lock_guard<std::mutex> lk(job.proc_m);
-                job.proc = nullptr;
-            }
-            subprocess_destroy(&proc);
+            const int rc = d.code;
 
             if (job.cancel) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "cancelled", "");
                 return;
             }
             if (rc == 0) break;
-            while (!output.empty() && (output.back() == '\n' || output.back() == '\r'))
-                output.pop_back();
-            const std::string why = "curl exited with " + std::to_string(rc) + (output.empty() ? "" : ": " + output);
-            if (!is_transient_curl_exit(rc) || attempt >= kDownloadMaxAttempts) {
+            const std::string why = curl_failure(rc, d.output);
+            if (!is_transient_curl_exit(rc) || attempt >= k_download_max_attempts) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "error",
                         why + (attempt > 1 ? " (after " + std::to_string(attempt) + " attempts)" : "") +
                             "; the partial file is kept");
@@ -607,7 +701,7 @@ void ModelLibrary::run_download(const CatalogEntry & e, Job & job) {
             const std::chrono::seconds wait = download_retry_delay(attempt);
             publish(e.id, f.name, done + file_size_or_zero(part), total, "running",
                     why + "; resuming in " + std::to_string(wait.count()) + " s (attempt " +
-                        std::to_string(attempt + 1) + " of " + std::to_string(kDownloadMaxAttempts) + ")");
+                        std::to_string(attempt + 1) + " of " + std::to_string(k_download_max_attempts) + ")");
             if (!wait_unless_cancelled(job, wait)) {
                 publish(e.id, f.name, done + file_size_or_zero(part), total, "cancelled", "");
                 return;

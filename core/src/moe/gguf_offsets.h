@@ -34,6 +34,9 @@ struct GgufOffsets {
     // what turns an embedding table from a residency cost into a per-token demand. Filled from the
     // same parse as everything else rather than from a second one.
     std::unordered_map<std::string, uint64_t> rows_by_name;
+    // tensor name -> its element count (the product of its extents): a model's parameters, which
+    // say how large it is whatever its quantisation does to its bytes.
+    std::unordered_map<std::string, uint64_t> elems_by_name;
     // Every tensor's name with the third extent of a 3-D one (0 for any other rank): the two facts
     // that tell a routed expert weight from everything else in the file (bmoe/expert_layout.h),
     // read off the same parse.
@@ -54,6 +57,11 @@ struct GgufOffsets {
 // split set. Returns ok=false if any file cannot be opened as gguf or a shard is missing.
 GgufOffsets read_gguf_offsets(const char * path);
 
+// Whether `adapter` holds low-rank deltas of `model`'s own weights: at least one `<weight>.lora_a` /
+// `.lora_b` pair, and every pair of a weight the model has, at that weight's width on both sides.
+// The check llama.cpp makes when it loads an adapter, on the two files' tensor lists alone.
+bool lora_matches(const GgufOffsets & model, const GgufOffsets & adapter);
+
 // The handful of model metadata needed BEFORE the model is loaded: the architecture (to
 // build arch-prefixed metadata keys) and the MoE expert counts. Read via the public gguf
 // API, so no per-architecture constants leak into the engine — the arch string drives the
@@ -62,7 +70,11 @@ struct GgufModelInfo {
     std::string arch;
     int n_expert = 0;
     int n_expert_used = 0;
-    int n_embd = 0; // hidden state width: what a tensor crossing a backend boundary carries
+    // Hidden state width: what a tensor crossing a backend boundary carries. For a projector, the
+    // width it hands the model (`<arch>.<modality>.projection_dim`), so the two compare.
+    int n_embd = 0;
+    // Whether that width came from an encoder's projection: the file is a projector by its keys.
+    bool projects = false;
     // `<arch>.attention.sliding_window`: how many positions a windowed layer attends to, 0 for a
     // model without one. A context checkpoint of such a layer copies that many cells.
     int n_swa = 0;
@@ -77,6 +89,10 @@ struct GgufModelInfo {
     bool reads_target = false;
     int n_target_layers = 0;   // the length of `<arch>.target_layers`, 0 where it names none
     int target_layer_max = -1; // the deepest layer it names, -1 where it names none
+    // The lowest block any of its tensors belongs to, -1 where none does. A model's prediction heads
+    // cut out into a file of their own may keep the model's block count; their tensors still start
+    // at the first head block, which is how such a file is told from the model.
+    int first_block = -1;
     // The vocabulary: `tokenizer.ggml.tokens`' count and a hash of the tokenizer's model and every
     // token's text (0 where the file carries no tokenizer).
     int n_vocab = 0;
@@ -84,6 +100,12 @@ struct GgufModelInfo {
     // `general.name`: the base model the conversion wrote this file from. A model and the companion
     // files of the same conversion (its projector) carry the same one, which is how they are paired.
     std::string name;
+    // Which file of a split set this is, by the keys gguf-split writes into every file of one:
+    // `split.no` (0-based), `split.count` and `split.tensors.count` (the set's tensors, the same in
+    // every file of it). -1 / 0 / 0 for a file that is not part of a split.
+    int split_no = -1;
+    int split_count = 0;
+    int split_tensors = 0;
     bool ok = false;
 };
 

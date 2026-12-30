@@ -18,6 +18,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,7 +29,7 @@ namespace bmoe::server {
 // How many event streams may be open at once. Every open UI (a browser tab, a phone app) holds one
 // for its lifetime; eight is more tabs than a person watches at once, and small enough that the
 // streams, the running chat turn and the turns waiting behind it still leave the server's workers
-// room to answer everything else (the pool is sized from this, in http_server.cpp).
+// room to answer everything else (the pool is sized from this, in server_run.cpp).
 inline constexpr size_t k_max_event_streams = 8;
 
 class EventBus {
@@ -52,6 +53,13 @@ public:
 
     void publish(const std::string & event, const json & data, Audience audience = Audience::Everyone);
 
+    // One in-process reader of every event, called on the publishing thread before the streams get
+    // it: what the server itself keeps of the events (the metrics records). It must be quick and
+    // must not publish. An empty function removes it; set_listener returns once no call to the old
+    // one is under way, so its owner may go.
+    using Listener = std::function<void(const std::string & event, const json & data)>;
+    void set_listener(Listener l);
+
     // Wake every subscriber and make next() report closed: the server is stopping.
     void close_all();
 
@@ -62,10 +70,12 @@ public:
     static std::string frame(const std::string & event, const json & data);
 
 private:
-    static constexpr size_t kMaxBacklog = 4096;
+    static constexpr size_t k_max_backlog = 4096;
     const size_t max_subs_;
     std::mutex m_;
     std::vector<std::shared_ptr<Queue>> subs_;
+    std::mutex listener_m_;
+    Listener listener_;
 };
 
 } // namespace bmoe::server

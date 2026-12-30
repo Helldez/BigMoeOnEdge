@@ -43,12 +43,18 @@
 
 namespace bmoe::server::agent {
 
-// Rounds one message may take: model answer, tool calls, results, again. A task that needs more is
-// stopped with a notice and can be continued with another message.
-inline constexpr int k_max_rounds_per_message = 30;
+// A round is a model answer, its tool calls and their results. After RunConfig::agent_rounds of them
+// on one message the run pauses on a card of this tool name, and goes on only if the person says so
+// (#947): stopping and sending another message would make a long run read its context again, which
+// on a machine without a GPU can take hours. The card is never a call: no model sees it.
+inline constexpr const char * k_keep_going_tool = "keep_going";
 // The same tool call failing the same way this many times in a row stops the run: a model that
 // repeats a refused call is not going to get a different answer.
 inline constexpr int k_max_same_failed_calls = 3;
+// The same call, name and arguments alike, asked this many times in one message stops the run too,
+// whatever it answered: a model going round a loop (a search that works, then a read that fails,
+// again) never repeats a failure twice in a row, and would otherwise spend every round on it.
+inline constexpr int k_max_repeated_calls = 5;
 // The most of a workspace's AGENTS.md the system prompt carries.
 inline constexpr size_t k_agents_md_max_bytes = 8 * 1024;
 // The most a person's own system prompt (a conversation's `system`) may hold: as AGENTS.md, a page of
@@ -205,9 +211,28 @@ private:
                   json & item_out);
     // One conversation's rounds, on the run's thread; the final answer's text.
     std::string run_rounds(Run & run, const std::string & conv_id);
+    // ---- one round (agent.cpp) ----
+    struct Round;      // the answer item a round shows, and the cards of the calls it writes
+    struct CallGuards; // what a run's rounds remember to stop a model going round in a loop
+    // Asks the model for one round, showing its answer and the calls it writes as they come.
+    ChatOutcome
+    stream_round(Run & run, const std::string & conv_id, const json & conv, const ChatRequest & req, Round & round);
+    // Cards from `from` on, whose calls will not run, end with why.
+    void drop_cards(
+        const std::string & conv_id, Round & round, size_t from, const std::string & state, const std::string & why);
+    // A round the model did not answer: what it showed is closed and the person told why. True when
+    // the round is asked again (the context was made to fit by shortening an old tool result).
+    bool retry_failed_round(
+        Run & run, const std::string & conv_id, Round & round, const ChatOutcome & out, bool & told_shortened);
+    // The finished answer, with the calls it holds, kept in the conversation.
+    void append_round(const std::string & conv_id, Round & round, RunResult & r);
+    // Runs the round's calls in order; false when the run stops before or during them.
+    bool settle_calls(Run & run, const std::string & conv_id, Round & round, const RunResult & r, CallGuards & guards);
     // `item_id`: the card the call already has from while it was written; empty for a new one.
     json run_tool(Run & run, const json & conv, const ChatToolCall & call, const std::string & item_id = "");
     bool wait_approval(Run & run, const std::string & conv_id, json & item);
+    // `rounds` made on this message: asks the person whether to go on. False stops the run.
+    bool keep_going(Run & run, const std::string & conv_id, int rounds);
     ChatOutcome ask_model(Run & run,
                           const json & conv,
                           const ChatRequest & req,
@@ -217,7 +242,11 @@ private:
                              const std::string & route,
                              const ChatRequest & req,
                              const std::function<bool(const TokenMetrics &)> & on_token);
-    ChatRequest build_request(const json & conv, const std::string & system, bool remote, bool think) const;
+    ChatRequest build_request(const json & conv,
+                              const std::string & system,
+                              bool remote,
+                              bool think,
+                              std::vector<std::string> & user_ids) const;
     // The server's settings as they stand now (AgentDeps::config), or the engine defaults without it.
     RunConfig settings() const;
     // The tools a round offers; `mcp` gets the MCP tools among them, by the name the model calls.
@@ -242,7 +271,7 @@ private:
     void notice(const std::string & conv, const std::string & level, const std::string & text);
     std::string live_state(const std::string & id, const std::string & stored) const;
     std::string workspace_path(const json & conv) const;
-    void finish_task(const std::string & task_id, const std::string & conv_id, const std::string & outcome);
+    void finish_task(const std::string & task_id, const std::string & conv_id, const std::string & outcome, int denied);
     void scheduler_loop();
 
     AgentDeps d_;

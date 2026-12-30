@@ -8,6 +8,10 @@ export type ParamValue = boolean | number | string;
 export interface ParamChoice {
   value: string;
   label: string;
+  /** A plan's finding against it, in the server's words: short, and the sentence. */
+  verdict?: { badge: string; why: string };
+  /** Entries of one physical card (one per backend that drives it) share this: of them, one is ticked. */
+  card?: string;
 }
 
 export interface ParamSwitch {
@@ -29,6 +33,11 @@ export interface ParamSpec {
   group_order?: number;
   /** A form shows the group's values without a control: a front-end sets them elsewhere. */
   group_read_only?: boolean;
+  /** Where a front-end shows the group: what the reply is (Settings), or how this machine runs it
+   *  (the Machine screen, beside the plan). Absent from an older server: the answer's. */
+  group_place?: 'answer' | 'machine' | (string & {});
+  /** The part of the machine a machine group is about, whose picture goes beside it. */
+  group_part?: 'compute' | 'memory' | 'storage' | (string & {});
   level: ParamLevel | (string & {});
   /** A settings form offers the row; the rest are the CLI's (the plan sets them). */
   form?: boolean;
@@ -50,6 +59,21 @@ export interface ParamSpec {
   special?: ParamSpecial[];
   lossy?: boolean;
   accepts_auto?: boolean;
+  /** Another value than the listed `choices` may be typed. */
+  custom?: boolean;
+  /** The value is a file that goes with the model: `choices` are the ones found, and another is picked
+   * with the system's file dialog. */
+  file?: boolean;
+  /** Several choices may hold at once: a form ticks them and stores their values joined by ',', or
+   * `empty_value` (named `empty_label`) with none ticked. */
+  multiple?: boolean;
+  empty_value?: string;
+  empty_label?: string;
+  /** What having no value of the person's is called ("Automatic", "Default"): a form offers it first,
+   * and taking it removes theirs. Absent on a row no form edits. */
+  automatic_label?: string;
+  /** What raising the value does and what lowering it does; on and off, for a switch. */
+  effects?: { label: string; text: string }[];
 }
 
 export interface ParamSpecial {
@@ -73,6 +97,8 @@ export interface ModelInfo {
   vision?: boolean;
   /** The projector file's name, "" without one. */
   projector?: string;
+  /** The LoRA adapter file that changes its answers, "" without one. */
+  lora?: string;
   /** What a CPU figure is read against: compute threads, and every thread busy in a decode. */
   compute_threads: number;
   busy_threads: number;
@@ -86,13 +112,27 @@ export interface Info {
   version: string;
   overlap_available: boolean;
   planner_available: boolean;
-  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number };
+  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number; backend_warnings?: string[] };
   state: ServerState;
   error: string;
   model: ModelInfo | null;
   generating: boolean;
   /** While `planning` or `loading`: seconds since that load began (absent from an older server). */
   load_elapsed_s?: number;
+  /** The model a load would open now (the settings' model), "" for none. */
+  load_model: string;
+  /** What came of the last load that did not open the model, until the next load or a dismissal
+   * (`POST /api/last-load/dismiss`); null for none, absent from an older server. */
+  last_load?: LastLoad | null;
+}
+
+/** A load that did not open the model: it failed (`failed`, `message` says why), or the engine itself
+ * stopped while it ran (`ended_engine`, said by the next start). `model` is the file name, `at` unix seconds. */
+export interface LastLoad {
+  model: string;
+  outcome: 'failed' | 'ended_engine' | (string & {});
+  message: string;
+  at: number;
 }
 
 export type PlanSource = 'measured' | 'derived' | 'policy' | 'operator' | 'unprobed';
@@ -106,6 +146,8 @@ export interface PlanDecision {
   brief?: string;
   /** `value` as a person reads it ("4.6 GiB", "pinned in memory"); `value` stays the raw one. */
   value_text?: string;
+  /** Who computes what this setting decides in this plan, in the words its choices use ("Where it runs"). */
+  now_text?: string;
   /** The knob's settings label, empty when the knob is not a parameter. */
   label?: string;
   /** A setting the plan decided, one it left (the person's, or unmeasured), or a note that is no setting. */
@@ -121,6 +163,8 @@ export interface PlanMemoryRow {
   locked: boolean;
   /** Held in turn with the expert cache (during a prompt), not beside it. */
   in_turn: boolean;
+  /** The row holds the model's own weights (the dense set, the expert cache, a card's layers). */
+  weights?: boolean;
 }
 
 /** One memory pool: the host's, or a device's that is its own. */
@@ -159,6 +203,112 @@ export interface PlanDevice {
   /** What the device does, or why it does nothing, in words. */
   badge?: string;
   why: string;
+  /** The backend that drives it, by its own name ("CUDA", "Metal"): shown, never branched on. */
+  backend?: string;
+  /** A code for a picture and a colour: the processor, a card with memory of its own, or a device
+   *  computing in the host's memory. */
+  kind?: 'cpu' | 'card' | 'shared' | (string & {});
+  /** Its picture, chosen by the server from catalog/devices.json. */
+  picture?: DevicePicture;
+}
+
+/** A device's picture: `src` under the UI's folder, with its credit where it is a photo. */
+export interface DevicePicture {
+  src: string;
+  alt?: string;
+  credit?: string;
+  source?: string;
+  license?: string;
+}
+
+/** The machine before any decision (`GET /api/plan`, `host`). */
+export interface PlanHost {
+  memory_total: number;
+  memory_installed: number;
+  /** What a model may hold now. */
+  holdable: number;
+  cores: number;
+  /** The storage's read rate, MiB/s; 0 when unmeasured. */
+  storage_mibs: number;
+  /** The machine in a sentence: the first line of the plan's account. */
+  text: string;
+  memory_picture?: DevicePicture;
+  storage_picture?: DevicePicture;
+}
+
+/** The model a plan was made for, as a person compares models. */
+export interface ModelFacts {
+  file_bytes: number;
+  /** The facts its check showed before the download; absent from an older server. */
+  arch?: string;
+  n_layer?: number;
+  n_moe_layer?: number;
+  /** What stays in memory while the experts stream. */
+  resident_bytes?: number;
+  dense_bytes: number;
+  expert_bytes: number;
+  token_cycle_bytes: number;
+  is_moe: boolean;
+  n_expert: number;
+  n_expert_used: number;
+  n_params: number;
+  n_params_active: number;
+  /** "35B parameters, 3.0B of them used for each token, 4.9 bits each". */
+  size_text: string;
+}
+
+/** One run this server made (`GET /api/runs`). */
+export interface RunEntry {
+  /** What `POST /api/runs/load` takes (absent from an older server). */
+  id?: string;
+  model: string;
+  started: number;
+  auto: boolean;
+  sentence?: string;
+  predicted_tok_s?: number;
+  measured_tok_s: number;
+  tokens: number;
+  changed: { key: string; label: string; value_text: string }[];
+  /** The run the loaded model is. */
+  current?: boolean;
+  /** Its model's file is still there, so it can be loaded again. */
+  loadable?: boolean;
+}
+
+/** One per-token metrics record the server keeps (`GET /api/metrics/records`). */
+export interface MetricsRecordEntry {
+  name: string;
+  bytes: number;
+  /** Unix seconds. */
+  modified: number;
+  /** The record being written now, for the model loaded. */
+  current: boolean;
+}
+
+/** Whether the server records, and what it kept, newest first. */
+export interface MetricsRecords {
+  recording: boolean;
+  records: MetricsRecordEntry[];
+}
+
+/** What the rules would make of a model here, before it is downloaded. */
+export interface ModelEstimate {
+  regime: string;
+  sentence?: string;
+  s_per_token?: number;
+  tok_s?: number;
+  /** The reader's pace the server judges `good_here` by, the same on every machine. */
+  reading_tok_s?: number;
+  text: string;
+  /** `host`: priced on the processor alone, on a machine with cards. */
+  scope: 'host' | 'machine' | (string & {});
+  scope_text?: string;
+  /** The rules' own price, before `calibration` set it right; absent when nothing was measured. */
+  planned_tok_s?: number;
+  /** Measured over predicted on this machine's runs (`tok_s` = `planned_tok_s` x this). */
+  calibration?: number;
+  /** Served from the last priced check, kept across a restart, before anything was measured again. */
+  kept?: boolean;
 }
 
 export interface PlanLane {
@@ -183,6 +333,8 @@ export interface PlanProgress {
 }
 
 export interface Config {
+  /** Resolved Thinking switch for the built-in agent. Absent on servers without the budget fallback. */
+  agent_think?: boolean;
   values: Record<string, ParamValue>;
   user_keys: string[];
   /** The keys the server was launched with (also in `user_keys`); absent from an older server. */
@@ -193,6 +345,10 @@ export interface Config {
   reload_required: boolean;
   /** The session-scoped keys whose value differs from the loaded session's. */
   reload_keys?: string[];
+  /** Each setting as a person types it on the command line, where it has a flag. */
+  flags?: Record<string, string>;
+  /** The settings the plan could not follow, each with why and what runs instead. */
+  unmet?: Record<string, string>;
   /** The last applied plan's decisions, or null. */
   plan: PlanDecision[] | { decisions: PlanDecision[] } | null;
   /** Every load plans first (only true where the planner is built in). */
@@ -219,6 +375,8 @@ export interface PlanAvailable {
   decline_reason: string;
   decisions: PlanDecision[];
   values: Record<string, ParamValue>;
+  /** The settings the plan changed, decided on or kept for the person: shown in the open. */
+  settled?: string[];
   args: string[];
   explain: string;
   /** The model file the plan was measured for. */
@@ -244,15 +402,21 @@ export interface PlanAvailable {
   speed_check?: { badge: string; against: string; tone: 'ok' | 'warn' | (string & {}) };
   memory?: { pools: PlanMemoryPool[] };
   devices?: PlanDevice[];
+  host?: PlanHost;
+  model_facts?: ModelFacts;
   /** Why there is no device beyond the host: '' when there is one. */
   devices_none?: 'build' | 'machine' | 'not_probed' | '' | (string & {});
   /** The same, in words; empty when there is a device. */
   devices_none_text?: string;
   /** Set instead of the fields above when there is nothing to plan (no model selected). */
   error?: string;
+  /** A measurement stopped on request (`POST /api/cancel`): nothing else is set, nothing was kept. */
+  cancelled?: boolean;
 }
 
 export type Plan = PlanUnavailable | PlanAvailable;
+
+/** A plan with a change tried on it, and what the change does. */
 
 export interface LocalModel {
   name: string;
@@ -261,7 +425,9 @@ export interface LocalModel {
   dir: string;
   /** The folder directly inside `dir` it sits in, "" when it is in `dir` itself. */
   folder?: string;
-  /** What the header says it is for: "model", "projector", "draft", "other"; "" when unreadable. */
+  /** The Hugging Face repository it was downloaded from, when it is in that cache; "" otherwise. */
+  repo?: string;
+  /** What the header says it is for: "model", "projector", "draft", "adapter", "other"; "" when unreadable. */
   role?: string;
   /** Every file of the model that is present, in shard order. */
   files: string[];
@@ -271,6 +437,12 @@ export interface LocalModel {
   streamable: boolean;
   /** The projector file beside it that goes with it, by header; "" when there is none. */
   projector?: string;
+  /** A companion file: the names of the models listed that it goes with. */
+  goes_with?: string[];
+  /** The models a projector fits that no load pairs it with by itself: chosen in Settings. */
+  fits?: string[];
+  /** A companion used only where the person chooses it: the setting that names it, and whether it does. */
+  setting?: { key: string; chosen: boolean };
   complete: boolean;
 }
 
@@ -310,6 +482,8 @@ export interface HfModel {
   count: number;
   complete: boolean;
   files: HfFile[];
+  /** The projector the repository has for it, downloaded with it unless the request says not to. */
+  projector?: { path: string; bytes: number };
 }
 
 export interface HfModelsResponse {
@@ -318,6 +492,16 @@ export interface HfModelsResponse {
   /** The file the request's URL named, "" when it named none. */
   file: string;
   models: HfModel[];
+}
+
+/** One model of a repository, as a request names it. */
+export interface HfPick {
+  repo: string;
+  name: string;
+  /** A gated repository's token, used for the request and kept nowhere. */
+  token?: string;
+  /** False leaves the repository's projector out. */
+  projector?: boolean;
 }
 
 /** What a model is before a byte of it is downloaded (`POST /api/hf/inspect`). */
@@ -332,7 +516,7 @@ export interface HfFacts {
   model: {
     readable: boolean;
     arch: string;
-    /** What the header says the file is for: "model", "projector", "draft", "other". */
+    /** What the header says the file is for: "model", "projector", "draft", "adapter", "other". */
     role?: string;
     is_moe: boolean;
     n_expert: number;
@@ -349,7 +533,12 @@ export interface HfFacts {
     has_mtp: boolean;
     streamable: boolean;
     refusal: string;
+    n_params?: number;
+    n_params_active?: number;
+    size_text?: string;
   };
+  /** Its speed here, priced on this machine's measured rates; absent before any measurement. */
+  estimate?: ModelEstimate;
   machine: {
     residency_budget: number;
     /** The budget the verdict used: what is free now plus what the loaded model gives back. */
@@ -364,13 +553,21 @@ export interface HfFacts {
     downloadable: boolean;
     mode: string;
     /** The verdict as a code to colour by ("fits", "no_streaming", "will_not_fit", "no_disk",
-     *  "not_a_model", "unknown") and the server's line for it; absent from an older server. */
+     *  "companion", "not_a_model", "unknown") and the server's line for it; absent from an older server. */
     fit?: string;
     headline?: string;
     /** The answer in one sentence with no engine term, and the tone it is said in ("ok", "warn",
      *  "err", or ""): what a first run shows. Absent from an older server. */
     summary?: string;
     tone?: string;
+    /** It can be downloaded and runs here; and, on top, the plan prices it at a reader's pace or
+     *  faster. The server's judgement, one pace for every machine; absent from an older server. */
+    runs_here?: boolean;
+    good_here?: boolean;
+    /** A list offers it here: false for too few bits a weight, or a dense model past memory, with
+     *  the reason in `offered_why`. Absent from an older server. */
+    offered?: boolean;
+    offered_why?: string;
     disk: string;
     memory: string;
   };
@@ -378,12 +575,16 @@ export interface HfFacts {
 
 /** A catalog entry against this machine, before its download (`POST /api/models/inspect`): the
  *  check `HfFacts` carries, asked by the entry's id. */
-export interface CatalogCheck extends Pick<HfFacts, 'model' | 'machine' | 'verdict'> {
+export interface CatalogCheck extends Pick<HfFacts, 'model' | 'machine' | 'verdict' | 'estimate'> {
   id: string;
   title: string;
   quant: string;
   bytes: number;
   files: number;
+  /** A discovered family's check is its picked variant's: the one this machine should take, which
+   *  its download adds by `name`. `weighed` variants were priced to pick it. */
+  picked?: { id: string; name: string; quant: string; bytes: number };
+  weighed?: number;
 }
 
 /** One repository a search found (`POST /api/hf/search`). */
@@ -409,6 +610,52 @@ export interface HfAdded {
   bytes: number;
 }
 
+/** One file of a discovered model, as a catalog entry names it. */
+export interface DiscoveredFile {
+  name: string;
+  url: string;
+  bytes: number;
+  sha256: string;
+}
+
+/** A model found at a publisher `catalog/sources.json` names (`GET /api/discover`): shaped like a
+ *  catalog entry, its files pinned to the commit the repository was at. Checked by
+ *  `inspectEntry(id)`, added by `discoverAdd`; what it is (MoE, fit) is the check's to say. */
+export interface DiscoveredModel {
+  id: string;
+  title: string;
+  quant: string;
+  bytes: number;
+  blurb: string;
+  files: DiscoveredFile[];
+  publisher: string;
+  repo: string;
+  revision: string;
+  /** The shown variant's first file in the repository: the `name` `/api/hf/add` takes, until the
+   *  family's check names the variant picked for this machine. */
+  name: string;
+  /** Every complete model of the repository, smallest first. */
+  variants?: { id: string; name: string; quant: string; bytes: number }[];
+  downloads: number;
+  likes: number;
+  modified: string;
+  pipeline_tag: string;
+}
+
+export interface DiscoverResponse {
+  /** A sources file was read; false, nothing is ever discovered. */
+  configured: boolean;
+  /** Unix seconds of the answer shown, 0 when there is none yet. */
+  fetched_at: number;
+  stale: boolean;
+  /** A refresh runs in the background; a `discover` event says when it ends. */
+  refreshing: boolean;
+  /** Why the last refresh found nothing, "" when it did. */
+  error: string;
+  ttl_s: number;
+  models: DiscoveredModel[];
+}
+
 /** Which folders the person chose and which the server was launched with (those stay). */
 export interface ModelFolders {
   default_models_dir: string;
@@ -418,6 +665,8 @@ export interface ModelFolders {
   models_dir_at_launch: boolean;
   launch_scan_dirs: string[];
   chosen_scan_dirs: string[];
+  /** This computer's Hugging Face cache, when it holds models and is not listed yet; "" otherwise. */
+  hf_cache?: string;
 }
 
 export interface ModelsResponse {
@@ -428,6 +677,8 @@ export interface ModelsResponse {
   catalog: CatalogEntry[];
   /** Absent from a server older than the folder setting. */
   folders?: ModelFolders;
+  /** The models loaded here, newest first, by path (absent from an older server). */
+  recent?: string[];
 }
 
 export interface TokenEvent {
@@ -487,13 +738,6 @@ export interface DownloadEvent {
   error: string;
 }
 
-export type ChatRole = 'system' | 'user' | 'assistant';
-
-export interface ChatMessage {
-  role: ChatRole;
-  content: string;
-}
-
 /** `POST /api/decide`: which of the choices the model would answer next, from one prefill. */
 export interface DecideResult {
   cancelled: boolean;
@@ -511,17 +755,4 @@ export interface ChoiceScore {
   label: string;
   text: string;
   prob: number;
-}
-
-/** One `chat.completion.chunk` with the `bmoe` extension. */
-export interface ChatChunk {
-  choices?: {
-    index?: number;
-    delta?: { role?: string; content?: string | null; reasoning_content?: string | null };
-    finish_reason?: string | null;
-  }[];
-  bmoe?: { reset?: boolean; history_dropped?: boolean; summary?: DoneSummary };
-  /** Sent in place of chunks when the generation fails after the stream opened. */
-  /** `code` is what a client decides on (docs/server-api.md); `message` is for a person. */
-  error?: { message?: string; code?: string };
 }

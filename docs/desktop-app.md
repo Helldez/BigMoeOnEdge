@@ -24,6 +24,12 @@ UI the server serves, so the app and a browser show the same thing. The server's
 `<data>/logs/server.log` (the run before is kept as `server.log.1`). One copy of the app runs per
 user: a second start brings the first one's window forward and exits.
 
+During a backend check, `/health` answers `503` with `code: "starting"`. The app keeps waiting
+and shows the module name. Each new step restarts the 90-second wait, with a further 120 seconds
+for a child probe. Repeating the same step buys no more time. A `503` with `no_model` means the
+server can already serve the UI. A [skipped module](backends.md#when-a-backend-module-never-finishes-loading)
+is named there with instructions for retrying it.
+
 Closing the window keeps the app in the tray (the menu bar on macOS) when the person chose that
 (`closeToTray`, on by default); Quit, in the tray menu, the app menu or Cmd-Q, stops the server. The
 tray menu also has **Restart Server**. Per system:
@@ -68,6 +74,7 @@ sites open in the default browser instead of the window.
 |---|---|
 | `info()` | `{version, target, prefs, port, url, notice, tray, dataDir, log, network}`; `network` is `null`, or `{addresses, key}` while the network is served: each `http://<address>:<port>` on this machine's local networks, and the key |
 | `pickFolder()` | the system's folder dialog; the chosen path or `null` |
+| `pickFile()` | the system's file dialog, for one `.gguf`; the chosen path or `null` |
 | `notify(title, body)` | a desktop notification, unless `prefs.notifications` is off |
 | `openExternal(url)` | the default browser; `http` and `https` only |
 | `setPrefs(prefs)` | `{closeToTray, port, notifications, uiScale, serveOnNetwork}`, any of them; answers the new preferences. `port` is 0 (the default) or 1024-65535; a new port or a change of `serveOnNetwork` restarts the server, the page then moving to it; `uiScale` is 0.9-1.5, applied by the app as the web view's zoom |
@@ -178,7 +185,7 @@ feeds after it. The release workflow's `feed` job refuses to go on without the s
 secret's public half is not the one in `server/feed_key.h`; `publish` then attaches the release's
 files and fails rather than publish it without a signed feed. A fork that publishes its own releases
 makes its own pair and builds with `-DBMOE_FEED_PUBLIC_KEY=<its public key>` (or edits
-`feed_key.h`), and points `kFeedUrl` (or `--feed-url`) at its releases.
+`feed_key.h`), and points `k_feed_url` (or `--feed-url`) at its releases.
 
 ## Backend packs
 

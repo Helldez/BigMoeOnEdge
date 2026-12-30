@@ -59,4 +59,9 @@ void prepare_compute_backends(const std::string & data_dir) {
     }
 }
 
+std::string explicit_backend_module() {
+    const char * path = std::getenv("GGML_BACKEND_PATH");
+    return path ? path : "";
+}
+
 } // namespace bmoe::frontend

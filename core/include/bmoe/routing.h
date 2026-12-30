@@ -135,6 +135,11 @@ void attach_routing(ModelProfile & model,
 // experts those tokens picked there, the prompt's batches left as they were. `bytes_per_step` is the
 // expert bytes one step routes through, on average.
 RoutingTrace verify_trace(const RoutingTrace & trace, uint32_t width, uint64_t & bytes_per_step);
+// The trace with one token per decode step. A load that drafts records a verify of several positions as one
+// batch per layer, the positions' picks one after the other; read as one token, a step of four positions
+// made of such "tokens" held sixteen, and a draft that decoded at 31 tok/s was priced at 14. A batch that is
+// no whole number of picks stays as it was. attach_routing reads every trace through it.
+RoutingTrace per_token_trace(const RoutingTrace & trace);
 // Sizes a verify curve is replayed at: coarser than the token's, since it only weighs a draft.
 inline constexpr uint32_t k_verify_curve_points = 16;
 

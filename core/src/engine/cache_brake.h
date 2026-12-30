@@ -20,6 +20,7 @@
 // braked budget is. The residency sample is the streamer's, the budget change the session's.
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace bmoe {
@@ -48,6 +49,14 @@ public:
     // The budget after a brake: half, never under the floor (one token's worst-case cycle, under
     // which an LRU cache thrashes to no hits at all). Equal to `budget` when it is already there.
     static size_t braked(size_t budget, size_t floor);
+
+    // The budget the cache may keep once the session is open: what it already holds plus what is free
+    // now less `margin`, never under the floor, never over `budget`. A cache that fills past what is
+    // free during the first prompt puts the machine under pressure before a decoded token exists for
+    // the brake to read; even one the kernel may drop is given back only once that pressure is there.
+    // The plan sized it from what was free before the probes and the open, and on a laptop with little
+    // RAM free the open took ~1.5 GB more than it priced (#817). `available` 0 is "not reported": the budget stands.
+    static size_t fitted(size_t budget, size_t resident, uint64_t available, uint64_t margin, size_t floor);
 
 private:
     CacheBrakePolicy pol_;

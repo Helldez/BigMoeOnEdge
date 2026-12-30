@@ -21,6 +21,7 @@
 #include "bmoe/plan.h"
 #include "bmoe/routing.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -41,6 +42,11 @@ struct AutoPlanOptions {
     // knob the storage decides keeps its default as unprobed.
     bool probe_io = true;
 
+    // Storage facts the front-end already measured on this expert file (ModelProfile::expert_file),
+    // asked for just before the storage would be measured: true with `out` filled, and the drive is
+    // not read. How long such facts hold is the front-end's to say. Empty, or false: measure.
+    std::function<bool(const std::string & expert_file, StorageFacts & out)> known_storage;
+
     // Measure what this machine lets a process KEEP by holding memory until the kernel takes some
     // back (probe_headroom's active mode), instead of estimating it. Intrusive by nature - seconds
     // of real pressure on the machine - so it is never on unless a person asked for it.
@@ -58,6 +64,11 @@ struct AutoPlanOptions {
     // the number of stages, so a front-end can say which probe is running instead of a blind wait.
     // Called on the planning thread; empty, nothing is reported.
     std::function<void(const char * step, int index, int count)> on_step;
+
+    // Optional caller-owned flag, borrowed until probe_and_plan returns. Checked before stages and
+    // after the rules; an in-flight probe finishes before that boundary. A stopped measurement
+    // returns a declined plan with the request unchanged, and must not continue an auto-load.
+    const std::atomic<bool> * stop = nullptr;
 
     // The routing this model recorded on an earlier run (Session::routing_record), kept by the
     // front-end against the model file's fingerprint (model_fingerprint in bmoe/probe.h). With it the
@@ -91,6 +102,9 @@ struct AutoPlan {
     // the rules on again.
     Placement placement;
     std::vector<std::string> backends;
+    // Whether the run was pinned to the cores (`--devices cpu`): every fit is then asked of the host
+    // alone (probe_placement's host_only), the first one and the re-fits.
+    bool fit_host_only = false;
 
     // What a re-fit answers from besides the facts' own file, devices and backends: the graph's width,
     // the context, the KV cache's types and the draft context the fit makes room for.
@@ -107,7 +121,7 @@ struct AutoPlan {
     // The capacity fitter's placements at a narrower graph than `placement`'s: the re-fits the rules
     // ask for (replan), each asked of the fitter once and then read from here. A re-fit answers from
     // the same file, devices, context and cache types whatever the record of measurements, so asking
-    // again only costs time: on a 24 GB card with GLM-4.7 every re-fit loaded the model's metadata for a
+    // again only costs time: on a 24 GB card with a 355B MoE model every re-fit loaded the model's metadata for a
     // dozen dry runs. It is also the right answer: the fitter reads the devices' free memory, which is
     // the machine's as it was planned on only before the served model holds any of it. Kept with the facts, so a copy
     // of them (a server's plan basis) carries what was fitted; keyed by everything else a fit depends on, so a plan for

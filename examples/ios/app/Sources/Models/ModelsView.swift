@@ -1,14 +1,21 @@
 import BmoeKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Models (docs/screens.md): what is on this device, how to get a model onto it, and which one is
-/// loaded. One list, "Your models", where the files the server lists and the catalog's entries are
-/// merged by file (`Library.rows`), each row in one state with one primary action; a guided way to
-/// add to it; and nothing else. The server says what every file is; the app moves the bytes.
+/// loaded. In that order of need: the search of Hugging Face first (the list below is what this
+/// phone is offered, never all there is); "For this phone", the catalog's models and the ones the
+/// server discovered, each checked against this device and ordered as the web UI's advisor orders
+/// them (`Advisor`); then "Your models", where the files the server lists and the catalog's entries
+/// are merged by file (`Library.rows`), each row in one state with one primary action. The server
+/// says what every file is and how it runs here; the app moves the bytes.
 struct ModelsView: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var nav: Navigator
+    @EnvironmentObject private var advisor: AdvisorStore
+    /// The advisor row opened to its detail, nil when none is.
+    @State private var opened: String?
+    /// The rows that would be slow or not fit here are shown too.
+    @State private var showAll = false
     @State private var failure: String?
     @State private var importing = false
     @State private var busy: Set<String> = []
@@ -45,33 +52,31 @@ struct ModelsView: View {
             Page {
                 if let failure {
                     Banner(text: failure, color: Palette.err) {
-                        Button("Dismiss") { self.failure = nil }.buttonStyle(.appSecondary)
+                        Button(Words.t("action.dismiss")) { self.failure = nil }.buttonStyle(.appSecondary)
                     }
                 }
                 if setup {
                     SetupView(rows: rows, importFile: { importing = true })
                 } else {
-                    if engine.info?.state == .error, let why = engine.info?.error, !why.isEmpty {
-                        Banner(text: "The last load failed: \(why)", color: Palette.err)
-                    }
+                    // A load that did not open the model is said by the status line, on every screen.
                     LoadStages()
                     loadedElsewhere(rows)
                     if !engine.modelsListed {
-                        Text(engine.serverUp ? "Reading the models…" : "The engine is not running.")
+                        Text(engine.serverUp ? Words.t("status.connecting") : Words.t("buddy.unreachable"))
                             .font(.ui(15)).foregroundStyle(Palette.muted)
-                    } else if yours.isEmpty, companions.isEmpty {
+                    } else if yours.isEmpty, companions.isEmpty, engine.info?.model == nil {
                         firstModel(suggested)
                     } else {
                         // Finding a model is what a person comes here for once they have one: first, above the list.
-                        SectionTitle("Get another model")
+                        SectionTitle(Words.t("models.another"))
                         HuggingFaceSection(onAdded: follow)
-                        SectionTitle("Your models", trailing: "\(yours.count)")
+                        // The catalog's suggestions are in this list, set against this phone.
+                        forThisPhone(rows)
+                        SectionTitle(Words.t("models.yours"), trailing: "\(yours.count)")
                         ForEach(yours) { r in row(r).id(r.id) }
                         if !companions.isEmpty { companionFold(companions) }
-                        if !suggested.isEmpty {
-                            SectionTitle("Suggested")
-                            ForEach(suggested) { r in row(r).id(r.id) }
-                        }
+                        // The runs made here, each loadable again as it ran: one tap, nothing measured again.
+                        RecentRuns(title: Words.t("models.runs"), onFailure: { failure = $0 })
                         otherModel
                     }
                     whereModelsLive
@@ -81,27 +86,187 @@ struct ModelsView: View {
             // A download that lands moves from the catalog's row to the file's: follow it there.
             .onChange(of: rows.map(\.id)) { _ in scroll(proxy, self.rows) }
         }
-        .refreshable { await engine.refreshModels() }
-        .task { await engine.refreshModels() }
+        .refreshable {
+            await engine.refreshModels()
+            await advisor.discover(engine: engine)
+        }
+        .task {
+            await engine.refreshModels()
+            await advisor.discover(engine: engine)
+        }
+        // Speeds are priced from the device's measurement and set right by the answers it timed: a
+        // new measurement (the first load measures) or a finished answer asks again.
+        .onAppear { advisor.measuredAs(measurementKey, ids: offeredIDs, engine: engine) }
+        .onChange(of: measurementKey) { advisor.measuredAs($0, ids: offeredIDs, engine: engine) }
+        .onChange(of: offeredIDs) { advisor.want($0, engine: engine) }
+        .onChange(of: engine.discoveries) { _ in Task { await advisor.discover(engine: engine) } }
         .onAppear { nav.setupShowing = setup }
         .onChange(of: setup) { nav.setupShowing = $0 }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data, .data]) { result in
-            guard case let .success(url) = result else { return }
-            run("import") { try await engine.importModel(from: url) }
-        }
+        .ggufImporter(isPresented: $importing) { url in run("import") { try await engine.importModel(from: url) } }
         .confirmationDialog("Delete this model?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                             titleVisibility: .visible, presenting: confirmDelete)
         { d in
             Button("Delete \(d.files > 1 ? "all \(d.files) files" : d.title)", role: .destructive) {
                 run("del:\(d.name)") { try await engine.delete(name: d.name) }
             }
-            Button("Keep", role: .cancel) {}
+            Button(Words.t("action.keep"), role: .cancel) {}
         } message: { d in
-            Text("\(ByteText.gb(d.bytes)) is removed from this device.")
+            Text("\(ByteText.format(d.bytes)) is removed from this device.")
         }
     }
 
     private func follow(_ id: String) { followed = id }
+
+    // MARK: for this phone
+
+    /// What the answers were priced with: the plan the server holds and the answers timed since.
+    private var measurementKey: String {
+        guard let p = engine.plan, p.available, !p.none else { return "" }
+        return "\(p.model)|\(engine.turnsDone)"
+    }
+
+    /// The families found at the server's sources that the catalog does not already offer.
+    private var found: [Advisor.Found] { Advisor.Found.notIn(engine.models.catalog, advisor.discovered) }
+
+    /// Every model offered: the catalog's, then the found ones.
+    private var offeredIDs: [String] { engine.models.catalog.map(\.id) + found.map(\.id) }
+
+    @ViewBuilder
+    private func forThisPhone(_ library: [Library.Row]) -> some View {
+        let found = self.found
+        let entries = engine.models.catalog.map { Advisor.Row(id: $0.id, title: $0.title, quant: $0.quant, bytes: $0.bytes, check: advisor.check($0.id)) }
+            + found.map { Advisor.Row(id: $0.id, title: $0.title, quant: $0.quant, bytes: $0.bytes, check: advisor.check($0.id)) }
+        if !entries.isEmpty {
+            let list = Advisor.list(entries)
+            let shown = showAll ? list.all : list.good
+            let hidden = list.all.count - list.good.count
+            let byEntry = Dictionary(library.compactMap { r in r.entry.map { ($0.id, r) } }, uniquingKeysWith: { a, _ in a })
+            let foundByID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            SectionTitle(Words.t("advisor.title"))
+            Text(Words.t("advisor.lead"))
+                .font(.ui(13)).foregroundStyle(Palette.muted)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, r in
+                    if i > 0 { Divider().overlay(Palette.line) }
+                    advisorRow(r, library: byEntry[r.id], found: foundByID[r.id])
+                }
+            }
+            .card(padding: Grid.s)
+            if hidden > 0 || showAll {
+                Button(showAll ? Words.t("advisor.showGood") : Words.t("advisor.showAll", ["n": hidden])) {
+                    withAnimation { showAll.toggle() }
+                }
+                .buttonStyle(.appSecondary)
+            }
+        }
+    }
+
+    private func advisorRow(_ r: Advisor.Row, library: Library.Row?, found: Advisor.Found?) -> some View {
+        let state = advisor.checks[r.id]
+        let isOpen = opened == r.id
+        return VStack(alignment: .leading, spacing: Grid.s) {
+            HStack(alignment: .center, spacing: Grid.s) {
+                Button {
+                    withAnimation { opened = isOpen ? nil : r.id }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.name).font(.ui(16, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(r.detail).font(.figure(13)).foregroundStyle(Palette.muted)
+                        HStack(spacing: 6) {
+                            if let c = r.check {
+                                Text(Advisor.Fit(c).word).foregroundStyle(r.tone == "err" ? Palette.err : Palette.text)
+                            } else if case .failed = state {
+                                Text(Words.t("advisor.notChecked")).foregroundStyle(Palette.muted)
+                            } else {
+                                ProgressView().controlSize(.mini).tint(Palette.muted)
+                            }
+                            if let speed = r.speedText {
+                                Text("·").foregroundStyle(Palette.muted)
+                                Text(speed).foregroundStyle(r.tokS != nil ? Palette.text : Palette.muted)
+                            }
+                        }
+                        .font(.ui(13))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(isOpen ? "Hides what the server said" : "Shows what the server said about it here")
+                advisorAction(r, library: library, found: found)
+            }
+            if isOpen { advisorDetail(r, state) }
+            // A download that failed before a byte landed leaves no row in Your models: its failure
+            // is said beside the Get that started it.
+            if let e = library?.entry, library?.local == nil, case let .failed(why) = engine.downloads[e.id]?.state {
+                Banner(text: why, color: Palette.err) {
+                    Button(Words.t("action.dismiss")) { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
+                }
+            }
+        }
+        .padding(.vertical, Grid.s)
+    }
+
+    /// What the server said about it here, as it said it.
+    @ViewBuilder
+    private func advisorDetail(_ r: Advisor.Row, _ state: CheckState?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch state {
+            case let .done(c):
+                Text(c.sentence).font(.ui(15)).foregroundStyle(FitTone(tone: c.tone) == .err ? Palette.err : Palette.text)
+                ForEach(Advisor.notes(c), id: \.self) { Text($0).font(.ui(13)).foregroundStyle(Palette.muted) }
+            case .failed:
+                Text(Words.t("advisor.failed")).font(.ui(13)).foregroundStyle(Palette.muted)
+            default:
+                Text(Words.t("advisor.checking")).font(.ui(13)).foregroundStyle(Palette.muted)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The row's one action, by the state the library gives its entry: what Your models offers in full.
+    @ViewBuilder
+    private func advisorAction(_ r: Advisor.Row, library: Library.Row?, found: Advisor.Found?) -> some View {
+        if let found {
+            Button(Words.t("advisor.get")) { getFound(found, check: r.check) }
+                .buttonStyle(.appPrimary)
+                .disabled(busy.contains("dl:\(found.id)") || !engine.serverUp)
+                .accessibilityLabel("\(Words.t("advisor.get")) \(r.name), \(ByteText.format(r.bytes))")
+        } else if let library, let e = library.entry {
+            switch library.state {
+            case .loaded:
+                Text(Words.t("advisor.loaded")).font(.ui(13)).foregroundStyle(Palette.ok)
+            case .onDevice:
+                if let m = library.local {
+                    Button(Words.t("models.load")) { run("load:\(m.path)") { try await engine.load(m.path) } }
+                        .buttonStyle(.appSecondary)
+                        .disabled(engine.loading || !engine.serverUp || busy.contains("load:\(m.path)"))
+                } else {
+                    Text(Words.t("advisor.onDisk")).font(.ui(13)).foregroundStyle(Palette.muted)
+                }
+            case .downloading:
+                let p = engine.downloads[e.id]
+                Text(p.map { $0.total > 0 ? "\(Int($0.fraction * 100))%" : Words.t("advisor.downloading") } ?? Words.t("advisor.downloading"))
+                    .font(.figure(13)).foregroundStyle(Palette.accent)
+            case .partial:
+                Button(Words.t("advisor.resume")) { download(e) }.buttonStyle(.appPrimary)
+            case .available, .incomplete:
+                Button(Words.t("advisor.get")) { download(e) }.buttonStyle(.appPrimary)
+                    .accessibilityLabel("\(Words.t("advisor.get")) \(r.name), \(ByteText.format(e.bytes))")
+            }
+        }
+    }
+
+    /// A found family is added as the variant its check picked for this phone (the variant shown
+    /// before the check answers), then downloaded like any other entry.
+    private func getFound(_ f: Advisor.Found, check: ModelCheck?) {
+        let add = f.addRequest(check)
+        // Without a projector: the size and the speed its row shows are the model's alone.
+        run("dl:\(f.id)") {
+            let id = try await engine.hfAdd(add.repo, name: add.name, token: "", projector: false)
+            follow(id)
+        }
+    }
 
     /// The first run takes the screen while the phone has no model and none is coming, and keeps
     /// it from its Download until the conversation opens; Skip or More models leave it.
@@ -119,10 +284,10 @@ struct ModelsView: View {
     @ViewBuilder
     private func loadedElsewhere(_ rows: [Library.Row]) -> some View {
         if let m = engine.info?.model, !rows.contains(where: { $0.state == .loaded }) {
-            Banner(text: "Loaded: \(m.name)", color: Palette.ok) {
+            Banner(text: "\(Words.t("models.loaded")) \(m.name)", color: Palette.ok) {
                 HStack(spacing: Grid.s) {
-                    Button("Unload") { run("unload") { try await engine.unload() } }.buttonStyle(.appSecondary)
-                    Button("Go to Chat") { nav.open(.chat) }.buttonStyle(.appPrimary)
+                    Button(Words.t("models.unload")) { run("unload") { try await engine.unload() } }.buttonStyle(.appSecondary)
+                    Button(Words.t("models.goToChat")) { nav.open(.chat) }.buttonStyle(.appPrimary)
                 }
             }
         }
@@ -133,7 +298,7 @@ struct ModelsView: View {
     /// With nothing on the device and nothing coming: the three steps to a first model.
     private func firstModel(_ suggested: [Library.Row]) -> some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            Text("Get your first model").font(.ui(22, bold: true)).foregroundStyle(Palette.text)
+            Text(Words.t("models.first")).font(.display(22)).foregroundStyle(Palette.text)
             VStack(alignment: .leading, spacing: 6) {
                 step(1, "Find a model", "search by name, or paste a repository.")
                 step(2, "Check it fits here", "the server reads its header and sets it against this device, before any download.")
@@ -144,7 +309,7 @@ struct ModelsView: View {
                 Text("Or start from a suggestion").font(.ui(16, bold: true)).foregroundStyle(Palette.text)
                 ForEach(suggested) { r in
                     if let e = r.entry {
-                        Button("Download \(e.title)\(e.quant.isEmpty ? "" : " (\(e.quant))"), \(ByteText.gb(e.bytes))") {
+                        Button("Download \(e.title)\(e.quant.isEmpty ? "" : " (\(e.quant))"), \(ByteText.format(e.bytes))") {
                             download(e)
                         }
                         .buttonStyle(.appSecondary)
@@ -152,7 +317,7 @@ struct ModelsView: View {
                         // failure is said beside the button that started it.
                         if case let .failed(why) = engine.downloads[e.id]?.state {
                             Banner(text: "\(e.title): \(why)", color: Palette.err) {
-                                Button("Dismiss") { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
+                                Button(Words.t("action.dismiss")) { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
                             }
                         }
                     }
@@ -174,12 +339,12 @@ struct ModelsView: View {
 
     private func stateText(_ s: Library.RowState) -> (String, Color) {
         switch s {
-        case .available: return ("Available", Palette.muted)
-        case .downloading: return ("Downloading", Palette.accent)
-        case .partial: return ("Partly downloaded", Palette.warn)
-        case .onDevice: return ("On this device", Palette.ok)
-        case .loaded: return ("Loaded", Palette.ok)
-        case .incomplete: return ("Shards missing", Palette.err)
+        case .available: return (Words.t("models.state.available"), Palette.muted)
+        case .downloading: return (Words.t("models.state.downloading"), Palette.accent)
+        case .partial: return (Words.t("models.state.partial"), Palette.warn)
+        case .onDevice: return (Words.t("models.state.on_disk"), Palette.ok)
+        case .loaded: return (Words.t("models.state.loaded"), Palette.ok)
+        case .incomplete: return (Words.t("models.state.incomplete"), Palette.err)
         }
     }
 
@@ -189,7 +354,7 @@ struct ModelsView: View {
         let (label, colour) = stateText(r.state)
         let meta = metaLine(r)
         return VStack(alignment: .leading, spacing: Grid.s) {
-            Text(r.title).font(.ui(17, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+            Text(r.title).font(.display(18)).foregroundStyle(Palette.text).lineLimit(2)
             HStack(spacing: 6) {
                 if let q = e?.quant, !q.isEmpty { Badge(text: q) }
                 Badge(text: label, color: colour)
@@ -204,7 +369,7 @@ struct ModelsView: View {
             if r.state == .downloading, let p = progress {
                 Meter(fraction: p.fraction)
                 Text(p.checking ? "Checking the file against the catalog's SHA-256…"
-                    : p.total > 0 ? "\(ByteText.gb(p.received)) of \(ByteText.gb(p.total))" : ByteText.gb(p.received))
+                    : p.total > 0 ? "\(ByteText.format(p.received)) of \(ByteText.format(p.total))" : ByteText.format(p.received))
                     .font(.ui(13)).foregroundStyle(Palette.muted)
             } else if r.state == .partial, let got = r.partialBytes, let e, e.bytes > 0 {
                 // Stopped by a failure, a cancel or a relaunch: what is on the device already.
@@ -212,7 +377,7 @@ struct ModelsView: View {
             }
             if let e, case let .failed(why) = progress?.state {
                 Banner(text: why, color: Palette.err) {
-                    Button("Dismiss") { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
+                    Button(Words.t("action.dismiss")) { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
                 }
             }
             actions(r)
@@ -225,12 +390,12 @@ struct ModelsView: View {
     private func metaLine(_ r: Library.Row) -> String {
         var parts: [String] = []
         if let m = r.local {
-            parts = [ByteText.gb(m.bytes), m.arch, m.shards > 1 ? "\(m.shards) shards" : "", m.name != r.title ? m.name : "",
+            parts = [ByteText.format(m.bytes), m.arch, m.shards > 1 ? "\(m.shards) shards" : "", m.name != r.title ? m.name : "",
                      m.folder.isEmpty ? "" : "in \(m.folder)", m.dir != engine.models.modelsDir ? "in \(m.dir)" : ""]
         } else if let e = r.entry {
-            parts = [ByteText.gb(e.bytes), e.note, e.file]
+            parts = [ByteText.format(e.bytes), e.note, e.file]
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -242,22 +407,22 @@ struct ModelsView: View {
                 switch r.state {
                 case .loaded:
                     if let m {
-                        Button("Reload") { run("load:\(m.path)") { try await engine.load(m.path) } }.buttonStyle(.appSecondary)
+                        Button(Words.t("models.reload")) { run("load:\(m.path)") { try await engine.load(m.path) } }.buttonStyle(.appSecondary)
                             .disabled(engine.loading)
                     }
-                    Button("Unload") { run("unload") { try await engine.unload() } }.buttonStyle(.appSecondary)
-                    Button("Go to Chat") { nav.open(.chat) }.buttonStyle(.appPrimary)
+                    Button(Words.t("models.unload")) { run("unload") { try await engine.unload() } }.buttonStyle(.appSecondary)
+                    Button(Words.t("models.goToChat")) { nav.open(.chat) }.buttonStyle(.appPrimary)
                 case .onDevice:
                     if let m {
-                        Button("Load") { run("load:\(m.path)") { try await engine.load(m.path) } }
+                        Button(Words.t("models.load")) { run("load:\(m.path)") { try await engine.load(m.path) } }
                             .buttonStyle(.appPrimary)
                             .disabled(engine.loading || !engine.serverUp || busy.contains("load:\(m.path)"))
                     }
                 case .downloading:
-                    if let e { Button("Cancel") { engine.cancelDownload(e.id) }.buttonStyle(.appDestructive) }
+                    if let e { Button(Words.t("action.cancel")) { engine.cancelDownload(e.id) }.buttonStyle(.appDestructive) }
                 case .partial, .available, .incomplete:
                     if let e {
-                        Button(r.partialBytes.map { ByteText.resume(received: $0, total: e.bytes) } ?? "Download") { download(e) }
+                        Button(r.partialBytes.map { ByteText.resume(received: $0, total: e.bytes) } ?? Words.t("hf.download")) { download(e) }
                             .buttonStyle(.appPrimary)
                     }
                 }
@@ -265,18 +430,18 @@ struct ModelsView: View {
             HStack(spacing: Grid.s) {
                 if r.partialBytes != nil, r.state == .partial, let e {
                     // The one action that throws the bytes away: Cancel keeps them.
-                    Button("Delete partial") { run("part:\(e.id)") { try await engine.deletePartial(e) } }
+                    Button(Words.t("models.deletePartial")) { run("part:\(e.id)") { try await engine.deletePartial(e) } }
                         .buttonStyle(.appDestructive)
                 }
                 if let name = r.deleteName, let m, r.state != .loaded, r.state != .downloading {
-                    Button("Delete…") {
+                    Button(Words.t("models.deleteAsk")) {
                         confirmDelete = PendingDelete(name: name, title: r.title, files: m.files.count, bytes: m.bytes)
                     }
                     .buttonStyle(.appDestructive)
                 }
                 if let e, e.added, r.state != .downloading {
                     // Off the list; the files stay.
-                    Button("Forget") { run("rm:\(e.id)") { try await engine.removeAdded(e.id) } }.buttonStyle(.appSecondary)
+                    Button(Words.t("models.forget")) { run("rm:\(e.id)") { try await engine.removeAdded(e.id) } }.buttonStyle(.appSecondary)
                 }
             }
         }
@@ -291,23 +456,34 @@ struct ModelsView: View {
     // MARK: companions, other models, where they live
 
     private func companionFold(_ companions: [LocalModel]) -> some View {
-        Fold(title: "\(companions.count) companion \(companions.count == 1 ? "file" : "files")",
-             hint: "Not models to load, by their headers: projectors and draft heads go with a model.")
-        {
+        Fold(title: Words.tp("models.companions", companions.count)) {
             ForEach(companions) { m in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(m.name).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
                         Spacer()
+                        if m.chosen { Badge(text: Words.t("models.adapter.used"), color: Palette.ok) }
                         Badge(text: FileRole.label(m.role))
                     }
-                    Text([ByteText.gb(m.bytes), m.arch, m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
-                        .joined(separator: " · "))
+                    Text([ByteText.format(m.bytes), FileRole.goesWith(m.goesWith, fits: m.fits), m.folder.isEmpty ? "" : "in \(m.folder)"].filter { !$0.isEmpty }
+                        .joined(separator: ", "))
                         .font(.ui(13)).foregroundStyle(Palette.muted)
-                    if let name = Library.deleteName(m, modelsDir: engine.models.modelsDir) {
-                        Button("Delete…") { confirmDelete = PendingDelete(name: name, title: m.name, files: m.files.count, bytes: m.bytes) }
-                            .buttonStyle(.appDestructive).disabled(!busy.isEmpty)
+                    if !m.settingKey.isEmpty {
+                        Text(Words.t("models.adapter.help")).font(.ui(13)).foregroundStyle(Palette.muted)
                     }
+                    HStack(spacing: Grid.s) {
+                        if !m.settingKey.isEmpty, m.chosen || m.goesWith?.isEmpty == false {
+                            Button(m.chosen ? Words.t("models.adapter.stop") : Words.t("models.adapter.use")) {
+                                run("use:\(m.path)") { try await engine.toggleCompanion(m) }
+                            }
+                            .buttonStyle(.appSecondary)
+                        }
+                        if let name = Library.deleteName(m, modelsDir: engine.models.modelsDir) {
+                            Button(Words.t("models.deleteAsk")) { confirmDelete = PendingDelete(name: name, title: m.name, files: m.files.count, bytes: m.bytes) }
+                                .buttonStyle(.appDestructive)
+                        }
+                    }
+                    .disabled(!busy.isEmpty)
                 }
                 .padding(.vertical, 6)
             }
@@ -327,14 +503,14 @@ struct ModelsView: View {
 
     private var whereModelsLive: some View {
         let list = engine.models
-        return Fold(title: "Where models live") {
+        return Fold(title: Words.t("models.where")) {
             VStack(alignment: .leading, spacing: Grid.s) {
                 Text("Downloads land in the app's folder, which the Files app and the Finder show; a .gguf copied there "
                     + "(or into a folder directly inside it) is listed too.")
                     .font(.ui(12)).foregroundStyle(Palette.muted)
                 if !list.modelsDir.isEmpty { Text(list.modelsDir).font(.code).foregroundStyle(Palette.text).textSelection(.enabled) }
                 if !list.scanDirs.isEmpty {
-                    Text("Also listed, and loaded in place:").font(.ui(12)).foregroundStyle(Palette.muted)
+                    Text(Words.t("folders.alsoListed")).font(.ui(12)).foregroundStyle(Palette.muted)
                     ForEach(list.scanDirs, id: \.self) { Text($0).font(.code).foregroundStyle(Palette.text).textSelection(.enabled) }
                 }
             }
@@ -368,7 +544,7 @@ struct UrlImportSection: View {
                 .keyboardType(.URL)
                 .onSubmit(add)
             HStack(spacing: Grid.s) {
-                Button(working ? "Checking the link…" : "Download", action: add).buttonStyle(.appPrimary)
+                Button(working ? Words.t("url.checking") : Words.t("hf.download"), action: add).buttonStyle(.appPrimary)
                     .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || working || !engine.serverUp)
                 if working { ProgressView().tint(Palette.accent) }
             }
@@ -409,12 +585,14 @@ struct HuggingFaceSection: View {
     @State private var listing: HFModels?
     @State private var selected = ""
     @State private var facts: HFFacts?
+    /// The model's projector, where the repository has one: downloaded with it unless the person says not.
+    @State private var projector = true
     @State private var added = ""
     @State private var working: String?
     @State private var failure: String?
     @State private var companionsOpen = false
 
-    static let steps = ["Find", "Pick", "Check", "Download"]
+    static var steps: [String] { [Words.t("hf.step.find"), Words.t("hf.step.pick"), Words.t("hf.step.check"), Words.t("hf.step.download")] }
 
     /// Where the person is: what they have, not what they last pressed.
     private var step: Int {
@@ -426,7 +604,7 @@ struct HuggingFaceSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Grid.m) {
-            Text("From Hugging Face").font(.ui(16, bold: true)).foregroundStyle(Palette.text)
+            Text(Words.t("hf.title")).font(.ui(16, bold: true)).foregroundStyle(Palette.text)
             Steps(labels: Self.steps, current: step)
             Text("A model's name to search for, or a repository id or URL. The server lists the repository's gguf files, "
                 + "reads the header of the one you pick before any download, and says whether it fits here.")
@@ -436,17 +614,17 @@ struct HuggingFaceSection: View {
                 .autocorrectionDisabled()
                 .onSubmit(find)
             HStack(spacing: Grid.s) {
-                Button(working == "find" ? "Looking…" : "Find", action: find).buttonStyle(.appPrimary)
+                Button(working == "find" ? Words.t("hf.looking") : Words.t("hf.find"), action: find).buttonStyle(.appPrimary)
                     .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || working != nil || !engine.serverUp)
-                Button(showToken ? "Hide token" : "Token") { showToken.toggle() }.buttonStyle(.appSecondary)
+                Button(showToken ? Words.t("hf.token.hide") : Words.t("hf.token")) { showToken.toggle() }.buttonStyle(.appSecondary)
                 if working != nil { ProgressView().tint(Palette.accent) }
             }
             if showToken {
-                SecureField("Token for a gated or private repository", text: $token)
+                SecureField(Words.t("hf.token.label"), text: $token)
                     .font(.code)
                     .padding(10)
-                    .box(lifted: false)
-                Text("Used for these requests and kept nowhere.").font(.ui(12)).foregroundStyle(Palette.muted)
+                    .box()
+                Text(Words.t("hf.token.help")).font(.ui(12)).foregroundStyle(Palette.muted)
             }
             if let failure { Banner(text: failure, color: Palette.err) }
             if let hits, listing == nil { repos(hits) }
@@ -458,7 +636,7 @@ struct HuggingFaceSection: View {
 
     private func repos(_ s: HFSearch) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            Text(s.repos.isEmpty ? "No repository with gguf files matches." : "Repositories, the most downloaded first")
+            Text(s.repos.isEmpty ? Words.t("hf.noMatch") : Words.t("hf.found"))
                 .font(.ui(13)).foregroundStyle(Palette.muted)
             ForEach(s.repos) { r in
                 Button { open(r.id) } label: {
@@ -467,10 +645,10 @@ struct HuggingFaceSection: View {
                         Spacer()
                         if r.gated { Badge(text: "gated", color: Palette.warn) }
                         let updated = FileRole.isoDate(r.modified)
-                        Text(updated.isEmpty ? "\(r.downloads)↓" : "\(r.downloads)↓ · \(updated)").font(.ui(13)).foregroundStyle(Palette.muted)
+                        Text(updated.isEmpty ? "\(r.downloads)↓" : "\(r.downloads)↓, \(updated)").font(.ui(13)).foregroundStyle(Palette.muted)
                     }
                     .padding(10)
-                    .box(lifted: false)
+                    .box()
                 }
             }
         }
@@ -478,10 +656,11 @@ struct HuggingFaceSection: View {
 
     private func models(_ l: HFModels) -> some View {
         VStack(alignment: .leading, spacing: Grid.s) {
-            HStack {
+            // The repository on a line of its own and the button under it, as on every UI: side by
+            // side, a long id has no room on a phone.
+            VStack(alignment: .leading, spacing: 6) {
                 Text(l.repo).font(.code).foregroundStyle(Palette.text)
-                Spacer()
-                if hits != nil { Button("Back to the results") { listing = nil; facts = nil; selected = "" }.buttonStyle(.appSecondary) }
+                if hits != nil { Button(Words.t("hf.back")) { listing = nil; facts = nil; selected = "" }.buttonStyle(.appSecondary) }
             }
             if l.models.isEmpty { Text("This repository holds no gguf.").font(.ui(15)).foregroundStyle(Palette.muted) }
             // Files whose names suggest a projector or a draft head go after the models, folded: the
@@ -494,8 +673,7 @@ struct HuggingFaceSection: View {
                     withAnimation { companionsOpen.toggle() }
                 } label: {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("\(companions.count) companion \(companions.count == 1 ? "file" : "files") (projectors, draft heads, "
-                            + "going by their names; Check reads the header)")
+                        Text(Words.tp("hf.companions", companions.count))
                             .font(.ui(12)).foregroundStyle(Palette.muted).multilineTextAlignment(.leading)
                         Spacer()
                         Image(systemName: companionsOpen ? "chevron.up" : "chevron.down").foregroundStyle(Palette.muted)
@@ -505,10 +683,10 @@ struct HuggingFaceSection: View {
             }
             if !l.models.isEmpty {
                 HStack(spacing: Grid.s) {
-                    Button(working == "check" ? "Reading the header…" : "Check it fits here") { check(l.repo) }
+                    Button(working == "check" ? Words.t("hf.reading") : Words.t("hf.check")) { check(l.repo) }
                         .buttonStyle(.appPrimary)
                         .disabled(selected.isEmpty || working != nil)
-                    if selected.isEmpty { Text("Pick a model above first.").font(.ui(12)).foregroundStyle(Palette.muted) }
+                    if selected.isEmpty { Text(Words.t("hf.pickFirst")).font(.ui(12)).foregroundStyle(Palette.muted) }
                 }
             }
         }
@@ -519,6 +697,7 @@ struct HuggingFaceSection: View {
         let picked = m.name == selected
         return Button {
             selected = m.name
+            projector = true
             facts = nil
             added = ""
         } label: {
@@ -528,8 +707,8 @@ struct HuggingFaceSection: View {
                     Text(m.name).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
                         .multilineTextAlignment(.leading)
                     HStack(spacing: 6) {
-                        Text([m.quant, ByteText.gb(m.bytes), m.count > 1 ? "\(m.count) shards" : ""].filter { !$0.isEmpty }
-                            .joined(separator: " · "))
+                        Text([m.quant, ByteText.format(m.bytes), m.count > 1 ? "\(m.count) shards" : ""].filter { !$0.isEmpty }
+                            .joined(separator: ", "))
                             .font(.ui(13)).foregroundStyle(Palette.muted)
                         if !m.complete { Badge(text: "incomplete", color: Palette.err) }
                     }
@@ -537,8 +716,8 @@ struct HuggingFaceSection: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).fill(picked ? Palette.accentTint : .clear))
-            .overlay(RoundedRectangle(cornerRadius: Grid.radius, style: .continuous).strokeBorder(picked ? Palette.accent : Palette.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).fill(picked ? Palette.accentTint : .clear))
+            .overlay(RoundedRectangle(cornerRadius: Grid.small, style: .continuous).strokeBorder(picked ? Palette.accent : Palette.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -548,50 +727,42 @@ struct HuggingFaceSection: View {
     private func verdict(_ f: HFFacts, _ m: HFModel) -> some View {
         let tone = f.tone.color
         return VStack(alignment: .leading, spacing: Grid.s) {
-            Text(f.headline.isEmpty ? f.mode : f.headline).font(.ui(18, bold: true)).foregroundStyle(tone ?? Palette.text)
+            Text(f.headline.isEmpty ? f.mode : f.headline).font(.display(18)).foregroundStyle(tone ?? Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Grid.s) {
                 Badge(text: f.mode, color: tone ?? Palette.muted)
                 if FileRole.isCompanion(f.role) { Badge(text: FileRole.label(f.role)) }
             }
             if f.readable {
-                fact("Architecture", f.arch.isEmpty ? "?" : f.arch)
-                fact("Experts", f.isMoE ? "\(f.nExpert), \(f.nExpertUsed) per token" : "none (dense)")
-                if f.streamable {
-                    fact("Layers", "\(f.nLayer) (\(f.nMoeLayer) with experts)")
-                    fact("Resident", Bytes.label(f.denseBytes))
-                    fact("Experts on flash", "\(Bytes.label(f.expertBytes)), \(Bytes.label(f.tokenCycleBytes)) a token")
-                }
-                fact("On disk", Bytes.label(f.bytes) + (f.files > 1 ? " in \(f.files) files" : ""))
+                ModelFactRows(facts: ModelFacts(f))
             }
             if !f.refusal.isEmpty { Text(f.refusal).font(.ui(12)).foregroundStyle(Palette.warn) }
             if !f.memory.isEmpty { Text(f.memory).font(.ui(12)).foregroundStyle(Palette.muted) }
             if !f.disk.isEmpty { Text(f.disk).font(.ui(12)).foregroundStyle(f.downloadable ? Palette.muted : Palette.err) }
+            if m.projectorBytes > 0, added.isEmpty {
+                // Checked again on a change: what the disk must hold is the server's to say.
+                Toggle(Words.t("hf.projector", ["size": ByteText.format(m.projectorBytes)]),
+                       isOn: Binding(get: { projector }, set: { projector = $0; check(listing?.repo ?? "") }))
+                    .font(.ui(13)).foregroundStyle(Palette.text).tint(Palette.accent)
+                    .disabled(working != nil)
+            }
             if !added.isEmpty {
                 HStack(spacing: Grid.s) {
-                    Badge(text: "Downloading", color: Palette.ok)
-                    Text("Follow it in Your models; Load appears on its row when it is done.").font(.ui(12)).foregroundStyle(Palette.muted)
+                    Badge(text: Words.t("hf.downloading"), color: Palette.ok)
+                    Text(Words.t("hf.downloading.help")).font(.ui(12)).foregroundStyle(Palette.muted)
                 }
             } else {
-                Button(working == "add" ? "Starting…" : "Download") { add(listing?.repo ?? "", m.name) }
+                Button(working == "add" ? Words.t("hf.starting") : Words.t("hf.download")) { add(listing?.repo ?? "", m.name) }
                     .buttonStyle(.appPrimary)
                     .disabled(!f.downloadable || !m.complete || working != nil)
                 if !m.complete {
-                    Text("Shards are missing from the repository: it cannot be downloaded whole.").font(.ui(12)).foregroundStyle(Palette.muted)
+                    Text(Words.t("hf.shardsMissing")).font(.ui(12)).foregroundStyle(Palette.muted)
                 }
             }
         }
         .padding(12)
-        .box(fill: Palette.bg, edge: tone ?? Palette.line, lifted: false)
+        .box(fill: Palette.bg, edge: tone ?? Palette.line)
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func fact(_ k: String, _ v: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(k).font(.ui(12)).foregroundStyle(Palette.muted)
-            Spacer()
-            Text(v).font(.ui(13)).foregroundStyle(Palette.text).multilineTextAlignment(.trailing)
-        }
     }
 
     private func find() {
@@ -620,13 +791,13 @@ struct HuggingFaceSection: View {
 
     private func check(_ repo: String) {
         let name = selected
-        work("check") { facts = try await engine.hfInspect(repo, name: name, token: token) }
+        work("check") { facts = try await engine.hfInspect(repo, name: name, token: token, projector: projector) }
     }
 
     private func add(_ repo: String, _ name: String) {
         // "Downloading" only once the download has started: a refusal shows here instead.
         work("add") {
-            let id = try await engine.hfAdd(repo, name: name, token: token)
+            let id = try await engine.hfAdd(repo, name: name, token: token, projector: projector)
             added = id
             onAdded(id)
         }
@@ -650,6 +821,21 @@ extension FitTone {
         case .warn: return Palette.warn
         case .err: return Palette.err
         case .none: return nil
+        }
+    }
+}
+
+/// A model's characteristics, one to a line: before its download here, and after in the Wizard.
+struct ModelFactRows: View {
+    let facts: ModelFacts
+
+    var body: some View {
+        ForEach(facts.rows { ByteText.format($0) }, id: \.name) { r in
+            HStack(alignment: .firstTextBaseline) {
+                Text(r.name).font(.ui(12)).foregroundStyle(Palette.muted)
+                Spacer()
+                Text(r.value).font(.ui(13)).foregroundStyle(Palette.text).multilineTextAlignment(.trailing)
+            }
         }
     }
 }

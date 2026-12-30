@@ -12,6 +12,7 @@
   import { extOf, FRAMED, PREVIEW_TEXT_LIMIT, previewKind, type PreviewKind } from '../lib/preview';
   import { preview } from '../stores/preview.svelte';
   import { t } from '../lib/text';
+  import { errorText } from '../lib/api';
 
   let kind = $state<PreviewKind>('text');
   let text = $state('');
@@ -77,7 +78,7 @@
       }
     } catch (e) {
       if (signal.aborted) return;
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       if (!signal.aborted) loading = false;
     }
@@ -158,12 +159,12 @@
   }
   .name {
     font-weight: 600;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     white-space: nowrap;
   }
   .path {
     font-family: var(--mono);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -176,21 +177,25 @@
     display: flex;
     flex-direction: column;
     margin: 0 var(--s3) var(--s3);
+    /* The file is a sheet on the desk: flat, edged by a hairline. */
     background: var(--surface);
-    border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
   }
   .full .body {
     margin: 0;
+    border: none;
     border-radius: 0;
-    box-shadow: none;
   }
   iframe {
     flex: 1;
     width: 100%;
     border: none;
-    /* A page's own canvas: what a browser draws behind a page that sets no background. */
-    background: #ffffff;
+    /* A page's own canvas: an iframe is transparent, and a page the agent wrote that sets no
+       background expects the white a browser draws behind it (black words on it by default), on
+       every palette. The one colour here that is not the UI's: it belongs to the file. */
+    --file-canvas: white;
+    background: var(--file-canvas);
   }
   .image {
     flex: 1;
@@ -203,7 +208,7 @@
     max-width: 100%;
     max-height: 100%;
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-sm);
+    border: var(--edge) solid var(--line);
   }
   .doc {
     padding: var(--s4) var(--s5);
@@ -213,7 +218,7 @@
     border: none;
     border-radius: 0;
     flex: 1;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .skel {
     display: flex;

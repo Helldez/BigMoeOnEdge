@@ -29,6 +29,7 @@
 #include "agent_skills.h"
 #include "agent_store.h"
 #include "agent_tools.h"
+#include "config_edit.h"
 #include "connect.h"
 #include "engine_host.h"
 #include "provider_protocol.h"
@@ -43,7 +44,9 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -103,6 +106,8 @@ struct Turn {
     // The calls also travel with the tokens, half written on the first: what a model writing a
     // long call looks like to the agent (TokenMetrics::tool_calls).
     bool stream_calls = false;
+    bool trimmed = false; // the real session reported dropping the oldest user/assistant pair
+    std::optional<ThinkingFallback> fallback{};
 };
 
 struct Script {
@@ -110,7 +115,7 @@ struct Script {
     std::deque<Turn> turns;
     Turn fallback{"(the script ran out)", {}, false};
     std::vector<GenerateRequest> requests;
-    int n_ctx = 32768;
+    std::atomic<int> n_ctx{32768};
     std::condition_variable before_token_cv;
     bool before_token_started = false;
     bool before_token_release = false;
@@ -181,7 +186,12 @@ public:
         r.cancelled = cancelled_.exchange(false) || (req.stop && req.stop->load());
         r.generated_text = t.text;
         r.tool_calls = t.calls;
+        if (t.trimmed && req.trim_chat_history) {
+            r.dropped_messages = 2;
+            r.dropped_turns = 1;
+        }
         r.summary.n_generated = 2;
+        r.summary.thinking_fallback = t.fallback;
         return r;
     }
     DecideResult decide(const DecideRequest &) override { return {}; }
@@ -511,15 +521,90 @@ static void loop_tests() {
         check(!rig->agent->stop(c), "stop with nothing running is false");
     }
     {
-        auto rig = std::make_unique<Rig>();
-        rig->script.fallback = {"", {call("file_glob_search", {{"path", "."}})}, false};
+        // #947: after its rounds the run pauses on a keep-going card; yes goes on in the same run,
+        // no stops it. Each call new (another pattern each round), so only the round limit stops it,
+        // not the repeat rule.
+        static constexpr int limit = 4; // static: MSVC wants a local captured, even a constant one
+        auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
+            d.config = [] {
+                RunConfig c;
+                c.agent_rounds = limit;
+                return c;
+            };
+        });
+        std::vector<Turn> calls;
+        for (int i = 0; i < 3 * limit; ++i)
+            calls.push_back({"", {call("file_glob_search", {{"path", "."}, {"include", "*." + std::to_string(i)}})}});
+        rig->say(calls);
         const std::string c = rig->conversation("full");
         json item;
         rig->agent->send(c, "loop forever", json::array(), false, false, item);
-        check(rig->wait_done(c, 20s), "a model that never stops calling is stopped");
-        check(rig->requests() == (size_t) k_max_rounds_per_message, "after exactly the round limit");
+        check(rig->wait_state(c, "waiting") && rig->requests() == (size_t) limit,
+              "keep going: after its rounds the run waits, in full mode too");
+        const json card = rig->items_of(c, "tool").back();
+        check(card.value("tool", "") == "keep_going" && card.value("state", "") == "waiting" &&
+                  !card.contains("call_id"),
+              "keep going: on a card that is no call");
+        const std::string first = rig->waiting_item(c);
+        check(rig->agent->approve(c, first, true).ok(), "keep going: yes is taken");
+        // The second card, not the first one still read as waiting before the run wakes.
+        std::string second;
+        for (int i = 0; i < 2500 && (second.empty() || second == first); ++i) {
+            std::this_thread::sleep_for(2ms);
+            second = rig->waiting_item(c);
+        }
+        check(!second.empty() && second != first && rig->requests() == (size_t) (2 * limit),
+              "keep going: yes runs as many rounds again in the same run");
+        for (const ChatMessage & m : rig->last_request().messages)
+            check(m.content.find("Keep going?") == std::string::npos, "keep going: the model never sees the card");
+        check(rig->agent->approve(c, second, false).ok(), "keep going: no is taken");
+        check(rig->wait_done(c), "keep going: no ends the run");
+        check(rig->requests() == (size_t) (2 * limit), "keep going: and asks the model nothing more");
         const json notes = rig->items_of(c, "notice");
-        check(!notes.empty() && notes[0].value("level", "") == "warn", "with a warning that says so");
+        check(!notes.empty() &&
+                  notes[notes.size() - 1].value("text", "").find("Send another message") != std::string::npos,
+              "keep going: a notice says how to go on");
+    }
+    {
+        // A scheduled task has nobody to ask: it stops at the limit, with a warning, as before #947.
+        static constexpr int limit = 3;
+        auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
+            d.config = [] {
+                RunConfig c;
+                c.agent_rounds = limit;
+                return c;
+            };
+        });
+        json task{{"id", "t1"},
+                  {"title", "loop"},
+                  {"prompt", "loop forever"},
+                  {"workspace", rig->workspace_id},
+                  {"mode", "full"},
+                  {"route", "local"},
+                  {"schedule", {{"kind", "daily"}, {"at", "03:00"}}},
+                  {"enabled", true},
+                  {"created", now_s()}};
+        rig->store->put_task(task);
+        std::vector<Turn> calls;
+        for (int i = 0; i < limit + 5; ++i)
+            calls.push_back({"", {call("file_glob_search", {{"path", "."}, {"include", "*." + std::to_string(i)}})}});
+        rig->say(calls);
+        check(rig->agent->run_task("t1").ok(), "keep going, task: it runs");
+        json t;
+        for (int i = 0; i < 2500; ++i) {
+            rig->store->task("t1", t);
+            if (t["last_run"].value("outcome", "") != "running") break;
+            std::this_thread::sleep_for(2ms);
+        }
+        check(rig->requests() == (size_t) limit && t["last_run"].value("denied", 0) == 0,
+              "keep going, task: it stops at the limit, and that is no refused step");
+        const std::string cid = t["last_run"].value("conversation", "");
+        bool asked = false;
+        for (const json & it : rig->items_of(cid, "tool"))
+            asked = asked || it.value("tool", "") == "keep_going";
+        const json notes = rig->items_of(cid, "notice");
+        check(!asked && !notes.empty() && notes.back().value("level", "") == "warn",
+              "keep going, task: no card, a warning instead");
     }
     {
         auto rig = std::make_unique<Rig>();
@@ -536,6 +621,72 @@ static void loop_tests() {
         check(rig->items_of(c, "assistant").back().value("text", "") == "Read it.",
               "and the run goes on to its answer");
         check(rig->items_of(c, "notice").size() == 1, "a notice says the results were shortened");
+        check(!rig->last_request().trim_chat_history, "workspace agents still own their compaction");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("ask", false);
+        Turn trimmed{"second reply", {}};
+        trimmed.trimmed = true;
+        rig->say({{"first reply", {}},
+                  trimmed,
+                  {"third reply", {}},
+                  {"fourth reply", {}},
+                  {"restored", {}},
+                  trimmed,
+                  {"restored again", {}},
+                  {"legacy", {}},
+                  {"edited", {}}});
+        rig->script.n_ctx = 1024;
+        json item;
+        const auto send = [&](const char * text) {
+            rig->agent->send(c, text, json::array(), false, false, item);
+            check(rig->wait_done(c), "the plain-chat turn finished");
+        };
+        for (const char * text : {"first", "second", "third"})
+            send(text);
+        const json notes = rig->items_of(c, "notice");
+        const json users = rig->items_of(c, "user");
+        check(notes.size() == 1 && notes[0].value("dropped_messages", 0) == 2 && users.size() == 3 &&
+                  notes[0].value("context_start", "") == users[1].value("id", ""),
+              "the visible transcript and exact trim notice survive the follow-up");
+        check(notes[0].value("context_size", 0) == 1024, "the boundary records the actual session size at trim");
+        auto req = rig->last_request();
+        check(req.trim_chat_history && req.messages.size() == 3 && req.messages.front().content == "second",
+              "the next turn reuses the saved window instead of resending discarded history");
+        rig->script.n_ctx = 512;
+        send("fourth");
+        req = rig->last_request();
+        check(req.messages.size() == 5 && req.messages.front().content == "second",
+              "a smaller context still uses the last window as a starting point");
+        rig->script.n_ctx = 8192;
+        send("fifth");
+        req = rig->last_request();
+        check(req.messages.size() == 9 && req.messages.front().content == "first" &&
+                  rig->items_of(c, "notice").size() == 1,
+              "enlarging the session restores the full transcript without a new trim notice");
+        rig->script.n_ctx = 512;
+        send("sixth");
+        json latest = rig->items_of(c, "notice").back();
+        check(latest.value("context_size", 0) == 512 && latest.value("context_start", "") == users[2].value("id", ""),
+              "a second trim records the boundary relative to the already retained turns");
+        rig->script.n_ctx = 768;
+        send("seventh");
+        req = rig->last_request();
+        check(req.messages.size() == 13 && req.messages.front().content == "first",
+              "outgrowing the newest boundary never falls back to an older larger boundary");
+        // Older on-disk notices have a boundary but no size. Try the full transcript rather than
+        // hiding those turns indefinitely; if it no longer fits, the engine can trim it again.
+        latest.erase("context_size");
+        rig->store->upsert_item(c, latest);
+        rig->script.n_ctx = 512;
+        send("eighth");
+        req = rig->last_request();
+        check(req.messages.size() == 15 && req.messages.front().content == "first",
+              "a legacy notice without its window size cannot pin an old boundary");
+        rig->agent->edit(c, users[0].value("id", ""), "changed", json::array(), false, false, item);
+        check(rig->wait_done(c) && rig->last_request().messages.size() == 1 && rig->items_of(c, "notice").empty(),
+              "editing from before the saved window removes its marker");
     }
     {
         // A file written over another: the model is told what it replaced, in counts.
@@ -584,7 +735,8 @@ static void loop_tests() {
             if (t["last_run"].value("outcome", "") != "running") break;
             std::this_thread::sleep_for(2ms);
         }
-        check(t["last_run"].value("outcome", "") == "done", "the task's run ends done");
+        check(t["last_run"].value("outcome", "") == "needs_approval" && t["last_run"].value("denied", 0) == 1,
+              "a run that had a step refused for an approval ends needs_approval, with how many");
         const std::string cid = t["last_run"].value("conversation", "");
         check(!fs::exists(rig->ws.path / "report.md"), "nobody at the screen: the write was not approved");
         const json tools = rig->items_of(cid, "tool");
@@ -629,6 +781,41 @@ static void loop_tests() {
               "chat only: the person's own system prompt is sent, and nothing else");
     }
     {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("full");
+        spit(rig->ws.path / "note.txt", "hello");
+        json item;
+        Turn first{"", {call("read_file", {{"path", "note.txt"}})}};
+        Turn last{"Done.", {}};
+        last.fallback = first.fallback = ThinkingFallback{0, "low", true};
+        rig->say({first, last});
+        check(rig->agent->send(c, "read", json::array(), false, false, item).ok() && rig->wait_done(c),
+              "thinking fallback: two rounds finish");
+        const auto notes = rig->items_of(c, "notice");
+        check(rig->requests() == 2 && notes.size() == 1 && notes.front().value("level", "") == "info",
+              "thinking fallback: one notice for a message of two rounds");
+        const auto again = [&](const ThinkingFallback & f) {
+            last.fallback = f;
+            rig->say({last});
+            return rig->agent->send(c, "hi", json::array(), false, false, item).ok() && rig->wait_done(c);
+        };
+        check(again(ThinkingFallback{0, "", true}) && rig->items_of(c, "notice").size() == 1,
+              "thinking fallback: the next message does not say it again");
+        check(again(ThinkingFallback{64, "", true}), "thinking fallback: a message under another limit finishes");
+        const auto limited = rig->items_of(c, "notice");
+        check(limited.size() == 2 && limited.back().value("text", "").find("64 tokens") != std::string::npos,
+              "thinking fallback: a limit that changed is told");
+        check(again(ThinkingFallback{0, "", false}), "thinking fallback: a message with no limit applied finishes");
+        const auto none = rig->items_of(c, "notice");
+        check(none.size() == 3 && none.back().value("level", "") == "warn",
+              "thinking fallback: a switch that did nothing warns");
+        const auto technical = [](const json & n) {
+            const std::string t = n.value("text", "");
+            return t.find("template") != std::string::npos || t.find("budget") != std::string::npos;
+        };
+        check(std::none_of(none.begin(), none.end(), technical), "thinking fallback: said in plain words");
+    }
+    {
         // #721: a message that does not say whether to think follows the Thinking setting, which the
         // phone apps set in Settings and never send per message; one that says so wins either way.
         for (const bool setting : {true, false}) {
@@ -669,6 +856,27 @@ static void loop_tests() {
               "and says why");
         check(rig->last_request().tools.empty() && rig->last_request().messages[0].role == "user",
               "without a workspace the conversation is plain chat: no agent prompt and no tools");
+    }
+    {
+        // A loop that never fails twice in a row (a call that works, then one that fails, again) is
+        // stopped by the same call asked again and again, whatever it answered.
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("ask");
+        spit(rig->ws.path / "a.txt", "one\n");
+        std::vector<Turn> loop;
+        for (int i = 0; i < k_max_repeated_calls + 3; ++i) {
+            loop.push_back({"", {call("read_file", {{"path", "a.txt"}})}});
+            loop.push_back({"", {call("read_file", {{"path", "missing.txt"}})}});
+        }
+        rig->say(loop);
+        json item;
+        rig->agent->send(c, "read it", json::array(), false, false, item);
+        check(rig->wait_done(c), "a loop of calls ends the run");
+        check(rig->items_of(c, "tool").size() < static_cast<size_t>(2 * k_max_repeated_calls),
+              "it stops at the repeat limit, long before the round limit");
+        const json notices = rig->items_of(c, "notice");
+        check(!notices.empty() && notices.back().value("text", "").find("round in a loop") != std::string::npos,
+              "and says why");
     }
     {
         auto rig = std::make_unique<Rig>();
@@ -1031,54 +1239,326 @@ static void provider_tests() {
     }
 }
 
+static void config_edit_tests() {
+    std::string err;
+    std::optional<json> v;
+    // JSON with comments: one key changes, every other byte stays.
+    std::string j = "{\n  // mine\n  \"theme\": \"dark\", /* c */\n  \"env\": {\n    \"B\": \"1\"\n  }\n}\n";
+    const std::string j0 = j;
+    check(config_set(ConfigFormat::Json, j, {"env", "A"}, json("x"), err) && j.find("// mine") != std::string::npos &&
+              j.find("/* c */") != std::string::npos && config_get(ConfigFormat::Json, j, {"env", "A"}, v, err) && v &&
+              *v == "x",
+          "json: a key is added beside the person's, comments kept");
+    check(config_set(ConfigFormat::Json, j, {"env", "A"}, std::nullopt, err) && j == j0,
+          "json: removing it gives back the same bytes");
+    std::string j5 = "{\n  models: {providers: {a: 1,},},\n}\n";
+    check(config_set(ConfigFormat::Json, j5, {"models", "providers", "b"}, json{{"k", 2}}, err) &&
+              config_get(ConfigFormat::Json, j5, {"models", "providers", "a"}, v, err) && v && *v == 1 &&
+              config_get(ConfigFormat::Json, j5, {"models", "providers", "b", "k"}, v, err) && v && *v == 2,
+          "json5: bare keys and trailing commas read and kept");
+    std::string jbad = "{ \"a\": }";
+    check(!config_set(ConfigFormat::Json, jbad, {"a"}, json(1), err) && jbad == "{ \"a\": }",
+          "json: a file that does not read is refused and left as it is");
+    std::string jarr = "{\"env\": 3}";
+    check(!config_set(ConfigFormat::Json, jarr, {"env", "A"}, json(1), err),
+          "json: a key under a non-object is refused");
+
+    // TOML: top-level keys before every table, whole tables replaced or removed.
+    std::string t = "model = \"gpt\"\n\n[profiles.x]\nmodel = \"y\"\n";
+    check(config_set(ConfigFormat::Toml, t, {"model_provider"}, json("bmoe"), err) &&
+              t.find("model_provider = \"bmoe\"") < t.find("[profiles.x]"),
+          "toml: a top-level key goes before the first table");
+    check(config_set(ConfigFormat::Toml, t, {"model_providers", "bmoe"}, json{{"name", "B"}, {"n", 3}}, err) &&
+              config_get(ConfigFormat::Toml, t, {"model_providers", "bmoe"}, v, err) && v &&
+              *v == json{{"name", "B"}, {"n", 3}},
+          "toml: a table is written and read back");
+    check(config_set(ConfigFormat::Toml, t, {"model_providers", "bmoe"}, std::nullopt, err) &&
+              config_set(ConfigFormat::Toml, t, {"model_provider"}, std::nullopt, err) &&
+              t == "model = \"gpt\"\n\n[profiles.x]\nmodel = \"y\"\n",
+          "toml: removing both gives back the file");
+
+    // YAML: block mappings.
+    std::string y = "# hermes\nmodel:\n  default: gpt-5 # mine\n  provider: openrouter\nagent:\n  max_turns: 3\n";
+    const std::string y0 = y;
+    check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, json{{"api", "u"}, {"models", {{"m", {{"n", 4}}}}}},
+                     err) &&
+              config_get(ConfigFormat::Yaml, y, {"providers", "bmoe", "models", "m", "n"}, v, err) && v && *v == 4 &&
+              config_get(ConfigFormat::Yaml, y, {"agent", "max_turns"}, v, err) && v && *v == 3,
+          "yaml: a nested mapping is added and the rest still reads");
+    check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, std::nullopt, err) &&
+              config_set(ConfigFormat::Yaml, y, {"providers"}, std::nullopt, err) && y == y0,
+          "yaml: removing it gives back the same bytes");
+    // YAML's flow style (#966), wherever the braces open: a key is added inside them, the person's still
+    // reads, and removing it gives back the same bytes.
+    const std::string theirs = "http://10.0.0.2:1234/v1";
+    const std::vector<std::string> flows = {
+        // the whole file, over several lines and on one
+        "# mine\n{\n  providers:\n    {\n      other: {\n        baseUrl: " + theirs +
+            ", # kept\n        api: openai-completions\n      }\n    }\n}\n",
+        "{\n\tproviders: {\n\t\tother: {baseUrl: '" + theirs + "', models: [{id: a-b, on: true}]},\n\t},\n}\n",
+        "---\n{providers: {other: {baseUrl: " + theirs + "}}}\n",
+        "{\"providers\":{\"other\":{\"baseUrl\":\"" + theirs + "\"}}}",
+        // one key's value: on its line, closing at the key's indent, and on the line below
+        "a: 1\nproviders: {other: {baseUrl: " + theirs + "}} # mine\nz: 2\n",
+        "providers: {\n  other: {baseUrl: " + theirs + "}\n}\nz: 2\n",
+        "providers:\n  {\n    other: {baseUrl: " + theirs + "}\n  }\nz: 2\n",
+    };
+    for (const std::string & before : flows) {
+        std::string f = before;
+        const json ours = {{"api", "u: 1"}, {"models", json::array({json{{"id", "m"}, {"n", 4}}})}};
+        check(config_set(ConfigFormat::Yaml, f, {"providers", "bmoe"}, ours, err) &&
+                  config_get(ConfigFormat::Yaml, f, {"providers", "bmoe"}, v, err) && v && *v == ours &&
+                  config_get(ConfigFormat::Yaml, f, {"providers", "other", "baseUrl"}, v, err) && v && *v == theirs &&
+                  f.find("\nproviders:\n  bmoe") == std::string::npos,
+              "yaml flow: a key is added inside the braces: " + err + "\n" + f);
+        check(config_set(ConfigFormat::Yaml, f, {"providers", "bmoe"}, std::nullopt, err) && f == before,
+              "yaml flow: removing it gives back the same bytes: " + err + "\n" + f);
+    }
+    std::string yempty = "---\n{}\n";
+    check(config_set(ConfigFormat::Yaml, yempty, {"p"}, json(1), err) && yempty.rfind("---\n{", 0) == 0 &&
+              config_get(ConfigFormat::Yaml, yempty, {"p"}, v, err) && v && *v == 1,
+          "yaml flow: an empty mapping below a document marker is filled in below it: " + yempty);
+    std::string yclose = "model: {\n  default: x\n}\nz: 2\n";
+    check(config_set(ConfigFormat::Yaml, yclose, {"model"}, json("mine"), err) && yclose == "model: mine\nz: 2\n",
+          "yaml flow: a value in braces is replaced up to where they close: " + yclose);
+    check(config_get(ConfigFormat::Yaml, "p: {dir: 'C:\\it''s', n: 3, s: \"3\"}\n", {"p"}, v, err) && v &&
+              *v == json{{"dir", "C:\\it's"}, {"n", 3}, {"s", "3"}},
+          "yaml flow: quotes and numbers read as YAML's");
+    // What the reader does not know is refused, and the file left as it is.
+    for (const char * bad : {"providers: &a {x: 1}\n", "providers: {x: *a}\n", "{providers: {x: !t 1}}\n",
+                             "{providers: {x: 1}\n", "providers: {x: 1} y\n", "{providers: {x: 1}}\nmore: 1\n",
+                             "providers: [a, b]\n", "providers: {x: \"a\n  b\"}\n"}) {
+        std::string f = bad;
+        check(!config_set(ConfigFormat::Yaml, f, {"providers", "b"}, json(1), err) && f == bad && !err.empty(),
+              std::string("yaml flow: refused and left as it is: ") + bad);
+    }
+    std::string ys = "list:\n- id: a\n  name: A\n- id: b\n";
+    check(config_get(ConfigFormat::Yaml, ys, {"list"}, v, err) && v &&
+              *v == json::array({json{{"id", "a"}, {"name", "A"}}, json{{"id", "b"}}}),
+          "yaml: a sequence of mappings reads");
+}
+
+static ConnectFacts test_facts(const fs::path & home) {
+    ConnectFacts f;
+    f.origin = "http://127.0.0.1:8765";
+    f.model = "Qwen.gguf";
+    f.context = 65536;
+    f.home = home.u8string();
+    f.has_program = [](const std::string &) { return false; };
+    return f;
+}
+
 static void connect_tests() {
-    std::string out, err;
-    const std::string existing = "model = \"mine\"\n\n[profiles.other]\nmodel = \"x\"\n";
-    check(merge_settings("toml_block", existing, "[profiles.bmoe]\nmodel = \"m\"\n", out, err) &&
-              out.find(existing) == 0 && out.find("[profiles.bmoe]") != std::string::npos,
-          "toml: the person's settings stay, the block is added at the end");
-    std::string twice;
-    check(merge_settings("toml_block", out, "[profiles.bmoe]\nmodel = \"n\"\n", twice, err) &&
-              twice.find("model = \"m\"") == std::string::npos && twice.find("model = \"n\"") != std::string::npos &&
-              twice.find(existing) == 0,
-          "toml: a second connect replaces its own block, not the person's");
-    check(merge_settings("json_merge", "{\"theme\":\"dark\",\"provider\":{\"other\":{}}}",
-                         "{\"provider\":{\"bmoe\":{\"name\":\"B\"}}}", out, err) &&
-              json::parse(out)["theme"] == "dark" && json::parse(out)["provider"].contains("other") &&
-              json::parse(out)["provider"]["bmoe"]["name"] == "B",
-          "json: the snippet is merged key by key");
-    check(!merge_settings("json_merge", "{ // a comment\n}", "{}", out, err),
-          "json: a file that does not parse is not overwritten");
-    ConnectFacts f{"http://127.0.0.1:8765", true, "qwen \"3\"", ""};
-    check(fill_template("{{base_url}} {{api_key}} {{model}}", f, true) ==
-              "http://127.0.0.1:8765/v1 <this server's API key> qwen \\\"3\\\"",
+    std::string err;
+    ConnectFacts f0 = test_facts("/nowhere");
+    f0.has_key = true;
+    check(fill_template("{{base_url}} {{api_key}} {{model}} {{context}}", f0, false) ==
+              "http://127.0.0.1:8765/v1 <this server's API key> Qwen.gguf 65536",
           "placeholders filled, the key itself never");
+
+    const json catalog = json::parse(R"({
+      "key_env": "BMOE_API_KEY",
+      "clients": [
+        {"id": "a", "name": "A", "find": ["~/.a"], "programs": ["a"],
+         "login": [{"file": "~/.a/login.json", "key": ["token"]}],
+         "files": [
+           {"path": "~/.a/settings.json", "format": "json", "set": [
+             {"key": ["env", "URL"], "value": "{{origin}}"},
+             {"key": ["env", "TOKEN"], "value": "{{api_key}}", "when": "no_login"},
+             {"key": ["env", "CTX"], "value": "{{context}}", "as": "string"},
+             {"key": ["model"], "value": "{{model}}"}]},
+           {"path": "~/.a/config.toml", "format": "toml", "set": [
+             {"key": ["model_provider"], "value": "bmoe"},
+             {"key": ["providers", "bmoe"], "value": {"base_url": "{{base_url}}", "env_key": "{{api_key_ref}}"}}]}]},
+        {"id": "k", "name": "K", "key_ref": "${{key_env}}", "files": [
+           {"path": "~/.k/models.yml", "format": "yaml", "set": [
+             {"key": ["providers", "bmoe"], "value": {"apiKey": "{{api_key}}", "auth": "{{auth_none}}",
+                                                     "models": [{"id": "{{model}}", "input": "{{input}}"}]}}]}]},
+        {"id": "s", "name": "S", "snippet": "only a snippet"}
+      ]})");
     TempDir home("home");
-    f.home = home.path.u8string();
-    f.model = "m";
-    const json catalog = json{{"clients",
-                               {{{"id", "c"},
-                                 {"name", "C"},
-                                 {"how", "h"},
-                                 {"file", "~/.c/config.toml"},
-                                 {"write", "toml_block"},
-                                 {"snippet", "[x]\nm = \"{{model}}\"\n"}},
-                                {{"id", "s"}, {"name", "S"}, {"snippet", "only a snippet"}}}}};
-    const json list = connect_list(catalog, f);
-    check(list.size() == 2 && list[0]["writable"] == true && list[1]["writable"] == false &&
-              list[0]["file"] == (home.path / ".c" / "config.toml").u8string(),
-          "the list says which clients the server can write, with the file");
-    spit(home.path / ".c" / "config.toml", "a = 1\n");
+    TempDir data("connect");
+    const std::string settings = (home.path / ".a" / "settings.json").u8string();
+    const std::string toml = (home.path / ".a" / "config.toml").u8string();
+    const std::string mine = "{\n  // the person's own\n  \"model\": \"opus\",\n  \"theme\": \"dark\"\n}\n";
+    const std::string mine_toml = "# >>> bmoe-server (old)\n[profiles.bmoe]\nmodel = \"m\"\n# <<< bmoe-server\n";
+    spit(settings, mine);
+    spit(toml, "model = \"gpt\"\n");
+    Connections conn(catalog, (data.path / "connections.json").u8string());
+    ConnectFacts f = test_facts(home.path);
+
+    json list = conn.list(f, true);
+    const json & a = list["clients"][0];
+    check(list["clients"].size() == 3 && a["kind"] == "agent" && a["writable"] == true && a["installed"] == true &&
+              a["state"] == "off" && a["files"].size() == 2 && list["clients"][2]["kind"] == "app",
+          "the list says which agents are here, connected or not, and the files Connect changes");
+
     json result;
     int status = 0;
-    check(connect_write(catalog, "c", f, result, status, err), "a client's settings are written");
-    const std::string backup = result.value("backup", "");
-    check(!backup.empty() && slurp(fs::u8path(backup)) == "a = 1\n", "the file it replaced is kept as a backup");
-    check(slurp(home.path / ".c" / "config.toml").find("m = \"m\"") != std::string::npos, "the new settings are there");
-    check(!connect_write(catalog, "s", f, result, status, err) && status == 400,
-          "a snippet-only client is not written");
-    f.model.clear();
-    check(!connect_write(catalog, "c", f, result, status, err) && status == 409, "no model loaded: nothing is written");
+    check(conn.connect("a", f, result, status, err), "an agent is connected: " + err);
+    const json s1 = json::parse(slurp(settings), nullptr, true, true);
+    check(s1["env"]["URL"] == "http://127.0.0.1:8765" && s1["env"]["TOKEN"] == "local" && s1["env"]["CTX"] == "65536" &&
+              s1["model"] == "Qwen.gguf" && s1["theme"] == "dark" &&
+              slurp(settings).find("// the person's own") != std::string::npos,
+          "its keys are written, the person's stay, comments too");
+    check(slurp(toml).find("model_provider = \"bmoe\"") != std::string::npos &&
+              slurp(toml).find("env_key") == std::string::npos,
+          "toml written; a key reference is left out on a server without a key");
+    check(result["files"][0]["backup"].is_string() &&
+              slurp(fs::u8path(result["files"][0]["backup"].get<std::string>())) == mine,
+          "the first Connect keeps a backup of each file it changes");
+    check(conn.list(f, true)["clients"][0]["state"] == "connected", "the list says it is connected");
+
+    // Another model: refresh writes it, since nothing was changed by hand.
+    f.model = "Other.gguf";
+    check(conn.list(f, true)["clients"][0]["outdated"] == true, "another model makes it out of date");
+    check(conn.refresh(f) == std::vector<std::string>{"a"} &&
+              json::parse(slurp(settings), nullptr, true, true)["model"] == "Other.gguf",
+          "a load brings a connected agent to the loaded model");
+    check(conn.refresh(f).empty(), "and nothing more once it is up to date");
+
+    // Disconnect gives back what each key held: the person's model, no env at all.
+    check(conn.disconnect("a", f, result, status, err) && slurp(settings) == mine &&
+              slurp(toml) == "model = \"gpt\"\n" && result["kept"].empty(),
+          "Disconnect gives back the files as they were");
+    check(conn.list(f, true)["clients"][0]["state"] == "off", "and the list says so");
+
+    // A key changed by hand is the person's: refresh leaves the agent alone, Disconnect leaves the key.
+    check(conn.connect("a", f, result, status, err), "connected again");
+    std::string edited = slurp(settings);
+    check(config_set(ConfigFormat::Json, edited, {"model"}, json("my-pick"), err), "the person picks a model");
+    spit(settings, edited);
+    check(conn.list(f, true)["clients"][0]["state"] == "changed", "the list says it was changed by hand");
+    f.model = "Third.gguf";
+    check(conn.refresh(f).empty(), "refresh does not overwrite a hand change");
+    check(conn.disconnect("a", f, result, status, err) && result["kept"].size() == 1 &&
+              json::parse(slurp(settings), nullptr, true, true)["model"] == "my-pick" &&
+              !json::parse(slurp(settings), nullptr, true, true).contains("env"),
+          "Disconnect keeps the hand-changed key and takes the rest back");
+
+    // A login of the agent's own: the placeholder token is not written.
+    spit(home.path / ".a" / "login.json", "{\"token\": {\"x\": 1}}");
+    check(conn.connect("a", f, result, status, err) &&
+              !json::parse(slurp(settings), nullptr, true, true)["env"].contains("TOKEN") &&
+              result["skipped"].size() == 1,
+          "an agent with its own login keeps it");
+    check(conn.disconnect("a", f, result, status, err), "disconnected");
+    fs::remove(home.path / ".a" / "login.json");
+
+    // A file that cannot be read stops the whole Connect: the other file is not touched either.
+    spit(toml, mine_toml);
+    spit(settings, "{ \"model\": }");
+    check(!conn.connect("a", f, result, status, err) && status == 409 && slurp(toml) == mine_toml,
+          "one unreadable file: nothing is changed, " + err);
+    spit(settings, mine);
+    check(conn.connect("a", f, result, status, err) && slurp(toml).find(">>> bmoe-server") == std::string::npos &&
+              slurp(toml).find("[profiles.bmoe]") == std::string::npos,
+          "an earlier version's marked block is taken out " + err + slurp(toml));
+    check(conn.disconnect("a", f, result, status, err), "disconnected");
+
+    // A server with a key: an agent that reads it from its environment is pointed there; one that
+    // cannot has that key left out and is told so. The key itself is in no file.
+    f.has_key = true;
+    list = conn.list(f, true);
+    check(list["clients"][0]["needs_key"] == true && list["clients"][1]["key_env"] == "BMOE_API_KEY",
+          "the list says where the key must be set");
+    check(conn.connect("k", f, result, status, err), "an agent connected on a server with a key " + err);
+    const std::string yml = slurp(home.path / ".k" / "models.yml");
+    check(yml.find("$BMOE_API_KEY") != std::string::npos && yml.find("auth") == std::string::npos,
+          "its key is read from the environment, and it is not told the server has none: " + yml);
+    check(conn.disconnect("k", f, result, status, err) && !fs::exists(home.path / ".k" / "models.yml"),
+          "a file Connect created is removed again");
+    f.has_key = false;
+
+    // To a client on the network: settings to type there, no file here, nothing to switch.
+    ConnectFacts remote = f;
+    remote.origin = "http://192.168.1.5:8765";
+    remote.home.clear();
+    list = conn.list(remote, false);
+    check(list["local"] == false && list["clients"][0]["writable"] == false && list["clients"][0]["files"].empty() &&
+              list["clients"][0]["snippet"].get<std::string>().find("// ~/.a/settings.json\n") == 0 &&
+              list["clients"][0]["snippet"].get<std::string>().find("\"URL\": \"http://192.168.1.5:8765\"") !=
+                  std::string::npos &&
+              list["clients"][0]["snippet"].get<std::string>().find("# ~/.a/config.toml\n") != std::string::npos,
+          "the network gets the settings Connect writes, with this server's address as it reaches it: " +
+              list["clients"][0]["snippet"].dump());
+    check(!conn.connect("s", f, result, status, err) && status == 400, "an app with only a snippet is not written");
+    check(!conn.connect("nope", f, result, status, err) && status == 404, "an unknown app is 404");
+}
+
+// The real catalog: every agent connects in a home that already has its settings, and Disconnect
+// gives every file back byte for byte.
+static void catalog_round_trip_tests() {
+    std::ifstream in(fs::u8path(BMOE_CATALOG_DIR) / "clients.json", std::ios::binary);
+    const json catalog = json::parse(in);
+    TempDir home("catalog-home");
+    TempDir data("catalog-data");
+    // What a person's settings may already hold, in each format.
+    const std::map<std::string, std::string> before = {
+        {"json", "{\n  // kept\n  \"model\": \"theirs\",\n  \"env\": {\"X\": \"1\"},\n  \"providers\": {},\n  "
+                 "\"version\": 1\n}\n"},
+        {"toml", "model = \"gpt-5\"\nmodel_provider = \"openai\"\n\n[profiles.fast]\nmodel = \"x\"\n"},
+        {"yaml", "# kept\nmodel:\n  default: gpt-5\n  provider: openrouter\nproviders:\n  other:\n    api: x\n"}};
+    // The same YAML settings in its flow style, which some agents and formatters write (#966).
+    const std::string yaml_braces = "# kept\n{\n  model: {default: gpt-5, provider: openrouter},\n  providers:\n    {\n"
+                                    "      other: {\n        api: x\n      }\n    }\n}\n";
+    Connections conn(catalog, (data.path / "connections.json").u8string());
+    ConnectFacts f = test_facts(home.path);
+    f.vision = true;
+    // The settings to type by hand name where an agent reads the key only on a server with one, and
+    // never say it has no key there.
+    {
+        ConnectFacts keyed = f;
+        keyed.has_key = true;
+        const json with_key = conn.list(keyed, false), without = conn.list(f, false);
+        for (const json & item : with_key["clients"])
+            if (item["id"] == "codex" || item["id"] == "openclaw") {
+                const std::string sn = item["snippet"];
+                check(sn.find("BMOE_API_KEY") != std::string::npos && sn.find("\"none\"") == std::string::npos &&
+                          sn.find("{{") == std::string::npos && item["key_env"] == "BMOE_API_KEY",
+                      item["id"].get<std::string>() + ": its snippet reads the key from the environment: " + sn);
+            }
+        for (const json & item : without["clients"])
+            if (item["id"] == "codex" || item["id"] == "openclaw") {
+                const std::string sn = item["snippet"];
+                check(sn.find("BMOE_API_KEY") == std::string::npos && sn.find("{{") == std::string::npos,
+                      item["id"].get<std::string>() + ": without a key its snippet names none: " + sn);
+            }
+    }
+    int agents = 0;
+    for (const json & c : catalog["clients"]) {
+        if (!c.contains("files")) continue;
+        ++agents;
+        for (const bool braces : {false, true}) {
+            const std::string id = c["id"];
+            std::map<std::string, std::string> files;
+            for (const json & file : c["files"]) {
+                const std::string path =
+                    (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
+                files[path] = braces && file["format"] == "yaml" ? yaml_braces : before.at(file["format"]);
+                spit(fs::u8path(path), files[path]);
+            }
+            json result;
+            int status = 0;
+            std::string err;
+            check(conn.connect(id, f, result, status, err), id + ": connects: " + err);
+            bool changed = true;
+            for (const auto & [path, text] : files)
+                changed = changed && slurp(fs::u8path(path)) != text;
+            check(changed, id + ": every file it names is changed");
+            check(conn.list(f, true)["clients"].size() > 0 && conn.refresh(f).empty(),
+                  id + ": up to date after Connect");
+            check(conn.disconnect(id, f, result, status, err), id + ": disconnects: " + err);
+            bool same = true;
+            for (const auto & [path, text] : files) {
+                const bool eq = slurp(fs::u8path(path)) == text;
+                if (!eq) std::printf("  %s:\n%s\n", path.c_str(), slurp(fs::u8path(path)).c_str());
+                same = same && eq;
+            }
+            check(same, id + ": Disconnect gives back every file byte for byte");
+        }
+    }
+    check(agents >= 8, "the catalog's agents were all tried");
 }
 
 static void store_tests() {
@@ -1211,8 +1691,10 @@ static void access_tests() {
         check(!network_may_not_set(f), "the network may set " + f.dump());
     // Whatever the method: reading them is as local as changing them.
     for (const char * p : {"/api/skills", "/api/skills/x", "/api/tasks", "/api/tasks/t/run", "/api/providers",
-                           "/api/providers/p", "/api/connect", "/api/connect/codex"})
+                           "/api/providers/p", "/api/connect/codex"})
         check(agent_route_locality(p) == Locality::Always, std::string("local only: ") + p);
+    check(agent_route_locality("/api/connect") == Locality::Anywhere,
+          "the Connect list answers the network: it is the settings to type on another computer");
     check(agent_route_locality("/api/skillsx") == Locality::Anywhere, "a prefix is matched on a path boundary");
 }
 
@@ -1809,7 +2291,9 @@ int main() {
     skill_tests();
     schedule_tests();
     provider_tests();
+    config_edit_tests();
     connect_tests();
+    catalog_round_trip_tests();
     store_tests();
     access_tests();
     audience_tests();

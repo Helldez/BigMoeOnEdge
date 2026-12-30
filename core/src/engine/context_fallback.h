@@ -37,7 +37,13 @@ struct ContextFloors {
 };
 
 // Why an ask differs from the one before it, for the session's log.
-enum class ContextRetry { SmallerCache, UnquantizedV, NarrowerGraph };
+enum class ContextRetry { SmallerCache, UnquantizedV, NarrowerGraph, FreedHost };
+
+// Which memory refused an ask, as far as the session can tell: llama.cpp says only that the context
+// did not open. Device is the answer wherever the session cannot tell, and it is the one the order
+// below was built for: a host refusal is only ever said where the system refuses an allocation it
+// cannot back (a commit limit) and the device had the room the ask needed.
+enum class ContextRefusal { Device, Host };
 
 struct ContextOpened {
     bool ok = false;
@@ -56,10 +62,22 @@ struct ContextOpened {
 // Steps 2 and 3 ask with the cache as planned first. Where that is refused they ask once with the
 // smallest cache of step 1, and where that opens the cache was in the way as well: it climbs back
 // to the largest size that opens beside the remedy.
+//
+// Where `refused_by` says the HOST refused the first ask, a smaller device cache frees nothing the
+// ask was short of, and on a machine out of host memory it was 40 asks down to a 1 MiB cache that
+// opened at the edge and crashed on the first request (#759). So before those steps:
+//   0. `free_host` lets go of what the session holds on the host and can serve without (the
+//      experts' host copy), and the ask is made again as planned;
+//   0'. the graph, half as wide at a time, with the cache as planned (a graph's host buffers grow
+//      with its width), for as long as the host is what refuses.
+// What still does not open goes on to steps 1-3 as before: a guess that the host refused costs
+// asks, never a context that would otherwise have opened.
 ContextOpened open_with_fallbacks(
     const ContextAsk & first,
     const ContextFloors & floors,
     const std::function<bool(const ContextAsk &)> & open,
-    const std::function<void(const ContextAsk & from, const ContextAsk & to, ContextRetry why)> & retry = nullptr);
+    const std::function<void(const ContextAsk & from, const ContextAsk & to, ContextRetry why)> & retry = nullptr,
+    const std::function<ContextRefusal()> & refused_by = nullptr,
+    const std::function<bool()> & free_host = nullptr);
 
 } // namespace bmoe::detail

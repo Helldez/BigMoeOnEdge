@@ -7,7 +7,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import io.bigmoeonedge.app.data.Tone
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,7 +23,7 @@ fun LabeledDropdown(label: String, options: List<String>, selected: Int, enabled
             onValueChange = {},
             readOnly = true,
             enabled = enabled,
-            label = { Text(label) },
+            label = label.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled).fillMaxWidth(),
         )
@@ -67,16 +66,16 @@ fun toneColor(t: Tone): Color = when (t) {
 /** A small label on its colour's tint: a state, a source, a role. */
 @Composable
 fun Chip(text: String, colour: Color) {
-    Surface(color = tintFor(colour), shape = MaterialTheme.shapes.extraSmall) {
+    Surface(color = tintFor(colour), shape = Corner) {
         Text(
-            text, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = colour, maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            text, fontSize = 12.sp, fontFamily = CapsFont, color = colour, maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }
 
 /**
- * A card: a sheet on the desk, lifted by a soft shadow with no frame. One place, so every box on
+ * A card: a sheet on the desk, flat and framed by a hairline. One place, so every box on
  * every screen has the same corner and elevation.
  */
 @Composable
@@ -84,7 +83,7 @@ fun BmoeCard(modifier: Modifier = Modifier, padding: Dp = 16.dp, colour: Color =
     Surface(
         color = colour,
         shape = SheetCorner,
-        shadowElevation = SheetElevation,
+        border = sheetBorder,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
@@ -127,12 +126,13 @@ fun SwitchRow(label: String, description: String?, checked: Boolean, enabled: Bo
  * Where models are loaded or downloaded, the engine's state when that cannot happen, and the way
  * back: an engine that is down says why and offers to start, so nobody has to find Start engine in
  * Settings. While it starts (no reason yet) it says only that; a crash it came back from is said
- * once, until the next load.
+ * once, until the next load, unless it ended a load, which the status line says.
  */
 @Composable
 fun EngineDown(engine: io.bigmoeonedge.app.engine.EngineUi) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    engine.crashNote?.let { Text(it, color = tokens.muted, fontSize = 13.sp) }
+    // A crash during a load is said by the status line, in the server's words (ServerInfo.lastLoad).
+    engine.crashNote?.takeIf { engine.info?.lastLoad?.endedEngine != true }?.let { Text(it, color = tokens.muted, fontSize = 13.sp) }
     if (engine.serverUp) return
     val why = engine.serverError?.lineSequence()?.firstOrNull()?.take(120)
     if (why == null) {

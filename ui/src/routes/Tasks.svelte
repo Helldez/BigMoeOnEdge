@@ -6,7 +6,7 @@
   import Dialog from '../components/Dialog.svelte';
   import Icon from '../components/Icon.svelte';
   import Segmented from '../components/settings/Segmented.svelte';
-  import { ApiError } from '../lib/api';
+  import { ApiError, errorText } from '../lib/api';
   import { MODES, type Mode, type ScheduleKind, type Task, type TaskDraft, isTask } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
   import { describeSchedule, scheduleProblem, WEEK_ORDER, weekdayNames } from '../lib/schedule';
@@ -14,13 +14,16 @@
   import { agent } from '../stores/agent.svelte';
   import { LOCALE, t } from '../lib/text';
   import { server } from '../stores/server.svelte';
+  import { conversationHref } from '../lib/route';
+  import { clock } from '../stores/clock.svelte';
 
   let tasks = $state<Task[] | null>(null);
   let error = $state('');
   let actionError = $state('');
   let running = $state<Record<string, boolean>>({});
   let confirm = $state('');
-  let now = $state(Date.now());
+  // Every half minute is enough for "in 5 min" and "2 h ago".
+  let now = $derived(Math.floor(clock.now / 30_000) * 30_000);
 
   // The editor's fields.
   let open = $state(false);
@@ -41,35 +44,31 @@
   let saving = $state(false);
 
   const UNIT_MIN = { minutes: 1, hours: 60, days: 1440 };
+  // A run's outcome in words, by key; an outcome the server adds later reads as its own word, never a key.
+  const OUTCOME_KEY: Record<string, string> = {
+    running: 'tasks.outcome.running',
+    done: 'tasks.outcome.done',
+    error: 'tasks.outcome.error',
+    stopped: 'tasks.outcome.stopped',
+  };
+  const outcomeText = (o: string) => (OUTCOME_KEY[o] ? t(OUTCOME_KEY[o]) : o);
 
   async function load() {
     try {
       tasks = await agentApi.tasks();
       error = '';
     } catch (e) {
-      error = e instanceof ApiError && e.status === 404 ? t('tasks.unavailable') : e instanceof Error ? e.message : String(e);
+      error = e instanceof ApiError && e.status === 404 ? t('tasks.unavailable') : errorText(e);
     }
   }
 
   onMount(() => {
     load();
-    const id = setInterval(() => (now = Date.now()), 30_000);
-    const off = server.subscribe((ev) => {
-      if (ev.event !== 'task') return;
-      try {
-        const task: unknown = JSON.parse(ev.data);
-        if (isTask(task) && tasks) {
-          const i = tasks.findIndex((x) => x.id === task.id);
-          tasks = i < 0 ? [...tasks, task] : tasks.map((x) => (x.id === task.id ? task : x));
-        }
-      } catch {
-        // not a task
-      }
+    return server.on('task', isTask, (task) => {
+      if (!tasks) return;
+      const i = tasks.findIndex((x) => x.id === task.id);
+      tasks = i < 0 ? [...tasks, task] : tasks.map((x) => (x.id === task.id ? task : x));
     });
-    return () => {
-      clearInterval(id);
-      off();
-    };
   });
 
   function start(task: Task | null) {
@@ -116,7 +115,7 @@
       open = false;
       await load();
     } catch (err) {
-      formError = err instanceof Error ? err.message : String(err);
+      formError = errorText(err);
     } finally {
       saving = false;
     }
@@ -129,7 +128,7 @@
       await agentApi.runTask(task.id);
       await load();
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
     } finally {
       running = { ...running, [task.id]: false };
     }
@@ -141,7 +140,7 @@
     try {
       await agentApi.updateTask(task.id, { ...draft, enabled: on });
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
       await load();
     }
   }
@@ -156,7 +155,7 @@
       await agentApi.deleteTask(task.id);
       await load();
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
     }
   }
 
@@ -168,7 +167,7 @@
   let wsName = (id: string | null) => agent.workspaces.find((w) => w.id === id)?.name ?? '';
   let routes = $derived([
     { value: 'local', label: t('route.local') },
-    ...agent.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m}`, label: `${p.name} · ${m}` }))),
+    ...agent.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m}`, label: `${m} (${p.name})` }))),
   ]);
 </script>
 
@@ -192,9 +191,9 @@
       <button type="button" class="primary" onclick={() => start(null)}>{t('tasks.new')}</button>
     </div>
   {:else if tasks}
-    <ul class="list">
+    <ul class="list sheet">
       {#each tasks as task (task.id)}
-        <li class="card task" class:off={!task.enabled}>
+        <li class="task" class:off={!task.enabled}>
           <div class="what">
             <div class="row wrap">
               <strong>{task.title}</strong>
@@ -202,13 +201,16 @@
               <span class="badge {task.mode === 'full' ? 'warn' : ''}">{t(`mode.${task.mode}`)}</span>
             </div>
             <p class="sched">{describeSchedule(task.schedule, t, LOCALE)}</p>
-            <p class="muted small figure">
-              {#if task.enabled && task.next_run}{t('tasks.next', { when: relativeTime(task.next_run, now, LOCALE) })}{:else if !task.enabled}{t('tasks.paused')}{/if}
+            <p class="muted small figure when">
+              {#if task.enabled && task.next_run}<span>{t('tasks.next', { when: relativeTime(task.next_run, now, LOCALE) })}</span>{:else if !task.enabled}<span>{t('tasks.paused')}</span>{/if}
               {#if task.last_run?.at}
-                · {t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome ? ` (${task.last_run.outcome})` : ''}
-                {#if task.last_run.conversation}<a href="#/chat/{encodeURIComponent(task.last_run.conversation)}">{t('tasks.openRun')}</a>{/if}
+                <span>{t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome && task.last_run.outcome !== 'needs_approval' ? `, ${outcomeText(task.last_run.outcome)}` : ''}</span>
+                {#if task.last_run.conversation}<a href={conversationHref(task.last_run.conversation)}>{t('tasks.openRun')}</a>{/if}
               {/if}
             </p>
+            {#if task.last_run?.outcome === 'needs_approval'}
+              <p class="small warn-line"><Icon name="alert" size={14} />{task.last_run.denied ? t('tasks.needsApproval', { n: task.last_run.denied }) : t('tasks.needsApproval.some')}</p>
+            {/if}
           </div>
           <div class="side">
             <label class="row small">
@@ -311,6 +313,13 @@
 </Dialog>
 
 <style>
+  /* When it runs next and when it last ran: apart by a gap, not joined by a character. */
+  .when {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--s3);
+  }
   .list {
     list-style: none;
     margin: 0;
@@ -318,6 +327,19 @@
     display: flex;
     flex-direction: column;
     gap: var(--s2);
+  }
+  /* One sheet, a hairline between its rows: a list reads as a table, not as a stack of cards. */
+  .list.sheet {
+    gap: 0;
+    background: var(--surface);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
+  }
+  .sheet > .task {
+    padding: var(--s4);
+  }
+  .sheet > .task + .task {
+    border-top: var(--edge) solid var(--line);
   }
   .row-skel {
     height: 5.5rem;
@@ -386,5 +408,21 @@
   }
   .empty-state :global(svg) {
     color: var(--accent);
+  }
+  /* A phone: the row's controls make one line under its words, the switch first. */
+  @media (max-width: 640px) {
+    .side {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      width: 100%;
+    }
+  }
+  .warn-line {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    margin: var(--s1) 0 0;
+    color: var(--warn);
   }
 </style>

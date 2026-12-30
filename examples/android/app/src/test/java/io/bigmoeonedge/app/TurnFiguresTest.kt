@@ -2,9 +2,10 @@ package io.bigmoeonedge.app
 
 import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.chat.ConversationStatus.Facts
-import io.bigmoeonedge.app.chat.ConversationStatus.Mood
+import io.bigmoeonedge.app.chat.RoundStage
 import io.bigmoeonedge.app.chat.TurnFigures
-import io.bigmoeonedge.app.chat.Words
+import io.bigmoeonedge.app.text.Words
+import io.bigmoeonedge.app.ui.Mood
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -20,10 +21,10 @@ class TurnFiguresTest {
     @Test
     fun theLineIsTgThenPp() {
         val s = summary()
-        assertEquals("tg 12.4 tok/s · pp 140 tok/s", TurnFigures.line(s))
+        assertEquals("tg 12.4 tok/s, pp 140 tok/s", TurnFigures.line(s))
         // Without the engine's rate, the tokens read over the time it took.
         s.remove("prefill_tps")
-        assertEquals("tg 12.4 tok/s · pp 140 tok/s", TurnFigures.line(s))
+        assertEquals("tg 12.4 tok/s, pp 140 tok/s", TurnFigures.line(s))
         // Unknown: pp is left out rather than shown as 0.
         s.remove("prefill_s")
         assertEquals("tg 12.4 tok/s", TurnFigures.line(s))
@@ -56,14 +57,14 @@ class TurnFiguresTest {
         assertEquals(listOf("speed", "time", "cache", "prompt", "context"), f.map { it.id })
         val by = f.associateBy { it.id }
         assertEquals("10.0 tok/s, plan expected 13.9", by.getValue("speed").value)
-        assertEquals("computing 70% · waiting for the disk 15% · managing the cache 2% · other 13%", by.getValue("time").value)
+        assertEquals("computing 70%, waiting for the disk 15%, managing the cache 2%, other 13%", by.getValue("time").value)
         assertEquals("81 of every 100 parts", by.getValue("cache").value)
         assertEquals("900 of 16,384 tokens", by.getValue("context").value)
         assertEquals("13.6 tok/s, 17 tokens in 1.3 s", by.getValue("prompt").value)
         // No figure but the time split is a percentage.
         assertEquals(emptyList<Any>(), f.filter { it.id != "time" && it.value.contains('%') })
         f.forEach { assertTrue(it.hint.isNotEmpty()) }
-        assertEquals(Words.TIME_HINT, by.getValue("time").hint)
+        assertEquals(Words.t("figure.time.hint"), by.getValue("time").hint)
     }
 
     /** A model held whole in memory (the web's resident fixture): both speeds, all of its time computing. */
@@ -71,7 +72,7 @@ class TurnFiguresTest {
     fun aResidentModelStillHasItsSpeeds() {
         val s = web().put("tok_s", 93.9).put("prefill_s", 0.17).put("prefill_tps", 111.6).put("n_prompt", 19).put("n_past", 25)
             .put("cache_hit_pct", -1).put("read_mib", 0).put("compute_s_tok", 1 / 93.9).put("flash_wait_s_tok", 0.0).put("mgmt_s_tok", 0.0)
-        assertEquals("tg 93.9 tok/s · pp 112 tok/s", TurnFigures.line(s))
+        assertEquals("tg 93.9 tok/s, pp 112 tok/s", TurnFigures.line(s))
         val f = TurnFigures.of(s, 16384, null)
         assertEquals(listOf("speed", "time", "prompt", "context"), f.map { it.id })
         assertEquals("111.6 tok/s, 19 tokens in 0.2 s", f.first { it.id == "prompt" }.value)
@@ -98,13 +99,24 @@ class TurnFiguresTest {
     @Test
     fun theWelcomeSaysWhatTheEngineDoes() {
         fun say(f: Facts) = ConversationStatus.of(f)
-        assertEquals(ConversationStatus(Words.UNREACHABLE, Mood.SLEEP), say(Facts(serverUp = false, infoKnown = true, engineState = "ready")))
-        assertEquals(Words.CONNECTING, say(Facts(serverUp = true, infoKnown = false, engineState = "")).text)
-        assertEquals(Words.MEASURING, say(ready.copy(engineState = "planning")).text)
-        assertEquals(Words.LOADING, say(ready.copy(engineState = "loading")).text)
-        assertEquals(ConversationStatus(Words.LOAD_ERROR, Mood.ALERT), say(ready.copy(engineState = "error")))
-        assertEquals(Words.NO_MODEL, say(ready.copy(engineState = "empty")).text)
-        assertEquals(ConversationStatus(Words.PRIVATE, Mood.IDLE), say(ready))
+        assertEquals(ConversationStatus(Words.t("buddy.unreachable"), Mood.SLEEP), say(Facts(serverUp = false, infoKnown = true, engineState = "ready")))
+        assertEquals(Words.t("buddy.waking"), say(Facts(serverUp = true, infoKnown = false, engineState = "")).text)
+        assertEquals(ConversationStatus(Words.t("buddy.measuring"), Mood.MEASURE), say(ready.copy(engineState = "planning")))
+        assertEquals(ConversationStatus(Words.t("buddy.loading"), Mood.LOAD), say(ready.copy(engineState = "loading")))
+        assertEquals(ConversationStatus(Words.t("buddy.error"), Mood.ALERT), say(ready.copy(engineState = "error")))
+        assertEquals(Words.t("buddy.noModel"), say(ready.copy(engineState = "empty")).text)
+        assertEquals(ConversationStatus(Words.t("buddy.hello"), Mood.IDLE), say(ready))
+    }
+
+    @Test
+    fun moeFollowsTheRound() {
+        fun mood(f: RoundStage.Facts) = RoundStage.of(f).mood
+        assertEquals(Mood.READ, mood(RoundStage.Facts(sending = true)))
+        assertEquals(Mood.READ, mood(RoundStage.Facts(reading = true)))
+        assertEquals(Mood.WRITE, mood(RoundStage.Facts()))
+        assertEquals(Mood.WRITE, mood(RoundStage.Facts(writing = true)))
+        assertEquals(Mood.GLAD, mood(RoundStage.Facts(writing = true, done = true)))
+        assertEquals("a model still loading is said first", Mood.LOAD, mood(RoundStage.Facts(loading = true, sending = true)))
     }
 
     @Test

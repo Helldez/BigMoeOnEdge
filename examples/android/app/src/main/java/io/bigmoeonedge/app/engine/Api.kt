@@ -27,6 +27,9 @@ class ApiException(val status: Int, message: String, val code: String = "") : IO
 
         /** A pasted link the server does not take as a gguf link: its message says why. */
         const val CODE_INVALID_URL = "invalid_url"
+
+        /** A load the person stopped (`POST /api/cancel` while it measured or loaded): no failure to show. */
+        const val CODE_STOPPED = "stopped"
     }
 }
 
@@ -65,6 +68,9 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
         send("POST", "/api/session/load", if (modelPath == null) null else JSONObject().put("model", modelPath), SLOW_MS)
 
     fun unload(): JSONObject = send("POST", "/api/session/unload", null, SLOW_MS)
+    /** A run loaded again as it was; answers once the load is under way, as [load] does. */
+    fun loadRun(id: String): JSONObject = send("POST", "/api/runs/load", JSONObject().put("id", id), SLOW_MS)
+    fun dismissLastLoad(): JSONObject = send("POST", "/api/last-load/dismiss", null, QUICK_MS)
     fun cancel(): JSONObject = send("POST", "/api/cancel", null, QUICK_MS)
 
     /** A decision (docs/decide.md): the model picks one of the choices from a single prefill. */
@@ -82,6 +88,8 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
     /** A catalog entry's header against this phone, before its download. */
     fun inspectEntry(id: String): JSONObject = send("POST", "/api/models/inspect", JSONObject().put("id", id), SLOW_MS)
     fun hfAdd(body: JSONObject): JSONObject = send("POST", "/api/hf/add", body, SLOW_MS)
+    /** Models found at the publishers the server's sources name, answered from what it keeps. */
+    fun discover(): JSONObject = getJson("/api/discover", SLOW_MS)
     fun removeAdded(id: String): JSONObject = send("DELETE", "/api/hf/entry/" + java.net.URLEncoder.encode(id, "UTF-8"), null, QUICK_MS)
     fun deletePartial(id: String): JSONObject = send("DELETE", "/api/models/partial/" + java.net.URLEncoder.encode(id, "UTF-8"), null, QUICK_MS)
 
@@ -92,10 +100,28 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
     /** A direct link to a gguf becomes a catalog entry; the server asks the host for each file's size. */
     fun addUrl(url: String): JSONObject = send("POST", "/api/models/url", JSONObject().put("url", url), SLOW_MS)
     fun plan(measure: Boolean): JSONObject = getJson(if (measure) "/api/plan?measure=1" else "/api/plan?cached=1", SLOW_MS)
-    fun applyPlan(): JSONObject = send("POST", "/api/plan/apply", null, QUICK_MS)
+    /**
+     * The plan into the settings. With [load] the server also opens the plan's model when it is not
+     * the open one or a value it set takes effect only at load, and answers once that load is done.
+     */
+    fun applyPlan(load: Boolean = false): JSONObject =
+        send("POST", "/api/plan/apply", if (load) JSONObject().put("load", true) else null, if (load) SLOW_MS else QUICK_MS)
+
+    /** The runs this server made, newest first. */
+    fun runs(): JSONObject = getJson("/api/runs", QUICK_MS)
 
     /** Reads the release feed, the one network request the app makes only when a person asks. */
     fun update(): JSONObject = getJson("/api/update", SLOW_MS)
+
+    // ── per-token metrics records and the engine's log (written and kept by the server) ──
+
+    fun metricsRecords(): JSONObject = getJson("/api/metrics/records", QUICK_MS)
+    fun setMetricsRecording(on: Boolean): JSONObject = send("POST", "/api/metrics/recording", JSONObject().put("on", on), QUICK_MS)
+    /** One record's CSV text: small (a row per token), so it is read whole. */
+    fun metricsRecord(name: String): String = get("/api/metrics/records/" + seg(name), SLOW_MS)
+    fun deleteMetricsRecord(name: String): JSONObject = send("DELETE", "/api/metrics/records/" + seg(name), null, QUICK_MS)
+    /** The last [lines] lines the server logged, oldest first. */
+    fun log(lines: Int): JSONObject = getJson("/api/log?lines=$lines", QUICK_MS)
 
     // ── conversations (docs/agent.md): held by the server, plain chat under --chat-only ──
 
@@ -108,8 +134,8 @@ class Api(private val baseUrl: String, private val apiKey: String) : Conversatio
     }
 
     /** Answers `202 {item}` at once; the answer streams on the event stream. [images]: data URLs, sent only when there are any. */
-    fun sendMessage(id: String, text: String, images: List<String> = emptyList()): JSONObject =
-        send("POST", "/api/conversations/" + seg(id) + "/messages", ItemReducer.messageBody(text, images), QUICK_MS)
+    fun sendMessage(id: String, text: String, images: List<String> = emptyList(), think: Boolean? = null): JSONObject =
+        send("POST", "/api/conversations/" + seg(id) + "/messages", ItemReducer.messageBody(text, images, think), QUICK_MS)
 
     /** Drops [item] and what follows it, then sends [text] and [images] in its place: edit, and Answer again. */
     fun editMessage(id: String, item: String, text: String, images: List<String> = emptyList()): JSONObject =

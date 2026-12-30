@@ -41,7 +41,8 @@ layers). The file is read the same way; what differs is that a layer of the grap
 whose experts it computes from are two numbers, which the engine reads off the graph
 ([seam.md](seam.md)). Only a conversion llama.cpp itself loads streams: at the time of writing that
 is the `ggml-org` one (`general.architecture = inkling2_loop`), and a file from another converter
-that llama.cpp refuses is refused here with llama.cpp's own error.
+that llama.cpp refuses is refused here with llama.cpp's own error. The same model is gated a second time with its experts
+in NVFP4 (`--nvfp4-experts`), a format whose scale is a tensor of its own beside the weight.
 
 A fifth, `hy_v4_flash`, is the split layout at a width of its own: Hy4 Flash runs its routed
 experts at a latent width narrower than the model's, between a down and an up projection that are

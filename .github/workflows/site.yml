@@ -1,0 +1,53 @@
+name: site
+
+# The showcase page (site/) on GitHub Pages. It is built from the same palettes, faces and drawings
+# scripts/design.py writes for the web UI, so a change to any of them republishes the page.
+# Repository settings, Pages: the source is "GitHub Actions".
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'site/**'
+      - 'ui/public/fonts/**'
+      - 'ui/public/devices/**'
+      - 'ui/public/mat/**'
+      - 'ui/public/logo.svg'
+      - 'ui/src/palettes.css'
+      - 'ui/src/fonts.css'
+      - '.github/workflows/site.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer push replaces a queued one, never a running one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Build the page
+        run: node site/build.mjs
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -6,11 +6,12 @@
   verdict's headline and its colour are the server's (`verdict.headline`, `verdict.fit`).
 -->
 <script lang="ts">
-  import { api, ApiError, CODE_NOT_A_REPO } from '../../lib/api';
+  import ModelFactList from './ModelFactList.svelte';
+  import { api, ApiError, CODE_NOT_A_REPO, errorText } from '../../lib/api';
   import { formatBytes, formatNum } from '../../lib/format';
   import { fitTone } from '../../lib/library';
   import { isoDate, roleLabel, splitByRole } from '../../lib/roles';
-  import type { HfFacts, HfModel, HfRepoHit } from '../../lib/types';
+  import type { HfFacts, HfModel, HfPick, HfRepoHit } from '../../lib/types';
   import { t, tp } from '../../lib/text';
 
   let { onAdded }: { onAdded: (id: string) => Promise<void> | void } = $props();
@@ -26,6 +27,8 @@
   let busy = $state('');
   let error = $state('');
   let added = $state('');
+  // The model's projector, where the repository has one: downloaded with it unless the person says not.
+  let projector = $state(true);
 
   let chosen = $derived(models?.find((m) => m.name === selected) ?? null);
   // Files whose names suggest a projector or a draft head go after the models, set apart: the
@@ -42,7 +45,7 @@
     try {
       await fn();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = '';
     }
@@ -72,15 +75,19 @@
     });
   }
 
+  function request(): HfPick {
+    return { repo: listed, name: selected, projector, ...(token ? { token } : {}) };
+  }
+
   function inspect() {
     run('inspect', async () => {
-      facts = await api.hfInspect(listed, selected, token || undefined);
+      facts = await api.hfInspect(request());
     });
   }
 
   function add() {
     run('add', async () => {
-      const r = await api.hfAdd(listed, selected, token || undefined);
+      const r = await api.hfAdd(request());
       // "Downloading" only once the download has started: a refusal (a full disk) throws out of
       // onAdded and shows here instead.
       await onAdded(r.id);
@@ -103,6 +110,7 @@
 
   function choose(name: string) {
     selected = name;
+    projector = true;
     facts = null;
     added = '';
   }
@@ -150,7 +158,7 @@
         {#each hits as h (h.id)}
           <li>
             <button type="button" class="link" onclick={() => pick(h)}>{h.id}</button>
-            <span class="muted">{t('hf.hit.stats', { downloads: formatNum(h.downloads, 0), likes: formatNum(h.likes, 0) })}{#if isoDate(h.modified)} · {t('hf.hit.updated', { date: isoDate(h.modified) })}{/if}</span>
+            <span class="muted">{t('hf.hit.stats', { downloads: formatNum(h.downloads, 0), likes: formatNum(h.likes, 0) })}{#if isoDate(h.modified)}, {t('hf.hit.updated', { date: isoDate(h.modified) })}{/if}</span>
             {#if h.gated}<span class="badge warn" title={t('hf.gated.title')}>{t('hf.gated')}</span>{/if}
           </li>
         {/each}
@@ -161,8 +169,8 @@
   {#if models}
     {#if hits}
       <div class="opened">
-        <button type="button" onclick={back}>{t('hf.back')}</button>
         <code>{listed}</code>
+        <button type="button" onclick={back}>{t('hf.back')}</button>
       </div>
     {/if}
     {#if models.length === 0}
@@ -210,25 +218,17 @@
         {#if f.model.role && f.model.role !== 'model'}<span class="badge">{roleLabel(f.model.role)}</span>{/if}
       </header>
       {#if f.model.readable}
-        <dl>
-          <dt>{t('hf.fact.arch')}</dt>
-          <dd>{f.model.arch || '?'}</dd>
-          <dt>{t('hf.fact.experts')}</dt>
-          <dd>{f.model.is_moe ? t('hf.fact.experts.value', { n: f.model.n_expert, used: f.model.n_expert_used }) : t('hf.fact.dense')}</dd>
-          {#if f.model.streamable}
-            <dt>{t('hf.fact.layers')}</dt>
-            <dd>{t('hf.fact.layers.value', { n: f.model.n_layer, moe: f.model.n_moe_layer })}</dd>
-            <dt>{t('hf.fact.resident')}</dt>
-            <dd>{formatBytes(f.model.resident_bytes ?? f.model.dense_bytes)}</dd>
-            <dt>{t('hf.fact.flash')}</dt>
-            <dd>{t('hf.fact.flash.value', { size: formatBytes(f.model.expert_bytes), token: formatBytes(f.model.token_cycle_bytes) })}</dd>
-          {/if}
-          <dt>{t('hf.fact.disk')}</dt>
-          <dd>{f.files > 1 ? t('hf.fact.disk.files', { size: formatBytes(f.bytes), n: f.files }) : formatBytes(f.bytes)}</dd>
-        </dl>
+        <ModelFactList facts={{ ...f.model, file_bytes: f.bytes }} files={f.files} streams={f.model.streamable} />
       {/if}
       <p class="muted">{f.verdict.memory}</p>
       <p class={f.verdict.downloadable ? 'muted' : 'err'}>{f.verdict.disk}</p>
+      {#if chosen.projector && !added}
+        <!-- Checked again on a change: what the disk must hold is the server's to say. -->
+        <label class="with">
+          <input type="checkbox" bind:checked={projector} disabled={busy !== ''} onchange={inspect} />
+          <span>{t('hf.projector', { size: formatBytes(chosen.projector.bytes) })}</span>
+        </label>
+      {/if}
       <div class="actions">
         {#if added}
           <span class="badge ok">{t('hf.downloading')}</span>
@@ -246,8 +246,8 @@
 
 <style>
   .hf h3 {
-    margin: 0 0 0.3rem;
-    font-size: 1rem;
+    margin: 0 0 var(--s2);
+    font-size: var(--fs-base);
   }
   .steps {
     list-style: none;
@@ -256,26 +256,25 @@
     gap: 0.25rem;
     padding: 0;
     margin: 0 0 0.5rem;
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
+  /* Where the search is: plain words along the top, the current one in ink. */
   .steps li {
-    padding: 0.1rem 0.5rem;
-    border: 1px solid var(--line);
     color: var(--muted);
   }
-  .steps li.done {
-    color: var(--text);
+  .steps li + li {
+    margin-left: var(--s3);
   }
   .steps li.current {
     color: var(--text);
-    font-weight: 600;
-    border-color: var(--accent);
+    font-weight: 650;
   }
+  /* The repository on a line of its own and the button under it, as on every UI. */
   .opened {
     display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    flex-wrap: wrap;
+    flex-direction: column;
+    gap: 0.4rem;
+    align-items: flex-start;
     margin-top: 0.75rem;
   }
   .opened code {
@@ -354,20 +353,15 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .facts dl {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 0.2rem 0.75rem;
-    margin: 0.5rem 0;
-  }
-  .facts dt {
-    color: var(--muted);
-  }
-  .facts dd {
-    margin: 0;
-  }
   .facts p {
     margin: 0.3rem 0;
+  }
+  .with {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    margin: 0.5rem 0;
+    cursor: pointer;
   }
   .err {
     color: var(--err);

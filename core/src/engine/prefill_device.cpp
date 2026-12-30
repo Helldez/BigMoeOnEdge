@@ -1,6 +1,7 @@
 #include "prefill_device.h"
 
 #include "../io/platform_io.h"
+#include "../moe/tensor_place.h"
 
 #include "ggml-alloc.h"
 #include "ggml.h"
@@ -112,7 +113,7 @@ bool PrefillDevice::init(ggml_backend_dev_t dev,
     }
     if (weights.empty()) return true; // everything goes through an arena, or the model has no layer weights
     for (ggml_tensor * w : weights) {
-        if (!w->buffer || !ggml_backend_buffer_is_host(w->buffer) || !w->data) {
+        if (!tensor_place::in_host_buffer(w)) {
             err = std::string("weight ") + w->name + " is not host readable";
             return false;
         }

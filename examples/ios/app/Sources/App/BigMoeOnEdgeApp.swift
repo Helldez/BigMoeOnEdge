@@ -11,6 +11,7 @@ struct BigMoeOnEdgeApp: App {
     @StateObject private var engine: Engine
     @StateObject private var chat: ChatModel
     @StateObject private var nav = Navigator()
+    @StateObject private var advisor = AdvisorStore()
 
     init() {
         let engine = Engine()
@@ -26,6 +27,7 @@ struct BigMoeOnEdgeApp: App {
                 .environmentObject(engine.preferences)
                 .environmentObject(chat)
                 .environmentObject(nav)
+                .environmentObject(advisor)
                 .task { engine.start() }
         }
     }

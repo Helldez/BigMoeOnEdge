@@ -2,16 +2,14 @@ package io.bigmoeonedge.app
 
 import io.bigmoeonedge.app.engine.ConfigState
 import io.bigmoeonedge.app.engine.ParamSpec
-import io.bigmoeonedge.app.engine.PlanDecision
-import io.bigmoeonedge.app.engine.ValueSource
 import io.bigmoeonedge.app.engine.advancedCards
-import io.bigmoeonedge.app.engine.differsFromPlan
-import io.bigmoeonedge.app.engine.loadTargetChosen
-import io.bigmoeonedge.app.engine.setByYou
+import io.bigmoeonedge.app.engine.defaultText
+import io.bigmoeonedge.app.engine.loadTarget
 import io.bigmoeonedge.app.engine.resettableKeys
 import io.bigmoeonedge.app.engine.sameValue
 import io.bigmoeonedge.app.engine.settingsCards
-import io.bigmoeonedge.app.engine.valueSource
+import io.bigmoeonedge.app.engine.valueText
+import io.bigmoeonedge.app.engine.yoursIn
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -52,12 +50,6 @@ class SettingsFormTest {
     }
 
     @Test
-    fun aRowALinkPointsAtIsShownEvenOffTheForm() {
-        val pinned = settingsCards(table, pinned = setOf("dbg", "warm"))
-        assertEquals(listOf("cache", "warm", "dbg"), pinned[1].params.map { it.key })
-    }
-
-    @Test
     fun advancedSettingsHoldEveryOtherRowInTheSameGroups() {
         val adv = advancedCards(table)
         assertEquals(listOf("cache"), adv.map { it.group })
@@ -65,8 +57,6 @@ class SettingsFormTest {
         // With the form's cards, every settable row appears exactly once.
         val all = (settingsCards(table) + adv).flatMap { c -> c.params.map { it.key } }.sorted()
         assertEquals(table.map { it.key }.sorted(), all)
-        // A row the person set lives in "Set by you" instead.
-        assertEquals(listOf("warm", "exp"), advancedCards(table, mine = setOf("dbg"))[0].params.map { it.key })
     }
 
     @Test
@@ -75,49 +65,49 @@ class SettingsFormTest {
     }
 
     @Test
-    fun aValueComesFromThePersonThePlanOrTheDefault() {
-        val decided = PlanDecision("cache", "4096", "derived", "r", "Expert cache", "set")
-        val kept = decided.copy(group = "kept")
-        assertEquals(ValueSource.YOU, valueSource(true, decided))
-        assertEquals(ValueSource.PLAN, valueSource(false, decided))
-        assertEquals(ValueSource.DEFAULT, valueSource(false, kept))
-        assertEquals(ValueSource.DEFAULT, valueSource(false, null))
-        // "Use plan value" only where the person's value is not the plan's.
-        assertTrue(differsFromPlan(2048L, decided))
-        assertFalse(differsFromPlan(4096L, decided))
-        assertFalse(differsFromPlan(4096.0, decided))
-        assertFalse(differsFromPlan(2048L, kept))
+    fun valuesCompareAcrossJsonTypes() {
         assertTrue(sameValue(8, "8"))
         assertTrue(sameValue(8L, 8.0))
         assertFalse(sameValue("auto", 4096))
     }
 
     @Test
-    fun setByYouListsEveryValueThePersonSetInTableOrderButTheModel() {
-        val cfg = ConfigState.of(
-            JSONObject(
-                """{"values":{"model":"/m.gguf","io":4,"cache":"auto","dbg":true,"exp":0},"user_keys":["dbg","model","cache"],
-                    "launch_keys":["model"],"reload_keys":["dbg"],"plan":[{"knob":"exp","value":"0","group":"set"}]}""",
-            ),
-        )
+    fun whatAHelpDialogSaysOfTheCommandLine() {
+        val lanes = ParamSpec.of(JSONObject("""{"key":"lanes","type":"int","flag":"--lanes","min":1,"max":16,"default":4}"""))
+        assertEquals("default 4, accepted from 1 to 16", defaultText(lanes))
+        // A switch has no flag that takes a value: its switches name it.
+        val mtp = ParamSpec.of(JSONObject("""{"key":"mtp","type":"bool","switches":[{"flag":"--mtp","value":"true"},{"flag":"--no-mtp","value":"false"}]}"""))
+        assertEquals("--mtp --no-mtp", mtp.flag)
+    }
+
+    @Test
+    fun whatThePersonSetIsListedInTableOrder() {
+        val cfg = ConfigState.of(JSONObject("""{"values":{},"user_keys":["dbg","model","cache"],"launch_keys":["model"],"reload_keys":["dbg"],"flags":{"cache":"--cache 4"},"unmet":{"dbg":"No room."}}"""))
+        assertEquals("--cache 4", cfg.flags["cache"])
+        assertEquals(mapOf("dbg" to "No room."), cfg.unmet)
         assertEquals(setOf("model"), cfg.launchKeys)
         assertEquals(listOf("dbg"), cfg.reloadKeys)
-        // On the form (cache) and off it (dbg) alike; the model is chosen on Models, not reset here.
-        assertEquals(listOf("cache", "dbg"), setByYou(table, cfg).map { it.key })
-        // Each row once: a value the person set leaves its group (the cache card, left empty, goes),
-        // and a value set off the form is not pinned into its group either.
-        val mine = setByYou(table, cfg).map { it.key }.toSet()
-        assertEquals(listOf("model", "stream"), settingsCards(table, mine = mine).map { it.group })
-        assertEquals(listOf("cache"), settingsCards(table)[1].params.map { it.key })
+        // The model is chosen on Models, not counted here.
+        assertEquals(listOf("cache", "dbg"), yoursIn(table, cfg.userKeys).map { it.key })
     }
 
     @Test
     fun whatALoadOpensIsTheReadOnlyGroupsValue() {
         val chosen = ConfigState.of(JSONObject("""{"values":{"model":"/m.gguf","io":4}}"""))
         val none = ConfigState.of(JSONObject("""{"values":{"model":"","io":4}}"""))
-        assertTrue(loadTargetChosen(table, chosen))
-        assertFalse(loadTargetChosen(table, none))
-        assertFalse(loadTargetChosen(null, chosen))
-        assertFalse(loadTargetChosen(table, null))
+        assertEquals("/m.gguf", loadTarget(table, chosen))
+        assertEquals("", loadTarget(table, none))
+        assertEquals("", loadTarget(null, chosen))
+        assertEquals("", loadTarget(table, null))
+    }
+
+    @Test
+    fun aFileThatGoesWithTheModelIsReadByItsName() {
+        val draft = ParamSpec.parse(
+            JSONArray("""[{"key":"draft","label":"Draft model","type":"text","group":"g","file":true,"choices":[{"value":"/m/a.gguf","label":"a.gguf"}]}]"""),
+        ).first()
+        assertTrue(draft.file)
+        assertEquals("a.gguf", valueText(draft, "/m/a.gguf"))
+        assertEquals("b.gguf", valueText(draft, "/elsewhere/b.gguf"))
     }
 }

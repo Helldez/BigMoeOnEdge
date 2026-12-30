@@ -1,0 +1,30 @@
+/* The page's roles, read from the bench's own tokens (palettes.css and fonts.css, both written by
+   scripts/design.py from design/): Mist by day, Ink by night, the same as every app. */
+:root {
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.125rem; --text-xl: 1.5625rem; --text-2xl: 1.953rem; --text-3xl: 2.441rem;
+  --text-display-s: clamp(2.25rem, 4vw + 0.5rem, 3.75rem); --text-display: clamp(2.75rem, 5vw + 1rem, 5.25rem);
+  --text-section: clamp(2rem, 2.5vw + 1rem, 3.5rem); --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.625rem); --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.375rem);
+  --text-readout: clamp(3.5rem, 5vw + 1rem, 6rem);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+
+  --color-paper: var(--bg); --color-paper-2: var(--surface-2); --color-paper-3: var(--hover);
+  --color-sheet: var(--surface);
+  --color-ink: var(--text); --color-ink-2: var(--muted); --color-muted: var(--muted);
+  --color-rule: var(--line); --color-rule-strong: var(--line-strong);
+  --color-accent: var(--accent); --color-accent-ink: var(--accent-ink); --color-focus: var(--focus);
+  --color-accent-fill: var(--accent-fill); --color-accent-fill-hover: var(--accent-fill-hover); --color-on-accent: var(--on-accent);
+  --color-code: var(--code-bg); --color-edge: var(--shadow);
+  --color-shell: var(--shell); --color-shell-2: var(--shell-2); --color-shell-hi: var(--shell-hi);
+  --color-on-shell: var(--on-shell); --color-on-shell-muted: var(--on-shell-muted);
+  --color-storage: var(--series-1); --color-memory: var(--series-2); --color-compute: var(--series-3);
+  --color-logo-line: var(--logo-line); --color-logo-storage: var(--logo-storage); --color-logo-compute: var(--logo-compute);
+  --color-error: var(--err); --color-success: var(--ok);
+
+  --font-display: var(--display); --font-body: var(--ui); --font-outlier: var(--readout); --font-code: var(--mono);
+  --radius-card: 4px; --radius-pill: 4px; --radius-input: 4px; --rule-hair: 1px; --shadow-card: none;
+  --tracking-display: -0.03em; --display-weight: 800;
+}

@@ -19,9 +19,16 @@ struct ServerSeams {
     // Hears the port the server listens on as soon as it is bound, before any slow start-up work (with
     // --port 0, the one the system chose).
     std::function<void(int port)> bound;
+    // Whether a compute backend is lost to this process (bmoe::backend_lost).
+    std::function<bool()> backend_lost;
     // Load the compute backends at start. A test with a scripted engine computes nothing, and leaves
     // them out so its start does not wait on the machine's driver (a GPU library compiled at load).
     bool load_backends = true;
+    // A deliberately stuck test module should not keep a gate waiting the full driver bound.
+    int backend_probe_seconds = 0;
+    // The home folder whose agents Connect sets up ("" is the user's own): a test keeps its hands off
+    // the real ones.
+    std::string home;
 };
 
 } // namespace bmoe::server

@@ -48,7 +48,7 @@ set(BMOE_FEED_PUBLIC_KEY "" CACHE STRING "Base64 Ed25519 public key the release 
 
 # What the server and the desktop app ask the operating system (platform.h), and the port the server
 # listens on and reports (listen_port.h): no engine in it, so the app links it without the engine.
-add_library(bmoe_server_platform STATIC platform.cpp listen_port.cpp)
+add_library(bmoe_server_platform STATIC platform.cpp listen_port.cpp run_captured.cpp)
 target_link_libraries(bmoe_server_platform PUBLIC bmoe_frontend PRIVATE cpp-httplib)
 target_include_directories(bmoe_server_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(bmoe_server_platform SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor)
@@ -77,6 +77,8 @@ target_include_directories(bmoe_monocypher SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/thi
 # edges and the plan as a person reads it (plan_view).
 add_library(bmoe_server_core STATIC
     access.cpp
+    adapter_util.cpp
+    server_options.cpp
     agent_protocol.cpp
     cpu_thermal.cpp
     anthropic_messages.cpp
@@ -89,22 +91,35 @@ add_library(bmoe_server_core STATIC
     image_part.cpp
     turn_queue.cpp
     event_bus.cpp
+    metrics_records.cpp
     json_util.cpp
     model_files.cpp
+    hf_cache.cpp
     download_policy.cpp
     sha256.cpp
     hf_repo.cpp
+    model_discover.cpp
+    model_pick.cpp
+    header_facts.cpp
     url_entry.cpp
     curl_fetch.cpp
     model_delete.cpp
     settings_store.cpp
     plan_view.cpp
+    device_pictures.cpp
     agent_tools.cpp
     agent_skills.cpp
     agent_schedule.cpp
     agent_store.cpp
+    atomic_file.cpp
     provider_protocol.cpp
+    config_edit.cpp
+    config_format_flow.cpp
+    config_format_json.cpp
+    config_format_toml.cpp
+    config_format_yaml.cpp
     connect.cpp
+    connect_command.cpp
     json_rpc.cpp
     mcp.cpp
     feed.cpp
@@ -112,6 +127,9 @@ add_library(bmoe_server_core STATIC
     update_service.cpp
     service_spec.cpp
     log_file.cpp
+    run_log.cpp
+    load_notice.cpp
+    storage_memo.cpp
 )
 # The platform's calendar time (platform.h) for the schedule and the backups' stamps.
 target_link_libraries(bmoe_server_core PUBLIC bmoe_core PRIVATE bmoe_monocypher bmoe_server_platform)
@@ -124,7 +142,16 @@ target_include_directories(bmoe_server_core SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/th
 # adapter, the platform and the HTTP API. The executable is main() over it; an app that may not
 # start a process links it instead and calls run() on a thread.
 add_library(bmoe_server STATIC
-    http_server.cpp
+    http_reply.cpp
+    app.cpp
+    app_load.cpp
+    chat_routes.cpp
+    llama_routes.cpp
+    model_routes.cpp
+    plan_routes.cpp
+    metrics_routes.cpp
+    system_routes.cpp
+    server_run.cpp
     engine_host.cpp
     model_library.cpp
     model_inspect.cpp
@@ -134,7 +161,7 @@ add_library(bmoe_server STATIC
     agent_external.cpp
     agent_routes.cpp
 )
-target_link_libraries(bmoe_server PUBLIC bmoe_server_core bmoe_server_platform PRIVATE cpp-httplib)
+target_link_libraries(bmoe_server PUBLIC bmoe_server_core bmoe_server_platform PRIVATE cpp-httplib bmoe_backend_start)
 if(BMOE_FEED_PUBLIC_KEY)
     target_compile_definitions(bmoe_server PRIVATE BMOE_FEED_PUBLIC_KEY_OVERRIDE="${BMOE_FEED_PUBLIC_KEY}")
 endif()

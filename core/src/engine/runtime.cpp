@@ -37,6 +37,7 @@ SessionConfig session_config_from(const RunConfig & cfg) {
     sc.model_path = cfg.model_path;
     sc.mmproj = cfg.mmproj;
     sc.image_max_tokens = cfg.image_max_tokens;
+    sc.lora = cfg.lora;
     sc.n_threads = cfg.n_threads;
     sc.n_ctx = cfg.n_ctx;
     sc.n_batch = cfg.n_ctx;          // one-batch prefill for any prompt that fits the context
@@ -108,7 +109,9 @@ RunResult run(const RunConfig & cfg, const RunOutputs & out) {
     req.prompt = cfg.prompt;
     req.images = std::move(images);
     req.n_predict = cfg.n_predict;
-    req.think = cfg.think;
+    req.think = think_with_effort(cfg.think, cfg.reasoning_effort);
+    req.reasoning_effort = cfg.reasoning_effort;
+    req.reasoning_budget = cfg.reasoning_budget;
     req.clear_kv = true;
     // A plain front-end writes `piece` as it goes and a benchmark run reads nothing: building the
     // per-token answer for them would be O(n²) of nothing.

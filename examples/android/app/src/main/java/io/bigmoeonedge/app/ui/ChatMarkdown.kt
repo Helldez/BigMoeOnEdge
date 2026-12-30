@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -94,7 +93,7 @@ fun ChatMarkdown(text: String, modifier: Modifier = Modifier, fontSize: TextUnit
             table = body,
             quote = body.copy(fontStyle = FontStyle.Italic, color = t.muted),
             code = code,
-            inlineCode = body.copy(fontFamily = CodeFont, fontSize = fontSize * 0.9f),
+            inlineCode = body.copy(fontFamily = MonoFont, fontSize = fontSize * 0.9f),
             textLink = TextLinkStyles(SpanStyle(color = t.accentInk, textDecoration = TextDecoration.Underline)),
         ),
         dimens = markdownDimens(
@@ -128,7 +127,7 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
             copied = false
         }
     }
-    val shape = RoundedCornerShape(6.dp)
+    val shape = SmallCorner
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape).background(t.surface2).border(1.dp, t.line, shape)) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -162,7 +161,7 @@ private val TABLE_COLUMN_WIDTH = 140.dp
 @Composable
 private fun BorderedTable(content: String, node: ASTNode, style: TextStyle) {
     val line = tokens.line
-    val shape = RoundedCornerShape(6.dp)
+    val shape = SmallCorner
     Box(Modifier.padding(vertical = 4.dp).clip(shape).border(1.dp, line, shape)) {
         MarkdownTable(
             content = content,

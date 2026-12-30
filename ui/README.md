@@ -13,6 +13,10 @@ app state in `src/stores/`, views in `src/routes/` and `src/components/`.
 
 ## Develop
 
+Needs Node 22.12 or newer, as `engines` in `package.json` says: Vite 8's floor. Ubuntu 24.04 ships 18.19,
+whose `node:util` has no `styleText`, and the build stops there; an `npm ci` from before a Node upgrade has
+to go (`rm -rf node_modules`).
+
 ```bash
 npm install
 npm run dev

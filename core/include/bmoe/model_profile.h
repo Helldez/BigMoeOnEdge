@@ -157,8 +157,15 @@ struct ModelProfile {
     // Everything below EXCLUDES the multi-token-prediction block. llama.cpp marks its tensors
     // TENSOR_SKIP and does not load them at all unless --mtp asks, experts and dense alike, so
     // counting them overstates what the run holds — measured at ~850 MiB on one model.
-    uint64_t file_bytes = 0;           // the whole model, every shard
+    uint64_t file_bytes = 0; // the whole model, every shard
+    // Its parameters (tensor elements, an MTP block excluded), and those one token computes with: every
+    // one outside the routed experts and the embedding tables (a token reads a row of those)
+    // plus the routed share of the experts. Never read by a rule: they say
+    // how large a model is to a person comparing models, whatever its quantisation did to its bytes.
+    uint64_t n_params = 0;
+    uint64_t n_params_active = 0;
     uint64_t expert_bytes = 0;         // every routed-expert tensor
+    uint64_t expert_params = 0;        // their parameters: with expert_bytes, the bits a weight they are kept at
     uint64_t dense_bytes = 0;          // everything else: embeddings, attention, norms, head
     uint64_t largest_dense_tensor = 0; // the one a residency policy may not be able to hold
     // The draft file's size, where the run names one (SpecConfig::draft_file: the MTP head's file or
@@ -169,10 +176,19 @@ struct ModelProfile {
     // figure above because llama.cpp loads it only when a draft asks, and then it is loaded whole,
     // experts and all, wherever its block is placed. 0 where the file has none.
     uint64_t mtp_block_bytes = 0;
+    // That block's count, in blocks. llama.cpp numbers them after the engine's layers and counts them
+    // among the slots `n_gpu_layers` fills, between the layers and the output, whether it loads them
+    // or not: a placement that leaves them out of a split places fewer slots than it asks for.
+    uint32_t n_mtp_layer = 0;
     // The multimodal projector's size, where the run names one (RunConfig::mmproj): what llama.cpp's
     // library holds beside the model to read images, whole, on a device the run uses or on the host.
     // Dense, so never streamed. 0 where there is no file or it cannot be read.
     uint64_t projector_bytes = 0;
+    // The LoRA adapter's size, where the run names one (RunConfig::lora): held whole beside the weights
+    // it changes, never streamed. 0 where there is no file or it cannot be read.
+    uint64_t adapter_bytes = 0;
+    // What the run holds whole beside the model and the fitter never sees.
+    uint64_t beside_bytes() const { return projector_bytes + adapter_bytes; }
     // The tensors of the Embedding group, by name: what a plan that prices the group as left
     // mapped hands the run (MoeStreamConfig::dense_mapped), so the run leaves exactly those.
     std::vector<std::string> embedding_tensors;
@@ -182,6 +198,10 @@ struct ModelProfile {
     // its first shard, which can be metadata alone - a few MiB that the drive answers from its
     // own cache at a rate no read of the weights will see.
     std::string expert_file;
+    // Where in `expert_file` its routed experts lie: each expert tensor's byte offset and size there.
+    // What a probe of the path a cache miss takes reads from, so it reads expert bytes and not the
+    // header or a dense table the drive may hold in its own cache.
+    std::vector<std::pair<uint64_t, uint64_t>> expert_file_spans;
 
     // Every expert tensor of the MoE layer that has the most of them, in bytes. It is the unit a
     // device prefill reserves in: the layer being computed and the one being loaded behind it each
@@ -247,7 +267,7 @@ struct ModelProfile {
     // A draft model the front-end paired with this one (a drafter file trained for it: the server from
     // the headers of the model's folder, the CLI from a --drafter-file typed without --drafter). The
     // engine never looks for one. The plan's draft rule weighs it beside the model's own head
-    // (planner.cpp, draft_sources) and, where it arms it, names this file as SpecConfig::drafter_file.
+    // (the planner's draft_options) and, where it arms it, names this file as SpecConfig::drafter_file.
     // Empty `path`: no drafter paired.
     struct PairedDrafter {
         std::string path;
@@ -300,6 +320,8 @@ struct ModelProfile {
 
     // Bytes a token must obtain if NOTHING is resident: the ceiling the plan works down from.
     uint64_t bytes_per_token() const;
+    // Of those, the bytes outside the routed experts: what every token reads whatever the router picks.
+    uint64_t dense_bytes_per_token() const;
 
     // How many expert-carrying layers one token passes through: `n_moe_layer` where each block runs
     // once, more where the graph runs blocks again. What a per-token cost paid once per routed layer

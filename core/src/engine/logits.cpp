@@ -16,4 +16,15 @@ LogNorm log_norm(const float * x, int n) {
     return z;
 }
 
+int argmax(const float * x, int n) {
+    int best = 0;
+    float best_v = x[0];
+    for (int v = 1; v < n; ++v)
+        if (x[v] > best_v) {
+            best_v = x[v];
+            best = v;
+        }
+    return best;
+}
+
 } // namespace bmoe::detail

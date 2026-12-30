@@ -1,10 +1,17 @@
 package io.bigmoeonedge.app
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.SolidColor
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +43,8 @@ import androidx.core.content.ContextCompat
 import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.engine.onMachine
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.ui.ChatNav
 import io.bigmoeonedge.app.ui.BmoeTheme
 import androidx.compose.foundation.layout.Column
@@ -51,7 +59,7 @@ import io.bigmoeonedge.app.ui.SettingsScreen
 import io.bigmoeonedge.app.ui.rememberImeVisible
 
 /**
- * The app: four screens in the bar over the one engine (chat, models, plan, settings), plus metrics,
+ * The app: four screens in the bar over the one engine (chat, machine, models, settings), plus metrics,
  * opened from Settings once its recording is on; each a client of bmoe-server on loopback. The server starts
  * with the app (plain chat: `--chat-only`) and stays up in a foreground service; the model it
  * holds is loaded from Models.
@@ -71,18 +79,32 @@ class MainActivity : ComponentActivity() {
         Engine.start(this)
         setContent {
             val theme by AppPrefs.theme(this).collectAsStateWithLifecycle()
-            BmoeTheme(dark = AppPrefs.darkFor(theme, isSystemInDarkTheme())) {
+            BmoeTheme(AppPrefs.paletteFor(theme, isSystemInDarkTheme())) {
                 Surface(color = MaterialTheme.colorScheme.background) { Root() }
             }
         }
     }
 }
 
+/**
+ * Machine's mark: the gauge the web UI's sidebar shows for it (ui/src/components/Icon.svelte, `gauge`),
+ * drawn from the same paths with a stroke weighted to sit beside the bar's filled icons.
+ */
+private val MachineIcon: ImageVector = ImageVector.Builder("machine", 24.dp, 24.dp, 24f, 24f).apply {
+    listOf("M4 16a8 8 0 1 1 16 0", "M12 16l3.5-5", "M4 16h2", "M18 16h2").forEach {
+        addPath(
+            addPathNodes(it), fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+        )
+    }
+}.build()
+
 /** A screen and the bar item that shows it as current: Metrics has no item of its own, it sits under Settings. */
 private enum class Screen(val label: String, val icon: ImageVector?) {
     CHAT("Chat", Icons.Filled.Email),
+    /** The plan, shown as the machine it runs on (docs/screens.md, "Wizard (the plan)"). */
+    PLAN(Words.t("nav.plan"), MachineIcon),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
-    PLAN("Plan", Icons.Filled.Info),
     SETTINGS("Settings", Icons.Filled.Settings),
     METRICS("Metrics", null),
     /** The first run: getting a first model onto the phone. Under Models, where it would otherwise be found. */
@@ -101,7 +123,17 @@ private fun Root() {
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
     // The setting a link points at (the Plan screen, the context warning): Settings lands on it.
     var settingTarget by rememberSaveable { mutableStateOf("") }
-    val openSetting = { key: String -> settingTarget = key; screen = Screen.SETTINGS }
+    // A setting about how this machine runs the model lives on Machine: a link to one lands on its step there.
+    var planTarget by rememberSaveable { mutableStateOf("") }
+    val openSetting = { key: String ->
+        if (Engine.state.value.params?.firstOrNull { it.key == key }?.onMachine() == true) {
+            planTarget = key
+            screen = Screen.PLAN
+        } else {
+            settingTarget = key
+            screen = Screen.SETTINGS
+        }
+    }
     // With nothing on the phone and nothing coming there is nothing to chat with: the first listing of
     // a launch then opens the first run instead. Once: a person who then goes to Chat stays there.
     var firstListingSeen by rememberSaveable { mutableStateOf(false) }
@@ -114,10 +146,25 @@ private fun Root() {
             screen = Screen.SETUP
         }
     }
+    // A measurement or a load that starts, from any screen or client, opens the Wizard, where its
+    // progress and the plan it runs on are shown (as on every UI). The first run keeps its own steps.
+    val starts by remember { Engine.state.map { it.starts }.distinctUntilChanged() }.collectAsStateWithLifecycle(0)
+    // Only a start seen after this screen was composed: one counted before (a rotation, a return to
+    // the app) has already been shown.
+    var startsSeen by rememberSaveable { mutableStateOf(Engine.state.value.starts) }
+    LaunchedEffect(starts) {
+        if (starts > startsSeen && screen != Screen.SETUP) screen = Screen.PLAN
+        startsSeen = starts
+    }
     // While the keyboard is up the window is resized above it, and the bars would ride on top of it,
     // taking the room the field being typed into needs (and covering a screen's own button). Nobody
     // switches screens mid-sentence: the bars step aside and come back when the keyboard goes.
     val typing = rememberImeVisible()
+    // Back returns to the conversation before it leaves the app: without this, the Back that closes the
+    // keyboard after a value is typed, made once too often, put the app away as if it had closed.
+    // The first run keeps the system's Back, and Metrics has its own.
+    BackHandler(enabled = screen != Screen.CHAT && screen != Screen.SETUP) { screen = Screen.CHAT }
+
     Scaffold(
         bottomBar = {
             // The status line sits on every screen, above the bar a thumb reaches: one place, one look.
@@ -147,8 +194,14 @@ private fun Root() {
                 ),
             )
             Screen.MODELS -> ModelsScreen(m, onOpenChat = { screen = Screen.CHAT })
-            Screen.PLAN -> PlanScreen(m, onOpenSetting = openSetting, onOpenModels = { screen = Screen.MODELS })
-            Screen.SETTINGS -> SettingsScreen(m, target = settingTarget, onLanded = { settingTarget = "" }, onOpenMetrics = { screen = Screen.METRICS })
+            Screen.PLAN -> PlanScreen(
+                m, onOpenSetting = openSetting, onOpenModels = { screen = Screen.MODELS },
+                target = planTarget, onLanded = { planTarget = "" },
+            )
+            Screen.SETTINGS -> SettingsScreen(
+                m, target = settingTarget, onLanded = { settingTarget = "" }, onOpenMetrics = { screen = Screen.METRICS },
+                onOpenMachine = { screen = Screen.PLAN },
+            )
             Screen.METRICS -> MetricsScreen(m, onBack = { screen = Screen.SETTINGS })
             Screen.SETUP -> SetupScreen(m, onOpenChat = { screen = Screen.CHAT }, onOpenModels = { screen = Screen.MODELS })
         }

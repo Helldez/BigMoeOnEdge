@@ -1,4 +1,5 @@
 #include "engine_host.h"
+#include "param_keys.h"
 #include "bmoe/probe.h"
 
 #include "decide_protocol.h"
@@ -18,6 +19,10 @@ namespace bmoe::server {
 
 namespace {
 
+// How often a token event carries a fresh CPU temperature: a sensor read is a file read, and the
+// temperature moves over seconds, not tokens.
+constexpr std::chrono::milliseconds k_cpu_temp_interval{1500};
+
 const char * state_name(int s) {
     static const char * names[] = {"empty", "loading", "ready", "error"};
     return names[s];
@@ -28,9 +33,6 @@ struct Admission {
     int status = 0;
     std::string error;
 };
-
-// The parameter a short context is raised with: the one row of the table that sets n_ctx.
-constexpr const char * k_ctx_param = "ctx-size";
 
 const char * level_name(LogLevel l) {
     return l == LogLevel::Error ? "error" : l == LogLevel::Warn ? "warn" : "info";
@@ -75,7 +77,7 @@ json context_advice(int n_ctx, bool serves_network, bool refused) {
     const bool short_of = n_ctx < RunConfig::ctx_for_clients;
     return json{{"recommended", RunConfig::ctx_for_clients},
                 {"short", short_of},
-                {"param", k_ctx_param},
+                {"param", param_key::ctx_size},
                 {"refused", refused},
                 {"warn", short_of && (serves_network || refused)}};
 }
@@ -86,7 +88,7 @@ static void log_context_full(int n_ctx) {
     log_printf(LogLevel::Warn,
                "a request did not fit the context of %d tokens and was refused with context_full: load the model "
                "with a larger context (%s) to serve it",
-               n_ctx, flag_spelling(k_ctx_param).c_str());
+               n_ctx, flag_spelling(param_key::ctx_size).c_str());
 }
 
 std::string engine_message(const std::string & message) {
@@ -116,14 +118,14 @@ static void log_context_cut(int n_ctx, int asked, int given) {
                    "an answer stopped at %d tokens: the prompt left no more room in the context of %d tokens. A "
                    "client that summarizes a long conversation gets a cut summary; load the model with a larger "
                    "context (%s)",
-                   given, n_ctx, flag_spelling(k_ctx_param).c_str());
+                   given, n_ctx, flag_spelling(param_key::ctx_size).c_str());
         return;
     }
     log_printf(LogLevel::Warn,
                "an answer stopped at %d tokens of the %d asked: the prompt left no more room in the context "
                "of %d tokens. A client that summarizes a long conversation gets a cut summary; load the model "
                "with a larger context (%s)",
-               given, asked, n_ctx, flag_spelling(k_ctx_param).c_str());
+               given, asked, n_ctx, flag_spelling(param_key::ctx_size).c_str());
 }
 
 std::unique_ptr<HostedSession> open_real_session(const SessionConfig & cfg, std::string & error) {
@@ -132,11 +134,13 @@ std::unique_ptr<HostedSession> open_real_session(const SessionConfig & cfg, std:
     return std::make_unique<RealSession>(std::move(s));
 }
 
-// The bytes the default sink writes, so the server's stderr reads as it always has, and the same
-// line on the bus for a UI. Runs under the log port's lock, on whichever engine thread logged.
+// The bytes the default sink writes, so the server's stderr reads as it always has, the same line
+// kept for GET /api/log, and on the bus for a UI. Runs under the log port's lock, on whichever engine thread logged.
 void EngineHost::log_to_bus(LogLevel level, const char * message, void * self) {
     std::fprintf(stderr, "bmoe: %s\n", message);
-    static_cast<EngineHost *>(self)->bus_.publish("log", json{{"level", level_name(level)}, {"message", message}});
+    auto * host = static_cast<EngineHost *>(self);
+    host->log_.push(std::string("bmoe: ") + message);
+    host->bus_.publish("log", json{{"level", level_name(level)}, {"message", message}});
 }
 
 EngineHost::EngineHost(EventBus & bus, SessionOpener open) : bus_(bus), open_(std::move(open)) {
@@ -145,7 +149,6 @@ EngineHost::EngineHost(EventBus & bus, SessionOpener open) : bus_(bus), open_(st
 
 EngineHost::~EngineHost() {
     set_log_sink(nullptr); // before anything goes: the sink reaches into bus_
-    load_cancelled_ = true;
     cancel();
     if (loader_.joinable()) loader_.join();
     std::lock_guard<std::mutex> g(gen_m_);
@@ -161,48 +164,152 @@ void EngineHost::set_cpu_temperature(std::function<double()> provider) {
     cpu_temp_ = std::move(provider);
 }
 
-void EngineHost::begin_planning() {
+EngineHost::LoadJob EngineHost::begin_planning(const std::string & load_of) {
+    std::lock_guard<std::mutex> life(life_m_);
+    LoadJob job;
+    {
+        std::lock_guard<std::mutex> operation(job_m_);
+        std::lock_guard<std::mutex> lk(m_);
+        // dt:srv.plan.admit
+        if (planning_.load() || state_ == State::Loading) return nullptr;
+        job_ = job = std::make_shared<std::atomic<bool>>(false);
+        load_started_ = std::chrono::steady_clock::now();
+        planning_ = true;
+        if (!load_of.empty()) {
+            watched_ = job;
+            watched_model_ = load_of;
+        }
+    }
+    if (!load_of.empty() && began_sink_) began_sink_(load_of);
+    publish_state();
+    return job;
+}
+
+void EngineHost::end_planning(const LoadJob & job) {
+    LoadEnd told;
+    bool tell = false;
+    {
+        std::lock_guard<std::mutex> operation(job_m_);
+        // dt:srv.plan.end-current
+        if (job != job_) return;
+        // Under the lock a waiting turn reads it with (take_turn), so its wake-up is not lost.
+        std::lock_guard<std::mutex> lk(m_);
+        planning_ = false;
+        // A measurement no load took over (a load clears the watch when it ends): it was stopped, or
+        // its load refused to start and said so itself.
+        // dt:srv.plan.end-watch
+        if (state_ != State::Loading) tell = take_watch_locked(job, LoadEnd::Outcome::stopped, "", told);
+    }
+    if (tell) tell_ended(told);
+    publish_state();
+}
+
+bool EngineHost::take_watch_locked(const LoadJob & job,
+                                   LoadEnd::Outcome outcome,
+                                   const std::string & error,
+                                   LoadEnd & out) {
+    if (!job || job != watched_) return false;
+    out.outcome = outcome;
+    out.model_path = watched_model_;
+    out.error = error;
+    watched_ = nullptr;
+    watched_model_.clear();
+    return true;
+}
+
+void EngineHost::tell_ended(const LoadEnd & e) const {
+    if (ended_sink_) ended_sink_(e);
+}
+
+void EngineHost::set_last_load(json notice) {
     {
         std::lock_guard<std::mutex> lk(m_);
-        if (!planning_.load() && state_ != State::Loading) load_started_ = std::chrono::steady_clock::now();
-        planning_ = true;
+        if (last_load_ == notice) return;
+        last_load_ = std::move(notice);
     }
     publish_state();
 }
 
-void EngineHost::end_planning() {
+void EngineHost::forget_failure() {
     {
-        // Under the lock a waiting turn reads it with (take_turn), so its wake-up is not lost.
         std::lock_guard<std::mutex> lk(m_);
-        planning_ = false;
+        if (state_ != State::Error) return;
+        state_ = State::Empty;
+        error_.clear();
     }
     publish_state();
+}
+
+bool EngineHost::accept_plan(const LoadJob & job, const std::function<void()> & accept) {
+    std::lock_guard<std::mutex> operation(job_m_);
+    // dt:srv.plan.accept
+    if (!job || job != job_ || job->load()) return false;
+    accept();
+    return true;
 }
 
 std::string EngineHost::load(const RunConfig & effective, const RunConfig & requested) {
     return load(effective, requested, std::nullopt);
 }
 
-std::string
-EngineHost::load(const RunConfig & effective, const RunConfig & requested, std::optional<OpenFallback> fallback) {
+std::string EngineHost::load(const RunConfig & effective,
+                             const RunConfig & requested,
+                             std::optional<OpenFallback> fallback,
+                             LoadJob job) {
     const ValidationResult v = validate(effective);
-    if (!v) return engine_message(v.error);
+    if (!v) {
+        // A load its measurement admitted ends here: the watch is told why. One never admitted is
+        // the caller's to report.
+        const std::string why = engine_message(v.error);
+        LoadEnd told;
+        bool tell;
+        {
+            std::lock_guard<std::mutex> operation(job_m_);
+            tell = take_watch_locked(job, LoadEnd::Outcome::failed, why, told);
+        }
+        if (tell) tell_ended(told);
+        return why;
+    }
     std::lock_guard<std::mutex> life(life_m_);
-    load_cancelled_ = false; // this load's own: only an unload during it cancels it
     {
         std::lock_guard<std::mutex> lk(m_);
         if (state_ == State::Loading) return "a model is already loading";
+    }
+    if (loader_.joinable()) loader_.join(); // the previous load finished: its state was not Loading
+    std::shared_ptr<HostedSession> previous;
+    bool began = false;
+    {
+        std::lock_guard<std::mutex> operation(job_m_);
+        std::lock_guard<std::mutex> lk(m_);
+        // dt:srv.load.handoff
+        if (job && (job != job_ || job->load())) return k_load_stopped;
+        // dt:srv.load.admit
+        if (!job) {
+            if (planning_.load()) return "a plan is already being measured";
+            job_ = job = std::make_shared<std::atomic<bool>>(false);
+        }
+        // A load with no measurement before it is admitted here; one that had one was told at its start.
+        if (watched_ != job) {
+            watched_ = job;
+            watched_model_ = requested.model_path;
+            began = true;
+        }
         if (!planning_.load()) load_started_ = std::chrono::steady_clock::now(); // else the planning's clock runs on
         state_ = State::Loading;
         error_.clear();
         model_ = nullptr;
         requested_ = requested;
         last_turn_ = nullptr;
+        previous = session_;
     }
-    if (loader_.joinable()) loader_.join(); // the previous load finished: its state was not Loading
+    // Stop only the old turn: cancel() would also stop the new load. Its job was admitted before
+    // Loading became observable and is never reset afterwards, including across a plan's handoff.
+    // dt:srv.load.previous
+    if (previous) previous->cancel();
+    previous.reset();
+    if (began && began_sink_) began_sink_(requested.model_path);
     publish_state();
-    cancel();
-    start_loader(effective, std::move(fallback));
+    start_loader(effective, std::move(fallback), std::move(job));
     return "";
 }
 
@@ -211,8 +318,8 @@ bool EngineHost::loading() const {
     return state_ == State::Loading;
 }
 
-void EngineHost::start_loader(const RunConfig & effective_in, std::optional<OpenFallback> fallback) {
-    loader_ = std::thread([this, effective_in, fallback] {
+void EngineHost::start_loader(const RunConfig & effective_in, std::optional<OpenFallback> fallback, LoadJob job) {
+    loader_ = std::thread([this, effective_in, fallback, job] {
         RunConfig effective = effective_in;
         // Wait out any generation, then drop the old session BEFORE opening the new one: two large
         // models resident at once is exactly the memory this engine exists to avoid spending.
@@ -226,9 +333,14 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
         }
         // A backend that throws while a model opens (a device lost in the load's own decodes) would end
         // this thread uncaught, and with it the process: it is a failed open like any other (#775).
+        // Each open borrows this load's stop flag, so cancel and unload reach it while it reads the file.
         const auto open_guarded = [&](const RunConfig & c, std::string & err) -> std::shared_ptr<HostedSession> {
+            SessionConfig sc = session_config_from(c);
+            sc.stop = job.get();
+            // dt:srv.loader.open-current
+            if (job->load()) return nullptr;
             try {
-                return open_(session_config_from(c), err);
+                return open_(sc, err);
             } catch (const std::exception & e) {
                 err = std::string("the compute backend failed while the model opened: ") + e.what();
                 return nullptr;
@@ -236,29 +348,60 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
         };
         std::string error;
         std::shared_ptr<HostedSession> s = engine_.run([&] { return open_guarded(effective, error); });
+        bool used_fallback = false;
         // The plan's side would not open: the other side, which a plan may serve instead. Not for a
         // load an unload has cancelled. Only an open of the other side says the first failure was the
         // side's: where both fail, the first error is the one reported, and nothing is told.
         // dt:srv.loader.fallback
-        if (!s && fallback && !load_cancelled_.load()) {
+        if (!s && fallback && !job->load()) {
             std::string second;
             std::shared_ptr<HostedSession> other =
                 engine_.run([&] { return open_guarded(fallback->effective, second); });
             if (other) {
                 s = std::move(other);
                 effective = fallback->effective;
+                used_fallback = true;
+            }
+        }
+        // A stopped load's session, freed once the locks are released: tearing a model down takes a
+        // while, and a cancel or a state read must not wait behind it.
+        std::shared_ptr<HostedSession> stopped;
+        LoadEnd told;
+        bool tell = false;
+        {
+            std::lock_guard<std::mutex> operation(job_m_);
+            // A fallback's settings/records are committed only if this load is still wanted. The
+            // callback may read the host, so m_ is not held; cancel uses job_m_ to order acceptance.
+            // dt:srv.loader.accept-fallback
+            if (!job->load() && used_fallback) {
                 {
                     std::lock_guard<std::mutex> lk(m_);
                     requested_ = fallback->requested;
                 }
                 if (fallback->taken) fallback->taken(error);
             }
-        }
-        {
+            // The watch is told before the state is set, with job_m_ held (a cancel cannot change the
+            // outcome meanwhile): a client that reads the new state reads what the record of the last
+            // load says of it with it, never the notice of the load before.
+            const LoadEnd::Outcome outcome = job->load() ? LoadEnd::Outcome::stopped
+                                             : !s        ? LoadEnd::Outcome::failed
+                                                         : LoadEnd::Outcome::ready;
+            const std::string failure = outcome != LoadEnd::Outcome::failed ? std::string()
+                                        : error.empty()                     ? std::string("the model failed to load")
+                                                                            : engine_message(error);
+            tell = take_watch_locked(job, outcome, failure, told);
+            if (tell) tell_ended(told);
             std::lock_guard<std::mutex> lk(m_);
-            if (!s) {
+            // dt:srv.loader.stopped
+            if (outcome == LoadEnd::Outcome::stopped) {
+                stopped = std::move(s);
+                state_ = State::Empty;
+                error_.clear();
+                model_ = nullptr;
+                log_printf(LogLevel::Info, "the load was stopped");
+            } else if (outcome == LoadEnd::Outcome::failed) {
                 state_ = State::Error;
-                error_ = error.empty() ? "the model failed to load" : engine_message(error);
+                error_ = failure;
                 model_ = nullptr;
                 // Said in the log too: a server started with a model and nobody at the UI otherwise
                 // shows only "no model is loaded" to the client that asks.
@@ -282,6 +425,10 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                               {"projector", effective.mmproj.empty()
                                                 ? ""
                                                 : std::filesystem::u8path(effective.mmproj).filename().u8string()},
+                              // The LoRA adapter its answers are changed by ("" without one).
+                              {"lora", effective.lora.enabled()
+                                           ? std::filesystem::u8path(effective.lora.file).filename().u8string()
+                                           : ""},
                               // What a CPU figure is read against: the compute threads, and every
                               // thread busy in a decode, the read lanes included when they run
                               // beside compute. A UI reads these instead of the parameters.
@@ -292,14 +439,16 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                               {"ctx_advice", context_advice(s->n_ctx(), serves_network_.load())}};
             }
         }
+        stopped.reset();
         // What came of the prefill device is known now, not after the first answer: kept at once, so a
         // load nobody asks anything of does not leave the record saying it never finished opening.
         if (s) keep_knobs(*s);
         publish_state();
+        if (s && ready_sink_) ready_sink_();
         // Said at load, where a person starting the server reads it, and not first by a client that
         // shows the refusal as an unknown error after its first request.
         if (s && s->n_ctx() < RunConfig::ctx_for_clients) {
-            const std::string raise = flag_spelling(k_ctx_param, std::to_string(RunConfig::ctx_for_clients));
+            const std::string raise = flag_spelling(param_key::ctx_size, std::to_string(RunConfig::ctx_for_clients));
             log_printf(LogLevel::Warn,
                        "the context is %d tokens, under the %d a coding agent's first request needs (its system "
                        "prompt and tools alone are ~10k): such a client is refused with context_full. Load with "
@@ -310,8 +459,10 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
 }
 
 void EngineHost::unload() {
+    // Signal before waiting for lifecycle ownership too: load() may still be announcing itself.
+    cancel();
     std::lock_guard<std::mutex> life(life_m_);
-    load_cancelled_ = true; // a load under way opens no fallback after it
+    // Catch a load admitted between the first signal and taking life_m_.
     cancel();
     if (loader_.joinable()) loader_.join();
     {
@@ -319,6 +470,7 @@ void EngineHost::unload() {
         std::lock_guard<std::mutex> lk(m_);
         session_.reset();
         state_ = State::Empty;
+        planning_ = false;
         error_.clear();
         model_ = nullptr;
         last_turn_ = nullptr;
@@ -345,12 +497,22 @@ std::string EngineHost::scrape_metrics() {
     return metrics_text(t, generating_ ? 1 : 0, (int) turns_.waiting());
 }
 
+SlotProgress EngineHost::slot_progress() const {
+    std::lock_guard<std::mutex> lk(slot_m_);
+    return slot_;
+}
+
 json EngineHost::last_turn() const {
     std::lock_guard<std::mutex> lk(m_);
     return last_turn_;
 }
 
 void EngineHost::cancel() {
+    {
+        std::lock_guard<std::mutex> operation(job_m_);
+        // dt:srv.cancel.job
+        if (job_) job_->store(true);
+    }
     std::shared_ptr<HostedSession> s;
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -388,6 +550,11 @@ bool EngineHost::model_coming() const {
     return state_ == State::Ready || state_ == State::Loading || planning_.load();
 }
 
+bool EngineHost::busy() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return state_ == State::Loading || planning_.load();
+}
+
 bool EngineHost::vision() const {
     std::lock_guard<std::mutex> lk(m_);
     return model_.is_object() && model_.value("vision", false);
@@ -418,7 +585,9 @@ json EngineHost::info() const {
            {"state", planning && state_ == State::Empty ? "planning" : state_name((int) state_)},
            {"error", error_},
            {"model", model_},
-           {"generating", generating_.load()}};
+           {"generating", generating_.load()},
+           // What came of the last load that did not open the model, until the next load or a dismissal.
+           {"last_load", last_load_}};
     // Seconds since the load under way began, planning included: a UI counts on from the value
     // it received and the moment it received it, so its own clock and the server's never meet.
     if (planning || state_ == State::Loading)
@@ -496,27 +665,46 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
         return out;
     }
 
-    // The client's conversation is the conversation: the session takes it whole and reuses whatever
-    // of it the KV already holds, so there is nothing here to compare, replay or drop.
+    // A reload (including autoload) may have finished while the request waited for this session.
+    // Only the built-in plain chat has a window to select; protocol clients send their own history.
+    out.n_ctx = s->n_ctx();
     GenerateRequest gr;
-    gr.messages = req.messages;
+    gr.messages = req.local_history ? req.local_history(out.n_ctx) : req.messages;
+    gr.trim_chat_history = static_cast<bool>(req.local_history);
     gr.tools = req.tools;
     gr.tool_choice = req.tool_choice;
     gr.parallel_tool_calls = req.parallel_tool_calls;
     gr.clear_kv = false;
-    // A text completion is no conversation: it starts from an empty context, and the chat turn after
-    // it prefills its conversation again.
+    // A text completion is no conversation, but the context's tokens are reused all the same: a
+    // prompt sent again (a regenerate) or extended prefills only what changed, as llama-server's
+    // cache_prompt does, and a chat turn after it diffs against what the completion left.
     if (req.raw) {
         gr.raw = true;
         gr.prompt = req.prompt;
-        gr.clear_kv = true;
     }
     gr.n_predict = req.n_predict;
     gr.think = req.think;
+    gr.reasoning_effort = req.reasoning_effort;
+    gr.effort_from_settings = req.effort_from_settings;
+    gr.reasoning_budget = req.reasoning_budget;
     gr.json_schema = req.json_schema;
     gr.render_text = true;
     gr.stop = stop;
-    gr.on_prefill = on_prefill;
+    // /slots follows the prompt chunk by chunk, whoever asked for the turn and whether or not its
+    // client streams the progress itself.
+    {
+        std::lock_guard<std::mutex> lk(slot_m_);
+        slot_ = SlotProgress{slot_.id_task + 1};
+    }
+    gr.on_prefill = [this, &on_prefill](const PrefillProgress & p) {
+        {
+            std::lock_guard<std::mutex> lk(slot_m_);
+            slot_.n_prompt = p.total;
+            slot_.cached = p.cached;
+            slot_.processed = p.processed;
+        }
+        if (on_prefill) on_prefill(p);
+    };
     gr.sampling = req.sampling;
     gr.stop_text = req.stop_text;
     gr.grammar = req.grammar;
@@ -533,11 +721,15 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
     std::chrono::steady_clock::time_point temp_at{};
     RunResult r = engine_.run([&] {
         return s->generate(gr, [&](const TokenMetrics & tm) {
+            {
+                std::lock_guard<std::mutex> lk(slot_m_);
+                slot_.n_decoded = tm.step;
+                slot_.n_predict = tm.steps;
+            }
             json ev = token_json(tm);
             if (cpu_temp_) {
                 const auto now = std::chrono::steady_clock::now();
-                if (temp_at == std::chrono::steady_clock::time_point{} ||
-                    now - temp_at > std::chrono::milliseconds(1500)) {
+                if (temp_at == std::chrono::steady_clock::time_point{} || now - temp_at > k_cpu_temp_interval) {
                     temp_at = now;
                     temp_c = cpu_temp_();
                 }

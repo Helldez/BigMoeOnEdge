@@ -106,8 +106,19 @@ json props_json(const PropsFacts & f) {
             {"is_sleeping", false}};
 }
 
-json slots_json(int n_ctx, bool processing) {
-    return json::array({{{"id", 0}, {"n_ctx", n_ctx}, {"is_processing", processing}}});
+json slots_json(int n_ctx, bool processing, const SlotProgress & p) {
+    json slot = {{"id", 0}, {"n_ctx", n_ctx}, {"is_processing", processing}};
+    if (p.id_task >= 0) {
+        slot["id_task"] = p.id_task;
+        slot["n_prompt_tokens"] = p.n_prompt;
+        slot["n_prompt_tokens_processed"] = p.processed;
+        slot["n_prompt_tokens_cache"] = p.cached;
+        slot["n_past"] = p.cached + p.processed + p.n_decoded;
+        slot["next_token"] = json::array({{{"has_next_token", processing},
+                                           {"n_remain", p.n_predict > 0 ? std::max(0, p.n_predict - p.n_decoded) : -1},
+                                           {"n_decoded", p.n_decoded}}});
+    }
+    return json::array({slot});
 }
 
 bool parse_tokenize_request(const json & body, TokenizeRequest & out, std::string & err) {

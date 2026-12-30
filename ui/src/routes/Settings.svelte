@@ -12,6 +12,9 @@
   import { desktopState } from '../stores/desktop.svelte';
   import { t } from '../lib/text';
   import { router } from '../stores/router.svelte';
+  import { server } from '../stores/server.svelte';
+  import { onMachine } from '../lib/schema';
+  import { keyHref } from '../lib/route';
 
   const ALL_SECTIONS = ['general', 'providers', 'system', 'engine', 'metrics'] as const;
   type Section = (typeof ALL_SECTIONS)[number];
@@ -28,69 +31,105 @@
     void router.target;
     picked = null;
   });
+  // A row about how this machine runs the model lives on the Machine screen: a link to one lands there.
+  $effect(() => {
+    const key = router.target;
+    const spec = key ? server.params?.find((p) => p.key === key) : undefined;
+    if (spec && onMachine(spec)) location.replace(keyHref('plan', key));
+  });
 </script>
 
-<div class="page-col">
+<div class="page-col wide">
   <div class="page-head">
     <h1>{t('nav.settings')}</h1>
   </div>
-  <div class="tabs" role="tablist" aria-label={t('nav.settings')}>
-    {#each sections as s (s)}
-      <button type="button" role="tab" id="tab-{s}" aria-selected={section === s} aria-controls="panel-{s}" onclick={() => (picked = s)}>{t(`settings.section.${s}`)}</button>
-    {/each}
-  </div>
-  <div class="panel" role="tabpanel" id="panel-{section}" aria-labelledby="tab-{section}">
-    {#if section === 'general'}
-      {#if desktopState.present}<Network />{/if}
-      <Appearance />
-      {#if desktopState.present}<AppSettings />{/if}
-    {:else if section === 'providers'}
-      <Providers />
-    {:else if section === 'system'}
-      <Backends />
-      <Updates />
-    {:else if section === 'engine'}
-      <EngineSettings />
-    {:else}
-      <Metrics />
-    {/if}
+  <!-- A side list of the sections beside the one open: on a phone it folds into a row above it. -->
+  <div class="layout">
+    <div class="sub" role="tablist" aria-orientation="vertical" aria-label={t('nav.settings')}>
+      {#each sections as s (s)}
+        <button type="button" role="tab" id="tab-{s}" aria-selected={section === s} aria-controls="panel-{s}" onclick={() => (picked = s)}>{t(`settings.section.${s}`)}</button>
+      {/each}
+    </div>
+    <div class="panel" role="tabpanel" id="panel-{section}" aria-labelledby="tab-{section}">
+      {#if section === 'general'}
+        {#if desktopState.present}<Network />{/if}
+        <Appearance />
+        {#if desktopState.present}<AppSettings />{/if}
+      {:else if section === 'providers'}
+        <Providers />
+      {:else if section === 'system'}
+        <Backends />
+        <Updates />
+      {:else if section === 'engine'}
+        <EngineSettings />
+      {:else}
+        <Metrics />
+      {/if}
+    </div>
   </div>
 </div>
 
 <style>
-  .tabs {
+  .wide {
+    max-width: 72rem;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+    gap: var(--s6);
+    align-items: start;
+  }
+  .sub {
+    position: sticky;
+    top: var(--s4);
     display: flex;
-    gap: var(--s1);
-    border-bottom: var(--edge) solid var(--line);
-    margin-bottom: var(--s5);
-    overflow-x: auto;
+    flex-direction: column;
+    gap: 2px;
   }
-  .tabs button {
+  .sub button {
+    justify-content: flex-start;
     border: none;
-    box-shadow: none;
     background: none;
-    border-radius: var(--radius) var(--radius) 0 0;
+    border-radius: var(--radius-sm);
     color: var(--muted);
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
+    font-weight: 500;
+    padding: 0 var(--s3);
   }
-  .tabs button:hover:not(:disabled) {
+  .sub button:hover:not(:disabled) {
     color: var(--text);
     background: var(--hover);
   }
-  .tabs button[aria-selected='true'] {
-    color: var(--accent-ink);
-    border-bottom-color: var(--accent);
+  .sub button[aria-selected='true'] {
+    color: var(--text);
+    background: var(--surface-2);
+    font-weight: 600;
   }
-  /* A phone: the five tabs wrap onto two rows, every one in sight, none scrolled away. */
-  @media (max-width: 640px) {
-    .tabs {
-      flex-wrap: wrap;
-      overflow-x: visible;
-      row-gap: 0;
+  /* The open section's parts sit on the ground, each a heading over its rows, a gap between them. */
+  .panel :global(.section) {
+    margin-bottom: var(--s6);
+  }
+  .panel :global(.section > h2) {
+    margin-bottom: var(--s1);
+  }
+  .panel :global(.section .setting:last-child) {
+    padding-bottom: 0;
+  }
+  /* A narrow window: the sections become a row above the open one, wrapping so every one stays in
+     sight, each a 44 px target. */
+  @media (max-width: 760px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--s4);
     }
-    .tabs button {
+    .sub {
+      position: static;
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: var(--s1);
+    }
+    .sub button {
       min-height: 44px;
+      border-radius: var(--pill);
     }
   }
 </style>

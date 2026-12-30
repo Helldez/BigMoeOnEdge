@@ -1,4 +1,5 @@
 #include "anthropic_messages.h"
+#include "adapter_util.h"
 #include "image_part.h"
 #include "request_sampling.h"
 
@@ -9,23 +10,13 @@ namespace {
 // The first system block Claude Code sends: client metadata, not instructions, and different on
 // every request (it carries a per-request stamp). Kept, it would change the prompt's first tokens
 // each time, and no turn could reuse the context the KV holds.
-constexpr const char * kBillingHeader = "x-anthropic-billing-header:";
+constexpr const char * k_billing_header = "x-anthropic-billing-header:";
 // How the text blocks of one message, or of the system prompt, are joined into one text.
-constexpr const char * kBlockSeparator = "\n\n";
-
-const std::string * string_at(const json & o, const char * k) {
-    if (!o.is_object() || !o.contains(k) || !o[k].is_string()) return nullptr;
-    return o[k].get_ptr<const std::string *>();
-}
-
-std::string type_of(const json & block) {
-    const std::string * t = string_at(block, "type");
-    return t ? *t : "";
-}
+constexpr const char * k_block_separator = "\n\n";
 
 void join(std::string & into, const std::string & text) {
     if (text.empty()) return;
-    if (!into.empty()) into += kBlockSeparator;
+    if (!into.empty()) into += k_block_separator;
     into += text;
 }
 
@@ -78,7 +69,7 @@ bool parse_system(const json & body, std::string & out, std::string & err) {
             return false;
         }
         std::string t = *text;
-        if (t.rfind(kBillingHeader, 0) == 0) {
+        if (t.rfind(k_billing_header, 0) == 0) {
             const size_t nl = t.find('\n');
             t = nl == std::string::npos ? "" : t.substr(nl + 1);
         }
@@ -112,13 +103,6 @@ bool tool_result_text(const json & content, std::string & out, std::string & err
         }
     }
     return true;
-}
-
-std::string tool_name_for(const std::vector<ChatMessage> & messages, const std::string & id) {
-    for (auto m = messages.rbegin(); m != messages.rend(); ++m)
-        for (const ChatToolCall & c : m->tool_calls)
-            if (c.id == id) return c.name;
-    return "";
 }
 
 // One protocol message, as the engine's messages: a user message's tool results become tool
@@ -244,7 +228,8 @@ bool parse_thinking(const json & body, ChatRequest & turn, std::string & err) {
         err = "thinking must be {type: \"enabled\" | \"adaptive\" | \"disabled\"}";
         return false;
     }
-    return true;
+    // The protocol's own budget for the thinking, held by the engine's reasoning budget.
+    return read_reasoning_budget(body["thinking"], "budget_tokens", turn.reasoning_budget, err);
 }
 
 // Structured output: output_config.format, a JSON schema the answer must match.
@@ -338,7 +323,10 @@ bool parse_messages_request(const json & body, const RunConfig & cfg, AnthropicR
     bool given = false;
     turn.n_predict = cfg.n_predict;
     if (!read_token_budget(body, "max_tokens", cfg, given, turn.n_predict, err)) return false;
-    turn.think = cfg.think;
+    turn.reasoning_effort = cfg.reasoning_effort;
+    turn.effort_from_settings = true;
+    turn.think = think_with_effort(cfg.think, turn.reasoning_effort);
+    turn.reasoning_budget = cfg.reasoning_budget;
     if (!parse_thinking(body, turn, err)) return false;
     if (!parse_request_sampling(body, SamplingDialect::Messages, turn, err)) return false;
     // metadata, cache_control and context_management are read by nothing.

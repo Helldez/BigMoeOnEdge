@@ -1,7 +1,12 @@
 #include "access.h"
 
+#include "api_paths.h"
+#include "fs_util.h"
+#include "hf_cache.h"
 #include "json_util.h"
+#include "listen_port.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -12,13 +17,8 @@ namespace bmoe::server {
 bool is_api_path(const std::string & path) {
     if (path.compare(0, 5, "/api/") == 0 || path.compare(0, 4, "/v1/") == 0) return true;
     // llama-server's paths without the /v1 prefix (llama_compat.h): the engine too, under the same key.
-    static const char * const roots[] = {"/health",           "/props",      "/metrics",        "/slots",
-                                         "/tokenize",         "/detokenize", "/apply-template", "/models",
-                                         "/chat/completions", "/responses",  "/completion",     "/completions"};
-    for (const char * r : roots) {
-        const std::string root = r;
-        if (path == root || path.compare(0, root.size() + 1, root + "/") == 0) return true;
-    }
+    for (const char * root : k_unprefixed_api_roots)
+        if (is_under(path, root)) return true;
     return false;
 }
 
@@ -67,9 +67,8 @@ bool is_loopback_host(const std::string & host) {
 }
 
 std::string browse_url(const std::string & bind_host, int port) {
-    std::string h = bind_host;
-    if (h.empty() || h == "0.0.0.0") h = "127.0.0.1";
-    if (h == "::" || h == "[::]") h = "::1";
+    // A wildcard is browsed at loopback, as a probe of the port connects to it.
+    std::string h = probe_host(bind_host);
     if (h.find(':') != std::string::npos && h.front() != '[') h = "[" + h + "]";
     return "http://" + h + ":" + std::to_string(port) + "/";
 }
@@ -241,10 +240,13 @@ Locality agent_route_locality(const std::string & path) {
         return path == p || path.compare(0, p.size() + 1, p + "/") == 0;
     };
     // Reads too: a workspace names a folder on this disk, a skill or a task carries its text, a
-    // provider its address, Connect the settings of other programs here. None of it is the network's.
-    if (under("/api/workspaces") || under("/api/skills") || under("/api/tasks") || under("/api/providers") ||
-        under("/api/connect"))
+    // provider its address. None of it is the network's.
+    if (under("/api/workspaces") || under("/api/skills") || under("/api/tasks") || under("/api/providers"))
         return Locality::Always;
+    // Connect and Disconnect change other programs' settings here. The list itself answers anywhere:
+    // to a client on the network it names no file of this computer, only the settings to type on its
+    // own (Connections::list).
+    if (path.compare(0, std::string("/api/connect/").size(), "/api/connect/") == 0) return Locality::Always;
     static const std::string conv = "/api/conversations/";
     if (path.compare(0, conv.size(), conv) == 0) {
         const size_t slash = path.find('/', conv.size());
@@ -283,13 +285,23 @@ bool confine_model_path(const std::string & requested,
     // what is compared is where the file really is, not how the request spelled it.
     std::error_code ec;
     const fs::path real = fs::weakly_canonical(p, ec);
+    const auto in_a_root = [&real_roots](const fs::path & f) {
+        return std::any_of(real_roots.begin(), real_roots.end(),
+                           [&f](const fs::path & root) { return is_under_folder(f, root); });
+    };
     if (!ec) {
-        for (const fs::path & root : real_roots) {
-            const fs::path rel = real.lexically_relative(root);
-            if (!rel.empty() && rel != "." && *rel.begin() != "..") {
-                out = real.u8string();
-                return true;
-            }
+        // A Hugging Face cache names a file in a snapshot and keeps its bytes under a hash
+        // (hf_cache.h): the link is opened by its own name, which a split set is found by, and may
+        // lead to that cache's blobs even where only the snapshots are a root.
+        std::error_code link_ec;
+        const fs::path link = fs::weakly_canonical(p.parent_path(), link_ec) / p.filename();
+        if (!link_ec && in_a_root(link) && fs::is_symlink(link, link_ec) && hf_cache_blob(link, real)) {
+            out = link.u8string();
+            return true;
+        }
+        if (in_a_root(real)) {
+            out = real.u8string();
+            return true;
         }
     }
     err = "a model must be a file in a folder the server lists models from (" + real_roots.front().u8string() + ")";

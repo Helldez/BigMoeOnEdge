@@ -81,19 +81,19 @@ public enum ChatProtocol {
             // The tokens this turn prefilled: with the conversation's leading tokens reused from the
             // KV cache, that is the new message, not the whole history.
             let tps = prefillTps > 0 ? prefillTps : nPrompt > 0 ? Double(nPrompt) / prefill : 0
-            out += String(format: " · prefill %.1f tok/s (", tps)
+            out += String(format: ", prefill %.1f tok/s (", tps)
             if nPrompt >= 0 { out += "\(nPrompt) tok, " }
             out += String(format: "%.1f s)", prefill)
         }
-        if nPast >= 0 && nCtx > 0 { out += " · ctx \(nPast)/\(nCtx)" }
-        if hit >= 0 { out += String(format: " · cache %.0f%%", hit) }
+        if nPast >= 0 && nCtx > 0 { out += ", ctx \(nPast)/\(nCtx)" }
+        if hit >= 0 { out += String(format: ", cache %.0f%%", hit) }
         // With speculation on, the headline rate leaves out the drafting between decodes: show what
         // the turn really ran at, and how often the guesses were right.
         if decodes > 0 && drafted > 0 {
-            if tokS > 0 { out += String(format: " · %.1f real", 1.0 / (1.0 / tokS + overhead)) }
-            out += String(format: " · %.0f%% kept", 100.0 * Double(accepted) / Double(drafted))
+            if tokS > 0 { out += String(format: ", %.1f real", 1.0 / (1.0 / tokS + overhead)) }
+            out += String(format: ", %.0f%% kept", 100.0 * Double(accepted) / Double(drafted))
         }
-        if cancelled { out += " · stopped" }
+        if cancelled { out += ", stopped" }
         return out
     }
 }

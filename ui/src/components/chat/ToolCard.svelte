@@ -51,6 +51,13 @@
   );
   let content = $derived(item.tool === 'write_file' ? arg('content') : '');
   let answering = $derived(!!agent.answering[item.id]);
+  // Not a call: the run has made its rounds for this message and asks whether to go on (#947).
+  let keepGoing = $derived(item.tool === 'keep_going');
+  let words = $derived(
+    keepGoing
+      ? { lead: t('approval.keepGoing.lead'), yes: t('approval.keepGoing.approve'), no: t('approval.keepGoing.deny'), hint: t('approval.keepGoing.hint') }
+      : { lead: t('approval.lead'), yes: t('approval.approve'), no: t('approval.deny'), hint: t('approval.hint') },
+  );
   // While the model writes the call: the newest lines of what it is writing (a page, a command),
   // so a long call is watched as it grows rather than as a size.
   let live = $derived(item.state === 'composing' && item.draft ? tailLines(draftText(item.draft)) : '');
@@ -87,13 +94,13 @@
     <div class="body"><pre class="cmd live">{live}</pre></div>
   {:else if waiting}
     <div class="approval">
-      <p class="lead"><Icon name="shield" size={16} /><span>{t('approval.lead')}</span></p>
+      <p class="lead"><Icon name="shield" size={16} /><span>{words.lead}</span></p>
       {#if detail}<pre class="cmd">{detail}</pre>{/if}
       {#if item.diff}<DiffView diff={item.diff} />{:else if content}<pre class="cmd content">{content}</pre>{/if}
       <div class="buttons">
-        <button type="button" class="primary" disabled={answering} onclick={() => agent.answer(item.id, 'approve')}>{t('approval.approve')}</button>
-        <button type="button" disabled={answering} onclick={() => agent.answer(item.id, 'deny')}>{t('approval.deny')}</button>
-        <span class="muted small">{t('approval.hint')}</span>
+        <button type="button" class="primary" disabled={answering} onclick={() => agent.answer(item.id, 'approve')}>{words.yes}</button>
+        <button type="button" disabled={answering} onclick={() => agent.answer(item.id, 'deny')}>{words.no}</button>
+        <span class="muted small">{words.hint}</span>
       </div>
     </div>
   {:else if open}
@@ -113,7 +120,6 @@
   }
   .tool.waiting {
     border-color: var(--warn);
-    box-shadow: var(--shadow-sm);
   }
   .head {
     display: flex;
@@ -121,7 +127,7 @@
     gap: var(--s2);
     min-height: 2.5rem;
     padding: var(--s1) var(--s2) var(--s1) var(--s3);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .ico {
     color: var(--muted);
@@ -134,7 +140,7 @@
   }
   .stat {
     font-family: var(--mono);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
   }
   .add {
     color: var(--ok);
@@ -172,12 +178,12 @@
     align-items: flex-start;
     margin: 0;
     color: var(--text);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .cmd,
   .result {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     max-height: 18rem;
     overflow: auto;
     white-space: pre-wrap;

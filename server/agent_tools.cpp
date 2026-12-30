@@ -1,5 +1,6 @@
 #include "agent_tools.h"
 
+#include "text_util.h"
 #include "json_util.h"
 
 #include <algorithm>
@@ -310,12 +311,6 @@ bool glob_at(const char * p, const char * s) {
         ++p;
         ++s;
     }
-}
-
-std::string lower(std::string s) {
-    for (char & c : s)
-        c = (char) std::tolower((unsigned char) c);
-    return s;
 }
 
 std::string arg_string(const json & a, const char * key, const std::string & fallback = "") {

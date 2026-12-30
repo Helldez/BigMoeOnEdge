@@ -22,16 +22,24 @@
 namespace bmoe {
 
 // llama.cpp's assignment of a model's layers to devices, the one rule every figure of a placement is
-// read against. `n_gpu_layers` counts slots from the top: the output first, then the blocks downwards,
-// and -1 is every slot. The input layer, which holds the embedding tables, never leaves the host.
+// read against. The slots are the blocks, then a multi-token-prediction head's blocks (numbered after
+// them, and counted whether they are loaded or not), then the output. `n_gpu_layers` counts slots from
+// the top: the output first, then the head, then the blocks downwards, and -1 is every slot. A split
+// over several devices is a count of these same slots per device, contiguous from the first device
+// slot, so one that walks only the blocks and the output places fewer than it asks for. The input
+// layer, which holds the embedding tables, never leaves the host.
 struct LayerSlots {
-    uint32_t n_layer = 0;   // the blocks; the slots are these and the output
-    uint32_t on_device = 0; // the slots a device holds, the output first: 0 to n_layer + 1
-    uint32_t first_device_slot() const { return n_layer + 1 - on_device; }
+    uint32_t n_layer = 0;   // the blocks the engine runs
+    uint32_t n_head = 0;    // the head's blocks, between those and the output
+    uint32_t on_device = 0; // the slots a device holds, the output first: 0 to count()
+    uint32_t count() const { return n_layer + n_head + 1; }
+    uint32_t output_slot() const { return n_layer + n_head; }
+    uint32_t first_device_slot() const { return count() - on_device; }
     uint32_t host_blocks() const { return first_device_slot() < n_layer ? first_device_slot() : n_layer; }
     bool output_on_device() const { return on_device > 0; }
+    bool every_block_on_device() const { return first_device_slot() == 0; }
 };
-LayerSlots layer_slots(int32_t n_gpu_layers, uint32_t n_layer);
+LayerSlots layer_slots(int32_t n_gpu_layers, const ModelProfile & m);
 
 // The model's non-expert bytes the host holds under that assignment, read from the file's own parts:
 // the blocks below the first device slot (each block's own bytes where the profile has them, a share
@@ -68,12 +76,12 @@ struct Placement {
 
     // Device-local memory the placement uses, summed over devices with memory of their own.
     uint64_t device_bytes = 0;
-    // The projector's bytes the fitter set aside on a device before placing any layer, when the
-    // run has one and a device with memory of its own to use it on: llama.cpp's library loads it
-    // there whole, on top of whatever the fitter placed, so the fitter is told to leave that room
-    // and the layer count already accounts for it. Counted in `device_bytes` and taken off that
-    // device's `device_spare`. Zero without a projector, or where no device has memory of its own.
-    uint64_t device_projector_bytes = 0;
+    // The bytes of what is loaded beside the model (its projector, a LoRA adapter) the fitter set aside on a device
+    // before placing any layer, when the run has one and a device with memory of its own to use it on: llama.cpp's
+    // library loads it there whole, on top of whatever the fitter placed, so the fitter is told to leave that room and
+    // the layer count already accounts for it. Counted in `device_bytes` and taken off that device's `device_spare`.
+    // Zero with nothing beside it, or where no device has memory of its own.
+    uint64_t device_beside_bytes = 0;
 
     // Whether the fitter was given the run's draft (its file and context, engine/draft_driver.h) and
     // placed the target around it: the draft's context is then in the figures above, and only what a
@@ -134,6 +142,11 @@ struct Placement {
     uint64_t host_compute_per_token = 0;
     uint64_t device_compute_per_token = 0;
 
+    // The values in one row of the target's hidden states an MTP head reads, as llama.cpp sizes it: the
+    // model's width, or a multiple of it on a model with several residual streams. 0: not asked, and the
+    // model's width stands for it.
+    uint32_t head_row_width = 0;
+
     // This placement as it would be with the widest graph `width` tokens wide: the same placement,
     // with the compute buffers and every sum that contains them moved along the measured slope.
     // Unchanged when the slope is not known or `width` is the width it was projected at.
@@ -161,6 +174,11 @@ struct Placement {
     // it fills by the expert rather than by the layer. Read off the same free figure the fitter
     // planned against, in the same call. Empty when nothing is placed.
     std::vector<std::pair<std::string, uint64_t>> device_spare;
+
+    // The room the fitter was told to leave free on every device it places on, beyond the
+    // projector's: what a plan leaves free on a device the fitter's projection does not place for,
+    // the same way. Zero where the fitter did not run.
+    uint64_t device_margin_bytes = 0;
 };
 
 } // namespace bmoe

@@ -108,9 +108,9 @@ for, and today it takes launch options and hand-typed values. One Connect view i
 the server: share on the network with a key, the base URL, model id, context and maximum output a
 client must be told, a preset that sizes the context for an agent, and a filled-in snippet per
 client. Researched and specified in [#257](https://github.com/Helldez/BigMoeOnEdge/issues/257).
-The server half is built: `GET /api/connect` lists the clients with their settings filled in for
-this server, and writes a client's settings file with a backup ([agent.md](agent.md)); the views
-that show it in each UI are owed.
+Built in the web UI: one Connect and one Disconnect per coding agent, the model following each load,
+and settings to type by hand from any other device ([agent.md](agent.md)); the Android and iOS
+apps, which run no coding agent, are owed a view with the settings to type by hand on a computer.
 
 **Serve on the network, from anywhere.** Using the model on one device from another is what Serve
 on the network already does ([desktop-app.md](desktop-app.md), [screens.md](screens.md)): the
@@ -491,6 +491,13 @@ a run of a streamed MoE vision model on each platform other than the laptop and 
 on, the image encoder beside an armed prefill device (#478), the projector freed between images on
 a phone (#475), the agent taking a screenshot of its own page for a coding harness, and speculation
 beside an image (today it is off while a conversation holds one).
+
+## LoRA adapters — built, one at a time
+
+Asked in #897: one adapter, named with `--lora` or chosen on the Models screen, applied at load over
+streamed experts ([settings.md](settings.md)). What is still owed: several at once, a change without a
+reload, and timings kept per adapter (`--auto` keeps what it measured by model, so an adapter's loads and
+the model's own share one record).
 
 ## Not on this list
 

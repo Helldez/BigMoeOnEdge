@@ -257,6 +257,35 @@ private:
     size_t region_off_[ExpertLayout::max_slots] = {};
     std::vector<const ggml_tensor *> variants_[ExpertLayout::max_slots];
     bool build_slots(std::string & err);
+    // init, in order: the layers and their variants, the slots' layout, then the loaders.
+    bool collect_layers(const std::vector<LayerExperts> & layers,
+                        size_t n_shards,
+                        std::vector<const ggml_tensor *> (&variants)[ExpertLayout::max_slots],
+                        uint64_t & max_nb2,
+                        std::string & err);
+    bool size_slots(ggml_backend_dev_t dev,
+                    const std::vector<const ggml_tensor *> (&variants)[ExpertLayout::max_slots],
+                    std::string & err);
+    bool start_loaders(
+        const std::vector<std::string> & shard_paths, int threads, bool direct, size_t max_nb2, std::string & err);
+    // init_dense, in order: what each slot must hold, the slots, then the weights' twins in them.
+    void dense_sizes(ggml_backend_dev_t dev,
+                     ggml_backend_buffer_type_t buft,
+                     size_t align,
+                     const std::vector<std::vector<ggml_tensor *>> & per_layer,
+                     const std::unordered_set<const ggml_tensor *> & non_matrix,
+                     size_t (&need)[2][2],
+                     std::vector<std::vector<ggml_type>> & dtype);
+    bool alloc_dense_slots(ggml_backend_dev_t dev,
+                           ggml_backend_buffer_type_t buft,
+                           size_t align,
+                           const size_t (&need)[2][2],
+                           std::string & err);
+    bool place_dense(const std::vector<std::vector<ggml_tensor *>> & per_layer,
+                     const std::unordered_set<const ggml_tensor *> & non_matrix,
+                     const std::vector<std::vector<ggml_type>> & dtype,
+                     size_t n_tensors,
+                     std::string & err);
     void free_slots();
 
     std::vector<std::unique_ptr<FileReader>> readers_;

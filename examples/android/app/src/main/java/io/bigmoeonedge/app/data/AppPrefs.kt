@@ -1,6 +1,12 @@
 package io.bigmoeonedge.app.data
 
 import android.content.Context
+import io.bigmoeonedge.app.ui.DefaultTheme
+import io.bigmoeonedge.app.ui.Palette
+import io.bigmoeonedge.app.ui.Palettes
+import io.bigmoeonedge.app.ui.SystemDarkPalette
+import io.bigmoeonedge.app.ui.SystemLightPalette
+import io.bigmoeonedge.app.ui.paletteById
 import java.security.SecureRandom
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,8 +31,9 @@ object AppPrefs {
     fun setPort(ctx: Context, port: Int) = prefs(ctx).edit().putInt("port", port).apply()
 
     /**
-     * The key clients send as a bearer token when the server is shared. Generated once per install,
-     * random, and shown in Settings; a new one is one tap away. Never sent anywhere by the app.
+     * The key clients send as a bearer token, shared on the network or bound to loopback alone.
+     * Generated once per install, random, and shown in Settings; a new one is one tap away. Never
+     * sent anywhere by the app.
      */
     fun apiKey(ctx: Context): String {
         prefs(ctx).getString("api_key", null)?.let { return it }
@@ -41,32 +48,39 @@ object AppPrefs {
         return key
     }
 
+    /** The theme that follows the system: [SystemLightPalette] by day, [SystemDarkPalette] by night. */
+    const val SYSTEM_THEME = "system"
+
+    /** The themes the app offers, as stored values: the system's, then every palette in its order. */
+    val THEMES: List<String> get() = listOf(SYSTEM_THEME) + Palettes.map { it.id }
+
     /**
-     * Write one per-token CSV per loaded session and offer the Metrics screen (from Settings). Off
-     * until asked for: a chat app records nothing by default, and the screen is a measuring tool.
+     * The values earlier builds stored, before there were palettes: what each became. Light and dark
+     * are the palettes the system's own appearances pick, so a person who chose one keeps its look.
      */
-    fun metricsCsv(ctx: Context): Boolean = prefs(ctx).getBoolean("metrics_csv", false)
-    fun setMetricsCsv(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("metrics_csv", on).apply()
+    private val LEGACY_THEMES = mapOf("light" to SystemLightPalette, "dark" to SystemDarkPalette)
 
-    /** The appearances the app offers, as the stored value to its name: the same three words as the web UI. */
-    val THEMES = listOf("system" to "System", "light" to "Light", "dark" to "Dark")
-
-    /** A stored theme, or "system" for none or for a value this build does not know. */
-    fun themeOf(stored: String?): String = stored?.takeIf { v -> THEMES.any { it.first == v } } ?: THEMES[0].first
-
-    /** Whether [theme] draws dark, given what the system asks for. */
-    fun darkFor(theme: String, systemDark: Boolean): Boolean = when (theme) {
-        "light" -> false
-        "dark" -> true
-        else -> systemDark
+    /** A stored theme, migrated from an earlier build's value; [DefaultTheme] for none or one this build does not know. */
+    fun themeOf(stored: String?): String {
+        val v = stored?.let { LEGACY_THEMES[it] ?: it }
+        return v?.takeIf { it in THEMES } ?: DefaultTheme
     }
+
+    /** The palette [theme] draws, given whether the system asks for dark. */
+    fun paletteFor(theme: String, systemDark: Boolean): Palette =
+        paletteById(if (theme == SYSTEM_THEME) (if (systemDark) SystemDarkPalette else SystemLightPalette) else theme)
 
     // Observed, not just read: a choice made in Settings redraws the whole app at once.
     private val theme = MutableStateFlow("")
 
-    /** The appearance chosen on this phone (system, light or dark), followed as it changes. */
+    /** The theme chosen on this phone (system or a palette's id), followed as it changes. */
     fun theme(ctx: Context): StateFlow<String> {
-        if (theme.value.isEmpty()) theme.value = themeOf(prefs(ctx).getString("theme", null))
+        if (theme.value.isEmpty()) {
+            val stored = prefs(ctx).getString("theme", null)
+            theme.value = themeOf(stored)
+            // An earlier build's value is rewritten once, so the migration is not redone on every launch.
+            if (stored != null && stored != theme.value) prefs(ctx).edit().putString("theme", theme.value).apply()
+        }
         return theme
     }
     fun setTheme(ctx: Context, value: String) {

@@ -163,9 +163,9 @@ see the ordering warning below.
 > expert set dwarfs the budget, read [android-memory.md](android-memory.md).
 
 > **`auto` sizes before the dense weights are allocated.** The budget is chosen in
-> `ExpertStreamSource::init` as soon as the expert-set size is known
-> (`core/src/moe/expert_stream_source.cpp:68`); the dense policy runs later in the same init
-> (`:200`), and under the default `anon` mode it then allocates the entire dense set into anon
+> `ExpertStreamSource::init` as soon as the expert-set size is known (`size_auto_budget` in
+> `core/src/moe/expert_stream_source.cpp`); the dense policy runs later in the same init
+> (`start_workers`), and under the default `anon` mode it then allocates the entire dense set into anon
 > buffers. So the `MemAvailable` reading `auto` sizes from still counts that RAM as free. On a model
 > with a large dense set the over-ask is roughly the dense size — `--cache-ceil-mb` is the lever that
 > bounds it, which is why the Android example ships a 3000 MiB ceiling by default.
@@ -245,6 +245,13 @@ reclaims those pages before it compresses or swaps anything. So the margin is si
 ordinary memory, and that includes one token cycle of the cache: the experts the last pass used are
 not offered. Before, an offered cache paid the full margin as if a reclaim of it would write: 452 MiB
 of a 12 GB test phone with 4.5 GB available, and 0.9 GB of a 16 GB Mac.
+
+The raise belongs to the offer. Where the plan moves the stream's cache onto a device that reads the
+same memory (`device-cache-mb`), the cache becomes a device buffer, which the kernel can neither drop
+nor compress, so it gives the raise back (`Ledger::offered_raise`) and the margin stands whole; the
+ledger then charges it as locked. Kept, it took the margin on a 12 GB phone with a 35B model: 2554 MiB
+of cache on the NPU in a plan that held 5066 of 5066 MiB (#927). By that plan's own figures the cache
+is 276 MiB smaller.
 
 Windows has the API (`OfferVirtualMemory` / `ReclaimVirtualMemory`) but not yet the mechanism: an
 offered range leaves the working set and turns `PAGE_NOACCESS` the moment it is offered, kept or not,

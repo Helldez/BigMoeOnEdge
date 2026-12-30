@@ -8,6 +8,7 @@
 #pragma once
 
 #include "json_util.h"
+#include "storage_memo.h"
 
 #include "bmoe/auto_plan.h"
 #include "bmoe/config.h"
@@ -67,6 +68,20 @@ PlanOutcome plan_other_side(const PlanOutcome & plan);
 
 bool planner_available();
 
+// `plan` with the values a person is trying: each key of `values` a parameter set to that value
+// (a string, as a flag would carry it) and pinned, as one the person set themselves, or, with null,
+// unpinned and left to the plan again. The rules run again on the facts `plan` was made from
+// (replan): nothing is probed, so the answer is the cost model's own and takes no time worth
+// measuring. Not ok, with `error`, for a key the parameter table does not know or a value it refuses.
+PlanOutcome plan_with(const PlanOutcome & plan, const json & values, std::string & error);
+
+// What the rules would make of `model` on the machine `hw` describes, before a byte of it is
+// downloaded: the plan's priced decode, its regime and the plan's sentence. `hw` is a measured
+// machine (a plan's facts): with its rates unmeasured nothing is priced and the answer says so. The
+// model is placed on the host alone (no device is fitted for a file that is not here), which
+// `scope` says where the machine has devices that could hold layers.
+json estimate_model(const ModelProfile & model, const HardwareProfile & hw);
+
 // Plan `cfg` (its model must be set) on this machine. `pinned` are the operator's keys, which the
 // planner leaves alone. Probes the machine: a second or two of storage reads and a bandwidth run.
 // With `isolated_probes`, each compute device beyond the host is first asked in a process of its
@@ -79,14 +94,19 @@ using PlanStepFn = std::function<void(const std::string & step, const std::strin
 // `routing` (nullable) is the model's own recorded routing from an earlier load (bmoe/model_records.h):
 // with it the cache is priced on the model's hit curve. `knobs` (nullable) are the knob verdicts kept
 // for the model; with `measure_knobs` the plan arms the first answer to measure what is not measured
-// yet, for the caller to keep.
+// yet, for the caller to keep. `storage` (nullable) keeps what the storage probe measures; without
+// `measure_storage` the plan takes what it already holds for this model's file instead of measuring.
 PlanOutcome make_plan(const RunConfig & cfg,
                       const std::vector<std::string> & pinned,
                       bool isolated_probes = true,
                       const PlanStepFn & on_step = nullptr,
                       const RoutingTrace * routing = nullptr,
                       const std::vector<MeasuredKnobs> * knobs = nullptr,
-                      bool measure_knobs = false);
+                      bool measure_knobs = false,
+                      const std::atomic<bool> * stop = nullptr,
+                      const std::string & data_dir = {},
+                      StorageMemo * storage = nullptr,
+                      bool measure_storage = true);
 
 // The child's side of an isolated probe: probe `device` for `model_path`, print its facts after
 // the marker, and return the process's exit code. 3 when there is no such device or no planner.

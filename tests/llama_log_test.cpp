@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <string>
+#include <thread>
 
 static int failures = 0;
 #define CHECK(cond)                                                                                                    \
@@ -71,6 +72,45 @@ int main() {
     CHECK(say(GGML_LOG_LEVEL_ERROR, "e\n").empty());
     llama_log_cancel_end();
     CHECK(say(GGML_LOG_LEVEL_ERROR, "e\n") == "e\n");
+
+    // What a failed load said, kept for the failure's message: the first error line, its function
+    // name and line end taken off, CONT pieces joined, other levels and other threads not heard.
+    {
+        LlamaErrorCapture outer;
+        say(GGML_LOG_LEVEL_INFO, "llama_model_loader: loaded meta data\n");
+        {
+            LlamaErrorCapture load;
+            say(GGML_LOG_LEVEL_WARN, "llama_model_load: a warning\n");
+            say(GGML_LOG_LEVEL_ERROR, "llama_model_load: error loading model: tensor 'blk.0.ffn_up_exps.weight' data ");
+            say(GGML_LOG_LEVEL_CONT, "is not within the file bounds\n");
+            say(GGML_LOG_LEVEL_ERROR, "llama_model_load_from_file_impl: failed to load model\n");
+            std::thread other([&] { cb(GGML_LOG_LEVEL_ERROR, "elsewhere: not this load\n", ud); });
+            other.join();
+            CHECK(load.first() == "error loading model: tensor 'blk.0.ffn_up_exps.weight' data is not within the file "
+                                  "bounds");
+        }
+        CHECK(outer.first().empty()); // the inner capture heard them, and gave the thread back
+        say(GGML_LOG_LEVEL_ERROR, "no function prefix here\n");
+        CHECK(outer.first() == "no function prefix here");
+    }
+    {
+        // A file that is no GGUF: llama.cpp quotes its first bytes as they are. What comes back is
+        // valid UTF-8, so it can travel in JSON.
+        LlamaErrorCapture binary;
+        say(GGML_LOG_LEVEL_ERROR,
+            "gguf_init_from_file_impl: invalid magic characters: '\x1f\x8b\x08\xff', expected 'GGUF'\n");
+        CHECK(binary.first() == "invalid magic characters: '\x1f\xEF\xBF\xBD\x08\xEF\xBF\xBD', expected 'GGUF'");
+    }
+    {
+        LlamaErrorCapture accented;
+        say(GGML_LOG_LEVEL_ERROR, "llama_model_load: error loading model: caf\xC3\xA9 \xE2\x82\xAC\n");
+        CHECK(accented.first() == "error loading model: caf\xC3\xA9 \xE2\x82\xAC"); // whole UTF-8 is kept
+    }
+    {
+        LlamaErrorCapture quiet;
+        say(GGML_LOG_LEVEL_INFO, "fine\n");
+        CHECK(quiet.first().empty());
+    }
 
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

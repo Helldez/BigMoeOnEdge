@@ -111,6 +111,31 @@ int main() {
         expect_fail("n_expert_used must be >= 0", c);
     }
 
+    // Plain ranges come from the parameter table's rows: what a row declares as a run's limit is what
+    // validate() enforces, at both ends, and an upper bound the row only offers a form is not one.
+    {
+        const ParamDesc * io = find_param("io-threads");
+        RunConfig c = ok_moe();
+        c.moe.io_threads = (int) io->max;
+        expect_ok("io-threads at its row's upper bound", c);
+        c.moe.io_threads = (int) io->max + 1;
+        expect_fail("io-threads above its row's upper bound", c);
+        c.moe.io_threads = (int) io->min - 1;
+        expect_fail("io-threads below its row's lower bound", c);
+    }
+    {
+        RunConfig c = ok_base();
+        c.n_threads = RunConfig::threads_max + 1;
+        expect_ok("threads past the form's upper end (threads_max is not a run's limit)", c);
+        c.n_ctx = RunConfig::tokens_max + 1;
+        expect_ok("ctx-size past the form's upper end (tokens_max is not a run's limit)", c);
+    }
+    {
+        RunConfig c = ok_base();
+        c.trial.answer_prompt_per_token = std::numeric_limits<float>::quiet_NaN();
+        expect_fail("trial-answer-mix NaN is refused, like every bounded float", c);
+    }
+
     // Streaming rules.
     {
         RunConfig c = ok_base();
@@ -491,7 +516,7 @@ int main() {
                        1024);
     }
 
-    // Speculation: lossless only under greedy, and the draft width is bounded on both sides.
+    // Speculation: valid under any temperature, and the draft width is bounded on both sides.
     // These rules are shared by every draft source, so they are checked against the MTP one.
     {
         RunConfig c = ok_base();
@@ -518,8 +543,7 @@ int main() {
         expect_fail("a negative confidence floor is rejected", c);
         c.spec.draft_p_min = 0.0f;
         c.sampling.temp = 0.8f;
-        expect_fail("speculation with a sampling chain is rejected", c);
-        // The same temperature is fine once speculation is off: the rejection is about the pair.
+        expect_ok("speculation with a sampling chain is valid (a draft is checked against a draw)", c);
         c.spec.source = DraftSource::none;
         expect_ok("sampling without speculation stays valid", c);
     }
@@ -559,10 +583,10 @@ int main() {
         c.spec.source = DraftSource::ngram;
         expect_ok("the n-gram source with its defaults is valid", c);
         c.sampling.temp = 0.8f;
-        expect_fail("the n-gram source with a sampling chain is rejected", c);
+        expect_ok("the n-gram source with a sampling chain is valid", c);
         c.sampling.temp = 0.0f;
         c.sampling.presence_penalty = 1.5f;
-        expect_fail("speculation with a penalty is rejected, at temperature 0 too", c);
+        expect_ok("speculation with a penalty is valid, at temperature 0 too", c);
         c.sampling.presence_penalty = 0.0f;
         c.spec.draft_max = SpecConfig::draft_max_limit + 1;
         expect_fail("the draft-width limit applies to the n-gram source too", c);

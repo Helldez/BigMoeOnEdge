@@ -3,6 +3,7 @@
   // conversation. Under 900 px the sidebar is a drawer behind a top bar; the preview covers the
   // screen when there is no room beside it.
   import { onMount, untrack } from 'svelte';
+  import Logo from './components/Logo.svelte';
   import Icon from './components/Icon.svelte';
   import PreviewPane from './components/PreviewPane.svelte';
   import ModelCard from './components/ModelCard.svelte';
@@ -18,6 +19,7 @@
   import Tasks from './routes/Tasks.svelte';
   import { api } from './lib/api';
   import { href } from './lib/route';
+  import { advisor } from './stores/advisor.svelte';
   import { agent } from './stores/agent.svelte';
   import { desktopState } from './stores/desktop.svelte';
   import { prefs, PREVIEW_MAX, PREVIEW_MIN } from './stores/prefs.svelte';
@@ -39,6 +41,7 @@
     desktopState.start().finally(() => {
       server.start();
       agent.start();
+      advisor.warm();
     });
     // With nothing on disk there is nothing to talk to: a first visit (no screen named in the
     // address) opens the guided setup instead.
@@ -60,6 +63,23 @@
       if (route === 'chat') agent.open(id);
       drawerOpen = false;
     });
+  });
+
+  // A measurement or a load that starts, from any screen or client, opens the Wizard, where its
+  // progress and the plan it runs on are shown. The first-run setup keeps its own steps: it opens
+  // the conversation once the model can answer.
+  $effect(() => {
+    if (server.starts === 0) return;
+    untrack(() => {
+      if (router.route !== 'plan' && router.route !== 'setup') location.hash = href('plan');
+    });
+  });
+
+  // Another screen opens at its top: the scroll of the one left behind is not carried over.
+  let screenEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    void router.route;
+    untrack(() => screenEl?.scrollTo(0, 0));
   });
 
   // The preview belongs to a conversation: another one closes it.
@@ -124,7 +144,7 @@
       <button type="button" class="ghost icon" aria-label={t('nav.open')} aria-expanded={drawerOpen} onclick={() => (drawerOpen = true)}><Icon name="menu" /></button>
       <span class="top-title">{screenTitle}</span>
       <ModelCard inline />
-      <a class="button ghost icon" href="#/chat" aria-label={t('conversation.new')} title={t('conversation.new')} onclick={() => agent.newConversation()}><Icon name="plus" /></a>
+      <a class="button ghost icon" href={href('chat')} aria-label={t('conversation.new')} title={t('conversation.new')} onclick={() => agent.newConversation()}><Icon name="plus" /></a>
     </header>
     {#if drawerOpen}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -137,7 +157,7 @@
 
   <main id="main" class="main" tabindex="-1">
     <StatusBar />
-    <div class="screen" class:scroll={router.route !== 'chat'}>
+    <div class="screen" class:scroll={router.route !== 'chat'} bind:this={screenEl}>
       {#if router.route === 'chat'}
         <Conversation />
       {:else if router.route === 'models'}
@@ -183,7 +203,7 @@
 {#if server.authRequired}
   <div class="veil" role="dialog" aria-modal="true" aria-labelledby="key-title">
     <form class="key card" onsubmit={submitKey}>
-      <img src="/logo.svg" alt="" width="32" height="32" />
+      <span class="mark"><Logo size={32} /></span>
       <h2 id="key-title">{t('key.title')}</h2>
       <p class="muted">{t('key.help')}</p>
       <label class="visually-hidden" for="api-key">{t('key.label')}</label>
@@ -205,7 +225,6 @@
     flex: none;
     width: 17.5rem;
     height: 100%;
-    transition: width var(--slow) var(--ease);
   }
   .collapsed .sidebar {
     width: 3.75rem;
@@ -236,11 +255,14 @@
     overflow-y: auto;
     display: block;
   }
-  /* On a phone the shell is the top bar: the same ink, its words in the shell's colours. */
+  /* On a phone the shell is the top bar: the rail's sheet, its words in the shell's colours. */
   .topbar {
     --text: var(--on-shell);
     --muted: var(--on-shell-muted);
-    --hover: rgb(255 255 255 / 0.1);
+    --hover: var(--shell-hi);
+    --logo-line: var(--on-shell);
+    --focus: var(--on-shell);
+    border-bottom: var(--edge) solid var(--line);
     display: flex;
     align-items: center;
     gap: var(--s2);
@@ -253,7 +275,7 @@
     flex: 1;
     min-width: 0;
     font-weight: 600;
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -280,7 +302,7 @@
   .handle {
     flex: none;
     width: 6px;
-    margin: 0 -3px;
+    margin: 0 calc(-1 * var(--s1));
     z-index: 2;
     cursor: col-resize;
     background: transparent;
@@ -301,17 +323,19 @@
     width: auto;
     z-index: 30;
   }
+  /* Held above the top edge until focused: never parked off to a side, past the screen. */
   .skip {
     position: absolute;
-    left: -999px;
+    left: var(--s2);
     top: var(--s2);
+    transform: translateY(calc(-100% - var(--s3)));
     z-index: 50;
     padding: var(--s2) var(--s3);
     background: var(--surface);
     border-radius: var(--radius);
   }
   .skip:focus {
-    left: var(--s2);
+    transform: none;
   }
   .veil {
     position: fixed;
@@ -325,12 +349,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--s3);
-    width: min(24rem, calc(100vw - 2rem));
+    width: min(24rem, calc(100% - 2rem));
     padding: var(--s5);
     box-shadow: var(--shadow-lg);
-  }
-  .key img {
-    image-rendering: pixelated;
   }
   .key h2,
   .key p {

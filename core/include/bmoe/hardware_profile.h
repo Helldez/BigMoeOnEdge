@@ -52,12 +52,19 @@ enum class Headroom {
 
 // A compute device the graph could run on, as ggml reports it. Kept deliberately thin: the planner
 // only ever asks "how much memory does it have of its own, and can we address it from the host".
+// How a device expert cache's misses reach its slots from the file (ComputeDevice::miss_fill).
+enum class MissFill { Unknown, InPlace, Staged };
+
 struct ComputeDevice {
     // Backend-reported name. No rule reads meaning into it; it is compared only with the device a
     // caller named themselves (`prefill.device`), to find that device's facts, and it is the name a
     // plan arms a device by.
     std::string name;
     std::string description; //
+    // The registry the device came from, by its own name (ggml_backend_reg_name: "CUDA", "Vulkan",
+    // "Metal", ...): which backend drives it, as the backend declares it. Shown to a person beside
+    // the device, never read by a rule.
+    std::string backend;
     // Which physical device this is, as the backend reports it (ggml_backend_dev_props::device_id:
     // the PCI bus id for a PCI device), empty when the backend does not say. Two backends that
     // drive the same card - CUDA and Vulkan on one NVIDIA board, HIP and Vulkan on one AMD board -
@@ -65,7 +72,7 @@ struct ComputeDevice {
     std::string physical_id;
     uint64_t memory_free = 0;
     uint64_t memory_total = 0;
-    // True when this device IS the CPU backend. Kept separate from `host_memory` on purpose: an
+    // True when this device IS the CPU backend. Kept separate from `shares_host_memory` on purpose: an
     // integrated accelerator also reads host memory, and treating the two as one is how an iGPU
     // gets silently excluded from a question that was only ever meant to exclude the CPU.
     bool is_cpu = false;
@@ -121,6 +128,11 @@ struct ComputeDevice {
     // What of it is free when it was read, in the whole buffers the backend allocates there: what a
     // device can actually put in it, and so the only part any rule credits.
     uint64_t private_memory_free = 0;
+    // The largest single buffer this device's backend allocates (its buffer type's max size, as ggml
+    // reports it). What must be one buffer fits only under it: the expert cache a prompt's passes
+    // borrow is bound inside the compute buffer, and a backend that allocates its compute buffer in
+    // smaller pieces keeps that cache in memory of its own beside them. 0 where it was not read.
+    uint64_t buffer_max_bytes = 0;
 
     // Whether the buffers this device allocates are held reclaim-exempt, and so come out of the
     // same total the dense set and the expert cache are locked against. Where they are, a device
@@ -149,6 +161,16 @@ struct ComputeDevice {
     // negative there is not evidence of absence. See probe_devices().
     Tri host_ptr_buffers = Tri::Unknown;
 
+    // How a device expert cache's misses reach its slots when the reader lanes fill them from the file
+    // (moe/cache_fill.h). Asked of the backend, not of its name: the capability is the function its
+    // registry exports for it, the one llama.cpp's cache asks for. InPlace where it exports one: the
+    // lanes read straight into the slots (a buffer may still refuse, a card whose memory is not
+    // managed). Staged where it exports none: the lanes read into host memory and llama.cpp uploads
+    // from there, through the backend's own write, which may also lay the weights out its own way.
+    // Unknown where it was not asked, priced as in place. Without the fill (no lanes asked, or the
+    // session's install refused) every device's misses are copied out of the model's mapping instead.
+    MissFill miss_fill = MissFill::Unknown;
+
     // True when this device can copy while it computes. On a device across a link it is the
     // difference between a transfer that costs its own time and one that hides behind the previous
     // operation - a different axis from our own read/compute overlap, which hides compute behind I/O.
@@ -165,6 +187,16 @@ struct ComputeDevice {
     // so a backend that gains a kernel answers differently without anything here changing.
     // Unknown until asked; a rule that needs it declines.
     Tri runs_expert_op = Tri::Unknown;
+
+    // The same matmul with its weight a view of a larger tensor, which is how a device expert cache
+    // poses it: the cache holds the slots of many layers in one tensor and gives each layer a view of
+    // it. A backend may run the plain weight and refuse the view, and the cache then stands unused
+    // while the experts are computed on the host, so it is a question of its own. Unknown until asked.
+    Tri runs_expert_view = Tri::Unknown;
+
+    // Whether a device expert cache can compute here. Only a refusal of the view counts against it: a
+    // profile recorded before that question was asked keeps the answer it was planned on.
+    bool computes_cached_experts() const { return runs_expert_op == Tri::Yes && runs_expert_view != Tri::No; }
 
     // Whether placing a weight here requires the loader to repack it into a device-specific layout.
     // A repacked expert tensor cannot be served by the streamer at all: the whole mechanism is
@@ -203,6 +235,24 @@ struct ComputeDevice {
     double wide_matmul_gibs = 0.0;
     Tri wide_identity_ok = Tri::Unknown;
 
+    // The memory a pass takes on this device beyond every buffer a context accounts for: what the
+    // backend allocates for itself while it computes (the input converted to the weights' format, the
+    // rows sorted by expert), grows to the widest pass it has run, and keeps. It is asked for in the
+    // middle of a graph, where llama.cpp has no failure to return: a device without the room ends the
+    // process. Read as the device's free memory lost to the model's own matmuls `pass_work_width`
+    // tokens wide, and at half of it (the probe allocates nothing else meanwhile). Zero where it was
+    // not measured, and on a device that shares the host's memory, where the host's ledger holds it.
+    uint64_t pass_work_bytes = 0, pass_work_half_bytes = 0;
+    uint32_t pass_work_width = 0;
+    // The same for a pass `width` tokens wide: between the two widths measured on their line, past
+    // the widest along it, and under the narrower the narrower's, which only overstates it.
+    uint64_t pass_work_at(uint32_t width) const {
+        const uint32_t half = pass_work_width / 2;
+        if (half == 0 || width <= half || pass_work_bytes <= pass_work_half_bytes) return pass_work_half_bytes;
+        return pass_work_half_bytes + (uint64_t) ((double) (pass_work_bytes - pass_work_half_bytes) *
+                                                  (double) (width - half) / (double) (pass_work_width - half));
+    }
+
     // Whether this device reproduced the CPU's result on the probe graph. A device that computes
     // something else is excluded on CORRECTNESS, before speed is considered at all — and the
     // exclusion has to be a probe rather than a promise, since nothing in a backend's advertised
@@ -224,11 +274,15 @@ struct ComputeDevice {
     // hidden state copied from host memory into the device, one op run on it there, and copied back,
     // each leg waited for, half of the round trip per crossing. See core/src/plan/device_probe.cpp.
     double split_seconds = 0.0;
+    // A layer split between this device and the host crosses twice a token: into the half on one side
+    // and back out of it. What a split layer's crossings cost a token is that many split_seconds.
+    static constexpr uint32_t crossings_per_split_layer = 2;
+    double split_layer_seconds() const { return crossings_per_split_layer * split_seconds; }
 
     // What a host half costs a layer of this device's graph, in seconds, 0 when unmeasured: a device
     // op, a host op at the decode's thread count, and a device op again, run through the scheduler as
     // a decode runs them, less the same ops all on the device. It is what a device cache's CPU share
-    // adds to every MoE layer whatever the share computes (planner.cpp, choose_device_cache_cpu_share),
+    // adds to every MoE layer whatever the share computes (rule_expert_staging.cpp, choose_device_cache_cpu_share),
     // and `split_seconds` does not see it: a copy timed on its own misses the host's thread pool waking
     // and the device's graph being cut. Measured on a 32 GB card: a share took a 48-layer decode graph
     // from 50 to 146 splits, about 58 us each, where the copy alone read 11 us.
@@ -260,6 +314,15 @@ struct ComputeDevice {
     // the backend can lock it, so its copies skip the bounce through a staging buffer an ordinary page
     // needs. What it is underneath is the backend's business; the rate is the fact.
     double upload_host_buffer_gibs = 0.0;
+
+    // The upload a miss in a device expert cache is priced at, in GiB/s, 0 where neither rate was measured:
+    // from ordinary host memory, where a resident or streamed expert lives, else from the device's own host
+    // memory. `from_host_buffer`: the other way round, for an upload whose source is the device's own host
+    // memory where it offers one (the staging a staged fill reads into).
+    double effective_upload_gibs(bool from_host_buffer = false) const {
+        const double first = from_host_buffer ? upload_host_buffer_gibs : upload_gibs;
+        return first > 0.0 ? first : from_host_buffer ? upload_gibs : upload_host_buffer_gibs;
+    }
 };
 
 // The measured read rate at one (request size, lane count) point. A curve of these is the only
@@ -300,6 +363,32 @@ struct StorageFacts {
     // free and the plan under-spends on residency.
     double refault_mibs = 0.0;
 
+    // What a device expert cache's miss is read at where the cache copies it out of the model's mapping
+    // (where no fill from the file is installed, ComputeDevice::miss_fill), in MiB/s, 0 when not measured. Timed on the
+    // path itself: expert slices whose pages were handed back the way the engine hands them back at load, each copied
+    // on one thread, so every byte is faulted in from the file. Neither the lanes' rate (the copy has one thread, which
+    // waits on each fault) nor the refault rate (the faults run along a slice, where the kernel reads ahead, not
+    // scattered pages) is that price. 0 where the platform cannot hand the pages back (from the mapping and from its
+    // cache of the file), or the probe had no expert spans to read.
+    double mapped_copy_mibs = 0.0;
+    // The bytes the same copies moved per major fault the process took for them (getrusage), 0 when not
+    // measured: how much the kernel reads in for one fault on this path (a page, or a page and what it
+    // read ahead). What turns a decode's fault count into bytes (decode_fault_s below).
+    double mapped_copy_fault_bytes = 0.0;
+
+    // The two figures a decode here measured, set by the plan from this model's record
+    // (MeasuredKnobs::decode_read_mibs, decode_fault_s; planner.cpp, calibrate_storage), never by the probe.
+    //
+    // `rate_scale`: what this model's own decode read on a load here, as a share of the curve's rate at the
+    // same slice and lane count; 1 where nothing was measured, never above 1. The probe reads the file alone,
+    // and a decode reads it beside the compute, whose contention for the memory and the cores the probe never
+    // sees. Every rate the curve answers with is scaled by it, so the lane count it picks is the same.
+    double rate_scale = 1.0;
+    // `decode_fault_s`: the seconds a decode step here spent per major fault, fitted over the steps it timed;
+    // 0 where not measured. With `mapped_copy_fault_bytes` it is the rate a copied miss is read at as the
+    // decode itself read it, which the probe's own copy only stands in for.
+    double decode_fault_s = 0.0;
+
     // Spread between the fastest and slowest repeat at the point that decides something, as a
     // ratio; 0 when not measured, 1.0 when perfectly repeatable. A plan quoting a rate whose next
     // run contradicts it is worse than one that admits the range, and this is what lets the
@@ -307,8 +396,8 @@ struct StorageFacts {
     double rate_spread = 0.0;
 
     // Best measured rate at or near `request_bytes` for `lanes`, or 0 when the curve says nothing
-    // about that point. Nearest-sample lookup on purpose: interpolating a curve whose whole shape
-    // is a latency floor would invent throughput between the samples.
+    // about that point, times `rate_scale`. Nearest-sample lookup on purpose: interpolating a curve
+    // whose whole shape is a latency floor would invent throughput between the samples.
     double rate_at(uint32_t request_bytes, uint32_t lanes) const;
 
     // The largest lane count whose measured rate at `request_bytes` is within `lane_tie_fraction`
@@ -385,6 +474,11 @@ struct HardwareProfile {
     // slower class can cost throughput rather than add it. One entry means every core is alike.
     std::vector<uint32_t> core_classes;
 
+    // How many hardware threads share one physical core (simultaneous multithreading), as the kernel
+    // reports its topology; 1 on a machine without it, 0 when unknown. A thread per physical core is a
+    // count worth timing on a machine whose cores are alike (rule_threads.cpp, thread_candidates).
+    uint32_t threads_per_core = 0;
+
     // The thread count that reached the highest rate on this machine's own memory-bound matmul,
     // 0 when unmeasured. It is a measurement rather than a rule for a reason: the rule that read
     // core classes instead - fast class only, because a barrier waits for its slowest participant -
@@ -396,7 +490,7 @@ struct HardwareProfile {
     // Every rung of that sweep, at the rate it reached: the counts the machine was asked about and
     // its answer for each, empty when unmeasured. A count past `best_threads` whose rate is here was
     // asked and lost, with every core left to it; the knob trial does not ask it again under a
-    // decode, where the expert reads take cores of their own (planner.cpp, thread_candidates).
+    // decode, where the expert reads take cores of their own (rule_threads.cpp, thread_candidates).
     struct ThreadRate {
         uint32_t threads = 0;
         double gibs = 0.0;
@@ -432,6 +526,12 @@ struct HardwareProfile {
     double gate_gemv_int8_us = 0.0;
 
     std::vector<ComputeDevice> devices;
+    // The other backends of a card a device in `devices` already drives (the same physical_id), set
+    // apart by the planner before its rules run (one_backend_per_card, bmoe/backend_choice.h):
+    // llama.cpp runs one backend per card, so a rule that weighed both counted the card twice. Only
+    // the prefill device, which llama.cpp is handed by name and which then runs on its own, still
+    // looks here. Empty in a profile the probes return.
+    std::vector<ComputeDevice> other_backends;
 
     // What this BUILD could see, which bounds what the machine appears to have. A backend that was
     // not compiled in and was not found beside the executable enumerates no device, so an empty

@@ -10,6 +10,7 @@
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <objc/runtime.h>
 
 #include <csignal>
@@ -223,13 +224,14 @@ void set_zoom(webview::webview & w, double scale) {
     if (@available(macOS 11.0, *)) v.pageZoom = scale;
 }
 
-std::string pick_folder(webview::webview & w) {
+std::string pick_path(webview::webview & w, Pick what) {
     (void) w;
     NSOpenPanel * panel = [NSOpenPanel openPanel];
-    panel.canChooseDirectories = YES;
-    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = what == Pick::Folder;
+    panel.canChooseFiles = what == Pick::ModelFile;
     panel.allowsMultipleSelection = NO;
-    panel.canCreateDirectories = YES;
+    panel.canCreateDirectories = what == Pick::Folder;
+    if (what == Pick::ModelFile) panel.allowedContentTypes = @[ [UTType typeWithFilenameExtension:@"gguf"] ];
     if ([panel runModal] != NSModalResponseOK || panel.URLs.count == 0) return "";
     return std::string(panel.URLs[0].path.UTF8String);
 }

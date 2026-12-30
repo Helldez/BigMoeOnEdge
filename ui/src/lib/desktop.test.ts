@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { desktop, desktopBridge, isDesktop, visibleDesktopNotice } from './desktop';
+import { desktop, desktopBridge, isDesktop, desktopHas, visibleDesktopNotice } from './desktop';
 
 describe('the desktop bridge', () => {
   it('is absent in a browser, and every call answers without throwing', async () => {
@@ -40,6 +40,9 @@ describe('the desktop bridge', () => {
     const scope = { bmoeDesktop: { notify: () => {}, pickFolder: () => { throw new Error('no'); } } };
     expect(await desktop.info(scope)).toBeNull();
     expect(await desktop.pickFolder(scope)).toBeNull();
+    expect(desktopHas('pickFolder', scope)).toBe(true);
+    expect(desktopHas('pickFile', scope)).toBe(false);
+    expect(desktopHas('pickFile', {})).toBe(false);
   });
 
   it('shows a desktop notice until that notice is dismissed', () => {

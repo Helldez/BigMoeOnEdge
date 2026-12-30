@@ -1,5 +1,5 @@
 // Value-type helpers for the planning inputs and output: rate-curve lookup, device accounting, and
-// the rendered rationale. No rules live here — those are in planner.cpp.
+// the rendered rationale. No rules live here — those are in planner.cpp and its rule_*.cpp files.
 
 #include "bmoe/hardware_profile.h"
 #include "bmoe/model_profile.h"
@@ -47,7 +47,7 @@ double StorageFacts::rate_at(uint32_t request_bytes, uint32_t lanes) const {
             best_dist = d;
         }
     }
-    return best ? best->mib_per_s : 0.0;
+    return best ? best->mib_per_s * rate_scale : 0.0;
 }
 
 uint32_t StorageFacts::best_lanes(uint32_t request_bytes) const {
@@ -104,6 +104,10 @@ uint64_t ModelProfile::bytes_per_token() const {
     for (int i = 0; i < (int) WeightGroup::count; ++i)
         total += groups[i].bytes_per_token;
     return total;
+}
+
+uint64_t ModelProfile::dense_bytes_per_token() const {
+    return bytes_per_token() - group(WeightGroup::Experts).bytes_per_token;
 }
 
 uint32_t ModelProfile::moe_layer_runs() const {

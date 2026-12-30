@@ -21,8 +21,11 @@ std::string sentence_case(std::string s) {
 // What a plan says at a glance. Built from the regime and the allocation alone, so it reads the
 // same on every machine.
 std::string summary_sentence(const Plan & plan) {
-    if (plan.streaming_declined)
-        return plan.decline_reason.empty() ? "Streaming declined." : "Streaming declined: " + plan.decline_reason;
+    // A plan that declines streaming says what the run is, in the regime's words: the decline's reason is
+    // the planner's, kept in decline_reason and the decisions for whoever asks how it was worked out.
+    if (plan.streaming_declined && plan.regime != Regime::Fits && plan.regime != Regime::NotMoe)
+        return plan.decline_reason.empty() ? "Nothing streams from flash."
+                                           : "Nothing streams from flash: " + plan.decline_reason + ".";
     switch (plan.regime) {
     case Regime::ExpertsStream:
         return plan.allocation.cache_bytes == 0
@@ -44,6 +47,14 @@ std::string summary_sentence(const Plan & plan) {
 // reads it.
 bool own_memory(const ComputeDevice & d) {
     return !d.is_cpu && d.shares_host_memory == Tri::No;
+}
+
+// What a device is to a person, as a code a UI picks a picture and a colour by: the processor, a
+// device with memory of its own (a graphics card), or one that computes in the host's memory (an
+// integrated GPU, an NPU). Read from the facts the probes measured, never from a name.
+const char * device_kind(const ComputeDevice & d) {
+    if (d.is_cpu) return "cpu";
+    return own_memory(d) ? "card" : "shared";
 }
 
 bool has_layers(const Plan & plan, const ComputeDevice & d) {
@@ -138,13 +149,18 @@ json devices_json(const HardwareProfile & hw, const Plan & plan) {
             status = "unusable";
             why = d.unusable_reason.empty() ? "Its probe did not come back, so nothing uses it." : d.unusable_reason;
         } else {
-            if (has_layers(plan, d)) uses.push_back("layers");
+            // A card's layers are computed where they are held, on every token as on a prompt: the
+            // token lane names it (lanes_json), and so does its badge.
+            const bool layers = has_layers(plan, d);
+            if (layers) uses.push_back("layers");
             if (runs_prompt(d.name)) uses.push_back("prompt");
+            if (layers) uses.push_back("tokens");
             if (!uses.empty()) {
-                why = d.name == armed       ? "Faster than the host on a prompt, with the same results."
-                      : runs_prompt(d.name) ? "Holds layers in memory of its own, and computes a prompt's wide "
-                                              "matmuls, the host's weights copied over for the pass."
-                                            : "Holds layers in memory of its own.";
+                why = d.name == armed && !layers ? "Faster than the host on a prompt, with the same results."
+                      : runs_prompt(d.name)      ? "Holds layers in memory of its own and computes them for every "
+                                                   "token, and computes a prompt's wide matmuls, the host's weights "
+                                                   "copied over for the pass."
+                                            : "Holds layers in memory of its own and computes them for every token.";
             } else if (d.identity_ok == Tri::No || d.wide_identity_ok == Tri::No) {
                 status = "refused";
                 why = "Its results did not match the host's, so it is never used.";
@@ -158,6 +174,8 @@ json devices_json(const HardwareProfile & hw, const Plan & plan) {
         if (!uses.empty()) status = "used";
         out.push_back({{"name", d.name},
                        {"description", d.description},
+                       {"backend", d.backend},
+                       {"kind", device_kind(d)},
                        {"cpu", d.is_cpu},
                        {"own_memory", own_memory(d)},
                        {"memory_total", d.memory_total},
@@ -188,8 +206,11 @@ std::string devices_none_text(const std::string & code) {
     return "";
 }
 
-json row_json(const std::string & name, uint64_t bytes, bool locked, bool in_turn) {
-    return {{"name", name}, {"label", sentence_case(name)}, {"bytes", bytes}, {"locked", locked}, {"in_turn", in_turn}};
+// `weights`: the row holds the model's own weights (the dense set, the expert cache, a device's
+// layers), which a UI sets against the model's file; the rest is what running it takes.
+json row_json(const std::string & name, uint64_t bytes, bool locked, bool in_turn, bool weights = false) {
+    return {{"name", name},     {"label", sentence_case(name)}, {"bytes", bytes},
+            {"locked", locked}, {"in_turn", in_turn},           {"weights", weights}};
 }
 
 // Where the run's memory goes: the ledger the planner charged, one pool per memory that is
@@ -199,7 +220,8 @@ json memory_json(const HardwareProfile & hw, const Plan & plan) {
     const Ledger & l = plan.allocation.ledger;
     json rows = json::array();
     for (const LedgerRow & r : l.rows)
-        rows.push_back(row_json(r.name, r.bytes, r.locked, r.in_turn));
+        rows.push_back(row_json(r.name, r.bytes, r.locked, r.in_turn,
+                                r.kind == LedgerKind::Dense || r.kind == LedgerKind::ExpertCache));
     json pools = json::array();
     pools.push_back({{"name", "host"},
                      {"label", "This process"},
@@ -224,7 +246,7 @@ json memory_json(const HardwareProfile & hw, const Plan & plan) {
         const uint64_t weights = (pl.device_bytes > fixed ? pl.device_bytes - fixed : 0) / n;
         const uint64_t context = pl.device_context_bytes / n;
         json drows = json::array();
-        if (weights) drows.push_back(row_json("layers", weights, false, false));
+        if (weights) drows.push_back(row_json("layers", weights, false, false, true));
         if (compute + context) drows.push_back(row_json("context and compute", compute + context, false, false));
         pools.push_back({{"name", d->name},
                          {"label", d->name},
@@ -301,7 +323,255 @@ std::string note_label(const std::string & knob) {
     return sentence_case(words);
 }
 
+// The machine as a person reads it before any decision: its memory, what of it a model may hold
+// now, its cores and its storage's read rate. The sentence is the first line of a plan's account,
+// the fact every later decision starts from.
+json host_json(const HardwareProfile & hw) {
+    const double storage = std::max(hw.storage.rate_unmapped_mibs, hw.storage.rate_mapped_mibs);
+    std::string text;
+    if (hw.memory_total > 0) {
+        text = "This computer has " + size_brief(hw.memory_total) + " of memory";
+        text += hw.residency_budget > 0 ? "; " + size_brief(hw.residency_budget) + " of it is free for a model now."
+                                        : "; what is free now could not be read.";
+    }
+    return json{{"memory_total", hw.memory_total}, {"memory_installed", hw.memory_installed},
+                {"holdable", hw.residency_budget}, {"cores", hw.n_cores},
+                {"storage_mibs", storage},         {"text", text}};
+}
+
 } // namespace
+
+uint64_t resident_bytes(const ModelProfile & m) {
+    const GroupDemand & emb = m.group(WeightGroup::Embedding);
+    return m.dense_bytes - std::min(emb.row_gatherable ? emb.bytes : 0, m.dense_bytes);
+}
+
+json model_view(const ModelProfile & m) {
+    json o = {{"file_bytes", m.file_bytes},
+              {"arch", m.arch},
+              {"n_layer", m.n_layer},
+              {"n_moe_layer", m.n_moe_layer},
+              {"dense_bytes", m.dense_bytes},
+              {"resident_bytes", resident_bytes(m)},
+              {"expert_bytes", m.expert_bytes},
+              {"token_cycle_bytes", m.token_cycle_bytes},
+              {"is_moe", m.is_moe},
+              {"n_expert", m.n_expert},
+              {"n_expert_used", m.n_expert_used},
+              {"n_params", m.n_params},
+              {"n_params_active", m.n_params_active}};
+    o["size_text"] = params_text(m.n_params, m.n_params_active, m.file_bytes);
+    return o;
+}
+
+std::string params_count_text(uint64_t n) {
+    if (n == 0) return "";
+    char b[32];
+    const double g = (double) n / 1e9;
+    if (g >= 10)
+        std::snprintf(b, sizeof b, "%.0fB", g);
+    else if (g >= 1)
+        std::snprintf(b, sizeof b, "%.1fB", g);
+    else
+        std::snprintf(b, sizeof b, "%.0fM", (double) n / 1e6);
+    return b;
+}
+
+double bits_per_weight(uint64_t n_params, uint64_t file_bytes) {
+    return n_params > 0 ? 8.0 * (double) file_bytes / (double) n_params : 0.0;
+}
+
+std::string params_text(uint64_t n_params, uint64_t n_active, uint64_t file_bytes) {
+    if (n_params == 0) return "";
+    std::string s = params_count_text(n_params) + " parameters";
+    if (n_active > 0 && n_active < n_params) s += ", " + params_count_text(n_active) + " of them used for each token";
+    const double bpw = bits_per_weight(n_params, file_bytes);
+    if (bpw > 0) {
+        char b[48];
+        std::snprintf(b, sizeof b, ", %.1f bits each", bpw);
+        s += b;
+    }
+    return s;
+}
+
+namespace {
+
+// The ledger's host pool from a plan body, or null.
+const json * host_pool(const json & body) {
+    const auto m = body.find("memory");
+    if (m == body.end() || !m->is_object() || !m->contains("pools")) return nullptr;
+    for (const json & p : (*m)["pools"])
+        if (p.value("name", "") == "host") return &p;
+    return nullptr;
+}
+
+double s_per_token(const json & body) {
+    const auto p = body.find("predicted");
+    return p != body.end() && p->is_object() ? p->value("s_per_token", 0.0) : 0.0;
+}
+
+} // namespace
+
+json plan_effects(const json & base, const json & tried, const std::vector<std::string> & changed_keys) {
+    json out = json::array();
+    // Speed: the cost model's own figure for each plan, never a figure of this file's.
+    const double a = s_per_token(base), b = s_per_token(tried);
+    if (a > 0 && b > 0 && std::fabs(a - b) <= k_same_price * a) {
+        // Not "the same speed": the price did not move because nothing in it reads the change (a thread
+        // count, the context), or because it is a rate an earlier load measured with the old value.
+        out.push_back({{"code", "speed"},
+                       {"tone", ""},
+                       {"before", 1.0 / a},
+                       {"text", "The plan has no estimate of what this does to the speed."}});
+    } else if (a > 0 && b > 0) {
+        const double gain = a / b - 1.0; // the tried plan's rate over the base's, less one
+        json e = {{"code", "speed"}, {"before", 1.0 / a}, {"after", 1.0 / b}};
+        char pct[32];
+        std::snprintf(pct, sizeof pct, "%.0f%%", 100.0 * std::fabs(gain));
+        if (std::fabs(gain) < k_same_speed) {
+            e["tone"] = "ok";
+            e["text"] = "About the same speed as the automatic plan.";
+        } else if (gain > 0) {
+            e["tone"] = "ok";
+            e["text"] = std::string("Answers about ") + pct + " faster than the automatic plan (" +
+                        decode_rate_text(1.0 / b) + " against " + decode_rate_text(1.0 / a) + " tokens a second).";
+        } else {
+            e["tone"] = "warn";
+            e["text"] = std::string("Answers about ") + pct + " slower than the automatic plan (" +
+                        decode_rate_text(1.0 / b) + " against " + decode_rate_text(1.0 / a) + " tokens a second).";
+        }
+        out.push_back(e);
+    } else if (a > 0) {
+        out.push_back({{"code", "speed"}, {"tone", "warn"}, {"text", "The plan can no longer price the speed."}});
+    }
+    // Memory: what the tried plan holds against what this process may hold, and every device pool.
+    if (const json * hp = host_pool(tried)) {
+        const uint64_t held = hp->value("held_bytes", (uint64_t) 0), cap = hp->value("cap_bytes", (uint64_t) 0);
+        if (cap > 0 && held > cap)
+            out.push_back({{"code", "memory"},
+                           {"tone", "err"},
+                           {"text", "Needs " + size_brief(held) + ", more than the " + size_brief(cap) +
+                                        " free for it: the system may slow everything down, or close the model."}});
+        else if (cap > 0 && (double) held > k_memory_tight * (double) cap)
+            out.push_back({{"code", "memory"},
+                           {"tone", "warn"},
+                           {"text", "Holds " + size_brief(held) + " of the " + size_brief(cap) +
+                                        " free: little is left for other apps."}});
+        else if (cap > 0)
+            out.push_back({{"code", "memory"},
+                           {"tone", "ok"},
+                           {"text", "Holds " + size_brief(held) + " of the " + size_brief(cap) + " free."}});
+    }
+    if (tried.contains("memory"))
+        for (const json & p : tried["memory"].value("pools", json::array())) {
+            if (p.value("name", "") == "host") continue;
+            const uint64_t held = p.value("held_bytes", (uint64_t) 0), cap = p.value("cap_bytes", (uint64_t) 0);
+            if (cap > 0 && held > cap)
+                out.push_back({{"code", "memory"},
+                               {"tone", "err"},
+                               {"text", p.value("label", std::string("A device")) + " needs " + size_brief(held) +
+                                            " of its " + size_brief(cap) + ": the load may fail."}});
+        }
+    // Quality: a setting that changes the answers is a trade, said so whatever it does to the speed.
+    for (const std::string & k : changed_keys)
+        if (const ParamDesc * p = find_param(k))
+            if (p->lossy)
+                out.push_back(
+                    {{"code", "quality"},
+                     {"tone", "warn"},
+                     {"text", p->label + " changes the answers themselves: faster, but not the same model."}});
+    // What else moved: the decisions the rules took again around the change.
+    json moved = json::array();
+    const json bd = base.value("decisions", json::array()), td = tried.value("decisions", json::array());
+    for (const json & t : td) {
+        if (t.value("group", "") != "set") continue;
+        const std::string knob = t.value("knob", "");
+        if (std::find(changed_keys.begin(), changed_keys.end(), knob) != changed_keys.end()) continue;
+        for (const json & d : bd)
+            if (d.value("knob", "") == knob && d.value("value", "") != t.value("value", "")) {
+                moved.push_back({{"knob", knob},
+                                 {"label", t.value("label", knob)},
+                                 {"before", d.value("value_text", d.value("value", ""))},
+                                 {"after", t.value("value_text", t.value("value", ""))}});
+                break;
+            }
+    }
+    if (!moved.empty())
+        out.push_back(
+            {{"code", "moved"}, {"tone", ""}, {"text", "The plan moves other settings to fit it."}, {"moved", moved}});
+    return out;
+}
+
+std::vector<ParamDevice> param_devices(const HardwareProfile & hw) {
+    std::vector<ParamDevice> out;
+    for (const ComputeDevice & d : hw.devices)
+        if (d.usable != Tri::No) out.push_back({d.name, d.description, d.is_cpu, d.physical_id, d.backend, false});
+    return out;
+}
+
+void name_lanes(json & decisions, const HardwareProfile & hw, const Plan & plan) {
+    const std::vector<ParamChoice> labels = device_labels(param_devices(hw));
+    const auto words = [&](const std::vector<std::string> & names) {
+        std::string s;
+        for (const std::string & n : names) {
+            std::string w = n;
+            for (const ParamChoice & l : labels)
+                if (l.value == n) w = l.label;
+            if (s.find(w) == std::string::npos) s += (s.empty() ? "" : ", ") + w;
+        }
+        return s;
+    };
+    const json lanes = lanes_json(hw, plan);
+    for (json & d : decisions) {
+        const std::string knob = d.value("knob", "");
+        const char * phase = knob == "prefill-device" ? "prompt" : knob == "devices" ? "tokens" : nullptr;
+        if (!phase) continue;
+        for (const json & l : lanes)
+            if (l.value("phase", "") == phase) d["now_text"] = words(l["on"].get<std::vector<std::string>>());
+    }
+}
+
+void name_cache_cards(json & decisions, const HardwareProfile & hw, const Plan & plan) {
+    const uint64_t cache = (uint64_t) std::max(0, plan.config.moe.device_cache_mb) << 20;
+    uint64_t layers = 0;
+    size_t cards = 0;
+    for (const auto & e : plan.config.device_split) {
+        layers += (uint64_t) std::max(0, e.second);
+        cards += e.second > 0;
+    }
+    if (cache == 0 || cards < 2) return;
+    const std::vector<ParamChoice> labels = device_labels(param_devices(hw));
+    std::string shares;
+    for (const auto & e : plan.config.device_split) {
+        if (e.second <= 0) continue;
+        std::string name = e.first;
+        for (const ParamChoice & l : labels)
+            if (l.value == e.first) name = l.label;
+        shares += (shares.empty() ? "" : ", ") + name + " " +
+                  size_brief((uint64_t) ((double) cache * (double) e.second / (double) layers));
+    }
+    for (json & d : decisions) {
+        if (d.value("knob", "") != "device-cache-mb") continue;
+        d["now_text"] = size_brief(cache) + " over " + std::to_string(cards) + " devices";
+        d["brief"] = d.value("brief", "") + " Shared by the layers each holds, about: " + shares + ".";
+    }
+}
+
+json settled_keys(const json & values, const json & decisions, const std::vector<std::string> & pinned) {
+    const auto decided = [&](const std::string & key) {
+        return std::any_of(decisions.begin(), decisions.end(), [&](const json & d) {
+            const std::string group = d.value("group", "");
+            return d.value("knob", "") == key && (group == "set" || group == "kept");
+        });
+    };
+    json out = json::array();
+    for (const ParamDesc & d : params()) {
+        if (d.level == ParamLevel::Debug) continue;
+        if (values.contains(d.key) || decided(d.key) || std::find(pinned.begin(), pinned.end(), d.key) != pinned.end())
+            out.push_back(d.key);
+    }
+    return out;
+}
 
 json plan_view(const HardwareProfile & hw, const Plan & plan) {
     // Decode as the plan priced it, the figures bmoe-cli --auto prints after a run, so a client can
@@ -316,6 +586,7 @@ json plan_view(const HardwareProfile & hw, const Plan & plan) {
         predicted["cache_hit_pct"] = 100.0 * plan.allocation.cache_hit_credited;
     const std::string none = devices_none(hw);
     return json{{"summary", {{"sentence", summary_sentence(plan)}, {"lanes", lanes_json(hw, plan)}}},
+                {"host", host_json(hw)},
                 {"predicted", predicted},
                 {"memory", memory_json(hw, plan)},
                 {"devices", devices_json(hw, plan)},
@@ -406,6 +677,7 @@ json decision_json(const Decision & d) {
             {"group", decision_group(d, p != nullptr)},
             {"value", d.value},
             {"value_text", value_text(d)},
+            {"unmet", d.unmet},
             {"source", source_name(d.source)},
             // A setting the planner's words name is the label a form shows.
             {"brief", name_params(d.brief.empty() ? d.reason : d.brief, ParamNames::Labels)},

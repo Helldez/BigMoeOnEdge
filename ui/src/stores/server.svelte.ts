@@ -1,6 +1,7 @@
 // App-wide server state, fed by one `GET /api/events` stream held open for the whole app.
-import { api, openEvents } from '../lib/api';
+import { api, openEvents, errorText } from '../lib/api';
 import { auth } from '../lib/auth';
+import { loadTarget } from '../lib/schema';
 import type { SseEvent } from '../lib/sse';
 import { isConfig, isDoneSummary, isDownloadEvent, isInfo, isPlanProgress, isTokenEvent } from '../lib/guards';
 import { ema, mibPerSec, pushSample, tokPerSec, wallShare } from '../lib/metrics';
@@ -34,8 +35,13 @@ class ServerStore {
   everConnected = $state(false);
   metrics = $state<LiveMetrics>(emptyMetrics());
   lastDone = $state<DoneSummary | null>(null);
+  /** Turns finished since this page opened: each is a measurement the model checks are priced by. */
+  turnsDone = $state(0);
   /** The stage a measurement is in, null when none runs (a `done` stage clears it). */
   planProgress = $state<PlanProgress | null>(null);
+  /** How many measurements and loads were seen starting, by any client: the app opens the
+   *  Wizard on each, where its progress and its plan are shown. */
+  starts = $state(0);
   /** The load under way: the seconds the server reported and when; a screen counts on from them. */
   loadBase = $state<{ elapsed: number; at: number } | null>(null);
   /**
@@ -47,6 +53,12 @@ class ServerStore {
   planError = $state('');
   /** A measurement asked for (`?measure=1`) is in flight: the person's tap, never automatic. */
   measuring = $state(false);
+  /** Stop was asked for the measurement or load under way; cleared once the engine has settled. */
+  stopping = $state(false);
+  /** What the last Stop ended, said like a failed load but not as an error, until the next starts. */
+  stopped = $state<'' | 'load' | 'measure'>('');
+  /** What Stop was asked of, until the engine says how it ended. */
+  private stopAsked: '' | 'load' | 'measure' = '';
   downloads = $state<Record<string, DownloadEvent>>({});
   /** Bumped when a download ends, so the Models page knows to refresh its list. */
   downloadsFinished = $state(0);
@@ -54,6 +66,8 @@ class ServerStore {
   authRequired = $state(false);
 
   ready = $derived(this.info?.state === 'ready' && this.info.model !== null);
+  /** Something Stop can end runs: a measurement (this page's, with or without a model) or a load. */
+  stoppable = $derived(this.measuring || this.info?.state === 'planning' || this.info?.state === 'loading');
 
   private stream: AbortController | null = null;
   private listeners = new Set<(ev: SseEvent) => void>();
@@ -75,6 +89,14 @@ class ServerStore {
   subscribe(fn: (ev: SseEvent) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /** Each `event` whose JSON passes `guard`, for a screen that follows one kind; a malformed event
+   *  or one of another shape never reaches `fn`. */
+  on<T>(event: string, guard: (v: unknown) => v is T, fn: (data: T) => void): () => void {
+    return this.subscribe((ev) => {
+      if (ev.event === event) this.onJson(ev, guard, fn);
+    });
   }
 
   /** Runs on every (re)connection: what was missed while cut off arrived as no event. */
@@ -110,7 +132,7 @@ class ServerStore {
       this.plan = await api.plan('cached');
       this.planError = '';
     } catch (e) {
-      this.planError = e instanceof Error ? e.message : String(e);
+      this.planError = errorText(e);
     }
   }
 
@@ -118,14 +140,51 @@ class ServerStore {
   async measurePlan(): Promise<void> {
     if (this.measuring) return;
     this.measuring = true;
+    this.starts++;
     this.planError = '';
+    this.stopped = '';
+    let cancelled = false;
     try {
-      this.plan = await api.plan('measure');
+      const p = await api.plan('measure');
+      // A stopped measurement kept nothing: the plan shown stays the one held before it.
+      cancelled = p.available && !!p.cancelled;
+      if (!cancelled) this.plan = p;
     } catch (e) {
-      this.planError = e instanceof Error ? e.message : String(e);
+      this.planError = errorText(e);
     } finally {
       this.measuring = false;
+      this.planProgress = null;
+      this.settleStop(cancelled);
     }
+  }
+
+  /**
+   * Stop the measurement or the load under way (`POST /api/cancel`, which reaches both): the engine
+   * ends it at its next boundary and goes back to where it was, and the screens say it was stopped.
+   */
+  async stopLoad(): Promise<void> {
+    if (this.stopping || !this.stoppable) return;
+    this.stopping = true;
+    this.stopAsked = this.measuring && this.info?.state !== 'loading' ? 'measure' : 'load';
+    try {
+      await api.cancel();
+    } catch {
+      // Not reached: the next state says whether anything stopped, and Stop can be pressed again.
+      this.stopAsked = '';
+      this.stopping = false;
+    }
+  }
+
+  dismissStopped(): void {
+    this.stopped = '';
+  }
+
+  /** The work Stop was asked of has ended: said as stopped only where it ended without its result. */
+  private settleStop(byStop: boolean): void {
+    if (!this.stopAsked) return;
+    if (byStop) this.stopped = this.stopAsked;
+    this.stopAsked = '';
+    this.stopping = false;
   }
 
   async loadConfig(): Promise<void> {
@@ -141,7 +200,7 @@ class ServerStore {
       this.params = await api.params();
       this.paramsError = '';
     } catch (e) {
-      this.paramsError = e instanceof Error ? e.message : String(e);
+      this.paramsError = errorText(e);
     }
   }
 
@@ -151,7 +210,9 @@ class ServerStore {
   }
 
   setConfig(c: Config): void {
+    const before = loadTarget(this.params ?? [], this.config?.values ?? {});
     this.config = c;
+    if (this.params && loadTarget(this.params, c.values) !== before) this.loadParams();
   }
 
   private connect(): void {
@@ -190,7 +251,7 @@ class ServerStore {
         this.onJson<Info>(ev, isInfo, (d) => this.onInfo(d));
         break;
       case 'config':
-        this.onJson<Config>(ev, isConfig, (d) => (this.config = d));
+        this.onJson<Config>(ev, isConfig, (d) => this.setConfig(d));
         break;
       case 'token':
         this.onJson<TokenEvent>(ev, isTokenEvent, (d) => this.onToken(d));
@@ -198,6 +259,7 @@ class ServerStore {
       case 'done':
         this.onJson<DoneSummary>(ev, isDoneSummary, (d) => {
           this.lastDone = d;
+          this.turnsDone++;
           // A finished turn is a new measurement beside the plan the model runs with.
           if (this.info?.model) this.refreshPlan();
         });
@@ -206,7 +268,11 @@ class ServerStore {
         this.onJson<DownloadEvent>(ev, isDownloadEvent, (d) => this.onDownload(d));
         break;
       case 'plan_progress':
-        this.onJson<PlanProgress>(ev, isPlanProgress, (d) => (this.planProgress = d.step === 'done' ? null : d));
+        this.onJson<PlanProgress>(ev, isPlanProgress, (d) => {
+          // A measurement with a model loaded leaves the state `ready`: its first stage is its start.
+          if (d.step !== 'done' && this.planProgress === null) this.starts++;
+          this.planProgress = d.step === 'done' ? null : d;
+        });
         break;
       default:
         break; // a ping, or an event this UI does not know
@@ -235,6 +301,14 @@ class ServerStore {
   private onInfo(d: Info): void {
     const before = this.info;
     this.info = d;
+    const busy = (s?: string) => s === 'planning' || s === 'loading';
+    // A load or measurement that begins clears what the last Stop said; one that ends after a Stop
+    // ended by it where the engine is empty again (a load that won the race opens as usual). A
+    // measurement this page asked for settles when its answer comes (measurePlan).
+    if (busy(d.state) && !busy(before?.state)) {
+      this.stopped = '';
+      this.starts++;
+    } else if (!busy(d.state) && !this.measuring) this.settleStop(d.state === 'empty');
     if (d.state === 'planning' || d.state === 'loading') {
       // The server's count where it gives one; an older server's load counts from its first event.
       if (typeof d.load_elapsed_s === 'number') this.loadBase = { elapsed: d.load_elapsed_s, at: Date.now() };

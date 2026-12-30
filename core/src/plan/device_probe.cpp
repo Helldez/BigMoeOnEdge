@@ -33,6 +33,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml.h"
+#include "../util/backend_procs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -256,7 +257,7 @@ double measure_host_hop(ggml_backend_dev_t dev, int64_t n_embd, int n_threads) {
         if (n_threads > 0) {
             ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(cpu));
             auto set_threads = reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(
-                                         reg, "ggml_backend_set_n_threads")
+                                         reg, bmoe::procs::k_set_n_threads)
                                    : nullptr;
             if (set_threads) set_threads(cpu, n_threads);
         }
@@ -350,9 +351,12 @@ void probe_device_costs(HardwareProfile & hw, const ModelProfile & model) {
 
         const double per_crossing = measure_crossing(dev, (int64_t) model.n_embd);
         if (per_crossing > 0.0) d.split_seconds = per_crossing;
-        // Only where there is a second pool to reach: on a shared one a miss is a copy within it.
+        // Where there is a second pool to reach, and on a shared one where a cache's misses are staged: the
+        // backend's own write then stands between the host's copy and the slot, and may lay the weights out its
+        // own way, so it costs what it costs (ComputeDevice::miss_fill). Elsewhere on a shared pool a miss is a
+        // copy within it.
         const uint64_t expert = model.expert_slice_bytes * std::max<uint32_t>(1, model.n_expert_projections);
-        if (d.has_own_memory() && expert > 0) {
+        if ((d.has_own_memory() || d.miss_fill == MissFill::Staged) && expert > 0) {
             std::vector<double> mapped, own;
             for (int r = 0; r < k_upload_rounds; ++r) {
                 mapped.push_back(measure_upload(dev, expert, false));
@@ -360,6 +364,8 @@ void probe_device_costs(HardwareProfile & hw, const ModelProfile & model) {
             }
             d.upload_gibs = median_rate(mapped);
             d.upload_host_buffer_gibs = median_rate(own);
+        }
+        if (d.has_own_memory() && expert > 0) {
             // At the thread count the host's own matmul was fastest at, the one a decode starts from.
             const int threads = (int) (hw.best_threads > 0 ? hw.best_threads : hw.n_cores);
             d.host_hop_seconds = measure_host_hop(dev, (int64_t) model.n_embd, threads);

@@ -9,6 +9,7 @@
 // all write here; nothing holds the lock while it waits for a model or a person.
 #pragma once
 
+#include "atomic_file.h"
 #include "json_util.h"
 
 #include <ctime>
@@ -24,9 +25,8 @@ namespace bmoe::server::agent {
 // ("c" conversation, "i" item, ...), so an id read in a log says what it is.
 std::string new_id(const char * prefix);
 
-// Write `text` to `path` through a temporary file and a rename. `owner_only`: the file is created
-// readable and writable by this user alone before any byte is written. False with the reason.
-bool write_file_atomic(const std::string & path, const std::string & text, bool owner_only, std::string & err);
+// The one atomic writer (atomic_file.h), under the name the agent code has always called it by.
+using bmoe::server::write_file_atomic;
 
 std::time_t now_s();
 

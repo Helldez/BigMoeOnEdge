@@ -12,14 +12,14 @@
 
 namespace bmoe::server {
 
-inline constexpr int kPortMax = 65535;
+inline constexpr int k_port_max = 65535;
 
 // How many ports from the preferred one a fallback tries, the preferred one included. Enough to step
 // past the handful of services that crowd a popular port, few enough that a server never wanders far
 // from where a person expects it.
-inline constexpr int kPortFallbackTries = 20;
+inline constexpr int k_port_fallback_tries = 20;
 
-// The ports from `preferred` on, `tries` of them at most and none past kPortMax, handed in order to
+// The ports from `preferred` on, `tries` of them at most and none past k_port_max, handed in order to
 // `take`, which holds the port and answers true, or answers false and holds nothing. Returns the port
 // taken, 0 when none was. `preferred` is never 0 here: port 0 asks the system for any free port.
 int take_first_port(int preferred, int tries, const std::function<bool(int port)> & take);

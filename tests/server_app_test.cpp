@@ -15,10 +15,15 @@
 //     its stream has begun (a half-close) keeps the turn, and so do the turns of a connection kept
 //     alive for a second request; without a stream a half-close counts as leaving, and its client
 //     reads `499 client_gone`.
+//   * cancel and unload during auto planning discard even a successful late measurement, without
+//     opening a session, changing settings or records, or leaving waiting turns asleep;
+//   * standalone measurements have fresh cancellation jobs, preserve the cached plan when stopped,
+//     and end their planning state on both cancellation and success.
 //
 // Every wait is for an event (a state, a count, bytes read), never for time to pass.
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
+#include "bmoe/log.h"
 #include "listen_port.h"
 #include "server.h"
 #include "server_seams.h"
@@ -26,6 +31,7 @@
 
 #include <cpp-httplib/httplib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -284,6 +290,24 @@ struct Script {
     int open_failures = 0; // opens made to fail
     int fail_next_opens = 0;
     int plans = 0; // plans made
+    int held_plan = 0;
+    int released_plan = 0;
+    int plan_gate_timeouts = 0;
+    // The device-cache warm the last session opened with: the list's length (-1 for none), its first
+    // expert, and the switch.
+    long opened_warm = -2;
+    uint32_t opened_warm_first = 0;
+    bool opened_warm_on = false;
+
+    int hold_next_plan() {
+        std::lock_guard<std::mutex> lk(m);
+        return held_plan = plans + 1;
+    }
+    void release_plan(int plan) {
+        std::lock_guard<std::mutex> lk(m);
+        released_plan = plan;
+        changed();
+    }
 
     template <class F> bool wait(F pred, std::chrono::milliseconds limit = k_ceiling) {
         std::unique_lock<std::mutex> lk(m);
@@ -311,6 +335,41 @@ int post(httplib::Client & cli, const char * path, const json & body, const char
 int chat(httplib::Client & cli) {
     return post(cli, "/v1/chat/completions",
                 {{"messages", json::array({{{"role", "user"}, {"content", "hello"}}})}, {"max_tokens", 4}});
+}
+
+struct HttpReply {
+    int status = -1;
+    json body = json::object();
+};
+
+// Concurrent requests must not share httplib's client or its connection.
+HttpReply request(int port, const char * method, const char * path, const json & body = json::object()) {
+    httplib::Client cli("127.0.0.1", port);
+    cli.set_connection_timeout(k_ceiling);
+    cli.set_read_timeout(k_ceiling);
+    cli.set_write_timeout(k_ceiling);
+    auto res = std::string(method) == "GET" ? cli.Get(path) : cli.Post(path, body.dump(), "application/json");
+    if (!res) return {};
+    json parsed = json::parse(res->body, nullptr, false);
+    return {res->status, parsed.is_discarded() ? json::object() : parsed};
+}
+
+HttpReply finish(std::future<HttpReply> & pending, const std::string & what) {
+    const bool done = pending.wait_for(k_ceiling) == std::future_status::ready;
+    check(done, what + " returns");
+    return done ? pending.get() : HttpReply{};
+}
+
+// Two turns admitted while planning leave one holding the serving ticket and one in the line.
+// The metric proves they reached the host before we cancel; a client-side "started" flag would not.
+bool wait_deferred(httplib::Client & cli) {
+    const auto end = std::chrono::steady_clock::now() + k_ceiling;
+    while (std::chrono::steady_clock::now() < end) {
+        auto res = cli.Get("/metrics");
+        if (res && res->status == 200 && res->body.find("llamacpp:requests_deferred 1\n") != std::string::npos)
+            return true;
+    }
+    return false;
 }
 
 // Wait until /api/info satisfies `pred`; it changes on the server's own threads.
@@ -341,6 +400,11 @@ bool ready(const json & i) {
     return i.value("state", "") == "ready";
 }
 
+bool empty_host(const json & i) {
+    return i.value("state", "") == "empty" && i.contains("model") && i["model"].is_null() &&
+           i.value("error", "missing") == "" && !i.value("generating", true);
+}
+
 std::string config_value(httplib::Client & cli, const char * key) {
     const json c = get_json(cli, "/api/config");
     if (!c.contains("values") || !c["values"].contains(key)) return "";
@@ -360,6 +424,21 @@ std::string read_knobs(const fs::path & routing) {
     return "";
 }
 
+std::string read_file(const fs::path & path) {
+    std::ifstream f(path, std::ios::binary);
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+json read_records(const fs::path & routing) {
+    json records = json::object();
+    std::error_code ec;
+    for (const auto & e : fs::directory_iterator(routing, ec))
+        if (e.is_regular_file()) records[e.path().filename().u8string()] = read_file(e.path());
+    return records;
+}
+
 } // namespace
 
 int main() {
@@ -377,8 +456,11 @@ int main() {
     Script sc;
     Turns turns;
     ServerSeams seams;
-    seams.open_session = [&](const SessionConfig &, std::string & error) -> std::unique_ptr<HostedSession> {
+    seams.open_session = [&](const SessionConfig & cfg, std::string & error) -> std::unique_ptr<HostedSession> {
         std::lock_guard<std::mutex> lk(sc.m);
+        sc.opened_warm = cfg.moe.device_cache_warm_experts ? (long) cfg.moe.device_cache_warm_experts->size() : -1;
+        sc.opened_warm_first = sc.opened_warm > 0 ? (*cfg.moe.device_cache_warm_experts)[0] : 0;
+        sc.opened_warm_on = cfg.moe.device_cache_warm;
         if (sc.fail_next_opens > 0) {
             --sc.fail_next_opens;
             ++sc.open_failures;
@@ -393,21 +475,49 @@ int main() {
     // A plan that names a side of the device tier, as one beside a card of its own does; its own value
     // `trial-device-cache` tells the plan as made from the other side's.
     seams.plan = [&](const RunConfig & cfg) {
+        std::unique_lock<std::mutex> lk(sc.m);
+        const int serial = ++sc.plans;
+        const bool held = serial == sc.held_plan;
+        sc.changed();
+        // Deliberately ignore cancellation: acceptance must reject even a successful result from
+        // a probe that could not stop inside its current stage. Time only bounds a broken test.
+        if (held && !sc.cv.wait_for(lk, k_ceiling, [&] { return sc.released_plan >= serial; })) ++sc.plan_gate_timeouts;
+        lk.unlock();
         PlanOutcome p;
         p.ok = true;
         p.hardware = "0123456789abcdef";
-        p.body = json{{"available", true}, {"model", cfg.model_path}};
-        p.values = {{"trial-device-cache", "1"}};
+        p.body = json{{"available", true}, {"model", cfg.model_path}, {"script_plan", serial}};
+        // And a device-cache warm it turned on: which experts it reads is the plan's, from the record, in no value.
+        p.values = {{"trial-device-cache", "1"}, {"device-cache-warm", "true"}};
+        p.decisions =
+            json::array({{{"knob", "devices"}, {"value", "NPU0"}, {"unmet", true}, {"brief", "NPU0 cannot hold it."}}});
+        if (held) {
+            p.values["ctx-size"] = "16384";
+            // An accepted auto plan would arm an unconfirmed verdict before the opener runs.
+            p.values["prefill-device"] = "script-device";
+            p.decisions = json::array({{{"key", "ctx-size"}, {"reason", "a held scripted measurement"}}});
+        }
         auto basis = std::make_shared<PlanBasis>();
         basis->cfg = cfg;
         basis->facts.plan.config = cfg;
         basis->facts.plan.config.trial.device_tier = 1;
+        basis->facts.plan.config.moe.device_cache_warm_experts =
+            std::make_shared<const std::vector<uint32_t>>(std::vector<uint32_t>{(3u << 16) | 7u, 5u, (1u << 16) | 2u});
         p.basis = basis;
-        std::lock_guard<std::mutex> lk(sc.m);
-        ++sc.plans;
         return p;
     };
     seams.load_backends = false; // nothing here computes; the start does not wait on the machine's driver
+    // Connect writes into a home of the test's own, from a client catalog of its own.
+    seams.home = (dir / "home").u8string();
+    {
+        fs::create_directories(dir / "catalog");
+        std::ofstream c(dir / "catalog" / "clients.json", std::ios::binary);
+        c << R"({"clients": [{"id": "t", "name": "T", "files": [{"path": "~/.t/settings.json", "format": "json",
+              "set": [{"key": ["model"], "value": "{{model}}"}, {"key": ["ctx"], "value": "{{context}}"}]}]}]})";
+        fs::create_directories(dir / "home" / ".t");
+        std::ofstream t(dir / "home" / ".t" / "settings.json", std::ios::binary);
+        t << "{\n  \"model\": \"theirs\"\n}\n";
+    }
     std::promise<int> port_promise;
     seams.bound = [&](int port) { port_promise.set_value(port); };
 
@@ -427,7 +537,7 @@ int main() {
                [](const httplib::Request &, httplib::Response & res) { res.set_content("not bmoe", "text/plain"); });
     // A port with room for the fallback after it: the system may hand out one at the top of the range.
     int held = holder.bind_to_any_port("127.0.0.1");
-    for (int i = 0; i < 16 && held > kPortMax - kPortFallbackTries; ++i) {
+    for (int i = 0; i < 16 && held > k_port_max - k_port_fallback_tries; ++i) {
         holder.stop();
         held = holder.bind_to_any_port("127.0.0.1");
     }
@@ -437,9 +547,11 @@ int main() {
 
     const std::string dir_s = dir.u8string(), models_s = (dir / "models").u8string(), model_s = model.u8string();
     const std::string port_file = (dir / "server.port").u8string();
+    const std::string catalog_s = (dir / "catalog" / "models.json").u8string();
     std::vector<std::string> args = {"bmoe-server",     "--host",      "127.0.0.1", "--port",     std::to_string(held),
                                      "--port-fallback", "--port-file", port_file,   "--data-dir", dir_s,
-                                     "--models-dir",    models_s,      "--model",   model_s};
+                                     "--models-dir",    models_s,      "--model",   model_s,      "--catalog",
+                                     catalog_s};
     std::vector<char *> argv;
     for (std::string & a : args)
         argv.push_back(a.data());
@@ -458,7 +570,7 @@ int main() {
         return 1;
     }
     const int port = port_future.get();
-    check(port != held && port > held && port < held + kPortFallbackTries,
+    check(port != held && port > held && port < held + k_port_fallback_tries,
           "a port in use is moved past, to a free one after it");
     check(read_port_file(port_file) == port, "the port taken is in the port file once bound");
     holder.stop();
@@ -477,15 +589,55 @@ int main() {
         return sc.plans;
     };
     const auto knobs = [&] { return read_knobs(dir / "routing"); };
+    const auto open_attempts = [&] {
+        std::lock_guard<std::mutex> lk(sc.m);
+        return sc.opened + sc.open_failures;
+    };
+    // Host state changes on unload; only these settings and on-disk effects must stay unchanged.
+    const auto effects = [&] {
+        const json c = get_json(cli, "/api/config");
+        return json{{"values", c.value("values", json::object())},
+                    {"plan", c.value("plan", json())},
+                    {"settings", read_file(dir / "settings.json")},
+                    {"records", read_records(dir / "routing")}};
+    };
 
     // ── the model named at launch: planned once, and loaded on the plan as made ──
     check(wait_info(cli, ready) && opened() == 1 && plans() == 1,
           "the model named at launch is planned once and opened once");
     check(config_value(cli, "trial-device-cache") == "1", "it runs the plan as made, the side it names included");
+    check(
+        sc.wait([&] { return sc.opened_warm == 3 && sc.opened_warm_first == ((3u << 16) | 7u) && sc.opened_warm_on; }),
+        "the device-cache warm the plan turned on opens with the plan's experts, which no setting carries");
     check(chat(cli) == 200 && chat(cli) == 200 && opened() == 1 && plans() == 1 &&
               get_json(cli, "/api/info").value("state", "") == "ready",
           "the first answers come from that load: no model is opened to try a side, none reopened");
     check(knobs().find("unviable") == std::string::npos, "a side that opened has no failure kept");
+
+    // ── settings that do not belong to this run never refuse it ──
+    {
+        const auto set = [&](const json & update) {
+            const auto r = cli.Put("/api/config", update.dump(), "application/json");
+            return r && r->status == 200 ? json::parse(r->body, nullptr, false) : json::object();
+        };
+        check(get_json(cli, "/api/config").value("valid", false), "the plan's settings are valid");
+        json c = set({{"values", {{"drafter-file", "/gone/drafter.gguf"}}}});
+        check(c.value("valid", false) && config_value(cli, "drafter-file") == "/gone/drafter.gguf",
+              "a draft file is kept, and not used, by a run that drafts with nothing");
+        c = set({{"values", {{"trial-width", 0}, {"trial-width-narrow", 64}}}});
+        check(c.value("valid", false), "a person's measurement stands where the plan's own rules it out");
+        c = set({{"reset", {"drafter-file", "trial-width", "trial-width-narrow"}}});
+        check(c.value("valid", false) && config_value(cli, "trial-device-cache") == "1", "back on the plan as made");
+        // What the plan could not follow is said while the setting holds the value it answered.
+        check(c.value("unmet", json()) == json::object(), "a setting nobody set has nothing unmet");
+        c = set({{"values", {{"devices", "NPU0"}}}});
+        check(c.value("unmet", json()) == json{{"devices", "NPU0 cannot hold it."}},
+              "a device the plan could not use says why");
+        check(c["flags"].value("devices", "") == "--devices NPU0", "a setting says what it adds to the command line");
+        c = set({{"values", {{"devices", "cpu"}}}});
+        check(c.value("unmet", json()) == json::object(), "changed, the setting is no longer answered by that plan");
+        set({{"reset", {"devices"}}});
+    }
 
     // A load of the model whose first `fail` opens fail.
     const auto load_failing = [&](int fail) {
@@ -520,6 +672,20 @@ int main() {
               "side's");
     }
 
+    // ── a load that failed is said until a person dismisses it, and kept for a restart ──
+    {
+        const json ll = get_json(cli, "/api/info").value("last_load", json());
+        check(ll.value("outcome", "") == "failed" && ll.value("model", "") == "fake.gguf" &&
+                  !ll.value("message", "").empty() && !ll.contains("path"),
+              "the failed load is in /api/info, by file name, with why");
+        check(fs::exists(dir / "last-load.json"), "and kept in the data folder for the next start");
+        check(post(cli, "/api/last-load/dismiss", json::object()) == 200 &&
+                  get_json(cli, "/api/info")["last_load"].is_null() && !fs::exists(dir / "last-load.json"),
+              "dismissed, it is said no more");
+        check(get_json(cli, "/api/info").value("state", "") == "empty",
+              "and the host is no longer in error: no client says the same failure again in other words");
+    }
+
     // ── a second failure reaches the count a plan drops the side at ──
     {
         load_failing(1);
@@ -529,6 +695,29 @@ int main() {
               "the other side is loaded again");
         check(knobs().find("unviable=device_cache:" + std::to_string(MeasuredKnobs::unviable_max)) != std::string::npos,
               "the second failure is counted on the first: the side has reached the limit");
+    }
+
+    // ── a run loaded again opens as it was, measuring nothing ──
+    {
+        check(get_json(cli, "/api/info")["last_load"].is_null() && !fs::exists(dir / "last-load.json"),
+              "a load that opened leaves no notice");
+        const json runs = get_json(cli, "/api/runs").value("runs", json::array());
+        check(runs.size() >= 2 && runs[0].value("current", false) && runs[0].value("loadable", false) &&
+                  !runs[1].value("current", true) && !runs[0].contains("path") && !runs[0].contains("plan"),
+              "the runs say which is loaded and which can load again, by name only");
+        check(fs::exists(dir / "runs.json"), "the runs are kept in the data folder");
+        // A setting changed since that run: loading the run again sets its own back.
+        check(post(cli, "/api/config", {{"values", {{"ctx-size", 4096}}}}, "PUT") == 200 &&
+                  config_value(cli, "ctx-size") == "4096",
+              "a setting is changed after the run");
+        const int planned = plans(), before = opened();
+        check(post(cli, "/api/runs/load", {{"id", runs[1].value("id", "")}}) == 202, "an earlier run is loaded again");
+        check(sc.wait([&] { return sc.opened > before; }) && wait_info(cli, ready) && plans() == planned,
+              "it opens on the plan it ran with: nothing is measured");
+        const json user = get_json(cli, "/api/config").value("user_keys", json::array());
+        check(std::find(user.begin(), user.end(), json("ctx-size")) == user.end(),
+              "with the settings it ran with: the one changed since is dropped");
+        check(post(cli, "/api/runs/load", {{"id", "no-such-run"}}) == 404, "a run the server never made is refused");
     }
 
     // ── a streaming client that leaves stops its own turn, in the prefill, on every streaming endpoint ──
@@ -609,7 +798,7 @@ int main() {
         check(c.send(chat_request(true)) && turns.wait([&] { return turns.started == started + 1; }),
               "a streamed turn is held in its prefill");
         c.half_close();
-        check(c.read_until([](const std::string & g) { return occurrences(g, ": ping") >= StreamKeepalive::kProbes; }),
+        check(c.read_until([](const std::string & g) { return occurrences(g, ": ping") >= StreamKeepalive::k_probes; }),
               "a client that half-closes reads the keep-alives the closed-reading connection gets");
         turns.release_one();
         check(c.read_until("data: [DONE]") && turns.count(turns.stopped) == stopped,
@@ -646,6 +835,213 @@ int main() {
               "then a second request on it");
         check(turns.count(turns.answered) == answered + 2 && turns.count(turns.stopped) == stopped,
               "both turns answered, none stopped");
+    }
+
+    // Connect: an agent set up from the loaded model, brought to the next model when it loads, and
+    // given back as it was.
+    {
+        const fs::path settings = dir / "home" / ".t" / "settings.json";
+        const auto read = [&] {
+            std::ifstream f(settings, std::ios::binary);
+            std::stringstream ss;
+            ss << f.rdbuf();
+            return ss.str();
+        };
+        check(wait_info(cli, ready), "a model is ready to connect an agent to");
+        check(post(cli, "/api/connect/t", json::object()) == 200, "Connect answers");
+        json s = json::parse(read(), nullptr, false);
+        check(s.value("model", "") == "fake.gguf" && s.value("ctx", 0) == 32768,
+              "the agent asks for the loaded model, at its context");
+        check(get_json(cli, "/api/connect")["clients"][0].value("state", "") == "connected", "and is listed connected");
+        const fs::path other = dir / "models" / "other.gguf";
+        {
+            std::ofstream f(other, std::ios::binary);
+            f << "not a real model either";
+        }
+        check(post(cli, "/api/session/load", {{"model", other.u8string()}}) == 202, "another model is loaded");
+        check(wait_info(cli,
+                        [](const json & i) {
+                            return ready(i) && i.value("model", json::object()).value("name", "") == "other.gguf";
+                        }),
+              "and is ready");
+        const auto until = std::chrono::steady_clock::now() + k_ceiling;
+        while (std::chrono::steady_clock::now() < until && read().find("other.gguf") == std::string::npos)
+            std::this_thread::sleep_for(5ms);
+        check(read().find("\"model\": \"other.gguf\"") != std::string::npos,
+              "a load brings the connected agent to the new model");
+        auto del = cli.Delete("/api/connect/t", "{}", "application/json");
+        check(del && del->status == 200 && read() == "{\n  \"model\": \"theirs\"\n}\n",
+              "Disconnect gives the agent's settings back as they were");
+    }
+
+    // A standalone measurement after a stop must have its own fresh job. It caches, but does not
+    // apply, its result, and its RAII end must leave no model "coming" for the next request.
+    const auto measure_fresh = [&](const std::string & why) {
+        const int before = plans(), before_opens = open_attempts();
+        const json before_effects = effects();
+        const HttpReply measured = request(port, "GET", "/api/plan?measure=1");
+        check(measured.status == 200 && measured.body.value("available", false) &&
+                  !measured.body.value("cancelled", false) && measured.body.value("script_plan", 0) == before + 1,
+              why + ": a fresh standalone measurement succeeds");
+        const json cached = get_json(cli, "/api/plan?cached=1");
+        check(cached.value("cached", false) && cached.value("script_plan", 0) == before + 1 && plans() == before + 1,
+              why + ": exactly that measurement replaces the cached plan");
+        check(empty_host(get_json(cli, "/api/info")) && effects() == before_effects && open_attempts() == before_opens,
+              why + ": measurement ends planning without applying settings, writing records or opening a model");
+    };
+    const json chat_body = {{"messages", json::array({{{"role", "user"}, {"content", "hello"}}})}, {"max_tokens", 4}};
+    const auto ask_chat = [&] { return request(port, "POST", "/v1/chat/completions", chat_body); };
+
+    // ── #746: an auto load stopped inside measurement cannot load later ──
+    for (const char * stop : {"/api/cancel", "/api/session/unload"}) {
+        const std::string why = std::string("auto planning, ") + stop;
+        const int before = plans(), before_opens = open_attempts();
+        const json before_effects = effects();
+        const int held_plan = sc.hold_next_plan();
+        // The model is already selected. No request-side settings write can mask a plan's effects.
+        auto loading = std::async(std::launch::async, [&] { return request(port, "POST", "/api/session/load"); });
+        check(sc.wait([&] { return sc.plans == held_plan; }) &&
+                  get_json(cli, "/api/info").value("state", "") == "planning" && open_attempts() == before_opens,
+              why + ": the auto load is held in planning, before any opener");
+        const json cached_before = get_json(cli, "/api/plan?cached=1");
+        auto first_turn = std::async(std::launch::async, ask_chat);
+        auto second_turn = std::async(std::launch::async, ask_chat);
+        check(wait_deferred(cli), why + ": chat turns are admitted and waiting for the planned model");
+        check(request(port, "POST", stop).status == 200, why + ": the stop answers while the probe is still held");
+        sc.release_plan(held_plan);
+        const HttpReply loaded = finish(loading, why + ": load");
+        check(loaded.status == 400 && loaded.body.value("error", "") == "the load was stopped" &&
+                  loaded.body.value("code", "") == "stopped",
+              why + ": a late successful plan is refused as a stopped load, with the code a UI reads");
+        const HttpReply first = finish(first_turn, why + ": first waiting turn");
+        const HttpReply second = finish(second_turn, why + ": second waiting turn");
+        check(first.status == 503 && first.body.value("code", "") == "no_model" && second.status == 503 &&
+                  second.body.value("code", "") == "no_model",
+              why + ": waiting turns wake with no model, rather than answering from a delayed load");
+        check(empty_host(get_json(cli, "/api/info")) && open_attempts() == before_opens && plans() == before + 1,
+              why + ": the host stays empty, with one measurement and no delayed or fallback opener");
+        check(effects() == before_effects, why + ": no plan settings, persisted settings or knob records changed");
+        check(get_json(cli, "/api/plan?cached=1") == cached_before, why + ": the rejected plan was not cached");
+        measure_fresh(why);
+    }
+
+    // ── #746: stopping a standalone measurement preserves last_plan, not a sticky stop flag ──
+    for (const char * stop : {"/api/cancel", "/api/session/unload"}) {
+        const std::string why = std::string("standalone planning, ") + stop;
+        const int before = plans(), before_opens = open_attempts();
+        const json before_effects = effects(), cached_before = get_json(cli, "/api/plan?cached=1");
+        const int held_plan = sc.hold_next_plan();
+        auto measuring = std::async(std::launch::async, [&] { return request(port, "GET", "/api/plan?measure=1"); });
+        check(sc.wait([&] { return sc.plans == held_plan; }) &&
+                  get_json(cli, "/api/info").value("state", "") == "planning",
+              why + ": the standalone measurement owns an admitted planning job");
+        check(request(port, "POST", stop).status == 200, why + ": the stop answers before the probe returns");
+        // A refused concurrent request must neither measure nor re-admit/reset the active job,
+        // including after unload has already cleared the visible planning state.
+        check(request(port, "GET", "/api/plan?measure=1").status == 409 && plans() == before + 1,
+              why + ": an overlapping measurement is refused without resetting the stopped job");
+        sc.release_plan(held_plan);
+        const HttpReply measured = finish(measuring, why + ": measurement");
+        check(measured.status == 200 && measured.body.value("available", false) &&
+                  measured.body.value("cancelled", false) && measured.body.value("declined", false) &&
+                  measured.body.value("decline_reason", "") == "the measurement was stopped" &&
+                  !measured.body.contains("script_plan"),
+              why + ": a late success is returned as an available, cancelled, declined measurement");
+        check(get_json(cli, "/api/plan?cached=1") == cached_before,
+              why + ": cancellation does not replace the last successful cached plan");
+        check(empty_host(get_json(cli, "/api/info")) && open_attempts() == before_opens && plans() == before + 1 &&
+                  effects() == before_effects,
+              why + ": planning ends empty with exact serial counts and no settings, records or opener effects");
+        measure_fresh(why);
+    }
+    {
+        std::lock_guard<std::mutex> lk(sc.m);
+        check(sc.plan_gate_timeouts == 0, "every held measurement was released by an event, never by its watchdog");
+    }
+
+    // A plan applied by hand, then loaded without auto planning: its values turn the device warm on, and
+    // the experts it reads must still be that plan's.
+    {
+        check(post(cli, "/api/config", {{"values", json::object()}, {"auto_plan", false}}, "PUT") == 200 &&
+                  get_json(cli, "/api/config").value("auto_plan", true) == false,
+              "auto planning turned off");
+        check(request(port, "GET", "/api/plan?measure=1").status == 200 &&
+                  request(port, "POST", "/api/plan/apply").status == 200,
+              "a plan measured and applied by hand");
+        const auto forget_warm = [&] {
+            std::lock_guard<std::mutex> lk(sc.m);
+            sc.opened_warm = -2;
+            sc.opened_warm_first = 0;
+            sc.opened_warm_on = false;
+        };
+        forget_warm();
+        const int loaded = request(port, "POST", "/api/session/load").status;
+        check(
+            loaded == 202 && wait_info(cli, ready) && sc.wait([&] { return sc.opened_warm != -2; }) &&
+                [&] {
+                    std::lock_guard<std::mutex> lk(sc.m);
+                    return sc.opened_warm == 3 && sc.opened_warm_first == ((3u << 16) | 7u) && sc.opened_warm_on;
+                }(),
+            "a load on the applied plan opens the device warm with that plan's experts");
+
+        // The applied plan stays this model's. Another model, with the warm pinned on, opens it with no
+        // list: a plan's experts are indices into its own model's layers and never go to another's. With a
+        // device cache as well, the session's warm would run with nothing to read, and the log says so.
+        const fs::path second = dir / "models" / "second.gguf";
+        {
+            std::ofstream f(second, std::ios::binary);
+            f << "not a real model, a second one";
+        }
+        check(post(cli, "/api/config", {{"values", {{"device-cache-warm", true}, {"device-cache-mb", 64}}}}, "PUT") ==
+                  200,
+              "the device warm pinned on, with a device cache");
+        // The log, read for this load. The engine host's sink goes back to the plain stderr one after it: this
+        // block is the last, and nothing after it reads the log.
+        struct Logged {
+            std::mutex m;
+            std::vector<std::string> lines;
+        } logged;
+        set_log_sink(
+            [](LogLevel, const char * message, void * user) {
+                Logged & l = *static_cast<Logged *>(user);
+                std::lock_guard<std::mutex> lk(l.m);
+                l.lines.push_back(message);
+            },
+            &logged);
+        forget_warm();
+        check(
+            post(cli, "/api/session/load", {{"model", second.u8string()}}) == 202 &&
+                wait_info(cli,
+                          [](const json & i) {
+                              return ready(i) && i.value("model", json::object()).value("name", "") == "second.gguf";
+                          }) &&
+                sc.wait([&] { return sc.opened_warm != -2; }) &&
+                [&] {
+                    std::lock_guard<std::mutex> lk(sc.m);
+                    return sc.opened_warm == -1 && sc.opened_warm_on;
+                }(),
+            "another model's load, its warm pinned on, opens with no list: the applied plan's stays with its model");
+        set_log_sink(nullptr);
+        {
+            std::lock_guard<std::mutex> lk(logged.m);
+            const auto warned = std::count_if(logged.lines.begin(), logged.lines.end(), [](const std::string & l) {
+                return l.rfind("device-cache-warm is on, but no plan of this model lists the experts", 0) == 0;
+            });
+            check(warned == 1, "and the log says once that the warm has nothing to read");
+        }
+        post(cli, "/api/config",
+             {{"values", json::object()},
+              {"reset", json::array({"device-cache-warm", "device-cache-mb"})},
+              {"auto_plan", true}},
+             "PUT");
+    }
+
+    // The composer can show the actual switch without interpreting model parameters itself.
+    for (bool on : {true, false}) {
+        const json values = {{"think", !on}, {"reasoning-effort", on ? "high" : "none"}};
+        check(post(cli, "/api/config", {{"values", values}}, "PUT") == 200 &&
+                  get_json(cli, "/api/config").value("agent_think", !on) == on,
+              "the built-in agent's default thinking switch accounts for effort");
     }
 
     const bool listening = stop_future.wait_for(k_ceiling) == std::future_status::ready;
