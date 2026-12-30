@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **A dense model that does not quite fit the card puts more of its layers there** (#981). The graph width that
+  keeps the compute buffers to a share of the card was chosen only for models with experts; a dense one kept
+  8192 tokens a pass, and at a long context the buffers took the room of most layers. On an 8 GB card with a 12B model
+  and a 131072 context, the width the plan now takes places 32 layers instead of 10, reads a prompt as fast and answers
+  at 7.6 tok/s instead of 3.1. A width set by hand stands, and a dense model whole on the card is unchanged.
+
 ## [0.60.0] - 2026-12-25
 
 ### Added

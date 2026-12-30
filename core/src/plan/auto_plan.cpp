@@ -105,8 +105,14 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
             // (a shared-memory device, a draft), the width's waits; the experts' copy yields to it
             // (one_trial_a_load, which settles the plan this sequence hands over).
             if (plan.config.n_ubatch == (int) width) {
+                bool said = kept.knob.empty();
                 for (Decision & d : plan.decisions)
-                    if (d.knob == "ubatch" && !kept.knob.empty()) d = kept;
+                    if (d.knob == "ubatch" && !kept.knob.empty()) {
+                        d = kept;
+                        said = true;
+                    }
+                // A model with no experts says its width only where it narrows it (narrow_dense_split).
+                if (!said) plan.decisions.push_back(kept);
                 KnobTrialConfig & now = plan.config.trial;
                 if ((trial.width_side >= 0 || trial.width_narrow > 0) && now.device_tier < 0 &&
                     now.shared_device_side < 0 && now.spec_side < 0) {

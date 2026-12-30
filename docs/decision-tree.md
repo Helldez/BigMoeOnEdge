@@ -1042,6 +1042,7 @@ flowchart TD
     plan_draft_home["<b>plan.draft-home</b><br/>A draft file goes on the device that computes it fastest"]
     plan_width_bound["<b>plan.width.bound</b><br/>The device bound or the full width: weigh across loads"]
     plan_width_loads["<b>plan.width.loads</b><br/>Narrow (layers on the device) or wide (prompts faster)"]
+    plan_width_dense["<b>plan.width.dense</b><br/>A dense model split with a card: buffers held to the card's share"]
     plan_regime["<b>plan.regime</b><br/>Does the model fit, stream its experts, or not even hold its dense part?"]
     plan_placement["<b>plan.placement</b><br/>Apply the fitter's placement"]
     plan_layers_home["<b>plan.layers-home</b><br/>Price bringing the split layers home to the host"]
@@ -1090,6 +1091,7 @@ flowchart TD
     plan_tier_measured -->|"cache wins"| plan_tier_arm
     plan_width -->|"not pinned"| plan_width_bound
     plan_width_bound -->|"bound or full"| plan_width_loads
+    plan_unplannable -->|"a dense model"| plan_width_dense
     plan_staging --> plan_staging_drafting
     plan_resident -->|"resident"| plan_shared
     plan_shared -->|"a candidate"| plan_shared_named
@@ -1524,7 +1526,8 @@ flowchart TD
 - A dense model → regime NotMoe, streaming declined, and the fitter's placement is applied
   (`place_dense`). The shared device then gets its chance (`plan.shared`).
 - Declining clears every streaming-only knob: overlap, the predictors, route-ahead and row
-  streaming. Nothing past this node runs for these plans: no threads, no device checks.
+  streaming. Nothing past this node runs for these plans but the width of a dense model split with a
+  card (`plan.width.dense`): no threads, no device checks.
 
 #### `plan.tier` — Device memory as a tier of the expert cache
 - parent: —
@@ -1635,6 +1638,15 @@ flowchart TD
   prompts and 300-token answers, until measured), and measured rates correct the prices.
 - Unless the device tier is timing (`trial.device_tier >= 0`), `trial.width_narrow` is set; an
   unmeasured winner sets `trial.width_side`.
+
+#### `plan.width.dense` — A dense model split with a card: buffers held to the card's share
+- parent: `plan.unplannable`
+- when: a dense model
+- code: `core/src/plan/rule_graph_width.cpp` · `narrow_dense_split`
+- condition: `if (s.req.is_pinned("ubatch") || devices_share_host_memory(s.hw) || !pl.fitted ||`
+- Pinned, on memory the host shares, not fitted, or with no layer left on the host → the width stands.
+- Else the widest graph whose compute buffers stay in the card's share (10% of its memory), never
+  narrower than 512 or an image's floor; `plan.layout.narrow` then places the layers again at it.
 
 #### `plan.regime` — Does the model fit, stream its experts, or not even hold its dense part?
 - parent: —

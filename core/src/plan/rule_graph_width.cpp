@@ -414,6 +414,39 @@ void choose_graph_width(Planning & s) {
                image_floor + images + " " + flag_spelling("ubatch") + " sets it by hand");
 }
 
+// The width for a model with no experts, whose plan ends before the rule above. Where the cards hold a
+// part of it, their compute buffers and the layers share the same memory, so a buffer past its share of a
+// card is layers the host computes on every token; probe_and_plan then places again at the width taken.
+// The prompt gives nothing back for a wide graph here: with no expert to gather a pass costs the layers'
+// own weights. Measured on an 8 GB card behind PCIe 3 x8 with a 12B model at 4 bits and a 131072 context:
+// 8192 tokens wide placed 10 of 48 layers, read a 23.9k-token prompt in 28.7 s and decoded at 2.2 tok/s;
+// 1024 wide placed 32, read it in 27.4 s and decoded at 7.1 (512 wide: 34 layers, 34.3 s, 8.1).
+// A model whole on the cards or on the host keeps the width it had: neither has a layer to win.
+void narrow_dense_split(Planning & s) {
+    const Placement & pl = s.placement;
+    // dt:plan.width.dense
+    if (s.req.is_pinned("ubatch") || devices_share_host_memory(s.hw) || !pl.fitted ||
+        layer_slots(pl.n_gpu_layers, s.model).host_blocks() == 0)
+        return;
+    RunConfig & c = s.p.config;
+    const uint32_t image_w = (uint32_t) c.graph_width_floor(), bound = device_pass_bound(s.pol);
+    const uint32_t w = device_share_width(pl, s.hw, s.pol, bound > 0 ? std::min(image_w, bound) : image_w);
+    if (w == 0 || w >= pl.compute_width) return;
+    const uint32_t full = pl.compute_width;
+    const uint64_t before = pl.device_compute_bytes, after = pl.at_width(w).device_compute_bytes;
+    s.placement = pl.at_width(w);
+    s.p.placement = s.placement;
+    c.n_ubatch = (int) w;
+    s.note("ubatch", u64s(w), Source::Policy,
+           u64s(w) + " tokens per pass; wider would take " + size_brief(before) +
+               " of the device's memory from layers.",
+           "the card holds only a part of this model, and a graph " + u64s(full) + " tokens wide reserves " +
+               mib_text(before) + " of compute buffers there, more than " + pct_text(s.pol.compute_share_max) +
+               " of its memory; at " + u64s(w) + " tokens it is " + mib_text(after) +
+               ", and the room goes to layers the CPU would compute on every token." + image_past_bound(c, bound) +
+               " " + flag_spelling("ubatch") + " sets it by hand");
+}
+
 // A prefill device the plan armed computes every prompt's pass, as wide as the graph: held to the
 // device's bound like any device that computes the graph (#533). The width rule ran before the device
 // was chosen, so a graph it left wider is narrowed here; narrower only gives memory back.
