@@ -16,6 +16,24 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Windows ARM64 with an Adreno GPU: `--auto` leaves both GPU backends out after their checks end (#972)
+
+- **Seen on** 0.60.0, a 48 GB Windows ARM64 laptop with an Adreno GPU, MoE models: on OpenCL
+  NemoChonk-Nano-95B-A7B at UD-Q2_K_XL and UD-IQ2_XXS, on Vulkan the same model at UD-Q2_K_XL and
+  Qwen4-35B-A3B Q4_K_M. The run itself works, on the cores.
+- **How to recognise it.** `--probe-device GPUOpenCL` ends at `ggml_opencl: status error -30 at
+  .../ops/mul_mat_id.cpp:666`; `--probe-device Vulkan0` ends at `compute pipeline creation failed for
+  mul_mat_vec_bf16_f32_f32 ... ErrorUnknown`.
+- **Cause, OpenCL.** Read in the code: the check on a real layer packed the routing indices, `k` to a row,
+  where llama.cpp's graph strides them by the expert count. The kernel path for experts in an IQ format sizes
+  a buffer from that stride and then reads it for every expert, so it asked for more than it had made.
+- **Cause, Vulkan.** Not known: the driver refuses the shader for BF16 weights.
+- **Changed in** 0.61.0: the check builds the indices as the graph does. Not yet run on the
+  reporter's machine. The prompt still runs on the cores there: OpenCL pads each expert tensor, so one expert
+  cannot be written on its own (#936), and the plan now says so instead of the load.
+- **Before that release.** With `GGML_OPENCL_MOE_GEMM_IQ=0` in the environment the OpenCL check passes; the
+  load then refuses the device for the same padding, and the speed does not change.
+
 ### Android: a large model stops loading right after "pinned dense buffer ... refused" (#949)
 
 - **Seen on** 0.59.0, a 12 GB phone with a Snapdragon 8s Gen 4 on Android 17, a Qwen4-35B-A3B Q4_K_M in two
@@ -77,6 +95,23 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
   is refused the experts stream on the processor, with the reason on the cache's setting. The NPU's
   backend now accepts the cache's view, so the plan may choose the cache there again.
 - **Workaround.** In Settings, Writing the answer: untick Automatic and every device (Processor only).
+
+### Android: high processor use with the app open and no model loaded (#869)
+
+- **Seen on** 0.54 and, by the report, several releases before it: Android 16, a phone with a
+  Snapdragon 8 Elite Gen 5. The two fastest cores at a high clock (about 80% of their top) and the
+  phone hot with no model loaded, back to normal once the app is closed.
+- **How to recognise it.** The engine is empty (no model, no download, no measurement) and the use
+  ends with the app. Note which process is at the top: the app, `libbmoe-server.so` or System UI.
+- **Cause.** Not confirmed. Not reproduced on our test phone, which has a different chip and so
+  different GPU and NPU drivers; there the app and the engine sit idle.
+  One suspect was found in the code: the engine's notification used the system's download icon, an
+  endless animation, which Android's status bar plays for as long as the notification is shown. Our
+  phone's firmware does not play it, so its cost could not be measured there.
+- **Fix.** The notification has a still icon in 0.61.0. Waiting for the reporter to
+  say whether the use is gone.
+- **Workaround to try.** Turn off the app's "Engine" notification category in Android's settings. If
+  the use stays, the icon is not the cause.
 
 ### Windows, a long context: the first request fails with `CUDA error: unknown error` (#759, #806)
 
@@ -182,6 +217,34 @@ limit case is not addressed yet: the plan's margin is what covers what a backend
 lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
+
+### Connect refuses an agent's YAML settings, or leaves them unreadable (#966)
+
+- **Seen on** 0.59.0, Windows, Oh My Pi. The same code is in 0.54.0 to 0.60.0 and on every system, for the agents
+  whose settings are YAML.
+- **How to recognise it.** Connect says "the settings are not a YAML mapping. It was not changed; set it up by
+  hand", and the settings file has its keys inside `{ }`. In two layouts there is no message: with everything in
+  braces on one line, or with the braces opening on the line below `providers:`, Connect reports success and the
+  agent then fails to read the file, which has a `providers:` or `bmoe:` block after the closing brace.
+- **Cause.** Confirmed in the code. The editor read only YAML's block style. It refused braces it recognised, and
+  took the two layouts above for block entries. The reporter's file was not seen; the message and the settings that
+  worked for them, in braces, are what the first case gives.
+- **Fixed in** 0.61.0: the key is written inside the braces.
+- **Before 0.61.0.** Add the provider by hand inside the braces, in the same style. Where Connect left the
+  file unreadable, the copy beside it, `<file>.bmoe-backup-<time>`, is the file as it was.
+
+### The live speed reads far below the answer's average (#973)
+
+- **Seen on** 0.59.0, a machine with two 8 GB cards, Qwen4-35B-A3B: about 3.6 tok/s on the Metrics page while
+  the finished answer averages 33.6.
+- **How to recognise it.** The speed shown while an answer is written is several times lower than the one under
+  the finished answer, and the disk figures dip with it. The finished answer's figure is the right one.
+- **Cause.** Confirmed in the code, and reproduced with the page's own functions. With speculative drafts one
+  pass confirms several tokens and its first row carries the whole pass's time, the others zero. The page
+  divided one token by that time and averaged the zeros in; the phone apps ignored the group's size too. That
+  drafts were on in the reported run is likely, not confirmed.
+- **Fixed in** 0.61.0: every app counts the tokens a pass confirmed over the time it took.
+- **Workaround.** Read the finished answer's figure. Only the display was wrong, never the speed.
 
 ### A phone's NPU is never named: the build has no skel for the arch the DSP reports (#767)
 

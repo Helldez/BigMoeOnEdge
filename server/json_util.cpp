@@ -188,7 +188,7 @@ json token_json(const TokenMetrics & m) {
 // front-ends alike, plus the facts a UI would otherwise derive from the configuration: the flash
 // term that is a share of the wall (flash_wait_*), already chosen for the run's mode.
 json summary_json(const RunSummary & s, bool cancelled) {
-    return json{{"cancelled", cancelled},
+    json result{{"cancelled", cancelled},
                 {"tokens", s.n_generated},
                 {"tok_s", s.tokens_per_second},
                 {"load_s", s.load_seconds},
@@ -220,6 +220,12 @@ json summary_json(const RunSummary & s, bool cancelled) {
                 {"drafted_steps", s.drafted_steps},
                 {"mtp_draft_s_tok", s.mtp_draft_s_per_token},
                 {"ttft_s", s.prefill_seconds}};
+    // dt:srv.request.thinking-summary
+    if (const auto & f = s.thinking_fallback) {
+        result["thinking_fallback"] = {
+            {"budget_tokens", f->budget_tokens}, {"effort", f->effort}, {"budget_applied", f->budget_applied}};
+    }
+    return result;
 }
 
 } // namespace bmoe::server

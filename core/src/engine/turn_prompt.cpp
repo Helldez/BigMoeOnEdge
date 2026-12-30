@@ -36,11 +36,10 @@ bool Session::Impl::Turn::render_prompt(size_t first_kept) {
         prompt = req.prompt;
         return true;
     }
+    auto thinking = detail::resolve_thinking(req, im.think_ctl, im.effort_levels);
     // A level the template is known to raise on is the request's to fix, said before anything changes; a
-    // saved one is left out instead (render_with_effort).
-    const bool thinks = req.think && req.grammar.empty();
-    const std::string asked_effort = req.effort_from_settings ? std::string() : req.reasoning_effort;
-    const std::string effort_err = detail::effort_refusal(asked_effort, thinks, im.effort_levels);
+    // saved one is already left out (resolve_thinking).
+    const std::string effort_err = detail::effort_refusal(thinking.effort, im.effort_levels);
     if (!effort_err.empty()) return fail(RunError::InvalidRequest, effort_err);
     try {
         if (replace) {
@@ -61,8 +60,7 @@ bool Session::Impl::Turn::render_prompt(size_t first_kept) {
         const auto render = [&](const std::string & effort) {
             common_chat_templates_inputs inputs;
             // A grammar holds the answer from its first token, so the model is asked not to reason first.
-            prefilled_answer =
-                detail::build_turn_inputs(inputs, im.chat_history, thinks, im.think_ctl, effort, im.effort_levels);
+            prefilled_answer = detail::build_turn_inputs(inputs, im.chat_history, thinking.think, im.think_ctl, effort);
             // The tools go to the template, which writes them in the syntax this model was trained
             // on, and the parser built from the same call reads the model's calls back out.
             if (replace)
@@ -71,15 +69,15 @@ bool Session::Impl::Turn::render_prompt(size_t first_kept) {
             inputs.json_schema = req.json_schema;
             return common_chat_templates_apply(im.chat_tmpls.get(), inputs);
         };
-        common_chat_params cp = detail::render_with_effort(req.reasoning_effort, req.effort_from_settings, thinks,
-                                                           im.effort_levels, render);
+        common_chat_params cp =
+            detail::render_with_effort(thinking, req.effort_from_settings, im.effort_levels, render);
         prompt = cp.prompt.str();
         parse_params = detail::build_parse_params(cp, im.vocab);
         message_delimiters = cp.message_delimiters;
         message_delimiters.tokenize(im.vocab);
         // Armed over the template's own span before a request grammar takes the generation prompt
         // away: a turn the prompt opens inside the span counts from its first token.
-        reasoning_budget.init(cp, im.vocab, req.reasoning_budget);
+        reasoning_budget.init(cp, im.vocab, thinking.budget);
         // The request's own grammar stands for the template's: whole, from the answer's first
         // token, which is where the generation prompt ends.
         // dt:req.render.grammar
@@ -105,13 +103,17 @@ bool Session::Impl::Turn::render_prompt(size_t first_kept) {
             }
             if (!ready) log_printf(LogLevel::Warn, "tool-call grammar not applied (%s)", grammar_err.c_str());
         }
+        // dt:req.render.thinking-summary
+        if (thinking.fallback)
+            res.summary.thinking_fallback =
+                ThinkingFallback{thinking.budget, thinking.effort, reasoning_budget.active()};
     } catch (const std::exception & e) {
         // A lone prompt can still be fed raw. A message list cannot: there is no single string
         // to fall back to, and a conversation the template refuses is the caller's to fix.
         const bool was_replace = history_replaced;
         undo_history();
         if (was_replace || structured()) {
-            const std::string level = detail::effort_raised(asked_effort, thinks, im.effort_levels);
+            const std::string level = detail::effort_raised(thinking.effort, im.effort_levels);
             if (!level.empty()) return fail(RunError::InvalidRequest, level);
             return fail(RunError::TemplateRejected,
                         std::string("the chat template rejected the conversation: ") + e.what());
@@ -367,6 +369,9 @@ bool Session::Impl::Turn::prefill() {
         spec_on = false;
         driver_on = false;
     }
+    // Sync the on-device backend sampler before prefill runs so even the prompt's final decode
+    // skips transferring full-vocabulary FP32 logits to host memory when eligible.
+    im.backend_sampler.sync(ctx, detail::classify_backend_sampler(req, im.cfg.sampling, grammar.active(), spec_on));
     // With a prefill device the prompt goes in one ubatch per decode, so each graph's width is one
     // we chose and can place: wide pieces on the device, a narrow tail on the CPU. Left to
     // llama_decode, a batch would be split into ubatches whose last one could be one token wide —
@@ -495,7 +500,7 @@ bool Session::Impl::Turn::prefill() {
     // token. Read with the same rules: io is summed lane busy time under overlap, stall is the
     // union of stalled intervals, cpu is whole-process (upper bound on compute-thread time).
     prefill_tally.end(moe.enabled, im.source);
-    logits = llama_get_logits_ith(ctx, -1);
+    logits = im.backend_sampler.active() ? nullptr : llama_get_logits_ith(ctx, -1);
     return true;
 }
 

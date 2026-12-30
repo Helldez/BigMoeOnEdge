@@ -155,6 +155,7 @@ export const en = {
   'composer.think.off': 'Thinking off',
   'composer.more': 'More for this message',
   'composer.image.add': 'Attach an image',
+  'composer.think.budget': 'This template cannot switch reasoning off. Off limits reasoning to 0 tokens unless you set a budget.',
   'composer.think.hint': 'Let the model think before it answers: slower, often better on hard questions.',
   'composer.image': 'Image',
   'composer.image.hint': 'Attach an image for the model to look at (or paste one)',

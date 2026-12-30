@@ -1156,6 +1156,10 @@ asks the caller nothing. It costs about a second of a load already measured in s
 on the desktop it was validated on - against a lane count worth 12% of every token afterwards.
 `--no-probe-io` opts out for a caller that must not touch the drive at all.
 
+On a phone with slow storage it costs far more, so the server keeps what it measured on a model file
+while it runs, and an auto load of that file plans from it (`AutoPlanOptions::known_storage`). A plan
+a person asks for always measures.
+
 It reads the file the experts are in (`ModelProfile::expert_file`), which on a model split into
 shards is not the file the caller names: the first shard can be metadata alone. Read there, an 85
 GB model in three files answered 101906 MiB/s from a 5 MB file the drive had in its own cache, and

@@ -12,6 +12,22 @@ Semantic Versioning.
   where the system keeps one, else its network name. `GET /api/info` has it as `host.name`.
 - **The browser tab says when its computer is working** (#953): a `●` leads the tab's title while the model answers,
   whoever asked, so a row of tabs shows which computers are busy without opening each one.
+### Fixed
+
+- **The Android engine's notification no longer looks like a download** (#869). It stood under the
+  system's download icon, an endless animation, for as long as the engine ran, model or not. It
+  carries the app's mark now, a still icon; a model's download keeps the download icon while it runs.
+  Whether the animation is the processor use reported in #869 is not confirmed.
+- **Thinking off limits reasoning when the template cannot switch it off** (#938). The engine
+  closes the reasoning span immediately and uses the lowest available effort unless you set a
+  budget or level. The API and web chat report the fallback.
+- **Connect edits YAML settings written in braces** (#966). An agent's settings file whose whole content, or
+  whose `providers`, is in YAML's flow style (`{providers: {other: {...}}}`), as Oh My Pi's `models.yml` can be,
+  was refused with "the settings are not a YAML mapping". In two layouts, everything in braces on one line and
+  braces opening on the line below their key, Connect went ahead and added a block after them, which left a file the
+  agent could not read (the copy it keeps beside the file was intact). The key now goes inside the braces, and
+  Disconnect gives the file back byte for byte. YAML the editor does not read (anchors, tags) is still refused and
+  left as it is.
 
 ## [0.60.0] - 2026-12-25
 
@@ -44,6 +60,10 @@ Semantic Versioning.
   machine without a GPU, with a long context, that can take hours. Now it pauses and asks, in every mode;
   Keep going goes on in the same run with nothing read again. The count is a setting, Agent rounds before
   asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
+- **Loading a model again no longer measures the storage again.** The server keeps what the storage probe
+  measured on a model file while it runs, and an auto load of the same file (same size and modification
+  time) plans from it. A plan asked for (`GET /api/plan`) still measures every time, and `bmoe-cli` is
+  unchanged.
 
 ### Fixed
 - **A GPU slow at reading prompts is no longer tried for a streamed model on its answer speed alone.** On a

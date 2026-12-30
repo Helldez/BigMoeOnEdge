@@ -49,9 +49,8 @@ inline json nest(const ConfigPath & path, size_t from, const json & value) {
     return v;
 }
 
-// `text` read as one JSON value (the lenient reader json_get uses); false when it is not one. TOML
-// borrows it for basic strings and arrays of scalars, whose syntax is JSON's.
-bool json_literal(const std::string & text, json & out);
+// The value YAML gives a scalar's text: a number, a boolean, null, or the string itself.
+json yaml_scalar(const std::string & raw);
 
 bool json_get(const std::string & text, const ConfigPath & path, std::optional<json> & out, std::string & err);
 bool json_set(std::string & text, const ConfigPath & path, const std::optional<json> & value, std::string & err);

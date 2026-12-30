@@ -344,6 +344,44 @@ static void reasoning_budget_checks(common_chat_templates * tmpls,
         return free;
     };
     {
+        // #938: the flag is inert and the template rejects an off level. Exercise the
+        // handler's actual close, including a model that opens its span during generation.
+        auto t = common_chat_templates_init(nullptr, R"jinja(
+{%- set level = reasoning_effort | default('high', true) -%}
+{%- if level not in ['low', 'high', 'max'] -%}{{ raise_exception('bad level') }}{%- endif -%}
+{{- 'effort=' + level -}}
+{%- for m in messages -%}
+  {%- if m.role == 'system' -%}[SYSTEM_PROMPT]
+  {%- elif m.role == 'user' -%}[INST]{{ m.content }}[/INST]
+  {%- elif m.tool_calls -%}[TOOL_CALLS][ARGS]
+  {%- elif m.reasoning_content -%}[THINK]{{ m.reasoning_content }}[/THINK]
+  {%- endif -%}
+{%- endfor -%})jinja");
+        const auto ctl = detail::probe_think_control(t.get());
+        const auto caps = detail::template_effort_levels(t.get());
+        check(ctl == ThinkControl::None, "the template cannot switch reasoning off");
+        GenerateRequest req;
+        req.think = false;
+        common_chat_templates_inputs in;
+        common_chat_msg user;
+        user.role = "user";
+        user.content = "hi";
+        const auto policy = detail::resolve_thinking(req, ctl, caps);
+        detail::build_turn_inputs(in, {user}, policy.think, ctl, policy.effort);
+        const auto cp = common_chat_templates_apply(t.get(), in);
+        check(cp.prompt.str().find("effort=low") != std::string::npos, "off selects the lowest effort");
+        check(cp.thinking_start_tag == "[THINK]" && !cp.thinking_end_tags.empty() &&
+                  cp.thinking_end_tags.front() == "[/THINK]",
+              "the handler publishes the matching close first");
+        detail::ReasoningBudget b;
+        b.init(cp, vocab, policy.budget);
+        for (auto token : common_tokenize(vocab, cp.thinking_start_tag, false, true))
+            b.accept(token);
+        std::string forced;
+        check(walk(b, forced) == 0 && forced == "[/THINK]" && b.forced() == LLAMA_TOKEN_NULL && b.allows(prose.front()),
+              "off closes the model's own span immediately and frees the answer");
+    }
+    {
         detail::ReasoningBudget b;
         b.init(thinking, vocab, -1);
         check(!b.active(), "budget -1: no limit, nothing armed");
