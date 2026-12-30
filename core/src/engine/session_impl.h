@@ -13,6 +13,7 @@
 #include "bmoe/ngram_draft.h"
 #include "bmoe/log.h"
 #include "bmoe/planner.h"
+#include "backend_sampler.h"
 #include "chat_messages.h"
 #include "chat_parse.h"
 #include "decide/decider.h"
@@ -405,6 +406,8 @@ struct Session::Impl {
     // Sampling chain, built once at open() only when sampling is requested (temp > 0); null on the
     // greedy default, where the decode loop stays on the argmax fast path. See open()/generate().
     llama_sampler * smpl = nullptr;
+    // On-device greedy sampler attached to ctx seq 0 when the turn is eligible.
+    detail::BackendSampler backend_sampler;
 
     // Multi-turn chat state (chat mode only). chat_history is the running conversation the
     // template is re-rendered over each turn; kv mirrors the tokens currently decoded
@@ -567,6 +570,7 @@ struct Session::Impl {
         std::string why;
         if (detail::contexts_can_close({ctx_dft.get(), ctx.get()}, &why)) return false;
         detail::note_contexts_left(why);
+        backend_sampler.release_lost();
         (void) ctx_dft.release();
         (void) ctx.release();
         return true;
@@ -589,6 +593,7 @@ struct Session::Impl {
         if (mtp_batch_owned) llama_batch_free(mtp_batch);
         if (media_batch_owned) llama_batch_free(media_batch);
         leave_lost_contexts();
+        backend_sampler.detach();
         ctx_dft.reset();
         cache_fill.reset();
         ctx.reset();

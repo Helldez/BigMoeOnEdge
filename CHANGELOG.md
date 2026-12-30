@@ -6,6 +6,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **On-device greedy sampling (`BackendSampler`).** Eligible greedy turns (no grammar, logprobs, logit bias, or penalties) attach a greedy chain via `llama_set_sampler` and read tokens via `llama_get_sampled_token_ith` instead of copying full-vocabulary FP32 logits back to the host, on both plain and speculative verify batches. Uses public llama.cpp APIs only.
 ### Fixed
 - **A device expert cache now unlocks speculative drafting (MTP / paired drafter) from Load 1** when the model offers a draft and the front-end keeps measured records. Pending graph-width (`width_side`), staging (`staging_side`), and priced device-cache (`device_tier == 1`) trials yield to the draft, and on an unconfirmed unified-memory `answer_device` check only an inline MTP head arms on Load 1 (external head/drafter files wait for Load 2 so peak RAM beside the CPU reference stays bounded); the load's `draft_off` windows record both `no_spec_tps` and `device_cache_tps` (plus `device_cache_draft_tps`), and if the draft fails to open the replan falls back to the undrafted device cache.
 ### Added

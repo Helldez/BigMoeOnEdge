@@ -113,6 +113,7 @@ if(BMOE_HAVE_LLAMA)
         src/engine/session_turn.cpp
         src/engine/turn_decode.cpp
         src/engine/turn_prompt.cpp
+        src/engine/backend_sampler.cpp
         src/engine/context_checkpoints.cpp
         src/engine/context_close.cpp
         src/engine/draft_driver.cpp
