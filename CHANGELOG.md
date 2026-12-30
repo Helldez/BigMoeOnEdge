@@ -7,6 +7,11 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+
+- **The Android engine's notification no longer looks like a download** (#869). It stood under the
+  system's download icon, an endless animation, for as long as the engine ran, model or not. It
+  carries the app's mark now, a still icon; a model's download keeps the download icon while it runs.
+  Whether the animation is the processor use reported in #869 is not confirmed.
 - **Thinking off limits reasoning when the template cannot switch it off** (#938). The engine
   closes the reasoning span immediately and uses the lowest available effort unless you set a
   budget or level. The API and web chat report the fallback.
