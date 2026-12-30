@@ -2673,6 +2673,54 @@ int main() {
         const uint64_t in_turn = 2 * 384 * MiB; // the expert slots, held only during a prefill
         check(on.config.prefill.device == "accel",
               "prefill: a device that wins wide and agrees is armed by its own name");
+        // A device whose buffer layout cannot hold one streamed expert at a time is refused at
+        // plan time instead of being armed and dropped at load (#936, #972).
+        {
+            HardwareProfile padded = machine(1500.0, Tri::Yes);
+            padded.devices[1].addresses_one_expert = Tri::No;
+            const Plan rp = plan_run(base_cfg(), padded, mm, PlanRequest{});
+            const Decision * d = find(rp, "prefill-device");
+            check(!rp.config.prefill.enabled() && d && d->source == Source::Measured &&
+                      d->brief.find("one streamed expert") != std::string::npos &&
+                      d->reason.find("one expert at a time") != std::string::npos &&
+                      !ledger_row(rp, LedgerKind::Device) && !ledger_row(rp, LedgerKind::DeviceSlots),
+                  "prefill: a device that cannot address one expert is refused at plan time",
+                  d ? d->brief + " | " + d->reason : "no decision");
+        }
+        // Beside a device that did not survive its probe, the reason speaks for the one whose layout was
+        // read and says of the other only that it was not measured (the report of #972).
+        {
+            HardwareProfile mixed = machine(1500.0, Tri::Yes);
+            mixed.devices[1].addresses_one_expert = Tri::No;
+            ComputeDevice broken = mixed.devices[1];
+            broken.name = "accel2";
+            broken.usable = Tri::No;
+            broken.addresses_one_expert = Tri::Unknown;
+            mixed.devices.push_back(broken);
+            const Plan rp = plan_run(base_cfg(), mixed, mm, PlanRequest{});
+            const Decision * d = find(rp, "prefill-device");
+            check(!rp.config.prefill.enabled() && d && d->reason.find("accel's layout") != std::string::npos &&
+                      d->reason.find("no other device here was measured") != std::string::npos,
+                  "prefill: a layout refusal does not speak for a device that failed its probe",
+                  d ? d->reason : "no decision");
+        }
+        // When the faster device cannot address one expert, a slower device that can is still armed.
+        {
+            HardwareProfile two = machine(1500.0, Tri::Yes);
+            two.devices[1].addresses_one_expert = Tri::No;
+            ComputeDevice second = two.devices[1];
+            second.name = "accel2";
+            second.wide_matmul_gibs = 800.0;
+            second.addresses_one_expert = Tri::Yes;
+            two.devices.push_back(second);
+            const Plan rp = plan_run(base_cfg(), two, mm, PlanRequest{});
+            const Decision * d = find(rp, "prefill-device");
+            check(rp.config.prefill.device == "accel2" && d &&
+                      d->reason.find("accel was not weighed") != std::string::npos &&
+                      d->reason.find("one expert at a time") != std::string::npos,
+                  "prefill: a second addressable device is armed when the faster one cannot address one expert",
+                  d ? d->reason : "no decision");
+        }
         // A device that only computes the prompt holds none of the model between turns: on storage
         // a live mapping slows, the release stays armed, since the cores decode (the field report's
         // crash had layers on a card of its own).
@@ -3091,15 +3139,17 @@ int main() {
         src.pass_work_bytes = 300ull << 20;
         src.pass_work_half_bytes = 100ull << 20;
         src.pass_work_width = 8192;
+        src.addresses_one_expert = Tri::No;
         ComputeDevice dst;
         dst.name = "accel";
         const std::string line = device_facts_to_text(src);
         check(device_facts_from_text(line, dst), "isolated: a device's facts parse back", line);
         check(dst.shares_host_memory == Tri::Yes && dst.host_ptr_buffers == Tri::Unknown &&
                   dst.async_copies == Tri::No && dst.rebindable && dst.runs_expert_op == Tri::Yes &&
-                  dst.runs_expert_view == Tri::No && dst.needs_repack == Tri::No && dst.memory_bandwidth_gibs == 63.5 &&
-                  dst.identity_ok == Tri::Yes && dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 &&
-                  dst.graph_splits == 96 && dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
+                  dst.runs_expert_view == Tri::No && dst.addresses_one_expert == Tri::No &&
+                  dst.needs_repack == Tri::No && dst.memory_bandwidth_gibs == 63.5 && dst.identity_ok == Tri::Yes &&
+                  dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 && dst.graph_splits == 96 &&
+                  dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
                   dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
                   dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20) &&
@@ -3113,7 +3163,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=7"), 3, "v=6");
+        old_line.replace(old_line.find("v=8"), 3, "v=7");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");
@@ -3132,6 +3182,7 @@ int main() {
                 return false;
             }
             ComputeDevice m = src;
+            m.addresses_one_expert = Tri::Yes;
             facts = device_facts_to_text(m);
             return true;
         });

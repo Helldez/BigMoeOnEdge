@@ -190,8 +190,7 @@ fun SetupScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit, onOpenMod
                             }
                             OutlinedButton(shape = Corner, onClick = { import.pick() }, modifier = Modifier.fillMaxWidth()) { Text(Words.t("setup.machine.have")) }
                         }
-                        chosen == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(Words.t("setup.noCatalog"), modifier = Modifier.weight(1f, fill = false))
+                        chosen == null -> TextWithAction(text = { Text(Words.t("setup.noCatalog")) }) {
                             TextButton(onClick = onOpenModels) { Text(Words.t("nav.models")) }
                         }
                         step == 1 -> {

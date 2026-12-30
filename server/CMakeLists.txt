@@ -58,6 +58,9 @@ if(WIN32)
     target_link_libraries(bmoe_server_platform PUBLIC shell32 ole32 iphlpapi ws2_32)
 elseif(NOT APPLE)
     target_link_libraries(bmoe_server_platform PUBLIC ${CMAKE_DL_LIBS})
+elseif(NOT IOS)
+    # The name a Mac's owner gave it (given_name).
+    target_link_libraries(bmoe_server_platform PUBLIC "-framework SystemConfiguration" "-framework CoreFoundation")
 endif()
 
 # Ed25519 verification for the feed's signature: Monocypher 4.0.2 (third_party/monocypher), its
@@ -114,6 +117,7 @@ add_library(bmoe_server_core STATIC
     atomic_file.cpp
     provider_protocol.cpp
     config_edit.cpp
+    config_format_flow.cpp
     config_format_json.cpp
     config_format_toml.cpp
     config_format_yaml.cpp
@@ -128,6 +132,7 @@ add_library(bmoe_server_core STATIC
     log_file.cpp
     run_log.cpp
     load_notice.cpp
+    storage_memo.cpp
 )
 # The platform's calendar time (platform.h) for the schedule and the backups' stamps.
 target_link_libraries(bmoe_server_core PUBLIC bmoe_core PRIVATE bmoe_monocypher bmoe_server_platform)

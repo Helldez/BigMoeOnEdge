@@ -17,7 +17,7 @@ namespace bmoe::server {
 
 class RunLog {
 public:
-    static constexpr size_t k_max = 12;
+    static constexpr size_t k_max = 24;
     // A turn shorter than this times too coarsely to count (calibration) or to be worth a write.
     static constexpr int k_timed_tokens = 32;
     // When measured() is called: as the list is read (the run goes on), or as the run ends (a load

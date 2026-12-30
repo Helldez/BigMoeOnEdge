@@ -4,6 +4,8 @@ import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.chat.ConversationStatus.Facts
 import io.bigmoeonedge.app.chat.RoundStage
 import io.bigmoeonedge.app.chat.TurnFigures
+import io.bigmoeonedge.app.data.Telemetry
+import io.bigmoeonedge.app.data.applyToken
 import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.ui.Mood
 import org.json.JSONObject
@@ -123,5 +125,27 @@ class TurnFiguresTest {
     fun theLiveRateIsSmoothed() {
         assertEquals(10.0, TurnFigures.ema(null, 10.0), 1e-9)
         assertEquals(12.0, TurnFigures.ema(10.0, 20.0), 1e-9)
+    }
+
+    @Test
+    fun theLiveRateWeighsPassesByTheirTime() {
+        // As the server sends them: one row a token, the pass's cost on its first (1 in 50 ms, 4 in 100 ms).
+        val t = Telemetry()
+        var s = TurnFigures.LiveSpeed()
+        var seen: Triple<Int, Int, Double>? = null
+        var step = 0
+        fun pass(batch: Int, ms: Double) = repeat(batch) { i ->
+            t.applyToken(JSONObject("""{"step":${++step},"wall_ms":${if (i == 0) ms else 0.0},"mtp_batch":$batch}"""))
+            val now = Triple(t.passStep, t.mtpBatch, t.wallMs)
+            if (now != seen) s = s.next(now.first, now.second, now.third)
+            seen = now
+        }
+        repeat(200) { pass(1, 50.0); pass(4, 100.0) }
+        // The web UI's fixed points for the same passes (metrics.test.ts), either side of the true 33.3.
+        assertEquals(960.0 / 28, s.tokS, 1e-4)
+        pass(1, 50.0)
+        assertEquals(840.0 / 26, s.tokS, 1e-4)
+        // The next answer starts over.
+        assertEquals(10.0, s.next(1, 1, 100.0).tokS, 1e-9)
     }
 }

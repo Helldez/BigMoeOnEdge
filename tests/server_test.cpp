@@ -54,10 +54,12 @@
 #include "param_keys.h"
 #include "server_options.h"
 #include "plan_view.h"
+#include "platform.h"
 #include "request_sampling.h"
 #include "log_file.h"
 #include "service_spec.h"
 #include "settings_store.h"
+#include "storage_memo.h"
 #include "stream_keepalive.h"
 #include "sha256.h"
 #include "turn_queue.h"
@@ -1253,6 +1255,25 @@ static void plan_layer_model_tests() {
     std::filesystem::remove(path);
 }
 
+// What a kept run says of its settings (#975).
+static void run_details_tests() {
+    // value_text redacts local directories on path/companion parameters.
+    check(value_text(Decision{"mtp-head", "/secret/dir/head.gguf", Source::Derived, "", ""}) == "head.gguf" &&
+              value_text(Decision{"mmproj", "/secret/dir/mmproj.gguf", Source::Derived, "", ""}) == "mmproj.gguf" &&
+              value_text(Decision{"lora", "/secret/dir/adapter.gguf", Source::Derived, "", ""}) == "adapter.gguf",
+          "value_text returns filename only for path and companion parameters");
+
+    // RunLog persists cache_hit_pct from measured().
+    {
+        RunLog log;
+        log.begin({{"model", "a.gguf"}, {"path", "/m/a.gguf"}});
+        log.measured("/m/a.gguf", {{"s_per_token", 0.05}, {"tokens", 64}, {"cache_hit_pct", 82.5}},
+                     RunLog::Keep::when_read);
+        check(std::abs(log.list()[0].value("cache_hit_pct", -1.0) - 82.5) < 1e-9,
+              "runs: cache_hit_pct is recorded from last turn");
+    }
+}
+
 static void json_tests() {
     std::string s;
     check(value_to_param_string(json(true), s) && s == "true", "bool to parameter string");
@@ -2186,6 +2207,15 @@ static void model_files_tests() {
         no_vocab.n_vocab = 0;
         check(companion_for(CompanionKind::Drafter, no_vocab, {real}).empty(),
               "drafter pairing: a model without a vocabulary to check pairs none");
+        // Another model's draft is left out of a load; what the headers cannot settle is not.
+        check(draft_of_another(target, other_vocab) && draft_of_another(target, other_width) &&
+                  draft_of_another(target, too_deep),
+              "draft of another: another vocabulary, another width, a layer the model does not have");
+        check(!draft_of_another(target, real.header) && !draft_of_another(target, head),
+              "draft of another: this model's drafter is not, nor its head, whichever setting names it");
+        check(!draft_of_another(target, GgufHeaderFacts{}) && !draft_of_another(no_vocab, real.header) &&
+                  !draft_of_another(target, target),
+              "draft of another: a file that is missing, or no draft, is left for the load to refuse");
         // A prediction head in a file of its own: the same vocabulary and width, the same architecture.
         const CompanionFile head_file{"/m/head.gguf", head};
         check(companion_for(CompanionKind::DraftHead, target, {head_file, real}) == head_file.path,
@@ -3918,6 +3948,41 @@ static void calibration_tests() {
     check(log.calibration("held") == 0.25, "calibration: bounded, so odd turns do not reprice every model at will");
 }
 
+// The storage measurements an auto load may take instead of reading the drive again: only for the file
+// they were made on, as it was then.
+static void storage_memo_tests() {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bmoe_server_test_memo.gguf";
+    const std::string file = path.u8string();
+    auto write = [&](const char * bytes) { std::ofstream(path, std::ios::binary) << bytes; };
+    auto rated = [](double mibs) {
+        StorageFacts f;
+        f.rate_curve.push_back({});
+        f.refault_mibs = mibs;
+        return f;
+    };
+    write("weights");
+    StorageMemo memo;
+    StorageFacts got;
+    check(!memo.recall(file, got), "storage memo: nothing kept, nothing recalled");
+    memo.keep(file, StorageFacts{});
+    check(!memo.recall(file, got), "storage memo: a probe that measured no rate is not kept");
+    memo.keep(file, rated(20.0));
+    check(memo.recall(file, got) && got.refault_mibs == 20.0 && got.rate_curve.size() == 1,
+          "storage memo: the same file gets the facts measured on it");
+    check(!memo.recall(file + ".other", got), "storage memo: another file gets none");
+    memo.keep(file, rated(30.0));
+    check(memo.recall(file, got) && got.refault_mibs == 30.0,
+          "storage memo: a new measurement takes the old one's place");
+    const auto measured_at = std::filesystem::last_write_time(path);
+    std::filesystem::last_write_time(path, measured_at + std::chrono::seconds(5));
+    check(!memo.recall(file, got), "storage memo: a file written since is measured again");
+    write("other weights");
+    std::filesystem::last_write_time(path, measured_at);
+    check(!memo.recall(file, got), "storage memo: a file of another size is measured again");
+    std::filesystem::remove(path);
+    check(!memo.recall(file, got), "storage memo: a file that is gone gets none");
+}
+
 // The runs outlive the process: kept in their file at each run and at each change of what one measured,
 // read back by the next server, capped, and served to clients without what loading one takes.
 static void run_log_tests() {
@@ -4566,7 +4631,15 @@ static void chat_stream_tests() {
     RunResult r;
     r.generated_text = "Hi";
     r.reasoning_text = "Hello";
+    r.summary.thinking_fallback = ThinkingFallback{0, "low", true};
     c = chunks(s.finish(r, "stop"));
+    check(c.size() >= 2 && c[1]["bmoe"]["summary"]["thinking_fallback"] ==
+                               json{{"budget_tokens", 0}, {"effort", "low"}, {"budget_applied", true}},
+          "chat stream: the final summary reports how thinking was limited");
+    check(completion_json(meta, r, "stop")["bmoe"]["summary"] == c.at(1)["bmoe"]["summary"],
+          "chat: regular and streaming responses report the same fallback");
+    r.summary.thinking_fallback.reset();
+    check(!summary_json(r.summary, false).contains("thinking_fallback"), "no fallback leaves the summary unchanged");
     check(c.size() == 3 && c[0]["choices"][0]["delta"].value("content", "") == "Hi" && !c[0].contains("bmoe") &&
               c[1]["choices"][0].value("finish_reason", "") == "stop" && c[1]["bmoe"].contains("summary") &&
               c[2] == json("[DONE]"),
@@ -4634,6 +4707,28 @@ static void image_limit_tests() {
           "image limit: one byte past it is refused");
 }
 
+// The name a person knows this computer by (#953): what tells one server's page from another's.
+static void computer_name_tests() {
+    using platform::computer_name;
+    using platform::pretty_hostname;
+    check(computer_name("", "studio") == "studio" && computer_name("", "studio.local") == "studio" &&
+              computer_name(" ", "node-1.lab.example.org") == "node-1",
+          "computer name: the network name's first label");
+    check(computer_name("", "localhost").empty() && computer_name("", "localhost.localdomain").empty() &&
+              computer_name("localhost", "").empty(),
+          "computer name: a name every machine has is none");
+    check(computer_name("Kitchen Mac 2.0", "mac.local") == "Kitchen Mac 2.0",
+          "computer name: the name its owner gave it comes first, whole");
+    check(pretty_hostname("ICON_NAME=computer\nPRETTY_HOSTNAME=\"The \\\"big\\\" box\"\n") == "The \"big\" box" &&
+              pretty_hostname("PRETTY_HOSTNAME='Back\\room'") == "Back\\room" &&
+              pretty_hostname("PRETTY_HOSTNAME=attic\r\n") == "attic",
+          "computer name: read from machine-info as a shell reads it");
+    check(pretty_hostname("").empty() && pretty_hostname("#PRETTY_HOSTNAME=x\nPRETTY_HOSTNAME=\n").empty() &&
+              pretty_hostname("PRETTY_HOSTNAME=\"\xff\xfe\"").empty(),
+          "computer name: none in machine-info, or one that is not UTF-8, is none");
+    check(platform::host_info().at("name").is_string(), "computer name: served with the machine's facts");
+}
+
 int main() {
     thermal_tests();
     service_tests();
@@ -4646,6 +4741,7 @@ int main() {
     settings_tests();
     planning_config_tests();
     plan_layer_model_tests();
+    run_details_tests();
     json_tests();
     access_tests();
     llama_compat_tests();
@@ -4655,7 +4751,9 @@ int main() {
     decide_tests();
     model_files_tests();
     hf_tests();
+    computer_name_tests();
     calibration_tests();
+    storage_memo_tests();
     run_log_tests();
     load_notice_tests();
     header_facts_tests();

@@ -213,8 +213,8 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             engine.info?.model?.let { m ->
                 // A model opened from outside the listed places has no row to carry these.
                 if (rows.none { it.state == RowState.LOADED }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Loaded: ${m.name}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text("Loaded: ${m.name}", fontSize = 13.sp)
+                    Actions {
                         TextButton(shape = Corner, onClick = { scope.launch { Engine.unload() } }) { Text("Unload") }
                         TextButton(shape = Corner, onClick = onOpenChat) { Text("Go to Chat") }
                     }
@@ -291,8 +291,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                     Section(Words.t("models.runs"))
                     RecentRuns(onFailure = { say(it) })
                     HorizontalDivider()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Any other model", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                    TextWithAction(text = { Text("Any other model", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary) }) {
                         TextButton(shape = Corner, onClick = { otherOpen = !otherOpen }) { Text(if (otherOpen) "Hide" else "Show") }
                     }
                     if (otherOpen) {
@@ -530,9 +529,8 @@ private fun CompanionRow(m: LocalModel, onUse: () -> Unit, onDelete: (() -> Unit
         )
         val choosable = m.settingKey.isNotEmpty()
         if (choosable) Hint(Words.t("models.adapter.help"))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Actions {
             if (m.chosen) Chip(Words.t("models.adapter.used"), MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.weight(1f))
             if (choosable && (m.chosen || !m.goesWith.isNullOrEmpty())) {
                 TextButton(shape = Corner, onClick = onUse) { Text(if (m.chosen) Words.t("models.adapter.stop") else Words.t("models.adapter.use")) }
             }

@@ -302,6 +302,7 @@ flowchart TD
     srv_load_companion["<b>srv.load.companion</b><br/>Which file of the folder is used unasked"]
     srv_load_draft_file["<b>srv.load.draft-file</b><br/>A draft file is used only by the source that reads it"]
     srv_load_draft_file_kept["<b>srv.load.draft-file-kept</b><br/>The file named, else the one beside the model"]
+    srv_load_draft_file_other["<b>srv.load.draft-file-other</b><br/>Another model's draft file: the model runs without it"]
     srv_load_moot_trial["<b>srv.load.moot-trial</b><br/>A measurement the person's settings rule out is given up"]
     srv_load_plan_ok["<b>srv.load.plan-ok</b><br/>The plan replaces the plan layer"]
     srv_load_other_side["<b>srv.load.other-side</b><br/>A plan that names a side gets its other side"]
@@ -320,6 +321,8 @@ flowchart TD
     srv_chat_error["<b>srv.chat.error</b><br/>A failed turn: keep the session or drop it"]
     srv_request_budget["<b>srv.request.budget</b><br/>A request's answer budget"]
     srv_request_think["<b>srv.request.think</b><br/>A chat request's thinking switch"]
+    srv_request_thinking_summary["<b>srv.request.thinking-summary</b><br/>Report the reasoning budget fallback"]
+    srv_request_thinking_notice["<b>srv.request.thinking-notice</b><br/>Explain the fallback once per conversation"]
     srv_request_sampling["<b>srv.request.sampling</b><br/>A request's own sampling, when it sends any"]
     srv_stream_closed["<b>srv.stream.closed</b><br/>A streamed turn's connection reads closed: a keep-alive at once"]
     srv_watch_closed["<b>srv.watch.closed</b><br/>A turn without a stream: its connection reads closed, its stop goes up"]
@@ -359,6 +362,7 @@ flowchart TD
     srv_load_projector -->|"none named, or it does not fit"| srv_load_companion
     srv_load_auto -->|"planning, and again as the load opens"| srv_load_draft_file
     srv_load_draft_file -->|"a draft file is used"| srv_load_draft_file_kept
+    srv_load_draft_file_kept -->|"the file named was left out and none found"| srv_load_draft_file_other
     srv_load_auto -->|"the load opens, or the settings are checked"| srv_load_moot_trial
     srv_load_auto -->|"planned"| srv_load_plan_ok
     srv_load_plan_ok -->|"ok"| srv_load_other_side
@@ -366,6 +370,8 @@ flowchart TD
     srv_load_with_other -->|"other side"| srv_loader_fallback
     srv_loader_fallback -->|"other side opened"| srv_loader_taken
     srv_chat_window -->|"the newest trim notice has a saved start"| srv_chat_window_size
+    srv_request_think -->|"response"| srv_request_thinking_summary
+    srv_request_think -->|"built-in agent"| srv_request_thinking_notice
     srv_plan_admit --> srv_plan_end_current
     srv_plan_admit --> srv_plan_accept
     srv_plan_admit --> srv_plan_scope
@@ -467,8 +473,9 @@ flowchart TD
 - parent: `srv.config.unmet`
 - code: `server/app.cpp` · `App::config_object`
 - condition: `if (!named.empty() && p->get(opened) != named)`
-- The projector and the adapter a load of the current model leaves out (`srv.load.projector`,
-  `srv.load.lora`) are listed beside the settings the plan could not follow.
+- The projector, adapter, and active speculative draft file (`mtp-head` when `spec=mtp`,
+  `drafter-file` when `spec=drafter`) that a load of the current model leaves out (`pair_files`)
+  are listed beside the settings the plan could not follow.
 
 #### `srv.forget-missing` — A saved model that is gone is forgotten
 - parent: —
@@ -574,12 +581,22 @@ flowchart TD
 - parent: `srv.load.draft-file`
 - when: a draft file is used
 - code: `server/app_load.cpp` · `pair_files`
-- condition: `return used.empty() && drafts ? named : used;`
+- condition: `return used.empty() && drafts && !lib.draft_of_another(cfg.model_path, named) ? named : used;`
 - The file the person named is used where it fits the model (`companion_fits`): the same vocabulary
   (token count and hash) and hidden width, target layers within the model's blocks for a draft model,
   the same architecture for a head. Otherwise the one file of the model's folder that fits is
   (`companion_for`); none or several is no choice, and no name decides. A named file that does not fit
-  is kept only where the run was told to draft with it, so the load says what is wrong.
+  is kept only where the run was told to draft with it and the headers do not prove it another model's
+  (`draft_of_another`): a missing file, or one that is no draft, so the load says what is wrong.
+
+#### `srv.load.draft-file-other` — Another model's draft file: the model runs without it
+- parent: `srv.load.draft-file-kept`
+- when: the file named was left out and none found
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `if (named && !s.has_draft_file()) {`
+- What places the file (its device, on the devices or the host) goes with it. The model's own
+  head still drafts under MTP; with no head of its own, or under a draft model, this load drafts with nothing.
+  The settings stay the person's, and say the file is not used (`srv.config.unmet-file`).
 
 #### `srv.load.moot-trial` — A measurement the person's settings rule out is given up
 - parent: `srv.load.auto`
@@ -747,6 +764,22 @@ flowchart TD
   The effort sent, or else the parameter, goes to the template (`req.render.effort`). The Anthropic
   dialect reads `thinking.type`; the Responses dialect reads `reasoning.effort`.
 
+#### `srv.request.thinking-summary` — Report the reasoning budget fallback
+- parent: `srv.request.think`
+- when: response
+- code: `server/json_util.cpp` · `summary_json`
+- condition: `if (const auto & f = s.thinking_fallback) {`
+- Only a fallback turn adds its budget, level and whether the sampler was armed to the summary.
+
+#### `srv.request.thinking-notice` — Explain the fallback once per conversation
+- parent: `srv.request.think`
+- when: built-in agent
+- code: `server/agent.cpp` · `Agent::run_rounds`
+- condition: `if (const auto & f = r.summary.thinking_fallback; f && !r.cancelled) {`
+- condition: `if (!has_notice(conv, text))`
+- A completed fallback round says what Thinking off did, unless the conversation already says it in the
+  same words: a new limit is told, a repeated one is not. It warns where the switch had no effect.
+
 #### `srv.request.sampling` — A request's own sampling, when it sends any
 - parent: —
 - code: `server/request_sampling.cpp` · `parse_request_sampling`
@@ -809,7 +842,7 @@ flowchart TD
 #### `srv.plan.stopped` — Do not render a cancelled probe as an applicable plan
 - parent: `srv.plan.admit`
 - code: `server/planner_adapter.cpp` · `make_plan`
-- condition: `if (stop && stop->load(std::memory_order_relaxed)) {`
+- condition: `if (in.stop && in.stop->load(std::memory_order_relaxed)) {`
 - Return not-ok with an available, cancelled, declined body and "the measurement was stopped".
 
 #### `srv.plan.measure-admitted` — A standalone measurement gets its own job
@@ -1012,6 +1045,7 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_storage_known["<b>plan.facts.storage.known</b><br/>Storage facts the front-end already measured"]
     plan_facts_backend_probe["<b>plan.facts.backend-probe</b><br/>Check a backend module before entering its loader"]
     plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
@@ -1079,6 +1113,7 @@ flowchart TD
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
     plan_facts_isolated -->|"in the child"| plan_facts_isolated_alive
+    plan_facts_storage --> plan_facts_storage_known
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
@@ -1237,14 +1272,24 @@ flowchart TD
 #### `plan.facts.storage` — Measure the storage
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
-- condition: `if (opt.probe_io)`
-- yes → the probe measures, on the expert file:
+- condition: `if (opt.probe_io) {`
+- yes → the probe measures, on the expert file (unless `plan.facts.storage.known`):
   - the read rate per lane and slice;
   - whether direct I/O works;
   - whether the mapping serialises reads;
   - the refault rate.
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
-- The server always probes.
+- The server always probes, or takes what it measured itself.
+
+#### `plan.facts.storage.known` — Storage facts the front-end already measured
+- parent: `plan.facts.storage`
+- code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
+- condition: `if (opt.known_storage && opt.known_storage(file, known))`
+- yes → those facts are used and the drive is not read.
+- no → the probe measures.
+- The server answers yes on an auto load, for a file it measured while running whose size and
+  modification time have not changed (`server/storage_memo.h`). A plan a person asks for
+  (`GET /api/plan`) always measures, and its result replaces the kept one. `bmoe-cli` always measures.
 
 #### `plan.facts.backend-probe` — Check a backend module before entering its loader
 - parent: —
@@ -1781,13 +1826,14 @@ flowchart TD
 - The first of these that applies decides:
   1. no device, or all broken → off;
   2. refused for this model (it failed its check, or was armed unconfirmed twice) → off;
-  3. wide matmuls unmeasured → off;
-  4. wrong results → off;
-  5. not 10% faster than the host on a long prompt (the layer timed 512 tokens wide, the
+  3. cannot address one expert at a time (buffer layout pads or re-lays out an expert tensor) → off;
+  4. wide matmuls unmeasured → off;
+  5. wrong results → off;
+  6. not 10% faster than the host on a long prompt (the layer timed 512 tokens wide, the
      narrowest graph a plan computes one in) → off;
-  6. a conflict: device layers, row streaming, a draft as wide as the prefill floor, decide's
+  7. a conflict: device layers, row streaming, a draft as wide as the prefill floor, decide's
      prefix cache, a width or context under the floor → off;
-  7. otherwise → `plan.prefill.fit`.
+  8. otherwise → `plan.prefill.fit`.
 
 #### `plan.prefill.fit` — Fit the prefill device's slots
 - parent: `plan.prefill.survey`
@@ -2955,8 +3001,13 @@ flowchart TD
     req_new_chat["<b>req.new-chat</b><br/>A new chat forgets the conversation"]
     req_render["<b>req.render</b><br/>Messages or a raw prompt"]
     req_render_no_think["<b>req.render.no-think</b><br/>Thinking off on a template that cannot switch it: prefill an empty reasoning"]
+    req_render_fallback["<b>req.render.fallback</b><br/>Thinking off when neither the flag nor a prefill works"]
+    req_render_thinking_summary["<b>req.render.thinking-summary</b><br/>Record how the fallback was applied"]
     req_render_effort["<b>req.render.effort</b><br/>The reasoning effort passed to the template, or not"]
+    req_render_effort_setting["<b>req.render.effort.setting</b><br/>A saved level the template is known to refuse"]
     req_render_effort_saved["<b>req.render.effort.saved</b><br/>A saved level the template raised on"]
+    req_render_effort_refusal["<b>req.render.effort-refusal</b><br/>Reject an unsupported level before rendering"]
+    req_render_effort_raised["<b>req.render.effort-raised</b><br/>Identify a level the analyzer did not try"]
     req_render_grammar["<b>req.render.grammar</b><br/>The request's grammar, or the template's tool grammar"]
     req_render_parallel["<b>req.render.parallel</b><br/>Several tool calls in one turn: the request's, or the template's"]
     req_tokenize["<b>req.tokenize</b><br/>Text or images"]
@@ -2973,6 +3024,7 @@ flowchart TD
     req_prefill_fail["<b>req.prefill.fail</b><br/>A prefill decode failed"]
     req_trial_resume["<b>req.trial.resume</b><br/>Resume this load's trial before decoding"]
     req_sampler["<b>req.sampler</b><br/>The request's sampling, or the session's"]
+    req_sampler_backend["<b>req.sampler.backend</b><br/>Sample greedy tokens on the backend device"]
     req_reasoning_budget["<b>req.reasoning-budget</b><br/>A reasoning span past its budget: its close is forced"]
     req_grammar["<b>req.grammar</b><br/>A token the grammar refuses"]
     req_decode_eog["<b>req.decode.eog</b><br/>End of generation"]
@@ -2999,8 +3051,13 @@ flowchart TD
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
     req_decide_prefix_cache["<b>req.decide.prefix-cache</b><br/>decide(): keep the shared prefix's state"]
     req_render -->|"chat"| req_render_no_think
+    req_render -->|"chat"| req_render_fallback
+    req_render_fallback -->|"rendered"| req_render_thinking_summary
     req_render -->|"chat"| req_render_effort
+    req_render_effort --> req_render_effort_setting
     req_render_effort -->|"the template raised"| req_render_effort_saved
+    req_render_effort -->|"before render"| req_render_effort_refusal
+    req_render_effort -->|"render failed"| req_render_effort_raised
     req_render -->|"chat"| req_render_grammar
     req_render -->|"tools"| req_render_parallel
     req_tokenize -->|"tokenized"| req_budget
@@ -3011,6 +3068,7 @@ flowchart TD
     req_prefill_chunk -->|"each piece"| req_prefill_place
     req_prefill_chunk -->|"each piece"| req_prefill_batch
     req_prefill_chunk -->|"decode failed"| req_prefill_fail
+    req_sampler -->|"greedy, plain logits"| req_sampler_backend
     req_draft -->|"n-gram"| req_draft_ngram
     req_verify -->|"failed"| req_decode_fail
     req_verify -->|"decoded"| req_accept
@@ -3074,17 +3132,38 @@ flowchart TD
 - condition: `if (!think && ctl == ThinkControl::Prefill) {`
 - The answer then starts after an empty reasoning block.
 
+#### `req.render.fallback` — Thinking off when neither the flag nor a prefill works
+- parent: `req.render`
+- when: chat
+- code: `core/src/engine/thinking_control.cpp` · `resolve_thinking`
+- condition: `if (!req.think && ctl == ThinkControl::None) {`
+- condition: `if (out.budget == RunConfig::reasoning_budget_unlimited) out.budget = 0;`
+- condition: `if (!effort.empty() && (!off || listed(caps.levels, effort))) {`
+- Keep an explicit budget and level. Otherwise close the span immediately and pass a supported
+  off level or the lowest listed effort. A grammar alone does not request this fallback.
+
+#### `req.render.thinking-summary` — Record how the fallback was applied
+- parent: `req.render.fallback`
+- when: rendered
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::render_prompt`
+- condition: `if (thinking.fallback)`
+- Record the resolved budget and level and whether the turn's reasoning sampler is active.
+
 #### `req.render.effort` — The reasoning effort passed to the template, or not
 - parent: `req.render`
 - when: chat
 - code: `core/src/engine/thinking_control.cpp` · `build_turn_inputs`
-- condition: `if (off ? (!think && listed(caps.levels, effort)) : think)`
-- A level (`reasoning_effort`, any value but `none`/`off`) → passed as given, to a turn that thinks.
-- `none` or `off` → passed only to a turn that does not think, and only when the template lists it
-  among its own levels (read at open from llama.cpp's template caps), as llama-server does.
-- A level the template is known to raise on → refused before rendering, with the levels it takes; one
-  that is the person's setting and not the request's (`effort_from_settings`) is left out instead, with
-  a line in the log (`settled_effort`).
+- condition: `if (!effort.empty())`
+- Pass the resolved level to the template. Outside `req.render.fallback`, only a thinking turn
+  gets a non-off level and only a non-thinking turn gets a supported off level.
+
+#### `req.render.effort.setting` — A saved level the template is known to refuse
+- parent: `req.render.effort`
+- code: `core/src/engine/thinking_control.cpp` · `resolve_thinking`
+- condition: `if (req.effort_from_settings) {`
+- The person's setting, one for every model → the level is left out with a line in the log: the template's
+  default holds, or the least level in `req.render.fallback`.
+- The request's own level → `req.render.effort-refusal`.
 
 #### `req.render.effort.saved` — A saved level the template raised on
 - parent: `req.render.effort`
@@ -3094,6 +3173,20 @@ flowchart TD
 - llama.cpp tries the levels it knows, and a setting is free text. The level is the setting's and is what the
   template refused (`effort_raised`) → the turn is rendered again without it.
 - The request's own level, or another cause → the turn is refused.
+
+#### `req.render.effort-refusal` — Reject an unsupported level before rendering
+- parent: `req.render.effort`
+- when: before render
+- code: `core/src/engine/thinking_control.cpp` · `effort_refusal`
+- condition: `if (effort.empty() || reasoning_effort_off(effort) || !listed(caps.rejected, effort)) return {};`
+- Validate only the resolved effort. A rejected level is an invalid request even during fallback.
+
+#### `req.render.effort-raised` — Identify a level the analyzer did not try
+- parent: `req.render.effort`
+- when: render failed
+- code: `core/src/engine/thinking_control.cpp` · `effort_raised`
+- condition: `if (effort.empty() || reasoning_effort_off(effort) || caps.levels.empty() || listed(caps.levels, effort)) return {};`
+- Attribute a render error to the resolved non-off effort only when the template lists other levels.
 
 #### `req.render.grammar` — The request's grammar, or the template's tool grammar
 - parent: `req.render`
@@ -3237,6 +3330,20 @@ flowchart TD
   (`--presence-penalty` and the rest) is only ever in this chain: the session's chain is never
   reset between the turns of a chat, so a penalty there would count every earlier conversation.
   Zero temperature with no penalties or bias is argmax.
+
+#### `req.sampler.backend` — Sample greedy tokens on the backend device
+- parent: `req.sampler`
+- when: greedy, plain logits
+- code: `core/src/engine/backend_sampler.cpp` · `classify_backend_sampler`
+- condition: `if (grammar_active || req.n_probs > 0) return out;`
+- condition: `if (!r.logit_bias.empty()) return out;`
+- condition: `if (repeat != 1.0f || frequency != 0.0f || presence != 0.0f) return out;`
+- condition: `if (temp > 0.0f) return out;`
+- Eligible (`temp <= 0`, no grammar, no `n_probs`, no `logit_bias`, no penalties) → attach a greedy
+  chain via `llama_set_sampler` and read tokens via `llama_get_sampled_token_ith` on plain and
+  speculative verify batches, skipping the full-vocabulary D2H logits copy.
+- Otherwise, or if the backend refuses or returns `LLAMA_TOKEN_NULL` → fall back to the host path
+  (`llama_get_logits_ith`).
 
 #### `req.reasoning-budget` — A reasoning span past its budget: its close is forced
 - parent: —

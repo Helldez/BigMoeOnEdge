@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
  * verdict's headline and its colour are the server's (`verdict.headline`, `verdict.fit`); the app
  * reads no gguf and keeps no threshold.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
     val scope = rememberCoroutineScope()
@@ -121,7 +122,7 @@ fun HuggingFaceSection(onAdded: suspend (id: String) -> Unit) {
     val step = hfStep(listed = models != null || hits != null, chosen = chosen != null, checked = facts != null, added = added.isNotEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Titled by the screen that places it ("Search any model on Hugging Face", first on Models).
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             HF_STEPS.forEachIndexed { i, label ->
                 val colour = when {
                     i == step -> MaterialTheme.colorScheme.primary

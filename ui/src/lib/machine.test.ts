@@ -12,6 +12,9 @@ import {
   memoryBand,
   modelSpan,
   paramsShort,
+  runSettings,
+  shortValue,
+  tabTitle,
   sortAdvisor,
   type AdvisorRow,
 } from './machine';
@@ -176,5 +179,24 @@ describe('advisor', () => {
   });
   it('says parameter counts as people do', () => {
     expect([paramsShort(35e9), paramsShort(4.5e9), paramsShort(6e8), paramsShort(0)]).toEqual(['35B', '4.5B', '600M', '']);
+  });
+  it('names the computer first in the tab, and nothing where it has no name', () => {
+    expect(tabTitle('App', 'studio')).toBe('studio · App');
+    expect([tabTitle('App', ''), tabTitle('App', undefined)]).toEqual(['App', 'App']);
+  });
+  it('marks the tab of a computer that is answering, named or not', () => {
+    expect(tabTitle('App', 'studio', true)).toBe('● studio · App');
+    expect(tabTitle('App', undefined, true)).toBe('● App');
+  });
+  it('cuts a long setting value short, and leaves the others alone', () => {
+    expect([shortValue(''), shortValue('x'.repeat(120))]).toEqual(['', 'x'.repeat(120)]);
+    expect(shortValue('x'.repeat(121))).toBe('x'.repeat(119) + '…');
+  });
+  it('returns non_default run settings when present and falls back to changed', () => {
+    const base = { model: 'm.gguf', started: 1, auto: true, measured_tok_s: 10, tokens: 64, changed: [{ key: 'k', label: 'K', value_text: '1' }] };
+    expect(runSettings(base)).toEqual([{ key: 'k', label: 'K', value_text: '1', source: 'user' }]);
+    const detailed = { ...base, non_default: [{ key: 'p', label: 'P', value_text: '2', default_text: '1', source: 'plan' as const }] };
+    expect(runSettings(detailed)).toEqual(detailed.non_default);
+    expect(runSettings({ ...base, non_default: [] })).toEqual([]);
   });
 });

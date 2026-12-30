@@ -8,6 +8,63 @@ Semantic Versioning.
 
 ### Fixed
 - **A device expert cache now unlocks speculative drafting (MTP / paired drafter) from Load 1** when the model offers a draft and the front-end keeps measured records. Pending graph-width (`width_side`), staging (`staging_side`), and priced device-cache (`device_tier == 1`) trials yield to the draft, and on an unconfirmed unified-memory `answer_device` check only an inline MTP head arms on Load 1 (external head/drafter files wait for Load 2 so peak RAM beside the CPU reference stays bounded); the load's `draft_off` windows record both `no_spec_tps` and `device_cache_tps` (plus `device_cache_draft_tps`), and if the draft fails to open the replan falls back to the undrafted device cache.
+### Added
+- **A run says what it ran with** (#975). Each of the last runs (Models, Plan) has a Details button on the web,
+  Android and iOS UIs: every setting the model opened with that is not the default, beside the default, and who
+  chose it (you, the plan, a launch flag, the server's own rules). `GET /api/runs` carries it as `non_default`, with
+  the answer's `cache_hit_pct`, and keeps 24 runs instead of 12. A value past 120 characters is cut short in the
+  list; the web UI shows it whole on hover.
+
+### Fixed
+- **A draft file named for another model no longer stops a load** (#975). Settings are one set for every model, so
+  the draft model or the draft head chosen for one went to the next, which refused to load. A draft file whose header
+  proves it another model's (its vocabulary, width, architecture or layers) is now left out, as a projector or an
+  adapter is, and the settings say so (`unmet`); a missing file is still refused by name.
+- **The list of runs shows a file by its name** (#975): a projector, adapter or draft file a person set was listed
+  with its folder.
+- **On Android, buttons no longer squeeze the text they stand beside.** In the last runs, with Details added, the
+  model's name had no width left and its date broke at every letter. On every screen a button now goes under its text
+  when the text would keep less than half the width, and several buttons take wrapping lines of their own, whatever
+  the screen's width or the type's size. The Details button itself read `machine.runs.details` on Android and iOS:
+  `scripts/words.py` missed a word picked inside the call, and its check now fails on one.
+### Fixed
+- **Live decode speed, bandwidth and wait metrics now agree with the answer average under speculative decoding** (#973).
+  When a verify decode confirmed several tokens (`mtp_batch > 1`), the web, Android and iOS UIs divided one token by
+  the batch's `wall_ms` and fed the zeroed carry-along rows (`wall_ms = 0`) into the live EMAs and sparklines (and
+  `scripts/bench-analyze.py` computed per-token percentiles without `mtp_batch`). Live consumers now compute
+  `(1000 * mtp_batch) / wall_ms` on timed rows only, advance web EMAs as ratios of smoothed token/time/byte sums,
+  scale live mobile breakdowns per token, and skip carry-along rows for rates while still updating state fields. The
+  speed under an answer being written on Android is the same ratio: it averaged each pass's rate, which read high
+  when passes confirm different numbers of tokens.
+- **The real-layer device probe matches llama.cpp's routing-index layout.** It built routing indices
+  as contiguous `[k, n_tokens]` tensors instead of 2-D views strided by the expert count as
+  `ggml_argsort_top_k` produces, which crashed OpenCL on IQ-quantized MoE experts (#972). The cause is
+  read in the code and a test holds the layout; the run on that GPU is still owed.
+- **The planner refuses a prefill device whose buffer layout cannot address one streamed expert at a
+  time.** Using the same geometric check as the prefill arena, `--auto` leaves incompatible devices
+  out at plan time with the reason instead of arming them and falling back at load (#936, #972).
+### Added
+- **The web UI says which computer it is on** (#953): its name under the app's, in the sidebar, and first in the
+  browser tab's title, so several servers open side by side can be told apart. It is the name given to the computer
+  where the system keeps one, else its network name. `GET /api/info` has it as `host.name`.
+- **The browser tab says when its computer is working** (#953): a `●` leads the tab's title while the model answers,
+  whoever asked, so a row of tabs shows which computers are busy without opening each one.
+### Fixed
+
+- **The Android engine's notification no longer looks like a download** (#869). It stood under the
+  system's download icon, an endless animation, for as long as the engine ran, model or not. It
+  carries the app's mark now, a still icon; a model's download keeps the download icon while it runs.
+  Whether the animation is the processor use reported in #869 is not confirmed.
+- **Thinking off limits reasoning when the template cannot switch it off** (#938). The engine
+  closes the reasoning span immediately and uses the lowest available effort unless you set a
+  budget or level. The API and web chat report the fallback.
+- **Connect edits YAML settings written in braces** (#966). An agent's settings file whose whole content, or
+  whose `providers`, is in YAML's flow style (`{providers: {other: {...}}}`), as Oh My Pi's `models.yml` can be,
+  was refused with "the settings are not a YAML mapping". In two layouts, everything in braces on one line and
+  braces opening on the line below their key, Connect went ahead and added a block after them, which left a file the
+  agent could not read (the copy it keeps beside the file was intact). The key now goes inside the braces, and
+  Disconnect gives the file back byte for byte. YAML the editor does not read (anchors, tags) is still refused and
+  left as it is.
 
 ## [0.60.0] - 2026-12-25
 
@@ -40,6 +97,10 @@ Semantic Versioning.
   machine without a GPU, with a long context, that can take hours. Now it pauses and asks, in every mode;
   Keep going goes on in the same run with nothing read again. The count is a setting, Agent rounds before
   asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
+- **Loading a model again no longer measures the storage again.** The server keeps what the storage probe
+  measured on a model file while it runs, and an auto load of the same file (same size and modification
+  time) plans from it. A plan asked for (`GET /api/plan`) still measures every time, and `bmoe-cli` is
+  unchanged.
 
 ### Fixed
 - **A GPU slow at reading prompts is no longer tried for a streamed model on its answer speed alone.** On a
@@ -85,6 +146,11 @@ Semantic Versioning.
   how many older messages the model can no longer see; the transcript is kept. The system
   prompt and latest turn stay, and loading a larger context tries the full transcript again.
   Coding clients still receive their usual context error. By @GotinhaAzul (#955).
+
+### Known limits
+- **Decode on some integrated GPUs through Vulkan is slower than in 0.59** (#968): 19% on the one measured, an AMD
+  Vega on Windows, from a fused expert kernel of the new llama.cpp. The output is correct. Until upstream fixes it,
+  `GGML_VK_DISABLE_FUSION=1` set before the engine starts avoids it ([docs/backends.md](docs/backends.md)).
 
 ## [0.59.0] - 2026-12-20
 

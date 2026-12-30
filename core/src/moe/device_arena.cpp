@@ -2,6 +2,7 @@
 
 #include "../io/platform_io.h"
 #include "../util/clock.h"
+#include "expert_slot_layout.h"
 #include "tensor_place.h"
 #include "weight_matmul.h"
 
@@ -200,34 +201,19 @@ bool DeviceExpertArena::size_slots(ggml_backend_dev_t dev,
     for (int p = 0; p < n_proj_; ++p) {
         size_t biggest = 0;
         for (const ggml_tensor * v : variants[p]) {
-            const size_t dev = ggml_backend_buft_get_alloc_size(buft, v);
-            if (dev % (size_t) n_expert_ != 0 || dev / (size_t) n_expert_ < (size_t) v->nb[2]) {
-                err = std::string("the device lays out ") + v->name +
-                      " in a way the arena cannot address one expert at a time";
+            const ExpertSlotLayout sl = check_expert_slot_layout(buft, v->type, v->ne[0], v->ne[1], n_expert_);
+            if (!sl.ok) {
+                if (sl.failure == ExpertSlotLayout::Failure::SingleExceedsShare) {
+                    err = std::string("the device pads a single expert of ") + v->name +
+                          " past its share of the whole tensor (" + std::to_string(sl.one_bytes) + " against " +
+                          std::to_string(sl.share_bytes) + " bytes), so the arena cannot address one expert at a time";
+                } else {
+                    err = std::string("the device lays out ") + v->name +
+                          " in a way the arena cannot address one expert at a time";
+                }
                 return false;
             }
-            // A single expert is placed at e * (dev / n_expert) and must fit inside that share. A
-            // backend that pads every tensor by a fixed slack (OpenCL reserves carve room on each
-            // quantized tensor) makes one expert's allocation larger than its share, and the last
-            // expert would reach past the slot; ggml aborts on that rather than returning, so it is
-            // refused here, where the load can still fall back to the host.
-            {
-                ggml_init_params sp{};
-                sp.mem_size = ggml_tensor_overhead() * 2;
-                sp.no_alloc = true;
-                ggml_context * c = ggml_init(sp);
-                ggml_tensor * one = ggml_new_tensor_3d(c, v->type, v->ne[0], v->ne[1], 1);
-                const size_t one_size = ggml_backend_buft_get_alloc_size(buft, one);
-                ggml_free(c);
-                if (one_size > dev / (size_t) n_expert_) {
-                    err = std::string("the device pads a single expert of ") + v->name +
-                          " past its share of the whole tensor (" + std::to_string(one_size) + " against " +
-                          std::to_string(dev / (size_t) n_expert_) +
-                          " bytes), so the arena cannot address one expert at a time";
-                    return false;
-                }
-            }
-            biggest = std::max(biggest, dev);
+            biggest = std::max(biggest, sl.whole_bytes);
             n_tensors += 1 + (size_t) n_expert_;
         }
         region_off[p] = slot_size;
