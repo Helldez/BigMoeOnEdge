@@ -192,7 +192,7 @@ if every layer's experts land on a device, nothing is left for the streamer. A m
 experts ends it too, before any rule weighs memory, but the fitter's placement is applied first: it
 is what puts a dense model on a card, and the plan used to stop before it, leaving the model on
 the CPU at a fifth of the card's speed. Where the card takes only a part of a dense model, its graph
-is narrowed first, as below ([the widest graph](#the-widest-graph)).
+may be narrowed, as below ([the widest graph](#the-widest-graph)).
 
 The placement is loaded as the fitter projected it, split included: `--device-split` names each
 device it put layers on, in its order, with its own count. Without it llama.cpp divides the layers
@@ -1031,11 +1031,14 @@ larger with its MTP block, left one layer behind the cache at 8192, which was al
 whole at 4096 (decode 133.6 to 147.3 tok/s, a 4.6k prefill 5277 to 6190 tok/s,
 [bench-data](bench-data/2026-11-18-rented-0.45/README.md)).
 
-A dense model split between a card and the host is held to the same share of the card
-(`narrow_dense_split`), and placed again at that width: its plan ends before the rules above, so it
-used to keep the full 8192 tokens, whose buffers grow with the context too (3.7 GiB at 131072). There
-is no trade to weigh here. Measured on an 8 GB card (RTX 5060 class) behind PCIe 3 x8, a 4-core
-desktop processor, a 12B dense model in UD-Q4_K_XL (6.9 GiB, 48 layers), widths set by hand:
+A dense model split between a card and the host has the same trade, without a cache in it
+(`dense_split_seconds`): a narrower graph leaves the card room for more layers, and copies the layers
+left on the host once more for every pass a prompt takes. The fitter is asked at each halving of the
+width, each placement is priced on the request mix from the probed rates, and a narrower one is taken only
+where the request is faster by the usual 10%. A model that nearly fits wins many layers and is narrowed; one
+far larger than the card wins two or three and keeps the wide graph. Measured on an 8 GB card (RTX 5060
+class) behind PCIe 3 x8, a 4-core desktop processor, a 12B dense model in UD-Q4_K_XL (6.9 GiB, 48
+layers), widths set by hand:
 
 | Context | Width | Layers on the card | 4.4k-token prompt | 23.9k-token prompt | Decode after each (tok/s) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1046,7 +1049,8 @@ desktop processor, a 12B dense model in UD-Q4_K_XL (6.9 GiB, 48 layers), widths 
 | 16384 | 8192 | 25 | 4.4 s | | 4.8 |
 | 16384 | 1024 | 41 | 3.9 s | | 13.4 |
 
-A dense model whole on the card, or whole on the host, keeps its width: it has no layer to win.
+A dense model whole on the card keeps its width: it has no layer to win. The rule itself has not been timed
+on a card yet, nor has a model far larger than one.
 
 Where the whole model fits, the fitter leaves llama.cpp's own "every layer" (`n_gpu_layers = -1`) in
 the placement, and every rule reads that as layers on a device, as it reads a count. Until 0.45.1

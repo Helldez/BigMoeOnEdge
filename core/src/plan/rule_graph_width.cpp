@@ -414,37 +414,30 @@ void choose_graph_width(Planning & s) {
                image_floor + images + " " + flag_spelling("ubatch") + " sets it by hand");
 }
 
-// The width for a model with no experts, whose plan ends before the rule above. Where the cards hold a
-// part of it, their compute buffers and the layers share the same memory, so a buffer past its share of a
-// card is layers the host computes on every token; probe_and_plan then places again at the width taken.
-// The prompt gives nothing back for a wide graph here: with no expert to gather a pass costs the layers'
-// own weights. Measured on an 8 GB card behind PCIe 3 x8 with a 12B model at 4 bits and a 131072 context:
-// 8192 tokens wide placed 10 of 48 layers, read a 23.9k-token prompt in 28.7 s and decoded at 2.2 tok/s;
-// 1024 wide placed 32, read it in 27.4 s and decoded at 7.1 (512 wide: 34 layers, 34.3 s, 8.1).
-// A model whole on the cards or on the host keeps the width it had: neither has a layer to win.
-void narrow_dense_split(Planning & s) {
-    const Placement & pl = s.placement;
-    // dt:plan.width.dense
-    if (s.req.is_pinned("ubatch") || devices_share_host_memory(s.hw) || !pl.fitted ||
-        layer_slots(pl.n_gpu_layers, s.model).host_blocks() == 0)
-        return;
-    RunConfig & c = s.p.config;
-    const uint32_t image_w = (uint32_t) c.graph_width_floor(), bound = device_pass_bound(s.pol);
-    const uint32_t w = device_share_width(pl, s.hw, s.pol, bound > 0 ? std::min(image_w, bound) : image_w);
-    if (w == 0 || w >= pl.compute_width) return;
-    const uint32_t full = pl.compute_width;
-    const uint64_t before = pl.device_compute_bytes, after = pl.at_width(w).device_compute_bytes;
-    s.placement = pl.at_width(w);
-    s.p.placement = s.placement;
-    c.n_ubatch = (int) w;
-    s.note("ubatch", u64s(w), Source::Policy,
-           u64s(w) + " tokens per pass; wider would take " + size_brief(before) +
-               " of the device's memory from layers.",
-           "the card holds only a part of this model, and a graph " + u64s(full) + " tokens wide reserves " +
-               mib_text(before) + " of compute buffers there, more than " + pct_text(s.pol.compute_share_max) +
-               " of its memory; at " + u64s(w) + " tokens it is " + mib_text(after) +
-               ", and the room goes to layers the CPU would compute on every token." + image_past_bound(c, bound) +
-               " " + flag_spelling("ubatch") + " sets it by hand");
+// A dense model split between cards and the host, on one request. A prompt's pass copies the weights of
+// every block left on the host to the card that computes it, so its copies are those bytes once a pass;
+// a decoded token reads them at the host's rate and the rest at the card's. A graph's width moves both
+// ways: narrower, its buffers leave room for more blocks, and a prompt takes more passes. The passes are
+// not rounded up, and the pass's own compute is left out: where both were measured it was no slower
+// narrower, so each errs for the wide graph, the one in force.
+double
+dense_split_seconds(const Placement & pl, const HardwareProfile & hw, const ModelProfile & m, const RequestMix & mix) {
+    double upload = 0.0, device = 0.0; // the slowest card that may hold a part
+    for (const ComputeDevice & d : hw.devices) {
+        if (d.is_cpu || !d.has_own_memory() || d.usable == Tri::No) continue;
+        const double up = d.effective_upload_gibs(), rate = dense_rates(hw, d).device;
+        if (up <= 0.0 || rate <= 0.0) return 0.0;
+        upload = upload > 0.0 ? std::min(upload, up) : up;
+        device = device > 0.0 ? std::min(device, rate) : rate;
+    }
+    const double host = hw.host_dense_rate();
+    if (upload <= 0.0 || host <= 0.0 || pl.compute_width == 0) return 0.0;
+    // The embedding table is read a row at a time wherever it is: no part of either.
+    const HostDense on_host = host_dense_of(m, layer_slots(pl.n_gpu_layers, m));
+    const double host_gib = units::to_gib((double) (on_host.bytes - on_host.tables));
+    const double device_gib = units::to_gib((double) (m.dense_bytes - std::min(m.dense_bytes, on_host.bytes)));
+    return mix.prompt / (double) pl.compute_width * host_gib / upload +
+           mix.gen * (host_gib / host + device_gib / device);
 }
 
 // A prefill device the plan armed computes every prompt's pass, as wide as the graph: held to the

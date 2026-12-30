@@ -7,11 +7,12 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
-- **A dense model that does not quite fit the card puts more of its layers there** (#981). The graph width that
-  keeps the compute buffers to a share of the card was chosen only for models with experts; a dense one kept
-  8192 tokens a pass, and at a long context the buffers took the room of most layers. On an 8 GB card with a 12B model
-  and a 131072 context, the width the plan now takes places 32 layers instead of 10, reads a prompt as fast and answers
-  at 7.6 tok/s instead of 3.1. A width set by hand stands, and a dense model whole on the card is unchanged.
+- **A dense model that does not quite fit the card puts more of its layers there** (#981). Its graph kept 8192
+  tokens a pass, and at a long context the buffers took the room of most layers. The plan now asks the capacity
+  fitter at narrower widths and takes one where a request is priced faster by 10%, counting what each extra pass
+  of a prompt copies to the card. On an 8 GB card with a 12B model and a 131072 context, 1024 tokens set by hand placed 32
+  layers instead of 10, read a prompt as fast and answered at 7.6 tok/s instead of 3.1. A model far larger than
+  the card, one whole on it and a width set by hand are unchanged.
 
 ## [0.60.0] - 2026-12-25
 

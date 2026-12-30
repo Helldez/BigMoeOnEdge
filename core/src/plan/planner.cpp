@@ -54,7 +54,6 @@ Plan plan_once(const RunConfig & base,
     share_of_host(s);
     if (declines_unplannable(s)) {
         if (p.regime == Regime::NotMoe) {
-            narrow_dense_split(s);
             choose_shared_device_dense(s);
             place_draft_file(s);
         }
